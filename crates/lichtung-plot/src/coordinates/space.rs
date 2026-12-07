@@ -622,6 +622,9 @@ pub(crate) struct FrameContext<'a> {
     pub(crate) secondary: Option<SecondaryAxisMapper<'a>>,
     pub(crate) host_categories: [Option<&'a HostCategoryMap>; 2],
     pub(crate) host_temporal: [Option<&'a crate::coordinates::time::PreparedTemporalAxis>; 2],
+    pub(crate) secondary_temporal: Option<
+        &'a std::collections::HashMap<AxisRef, crate::coordinates::time::PreparedTemporalAxis>,
+    >,
 }
 
 impl<'a> FrameContext<'a> {
@@ -646,6 +649,7 @@ impl<'a> FrameContext<'a> {
             secondary: None,
             host_categories: [None, None],
             host_temporal: [None, None],
+            secondary_temporal: None,
         }
     }
 
@@ -664,6 +668,7 @@ impl<'a> FrameContext<'a> {
             secondary: None,
             host_categories: [None, None],
             host_temporal: [None, None],
+            secondary_temporal: None,
         }
     }
 
@@ -687,6 +692,17 @@ impl<'a> FrameContext<'a> {
     ) -> Self {
         self.host_categories = host_categories;
         self.host_temporal = host_temporal;
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_secondary_temporal(
+        mut self,
+        secondary_temporal: Option<
+            &'a std::collections::HashMap<AxisRef, crate::coordinates::time::PreparedTemporalAxis>,
+        >,
+    ) -> Self {
+        self.secondary_temporal = secondary_temporal;
         self
     }
 

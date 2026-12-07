@@ -149,6 +149,10 @@ const INSTANT_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<u32>>("fold"),
 ];
 
+pub(crate) fn instant_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::record(ctx, INSTANT_FIELDS)
+}
+
 fn decode_instant(item: &Item) -> Result<RawKey> {
     let fields = grammar::record_fields(item, INSTANT_FIELDS)?;
     let text: String = field(fields, "timestamp", None)?;

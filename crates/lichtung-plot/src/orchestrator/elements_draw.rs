@@ -223,7 +223,8 @@ impl AuthoredElementsSnapshot {
         };
         let frame = FrameContext::from_projection(projection, root_size.0, root_size.1)
             .with_secondary(&sec_mapper)
-            .with_host_axes(host_categories, host_temporal);
+            .with_host_axes(host_categories, host_temporal)
+            .with_secondary_temporal(host_context.map(|ctx| &ctx.registered.secondary_temporal));
         let panel_clip = projection.panel_box();
         let root_clip = PixelRect::new(0.0, root_size.0, 0.0, root_size.1);
         let draw_order = source.layer_draw_order_spec();
@@ -2440,6 +2441,20 @@ fn emit_element(
             eff_tf = eff_tf.after(Affine2D::translate(dx, dy)?);
         }
     }
+    let mut el_frame = *frame;
+    if let Some(sec_map) = frame.secondary_temporal {
+        if let Some(sec @ AxisRef::Secondary { .. }) = eff_tf.get_x_axis() {
+            if let Some(t) = sec_map.get(sec) {
+                el_frame.host_temporal[0] = Some(t);
+            }
+        }
+        if let Some(sec @ AxisRef::Secondary { .. }) = eff_tf.get_y_axis() {
+            if let Some(t) = sec_map.get(sec) {
+                el_frame.host_temporal[1] = Some(t);
+            }
+        }
+    }
+    let frame = &el_frame;
 
     // Apply element-level visual clip (in element's space unless clip has explicit transform).
     let local_clipped = match &el.clip {

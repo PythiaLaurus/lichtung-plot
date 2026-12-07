@@ -1583,11 +1583,23 @@ struct PendingPixelImage {
     source: PendingPixelSource,
 }
 
+enum PendingAssetSource {
+    Path(std::path::PathBuf),
+    Bound(Box<BindingRequirement>),
+}
+
 enum PendingElement {
     Static(Box<Element>),
     Group {
         template: Box<Element>,
         children: Vec<PendingElement>,
+    },
+    ImageAsset {
+        template: Box<Element>,
+        source: PendingAssetSource,
+        width: Option<f64>,
+        height: Option<f64>,
+        rendering: crate::composition::ImageRendering,
     },
     Markers(Box<PendingMarkersElement>),
     PixelImage(Box<PendingPixelImage>),
@@ -1610,6 +1622,34 @@ impl PendingElement {
                     .map(|child| child.build(resolver))
                     .collect::<Result<Vec<_>>>()?;
                 template.kind = ElementKind::Group { children: kids };
+                Ok(*template)
+            }
+            Self::ImageAsset {
+                mut template,
+                source,
+                width,
+                height,
+                rendering,
+            } => {
+                let asset = match source {
+                    PendingAssetSource::Path(path) => resolver.asset_path(&path)?,
+                    PendingAssetSource::Bound(requirement) => {
+                        match requirement.content(resolver)?.0 {
+                            crate::composition::DeclaredContent::Fixed(
+                                crate::composition::FixedSource::Image(asset),
+                            ) => asset,
+                            _ => {
+                                unreachable!("Resolver::content validated BindingValueType::Asset")
+                            }
+                        }
+                    }
+                };
+                template.kind = ElementKind::ImageAsset {
+                    asset,
+                    width,
+                    height,
+                    rendering,
+                };
                 Ok(*template)
             }
             Self::Markers(boxed) => {
@@ -1922,16 +1962,19 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
             height,
             rendering,
         } => {
-            let Some(path) = asset.source_path() else {
-                return Err(invalid(
-                    "non-portable in-memory ImageAsset without a local path cannot be exported inline in a portable recipe",
-                ));
-            };
-            let path_str = path.to_str().ok_or_else(|| {
-                invalid("ImageAsset path must be valid UTF-8 for portable recipes")
-            })?;
             t.insert("kind", Value::from("image_asset"));
-            t.insert("asset", Value::from(path_str));
+            if let Some(asset_path) = asset.source_path() {
+                let path_str = asset_path.to_str().ok_or_else(|| {
+                    invalid("ImageAsset path must be valid UTF-8 for portable recipes")
+                })?;
+                t.insert("asset", Value::from(path_str));
+            } else if let Some(cap) = capture {
+                t.insert("asset", cap.independent("asset"));
+            } else {
+                return Err(invalid(
+                    "non-portable in-memory ImageAsset without a local path cannot be encoded inside a decorative tile paint",
+                ));
+            }
             if let Some(w) = width {
                 t.insert("width", w.encode());
             }
@@ -2138,7 +2181,7 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
         t.insert("opacity", op.encode());
     }
     if let Some(bl) = el.blend {
-        t.insert("blend", Value::from(bl.svg_name()));
+        t.insert("blend", Value::from(bl.api_name()));
     }
     if let Some(iso) = el.isolation {
         t.insert("isolation", Value::from(iso.as_str()));
@@ -2166,6 +2209,17 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
     }
     if let Some(vp) = el.viewport {
         t.insert("viewport", vp.encode());
+    }
+    let default_range_effect = matches!(el.kind, ElementKind::ImageAsset { .. })
+        .then_some(crate::elements::GuideRangeEffect::Exclude);
+    if el.range_effect != default_range_effect {
+        if let Some(eff) = el.range_effect {
+            let label = match eff {
+                crate::elements::GuideRangeEffect::Include => "include",
+                crate::elements::GuideRangeEffect::Exclude => "exclude",
+            };
+            t.insert("range_effect", Value::from(label));
+        }
     }
     Ok(Value::from(t))
 }
@@ -2201,6 +2255,7 @@ const MARKERS_ELEMENT_FIELDS: &[&str] = &[
     "offset",
     "rotation",
     "viewport",
+    "range_effect",
 ];
 
 const PIXEL_SCALAR_FIELDS: &[&str] = &[
@@ -2234,6 +2289,7 @@ const PIXEL_SCALAR_FIELDS: &[&str] = &[
     "offset",
     "rotation",
     "viewport",
+    "range_effect",
 ];
 
 const PIXEL_RGBA8_FIELDS: &[&str] = &[
@@ -2263,6 +2319,7 @@ const PIXEL_RGBA8_FIELDS: &[&str] = &[
     "offset",
     "rotation",
     "viewport",
+    "range_effect",
 ];
 
 const PIXEL_COMPONENTS_FIELDS: &[&str] = &[
@@ -2294,6 +2351,7 @@ const PIXEL_COMPONENTS_FIELDS: &[&str] = &[
     "offset",
     "rotation",
     "viewport",
+    "range_effect",
 ];
 
 const FROZEN_ELEMENT_FIELDS: &[&str] = &[
@@ -2311,6 +2369,7 @@ const FROZEN_ELEMENT_FIELDS: &[&str] = &[
     "offset",
     "rotation",
     "viewport",
+    "range_effect",
 ];
 
 fn decode_pixel_extent(item: &Item) -> Result<(f64, f64, f64, f64)> {
@@ -2368,6 +2427,28 @@ fn unwrap_static_element(pending: PendingElement) -> Result<Element> {
             template.kind = ElementKind::Group { children: kids };
             Ok(*template)
         }
+        PendingElement::ImageAsset {
+            mut template,
+            source,
+            width,
+            height,
+            rendering,
+        } => match source {
+            PendingAssetSource::Path(path) => {
+                let asset = crate::composition::ImageAsset::from_path(&path)
+                    .map_err(|e| invalid(format!("image_asset {}: {e}", path.display())))?;
+                template.kind = ElementKind::ImageAsset {
+                    asset,
+                    width,
+                    height,
+                    rendering,
+                };
+                Ok(*template)
+            }
+            PendingAssetSource::Bound(_) => Err(invalid(
+                "data-bound image_asset element cannot appear inside a decorative tile paint",
+            )),
+        },
         PendingElement::Markers(_) => Err(invalid(
             "data-bound markers element cannot appear inside a decorative tile paint",
         )),
@@ -2474,10 +2555,17 @@ fn read_element(
                     | "anchor"
                     | "offset"
                     | "viewport"
+                    | "range_effect"
             )
         })?
     };
     let mut pending_group_kids: Option<Vec<PendingElement>> = None;
+    let mut pending_image_asset: Option<(
+        PendingAssetSource,
+        Option<f64>,
+        Option<f64>,
+        crate::composition::ImageRendering,
+    )> = None;
     let mut pending_markers: Option<(
         PendingAxis,
         PendingAxis,
@@ -2593,9 +2681,26 @@ fn read_element(
             e
         }
         "image_asset" => {
-            let raw = str_field(t, "asset")?;
-            let asset = crate::composition::ImageAsset::from_path(std::path::Path::new(raw))
-                .map_err(|e| invalid(format!("image_asset {raw:?}: {e}")))?;
+            let asset_item = t
+                .get("asset")
+                .ok_or_else(|| invalid("image_asset missing asset"))?;
+            let source = if let Some(raw) = asset_item.as_str() {
+                PendingAssetSource::Path(std::path::PathBuf::from(raw))
+            } else {
+                if !allow_data_bindings {
+                    return Err(invalid(
+                        "data-bound image_asset element cannot appear inside a decorative tile paint",
+                    ));
+                }
+                let req = BindingRequirement::content_role(
+                    asset_item,
+                    format!("{path}.asset"),
+                    BindingValueType::Asset,
+                    fallback,
+                )?;
+                requirements.push(req.clone());
+                PendingAssetSource::Bound(Box::new(req))
+            };
             let width = t.get("width").map(|v| num(v, "width")).transpose()?;
             let height = t.get("height").map(|v| num(v, "height")).transpose()?;
             let rendering = match t.get("rendering").and_then(Item::as_str) {
@@ -2603,19 +2708,10 @@ fn read_element(
                 Some("crisp-edges" | "pixelated") => crate::composition::ImageRendering::CrispEdges,
                 Some(other) => return Err(invalid(format!("unknown image rendering {other:?}"))),
             };
-            let mut e = Element::image_asset(asset);
-            if let ElementKind::ImageAsset {
-                width: ref mut ew,
-                height: ref mut eh,
-                rendering: ref mut er,
-                ..
-            } = e.kind
-            {
-                *ew = width;
-                *eh = height;
-                *er = rendering;
-            }
-            e
+            pending_image_asset = Some((source, width, height, rendering));
+            let mut placeholder = Element::point();
+            placeholder.range_effect = Some(crate::elements::GuideRangeEffect::Exclude);
+            placeholder
         }
         "rect" => Element::rect(
             num(t.get("x").ok_or_else(|| invalid("rect missing x"))?, "x")?,
@@ -2894,8 +2990,31 @@ fn read_element(
     if let Some(off) = t.get("offset") {
         el.offset = Some(pair_f64_decode(off, "offset")?);
     }
+    if let Some(rot) = t.get("rotation") {
+        el.rotation = Some(num(rot, "rotation")?);
+    }
     if let Some(vp) = t.get("viewport") {
         el.viewport = Some(crate::layout::Rect::decode(vp, None)?);
+    }
+    if let Some(re) = t.get("range_effect") {
+        el.range_effect = Some(match re.as_str() {
+            Some("include") => crate::elements::GuideRangeEffect::Include,
+            Some("exclude") => crate::elements::GuideRangeEffect::Exclude,
+            _ => {
+                return Err(invalid(
+                    "element range_effect must be \"include\" or \"exclude\"",
+                ));
+            }
+        });
+    }
+    if let Some((source, width, height, rendering)) = pending_image_asset {
+        return Ok(PendingElement::ImageAsset {
+            template: Box::new(el),
+            source,
+            width,
+            height,
+            rendering,
+        });
     }
     if let Some((x, y, source_rows, symbol)) = pending_markers {
         return Ok(PendingElement::Markers(Box::new(PendingMarkersElement {
@@ -3030,12 +3149,7 @@ fn view_target_schema(ctx: &mut crate::recipe::schema::Schema) -> serde_json::Va
 
 fn axis_options_portable_schema(ctx: &mut crate::recipe::schema::Schema) -> serde_json::Value {
     let pair = crate::recipe::schema::pair(ctx.reference::<f64>());
-    let axis_val = serde_json::json!({
-        "oneOf": [
-            ctx.reference::<f64>(),
-            { "type": "object" }
-        ]
-    });
+    let axis_val = super::axis_bound_schema(ctx);
     serde_json::json!({
         "type": "object",
         "properties": {
@@ -3043,8 +3157,7 @@ fn axis_options_portable_schema(ctx: &mut crate::recipe::schema::Schema) -> serd
             "window": {
                 "oneOf": [
                     { "const": "auto" },
-                    pair,
-                    { "type": "array", "prefixItems": [axis_val, axis_val], "minItems": 2, "maxItems": 2, "items": false }
+                    crate::recipe::schema::pair(axis_val.clone())
                 ]
             },
             "scale": AxisScale::schema(),
@@ -3421,6 +3534,7 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
             ("offset", pair),
             ("rotation", num_val.clone()),
             ("viewport", ctx.reference::<crate::layout::Rect>()),
+            ("range_effect", grammar::choices(&["include", "exclude"])),
         ];
         let variant = |kind: &str,
                        extra: Vec<(&str, serde_json::Value)>,
@@ -3506,7 +3620,13 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
             variant(
                 "image_asset",
                 vec![
-                    ("asset", serde_json::json!({ "type": "string" })),
+                    (
+                        "asset",
+                        grammar::any_of([
+                            serde_json::json!({ "type": "string" }),
+                            content_ref.clone(),
+                        ]),
+                    ),
                     ("width", num_val.clone()),
                     ("height", num_val.clone()),
                     (
@@ -3638,7 +3758,8 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                     "anchor": ctx.reference::<Anchor>(),
                     "offset": grammar::pair(ctx.reference::<f64>()),
                     "rotation": ctx.reference::<f64>(),
-                    "viewport": ctx.reference::<crate::layout::Rect>()
+                    "viewport": ctx.reference::<crate::layout::Rect>(),
+                    "range_effect": grammar::choices(&["include", "exclude"])
                 }
             }),
         ])
@@ -5215,7 +5336,7 @@ fn encode_local_record(rec: &LocalEditRecord, style_only: bool) -> Result<Inline
         t.insert("opacity", v.encode());
     }
     if let Some(b) = rec.blend {
-        t.insert("blend", Value::from(b.svg_name()));
+        t.insert("blend", Value::from(b.api_name()));
     }
     if let Some(i) = rec.isolation {
         t.insert("isolation", Value::from(i.as_str()));

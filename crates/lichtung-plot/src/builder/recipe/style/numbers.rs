@@ -276,6 +276,155 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
     }))
 }
 
+fn is_temporal_type(item: Option<&Item>) -> bool {
+    matches!(
+        item.and_then(Item::as_str),
+        Some("date" | "instant" | "duration")
+    )
+}
+
+fn is_non_numeric_type(item: Option<&Item>) -> bool {
+    item.and_then(Item::as_str) == Some("category") || is_temporal_type(item)
+}
+
+fn transform_targets_secondary(item: Option<&Item>, horizontal: bool) -> bool {
+    let key = if horizontal { "x_axis" } else { "y_axis" };
+    item.and_then(Item::as_table_like)
+        .and_then(|t| t.get(key))
+        .and_then(Item::as_table_like)
+        .and_then(|ax| ax.get("kind"))
+        .and_then(Item::as_str)
+        == Some("secondary")
+}
+
+fn element_has_non_numeric_axis(item: &Item, horizontal: bool, parent_secondary: bool) -> bool {
+    let Some(t) = item.as_table_like() else {
+        return false;
+    };
+    if t.get("visible").and_then(Item::as_bool) == Some(false) {
+        return false;
+    }
+    let secondary = if t.contains_key("transform") {
+        transform_targets_secondary(t.get("transform"), horizontal)
+    } else {
+        parent_secondary
+    };
+    match t.get("kind").and_then(Item::as_str) {
+        Some("markers") if !secondary => {
+            let key = if horizontal { "x_type" } else { "y_type" };
+            is_temporal_type(t.get(key))
+        }
+        Some("group") => t
+            .get("children")
+            .and_then(Item::as_array)
+            .is_some_and(|arr| {
+                arr.iter().any(|child| {
+                    element_has_non_numeric_axis(&Item::Value(child.clone()), horizontal, secondary)
+                })
+            }),
+        _ => false,
+    }
+}
+
+fn axis_has_temporal_spec(source: &dyn TableLike, key: &str) -> bool {
+    let Some(axis) = source
+        .get("axes")
+        .and_then(|item| item.get(key))
+        .and_then(Item::as_table_like)
+    else {
+        return false;
+    };
+    if axis.contains_key("time_generation") {
+        return true;
+    }
+    if axis
+        .get("window")
+        .and_then(Item::as_array)
+        .is_some_and(|arr| arr.iter().any(toml_edit::Value::is_inline_table))
+    {
+        return true;
+    }
+    axis.get("ticks")
+        .and_then(Item::as_array)
+        .is_some_and(|arr| {
+            arr.iter().any(|entry| {
+                entry
+                    .as_inline_table()
+                    .and_then(|tbl| tbl.get("position"))
+                    .is_some_and(toml_edit::Value::is_inline_table)
+            })
+        })
+}
+
+fn drawing_layer_non_numeric(source: &dyn TableLike, horizontal: bool) -> bool {
+    let axis_key = if horizontal { "x_axis" } else { "y_axis" };
+    let type_key = if horizontal { "x_type" } else { "y_type" };
+    let Some(layers) = source.get("added_layers") else {
+        return false;
+    };
+    let check_layer = |layer: &dyn TableLike| -> bool {
+        if layer.get("visible").and_then(Item::as_bool) == Some(false) {
+            return false;
+        }
+        let layer_secondary = layer
+            .get(axis_key)
+            .and_then(Item::as_table_like)
+            .and_then(|ax| ax.get("kind"))
+            .and_then(Item::as_str)
+            == Some("secondary")
+            || transform_targets_secondary(layer.get("transform"), horizontal);
+        match layer.get("kind").and_then(Item::as_str) {
+            Some("authored") => {
+                if !layer_secondary && is_temporal_type(layer.get(type_key)) {
+                    return true;
+                }
+                if let Some(arr) = layer.get("elements").and_then(Item::as_array) {
+                    return arr.iter().any(|el| {
+                        element_has_non_numeric_axis(
+                            &Item::Value(el.clone()),
+                            horizontal,
+                            layer_secondary,
+                        )
+                    });
+                }
+                if let Some(aot) = layer.get("elements").and_then(Item::as_array_of_tables) {
+                    return aot.iter().any(|el| {
+                        element_has_non_numeric_axis(
+                            &Item::Table(el.clone()),
+                            horizontal,
+                            layer_secondary,
+                        )
+                    });
+                }
+                false
+            }
+            Some("scientific") if !layer_secondary => {
+                let sub_input = layer.get("plot").and_then(|p| p.get("input"));
+                is_temporal_type(
+                    sub_input
+                        .and_then(|i| i.get("xy"))
+                        .and_then(|i| i.get(type_key)),
+                ) || (horizontal
+                    && is_temporal_type(
+                        sub_input
+                            .and_then(|i| i.get("wide"))
+                            .and_then(|i| i.get("x_type")),
+                    ))
+            }
+            _ => false,
+        }
+    };
+    if let Some(arr) = layers.as_array() {
+        arr.iter()
+            .filter_map(toml_edit::Value::as_inline_table)
+            .any(|t| check_layer(t))
+    } else if let Some(aot) = layers.as_array_of_tables() {
+        aot.iter().any(|t| check_layer(t))
+    } else {
+        false
+    }
+}
+
 pub(super) fn project(
     source: &dyn TableLike,
     kind: crate::spec::PlotKind,
@@ -283,16 +432,19 @@ pub(super) fn project(
 ) -> Result<()> {
     let input = source.get("input");
     let non_numeric_axis = |mode: &str, field_name: &str| {
-        matches!(
+        is_non_numeric_type(
             input
                 .and_then(|item| item.get(mode))
-                .and_then(|item| item.get(field_name))
-                .and_then(Item::as_str),
-            Some("category" | "date" | "instant" | "duration")
+                .and_then(|item| item.get(field_name)),
         )
     };
-    let non_numeric_x = non_numeric_axis("xy", "x_type") || non_numeric_axis("wide", "x_type");
-    let non_numeric_y = non_numeric_axis("xy", "y_type");
+    let non_numeric_x = non_numeric_axis("xy", "x_type")
+        || non_numeric_axis("wide", "x_type")
+        || (kind == crate::spec::PlotKind::Drawing
+            && (axis_has_temporal_spec(source, "x") || drawing_layer_non_numeric(source, true)));
+    let non_numeric_y = non_numeric_axis("xy", "y_type")
+        || (kind == crate::spec::PlotKind::Drawing
+            && (axis_has_temporal_spec(source, "y") || drawing_layer_non_numeric(source, false)));
     let mut axis_fields = InlineTable::new();
     for (index, key) in ["x", "y"].into_iter().enumerate() {
         if ![Capability::NumericX, Capability::NumericY][index].admits(kind)

@@ -614,18 +614,100 @@ fn array_count(item: &Item) -> Result<usize> {
         .ok_or_else(|| invalid("expected an ordered declaration list"))
 }
 
+fn rebase_asset_string(asset: &mut Item, base: &Path) -> Result<()> {
+    if let Some(path) = asset.as_str() {
+        let path = super::source::rebase(Path::new(path), base);
+        *asset = toml_edit::value(
+            path.to_str()
+                .ok_or_else(|| invalid("asset path requires Unicode"))?,
+        );
+    }
+    Ok(())
+}
+
+fn rebase_paint_assets(item: &mut Item, base: &Path) -> Result<()> {
+    let Some(fields) = item.as_table_like_mut() else {
+        return Ok(());
+    };
+    if fields.get("kind").and_then(Item::as_str) == Some("tile_image") {
+        if let Some(asset) = fields.get_mut("asset") {
+            rebase_asset_string(asset, base)?;
+        }
+    }
+    if let Some(el) = fields.get_mut("element") {
+        rebase_element_assets(el, base)?;
+    }
+    if let Some(paint) = fields.get_mut("paint") {
+        rebase_paint_assets(paint, base)?;
+    }
+    Ok(())
+}
+
+fn rebase_element_assets(item: &mut Item, base: &Path) -> Result<()> {
+    let Some(fields) = item.as_table_like_mut() else {
+        return Ok(());
+    };
+    if fields.get("kind").and_then(Item::as_str) == Some("image_asset") {
+        if let Some(asset) = fields.get_mut("asset") {
+            rebase_asset_string(asset, base)?;
+        }
+    }
+    for paint_key in ["fill", "stroke", "point_outline"] {
+        if let Some(paint) = fields.get_mut(paint_key) {
+            rebase_paint_assets(paint, base)?;
+        }
+    }
+    if let Some(symbol) = fields.get_mut("symbol") {
+        rebase_element_assets(symbol, base)?;
+    }
+    if let Some(children) = fields.get_mut("children") {
+        if let Ok(len) = array_count(children) {
+            for index in 0..len {
+                if let Some(child) = children.get_mut(index) {
+                    rebase_element_assets(child, base)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn rebase_plot_assets(item: &mut Item, base: &Path) -> Result<()> {
+    let Some(fields) = item.as_table_like_mut() else {
+        return Ok(());
+    };
+    if let Some(layers) = fields.get_mut("added_layers") {
+        if let Ok(len) = array_count(layers) {
+            for index in 0..len {
+                if let Some(layer) = layers.get_mut(index).and_then(Item::as_table_like_mut) {
+                    if let Some(elements) = layer.get_mut("elements") {
+                        if let Ok(elen) = array_count(elements) {
+                            for eidx in 0..elen {
+                                if let Some(el) = elements.get_mut(eidx) {
+                                    rebase_element_assets(el, base)?;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(sub_plot) = layer.get_mut("plot") {
+                        rebase_plot_assets(sub_plot, base)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn rebase_content_assets(item: &mut Item, base: &Path) -> Result<()> {
     let fields = item
         .as_table_like_mut()
         .ok_or_else(|| invalid("expected a content declaration"))?;
     if let Some(asset) = fields.get_mut("asset") {
-        if let Some(path) = asset.as_str() {
-            let path = super::source::rebase(Path::new(path), base);
-            *asset = toml_edit::value(
-                path.to_str()
-                    .ok_or_else(|| invalid("asset path requires Unicode"))?,
-            );
-        }
+        rebase_asset_string(asset, base)?;
+    }
+    if let Some(plot) = fields.get_mut("plot") {
+        rebase_plot_assets(plot, base)?;
     }
     if let Some(canvas) = fields.get_mut("canvas") {
         rebase_canvas_assets(canvas, base)?;
@@ -656,6 +738,9 @@ fn rebase_canvas_assets(item: &mut Item, base: &Path) -> Result<()> {
 fn rebase_document_assets(document: &mut DocumentMut, base: &Path) -> Result<()> {
     if let Some(output) = document.get_mut("output") {
         super::run::rebase_output(output, base)?;
+    }
+    if let Some(plot) = document.get_mut("plot") {
+        rebase_plot_assets(plot, base)?;
     }
     if let Some(library) = document
         .get_mut("definitions")

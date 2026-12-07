@@ -814,7 +814,7 @@ const LABEL_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Vec<String>>("y_labels"),
 ];
 
-fn axis_bound_schema(ctx: &mut Schema) -> serde_json::Value {
+pub(crate) fn axis_bound_schema(ctx: &mut Schema) -> serde_json::Value {
     serde_json::json!({
         "oneOf": [
             ctx.reference::<f64>(),
@@ -824,16 +824,7 @@ fn axis_bound_schema(ctx: &mut Schema) -> serde_json::Value {
                 "required": ["date"],
                 "properties": { "date": { "type": "string", "minLength": 1 } }
             },
-            {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["timestamp"],
-                "properties": {
-                    "timestamp": { "type": "string", "minLength": 1 },
-                    "timezone": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "integer", "minimum": -86399, "maximum": 86399 }] },
-                    "fold": { "type": "integer", "minimum": 0, "maximum": 1 }
-                }
-            },
+            crate::recipe::keys::instant_schema(ctx),
             {
                 "type": "object",
                 "additionalProperties": false,

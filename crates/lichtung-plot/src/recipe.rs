@@ -11,7 +11,7 @@ pub(crate) mod declaration;
 mod definitions;
 mod document;
 pub(crate) mod figure;
-mod keys;
+pub(crate) mod keys;
 pub(crate) mod plot_input;
 mod readers;
 pub(crate) mod resolve;

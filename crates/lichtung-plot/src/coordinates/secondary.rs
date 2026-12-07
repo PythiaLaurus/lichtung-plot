@@ -913,22 +913,6 @@ impl AxisOptions {
         }
     }
 
-    /// Return the schema for a portable `AxisTick` entry `[position, label]` or `{position, label}`.
-    pub(crate) fn exact_ticks_schema(ctx: &mut Schema) -> serde_json::Value {
-        serde_json::json!({
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "position": ctx.reference::<f64>(),
-                    "label": { "type": "string" }
-                },
-                "required": ["position", "label"],
-                "additionalProperties": false
-            }
-        })
-    }
-
     pub(crate) fn encode_exact_ticks(ticks: &[AxisTick]) -> Value {
         let mut arr = toml_edit::Array::new();
         for tick in ticks {
@@ -938,24 +922,6 @@ impl AxisOptions {
             arr.push(Value::from(row));
         }
         Value::from(arr)
-    }
-
-    pub(crate) fn decode_exact_ticks(item: &Item) -> Result<Vec<AxisTick>> {
-        let arr = item
-            .as_array()
-            .ok_or_else(|| invalid("exact_ticks must be an array of {position, label} tables"))?;
-        let mut out = Vec::with_capacity(arr.len());
-        for entry in arr {
-            let it = Item::Value(entry.clone());
-            let tbl = table(&it, &["position", "label"])?;
-            let position: f64 = field(tbl, "position", None)?;
-            let label: String = field(tbl, "label", None)?;
-            if !position.is_finite() {
-                return Err(invalid("exact tick position must be finite"));
-            }
-            out.push(AxisTick::new(position, label));
-        }
-        Ok(out)
     }
 }
 
@@ -1249,7 +1215,9 @@ impl SecondaryAxis {
             ),
             grammar::custom("transform", false, UnitTransform::schema),
             grammar::optional::<Text>("label"),
-            grammar::custom("window", false, |ctx| grammar::pair(ctx.reference::<f64>())),
+            grammar::custom("window", false, |ctx| {
+                grammar::pair(crate::builder::recipe::axis_bound_schema(ctx))
+            }),
             grammar::custom("scale", false, |_| AxisScale::schema()),
             grammar::optional::<bool>("reversed"),
             grammar::custom(
@@ -1257,8 +1225,26 @@ impl SecondaryAxis {
                 false,
                 |ctx| serde_json::json!({ "type": "array", "items": grammar::pair(ctx.reference::<f64>()) }),
             ),
-            grammar::custom("exact_ticks", false, AxisOptions::exact_ticks_schema),
+            grammar::custom("exact_ticks", false, |ctx| {
+                serde_json::json!({
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["position", "label"],
+                        "properties": {
+                            "position": crate::builder::recipe::axis_bound_schema(ctx),
+                            "label": { "type": "string" }
+                        }
+                    }
+                })
+            }),
             grammar::custom("generation", false, TickGeneration::schema),
+            grammar::custom(
+                "time_generation",
+                false,
+                crate::coordinates::TimeTicks::schema,
+            ),
             grammar::custom("format", false, NumericFormat::schema),
             grammar::custom("minor_ticks", false, |_| MinorTicks::schema()),
             grammar::custom("minor_format", false, NumericFormat::schema),
@@ -1286,6 +1272,25 @@ impl SecondaryAxis {
         }
         if let Some((lo, hi)) = self.options.window {
             out.insert("window", vec![lo, hi].encode());
+        } else if let Some(tw) = &self.options.temporal_window {
+            let mut arr = toml_edit::Array::new();
+            let (a, b) = match tw {
+                crate::coordinates::time::TemporalWindow::Date(lo, hi) => (
+                    crate::coordinates::AxisValue::Date(*lo),
+                    crate::coordinates::AxisValue::Date(*hi),
+                ),
+                crate::coordinates::time::TemporalWindow::Instant(lo, hi) => (
+                    crate::coordinates::AxisValue::Instant(lo.clone()),
+                    crate::coordinates::AxisValue::Instant(hi.clone()),
+                ),
+                crate::coordinates::time::TemporalWindow::Duration(lo, hi) => (
+                    crate::coordinates::AxisValue::Duration(*lo),
+                    crate::coordinates::AxisValue::Duration(*hi),
+                ),
+            };
+            arr.push(crate::builder::recipe::encode_axis_value(&a)?);
+            arr.push(crate::builder::recipe::encode_axis_value(&b)?);
+            out.insert("window", Value::from(arr));
         }
         if self.options.scale.is_nonlinear() {
             out.insert("scale", self.options.scale.recipe_value()?);
@@ -1302,9 +1307,24 @@ impl SecondaryAxis {
         }
         if let Some(ticks) = &self.options.exact_ticks {
             out.insert("exact_ticks", AxisOptions::encode_exact_ticks(ticks));
+        } else if let Some(tt) = &self.options.temporal_exact_ticks {
+            let mut arr = toml_edit::Array::new();
+            for tick in tt {
+                let mut row = InlineTable::new();
+                row.insert(
+                    "position",
+                    crate::builder::recipe::encode_axis_value(&tick.position)?,
+                );
+                row.insert("label", tick.label.as_str().into());
+                arr.push(Value::from(row));
+            }
+            out.insert("exact_ticks", Value::from(arr));
         }
         if !self.options.generation.is_automatic() {
             out.insert("generation", self.options.generation.recipe_value()?);
+        }
+        if let Some(tg) = &self.options.time_generation {
+            out.insert("time_generation", tg.recipe_value()?);
         }
         if let Some(fmt) = &self.options.format {
             out.insert("format", fmt.recipe_value()?);
@@ -1324,27 +1344,130 @@ impl SecondaryAxis {
         Ok(out.into())
     }
 
+    fn apply_recipe_window(mut self, win: &Item) -> Result<Self> {
+        let arr = win
+            .as_array()
+            .ok_or_else(|| invalid("secondary axis window requires [min, max]"))?;
+        if arr.len() != 2 {
+            return Err(invalid("secondary axis window requires [min, max]"));
+        }
+        let a = crate::builder::recipe::decode_axis_value(&Item::Value(
+            arr.get(0).expect("window[0]").clone(),
+        ))?;
+        let b = crate::builder::recipe::decode_axis_value(&Item::Value(
+            arr.get(1).expect("window[1]").clone(),
+        ))?;
+        match (a, b) {
+            (
+                crate::coordinates::AxisValue::Numeric(lo),
+                crate::coordinates::AxisValue::Numeric(hi),
+            ) => self.limits(lo, hi),
+            (crate::coordinates::AxisValue::Date(lo), crate::coordinates::AxisValue::Date(hi)) => {
+                self.options = self
+                    .options
+                    .temporal_limits(crate::coordinates::time::TemporalWindow::Date(lo, hi))?;
+                Ok(self)
+            }
+            (
+                crate::coordinates::AxisValue::Instant(lo),
+                crate::coordinates::AxisValue::Instant(hi),
+            ) => {
+                self.options = self
+                    .options
+                    .temporal_limits(crate::coordinates::time::TemporalWindow::Instant(lo, hi))?;
+                Ok(self)
+            }
+            (
+                crate::coordinates::AxisValue::Duration(lo),
+                crate::coordinates::AxisValue::Duration(hi),
+            ) => {
+                self.options = self
+                    .options
+                    .temporal_limits(crate::coordinates::time::TemporalWindow::Duration(lo, hi))?;
+                Ok(self)
+            }
+            (lo, hi) => Err(invalid(format!(
+                "secondary axis window endpoints must have matching types; got {} and {}",
+                lo.type_name(),
+                hi.type_name()
+            ))),
+        }
+    }
+
+    fn apply_recipe_exact_ticks(&mut self, ticks: &Item) -> Result<()> {
+        let arr = ticks
+            .as_array()
+            .ok_or_else(|| invalid("secondary axis exact_ticks must be an array"))?;
+        let mut decoded = Vec::with_capacity(arr.len());
+        for entry in arr {
+            let it = Item::Value(entry.clone());
+            let row = table(&it, &["position", "label"])?;
+            let pos = crate::builder::recipe::decode_axis_value(
+                row.get("position")
+                    .ok_or_else(|| invalid("secondary axis exact tick missing position"))?,
+            )?;
+            let lbl: String = field(row, "label", None)?;
+            decoded.push((pos, lbl));
+        }
+        if decoded
+            .iter()
+            .all(|(p, _)| matches!(p, crate::coordinates::AxisValue::Numeric(_)))
+        {
+            let mut numeric = Vec::with_capacity(decoded.len());
+            for (pos, label) in decoded {
+                let value = pos.as_numeric().expect("numeric tick");
+                if !value.is_finite() {
+                    return Err(invalid("exact tick position must be finite"));
+                }
+                numeric.push(AxisTick::new(value, label));
+            }
+            self.options.exact_ticks = Some(numeric);
+            return Ok(());
+        }
+        let first_disc = std::mem::discriminant(&decoded[0].0);
+        if decoded
+            .iter()
+            .any(|(p, _)| std::mem::discriminant(p) != first_disc)
+        {
+            return Err(invalid(
+                "secondary axis exact_ticks cannot mix numeric and different temporal value kinds",
+            ));
+        }
+        self.options.temporal_exact_ticks = Some(
+            decoded
+                .into_iter()
+                .map(
+                    |(position, label)| crate::coordinates::time::TemporalExactTick {
+                        position,
+                        label,
+                    },
+                )
+                .collect(),
+        );
+        Ok(())
+    }
+
+    const RECIPE_FIELDS: &[&str] = &[
+        "side",
+        "kind",
+        "transform",
+        "label",
+        "window",
+        "scale",
+        "reversed",
+        "breaks",
+        "exact_ticks",
+        "generation",
+        "time_generation",
+        "format",
+        "minor_ticks",
+        "minor_format",
+        "visible",
+        "result_unit",
+    ];
+
     pub(crate) fn from_recipe_item(item: &Item) -> Result<Self> {
-        let tbl = table(
-            item,
-            &[
-                "side",
-                "kind",
-                "transform",
-                "label",
-                "window",
-                "scale",
-                "reversed",
-                "breaks",
-                "exact_ticks",
-                "generation",
-                "format",
-                "minor_ticks",
-                "minor_format",
-                "visible",
-                "result_unit",
-            ],
-        )?;
+        let tbl = table(item, Self::RECIPE_FIELDS)?;
         let side_str: String = field(tbl, "side", None)?;
         let side = AxisSide::parse(&side_str)?;
         let kind_str: String = field(tbl, "kind", None)?;
@@ -1373,11 +1496,7 @@ impl SecondaryAxis {
             axis.options.label = Some(Text::decode(label, None)?);
         }
         if let Some(win) = tbl.get("window") {
-            let pair: Vec<f64> = Codec::decode(win, None)?;
-            if pair.len() != 2 {
-                return Err(invalid("secondary axis window requires [min, max]"));
-            }
-            axis = axis.limits(pair[0], pair[1])?;
+            axis = axis.apply_recipe_window(win)?;
         }
         if let Some(scale) = tbl.get("scale") {
             axis = axis.scale(AxisScale::from_recipe_item(scale)?)?;
@@ -1401,10 +1520,15 @@ impl SecondaryAxis {
             axis = axis.breaks(list)?;
         }
         if let Some(ticks) = tbl.get("exact_ticks") {
-            axis.options.exact_ticks = Some(AxisOptions::decode_exact_ticks(ticks)?);
+            axis.apply_recipe_exact_ticks(ticks)?;
         }
         if let Some(gen) = tbl.get("generation") {
             axis.options.generation = TickGeneration::from_recipe_value(gen)?;
+        }
+        if let Some(tg) = tbl.get("time_generation") {
+            axis.options = axis
+                .options
+                .time_generation(crate::coordinates::TimeTicks::from_recipe_value(tg)?);
         }
         if let Some(fmt) = tbl.get("format") {
             axis.options.format = Some(Arc::new(NumericFormat::from_recipe_value(fmt)?));
