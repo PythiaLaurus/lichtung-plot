@@ -689,6 +689,28 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         Ok(())
     }
 
+    fn draw_frozen_text(
+        &mut self,
+        placement: PlannedTextPlacement,
+        plan: &ResolvedTextPlan,
+        fonts: &std::sync::Arc<crate::font::canonical::FrozenFontRegistry>,
+    ) -> Result<(), Error> {
+        fonts
+            .validate_frozen_plan(plan)
+            .map_err(|error| Error::from(error).with_prefix("frozen text capture"))?;
+        self.reserve_call()?;
+        let canonical = CanonicalPlannedText::new_with_fonts(
+            placement,
+            plan,
+            self.height,
+            Some(self.final_stage),
+            Some(std::sync::Arc::clone(fonts)),
+        )?;
+        self.calls
+            .push(PlannedCall::PlannedText(PlannedTextCall { canonical }));
+        Ok(())
+    }
+
     fn draw_rounded_rect(
         &mut self,
         x: f64,
@@ -1028,6 +1050,26 @@ impl Backend for ValidationRecorder {
         Ok(())
     }
 
+    fn draw_frozen_text(
+        &mut self,
+        placement: PlannedTextPlacement,
+        plan: &ResolvedTextPlan,
+        fonts: &std::sync::Arc<crate::font::canonical::FrozenFontRegistry>,
+    ) -> Result<(), Error> {
+        self.ensure_open("draw_frozen_text")?;
+        fonts
+            .validate_frozen_plan(plan)
+            .map_err(|error| Error::from(error).with_prefix("frozen text capture"))?;
+        CanonicalPlannedText::new_with_fonts(
+            placement,
+            plan,
+            self.height,
+            None,
+            Some(std::sync::Arc::clone(fonts)),
+        )?;
+        Ok(())
+    }
+
     fn draw_rounded_rect(
         &mut self,
         x: f64,
@@ -1122,6 +1164,7 @@ null_backend_methods! {
     fn draw_linear_gradient(bounds: PixelRect, start: Point2D, end: Point2D, stops: &[GradientStop]);
     fn draw_text(position: Point2D, text: &str, style: &TextStyle);
     fn draw_planned_text(placement: PlannedTextPlacement, plan: &ResolvedTextPlan);
+    fn draw_frozen_text(placement: PlannedTextPlacement, plan: &ResolvedTextPlan, fonts: &std::sync::Arc<crate::font::canonical::FrozenFontRegistry>);
     fn draw_rounded_rect(x: f64, y: f64, width: f64, height: f64, radius: f64, style: &FillStyle);
     fn draw_bracket(bracket: &SignificanceBracket, style: &BracketStyle);
     fn draw_planned_bracket(call: PlannedSignificanceCall<'_>);

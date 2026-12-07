@@ -4386,3 +4386,341 @@ elements = [{ kind = "rect", x = 1.0, y = 1.0, width = 2.0, height = 2.0, rotati
     };
     assert!(recipe_toml(&rot_plot.get_recipe().unwrap()).contains("rotation = 25"));
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end semantic contract covering frozen native text across add, Layer, Group, Canvas, compose, re-extraction, clipping/opacity, theme isolation, picking, and Recipe bindings"
+)]
+fn round8_frozen_native_text_preserves_fonts_across_entrances_reextract_and_recipe() {
+    use lichtung_plot::composition::Placement;
+    use lichtung_plot::coordinates::{DataClip, Transform2D};
+    use lichtung_plot::elements::{Overlay, Path2D};
+    use lichtung_plot::layout::{Anchor, PlacePoint};
+    use lichtung_plot::style::FillRule;
+    use lichtung_plot::text::{FontFamily, FontStack, TextWeight};
+    use lichtung_plot::theme::TextTheme;
+    use lichtung_plot::{Text, Theme};
+
+    let styled_text = |label: &str, family: &str, size: f64, color: Color, x: f64, y: f64| {
+        let stack = FontStack::new([FontFamily::parse_selection(family).unwrap()]).unwrap();
+        let style = TextTheme::new(stack, color, size, TextWeight::Normal, 1.2).unwrap();
+        Element::text(Text::new(label).style(style))
+            .transform(Transform2D::figure_px())
+            .offset(x, y)
+            .unwrap()
+    };
+
+    // 1. Default text extracted, source dropped, added to empty destination -> exact PNG/SVG match + preserved <text>.
+    let (default_piece, expected_png, expected_svg) = {
+        let src = Plot::drawing()
+            .size(200, 100)
+            .add_with(
+                Element::text("Frozen words")
+                    .transform(Transform2D::figure_px())
+                    .offset(80.0, 40.0)
+                    .unwrap(),
+                Overlay::default().name("words"),
+            )
+            .unwrap();
+        let r = src.element_ref("words").unwrap();
+        let out = src.render().unwrap();
+        let piece = out.drawn_element(&r).unwrap();
+        let png = out.encode(Format::png()).unwrap();
+        let svg = out.encode(Format::svg()).unwrap();
+        (piece, png, svg)
+    };
+    let q_default = Plot::drawing()
+        .size(200, 100)
+        .add(Element::frozen(default_piece.clone()))
+        .unwrap();
+    let q_default_out = q_default.render().unwrap();
+    assert_eq!(
+        q_default_out.encode(Format::png()).unwrap().as_ref(),
+        expected_png.as_ref()
+    );
+    let q_outlined = q_default_out.encode(Format::svg()).unwrap();
+    let q_paths: Vec<&str> = std::str::from_utf8(&q_outlined)
+        .unwrap()
+        .lines()
+        .filter(|l| l.starts_with("<path "))
+        .collect();
+    let exp_paths: Vec<&str> = std::str::from_utf8(&expected_svg)
+        .unwrap()
+        .lines()
+        .filter(|l| l.starts_with("<path "))
+        .collect();
+    assert!(!q_paths.is_empty());
+    assert_eq!(q_paths, exp_paths);
+    let q_preserved = String::from_utf8(
+        q_default_out
+            .encode(Format::svg().preserve_text(true))
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(q_preserved.contains("<text") && q_preserved.contains("Frozen words"));
+
+    // Recipe round-trip with frozen native text binding.
+    let mut rec = q_default.get_recipe().unwrap();
+    assert_eq!(rec.bindings().len(), 1);
+    let old_name = rec.bindings()[0].name().to_owned();
+    rec.rename_binding(&old_name, "kept").unwrap();
+    let rebuilt = rec
+        .build_with(&Bindings::new().bind("kept", &default_piece).unwrap())
+        .unwrap()
+        .render()
+        .unwrap();
+    assert_eq!(
+        rebuilt.encode(Format::png()).unwrap().as_ref(),
+        expected_png.as_ref()
+    );
+    let rebuilt_preserved = String::from_utf8(
+        rebuilt
+            .encode(Format::svg().preserve_text(true))
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(rebuilt_preserved.contains("Frozen words"));
+
+    // 2. Two independent frozen text sources (serif + monospace, independent pair ordinals)
+    //    coexisting with fresh destination sans-serif text under a different root height & theme.
+    let serif_piece = {
+        let s = Plot::drawing()
+            .size(220, 100)
+            .add_with(
+                styled_text(
+                    "Retained serif",
+                    "serif",
+                    15.0,
+                    Color::rgb(180, 20, 30),
+                    110.0,
+                    30.0,
+                ),
+                Overlay::default().name("s"),
+            )
+            .unwrap();
+        let r = s.element_ref("s").unwrap();
+        s.render().unwrap().drawn_element(&r).unwrap()
+    };
+    let mono_piece = {
+        let m = Plot::drawing()
+            .size(220, 100)
+            .add_with(
+                styled_text(
+                    "Retained mono",
+                    "monospace",
+                    13.0,
+                    Color::rgb(20, 110, 40),
+                    110.0,
+                    65.0,
+                ),
+                Overlay::default().name("m"),
+            )
+            .unwrap();
+        let r = m.element_ref("m").unwrap();
+        m.render().unwrap().drawn_element(&r).unwrap()
+    };
+    let hole_clip = Path2D::rect(0.0, 0.0, 280.0, 200.0)
+        .unwrap()
+        .extend_path(&Path2D::rect(5.0, 5.0, 10.0, 10.0).unwrap())
+        .fill_rule(FillRule::EvenOdd);
+    let dest = Plot::drawing()
+        .size(280, 200)
+        .theme(Theme::chi())
+        .add_with(
+            Layer::new([Element::group([
+                Element::frozen(serif_piece.clone()).opacity(0.8).unwrap(),
+                Element::frozen(mono_piece.clone())
+                    .at((140.0, 95.0), Transform2D::figure_px())
+                    .unwrap()
+                    .anchor(Anchor::Center)
+                    .clip(DataClip::Path {
+                        shape: hole_clip.into(),
+                        transform: Some(Transform2D::figure_px()),
+                    }),
+                styled_text(
+                    "New sans",
+                    "sans-serif",
+                    18.0,
+                    Color::rgb(15, 25, 190),
+                    140.0,
+                    150.0,
+                ),
+            ])]),
+            Overlay::default().name("bundle"),
+        )
+        .unwrap();
+    let dest_out = dest.render().unwrap();
+    let dest_preserved = String::from_utf8(
+        dest_out
+            .encode(Format::svg().preserve_text(true))
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    for expected in [
+        "Retained serif",
+        "Retained mono",
+        "New sans",
+        "font-family=\"serif\"",
+        "font-family=\"monospace\"",
+        "font-size=\"15\"",
+        "font-size=\"13\"",
+        "#B4141E",
+        "#146E28",
+    ] {
+        assert!(dest_preserved.contains(expected), "missing {expected}");
+    }
+    let dest_outlined =
+        String::from_utf8(dest_out.encode(Format::svg()).unwrap().to_vec()).unwrap();
+    assert!(dest_outlined.contains("<path") && !dest_outlined.contains("<text"));
+    assert!(!dest_out.encode(Format::png()).unwrap().is_empty());
+
+    // Re-extract mixed bundle and replay across Drawing::add, Canvas::panel, and Output::compose.
+    let bundle_piece = dest_out
+        .drawn_element(&dest.element_ref("bundle").unwrap())
+        .unwrap();
+    let re_add = Plot::drawing()
+        .size(280, 200)
+        .add(Element::frozen(bundle_piece.clone()))
+        .unwrap()
+        .render()
+        .unwrap();
+    let re_canvas = Canvas::grid(1, 1)
+        .unwrap()
+        .size(280, 200)
+        .panel(0, 0, bundle_piece.clone())
+        .unwrap()
+        .render()
+        .unwrap();
+    let base = Plot::drawing().size(280, 200).render().unwrap();
+    let (bx, by) = bundle_piece.origin();
+    let re_compose = base
+        .compose([Placement::at(bundle_piece, PlacePoint::xy(bx, by).unwrap()).unwrap()])
+        .unwrap();
+    let group_compose = base
+        .compose([Placement::at(
+            Element::group([
+                Element::frozen(serif_piece.clone()),
+                Element::frozen(mono_piece),
+            ]),
+            PlacePoint::xy(20.0, 20.0).unwrap(),
+        )
+        .unwrap()])
+        .unwrap();
+    for out in [&re_add, &re_canvas, re_compose.output()] {
+        let svg_text = String::from_utf8(
+            out.encode(Format::svg().preserve_text(true))
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        for label in ["Retained serif", "Retained mono", "New sans"] {
+            assert!(svg_text.contains(label), "missing {label}");
+        }
+        assert!(
+            !String::from_utf8(out.encode(Format::svg()).unwrap().to_vec())
+                .unwrap()
+                .contains("<text")
+        );
+        assert!(!out.encode(Format::png()).unwrap().is_empty());
+    }
+    let gc_text = String::from_utf8(
+        group_compose
+            .output()
+            .encode(Format::svg().preserve_text(true))
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(gc_text.contains("Retained serif") && gc_text.contains("Retained mono"));
+    assert!(!group_compose
+        .output()
+        .encode(Format::png())
+        .unwrap()
+        .is_empty());
+
+    // 3. Scientific Plot::scatter host with axis ticks + frozen text fragment + picking.
+    let scatter = Plot::scatter(
+        NumericValues::new("x", [1.0, 2.0, 3.0]),
+        NumericValues::new("y", [1.0, 4.0, 2.0]),
+    )
+    .size(320, 220)
+    .add_with(
+        Element::frozen(serif_piece)
+            .at((160.0, 110.0), Transform2D::figure_px())
+            .unwrap()
+            .anchor(Anchor::Center),
+        Overlay::default().name("tag"),
+    )
+    .unwrap();
+    let pick_frame = scatter.render_for_picking().unwrap();
+    let tag_layer = scatter.element_ref("tag").unwrap();
+    let tag_ref = scatter
+        .element_ref(ElementQuery::children(&tag_layer).role(ElementRole::Frozen))
+        .unwrap();
+    let tag_el = pick_frame
+        .elements()
+        .iter()
+        .find(|el| el.reference().is_some_and(|r| r == &tag_ref))
+        .expect("frozen text overlay present in PickFrame");
+    let tag_bounds = tag_el
+        .visible_bounds()
+        .expect("frozen text has glyph bounds");
+    assert!(tag_bounds.width() > 5.0 && tag_bounds.height() > 5.0);
+    let hits = pick_frame
+        .hit_test_with_radius(
+            (
+                tag_bounds.left() + tag_bounds.width() * 0.5,
+                tag_bounds.top() + tag_bounds.height() * 0.5,
+            ),
+            6.0,
+        )
+        .unwrap();
+    assert!(
+        hits.iter()
+            .any(|h| h.element().and_then(|e| e.reference()) == Some(&tag_ref)),
+        "expected frozen text hit at glyph bbox center"
+    );
+    let scatter_svg = String::from_utf8(
+        pick_frame
+            .output()
+            .encode(Format::svg().preserve_text(true))
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(scatter_svg.contains("Retained serif"));
+    assert!(!pick_frame
+        .output()
+        .encode(Format::png())
+        .unwrap()
+        .is_empty());
+
+    // 4. Empty clipped text fragment stays known-empty across add without errors.
+    let empty_piece = {
+        let src = Plot::drawing()
+            .size(100, 80)
+            .add_with(
+                Element::text("Offscreen")
+                    .transform(Transform2D::figure_px())
+                    .offset(500.0, 500.0)
+                    .unwrap()
+                    .clip(DataClip::Panel),
+                Overlay::default().name("off"),
+            )
+            .unwrap();
+        let r = src.element_ref("off").unwrap();
+        src.render().unwrap().drawn_element(&r).unwrap()
+    };
+    assert!(empty_piece.is_empty());
+    let empty_dest = Plot::drawing()
+        .size(100, 80)
+        .add(Element::frozen(empty_piece))
+        .unwrap()
+        .render()
+        .unwrap();
+    assert!(!empty_dest.encode(Format::png()).unwrap().is_empty());
+}

@@ -1120,14 +1120,19 @@ pub(crate) fn draw_op_eq(a: &DrawOp, b: &DrawOp) -> bool {
         ) => canon_bits(*o1) == canon_bits(*o2) && b1 == b2 && i1 == i2,
         (DrawOp::Path(p1), DrawOp::Path(p2)) => vector_path_eq(p1, p2),
         (DrawOp::Image(i1), DrawOp::Image(i2)) => inline_image_eq(i1, i2),
-        (DrawOp::Text(t1), DrawOp::Text(t2)) => {
+        (DrawOp::Text { placed: t1, .. }, DrawOp::Text { placed: t2, .. }) => {
             t1.plan.source == t2.plan.source
-                && canon_bits(t1.plan.width()) == canon_bits(t2.plan.width())
-                && canon_bits(t1.plan.height()) == canon_bits(t2.plan.height())
+                && t1.plan.style == t2.plan.style
+                && t1.plan.pair_provenance.weight == t2.plan.pair_provenance.weight
+                && t1.plan.pair_provenance.candidates == t2.plan.pair_provenance.candidates
+                && t1.plan.lines == t2.plan.lines
+                && t1.plan.width_quanta == t2.plan.width_quanta
+                && t1.plan.height_quanta == t2.plan.height_quanta
                 && canon_bits(t1.placement.position.x) == canon_bits(t2.placement.position.x)
                 && canon_bits(t1.placement.position.y) == canon_bits(t2.placement.position.y)
                 && t1.placement.anchor == t2.placement.anchor
                 && t1.placement.origin == t2.placement.origin
+                && t1.placement.reverse_lines == t2.placement.reverse_lines
                 && canon_bits(t1.placement.rotation) == canon_bits(t2.placement.rotation)
         }
         _ => false,

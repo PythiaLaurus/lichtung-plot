@@ -345,6 +345,16 @@ impl PlacedText {
         backend.draw_planned_text(self.placement, &self.plan)
     }
 
+    pub(crate) fn shifted(&self, dx: f64, dy_up: f64) -> Self {
+        let mut placement = self.placement;
+        placement.position.x += dx;
+        placement.position.y += dy_up;
+        Self {
+            plan: self.plan.with_shifted_paint_region(dx, dy_up),
+            placement,
+        }
+    }
+
     pub(crate) fn with_reversed_lines(mut self) -> Self {
         self.placement.reverse_lines = true;
         self
@@ -699,6 +709,21 @@ pub trait Backend {
             &plan.source,
             &planned_text_style(placement, plan)?,
         )
+    }
+
+    /// Draw one immutable text plan verified and backed by its source-owned sealed font registry.
+    #[doc(hidden)]
+    #[allow(
+        private_interfaces,
+        reason = "source-owned frozen font registries are a crate-private renderer contract"
+    )]
+    fn draw_frozen_text(
+        &mut self,
+        placement: PlannedTextPlacement,
+        plan: &ResolvedTextPlan,
+        _fonts: &std::sync::Arc<crate::font::canonical::FrozenFontRegistry>,
+    ) -> Result<(), Error> {
+        self.draw_planned_text(placement, plan)
     }
 
     /// Draw a rounded rectangle. Coordinates are in math-coordinate space

@@ -1208,6 +1208,7 @@ svg_backend_methods! {
     fn draw_polygon(points: &[Point2D], style: &FillStyle);
     fn draw_linear_gradient(bounds: PixelRect, start: Point2D, end: Point2D, stops: &[GradientStop]);
     fn draw_planned_text(placement: PlannedTextPlacement, plan: &ResolvedTextPlan);
+    fn draw_frozen_text(placement: PlannedTextPlacement, plan: &ResolvedTextPlan, fonts: &Arc<FrozenFontRegistry>);
     fn draw_rounded_rect(x: f64, y: f64, width: f64, height: f64, radius: f64, style: &FillStyle);
     fn draw_planned_bracket(call: PlannedSignificanceCall<'_>);
 }
@@ -2558,6 +2559,26 @@ impl<S: SvgSink> SvgSerializer<S> {
         self.draw_canonical_text(&text)
     }
 
+    pub(crate) fn draw_frozen_text(
+        &mut self,
+        placement: PlannedTextPlacement,
+        plan: &ResolvedTextPlan,
+        fonts: &Arc<FrozenFontRegistry>,
+    ) -> Result<(), Error> {
+        self.ensure_begun("draw_frozen_text")?;
+        fonts
+            .validate_frozen_plan(plan)
+            .map_err(|error| Error::from(error).with_prefix("frozen text capture"))?;
+        let text = CanonicalPlannedText::new_with_fonts(
+            placement,
+            plan,
+            self.height,
+            None,
+            Some(Arc::clone(fonts)),
+        )?;
+        self.draw_canonical_text(&text)
+    }
+
     pub(crate) fn draw_canonical_text(&mut self, text: &CanonicalPlannedText) -> Result<(), Error> {
         self.ensure_begun("draw_planned_text")?;
         self.draw_multiline_planned_text(text)
@@ -2759,12 +2780,17 @@ fn apply_replacements<S: SvgSink>(
         outlined.check()?;
         match &replacement.kind {
             ReplacementKind::Text(Some(outline)) if policy.outline => {
-                let environment = fonts.ok_or_else(|| {
-                    Error::Render(
-                        "planned SVG text was serialized without its retained font environment"
-                            .into(),
-                    )
-                })?;
+                let environment = outline
+                    .text
+                    .retained_fonts()
+                    .map(Arc::as_ref)
+                    .or(fonts)
+                    .ok_or_else(|| {
+                        Error::Render(
+                            "planned SVG text was serialized without its retained font environment"
+                                .into(),
+                        )
+                    })?;
                 SvgBackend::outline_planned_line(environment, outline, outlined)?;
             }
             ReplacementKind::Text(_) => {

@@ -18,6 +18,7 @@ use crate::elements::scene::{
     resolve_asset_dimensions, AuthoredLayer, CustomElementContext, CustomElementScope, Element,
     ElementKind,
 };
+use crate::font::canonical::FrozenFontRegistry;
 use crate::layout::{fit, Anchor, PixelRect, Projection};
 use crate::render::backend::{Backend, PlacedText, PlannedTextPlacement, Point2D, TextAnchor};
 use crate::render::geometry::GeometrySnapshot;
@@ -54,7 +55,12 @@ pub(crate) enum DrawOp {
     EndGroup,
     Path(CanonicalVectorPath),
     Image(CanonicalInlineImage),
-    Text(PlacedText),
+    Text {
+        placed: PlacedText,
+        /// Source-owned sealed font registry when carried by a frozen [`DrawnElement`];
+        /// `None` while captured during its originating operation prior to sealing.
+        fonts: Option<Arc<FrozenFontRegistry>>,
+    },
     /// Transient pick-owner scope spliced only during `render_for_picking()`.
     BeginPickOwner(u32),
     /// Closes [`DrawOp::BeginPickOwner`].
@@ -450,7 +456,7 @@ impl AuthoredElementsSnapshot {
         for item in before_primary.iter().chain(after_primary.iter()) {
             if let MeasuredAddedOp::Authored(ops) = item {
                 for op in ops {
-                    if let DrawOp::Text(placed) = op {
+                    if let DrawOp::Text { placed, .. } = op {
                         geometry.text(placed.placement, &placed.plan, Some(root_clip))?;
                     }
                 }
@@ -847,7 +853,13 @@ pub(crate) fn replay_draw_ops(ops: &[DrawOp], backend: &mut dyn Backend) -> Resu
             DrawOp::EndGroup => backend.end_composite_group()?,
             DrawOp::Path(path) => backend.draw_vector_path(path)?,
             DrawOp::Image(img) => backend.draw_inline_image(img)?,
-            DrawOp::Text(placed) => placed.draw(backend)?,
+            DrawOp::Text { placed, fonts } => {
+                if let Some(source_fonts) = fonts {
+                    backend.draw_frozen_text(placed.placement, &placed.plan, source_fonts)?;
+                } else {
+                    placed.draw(backend)?;
+                }
+            }
             DrawOp::BeginPickOwner(owner) => backend.begin_pick_owner(*owner),
             DrawOp::EndPickOwner => backend.end_pick_owner(),
         }
@@ -3131,10 +3143,13 @@ fn emit_element(
                 };
                 let pos_up = Point2D::new(ax + dx_local, (frame.figure_height - ay) + dy_up);
                 let t_start = ops.len();
-                ops.push(DrawOp::Text(PlacedText {
-                    plan,
-                    placement: PlannedTextPlacement::middle(pos_up, anchor_mode, rotation),
-                }));
+                ops.push(DrawOp::Text {
+                    placed: PlacedText {
+                        plan: plan.without_analysis(),
+                        placement: PlannedTextPlacement::middle(pos_up, anchor_mode, rotation),
+                    },
+                    fonts: None,
+                });
                 Ok(Some((t_start, ops.len())))
             };
             if content.is_empty() {
@@ -3516,11 +3531,17 @@ fn emit_element(
                                 }
                                 ops.push(DrawOp::Image(next));
                             }
-                            DrawOp::Text(placed) => {
-                                let mut next = placed.clone();
-                                next.placement.position.x += dx;
-                                next.placement.position.y += y_shift - dy;
-                                ops.push(DrawOp::Text(next));
+                            DrawOp::Text { placed, fonts } => {
+                                let source_fonts = fonts.clone().ok_or_else(|| {
+                                    Error::Render(
+                                        "frozen text capture: frozen text fragment is missing its retained font registry"
+                                            .into(),
+                                    )
+                                })?;
+                                ops.push(DrawOp::Text {
+                                    placed: placed.shifted(dx, y_shift - dy),
+                                    fonts: Some(source_fonts),
+                                });
                             }
                             other => ops.push(other.clone()),
                         }
@@ -4615,10 +4636,13 @@ fn emit_default_layer_text(
             ))
             .map_err(|e| Error::Render(format!("layer text layout: {e:?}").into()))?;
             let pos_up = Point2D::new(ax, (frame.figure_height - ay) + 0.5 * plan.height() + 4.0);
-            ops.push(DrawOp::Text(PlacedText {
-                plan,
-                placement: PlannedTextPlacement::middle(pos_up, TextAnchor::Middle, 0.0),
-            }));
+            ops.push(DrawOp::Text {
+                placed: PlacedText {
+                    plan: plan.without_analysis(),
+                    placement: PlannedTextPlacement::middle(pos_up, TextAnchor::Middle, 0.0),
+                },
+                fonts: None,
+            });
         }
     }
     Ok(())

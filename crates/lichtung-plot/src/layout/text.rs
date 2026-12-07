@@ -380,6 +380,31 @@ impl ResolvedTextPlan {
         }
     }
 
+    /// Return a handle to the immutable text payload without operational layout analysis.
+    pub(crate) fn without_analysis(&self) -> Self {
+        Self(std::sync::Arc::clone(&self.0), None)
+    }
+
+    /// Translate any absolute bottom-up `paint_region` clip by `(dx, dy_up)`, preserving
+    /// the shared immutable shaped text content verbatim.
+    pub(crate) fn with_shifted_paint_region(&self, dx: f64, dy_up: f64) -> Self {
+        let Some(region) = self.paint_region else {
+            return self.without_analysis();
+        };
+        if dx == 0.0 && dy_up == 0.0 {
+            return self.without_analysis();
+        }
+        let [x0, x1, y0, y1] = region.map(f64::from_bits);
+        let mut payload = (*self.0).clone();
+        payload.paint_region = Some([
+            (x0 + dx).to_bits(),
+            (x1 + dx).to_bits(),
+            (y0 + dy_up).to_bits(),
+            (y1 + dy_up).to_bits(),
+        ]);
+        Self(std::sync::Arc::new(payload), None)
+    }
+
     pub(crate) fn freeze_selected(&self) -> FrozenText {
         FrozenText {
             content: std::sync::Arc::clone(&self.content),
@@ -536,6 +561,10 @@ impl ResolvedTextPlan {
     }
     fn payload_mut(&mut self) -> &mut ResolvedTextPayload {
         std::sync::Arc::make_mut(&mut self.0)
+    }
+    #[cfg(test)]
+    pub(crate) fn payload_mut_for_test(&mut self) -> &mut ResolvedTextPayload {
+        self.payload_mut()
     }
     pub(crate) fn with_request(mut self, request: Option<&crate::text::TextLayout>) -> Self {
         if let Some(crate::text::orientation::Orientation::Fixed(angle)) = request

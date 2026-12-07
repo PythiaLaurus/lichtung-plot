@@ -1980,7 +1980,11 @@ impl PickSceneBuilder {
         if alpha <= ALPHA_EPS {
             return;
         }
-        let Some(fonts) = self.fonts.as_ref().map(Arc::clone) else {
+        let Some(fonts) = canonical
+            .retained_fonts()
+            .or(self.fonts.as_ref())
+            .map(Arc::clone)
+        else {
             return;
         };
         let owner = self.current_owner();
@@ -2683,6 +2687,23 @@ impl Backend for PickSceneBuilder {
         plan: &crate::layout::ResolvedTextPlan,
     ) -> Result<()> {
         let canonical = CanonicalPlannedText::new(placement, plan, self.height, None)?;
+        self.emit_planned_text(&canonical);
+        Ok(())
+    }
+
+    fn draw_frozen_text(
+        &mut self,
+        placement: PlannedTextPlacement,
+        plan: &crate::layout::ResolvedTextPlan,
+        fonts: &Arc<FrozenFontRegistry>,
+    ) -> Result<()> {
+        let canonical = CanonicalPlannedText::new_with_fonts(
+            placement,
+            plan,
+            self.height,
+            None,
+            Some(Arc::clone(fonts)),
+        )?;
         self.emit_planned_text(&canonical);
         Ok(())
     }

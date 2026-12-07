@@ -1312,6 +1312,12 @@ pub(crate) struct PreparedFontEnvironment {
     core: Arc<RwLock<CanonicalFontCore>>,
 }
 
+#[derive(Debug, Clone)]
+struct AdmittedFontPair {
+    stack: FontStack,
+    resolved: ResolvedFontPair,
+}
+
 /// The materialized candidate file/face collection. Uniquely owned while open,
 /// shared with Output only after sealing, without index/source/operation state.
 #[derive(Debug)]
@@ -1319,6 +1325,8 @@ pub(crate) struct FrozenFontRegistry {
     files: Vec<RetainedFontFile>,
     faces: Vec<FaceMetadata>,
     issues: Vec<FontScanIssue>,
+    admitted_pairs: Vec<AdmittedFontPair>,
+    sealed: bool,
 }
 
 pub(crate) struct SealedTextVerifier<'a> {
@@ -1432,7 +1440,7 @@ impl OperationContext {
             let mut core = environment
                 .write()
                 .map_err(|_| FontError::Synchronization)?;
-            core.prepared_pairs_sealed = true;
+            core.seal_prepared_pairs()?;
             #[cfg(test)]
             FONT_FINAL_SEALS.with(|calls| calls.set(calls.get() + 1));
         }
@@ -1484,10 +1492,23 @@ impl PreparedFontEnvironment {
     #[cfg(test)]
     pub(crate) fn materialized_snapshot_for_test(&self) -> Arc<FrozenFontRegistry> {
         let core = self.core.read().unwrap();
+        let admitted_pairs = if core.prepared_pairs_sealed {
+            core.fonts.admitted_pairs.clone()
+        } else {
+            core.prepared_pairs
+                .iter()
+                .map(|pair| AdmittedFontPair {
+                    stack: pair.stack.clone(),
+                    resolved: pair.resolved.clone(),
+                })
+                .collect()
+        };
         Arc::new(FrozenFontRegistry {
             files: core.fonts.files.clone(),
             faces: core.fonts.faces.clone(),
             issues: Vec::new(),
+            admitted_pairs,
+            sealed: core.prepared_pairs_sealed,
         })
     }
 
@@ -1506,19 +1527,12 @@ impl PreparedFontEnvironment {
         source: &str,
     ) -> Result<(), FontError> {
         let core = self.core.read().map_err(|_| FontError::Synchronization)?;
-        if core.prepared_pairs_sealed
-            && core.prepared_pairs.iter().any(|pair| {
-                pair.stack.same(stack)
-                    && pair.resolved.provenance == *provenance
-                    && pair.resolved.covers_source(source)
-            })
-        {
-            Ok(())
-        } else {
-            Err(FontError::UnadmittedText {
+        if !core.prepared_pairs_sealed {
+            return Err(FontError::UnadmittedText {
                 pair_ordinal: provenance.pair_ordinal,
-            })
+            });
         }
+        core.fonts.validate_admitted_text(stack, provenance, source)
     }
 
     /// Admit one reached source into this operation before any metric or shaping
@@ -1539,6 +1553,35 @@ impl PreparedFontEnvironment {
                     "cannot replace a prepared font operation",
                 ));
             }
+        }
+        if core.prepared_pairs_sealed {
+            if let Some(pair) =
+                core.fonts.admitted_pairs.iter().find(|pair| {
+                    pair.resolved.provenance.weight == weight && pair.stack.same(stack)
+                })
+            {
+                return if pair.resolved.covers_source(source) {
+                    Ok(pair.resolved.provenance.pair_ordinal)
+                } else {
+                    Err(FontError::PreparedPairAfterSeal {
+                        pair_ordinal: pair.resolved.provenance.pair_ordinal,
+                    })
+                };
+            }
+            let ordinal = core
+                .fonts
+                .admitted_pairs
+                .iter()
+                .map(|pair| pair.resolved.provenance.pair_ordinal)
+                .max()
+                .map_or(Ok(0), |ordinal| {
+                    ordinal
+                        .checked_add(1)
+                        .ok_or(FontError::Arithmetic("font pair ordinal overflow"))
+                })?;
+            return Err(FontError::PreparedPairAfterSeal {
+                pair_ordinal: ordinal,
+            });
         }
         let existing = core
             .prepared_pairs
@@ -1566,17 +1609,6 @@ impl PreparedFontEnvironment {
                         .ok_or(FontError::Arithmetic("font pair ordinal overflow"))
                 })?
         };
-        if core.prepared_pairs_sealed {
-            return if existing
-                .is_some_and(|index| core.prepared_pairs[index].resolved.covers_source(source))
-            {
-                Ok(ordinal)
-            } else {
-                Err(FontError::PreparedPairAfterSeal {
-                    pair_ordinal: ordinal,
-                })
-            };
-        }
         let count = source
             .chars()
             .count()
@@ -1864,6 +1896,14 @@ impl PreparedFontEnvironment {
         weight: RequestedWeight,
     ) -> Result<Option<ResolvedFontPair>, FontError> {
         let core = self.core.read().map_err(|_| FontError::Synchronization)?;
+        if core.prepared_pairs_sealed {
+            for prepared in &core.fonts.admitted_pairs {
+                if prepared.resolved.provenance.weight == weight && prepared.stack.same(stack) {
+                    return prepared.resolved.try_copy(None).map(Some);
+                }
+            }
+            return Ok(None);
+        }
         for prepared in &core.prepared_pairs {
             if prepared.weight == weight && prepared.stack.same(stack) {
                 return prepared.resolved.try_copy(None).map(Some);
@@ -2436,6 +2476,8 @@ impl CanonicalFontCore {
                 files: Vec::new(),
                 faces: Vec::new(),
                 issues: Vec::new(),
+                admitted_pairs: Vec::new(),
+                sealed: false,
             }),
             scalar_presence,
             prepared_pairs: Vec::new(),
@@ -2443,6 +2485,28 @@ impl CanonicalFontCore {
             operation,
             preparation,
         })
+    }
+
+    fn seal_prepared_pairs(&mut self) -> Result<(), FontError> {
+        if self.prepared_pairs_sealed {
+            return Ok(());
+        }
+        let fonts = Arc::get_mut(&mut self.fonts)
+            .ok_or(FontError::Arithmetic("font registry shared before sealing"))?;
+        let mut admitted = Vec::new();
+        admitted
+            .try_reserve_exact(self.prepared_pairs.len())
+            .map_err(|_| FontError::Allocation("sealed admitted font pairs"))?;
+        for pair in self.prepared_pairs.drain(..) {
+            admitted.push(AdmittedFontPair {
+                stack: pair.stack,
+                resolved: pair.resolved,
+            });
+        }
+        fonts.admitted_pairs = admitted;
+        fonts.sealed = true;
+        self.prepared_pairs_sealed = true;
+        Ok(())
     }
 
     fn materialize_matching(
@@ -2573,6 +2637,68 @@ impl CanonicalFontCore {
 }
 
 impl FrozenFontRegistry {
+    /// Verify frozen source coverage and pair provenance against this sealed registry
+    /// without discovering, opening, probing, or shaping fonts.
+    pub(crate) fn validate_admitted_text(
+        &self,
+        stack: &FontStack,
+        provenance: &PairProvenance,
+        source: &str,
+    ) -> Result<(), FontError> {
+        if self.sealed
+            && self.admitted_pairs.iter().any(|pair| {
+                pair.stack.same(stack)
+                    && pair.resolved.provenance == *provenance
+                    && pair.resolved.covers_source(source)
+            })
+        {
+            Ok(())
+        } else {
+            Err(FontError::UnadmittedText {
+                pair_ordinal: provenance.pair_ordinal,
+            })
+        }
+    }
+
+    /// Verify that a retained frozen text plan was admitted by this sealed source
+    /// registry and that every shaped run and glyph references a retained candidate
+    /// face with matching design metrics.
+    pub(crate) fn validate_frozen_plan(
+        &self,
+        plan: &crate::layout::ResolvedTextPlan,
+    ) -> Result<(), FontError> {
+        self.validate_admitted_text(&plan.style.stack, &plan.pair_provenance, &plan.source)?;
+        for line in &plan.lines {
+            for run in &line.runs {
+                let metadata = self
+                    .faces
+                    .iter()
+                    .find(|face| face.identity == run.face)
+                    .ok_or(FontError::UnadmittedText {
+                        pair_ordinal: plan.pair_provenance.pair_ordinal,
+                    })?;
+                if !plan.pair_provenance.candidates.contains(&run.face)
+                    || metadata.metrics.units_per_em != run.units_per_em
+                    || metadata.metrics.ascender != run.design_ascender
+                    || metadata.metrics.descender != run.design_descender
+                    || metadata.metrics.source != run.metric_source
+                {
+                    return Err(FontError::UnadmittedText {
+                        pair_ordinal: plan.pair_provenance.pair_ordinal,
+                    });
+                }
+                for glyph in &run.glyphs {
+                    if glyph.face != run.face {
+                        return Err(FontError::UnadmittedText {
+                            pair_ordinal: plan.pair_provenance.pair_ordinal,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[expect(
         clippy::unnecessary_debug_formatting,
         reason = "diagnostics preserve escaped lossless native paths"

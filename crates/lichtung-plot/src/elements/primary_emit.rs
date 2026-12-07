@@ -2675,18 +2675,24 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 if let Some(w) = r.weight {
                     modified.weight = w;
                 }
-                self.record_drawn_op(DrawOp::Text(PlacedText {
-                    placement,
-                    plan: plan.clone(),
-                }));
+                self.record_drawn_op(DrawOp::Text {
+                    placed: PlacedText {
+                        placement,
+                        plan: plan.without_analysis(),
+                    },
+                    fonts: None,
+                });
                 self.emit_owned(GeometryKind::Text, |b| {
                     b.draw_text(placement.position, &plan.source, &modified)
                 })
             } else {
-                self.record_drawn_op(DrawOp::Text(PlacedText {
-                    placement,
-                    plan: plan.clone(),
-                }));
+                self.record_drawn_op(DrawOp::Text {
+                    placed: PlacedText {
+                        placement,
+                        plan: plan.without_analysis(),
+                    },
+                    fonts: None,
+                });
                 self.emit_owned(GeometryKind::Text, |b| b.draw_planned_text(placement, plan))
             };
             if needs_group {
@@ -2695,12 +2701,38 @@ impl Backend for PrimaryOverrideBackend<'_> {
             return res;
         }
         if self.current_tag().is_some_and(|t| !t.is_chrome) {
-            self.record_drawn_op(DrawOp::Text(PlacedText {
-                placement,
-                plan: plan.clone(),
-            }));
+            self.record_drawn_op(DrawOp::Text {
+                placed: PlacedText {
+                    placement,
+                    plan: plan.without_analysis(),
+                },
+                fonts: None,
+            });
         }
         self.emit_owned(GeometryKind::Text, |b| b.draw_planned_text(placement, plan))
+    }
+
+    fn draw_frozen_text(
+        &mut self,
+        placement: PlannedTextPlacement,
+        plan: &ResolvedTextPlan,
+        fonts: &Arc<crate::font::canonical::FrozenFontRegistry>,
+    ) -> Result<()> {
+        if self.is_suppressed_by_visibility() {
+            return Ok(());
+        }
+        if self.current_tag().is_some_and(|t| !t.is_chrome) {
+            self.record_drawn_op(DrawOp::Text {
+                placed: PlacedText {
+                    placement,
+                    plan: plan.without_analysis(),
+                },
+                fonts: Some(Arc::clone(fonts)),
+            });
+        }
+        self.emit_owned(GeometryKind::Text, |b| {
+            b.draw_frozen_text(placement, plan, fonts)
+        })
     }
 
     fn draw_rounded_rect(

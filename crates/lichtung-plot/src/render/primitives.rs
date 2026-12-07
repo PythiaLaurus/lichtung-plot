@@ -42,18 +42,45 @@ pub(crate) struct CanonicalTextPayload {
     pub(crate) suppressed: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct CanonicalPlannedText(pub(crate) Arc<CanonicalTextPayload>);
+#[derive(Debug, Clone)]
+pub(crate) struct CanonicalPlannedText(
+    pub(crate) Arc<CanonicalTextPayload>,
+    Option<Arc<crate::font::canonical::FrozenFontRegistry>>,
+);
+
+impl PartialEq for CanonicalPlannedText {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
 
 impl CanonicalPlannedText {
+    pub(crate) fn retained_fonts(
+        &self,
+    ) -> Option<&Arc<crate::font::canonical::FrozenFontRegistry>> {
+        self.1.as_ref()
+    }
+
     pub(crate) fn new(
         placement: PlannedTextPlacement,
         plan: &ResolvedTextPlan,
         height: f64,
         stage: Option<&mut FinalStage<'_>>,
     ) -> Result<Self, Error> {
+        Self::new_with_fonts(placement, plan, height, stage, None)
+    }
+
+    pub(crate) fn new_with_fonts(
+        placement: PlannedTextPlacement,
+        plan: &ResolvedTextPlan,
+        height: f64,
+        stage: Option<&mut FinalStage<'_>>,
+        fonts: Option<Arc<crate::font::canonical::FrozenFontRegistry>>,
+    ) -> Result<Self, Error> {
         let canonical = backend::validate_planned_text(placement, plan)?;
-        Self::from_validated(canonical, placement, plan, height, stage)
+        let mut text = Self::from_validated(canonical, placement, plan, height, stage)?;
+        text.1 = fonts;
+        Ok(text)
     }
 
     #[expect(
@@ -192,15 +219,18 @@ impl CanonicalPlannedText {
                 )
             })
             .transpose()?;
-        Ok(Self(Arc::new(CanonicalTextPayload {
-            text: plan.freeze_selected(),
-            center: canonical.position.inverted(height)?,
-            rotation: canonical.rotation,
-            rotation_sin_cos: canonical.rotation.value().to_radians().sin_cos(),
-            lines,
-            clip,
-            suppressed,
-        })))
+        Ok(Self(
+            Arc::new(CanonicalTextPayload {
+                text: plan.freeze_selected(),
+                center: canonical.position.inverted(height)?,
+                rotation: canonical.rotation,
+                rotation_sin_cos: canonical.rotation.value().to_radians().sin_cos(),
+                lines,
+                clip,
+                suppressed,
+            }),
+            None,
+        ))
     }
 }
 

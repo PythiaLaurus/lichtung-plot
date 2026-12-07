@@ -162,7 +162,6 @@ pub struct DrawnElement {
     is_empty: bool,
     pub(crate) ops: Arc<[DrawOp]>,
     pub(crate) source_root_height: f64,
-    fonts: Option<Arc<FrozenFontRegistry>>,
     cached_output: Arc<OnceLock<Output>>,
     source: Option<crate::data::DataSourceInfo>,
 }
@@ -204,7 +203,6 @@ impl DrawnElement {
             is_empty: true,
             ops: Arc::from([]),
             source_root_height,
-            fonts: None,
             cached_output: Arc::new(OnceLock::new()),
             source: None,
         }
@@ -222,15 +220,30 @@ impl DrawnElement {
         role: ElementRole,
         name: Option<Arc<str>>,
         ink_bounds: Option<Rect>,
-        ops: Vec<DrawOp>,
+        mut ops: Vec<DrawOp>,
         source_root_height: f64,
-        fonts: Option<Arc<FrozenFontRegistry>>,
+        fonts: Option<&Arc<FrozenFontRegistry>>,
     ) -> Self {
         let Some(bounds) = ink_bounds else {
             return Self::empty(panel, layer_slot, role, name, source_root_height);
         };
         if bounds.width() <= 0.0 || bounds.height() <= 0.0 || ops.is_empty() {
             return Self::empty(panel, layer_slot, role, name, source_root_height);
+        }
+        // Bind each originating text op to its own sealed source font registry,
+        // preserving earlier embedded fragments' independent registries untouched
+        // and dropping operational layout analysis.
+        for op in &mut ops {
+            if let DrawOp::Text {
+                placed,
+                fonts: op_fonts,
+            } = op
+            {
+                placed.plan = placed.plan.without_analysis();
+                if op_fonts.is_none() {
+                    *op_fonts = fonts.cloned();
+                }
+            }
         }
         Self {
             panel,
@@ -243,7 +256,6 @@ impl DrawnElement {
             is_empty: false,
             ops: ops.into(),
             source_root_height,
-            fonts,
             cached_output: Arc::new(OnceLock::new()),
             source: None,
         }
@@ -356,7 +368,7 @@ impl DrawnElement {
             self.origin_css,
             (self.width, self.height),
             self.source_root_height,
-            self.fonts.clone(),
+            None,
         )?;
         let _ = self.cached_output.set(out.clone());
         Ok(Some(out))
@@ -374,7 +386,7 @@ pub(crate) fn render_ops_to_output(
     origin_css: (f64, f64),
     size: (f64, f64),
     source_root_height: f64,
-    fonts: Option<Arc<FrozenFontRegistry>>,
+    fonts: Option<&Arc<FrozenFontRegistry>>,
 ) -> Result<Output> {
     let (w, h) = size;
     if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
@@ -382,7 +394,7 @@ pub(crate) fn render_ops_to_output(
             "frozen vector fragment dimensions must be finite and positive".into(),
         ));
     }
-    let mut backend = SvgBackend::in_memory_with_frozen_fonts(w, h, fonts);
+    let mut backend = SvgBackend::in_memory_with_frozen_fonts(w, h, fonts.cloned());
     Backend::begin(&mut backend, w, h)?;
     let (ox, oy) = origin_css;
     let needs_shift = ox != 0.0 || oy != 0.0;
@@ -412,10 +424,18 @@ pub(crate) fn render_ops_to_output(
             DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner => {}
             DrawOp::Path(vp) => backend.draw_vector_path(vp)?,
             DrawOp::Image(img) => backend.draw_inline_image(img)?,
-            DrawOp::Text(placed) => {
-                let mut shifted = placed.clone();
-                shifted.placement.position.y += y_shift;
-                shifted.draw(&mut backend)?;
+            DrawOp::Text {
+                placed,
+                fonts: op_fonts,
+            } => {
+                let shifted = placed.shifted(0.0, y_shift);
+                let source_fonts = op_fonts.as_ref().or(fonts).ok_or_else(|| {
+                    Error::Render(
+                        "frozen text capture: frozen text fragment is missing its retained font registry"
+                            .into(),
+                    )
+                })?;
+                backend.draw_frozen_text(shifted.placement, &shifted.plan, source_fonts)?;
             }
         }
     }
@@ -960,7 +980,7 @@ impl DrawnRegistry {
             ink,
             combined,
             root_h,
-            self.fonts.clone(),
+            self.fonts.as_ref(),
         ))
     }
 
@@ -1127,7 +1147,7 @@ impl DrawnRegistry {
             ink_bounds,
             ops,
             entry.source_root_height,
-            self.fonts.clone(),
+            self.fonts.as_ref(),
         ))
     }
 }
@@ -1286,7 +1306,7 @@ pub(crate) fn compute_clipped_ink_bounds(
                     );
                 }
             }
-            DrawOp::Text(placed) => {
+            DrawOp::Text { placed, .. } => {
                 if placed.plan.source.trim().is_empty() {
                     continue;
                 }

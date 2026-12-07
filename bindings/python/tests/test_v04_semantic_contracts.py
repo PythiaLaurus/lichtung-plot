@@ -2891,3 +2891,117 @@ secondary_axes = [{ side = "top", kind = "independent", window = [{ date = "2026
     sec_rebuilt = lp.recipe.Recipe.read(sec_path).build()
     sec_rt = _recipe_toml(sec_rebuilt.get_recipe(), tmp_path, "sec_rt.toml")
     assert "2026-01-01" in sec_rt and "2026-01-05" in sec_rt and "time_generation" in sec_rt
+
+
+def test_round8_frozen_native_text_retains_source_fonts_and_semantics():
+    import gc
+    from xml.etree import ElementTree as ET
+    from lichtung_plot.theme import TextTheme
+
+    def svg_texts(output):
+        root = ET.fromstring(output.encode("svg", preserve_text=True))
+        return [
+            ("".join(n.itertext()), n.attrib.get("font-family", ""), n.attrib.get("font-size", ""))
+            for n in root.iter("{http://www.w3.org/2000/svg}text")
+        ]
+
+    # 1. Detached GC'd default text piece replays byte-identically via direct Drawing.add and Recipe.
+    p = lp.Drawing().size(200, 100).add(
+        Element.text("Frozen words").transform("figure_px").offset(80, 40),
+        name="words",
+    )
+    src_out = p.render()
+    piece = src_out.drawn_element(p.element_ref("words"))
+    expected_png = src_out.encode("png", scale=1)
+    expected_svg = src_out.encode("svg", preserve_text=False)
+    del p, src_out
+    gc.collect()
+
+    q = lp.Drawing().size(200, 100).theme(lp.Theme.publication().with_font_family("monospace")).add(piece, name="re")
+    got = q.render()
+    assert got.encode("png", scale=1) == expected_png
+    got_outlined = got.encode("svg", preserve_text=False).decode("utf-8")
+    exp_outlined = expected_svg.decode("utf-8")
+    got_paths = [ln for ln in got_outlined.splitlines() if ln.startswith("<path ")]
+    exp_paths = [ln for ln in exp_outlined.splitlines() if ln.startswith("<path ")]
+    assert got_paths and got_paths == exp_paths
+    assert any(t == "Frozen words" for t, _, _ in svg_texts(got))
+    assert "<text" not in got_outlined
+
+    rec = q.get_recipe()
+    bs = rec.bindings()
+    assert len(bs) == 1
+    assert rec.build({bs[0].name: piece}).render().encode("png", scale=1) == expected_png
+
+    # 2. Multiple independent frozen fonts + destination native text (pair ordinal collisions & theme isolation).
+    def make_label(label, family, size, color, x, y):
+        st = TextTheme(family=family, color=color, font_size=size, weight="normal", line_height=1.2)
+        return Element.text(lp.Text(label, style=st)).transform("figure_px").offset(x, y)
+
+    p_serif = lp.Drawing().size(240, 120).add(
+        make_label("Retained serif", "serif", 15.0, lp.Color(170, 20, 30), 110, 35),
+        name="t",
+    )
+    serif_piece = p_serif.render().drawn_element(p_serif.element_ref("t"))
+    p_mono = lp.Drawing().size(240, 120).add(
+        make_label("Retained mono", "monospace", 13.0, lp.Color(20, 120, 40), 110, 70),
+        name="t",
+    )
+    mono_piece = p_mono.render().drawn_element(p_mono.element_ref("t"))
+    del p_serif, p_mono
+    gc.collect()
+
+    mix = (
+        lp.Drawing()
+        .size(280, 180)
+        .theme(lp.Theme.chi().with_font_family("monospace"))
+        .add(
+            Layer(
+                Element.group(
+                    [
+                        Element.frozen(serif_piece).opacity(0.85),
+                        Element.frozen(mono_piece).at((140, 90), transform="figure_px").anchor("center"),
+                        make_label("New sans", "sans-serif", 17.0, lp.Color(20, 30, 180), 140, 140),
+                    ]
+                )
+            ),
+            name="bundle",
+        )
+    )
+    mix_out = mix.render()
+    entries = {t: (fam, sz) for t, fam, sz in svg_texts(mix_out)}
+    assert entries["Retained serif"] == ("serif", "15")
+    assert entries["Retained mono"] == ("monospace", "13")
+    assert entries["New sans"] == ("sans-serif", "17")
+    assert b"<text" not in mix_out.encode("svg", preserve_text=False)
+    assert len(mix_out.encode("png", scale=1)) > 0
+
+    # 3. Re-extract mixed group and replay through add, Canvas.panel, and Output.compose.
+    bundle = mix_out.drawn_element(mix.element_ref("bundle"))
+    base = lp.Drawing().size(280, 180).render()
+    for out in (
+        lp.Drawing().size(280, 180).add(bundle).render(),
+        lp.Canvas.grid(1, 1).size(280, 180).panel(0, 0, bundle).render(),
+        base.compose(bundle, at=bundle.origin),
+    ):
+        labels = {t for t, _, _ in svg_texts(out)}
+        assert labels >= {"Retained serif", "Retained mono", "New sans"}
+        assert b"<text" not in out.encode("svg", preserve_text=False)
+        assert len(out.encode("png", scale=1)) > 0
+
+    # Group of frozen text fragments passed directly to Output.compose.
+    grp_comp = base.compose(Element.group([Element.frozen(serif_piece), Element.frozen(mono_piece)]), at=(10, 10))
+    assert {t for t, _, _ in svg_texts(grp_comp)} >= {"Retained serif", "Retained mono"}
+    assert len(grp_comp.encode("png", scale=1)) > 0
+
+    # 4. Exact picking bounds on frozen native text in destination Drawing.
+    frame = q.render_for_picking()
+    re_layer = q.element_ref("re")
+    frozen_refs = q.elements(parent=re_layer, role=lp.elements.ElementRole.FROZEN)
+    assert len(frozen_refs) == 1
+    matches = [el for el in frame.elements if el.reference == frozen_refs[0]]
+    assert len(matches) == 1
+    vb = matches[0].visible_bounds
+    assert vb is not None and vb.width > 5.0 and vb.height > 5.0
+    hits = frame.hit_test(vb.left + vb.width * 0.5, vb.top + vb.height * 0.5, radius=6.0)
+    assert any(h.element is not None and h.element.reference == frozen_refs[0] for h in hits)

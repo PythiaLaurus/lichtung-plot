@@ -621,3 +621,571 @@ fn linux_public_api_ignores_unrelated_name_only_and_freezes_output() {
         fs::read(directory.path().join("matched/first.svg")).unwrap()
     );
 }
+
+fn build_test_font_with_box_glyph(
+    family_name: &str,
+    coverage: &[char],
+    width: i16,
+    height: i16,
+) -> Vec<u8> {
+    let base = build_test_font_with_coverage(family_name, coverage);
+    let mut font_tables = tables(&base);
+    let head = &mut font_tables
+        .iter_mut()
+        .find(|(tag, _)| tag == b"head")
+        .unwrap()
+        .1;
+    set_i16(head, 40, width);
+    set_i16(head, 42, height);
+    let glyf = &mut font_tables
+        .iter_mut()
+        .find(|(tag, _)| tag == b"glyf")
+        .unwrap()
+        .1;
+    set_i16(glyf, 6, width);
+    set_i16(glyf, 8, height);
+    for (offset, value) in [(18, 0), (20, width), (22, 0), (24, -width)] {
+        set_i16(glyf, offset, value);
+    }
+    for (offset, value) in [(26, 0), (28, 0), (30, height), (32, 0)] {
+        set_i16(glyf, offset, value);
+    }
+    build_sfnt(font_tables)
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercises all negative frozen text proof boundaries on one deterministic pair of synthetic fonts"
+)]
+fn frozen_text_validation_rejects_unsealed_wrong_registry_and_tampered_plans() {
+    use crate::elements::drawn::DrawnElement;
+    use crate::elements::{Element, ElementRole, LayerSlot};
+    use crate::layout::{PanelPath, Rect};
+    use crate::orchestrator::elements_draw::DrawOp;
+    use crate::render::backend::{PlacedText, PlannedTextPlacement, Point2D, TextAnchor};
+
+    const FAMILY: &str = "Shared Synthetic Family";
+    let measure_plan = |font_bytes: Vec<u8>, label: &str| {
+        let environment = PreparedFontEnvironment::for_core(
+            CanonicalFontCore::from_generated(
+                vec![font_bytes],
+                &HostGenericNames::default(),
+                FontPreparation::new(),
+                scalar_presence_map(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let style = crate::theme::TextTheme::new(
+            named_stack(&[FAMILY]),
+            crate::Color::rgb(10, 20, 30),
+            14.0,
+            crate::text::TextWeight::Normal,
+            1.2,
+        )
+        .unwrap();
+        let resolved_theme = crate::Theme::publication().resolve().unwrap();
+        let text_service = crate::text::TextService::default();
+        text_service.fonts.set(environment.clone()).unwrap();
+        let request = crate::text::TextRequestContext::new(&resolved_theme, &text_service);
+        let plan = crate::layout::fit::measured(crate::layout::fit::text(
+            &request,
+            label,
+            &style,
+            200.0,
+            crate::text::TextAlignment::Center.into(),
+            "frozen proof test",
+            &crate::layout::fit::FitScope::root(),
+        ))
+        .unwrap();
+        (environment, plan)
+    };
+
+    let v1_bytes = build_test_font_with_box_glyph(FAMILY, &[' ', 'A', 'B'], 500, 700);
+    let v2_bytes = build_test_font_with_box_glyph(FAMILY, &[' ', 'A', 'B'], 300, 450);
+    let (env_v1, plan_v1) = measure_plan(v1_bytes, "A");
+    let (env_v2, plan_v2) = measure_plan(v2_bytes, "A");
+    assert_eq!(plan_v1.pair_provenance.pair_ordinal, 0);
+    assert_eq!(plan_v2.pair_provenance.pair_ordinal, 0);
+    assert_ne!(
+        plan_v1.pair_provenance.candidates,
+        plan_v2.pair_provenance.candidates
+    );
+
+    // Unsealed snapshot must never satisfy frozen text validation.
+    let unsealed_v1 = env_v1.materialized_snapshot_for_test();
+    assert!(matches!(
+        unsealed_v1.validate_frozen_plan(&plan_v1),
+        Err(FontError::UnadmittedText { pair_ordinal: 0 })
+    ));
+
+    let alive_v1 = env_v1.liveness_probe();
+    let op_alive_v1 = env_v1.operation().unwrap().liveness_probe();
+    let analysis_alive_v1 = plan_v1.analysis_liveness_probe();
+    env_v1.operation().unwrap().seal_fonts().unwrap();
+    env_v2.operation().unwrap().seal_fonts().unwrap();
+    let reg_v1 = SealedTextVerifier::new(&env_v1).retain_fonts().unwrap();
+    let reg_v2 = SealedTextVerifier::new(&env_v2).retain_fonts().unwrap();
+
+    // Exact source registry validates; cross-registry (same family & pair_ordinal, different bytes) rejects.
+    assert!(reg_v1.validate_frozen_plan(&plan_v1).is_ok());
+    assert!(reg_v2.validate_frozen_plan(&plan_v2).is_ok());
+    assert!(matches!(
+        reg_v2.validate_frozen_plan(&plan_v1),
+        Err(FontError::UnadmittedText { pair_ordinal: 0 })
+    ));
+    assert!(matches!(
+        reg_v1.validate_frozen_plan(&plan_v2),
+        Err(FontError::UnadmittedText { pair_ordinal: 0 })
+    ));
+    // Unfrozen destination verifier still rejects cross-environment plan.
+    assert!(matches!(
+        SealedTextVerifier::new(&env_v2).validate_measured(&plan_v1),
+        Err(FontError::UnadmittedText { pair_ordinal: 0 })
+    ));
+
+    // Tampered source (uncovered scalar 'B'), tampered run face, tampered glyph face, and tampered metrics all reject.
+    let mut bad_source = plan_v1.without_analysis();
+    bad_source.payload_mut_for_test().source = "AB".to_owned();
+    assert!(matches!(
+        reg_v1.validate_frozen_plan(&bad_source),
+        Err(FontError::UnadmittedText { pair_ordinal: 0 })
+    ));
+
+    let mut bad_run_face = plan_v1.without_analysis();
+    bad_run_face.payload_mut_for_test().lines[0].runs[0].face = plan_v2.lines[0].runs[0].face;
+    assert!(matches!(
+        reg_v1.validate_frozen_plan(&bad_run_face),
+        Err(FontError::UnadmittedText { pair_ordinal: 0 })
+    ));
+
+    let mut bad_glyph_face = plan_v1.without_analysis();
+    bad_glyph_face.payload_mut_for_test().lines[0].runs[0].glyphs[0].face =
+        plan_v2.lines[0].runs[0].face;
+    assert!(matches!(
+        reg_v1.validate_frozen_plan(&bad_glyph_face),
+        Err(FontError::UnadmittedText { pair_ordinal: 0 })
+    ));
+
+    let mut bad_metrics = plan_v1.without_analysis();
+    bad_metrics.payload_mut_for_test().lines[0].runs[0].units_per_em = 2048;
+    assert!(matches!(
+        reg_v1.validate_frozen_plan(&bad_metrics),
+        Err(FontError::UnadmittedText { pair_ordinal: 0 })
+    ));
+
+    // DrawnElement drops operational TextAnalysis / PreparedFontEnvironment / OperationContext.
+    let placement = PlannedTextPlacement::middle(Point2D::new(40.0, 40.0), TextAnchor::Middle, 0.0);
+    let bounds = Some(Rect::new(20.0, 20.0, 40.0, 20.0).unwrap());
+    let piece_v1 = DrawnElement::from_captured(
+        PanelPath::root(),
+        LayerSlot::Added(0),
+        ElementRole::Text,
+        None,
+        bounds,
+        vec![DrawOp::Text {
+            placed: PlacedText {
+                plan: plan_v1.clone(),
+                placement,
+            },
+            fonts: None,
+        }],
+        100.0,
+        Some(&reg_v1),
+    );
+    let piece_v2 = DrawnElement::from_captured(
+        PanelPath::root(),
+        LayerSlot::Added(0),
+        ElementRole::Text,
+        None,
+        bounds,
+        vec![DrawOp::Text {
+            placed: PlacedText {
+                plan: plan_v2.clone(),
+                placement,
+            },
+            fonts: None,
+        }],
+        100.0,
+        Some(&reg_v2),
+    );
+    // Same text, same family name, same advance/position, different font bytes must not compare equal.
+    assert!(!piece_v1.content_eq(&piece_v2));
+
+    // Missing retained registry on a frozen text fragment fails explicitly without fallback.
+    let orphan = DrawnElement::from_captured(
+        PanelPath::root(),
+        LayerSlot::Added(0),
+        ElementRole::Text,
+        None,
+        bounds,
+        vec![DrawOp::Text {
+            placed: PlacedText {
+                plan: plan_v1.without_analysis(),
+                placement,
+            },
+            fonts: None,
+        }],
+        100.0,
+        None,
+    );
+    let err_to_out = orphan.to_output().unwrap_err();
+    assert!(
+        err_to_out
+            .to_string()
+            .contains("missing its retained font registry"),
+        "{err_to_out}"
+    );
+    let err_add = crate::Drawing::new()
+        .size(100, 100)
+        .add(Element::frozen(orphan))
+        .unwrap()
+        .render()
+        .unwrap_err();
+    assert!(
+        err_add
+            .to_string()
+            .contains("missing its retained font registry"),
+        "{err_add}"
+    );
+
+    drop((
+        env_v1,
+        plan_v1,
+        bad_source,
+        bad_run_face,
+        bad_glyph_face,
+        bad_metrics,
+    ));
+    assert!(
+        !alive_v1() && !op_alive_v1() && !analysis_alive_v1(),
+        "DrawnElement must retain only immutable sealed FrozenFontRegistry, not live operation state"
+    );
+    assert!(piece_v1.to_output().unwrap().is_some());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one isolated child-process witness exercises deleted and replaced same-family synthetic fonts across add, Canvas, compose, re-extraction, and picking"
+)]
+fn linux_frozen_drawn_text_survives_deleted_and_replaced_same_family_font_files() {
+    use crate::composition::Placement;
+    use crate::coordinates::Transform2D;
+    use crate::elements::{Element, Overlay};
+    use crate::layout::PlacePoint;
+    use crate::output::Format;
+    use crate::text::TextWeight;
+    use crate::theme::TextTheme;
+    use crate::Text;
+
+    const CHILD: &str = "LICHTUNG_FROZEN_TEXT_CHILD";
+    const FAMILY: &str = "Frozen Ephemeral";
+    const HOST_FAMILY: &str = "Host Fallback Sans";
+
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = PathBuf::from(root);
+        let font_path = root.join("fonts/ephemeral.ttf");
+        let host_bytes = fs::read(root.join("fonts/host_sans.ttf")).unwrap();
+        let v1_bytes = fs::read(root.join("v1.ttf")).unwrap();
+        let v2_bytes = fs::read(root.join("v2.ttf")).unwrap();
+        let host_sha: [u8; 32] = sha2::Sha256::digest(&host_bytes).into();
+        let v1_sha: [u8; 32] = sha2::Sha256::digest(&v1_bytes).into();
+        let v2_sha: [u8; 32] = sha2::Sha256::digest(&v2_bytes).into();
+        assert_ne!(v1_sha, v2_sha);
+        assert_ne!(v1_sha, host_sha);
+        assert_ne!(v2_sha, host_sha);
+
+        let make_text_el = |label: &str, x: f64, y: f64| {
+            let style = TextTheme::new(
+                named_stack(&[FAMILY]),
+                crate::Color::rgb(15, 30, 45),
+                16.0,
+                TextWeight::Normal,
+                1.2,
+            )
+            .unwrap();
+            Element::text(Text::new(label).style(style))
+                .transform(Transform2D::figure_px())
+                .offset(x, y)
+                .unwrap()
+        };
+
+        // 1. Freeze piece_v1 from ephemeral.ttf (V1), then drop source Drawing and Output.
+        fs::write(&font_path, &v1_bytes).unwrap();
+        let (piece_v1, expected_svg, expected_png) = {
+            let src = crate::Drawing::new()
+                .size(200, 100)
+                .add_with(
+                    make_text_el("Frozen words", 80.0, 40.0),
+                    Overlay::default().name("words"),
+                )
+                .unwrap();
+            let eref = src.element_ref("words").unwrap();
+            let out = src.render().unwrap();
+            let piece = out.drawn_element(&eref).unwrap();
+            let svg = out.encode(Format::svg()).unwrap();
+            let png = out.encode(Format::png()).unwrap();
+            (piece, svg, png)
+        };
+
+        // 2. Delete the source font file completely; confirm fresh text requesting the
+        //    deleted family now fails admission while the frozen fragment replays intact.
+        fs::remove_file(&font_path).unwrap();
+        assert!(
+            crate::Drawing::new()
+                .size(200, 100)
+                .add(make_text_el("Frozen words", 80.0, 40.0))
+                .unwrap()
+                .render()
+                .is_err(),
+            "fresh text must fail once ephemeral.ttf is deleted"
+        );
+        super::loading::reset_observations();
+        FONT_OUTLINE_GLYPHS.with(|g| g.borrow_mut().clear());
+
+        let q = crate::Drawing::new()
+            .size(200, 100)
+            .add_with(
+                Element::frozen(piece_v1.clone()),
+                Overlay::default().name("re"),
+            )
+            .unwrap();
+        let q_out = q.render().unwrap();
+        let after_add = super::loading::observations();
+        assert!(
+            after_add
+                .materialized
+                .iter()
+                .all(|(p, _)| p.file_name().and_then(|n| n.to_str()) != Some("ephemeral.ttf")),
+            "replaying frozen text must not reopen deleted ephemeral.ttf: {after_add:#?}"
+        );
+        let q_preserved = String::from_utf8(
+            q_out
+                .encode(Format::svg().preserve_text(true))
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(q_preserved.contains("<text") && q_preserved.contains("Frozen words"));
+        assert!(q_preserved.contains(FAMILY));
+
+        let q_outlined = q_out.encode(Format::svg()).unwrap();
+        let q_outlined_str = std::str::from_utf8(&q_outlined).unwrap();
+        let expected_svg_str = std::str::from_utf8(&expected_svg).unwrap();
+        assert!(q_outlined_str.contains("<path") && !q_outlined_str.contains("<text"));
+        let q_paths: Vec<&str> = q_outlined_str
+            .lines()
+            .filter(|l| l.starts_with("<path "))
+            .collect();
+        let expected_paths: Vec<&str> = expected_svg_str
+            .lines()
+            .filter(|l| l.starts_with("<path "))
+            .collect();
+        assert_eq!(q_paths, expected_paths);
+        assert_eq!(
+            q_out.encode(Format::png()).unwrap().as_ref(),
+            expected_png.as_ref()
+        );
+        FONT_OUTLINE_GLYPHS.with(|glyphs| {
+            let glyphs = glyphs.borrow();
+            assert!(!glyphs.is_empty());
+            assert!(glyphs.iter().all(|(id, _)| id.sha256 == v1_sha));
+        });
+
+        // Picking works without font file on disk using retained source bytes.
+        let pick_frame = q.render_for_picking().unwrap();
+        let picked = pick_frame
+            .elements()
+            .iter()
+            .find(|el| el.visible_bounds().is_some())
+            .expect("frozen text must expose visible glyph picking bounds");
+        let vb = picked.visible_bounds().unwrap();
+        assert!(vb.width() > 0.0 && vb.height() > 0.0);
+        assert!(!pick_frame
+            .hit_test_with_radius(
+                (vb.left() + vb.width() * 0.5, vb.top() + vb.height() * 0.5),
+                4.0,
+            )
+            .unwrap()
+            .is_empty());
+
+        // Re-extract while font file is still absent and replay again.
+        let piece_v1_re = q_out.drawn_element(&q.element_ref("re").unwrap()).unwrap();
+        let r_out = crate::Drawing::new()
+            .size(200, 100)
+            .add(Element::frozen(piece_v1_re))
+            .unwrap()
+            .render()
+            .unwrap();
+        assert_eq!(
+            r_out.encode(Format::png()).unwrap().as_ref(),
+            expected_png.as_ref()
+        );
+
+        // 3. Install V2 under the EXACT SAME family name with different glyph box & SHA-256.
+        fs::write(&font_path, &v2_bytes).unwrap();
+        let piece_v2 = {
+            let src2 = crate::Drawing::new()
+                .size(200, 100)
+                .add_with(
+                    make_text_el("Second V2", 80.0, 75.0),
+                    Overlay::default().name("w2"),
+                )
+                .unwrap();
+            let eref2 = src2.element_ref("w2").unwrap();
+            src2.render().unwrap().drawn_element(&eref2).unwrap()
+        };
+        let mixed = crate::Drawing::new()
+            .size(240, 140)
+            .add_with(
+                Element::group([
+                    Element::frozen(piece_v1),
+                    Element::frozen(piece_v2),
+                    make_text_el("Fresh V2", 100.0, 110.0),
+                ]),
+                Overlay::default().name("mix"),
+            )
+            .unwrap();
+        let mixed_out = mixed.render().unwrap();
+        let mix_preserved = String::from_utf8(
+            mixed_out
+                .encode(Format::svg().preserve_text(true))
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        for label in ["Frozen words", "Second V2", "Fresh V2"] {
+            assert!(mix_preserved.contains(label), "missing {label}");
+        }
+        FONT_OUTLINE_GLYPHS.with(|g| g.borrow_mut().clear());
+        let mix_outlined = mixed_out.encode(Format::svg()).unwrap();
+        assert!(!std::str::from_utf8(&mix_outlined)
+            .unwrap()
+            .contains("<text"));
+        FONT_OUTLINE_GLYPHS.with(|glyphs| {
+            let glyphs = glyphs.borrow();
+            assert!(glyphs.iter().any(|(id, _)| id.sha256 == v1_sha));
+            assert!(glyphs.iter().any(|(id, _)| id.sha256 == v2_sha));
+        });
+
+        // 4. Re-extract the mixed group combining V1 + V2(frozen) + V2(fresh), delete V2 on disk,
+        // and replay via Drawing::add, Canvas::panel, and Output::compose (including wrapped in Group).
+        let re_mix = mixed_out
+            .drawn_element(&mixed.element_ref("mix").unwrap())
+            .unwrap();
+        fs::remove_file(&font_path).unwrap();
+        super::loading::reset_observations();
+
+        let replay_add = crate::Drawing::new()
+            .size(240, 140)
+            .add(Element::frozen(re_mix.clone()))
+            .unwrap()
+            .render()
+            .unwrap();
+        let replay_canvas = crate::Canvas::grid(1, 1)
+            .unwrap()
+            .size(240, 140)
+            .panel(0, 0, re_mix.clone())
+            .unwrap()
+            .render()
+            .unwrap();
+        let base = crate::Drawing::new().size(240, 140).render().unwrap();
+        let (ox, oy) = re_mix.origin();
+        let replay_compose = base
+            .compose([Placement::at(re_mix.clone(), PlacePoint::xy(ox, oy).unwrap()).unwrap()])
+            .unwrap();
+        let replay_compose_group = base
+            .compose([Placement::at(
+                Element::group([Element::frozen(re_mix)]),
+                PlacePoint::xy(ox, oy).unwrap(),
+            )
+            .unwrap()])
+            .unwrap();
+
+        let post_delete = super::loading::observations();
+        assert!(
+            post_delete
+                .materialized
+                .iter()
+                .all(|(p, _)| p.file_name().and_then(|n| n.to_str()) != Some("ephemeral.ttf")),
+            "re-extracted mixed frozen group must not reopen ephemeral.ttf: {post_delete:#?}"
+        );
+        for (idx, out) in [
+            &replay_add,
+            &replay_canvas,
+            replay_compose.output(),
+            replay_compose_group.output(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let preserved = String::from_utf8(
+                out.encode(Format::svg().preserve_text(true))
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap();
+            for label in ["Frozen words", "Second V2", "Fresh V2"] {
+                assert!(preserved.contains(label), "missing {label}");
+            }
+            FONT_OUTLINE_GLYPHS.with(|g| g.borrow_mut().clear());
+            let outlined = out.encode(Format::svg()).unwrap();
+            let outlined_str = std::str::from_utf8(&outlined).unwrap();
+            assert!(!outlined_str.contains("<text"));
+            // Actual finalized outlined SVG contains V1 (500x700) and V2 (300x450)
+            // glyph outlines, never host_sans (400x600).
+            assert!(outlined_str.contains("M0 0L500 0L500 700L0 700L0 0Z"));
+            assert!(outlined_str.contains("M0 0L300 0L300 450L0 450L0 0Z"));
+            assert!(!outlined_str.contains("M0 0L400 0L400 600L0 600L0 0Z"));
+            // replay_compose (idx == 2) shares re_mix's cached outlined Output OnceLock with replay_canvas.
+            if idx != 2 {
+                FONT_OUTLINE_GLYPHS.with(|glyphs| {
+                    let glyphs = glyphs.borrow();
+                    assert!(glyphs.iter().any(|(id, _)| id.sha256 == v1_sha));
+                    assert!(glyphs.iter().any(|(id, _)| id.sha256 == v2_sha));
+                    assert!(glyphs.iter().all(|(id, _)| id.sha256 != host_sha));
+                });
+            }
+            assert!(!out.encode(Format::png()).unwrap().is_empty());
+        }
+        return;
+    }
+
+    let mut coverage: Vec<char> = "Frozen wordsSecond V2Fresh V20".chars().collect();
+    coverage.sort_unstable();
+    coverage.dedup();
+    let mut host_cov: Vec<char> = " 0123456789-.+eE\u{2212}\u{00d7}\u{202f}".chars().collect();
+    host_cov.sort_unstable();
+    host_cov.dedup();
+    let host_font = build_test_font_with_box_glyph(HOST_FAMILY, &host_cov, 400, 600);
+    let v1 = build_test_font_with_box_glyph(FAMILY, &coverage, 500, 700);
+    let v2 = build_test_font_with_box_glyph(FAMILY, &coverage, 300, 450);
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("fonts")).unwrap();
+    fs::write(dir.path().join("fonts/host_sans.ttf"), host_font).unwrap();
+    fs::write(dir.path().join("v1.ttf"), v1).unwrap();
+    fs::write(dir.path().join("v2.ttf"), v2).unwrap();
+    let config = dir.path().join("fonts.conf");
+    fs::write(
+        &config,
+        format!(
+            "<fontconfig><dir>{}</dir><alias><family>sans-serif</family><prefer><family>{HOST_FAMILY}</family></prefer></alias></fontconfig>",
+            dir.path().join("fonts").display()
+        ),
+    )
+    .unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "font::canonical::tests::admission::linux_frozen_drawn_text_survives_deleted_and_replaced_same_family_font_files",
+            "--nocapture",
+        ])
+        .env(CHILD, dir.path())
+        .env("FONTCONFIG_FILE", config)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
