@@ -1738,3 +1738,195 @@ def test_multiscale_guides_owner_layer_slot_forwarding_clear_style_and_gc() -> N
     bad_reg = lp.regression(x=[1.0, 1.0, 1.0], y=[2.0, 3.0, 4.0])
     with pytest.raises((lp.DataError, lp.RenderError)):
         lp.scatter(x=[1.0, 2.0], y=[1.0, 2.0]).size(320, 220).overlay(bad_reg).render()
+
+
+def test_unified_whole_owner_declarations_alpha_gc_and_stubs() -> None:
+    """Whole-owner edits and normal setters share one authoritative state with GC-safe callbacks."""
+    import gc
+    import re
+    import weakref
+    from lichtung_plot.elements import ElementRole, ElementSide
+    from lichtung_plot.layout import Anchor
+    from lichtung_plot.scales import Alpha, ColorChannel, ComponentColorScale, SizeScale, WidthScale
+
+    def _pt_ref(plot: lp.Plot) -> object:
+        return plot.element_ref(parent=plot.element_ref(), role=ElementRole.POINT)
+
+    # 1. Observation alpha edit binds native channel, paints fill-opacity, returns public Alpha.
+    p = lp.scatter(x=[0.0, 1.0, 2.0], y=[1.0, 2.0, 3.0]).size(320, 220)
+    r = _pt_ref(p)
+    p.edit_elements(r, point_alpha=Alpha.observations([0.1, 0.5, 0.9]))
+    assert p.get_point_alpha().get_observations() is not None
+    props = p.element_properties(r)
+    assert isinstance(props.point_alpha, Alpha)
+    assert props.point_alpha.get_observations() is not None
+    svg = p.render().svg_bytes().decode("utf-8")
+    assert 'fill-opacity="0.1"' in svg and 'fill-opacity="0.5"' in svg and 'fill-opacity="0.9"' in svg
+
+    # 2. Fixed whole-owner alpha replaces binding; clear resets to Theme without resurrecting.
+    p.edit_elements(r, point_alpha=0.7)
+    assert p.get_point_alpha().get_fixed() == pytest.approx(0.7)
+    assert p.get_point_alpha().get_observations() is None
+    p.edit_elements(r, point_alpha=None)
+    assert p.get_point_alpha().is_theme()
+    assert p.element_properties(r).point_alpha is None
+
+    # 3. Normal setter replaces earlier whole-owner point_color edit.
+    p2 = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).size(320, 220)
+    p2.edit_elements(_pt_ref(p2), point_color=lp.Color(255, 0, 0))
+    p2.point_color(lp.Color(0, 0, 255))
+    svg2 = p2.render().svg_bytes().decode("utf-8")
+    assert "#0000FF" in svg2.upper() or "rgb(0,0,255)" in svg2
+    assert "#FF0000" not in svg2.upper()
+
+    # 4. Bad observation alpha batch is rejected atomically before commit.
+    p3 = lp.scatter(x=[0.0, 1.0, 2.0], y=[1.0, 2.0, 3.0]).size(320, 220)
+    r3 = _pt_ref(p3)
+    with pytest.raises(lp.DataError):
+        p3.edit_elements(r3, point_size=19.0, point_alpha=Alpha.observations([0.1, 0.5]))
+    assert p3.element_properties(r3).point_size is None
+    assert p3.get_point_alpha().is_theme()
+
+    # 5. Member row_id(42) alpha persists across native binding changes and clear reveals new binding.
+    pm = (
+        lp.scatter(x=[0.0, 1.0, 2.0], y=[1.0, 2.0, 3.0], source_rows=[10, 42, 99])
+        .point_alpha(Alpha.observations([0.1, 0.5, 0.9]))
+        .size(320, 220)
+    )
+    rm = _pt_ref(pm)
+    pm.edit_elements(rm.row_id(42), point_alpha=0.7)
+    pm.point_alpha(Alpha.observations([0.2, 0.4, 0.8]))
+    op_mid = sorted(re.findall(r'fill-opacity="([0-9.]+)"', pm.render().svg_bytes().decode("utf-8")))
+    assert all(x in op_mid for x in ("0.2", "0.7", "0.8"))
+    pm.edit_elements(rm.row_id(42), point_alpha=None)
+    op_after = sorted(re.findall(r'fill-opacity="([0-9.]+)"', pm.render().svg_bytes().decode("utf-8")))
+    assert all(x in op_after for x in ("0.2", "0.4", "0.8"))
+
+    # 6. Alpha.keyed and Alpha.bins materialize in edit_elements and validate against actual keys/edges.
+    bp = lp.boxplot(x=["A", "A", "B", "B"], y=[1.0, 2.0, 3.0, 4.0]).size(320, 220)
+    bp_root = bp.element_ref()
+    bp_box = bp.element_ref(parent=bp_root, role=ElementRole.BOX_BODY)
+    bp_med = bp.element_ref(parent=bp_root, role=ElementRole.MEDIAN)
+    bp.edit_elements(bp_box, fill_alpha=Alpha.keyed([0.3, 0.9], keys={"x": ["A", "B"]}))
+    assert bp.get_fill_alpha().get_keyed() is not None
+    # Joint-root line_alpha on Boxplot: child rejects mapped, root accepts mapped.
+    with pytest.raises(lp.DataError):
+        bp.edit_elements(bp_med, line_alpha=Alpha.keyed([0.4, 0.8], keys={"x": ["A", "B"]}))
+    bp.edit_elements(bp_root, line_alpha=Alpha.keyed([0.4, 0.8], keys={"x": ["A", "B"]}))
+    assert bp.get_line_alpha().get_keyed() is not None
+    with pytest.raises(lp.DataError):
+        bp.edit_elements(bp_box, fill_alpha=Alpha.keyed([0.3], keys={"x": ["MISSING"]}))
+
+    hist = lp.histogram(x=[0.5, 1.5], bins=[0.0, 1.0, 2.0]).size(320, 220)
+    h_bin = hist.element_ref(parent=hist.element_ref(), role=ElementRole.BIN)
+    hist.edit_elements(h_bin, fill_alpha=Alpha.bins([0.25, 0.75], lower=[0.0, 1.0], upper=[1.0, 2.0]))
+    assert hist.get_fill_alpha().get_bins() is not None
+    with pytest.raises(lp.DataError):
+        hist.edit_elements(h_bin, fill_alpha=Alpha.bins([0.25, 0.75], lower=[0.0, 1.5], upper=[1.5, 2.0]))
+
+    # 7. Dumbbell joint-root point_alpha + required endpoint point_color cannot clear.
+    db = lp.dumbbell(
+        category=["A", "B"],
+        left=[1.0, 2.0],
+        right=[3.0, 4.0],
+        left_label="L",
+        left_color=lp.Color(255, 0, 0),
+        right_label="R",
+        right_color=lp.Color(0, 0, 255),
+    ).size(320, 220)
+    db_root = db.element_ref()
+    db_left = db.element_ref(parent=db_root, role=ElementRole.ENDPOINT, side=ElementSide.LEFT)
+    with pytest.raises(lp.DataError):
+        db.edit_elements(db_left, point_alpha=Alpha.observations([0.2, 0.8]))
+    with pytest.raises(lp.DataError):
+        db.edit_elements(db_left, point_color=None)
+    db.edit_elements(db_root, point_alpha=Alpha.observations([0.2, 0.8]))
+    assert db.get_point_alpha().get_observations() is not None
+
+    # 8. Callback GC roots retained across edit_elements, ElementProperties readback, Canvas, and retired on replace/clear.
+    class _Fn:
+        def __init__(self, r_val: int) -> None:
+            self.r_val = r_val
+
+        def __call__(self, u: float | None, v: float | None) -> lp.Color:
+            return lp.Color(self.r_val, 64, 128)
+
+    cb1 = _Fn(200)
+    wr1 = weakref.ref(cb1)
+    ch1 = ColorChannel.components(
+        ([0.0, 1.0], [1.0, 0.0]),
+        ComponentColorScale.from_function(2, cb1),
+    )
+    pg = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).size(240, 180)
+    rg = _pt_ref(pg)
+    pg.edit_elements(rg, point_color=ch1)
+    del ch1, cb1
+    gc.collect()
+    assert wr1() is not None
+    assert pg.render().svg_bytes()
+
+    # Read back via ElementProperties, delete plot, verify readback ColorChannel still keeps cb1 alive!
+    held_props = pg.element_properties(rg)
+    held_ch = held_props.point_color
+    assert held_ch is not None
+    pg.edit_elements(rg, point_color=None)
+    del held_props
+    gc.collect()
+    assert wr1() is not None
+    pg2 = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).size(240, 180)
+    pg2.edit_elements(_pt_ref(pg2), point_color=held_ch)
+    del held_ch
+    gc.collect()
+    assert pg2.render().svg_bytes()
+    # Replace via ordinary setter and verify cb1 is collected.
+    pg2.point_color(lp.Color(10, 20, 30))
+    gc.collect()
+    assert wr1() is None
+
+    # Canvas.edit_elements retains callback roots after GC.
+    cb_c = _Fn(180)
+    wrc = weakref.ref(cb_c)
+    ch_c = ColorChannel.components(
+        ([0.0, 1.0], [0.5, 0.5]),
+        ComponentColorScale.from_function(2, cb_c),
+    )
+    cv = lp.Canvas(1, 1, size=(240, 180))
+    cv.place(0, 0, lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]))
+    cv_pt = cv.element_ref(parent=cv.element_ref(), role=ElementRole.POINT)
+    cv.edit_elements(cv_pt, point_color=ch_c)
+    del ch_c, cb_c
+    gc.collect()
+    assert wrc() is not None
+    assert cv.render().svg_bytes()
+
+    # 9. Anchor.local round-trips cleanly, NumericValues.name preserved, str path_effects rejected, invalid literals raise DataError.
+    dr = lp.drawing().size(240, 180)
+    dr.add(lp.Layer([lp.Element.text("hi").anchor(Anchor.local(0.25, 0.75))]))
+    t_ref = dr.element_ref(parent=dr.element_ref(), role=ElementRole.TEXT)
+    assert dr.element_properties(t_ref).placement_anchor == Anchor.local(0.25, 0.75)
+
+    p_nv = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).size(240, 180)
+    nv = lp.NumericValues("mass_mg", [2.0, 6.0])
+    p_nv.edit_elements(_pt_ref(p_nv), point_size=(nv, SizeScale()))
+    got_sz = p_nv.element_properties(_pt_ref(p_nv)).point_size
+    assert isinstance(got_sz, tuple) and got_sz[0].name == "mass_mg"
+
+    ln_nv = lp.line(x=[0.0, 1.0], y=[1.0, 2.0]).size(240, 180)
+    ln_ref = ln_nv.element_ref(parent=ln_nv.element_ref(), role=ElementRole.LINE)
+    ln_nv.edit_elements(ln_ref, line_width=(lp.NumericValues("flux", [1.0, 4.0]), WidthScale()))
+    got_lw = ln_nv.element_properties(ln_ref).line_width
+    assert isinstance(got_lw, tuple) and got_lw[0].name == "flux"
+
+    with pytest.raises(TypeError):
+        p_nv.edit_elements(_pt_ref(p_nv), path_effects="")  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        p_nv.primary_path_effects("")  # type: ignore[arg-type]
+    with pytest.raises(lp.DataError):
+        ln_nv.edit_elements(ln_ref, line_cap="bogus")  # type: ignore[arg-type]
+    with pytest.raises(lp.DataError):
+        p_nv.edit_elements(_pt_ref(p_nv), blend="bogus")  # type: ignore[arg-type]
+
+    # 10. Style recipe captures fixed point_color/point_size and matches Full->Style projection.
+    ps_src = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).size(240, 180)
+    ps_src.edit_elements(_pt_ref(ps_src), point_color=lp.Color(200, 10, 20), point_size=7.5)
+    assert ps_src.get_recipe(scope="style").to_toml() == ps_src.get_recipe().style().to_toml()

@@ -154,3 +154,51 @@ fn polars_temporal_columns_bind_and_reject_naive_datetime() {
         .render()
         .unwrap();
 }
+
+#[test]
+fn polars_unified_edit_elements_and_native_setters() {
+    use lichtung_plot::elements::{ElementEdit, ElementQuery, ElementRole};
+    use lichtung_plot::output::Format;
+    use lichtung_plot::scales::{AlphaEncoding, AlphaValues, ColorChannel};
+    use lichtung_plot::Color;
+
+    let x = Column::new("x".into(), [0.0_f64, 1.0, 2.0]);
+    let y = Column::new("y".into(), [1.0_f64, 2.0, 3.0]);
+    let sc = crate::Scatter::new(&x, &y).unwrap().size(320, 220);
+    let root = sc.element_ref(ElementQuery::root()).unwrap();
+    let pt = sc
+        .element_ref(ElementQuery::children(&root).role(ElementRole::Point))
+        .unwrap();
+
+    let obs = AlphaEncoding::observations(AlphaValues::new("a", [0.1, 0.5, 0.9]).unwrap());
+    let edited = sc
+        .clone()
+        .edit_elements([pt.clone()], [ElementEdit::point_alpha(Some(obs.clone()))])
+        .unwrap();
+    assert_eq!(edited.get_point_alpha(), &obs);
+    let svg = String::from_utf8(edited.encode(Format::svg()).unwrap().to_vec()).unwrap();
+    assert!(svg.contains("fill-opacity=\"0.1\"") && svg.contains("fill-opacity=\"0.9\""));
+
+    let recolored = sc
+        .clone()
+        .edit_elements(
+            [pt.clone()],
+            [ElementEdit::point_color_fixed(Color::rgb(255, 0, 0))],
+        )
+        .unwrap()
+        .point_color(ColorChannel::fixed(Color::rgb(0, 0, 255)));
+    let svg_blue = String::from_utf8(recolored.encode(Format::svg()).unwrap().to_vec()).unwrap();
+    assert!(svg_blue.contains("#0000FF") || svg_blue.contains("rgb(0,0,255)"));
+    assert!(!svg_blue.contains("#FF0000"));
+
+    let bad = AlphaEncoding::observations(AlphaValues::new("bad", [0.1, 0.5]).unwrap());
+    assert!(sc
+        .edit_elements(
+            [pt],
+            [
+                ElementEdit::point_size(19.0).unwrap(),
+                ElementEdit::point_alpha(Some(bad)),
+            ],
+        )
+        .is_err());
+}

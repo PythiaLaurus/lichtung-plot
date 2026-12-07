@@ -1964,3 +1964,488 @@ at = { x = 10.0, y = 10.0 }
         "non-portable ComponentColorScale inside Layer must fail CompositionPlan::get_recipe"
     );
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "focused cross-cutting semantic regression verifying unified whole-owner declarations across setters, edit_elements, overlays, authored layers, scale_groups, and full/style recipes"
+)]
+fn unified_whole_owner_declarations_alpha_channels_and_recipes() {
+    use lichtung_plot::data::SourceRows;
+    use lichtung_plot::elements::{
+        ElementEdit, ElementEditField, ElementQuery, ElementRole, ElementSide, LayerSlot,
+    };
+    use lichtung_plot::layout::PanelPath;
+    use lichtung_plot::plots::DumbbellEndpoints;
+    use lichtung_plot::recipe::PlotRecipeScope;
+    use lichtung_plot::scales::{
+        AlphaEncoding, AlphaValues, ColorChannel, ScaleChannel, ScaleRef, ScaleShare, SizeScale,
+        WidthScale,
+    };
+    use lichtung_plot::style::{Paint, Stroke, StyleOverride};
+    use lichtung_plot::{CategoryValues, Color, Text};
+
+    let render_svg = |bytes: Vec<u8>| String::from_utf8(bytes).expect("utf8 svg");
+
+    // 1. Observation alpha edit writes native payload.alpha, paints actual fill-opacity, and updates getter.
+    let sc = Plot::scatter(
+        NumericValues::new("x", [0.0, 1.0, 2.0]),
+        NumericValues::new("y", [1.0, 2.0, 3.0]),
+    )
+    .size(320, 220);
+    let sc_root = sc.element_ref(ElementQuery::root()).expect("sc root");
+    let pt = sc
+        .element_ref(ElementQuery::children(&sc_root).role(ElementRole::Point))
+        .expect("point ref");
+    let obs_alpha =
+        AlphaEncoding::observations(AlphaValues::new("a", [0.1, 0.5, 0.9]).expect("alpha vals"));
+    let sc_obs = sc
+        .clone()
+        .edit_elements(
+            [pt.clone()],
+            [ElementEdit::point_alpha(Some(obs_alpha.clone()))],
+        )
+        .expect("obs alpha edit");
+    assert_eq!(sc_obs.get_point_alpha(), &obs_alpha);
+    assert_eq!(
+        sc_obs
+            .element_properties(&pt)
+            .expect("props")
+            .point_alpha()
+            .expect("pa"),
+        Some(obs_alpha.clone())
+    );
+    let svg_obs = render_svg(sc_obs.encode(Format::svg()).expect("svg").to_vec());
+    assert!(svg_obs.contains("fill-opacity=\"0.1\""));
+    assert!(svg_obs.contains("fill-opacity=\"0.5\""));
+    assert!(svg_obs.contains("fill-opacity=\"0.9\""));
+    let full_toml = recipe_toml(&sc_obs.get_recipe().expect("full recipe"));
+    assert!(
+        !full_toml.contains("element_overrides"),
+        "no dual-write in full recipe:\n{full_toml}"
+    );
+
+    // 2. Whole-owner fixed alpha replaces observation binding; clear resets to Theme (no resurrection).
+    let sc_fixed = sc_obs
+        .clone()
+        .edit_elements(
+            [pt.clone()],
+            [ElementEdit::point_alpha(Some(
+                AlphaEncoding::fixed(0.7).expect("0.7"),
+            ))],
+        )
+        .expect("fixed alpha");
+    assert_eq!(sc_fixed.get_point_alpha().get_fixed(), Some(0.7));
+    assert!(sc_fixed.get_point_alpha().get_observations().is_none());
+    let sc_cleared = sc_fixed
+        .edit_elements(
+            [pt.clone()],
+            [ElementEdit::clear(ElementEditField::PointAlpha)],
+        )
+        .expect("clear alpha");
+    assert!(sc_cleared.get_point_alpha().is_theme());
+    assert_eq!(
+        sc_cleared
+            .element_properties(&pt)
+            .expect("props")
+            .point_alpha()
+            .expect("pa"),
+        None
+    );
+
+    // 3. Normal setter replaces earlier whole-owner edit_elements color write.
+    let red = Color::rgb(255, 0, 0);
+    let blue = Color::rgb(0, 0, 255);
+    let sc_red = sc
+        .clone()
+        .edit_elements([pt.clone()], [ElementEdit::point_color_fixed(red)])
+        .expect("red edit");
+    let sc_blue = sc_red.point_color(ColorChannel::fixed(blue));
+    let svg_blue = render_svg(sc_blue.encode(Format::svg()).expect("svg").to_vec());
+    assert!(svg_blue.contains("#0000FF") || svg_blue.contains("rgb(0,0,255)"));
+    assert!(!svg_blue.contains("#FF0000") && !svg_blue.contains("rgb(255,0,0)"));
+
+    // 4. Atomic batch failure: mismatched observation alpha + point_size(19.0) leaves state untouched.
+    let bad_alpha =
+        AlphaEncoding::observations(AlphaValues::new("bad", [0.1, 0.5]).expect("bad alpha"));
+    assert!(sc
+        .clone()
+        .edit_elements(
+            [pt.clone()],
+            [
+                ElementEdit::point_size(19.0).expect("sz"),
+                ElementEdit::point_alpha(Some(bad_alpha)),
+            ],
+        )
+        .is_err());
+
+    // 5. Member row_id(42) fixed alpha persists across native binding update, and clear reveals new binding.
+    let sc_rows = sc
+        .clone()
+        .source_rows(SourceRows::new([10, 42, 99]).expect("sr"))
+        .point_alpha(obs_alpha)
+        .expect("pa1");
+    let rows_root = sc_rows
+        .element_ref(ElementQuery::root())
+        .expect("rows root");
+    let pt_rows = sc_rows
+        .element_ref(ElementQuery::children(&rows_root).role(ElementRole::Point))
+        .expect("pt_rows");
+    let row42 = pt_rows.row_id(42);
+    let sc_m = sc_rows
+        .edit_elements(
+            [row42.clone()],
+            [ElementEdit::point_alpha(Some(
+                AlphaEncoding::fixed(0.7).expect("0.7"),
+            ))],
+        )
+        .expect("row42 alpha")
+        .point_alpha(AlphaEncoding::observations(
+            AlphaValues::new("a2", [0.2, 0.4, 0.8]).expect("a2"),
+        ))
+        .expect("pa2");
+    let svg_m = render_svg(sc_m.encode(Format::svg()).expect("svg").to_vec());
+    assert!(svg_m.contains("fill-opacity=\"0.2\""));
+    assert!(svg_m.contains("fill-opacity=\"0.7\""));
+    assert!(svg_m.contains("fill-opacity=\"0.8\""));
+    let sc_m_clr = sc_m
+        .edit_elements([row42], [ElementEdit::clear(ElementEditField::PointAlpha)])
+        .expect("clear row42");
+    let svg_m_clr = render_svg(sc_m_clr.encode(Format::svg()).expect("svg").to_vec());
+    assert!(svg_m_clr.contains("fill-opacity=\"0.2\""));
+    assert!(svg_m_clr.contains("fill-opacity=\"0.4\""));
+    assert!(svg_m_clr.contains("fill-opacity=\"0.8\""));
+
+    // 6. Mapped rejection on non-owning roles (Line::Point point_color/point_size, Trajectory::Line line_width).
+    let line = Plot::line(
+        NumericValues::new("x", [0.0, 1.0, 2.0]),
+        NumericValues::new("y", [1.0, 2.0, 3.0]),
+    )
+    .show_markers(true)
+    .size(320, 220);
+    let line_root = line.element_ref(ElementQuery::root()).expect("lr");
+    let line_pt = line
+        .element_ref(ElementQuery::children(&line_root).role(ElementRole::Point))
+        .expect("lp");
+    assert!(line
+        .clone()
+        .edit_elements(
+            [line_pt.clone()],
+            [ElementEdit::point_color(ColorChannel::numeric(
+                NumericValues::new("c", [1.0, 2.0, 3.0]),
+            ))],
+        )
+        .is_err());
+    assert!(line
+        .clone()
+        .edit_elements(
+            [line_pt],
+            [ElementEdit::point_size_mapped(
+                NumericValues::new("s", [1.0, 2.0, 3.0]),
+                SizeScale::default(),
+            )],
+        )
+        .is_err());
+    let traj = Plot::trajectory(
+        NumericValues::new("x", [0.0, 1.0]),
+        NumericValues::new("y", [0.0, 1.0]),
+        CategoryValues::new("g", ["A", "A"]).expect("g"),
+    );
+    let traj_root = traj.element_ref(ElementQuery::root()).expect("tr");
+    let traj_line = traj
+        .element_ref(ElementQuery::children(&traj_root).role(ElementRole::Line))
+        .expect("tl");
+    assert!(traj
+        .edit_elements(
+            [traj_line],
+            [ElementEdit::line_width_mapped(
+                NumericValues::new("w", [1.0, 2.0]),
+                WidthScale::default(),
+            )],
+        )
+        .is_err());
+
+    // 7. Line::Line stroke clears line_width, and line_width set after stroke overrides width.
+    let line_child = line
+        .element_ref(ElementQuery::children(&line_root).role(ElementRole::Line))
+        .expect("lc");
+    let l1 = line
+        .clone()
+        .edit_elements(
+            [line_child.clone()],
+            [ElementEdit::line_width(7.0).expect("lw")],
+        )
+        .expect("set lw")
+        .edit_elements(
+            [line_child.clone()],
+            [ElementEdit::stroke(StyleOverride::Set(
+                Stroke::new(red, 3.0).expect("st"),
+            ))],
+        )
+        .expect("set stroke");
+    assert_eq!(
+        l1.element_properties(&line_child)
+            .unwrap()
+            .line_width()
+            .unwrap(),
+        Some(3.0)
+    );
+    assert!(l1
+        .element_properties(&line_child)
+        .unwrap()
+        .line_width_mapped()
+        .unwrap()
+        .is_none());
+    let l2 = l1
+        .edit_elements([line_child], [ElementEdit::line_width(9.0).expect("lw9")])
+        .expect("set lw9");
+    let l2_svg = render_svg(l2.encode(Format::svg()).expect("svg").to_vec());
+    assert!(
+        l2_svg.contains("stroke-width=\"9\""),
+        "expected width 9 over stroke:\n{l2_svg}"
+    );
+
+    // 8. Joint-root alpha on Dumbbell (root accepts mapped PointAlpha, endpoint rejects mapped and rejects Clear point_color).
+    let db = Plot::dumbbell(
+        CategoryValues::new("cat", ["A", "B"]).expect("cat"),
+        NumericValues::new("l", [1.0, 2.0]),
+        NumericValues::new("r", [3.0, 4.0]),
+        DumbbellEndpoints::new("Before", red, "After", blue).expect("ep"),
+    );
+    let db_root = db.element_ref(ElementQuery::root()).expect("dbr");
+    let db_left = db
+        .element_ref(
+            ElementQuery::children(&db_root)
+                .role(ElementRole::Endpoint)
+                .side(ElementSide::Left),
+        )
+        .expect("dbl");
+    let db_alpha = AlphaEncoding::observations(AlphaValues::new("a", [0.3, 0.9]).expect("a"));
+    assert!(db
+        .clone()
+        .edit_elements(
+            [db_left.clone()],
+            [ElementEdit::point_alpha(Some(db_alpha.clone()))],
+        )
+        .is_err());
+    assert!(db
+        .clone()
+        .edit_elements(
+            [db_left.clone()],
+            [ElementEdit::clear(ElementEditField::PointColor)],
+        )
+        .is_err());
+    let db_ok = db
+        .edit_elements(
+            [db_root],
+            [ElementEdit::point_alpha(Some(db_alpha.clone()))],
+        )
+        .expect("root joint alpha")
+        .edit_elements(
+            [db_left.clone()],
+            [ElementEdit::point_color_fixed(Color::rgb(0, 128, 0))],
+        )
+        .expect("left fixed color");
+    assert_eq!(db_ok.get_point_alpha(), &db_alpha);
+    assert_eq!(
+        db_ok
+            .element_properties(&db_left)
+            .unwrap()
+            .point_color()
+            .unwrap()
+            .and_then(|c| c.fixed_color()),
+        Some(Color::rgb(0, 128, 0))
+    );
+
+    // 9. Structural final-state validation: edge_color while point_outline disabled fails atomically.
+    let sc_no_outline = sc.clone().hide_point_outline();
+    assert!(sc_no_outline
+        .edit_elements(
+            [pt.clone()],
+            [ElementEdit::edge_color(Some(ColorChannel::fixed(red)))],
+        )
+        .is_err());
+
+    // 10. Style recipe captures fixed point_color/point_size, equals projected full style, and protects mapped target.
+    let sc_styled = sc
+        .clone()
+        .edit_elements(
+            [pt.clone()],
+            [
+                ElementEdit::point_color_fixed(red),
+                ElementEdit::point_size(6.5).expect("6.5"),
+            ],
+        )
+        .expect("styled");
+    let style_rec = sc_styled
+        .get_recipe_with_scope(PlotRecipeScope::Style)
+        .expect("style");
+    let proj_rec = sc_styled
+        .get_recipe()
+        .expect("full")
+        .style()
+        .expect("project");
+    assert_eq!(recipe_toml(&style_rec), recipe_toml(&proj_rec));
+    let target_plain = sc.clone().apply_style(&style_rec).expect("apply style");
+    assert_eq!(
+        target_plain
+            .element_properties(&pt)
+            .unwrap()
+            .point_size()
+            .unwrap(),
+        Some(6.5)
+    );
+    let target_mapped = sc.clone().point_size(
+        NumericValues::new("s", [1.0, 2.0, 3.0]),
+        SizeScale::default(),
+    );
+    assert!(
+        target_mapped.apply_style(&style_rec).is_err(),
+        "fixed point_size style must not overwrite mapped target"
+    );
+
+    // 11. Independent scientific overlay row count validated against overlay (2 rows), not host (3 rows).
+    let ov = Plot::scatter(
+        NumericValues::new("ox", [0.0, 1.0]),
+        NumericValues::new("oy", [1.0, 2.0]),
+    );
+    let hosted = sc.clone().overlay(ov).expect("overlay");
+    let ov_root = hosted
+        .elements(ElementQuery::root())
+        .expect("roots")
+        .into_iter()
+        .nth(1)
+        .expect("ov root");
+    let ov_pt = hosted
+        .element_ref(ElementQuery::children(&ov_root).role(ElementRole::Point))
+        .expect("ov pt");
+    assert!(hosted
+        .clone()
+        .edit_elements(
+            [ov_pt.clone()],
+            [ElementEdit::point_alpha(Some(AlphaEncoding::observations(
+                AlphaValues::new("a3", [0.1, 0.5, 0.9]).unwrap(),
+            )))],
+        )
+        .is_err());
+    hosted
+        .edit_elements(
+            [ov_pt],
+            [ElementEdit::point_alpha(Some(AlphaEncoding::observations(
+                AlphaValues::new("a2", [0.2, 0.8]).unwrap(),
+            )))],
+        )
+        .expect("2-row overlay accepts 2-row alpha");
+
+    // 12. AuthoredLayer Text element rejects Clear and preserves style via replace_from; hatch_spacing rejected on solid fill.
+    let txt_el = Element::text(
+        Text::new("old").style(
+            lichtung_plot::Theme::publication()
+                .typography()
+                .get_root()
+                .get_title()
+                .clone(),
+        ),
+    );
+    let rect_el = Element::rect(0.0, 0.0, 1.0, 1.0)
+        .expect("rect")
+        .fill(Paint::solid(red));
+    let drawing = Plot::drawing()
+        .add(Layer::new([txt_el, rect_el]))
+        .expect("add");
+    let draw_root = drawing.element_ref(ElementQuery::root()).unwrap();
+    let txt_ref = drawing
+        .element_ref(ElementQuery::children(&draw_root).role(ElementRole::Text))
+        .unwrap();
+    let rect_ref = drawing
+        .element_ref(ElementQuery::children(&draw_root).role(ElementRole::Rectangle))
+        .unwrap();
+    assert!(drawing
+        .clone()
+        .edit_elements(
+            [txt_ref.clone()],
+            [ElementEdit::clear(ElementEditField::Text)],
+        )
+        .is_err());
+    let d_upd = drawing
+        .clone()
+        .edit_elements([txt_ref.clone()], [ElementEdit::text(Text::new("new"))])
+        .expect("text replace");
+    let t_after = d_upd
+        .element_properties(&txt_ref)
+        .unwrap()
+        .text()
+        .unwrap()
+        .unwrap();
+    assert_eq!(t_after.as_str(), "new");
+    assert!(
+        t_after.get_style().is_some(),
+        "source-only Text edit must preserve existing style"
+    );
+    assert!(drawing
+        .edit_elements([rect_ref], [ElementEdit::hatch_spacing(4.0).unwrap()])
+        .is_err());
+
+    // 13. Intra-plot ScaleGroup refreshed & dangling clear rejected atomically by edit_elements.
+    let sc_a = sc.point_color(ColorChannel::numeric(NumericValues::new(
+        "c",
+        [0.0, 5.0, 10.0],
+    )));
+    let sc_b = Plot::scatter(
+        NumericValues::new("x2", [0.0, 1.0]),
+        NumericValues::new("y2", [1.0, 2.0]),
+    )
+    .point_color(ColorChannel::numeric(NumericValues::new(
+        "c2",
+        [10.0, 20.0],
+    )));
+    let grouped = sc_a
+        .overlay(sc_b)
+        .expect("ov")
+        .scale_group_with(
+            ScaleShare::Domain,
+            [
+                ScaleRef::at(
+                    PanelPath::root(),
+                    LayerSlot::Primary,
+                    ScaleChannel::PointColor,
+                ),
+                ScaleRef::at(
+                    PanelPath::root(),
+                    LayerSlot::Added(0),
+                    ScaleChannel::PointColor,
+                ),
+            ],
+        )
+        .expect("sg");
+    let g_root = grouped.elements(ElementQuery::root()).unwrap()[0].clone();
+    let g_pt = grouped
+        .element_ref(ElementQuery::children(&g_root).role(ElementRole::Point))
+        .unwrap();
+    assert!(
+        grouped
+            .clone()
+            .edit_elements(
+                [g_pt.clone()],
+                [ElementEdit::clear(ElementEditField::PointColor)],
+            )
+            .is_err(),
+        "clearing a scale_group member channel must fail atomically"
+    );
+    let grouped_upd = grouped
+        .edit_elements(
+            [g_pt],
+            [ElementEdit::point_color(ColorChannel::numeric(
+                NumericValues::new("c", [0.0, 15.0, 50.0]),
+            ))],
+        )
+        .expect("retrain shared domain");
+    assert_eq!(
+        grouped_upd.get_scale(&ScaleRef::at(
+            PanelPath::root(),
+            LayerSlot::Primary,
+            ScaleChannel::PointColor,
+        )),
+        Some((0.0, 50.0))
+    );
+}
