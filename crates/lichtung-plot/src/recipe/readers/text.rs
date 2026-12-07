@@ -246,6 +246,14 @@ fn json_value<'a>(raw: &RawValue, name: &str) -> Result<BindingObject<'a>> {
         .first()
         .is_some_and(|value| value.get().starts_with('['))
     {
+        let first_row: Vec<&RawValue> =
+            serde_json::from_str(rows[0].get()).map_err(|error| json_error(&error))?;
+        if first_row
+            .first()
+            .is_some_and(|value| value.get().starts_with('['))
+        {
+            return json_rgba8(&rows);
+        }
         let mut width = None;
         let mut flat = Vec::new();
         let mut negative_zero = Vec::new();
@@ -289,6 +297,66 @@ fn json_value<'a>(raw: &RawValue, name: &str) -> Result<BindingObject<'a>> {
     };
     RawKeyValues::nullable(name, values)
         .map(|values| BindingObject::keys_with_integer_zero(values, dtype, negative_zero))
+}
+
+fn json_rgba8<'a>(rows: &[&RawValue]) -> Result<BindingObject<'a>> {
+    let height = rows.len();
+    let mut width: Option<usize> = None;
+    let mut bytes = Vec::new();
+    for (row_idx, row) in rows.iter().enumerate() {
+        crate::operation::checkpoint()?;
+        let cols: Vec<&RawValue> =
+            serde_json::from_str(row.get()).map_err(|error| json_error(&error))?;
+        if let Some(expected) = width.replace(cols.len()) {
+            if expected != cols.len() {
+                return Err(invalid(format!(
+                    "JSON RGBA8 row {row_idx} has inconsistent width {}; expected {expected}",
+                    cols.len(),
+                )));
+            }
+        }
+        if bytes.is_empty() && !cols.is_empty() {
+            let total = height
+                .checked_mul(cols.len())
+                .and_then(|n| n.checked_mul(4))
+                .ok_or_else(|| invalid("JSON RGBA8 pixel grid size overflow"))?;
+            crate::data::source::reserve_source(&mut bytes, total)?;
+        }
+        for (col_idx, px) in cols.iter().enumerate() {
+            if !px.get().starts_with('[') {
+                return Err(invalid(format!(
+                    "JSON RGBA8 pixel at row {row_idx}, col {col_idx} must be a 4-byte array"
+                )));
+            }
+            let channels: Vec<&RawValue> =
+                serde_json::from_str(px.get()).map_err(|error| json_error(&error))?;
+            if channels.len() != 4 {
+                return Err(invalid(format!(
+                    "JSON RGBA8 pixel at row {row_idx}, col {col_idx} must have 4 channels; got {}",
+                    channels.len()
+                )));
+            }
+            for ch in channels {
+                let text = ch.get();
+                if text.starts_with('-')
+                    || text.contains(['.', 'e', 'E'])
+                    || !text.bytes().all(|b| b.is_ascii_digit())
+                    || text.is_empty()
+                {
+                    return Err(invalid(format!(
+                        "JSON RGBA8 channel at row {row_idx}, col {col_idx} must be an integer in 0..=255; got {text}"
+                    )));
+                }
+                let byte = text.parse::<u8>().map_err(|_| {
+                    invalid(format!(
+                        "JSON RGBA8 channel at row {row_idx}, col {col_idx} out of range 0..=255; got {text}"
+                    ))
+                })?;
+                bytes.push(byte);
+            }
+        }
+    }
+    BindingObject::rgba8(width.unwrap_or(0), height, bytes)
 }
 
 fn json_scalar(value: &RawValue) -> Result<Option<RawKey>> {

@@ -255,6 +255,69 @@ pub(super) fn missing(value: &Bound<'_, PyAny>, expected_shape: &[usize]) -> PyR
     Ok(result)
 }
 
+pub(crate) fn numpy_rgba8(value: &Bound<'_, PyAny>) -> PyResult<(usize, usize, Vec<u8>)> {
+    let py = value.py();
+    let np = PyModule::import(py, "numpy")?;
+    let ma = np.getattr("ma")?;
+    if value.is_instance(&ma.getattr("MaskedArray")?)? {
+        return Err(crate::data_error(
+            "RGBA8 pixel array cannot be a MaskedArray; encode transparency in the alpha channel",
+        ));
+    }
+    let raw_shape = value.getattr("shape")?.extract::<Vec<usize>>()?;
+    let [height, width, channels] = raw_shape.as_slice() else {
+        return Err(PyTypeError::new_err(
+            "RGBA8 pixel array must have shape [height, width, 4]",
+        ));
+    };
+    let untyped = value.cast::<PyUntypedArray>()?;
+    if untyped.shape() != raw_shape.as_slice() {
+        return Err(crate::data_error(
+            "NumPy rank/shape metadata changed during preparation",
+        ));
+    }
+    let kind = dtype(untyped.dtype().as_any())?;
+    if kind != Some(Dtype::U8) {
+        return Err(PyTypeError::new_err(
+            "three-dimensional RGBA8 pixel array requires uint8 dtype",
+        ));
+    }
+    if *height == 0 || *width == 0 {
+        return Err(crate::data_error(format!(
+            "rgba8 pixel grid dimensions must be positive; got {width}x{height}"
+        )));
+    }
+    if *channels != 4 {
+        return Err(crate::data_error(format!(
+            "rgba8 pixel array must have 4 channels (R, G, B, A); got {channels}"
+        )));
+    }
+    let array = value.cast::<PyArrayDyn<u8>>()?;
+    let byte_len = height
+        .checked_mul(*width)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| crate::data_error("rgba8 pixel grid size overflow"))?;
+    let guard = array.try_readonly()?;
+    let view = guard.as_array();
+    if view.shape() != [*height, *width, 4] {
+        return Err(crate::data_error(
+            "NumPy rank/shape metadata changed during preparation",
+        ));
+    }
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(byte_len)
+        .map_err(|error| crate::data_error(format!("rgba8 pixel reservation: {error}")))?;
+    for r in 0..*height {
+        for c in 0..*width {
+            for ch in 0..4 {
+                bytes.push(view[[r, c, ch]]);
+            }
+        }
+    }
+    Ok((*width, *height, bytes))
+}
+
 pub(super) fn numpy(value: &Bound<'_, PyAny>) -> PyResult<(Scratch, usize)> {
     numpy_with_dtype(value, None)
 }

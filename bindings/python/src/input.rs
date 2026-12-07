@@ -618,6 +618,70 @@ pub(crate) fn category(value: &Bound<'_, PyAny>, role: &str) -> PyResult<Categor
     CategoryValues::nullable(role, values).map_err(crate::native_error)
 }
 
+pub(crate) type PixelNumericGrid = (usize, usize, Vec<Option<f64>>);
+
+pub(crate) fn extract_pixel_numeric_grid(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Option<PixelNumericGrid>> {
+    if instance(value, "numpy", "ndarray")? {
+        let (scratch, rank) = array::numpy(value)?;
+        if rank != 2 {
+            return Err(crate::data_error(format!(
+                "numeric PixelData array must be two-dimensional; got rank {rank}"
+            )));
+        }
+        let grid = scratch.numeric()?;
+        let (rows, cols) = grid.dim();
+        let mut flat = Vec::new();
+        let total = rows
+            .checked_mul(cols)
+            .ok_or_else(|| crate::data_error("numeric PixelData size overflow"))?;
+        flat.try_reserve_exact(total)
+            .map_err(|error| crate::data_error(format!("pixel grid reservation: {error}")))?;
+        for r in 0..rows {
+            for c in 0..cols {
+                flat.push(grid[[r, c]]);
+            }
+        }
+        return Ok(Some((rows, cols, flat)));
+    }
+    if instance(value, "pandas", "DataFrame")? || instance(value, "polars", "DataFrame")? {
+        let source = binding::Source::new(value)?;
+        let (rows, cols) = source.shape();
+        if rows == 0 || cols == 0 {
+            return Err(crate::data_error(format!(
+                "numeric PixelData table must be non-empty; got [{rows}, {cols}]"
+            )));
+        }
+        let mut columns = Vec::with_capacity(cols);
+        for j in 0..cols {
+            columns.push(source.numpy_column(j, array::Role::Numeric)?.numeric()?);
+        }
+        let total = rows
+            .checked_mul(cols)
+            .ok_or_else(|| crate::data_error("numeric PixelData size overflow"))?;
+        let mut flat = Vec::new();
+        flat.try_reserve_exact(total)
+            .map_err(|error| crate::data_error(format!("pixel grid reservation: {error}")))?;
+        for r in 0..rows {
+            for col in &columns {
+                flat.push(col[[r, 0]]);
+            }
+        }
+        return Ok(Some((rows, cols, flat)));
+    }
+    Ok(None)
+}
+
+pub(crate) fn extract_pixel_rgba8_array(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Option<(usize, usize, Vec<u8>)>> {
+    if instance(value, "numpy", "ndarray")? {
+        return array::numpy_rgba8(value).map(Some);
+    }
+    Ok(None)
+}
+
 pub(crate) fn ticks(
     value: &Bound<'_, PyAny>,
 ) -> PyResult<Vec<AxisTick<lichtung_plot::coordinates::AxisValue>>> {

@@ -131,10 +131,6 @@ impl InterpolationStage {
 /// scale or direct straight-alpha `RGBA8` texels (`01a` / `04`).
 #[derive(Debug, Clone)]
 #[non_exhaustive]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "PixelData::Scalar stores optional ContinuousColorScale inline as part of the public enum surface"
-)]
 pub enum PixelData {
     /// `[height, width]` row-major scalar values with explicit missingness (`None`).
     Scalar {
@@ -156,6 +152,8 @@ pub enum PixelData {
         stage: InterpolationStage,
         /// Color used for missing/non-finite cells (default transparent).
         missing_color: Color,
+        #[doc(hidden)]
+        source: Option<crate::data::DataSourceInfo>,
     },
     /// `[height, width, 4]` row-major straight `RGBA8` pixels (never trains a scalar scale).
     Rgba8 {
@@ -171,6 +169,8 @@ pub enum PixelData {
         origin: ImageOrigin,
         /// Resampling filter.
         sampling: ImageSampling,
+        #[doc(hidden)]
+        source: Option<crate::data::DataSourceInfo>,
     },
     /// Ordered `[height, width]` row-major scientific component grids mapped through [`ComponentColorScale`] (`22a`).
     Components {
@@ -188,6 +188,8 @@ pub enum PixelData {
         origin: ImageOrigin,
         /// Resampling filter.
         sampling: ImageSampling,
+        #[doc(hidden)]
+        sources: Vec<Option<crate::data::DataSourceInfo>>,
     },
 }
 
@@ -241,6 +243,7 @@ impl PixelData {
             sampling: ImageSampling::Nearest,
             stage: InterpolationStage::Rgba,
             missing_color: Color::TRANSPARENT,
+            source: None,
         })
     }
 
@@ -273,6 +276,7 @@ impl PixelData {
             extent: None,
             origin: ImageOrigin::Upper,
             sampling: ImageSampling::Nearest,
+            source: None,
         })
     }
 
@@ -342,6 +346,7 @@ impl PixelData {
             }
             components.push(vals);
         }
+        let source_count = components.len();
         Ok(Self::Components {
             width,
             height,
@@ -350,6 +355,7 @@ impl PixelData {
             extent: None,
             origin: ImageOrigin::Upper,
             sampling: ImageSampling::Nearest,
+            sources: vec![None; source_count],
         })
     }
 
@@ -502,6 +508,47 @@ impl PixelData {
             Self::Scalar { sampling, .. }
             | Self::Rgba8 { sampling, .. }
             | Self::Components { sampling, .. } => sampling,
+        }
+    }
+
+    /// Attach retained recipe source provenance to a `Scalar` or `Rgba8` grid.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_source(mut self, info: crate::data::DataSourceInfo) -> Self {
+        match &mut self {
+            Self::Scalar { source, .. } | Self::Rgba8 { source, .. } => *source = Some(info),
+            Self::Components { .. } => {}
+        }
+        self
+    }
+
+    /// Attach ordered per-component recipe source provenance to a `Components` grid.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_component_sources(
+        mut self,
+        infos: Vec<Option<crate::data::DataSourceInfo>>,
+    ) -> Self {
+        if let Self::Components {
+            components,
+            sources,
+            ..
+        } = &mut self
+        {
+            if infos.len() == components.len() {
+                *sources = infos;
+            }
+        }
+        self
+    }
+
+    pub(crate) fn is_portable(&self) -> bool {
+        match self {
+            Self::Scalar { color_scale, .. } => color_scale
+                .as_ref()
+                .is_none_or(ContinuousColorScale::is_portable),
+            Self::Rgba8 { .. } => true,
+            Self::Components { scale, .. } => scale.is_portable(),
         }
     }
 
@@ -915,6 +962,7 @@ impl PixelData {
                     sampling: sm1,
                     stage: st1,
                     missing_color: m1,
+                    ..
                 },
                 Self::Scalar {
                     width: w2,
@@ -926,6 +974,7 @@ impl PixelData {
                     sampling: sm2,
                     stage: st2,
                     missing_color: m2,
+                    ..
                 },
             ) => {
                 w1 == w2
@@ -964,6 +1013,7 @@ impl PixelData {
                     extent: e1,
                     origin: o1,
                     sampling: sm1,
+                    ..
                 },
                 Self::Rgba8 {
                     width: w2,
@@ -972,6 +1022,7 @@ impl PixelData {
                     extent: e2,
                     origin: o2,
                     sampling: sm2,
+                    ..
                 },
             ) => {
                 w1 == w2
@@ -1004,6 +1055,7 @@ impl PixelData {
                     extent: e1,
                     origin: o1,
                     sampling: sm1,
+                    ..
                 },
                 Self::Components {
                     width: w2,
@@ -1013,6 +1065,7 @@ impl PixelData {
                     extent: e2,
                     origin: o2,
                     sampling: sm2,
+                    ..
                 },
             ) => {
                 w1 == w2
@@ -2196,13 +2249,66 @@ impl Element {
         self.values(selector)?.axis()
     }
 
-    /// True if this element or any descendant contains a non-portable [`ElementKind::Custom`] hook.
+    /// True if this element or any descendant contains a non-portable callback
+    /// (`ElementKind::Custom`, callback-backed `PixelData` normalization, or callback-backed tile paint).
     #[must_use]
     pub fn has_custom_callback(&self) -> bool {
-        match &self.kind {
+        let kind_cb = match &self.kind {
             ElementKind::Custom { .. } => true,
             ElementKind::Group { children } => children.iter().any(Self::has_custom_callback),
             ElementKind::Markers { symbol, .. } => symbol.has_custom_callback(),
+            ElementKind::PixelImage { pixels } => !pixels.is_portable(),
+            _ => false,
+        };
+        if kind_cb {
+            return true;
+        }
+        if let StyleOverride::Set(p) = &self.fill {
+            if p.has_custom_callback() {
+                return true;
+            }
+        }
+        if let StyleOverride::Set(s) = &self.stroke {
+            if s.has_custom_callback() {
+                return true;
+            }
+        }
+        if let StyleOverride::Set(s) = &self.point_outline {
+            if s.has_custom_callback() {
+                return true;
+            }
+        }
+        for fx in &self.path_effects {
+            match fx {
+                PathEffect::Stroke { stroke, .. } if stroke.has_custom_callback() => return true,
+                PathEffect::Paint { fill, stroke, .. }
+                    if fill.as_ref().is_some_and(Paint::has_custom_callback)
+                        || stroke.as_ref().is_some_and(Stroke::has_custom_callback) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if let Some(env) = &self.closed_env {
+            if env
+                .authored_layer
+                .as_ref()
+                .is_some_and(AuthoredLayer::has_custom_callback)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(crate) fn has_non_portable_pixel_scale(&self) -> bool {
+        match &self.kind {
+            ElementKind::PixelImage { pixels } => !pixels.is_portable(),
+            ElementKind::Group { children } => {
+                children.iter().any(Self::has_non_portable_pixel_scale)
+            }
+            ElementKind::Markers { symbol, .. } => symbol.has_non_portable_pixel_scale(),
             _ => false,
         }
     }

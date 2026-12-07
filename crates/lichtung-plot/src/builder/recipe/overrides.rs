@@ -36,7 +36,9 @@ use crate::elements::model::{
 };
 use crate::elements::overlay::{DomainUse, ViewTarget};
 use crate::elements::path::{AngleUnit, ArcEnd, CurveShape, Geometry2D, Path2D, PathCommand};
-use crate::elements::scene::{AuthoredLayer, Element, ElementKind};
+use crate::elements::scene::{
+    AuthoredLayer, Element, ElementKind, ImageOrigin, ImageSampling, InterpolationStage, PixelData,
+};
 use crate::elements::{LayerSlot, SignificanceMarkStyle};
 use crate::layout::{Anchor, FacetCell, PanelPath};
 use crate::numeric::format::NumericFormat;
@@ -1557,6 +1559,30 @@ struct PendingMarkersElement {
     symbol: Box<PendingElement>,
 }
 
+enum PendingPixelSource {
+    Scalar {
+        values: Box<BindingRequirement>,
+        color_scale: Box<Option<ContinuousColorScale>>,
+        stage: InterpolationStage,
+        missing_color: Color,
+    },
+    Rgba8 {
+        pixels: BindingRequirement,
+    },
+    Components {
+        components: Vec<BindingRequirement>,
+        scale: ComponentColorScale,
+    },
+}
+
+struct PendingPixelImage {
+    template: Element,
+    extent: Option<(f64, f64, f64, f64)>,
+    origin: ImageOrigin,
+    sampling: ImageSampling,
+    source: PendingPixelSource,
+}
+
 enum PendingElement {
     Static(Box<Element>),
     Group {
@@ -1564,6 +1590,7 @@ enum PendingElement {
         children: Vec<PendingElement>,
     },
     Markers(Box<PendingMarkersElement>),
+    PixelImage(Box<PendingPixelImage>),
 }
 
 impl PendingElement {
@@ -1613,6 +1640,62 @@ impl PendingElement {
                     *source_rows = sr_vals;
                 }
                 template.kind = built.kind;
+                Ok(template)
+            }
+            Self::PixelImage(boxed) => {
+                let PendingPixelImage {
+                    mut template,
+                    extent,
+                    origin,
+                    sampling,
+                    source,
+                } = *boxed;
+                let mut pixels = match source {
+                    PendingPixelSource::Scalar {
+                        values,
+                        color_scale,
+                        stage,
+                        missing_color,
+                    } => {
+                        let (rows, cols, flat, info) = resolver
+                            .with_nested_layer(|r| r.pixel_rectangle(&values.reference))
+                            .map_err(|error| values.context(error))?;
+                        let mut pd = PixelData::scalar(cols, rows, flat)
+                            .map_err(|error| values.context(error))?
+                            .with_source(info)
+                            .interpolation_stage(stage)?
+                            .missing_color(missing_color)?;
+                        if let Some(scale) = *color_scale {
+                            pd = pd.color_scale(scale)?;
+                        }
+                        pd
+                    }
+                    PendingPixelSource::Rgba8 { pixels } => {
+                        let (width, height, bytes, info) = resolver
+                            .rgba8(&pixels.reference)
+                            .map_err(|error| pixels.context(error))?;
+                        PixelData::rgba8(width, height, bytes)
+                            .map_err(|error| pixels.context(error))?
+                            .with_source(info)
+                    }
+                    PendingPixelSource::Components { components, scale } => {
+                        let mut grids = Vec::with_capacity(components.len());
+                        let mut sources = Vec::with_capacity(components.len());
+                        for req in &components {
+                            let (rows, cols, flat, info) = resolver
+                                .with_nested_layer(|r| r.pixel_rectangle(&req.reference))
+                                .map_err(|error| req.context(error))?;
+                            grids.push((rows, cols, flat));
+                            sources.push(Some(info));
+                        }
+                        PixelData::components(grids, scale)?.with_component_sources(sources)
+                    }
+                };
+                if let Some((x0, x1, y0, y1)) = extent {
+                    pixels = pixels.extent(x0, x1, y0, y1)?;
+                }
+                pixels = pixels.origin(origin).sampling(sampling);
+                template.kind = ElementKind::PixelImage { pixels };
                 Ok(template)
             }
         }
@@ -1834,7 +1917,136 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
                 t.insert("rendering", Value::from("crisp-edges"));
             }
         }
-        ElementKind::PixelImage { .. } | ElementKind::Frozen { .. } => {
+        ElementKind::PixelImage { pixels } => {
+            let Some(cap) = capture else {
+                return Err(invalid(
+                    "data-bound pixel_image element cannot be encoded inside a decorative tile paint",
+                ));
+            };
+            t.insert("kind", Value::from("pixel_image"));
+            let encode_extent = |t: &mut InlineTable, extent: Option<(f64, f64, f64, f64)>| {
+                if let Some((x0, x1, y0, y1)) = extent {
+                    let mut arr = Array::new();
+                    arr.push(x0);
+                    arr.push(x1);
+                    arr.push(y0);
+                    arr.push(y1);
+                    t.insert("extent", Value::from(arr));
+                }
+            };
+            match pixels {
+                PixelData::Scalar {
+                    width,
+                    height,
+                    values,
+                    color_scale,
+                    extent,
+                    origin,
+                    sampling,
+                    stage,
+                    missing_color,
+                    source,
+                } => {
+                    t.insert("mode", Value::from("scalar"));
+                    t.insert(
+                        "values",
+                        cap.pixel_rectangle(
+                            *width,
+                            *height,
+                            values,
+                            source.as_ref(),
+                            "values",
+                            &format!("{path}.values"),
+                        )?,
+                    );
+                    encode_extent(&mut t, *extent);
+                    if *origin != ImageOrigin::Upper {
+                        t.insert("origin", Value::from(origin.as_str()));
+                    }
+                    if *sampling != ImageSampling::Nearest {
+                        t.insert("sampling", Value::from(sampling.as_str()));
+                    }
+                    if *stage != InterpolationStage::Rgba {
+                        t.insert("stage", Value::from(stage.as_str()));
+                    }
+                    if let Some(scale) = color_scale {
+                        if !scale.is_portable() {
+                            return Err(invalid(format!(
+                                "{path}.color_scale: non-portable custom normalization callback cannot be exported in a portable recipe"
+                            )));
+                        }
+                        t.insert("color_scale", scale.encode());
+                    }
+                    if *missing_color != Color::TRANSPARENT {
+                        t.insert("missing_color", missing_color.encode());
+                    }
+                }
+                PixelData::Rgba8 {
+                    extent,
+                    origin,
+                    sampling,
+                    source,
+                    ..
+                } => {
+                    t.insert("mode", Value::from("rgba8"));
+                    let reference = if let Some(origin_info) = source.as_ref() {
+                        cap.content_reference(origin_info, "pixels", &format!("{path}.pixels"))?
+                    } else {
+                        cap.independent("pixels")
+                    };
+                    t.insert("pixels", reference);
+                    encode_extent(&mut t, *extent);
+                    if *origin != ImageOrigin::Upper {
+                        t.insert("origin", Value::from(origin.as_str()));
+                    }
+                    if *sampling != ImageSampling::Nearest {
+                        t.insert("sampling", Value::from(sampling.as_str()));
+                    }
+                }
+                PixelData::Components {
+                    width,
+                    height,
+                    components,
+                    scale,
+                    extent,
+                    origin,
+                    sampling,
+                    sources,
+                } => {
+                    t.insert("mode", Value::from("components"));
+                    let mut comp_tbl = InlineTable::new();
+                    for (idx, grid) in components.iter().enumerate() {
+                        let key = format!("c{idx}");
+                        let src = sources.get(idx).and_then(Option::as_ref);
+                        comp_tbl.insert(
+                            key.as_str(),
+                            cap.pixel_rectangle(
+                                *width,
+                                *height,
+                                grid,
+                                src,
+                                &key,
+                                &format!("{path}.components.{key}"),
+                            )?,
+                        );
+                    }
+                    t.insert("components", Value::InlineTable(comp_tbl));
+                    t.insert(
+                        "scale",
+                        encode_component_scale(scale)
+                            .map_err(|error| error.with_prefix(&format!("{path}.scale")))?,
+                    );
+                    encode_extent(&mut t, *extent);
+                    if *origin != ImageOrigin::Upper {
+                        t.insert("origin", Value::from(origin.as_str()));
+                    }
+                    if *sampling != ImageSampling::Nearest {
+                        t.insert("sampling", Value::from(sampling.as_str()));
+                    }
+                }
+            }
+        }
+        ElementKind::Frozen { .. } => {
             return Err(invalid(
                 "non-portable embedded pixel/frozen element inside added_layers cannot be exported inline in a portable recipe",
             ));
@@ -1957,6 +2169,129 @@ const MARKERS_ELEMENT_FIELDS: &[&str] = &[
     "viewport",
 ];
 
+const PIXEL_SCALAR_FIELDS: &[&str] = &[
+    "kind",
+    "mode",
+    "binding",
+    "values",
+    "extent",
+    "origin",
+    "sampling",
+    "stage",
+    "color_scale",
+    "missing_color",
+    "name",
+    "visible",
+    "fill",
+    "stroke",
+    "fill_rule",
+    "point_shape",
+    "point_radius",
+    "point_outline",
+    "path_effects",
+    "arrow",
+    "opacity",
+    "blend",
+    "isolation",
+    "transform",
+    "clip",
+    "at",
+    "anchor",
+    "offset",
+    "rotation",
+    "viewport",
+];
+
+const PIXEL_RGBA8_FIELDS: &[&str] = &[
+    "kind",
+    "mode",
+    "pixels",
+    "extent",
+    "origin",
+    "sampling",
+    "name",
+    "visible",
+    "fill",
+    "stroke",
+    "fill_rule",
+    "point_shape",
+    "point_radius",
+    "point_outline",
+    "path_effects",
+    "arrow",
+    "opacity",
+    "blend",
+    "isolation",
+    "transform",
+    "clip",
+    "at",
+    "anchor",
+    "offset",
+    "rotation",
+    "viewport",
+];
+
+const PIXEL_COMPONENTS_FIELDS: &[&str] = &[
+    "kind",
+    "mode",
+    "binding",
+    "components",
+    "scale",
+    "extent",
+    "origin",
+    "sampling",
+    "name",
+    "visible",
+    "fill",
+    "stroke",
+    "fill_rule",
+    "point_shape",
+    "point_radius",
+    "point_outline",
+    "path_effects",
+    "arrow",
+    "opacity",
+    "blend",
+    "isolation",
+    "transform",
+    "clip",
+    "at",
+    "anchor",
+    "offset",
+    "rotation",
+    "viewport",
+];
+
+fn decode_pixel_extent(item: &Item) -> Result<(f64, f64, f64, f64)> {
+    let items: Vec<&Item> = array_items(item)?.collect();
+    if items.len() != 4 {
+        return Err(invalid(format!(
+            "pixel_image extent must be [x_min, x_max, y_min, y_max]; got {} entries",
+            items.len()
+        )));
+    }
+    let x0 = num(items[0], "extent[0]")?;
+    let x1 = num(items[1], "extent[1]")?;
+    let y0 = num(items[2], "extent[2]")?;
+    let y1 = num(items[3], "extent[3]")?;
+    if ![x0, x1, y0, y1].iter().all(|v| v.is_finite()) || x1 <= x0 || y1 <= y0 {
+        return Err(invalid(
+            "pixel_image extent requires finite bounds with x_max > x_min and y_max > y_min",
+        ));
+    }
+    Ok((x0, x1, y0, y1))
+}
+
+fn optional_str_field<'a>(t: &'a dyn TableLike, key: &str) -> Result<Option<&'a str>> {
+    match t.get(key) {
+        None => Ok(None),
+        Some(item) => item
+            .as_str()
+            .map(Some)
+            .ok_or_else(|| invalid(format!("expected string for {key:?}"))),
+    }
+}
+
 fn decode_static_element(item: &Item) -> Result<Element> {
     let mut unused = Vec::new();
     unwrap_static_element(read_element(
@@ -1985,6 +2320,9 @@ fn unwrap_static_element(pending: PendingElement) -> Result<Element> {
         PendingElement::Markers(_) => Err(invalid(
             "data-bound markers element cannot appear inside a decorative tile paint",
         )),
+        PendingElement::PixelImage(_) => Err(invalid(
+            "data-bound pixel_image element cannot appear inside a decorative tile paint",
+        )),
     }
 }
 
@@ -2006,6 +2344,22 @@ fn read_element(
             ));
         }
         table(item, MARKERS_ELEMENT_FIELDS)?
+    } else if kind_str == "pixel_image" {
+        if !allow_data_bindings {
+            return Err(invalid(
+                "data-bound pixel_image element cannot appear inside a decorative tile paint",
+            ));
+        }
+        match str_field(raw, "mode")? {
+            "scalar" => table(item, PIXEL_SCALAR_FIELDS)?,
+            "rgba8" => table(item, PIXEL_RGBA8_FIELDS)?,
+            "components" => table(item, PIXEL_COMPONENTS_FIELDS)?,
+            other => {
+                return Err(invalid(format!(
+                    "unknown pixel_image mode {other:?}; expected \"scalar\", \"rgba8\", or \"components\""
+                )));
+            }
+        }
     } else {
         table_checked(item, |k| {
             matches!(
@@ -2068,6 +2422,12 @@ fn read_element(
         PendingAxis,
         Option<BindingRequirement>,
         Box<PendingElement>,
+    )> = None;
+    let mut pending_pixel: Option<(
+        Option<(f64, f64, f64, f64)>,
+        ImageOrigin,
+        ImageSampling,
+        PendingPixelSource,
     )> = None;
     let mut el = match kind_str {
         "point" => {
@@ -2282,6 +2642,100 @@ fn read_element(
             pending_markers = Some((x, y, sr, Box::new(sym)));
             Element::point()
         }
+        "pixel_image" => {
+            let mode = str_field(t, "mode")?;
+            let extent = t.get("extent").map(decode_pixel_extent).transpose()?;
+            let origin = match optional_str_field(t, "origin")? {
+                Some(s) => ImageOrigin::parse_str(s)?,
+                None => ImageOrigin::Upper,
+            };
+            let sampling = match optional_str_field(t, "sampling")? {
+                Some(s) => ImageSampling::parse_str(s)?,
+                None => ImageSampling::Nearest,
+            };
+            let source = match mode {
+                "scalar" => {
+                    let stage = match optional_str_field(t, "stage")? {
+                        Some(s) => InterpolationStage::parse_str(s)?,
+                        None => InterpolationStage::Rgba,
+                    };
+                    let color_scale = t
+                        .get("color_scale")
+                        .map(|v| ContinuousColorScale::decode(v, None))
+                        .transpose()?;
+                    let missing_color = t
+                        .get("missing_color")
+                        .map(|v| Color::decode(v, None))
+                        .transpose()?
+                        .unwrap_or(Color::TRANSPARENT);
+                    let domain = format!("{path}.cells");
+                    let mut group = Group::new(
+                        item,
+                        PIXEL_SCALAR_FIELDS,
+                        path,
+                        &domain,
+                        fallback,
+                        requirements,
+                    )?
+                    .rectangular(path);
+                    let values = group.required("values", BindingValueType::NumericVariables)?;
+                    PendingPixelSource::Scalar {
+                        values: Box::new(values),
+                        color_scale: Box::new(color_scale),
+                        stage,
+                        missing_color,
+                    }
+                }
+                "rgba8" => {
+                    let px_item = t
+                        .get("pixels")
+                        .ok_or_else(|| invalid("pixel_image rgba8 missing pixels binding"))?;
+                    let req = BindingRequirement::rgba8_role(
+                        px_item,
+                        format!("{path}.pixels"),
+                        path,
+                        fallback,
+                    )?;
+                    requirements.push(req.clone());
+                    PendingPixelSource::Rgba8 { pixels: req }
+                }
+                "components" => {
+                    let scale_item = t
+                        .get("scale")
+                        .ok_or_else(|| invalid("pixel_image components missing scale"))?;
+                    let scale = decode_component_scale(scale_item)?;
+                    let arity = scale.arity();
+                    let comps_item = t
+                        .get("components")
+                        .ok_or_else(|| invalid("pixel_image components missing components"))?;
+                    let elem_binding = optional_str_field(t, "binding")?.or(fallback);
+                    let keys: Vec<String> = (0..arity).map(|i| format!("c{i}")).collect();
+                    let mut allowed: Vec<&str> = keys.iter().map(String::as_str).collect();
+                    allowed.push("binding");
+                    let domain = format!("{path}.cells");
+                    let mut group = Group::new(
+                        comps_item,
+                        &allowed,
+                        &format!("{path}.components"),
+                        &domain,
+                        elem_binding,
+                        requirements,
+                    )?
+                    .rectangular(path);
+                    let mut reqs = Vec::with_capacity(arity);
+                    for key in &keys {
+                        reqs.push(group.required(key, BindingValueType::NumericVariables)?);
+                    }
+                    PendingPixelSource::Components {
+                        components: reqs,
+                        scale,
+                    }
+                }
+                _ => unreachable!("validated pixel_image mode"),
+            };
+            pending_pixel = Some((extent, origin, sampling, source));
+            Element::point()
+        }
         other => return Err(invalid(format!("unknown element kind {other:?}"))),
     };
     if let Some(n) = t.get("name") {
@@ -2374,6 +2828,15 @@ fn read_element(
             y,
             source_rows,
             symbol,
+        })));
+    }
+    if let Some((extent, origin, sampling, source)) = pending_pixel {
+        return Ok(PendingElement::PixelImage(Box::new(PendingPixelImage {
+            template: el,
+            extent,
+            origin,
+            sampling,
+            source,
         })));
     }
     if let Some(children) = pending_group_kids {
@@ -2832,6 +3295,17 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
         let num_arr = grammar::array(num_val.clone());
         let pair = grammar::pair(num_val.clone());
         let vec_ref = crate::recipe::resolve::DataReference::vector_schema(ctx);
+        let coll_ref = crate::recipe::resolve::DataReference::collection_schema(ctx);
+        let content_ref = crate::recipe::resolve::DataReference::content_schema(ctx);
+        let extent_schema = serde_json::json!({
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": num_val.clone()
+        });
+        let origin_schema = grammar::choices(&["upper", "lower"]);
+        let sampling_schema = grammar::choices(&["nearest", "bilinear"]);
+        let stage_schema = grammar::choices(&["rgba", "values"]);
         let child_ref = element_schema(ctx);
         let style_props: Vec<(&str, serde_json::Value)> = vec![
             ("name", serde_json::json!({ "type": "string" })),
@@ -3004,6 +3478,57 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                     ("symbol", child_ref),
                 ],
                 &["x", "y", "symbol"],
+            ),
+            variant(
+                "pixel_image",
+                vec![
+                    ("mode", serde_json::json!({ "const": "scalar" })),
+                    ("binding", serde_json::json!({ "type": "string" })),
+                    ("values", coll_ref.clone()),
+                    ("extent", extent_schema.clone()),
+                    ("origin", origin_schema.clone()),
+                    ("sampling", sampling_schema.clone()),
+                    ("stage", stage_schema),
+                    ("color_scale", ctx.reference::<ContinuousColorScale>()),
+                    ("missing_color", ctx.reference::<Color>()),
+                ],
+                &["mode", "values"],
+            ),
+            variant(
+                "pixel_image",
+                vec![
+                    ("mode", serde_json::json!({ "const": "rgba8" })),
+                    ("pixels", content_ref),
+                    ("extent", extent_schema.clone()),
+                    ("origin", origin_schema.clone()),
+                    ("sampling", sampling_schema.clone()),
+                ],
+                &["mode", "pixels"],
+            ),
+            variant(
+                "pixel_image",
+                vec![
+                    ("mode", serde_json::json!({ "const": "components" })),
+                    ("binding", serde_json::json!({ "type": "string" })),
+                    (
+                        "components",
+                        serde_json::json!({
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "binding": { "type": "string" }
+                            },
+                            "patternProperties": {
+                                "^c[0-9]+$": coll_ref
+                            }
+                        }),
+                    ),
+                    ("scale", serde_json::json!({ "type": "object" })),
+                    ("extent", extent_schema),
+                    ("origin", origin_schema),
+                    ("sampling", sampling_schema),
+                ],
+                &["mode", "components", "scale"],
             ),
         ])
     })

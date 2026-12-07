@@ -12,6 +12,48 @@ use std::sync::Arc;
 use crate::{Error, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 pub(crate) use png::{png_samples, PngSamples};
+pub(crate) fn decode_raster_rgba8(format: &str, bytes: &[u8]) -> Result<(usize, usize, Vec<u8>)> {
+    let samples = match format {
+        "png" => png::png_samples(bytes)?,
+        "jpg" | "jpeg" => raster_image::decode("image/jpeg", bytes)
+            .map_err(|error| Error::Data(error.to_string().into()))?,
+        "gif" => raster_image::decode("image/gif", bytes)
+            .map_err(|error| Error::Data(error.to_string().into()))?,
+        "webp" => raster_image::decode("image/webp", bytes)
+            .map_err(|error| Error::Data(error.to_string().into()))?,
+        other => {
+            return Err(Error::Data(
+                format!("unsupported raster pixel format {other:?}").into(),
+            ))
+        }
+    };
+    let width = usize::try_from(samples.width)
+        .map_err(|_| Error::Data("raster pixel width exceeds native range".into()))?;
+    let height = usize::try_from(samples.height)
+        .map_err(|_| Error::Data("raster pixel height exceeds native range".into()))?;
+    if width == 0 || height == 0 {
+        return Err(Error::Data(
+            format!("raster pixel dimensions must be positive; got {width}x{height}").into(),
+        ));
+    }
+    let byte_len = width
+        .checked_mul(height)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| Error::Data("raster pixel buffer size overflow".into()))?;
+    let mut out = Vec::new();
+    crate::data::source::reserve_source(&mut out, byte_len)?;
+    for (idx, px) in samples.rgba.iter().enumerate() {
+        if idx.is_multiple_of(4096) {
+            crate::operation::checkpoint()?;
+        }
+        for &c in px {
+            // Exact inverse of `u16::from(v) * 257` for 8-bit inputs and nearest rounding for 16-bit.
+            let q = (u32::from(c) * 255 + 32_768) / 65_535;
+            out.push(u8::try_from(q).expect("quantized 16-bit channel fits in u8"));
+        }
+    }
+    Ok((width, height, out))
+}
 pub(crate) fn png_alpha_ink(
     bytes: &[u8],
     object: crate::layout::Rect,

@@ -333,6 +333,9 @@ impl<'a> Resolver<'a> {
                                     .into(),
                             )
                         }
+                        Some(super::declaration::BindingValueType::Rgba8) => {
+                            self.fetch_rgba8_file(file, current)?
+                        }
                         Some(_) => {
                             return Err(invalid(
                                 "native and frozen content require an actual in-memory snapshot",
@@ -358,6 +361,51 @@ impl<'a> Resolver<'a> {
             self.cache.insert(name.to_owned(), resolved.clone());
         }
         Ok(resolved)
+    }
+
+    fn fetch_rgba8_file(
+        &self,
+        file: &super::source::FileSource,
+        current: &str,
+    ) -> Result<BindingObject<'a>> {
+        let prefix = format!("bindings.{current}");
+        let expanded = super::source::expand_path(&file.path, self.base)
+            .map_err(|error| error.with_prefix(&prefix))?;
+        let fmt = file
+            .format
+            .as_deref()
+            .or_else(|| expanded.extension().and_then(|part| part.to_str()))
+            .map(str::to_ascii_lowercase);
+        if matches!(
+            fmt.as_deref(),
+            Some("png" | "jpg" | "jpeg" | "gif" | "webp")
+        ) {
+            if file.delimiter.is_some()
+                || file.encoding.is_some()
+                || file.has_header.is_some()
+                || !file.schema.is_empty()
+                || !file.key_map.is_empty()
+                || file.null_values != super::source::NullValues::None
+            {
+                return Err(invalid(
+                    "a raster pixel image does not use tabular reading options",
+                ));
+            }
+            let bytes =
+                crate::operation::external(|| std::fs::read(&expanded)).map_err(|error| {
+                    crate::Error::from(error)
+                        .with_input_path(&expanded)
+                        .with_prefix(&prefix)
+                })?;
+            crate::operation::checkpoint()?;
+            let (width, height, pixels) =
+                crate::composition::decode_raster_rgba8(fmt.as_deref().unwrap_or(""), &bytes)
+                    .map_err(|error| error.with_input_path(&expanded).with_prefix(&prefix))?;
+            BindingObject::rgba8(width, height, pixels)
+                .map_err(|error| error.with_input_path(&expanded).with_prefix(&prefix))
+        } else {
+            readers::read(file, self.base).map_err(|error| error.with_prefix(&prefix))
+        }
     }
 
     pub(crate) fn asset_path(&self, path: &Path) -> Result<crate::composition::ImageAsset> {
@@ -534,6 +582,35 @@ impl<'a> Resolver<'a> {
                 .ensure_shape(&rectangle)?;
         }
         Ok((rectangle, selection.value))
+    }
+
+    pub(crate) fn pixel_rectangle(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<(usize, usize, Vec<Option<f64>>, DataSourceInfo)> {
+        let (rectangle, object) = self.selected_rectangle(reference, true)?;
+        let (rows, cols) = rectangle.shape();
+        let values = rectangle.numeric(&object, "Value", false)?;
+        let info = values.get_source().clone();
+        let flat: Vec<Option<f64>> = values.iter().collect();
+        Ok((rows, cols, flat, info))
+    }
+
+    pub(crate) fn rgba8(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<(usize, usize, Vec<u8>, DataSourceInfo)> {
+        if selector_pending(&reference.selector) {
+            return Err(invalid("original key is still required"));
+        }
+        let (object, source) = self.fetch(
+            &reference.binding,
+            Some(super::declaration::BindingValueType::Rgba8),
+        )?;
+        let selection = object.select(&reference.selector)?;
+        let (width, height, pixels) = selection.value.rgba8_value()?;
+        let info = selection.info(&source, &reference.binding, &reference.selector)?;
+        Ok((width, height, pixels.to_vec(), info))
     }
 
     pub(crate) fn primary_rectangle(

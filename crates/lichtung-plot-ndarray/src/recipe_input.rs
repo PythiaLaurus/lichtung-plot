@@ -1,7 +1,7 @@
 //! The core's lazy recipe input bridge uses the same logical ndarray slots
 //! and explicit validity as the ordinary adapter.
 
-use ndarray::{ArrayView1, ArrayView2, Axis};
+use ndarray::{ArrayView1, ArrayView2, ArrayView3, Axis};
 
 use crate::{
     binding::ArrayElement,
@@ -92,6 +92,45 @@ impl<T: ArrayElement> BindingInput<NdarrayBinding> for ArrayView2<'_, T> {
 impl<T: ArrayElement> BindingInput<NdarrayBinding> for (ArrayView2<'_, T>, ArrayView2<'_, bool>) {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
         table(self.0.view(), Some(self.1.view()))
+    }
+}
+
+fn rgba8<'a>(view: ArrayView3<'_, u8>) -> Result<BindingObject<'a>> {
+    let (height, width, channels) = view.dim();
+    if height == 0 || width == 0 {
+        return Err(Error::Data(
+            format!(
+                "rgba8 pixel array dimensions must be positive; got [{height}, {width}, {channels}]"
+            )
+            .into(),
+        ));
+    }
+    if channels != 4 {
+        return Err(Error::Data(
+            format!("rgba8 pixel array must have 4 channels (R, G, B, A); got {channels}").into(),
+        ));
+    }
+    let byte_len = height
+        .checked_mul(width)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| Error::Data("rgba8 pixel array size overflow".into()))?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(byte_len)
+        .map_err(|error| Error::Data(format!("rgba8 pixel reservation: {error}").into()))?;
+    for r in 0..height {
+        for c in 0..width {
+            for ch in 0..4 {
+                bytes.push(view[[r, c, ch]]);
+            }
+        }
+    }
+    BindingObject::rgba8(width, height, bytes)
+}
+
+impl BindingInput<NdarrayBinding> for ArrayView3<'_, u8> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        rgba8(self.view())
     }
 }
 

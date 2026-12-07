@@ -2002,44 +2002,50 @@ impl PyPixelData {
         color_scale: Option<&PyContinuousColorScale>,
         missing_color: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let rows = iter_items(values, "scalar values")?;
-        if rows.is_empty() {
-            return Err(PyValueError::new_err("scalar PixelData must be non-empty"));
-        }
-        let height = rows.len();
-        let mut width: Option<usize> = None;
-        let mut flat = Vec::new();
-        for row in rows {
-            let cols = iter_items(&row, "scalar row")?;
-            match width {
-                None => {
-                    if cols.is_empty() {
-                        return Err(PyValueError::new_err(
-                            "scalar PixelData row must be non-empty",
-                        ));
+        let (width, height, flat) =
+            if let Some((rows, cols, flat)) = crate::input::extract_pixel_numeric_grid(values)? {
+                (cols, rows, flat)
+            } else {
+                let rows = iter_items(values, "scalar values")?;
+                if rows.is_empty() {
+                    return Err(PyValueError::new_err("scalar PixelData must be non-empty"));
+                }
+                let height = rows.len();
+                let mut width: Option<usize> = None;
+                let mut flat = Vec::new();
+                for row in rows {
+                    let cols = iter_items(&row, "scalar row")?;
+                    match width {
+                        None => {
+                            if cols.is_empty() {
+                                return Err(PyValueError::new_err(
+                                    "scalar PixelData row must be non-empty",
+                                ));
+                            }
+                            width = Some(cols.len());
+                        }
+                        Some(w) if cols.len() != w => {
+                            return Err(PyValueError::new_err(format!(
+                                "scalar PixelData rows must have uniform width {w}; got {}",
+                                cols.len()
+                            )));
+                        }
+                        _ => {}
                     }
-                    width = Some(cols.len());
+                    for cell in cols {
+                        if cell.is_none() {
+                            flat.push(None);
+                        } else {
+                            // Preserve present NaN/inf so core validation rejects invalid science
+                            // while `None` encodes true missingness.
+                            let v: f64 = numeric_argument(&cell)?;
+                            flat.push(Some(v));
+                        }
+                    }
                 }
-                Some(w) if cols.len() != w => {
-                    return Err(PyValueError::new_err(format!(
-                        "scalar PixelData rows must have uniform width {w}; got {}",
-                        cols.len()
-                    )));
-                }
-                _ => {}
-            }
-            for cell in cols {
-                if cell.is_none() {
-                    flat.push(None);
-                } else {
-                    // Preserve present NaN/inf so core validation rejects invalid science
-                    // while `None` encodes true missingness.
-                    let v: f64 = numeric_argument(&cell)?;
-                    flat.push(Some(v));
-                }
-            }
-        }
-        let mut pd = PixelData::scalar(width.unwrap_or(0), height, flat).map_err(native_error)?;
+                (width.unwrap_or(0), height, flat)
+            };
+        let mut pd = PixelData::scalar(width, height, flat).map_err(native_error)?;
         if let Some((x0, x1, y0, y1)) = extent {
             pd = pd.extent(x0, x1, y0, y1).map_err(native_error)?;
         }
@@ -2068,51 +2074,57 @@ impl PyPixelData {
         origin: &str,
         sampling: &str,
     ) -> PyResult<Self> {
-        let rows = iter_items(pixels, "rgba8 pixels")?;
-        if rows.is_empty() {
-            return Err(PyValueError::new_err("rgba8 PixelData must be non-empty"));
-        }
-        let height = rows.len();
-        let mut width: Option<usize> = None;
-        let mut bytes = Vec::new();
-        for row in rows {
-            let cols = iter_items(&row, "rgba8 row")?;
-            match width {
-                None => {
-                    if cols.is_empty() {
-                        return Err(PyValueError::new_err(
-                            "rgba8 PixelData row must be non-empty",
-                        ));
+        let (width, height, bytes) =
+            if let Some(parsed) = crate::input::extract_pixel_rgba8_array(pixels)? {
+                parsed
+            } else {
+                let rows = iter_items(pixels, "rgba8 pixels")?;
+                if rows.is_empty() {
+                    return Err(PyValueError::new_err("rgba8 PixelData must be non-empty"));
+                }
+                let height = rows.len();
+                let mut width: Option<usize> = None;
+                let mut bytes = Vec::new();
+                for row in rows {
+                    let cols = iter_items(&row, "rgba8 row")?;
+                    match width {
+                        None => {
+                            if cols.is_empty() {
+                                return Err(PyValueError::new_err(
+                                    "rgba8 PixelData row must be non-empty",
+                                ));
+                            }
+                            width = Some(cols.len());
+                        }
+                        Some(w) if cols.len() != w => {
+                            return Err(PyValueError::new_err(format!(
+                                "rgba8 PixelData rows must have uniform width {w}; got {}",
+                                cols.len()
+                            )));
+                        }
+                        _ => {}
                     }
-                    width = Some(cols.len());
-                }
-                Some(w) if cols.len() != w => {
-                    return Err(PyValueError::new_err(format!(
-                        "rgba8 PixelData rows must have uniform width {w}; got {}",
-                        cols.len()
-                    )));
-                }
-                _ => {}
-            }
-            for px in cols {
-                let ch = iter_items(&px, "rgba8 pixel")?;
-                if ch.len() != 4 {
-                    return Err(PyValueError::new_err(format!(
-                        "rgba8 pixel must have 4 channels (R, G, B, A); got {}",
-                        ch.len()
-                    )));
-                }
-                for c in ch {
-                    if c.is_instance_of::<pyo3::types::PyBool>() {
-                        return Err(PyTypeError::new_err(
-                            "rgba8 pixel channel must be an int in 0..=255, not bool",
-                        ));
+                    for px in cols {
+                        let ch = iter_items(&px, "rgba8 pixel")?;
+                        if ch.len() != 4 {
+                            return Err(PyValueError::new_err(format!(
+                                "rgba8 pixel must have 4 channels (R, G, B, A); got {}",
+                                ch.len()
+                            )));
+                        }
+                        for c in ch {
+                            if c.is_instance_of::<pyo3::types::PyBool>() {
+                                return Err(PyTypeError::new_err(
+                                    "rgba8 pixel channel must be an int in 0..=255, not bool",
+                                ));
+                            }
+                            bytes.push(c.extract::<u8>()?);
+                        }
                     }
-                    bytes.push(c.extract::<u8>()?);
                 }
-            }
-        }
-        let mut pd = PixelData::rgba8(width.unwrap_or(0), height, bytes).map_err(native_error)?;
+                (width.unwrap_or(0), height, bytes)
+            };
+        let mut pd = PixelData::rgba8(width, height, bytes).map_err(native_error)?;
         if let Some((x0, x1, y0, y1)) = extent {
             pd = pd.extent(x0, x1, y0, y1).map_err(native_error)?;
         }
@@ -2138,6 +2150,10 @@ impl PyPixelData {
         let items = iter_items(grids, "component grids")?;
         let mut parsed = Vec::with_capacity(items.len());
         for (idx, grid) in items.iter().enumerate() {
+            if let Some((height, width, flat)) = crate::input::extract_pixel_numeric_grid(grid)? {
+                parsed.push((height, width, flat));
+                continue;
+            }
             let rows = iter_items(grid, &format!("component[{idx}] grid"))?;
             if rows.is_empty() {
                 return Err(crate::data_error(format!(

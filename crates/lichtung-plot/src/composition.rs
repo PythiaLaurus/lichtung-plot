@@ -15,7 +15,9 @@ pub use composite::{compose, ComposeOptions, Composite};
 pub use placement::{CompositionSource, Placement};
 pub use plan::CompositionPlan;
 
-pub(crate) use asset::{png_alpha_ink, png_samples, raster_svg, read_data_uri, PngSamples};
+pub(crate) use asset::{
+    decode_raster_rgba8, png_alpha_ink, png_samples, raster_svg, read_data_uri, PngSamples,
+};
 pub use asset::{ImageAsset, ImageFontSubstitution};
 pub(crate) use fixed::{FixedPanel, FixedSource, PlacedContent};
 pub use fixed::{ImageRendering, ObjectFit, ObjectPosition, PanelImage};

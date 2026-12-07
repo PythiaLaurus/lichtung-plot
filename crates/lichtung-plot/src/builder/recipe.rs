@@ -1623,7 +1623,20 @@ impl PlotDescription {
         for entry in &payload.added_layers {
             if let Some(layer) = entry.as_authored() {
                 if layer.has_custom_callback() {
+                    let has_pixel_norm = layer
+                        .elements
+                        .iter()
+                        .any(crate::elements::Element::has_non_portable_pixel_scale);
                     let label = layer.name.as_deref().unwrap_or("unnamed");
+                    if has_pixel_norm {
+                        return Err(Error::Data(
+                            format!(
+                                "added_layers[{}] ({label}): non-portable custom normalization callback on pixel_image scale cannot be exported in a portable recipe",
+                                entry.slot
+                            )
+                            .into(),
+                        ));
+                    }
                     return Err(Error::Data(
                         format!(
                             "added_layers[{}] ({label}).custom: non-portable Element.custom callback cannot be exported in a portable recipe",

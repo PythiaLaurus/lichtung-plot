@@ -35,6 +35,8 @@ pub enum BindingValueType {
     FacetCells,
     /// An ordered collection of numeric variables.
     NumericVariables,
+    /// Direct row-major straight-alpha `RGBA8` pixel bytes (`[height, width, 4]`).
+    Rgba8,
     /// A sealed image asset.
     Asset,
     /// An existing frozen native output.
@@ -116,6 +118,40 @@ impl BindingRequirement {
             reference,
             value_type,
             shape: Vec::new(),
+            upstream: Vec::new(),
+        })
+    }
+
+    pub(crate) fn rgba8_role(
+        item: &Item,
+        role: String,
+        owner: &str,
+        fallback: Option<&str>,
+    ) -> Result<Self> {
+        let reference =
+            DataReference::read(item, fallback).map_err(|error| error.with_prefix(&role))?;
+        if reference.scope.is_some() || reference.verbatim_label || reference.value_name.is_some() {
+            return Err(invalid(
+                "rgba8 pixel bindings do not have vector names or scopes",
+            ));
+        }
+        if !matches!(
+            reference.selector,
+            BindingSelector::Whole | BindingSelector::Key(_) | BindingSelector::Index(_)
+        ) {
+            return Err(invalid(
+                "rgba8 pixel bindings must select one complete pixel array",
+            ));
+        }
+        Ok(Self {
+            role,
+            reference,
+            value_type: BindingValueType::Rgba8,
+            shape: vec![
+                format!("{owner}.rows"),
+                format!("{owner}.columns"),
+                "4".to_owned(),
+            ],
             upstream: Vec::new(),
         })
     }

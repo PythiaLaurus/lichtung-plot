@@ -168,6 +168,11 @@ pub struct BindingObject<'a>(Rc<Object<'a>>);
 enum Object<'a> {
     Column(Column),
     Content(crate::composition::CompositionSource),
+    Rgba8 {
+        width: usize,
+        height: usize,
+        pixels: std::sync::Arc<[u8]>,
+    },
     Table {
         rows: usize,
         fields: Vec<BindingField<'a>>,
@@ -177,6 +182,7 @@ enum Object<'a> {
         rows: usize,
         vector: BindingObject<'a>,
         rectangle: BindingObject<'a>,
+        rgba8: Option<BindingObject<'a>>,
     },
     Deferred {
         load: Box<dyn Fn() -> Result<BindingObject<'a>> + 'a>,
@@ -582,6 +588,70 @@ impl BindingInput for crate::composition::Composite {
         Ok(BindingObject::content(self.output().into()))
     }
 }
+fn pixel_buffer_object<'a>(buf: &crate::output::PixelBuffer) -> Result<BindingObject<'a>> {
+    let width = usize::try_from(buf.width())
+        .map_err(|_| invalid("pixel buffer width exceeds native range"))?;
+    let height = usize::try_from(buf.height())
+        .map_err(|_| invalid("pixel buffer height exceeds native range"))?;
+    let straight = buf.straight_rgba()?.into_owned();
+    BindingObject::rgba8(width, height, straight)
+}
+
+impl BindingInput for &crate::output::PixelBuffer {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        pixel_buffer_object(self)
+    }
+}
+impl BindingInput for crate::output::PixelBuffer {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        pixel_buffer_object(self)
+    }
+}
+
+fn rgba8_rows<'a>(rows: &[Vec<[u8; 4]>]) -> Result<BindingObject<'a>> {
+    let height = rows.len();
+    let width = rows.first().map_or(0, Vec::len);
+    if height == 0 || width == 0 {
+        return Err(invalid(format!(
+            "rgba8 pixel grid dimensions must be positive; got {width}x{height}"
+        )));
+    }
+    if let Some((row_idx, row)) = rows.iter().enumerate().find(|(_, row)| row.len() != width) {
+        return Err(invalid(format!(
+            "rgba8 pixel grid row {row_idx} expected width {width}; got {}",
+            row.len()
+        )));
+    }
+    let byte_len = width
+        .checked_mul(height)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| invalid("rgba8 pixel grid size overflow"))?;
+    let mut bytes = Vec::new();
+    crate::data::source::reserve_source(&mut bytes, byte_len)?;
+    for row in rows {
+        crate::operation::checkpoint()?;
+        for px in row {
+            bytes.extend_from_slice(px);
+        }
+    }
+    BindingObject::rgba8(width, height, bytes)
+}
+
+impl BindingInput for &[Vec<[u8; 4]>] {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        rgba8_rows(self)
+    }
+}
+impl BindingInput for &Vec<Vec<[u8; 4]>> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        rgba8_rows(self)
+    }
+}
+impl BindingInput for Vec<Vec<[u8; 4]>> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        rgba8_rows(self)
+    }
+}
 
 fn native_variables<'a>(values: &[NumericValues]) -> Result<BindingObject<'a>> {
     let rows = values
@@ -650,6 +720,18 @@ impl<'a> BindingObject<'a> {
             rows,
             vector,
             rectangle,
+            rgba8: None,
+        }))
+    }
+
+    /// Variant of [`Self::sequence`] carrying a deferred rank-three `RGBA8` view.
+    #[doc(hidden)]
+    pub fn sequence_with_rgba8(rows: usize, vector: Self, rectangle: Self, rgba8: Self) -> Self {
+        Self(Rc::new(Object::Sequence {
+            rows,
+            vector,
+            rectangle,
+            rgba8: Some(rgba8),
         }))
     }
 
@@ -693,6 +775,58 @@ impl<'a> BindingObject<'a> {
         }
     }
 
+    /// Adopt an immutable sRGB [`crate::output::PixelBuffer`] as straight `RGBA8` bytes.
+    #[doc(hidden)]
+    pub fn pixel_buffer(buf: &crate::output::PixelBuffer) -> Result<Self> {
+        pixel_buffer_object(buf)
+    }
+
+    /// Adopt a row-major straight-alpha `RGBA8` pixel array (`[height, width, 4]`).
+    #[doc(hidden)]
+    pub fn rgba8(
+        width: usize,
+        height: usize,
+        pixels: impl Into<std::sync::Arc<[u8]>>,
+    ) -> Result<Self> {
+        if width == 0 || height == 0 {
+            return Err(invalid(format!(
+                "rgba8 pixel grid dimensions must be positive; got {width}x{height}"
+            )));
+        }
+        let expected = width
+            .checked_mul(height)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(|| invalid("rgba8 pixel grid size overflow"))?;
+        let pixels = pixels.into();
+        if pixels.len() != expected {
+            return Err(invalid(format!(
+                "rgba8 pixel grid expected {expected} ({height}x{width}x4) bytes; got {}",
+                pixels.len()
+            )));
+        }
+        Ok(Self(Rc::new(Object::Rgba8 {
+            width,
+            height,
+            pixels,
+        })))
+    }
+
+    pub(super) fn rgba8_value(&self) -> Result<(usize, usize, &std::sync::Arc<[u8]>)> {
+        match self.object()? {
+            Object::Rgba8 {
+                width,
+                height,
+                pixels,
+            } => Ok((*width, *height, pixels)),
+            Object::Sequence {
+                rgba8: Some(rgba8), ..
+            } => rgba8.rgba8_value(),
+            _ => Err(invalid(
+                "expected an RGBA8 pixel array ([height, width, 4] u8)",
+            )),
+        }
+    }
+
     /// Whether this actual vector has a primitive numeric dtype.
     pub fn numeric_dtype(&self) -> Result<bool> {
         self.column().map(Column::is_numeric)
@@ -701,6 +835,7 @@ impl<'a> BindingObject<'a> {
     pub(super) fn shape(&self) -> Result<Vec<usize>> {
         match self.object()? {
             Object::Column(column) => Ok(vec![column.len()]),
+            Object::Rgba8 { width, height, .. } => Ok(vec![*height, *width, 4]),
             Object::Table { rows, fields } => Ok(vec![*rows, fields.len()]),
             Object::Members(_) | Object::Content(_) => Ok(Vec::new()),
             Object::Sequence { rows, .. } => Ok(vec![*rows]),

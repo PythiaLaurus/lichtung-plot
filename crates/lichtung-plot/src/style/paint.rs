@@ -964,6 +964,18 @@ impl Paint {
         }
     }
 
+    /// True if this paint references a non-portable element callback or normalization function.
+    #[must_use]
+    pub(crate) fn has_custom_callback(&self) -> bool {
+        match self {
+            Self::Tile(tile) => match &tile.source {
+                TileSource::Element(el) => el.has_custom_callback(),
+                TileSource::Image(_) => false,
+            },
+            _ => false,
+        }
+    }
+
     /// True if this paint produces strictly zero ink everywhere.
     #[must_use]
     pub fn is_fully_transparent(&self) -> bool {
@@ -1003,6 +1015,16 @@ pub struct Stroke {
     join: LineJoin,
     miter_limit: f64,
     space: StrokeSpace,
+}
+
+impl Stroke {
+    pub(crate) fn has_custom_callback(&self) -> bool {
+        self.paint.has_custom_callback()
+            || self
+                .pattern
+                .get_gap_paint()
+                .is_some_and(Paint::has_custom_callback)
+    }
 }
 
 impl PartialEq for Stroke {

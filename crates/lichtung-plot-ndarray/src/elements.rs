@@ -17,9 +17,10 @@ pub fn pixel_data_components<G: crate::binding::ColumnsInput>(
     scale: crate::scales::ComponentColorScale,
 ) -> std::result::Result<PixelData, crate::AdapterError> {
     let mut converted = Vec::new();
+    let mut sources = Vec::new();
     for grid in grids {
         let cap = crate::capture::Capture::new(None);
-        let ((rows, cols), _) = cap.columns(grid)?;
+        let ((rows, cols), info) = cap.columns(grid)?;
         let width = cols.len();
         let mut flat = Vec::with_capacity(rows.saturating_mul(width));
         for r in 0..rows {
@@ -28,6 +29,7 @@ pub fn pixel_data_components<G: crate::binding::ColumnsInput>(
             }
         }
         converted.push((rows, width, flat));
+        sources.push(Some(info));
     }
-    Ok(PixelData::components(converted, scale)?)
+    Ok(PixelData::components(converted, scale)?.with_component_sources(sources))
 }

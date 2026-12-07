@@ -394,6 +394,31 @@ impl Capture {
         Ok(with_value_name(value, values.name()))
     }
 
+    pub(crate) fn pixel_rectangle(
+        &mut self,
+        width: usize,
+        height: usize,
+        values: &[Option<f64>],
+        source: Option<&DataSourceInfo>,
+        role: &str,
+        field: &str,
+    ) -> Result<Value> {
+        let Some(source) = source else {
+            return Ok(self.independent(role));
+        };
+        if source.selected_shape() != [height, width] {
+            return Ok(self.independent(role));
+        }
+        let numeric = NumericValues::nullable(role, values.iter().copied());
+        let columns =
+            rectangle_snapshots(source, &Snapshot::whole(SnapshotValues::Numeric(numeric)))?;
+        let mut value = self.reference(source, columns, role, role, field, false)?;
+        if let Some(table) = value.as_inline_table_mut() {
+            table.remove("value_name");
+        }
+        Ok(value)
+    }
+
     fn projected(
         &mut self,
         projection: &VectorSource,

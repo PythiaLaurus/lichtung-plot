@@ -25,9 +25,6 @@ pub(super) fn npy<'a>(reader: impl Read) -> Result<BindingObject<'a>> {
             "structured NumPy dtype is not an admitted value array",
         ));
     };
-    if !matches!(npy.shape(), [_] | [_, _]) {
-        return Err(invalid("NumPy input must have rank one or two"));
-    }
     let shape = npy
         .shape()
         .iter()
@@ -40,6 +37,15 @@ pub(super) fn npy<'a>(reader: impl Read) -> Result<BindingObject<'a>> {
         .try_fold(1usize, |count, &axis| count.checked_mul(axis))
         .ok_or_else(|| invalid("NumPy shape exceeds native element count"))?;
     let fortran = npy.order() == Order::Fortran;
+    if let [height, width, channels] = shape.as_slice() {
+        let is_u8 = (kind.type_char(), kind.size_field()) == (TypeChar::Uint, 1);
+        return npy_rgba8(npy, is_u8, *height, *width, *channels, count, fortran);
+    }
+    if !matches!(shape.as_slice(), [_] | [_, _]) {
+        return Err(invalid(
+            "NumPy input must have rank one, two, or [height, width, 4] uint8 rank three",
+        ));
+    }
     let numeric = matches!(
         kind.type_char(),
         TypeChar::Float | TypeChar::Int | TypeChar::Uint
@@ -80,6 +86,54 @@ pub(super) fn npy<'a>(reader: impl Read) -> Result<BindingObject<'a>> {
         [rows, columns] => rectangle(*rows, *columns, &values, fortran, Some(numeric), &[]),
         _ => unreachable!("validated NumPy rank"),
     }
+}
+
+fn npy_rgba8<'a, R: Read>(
+    npy: NpyFile<R>,
+    is_u8: bool,
+    height: usize,
+    width: usize,
+    channels: usize,
+    count: usize,
+    fortran: bool,
+) -> Result<BindingObject<'a>> {
+    if !is_u8 {
+        return Err(invalid(
+            "rank-three NumPy input requires uint8 dtype ([height, width, 4] RGBA8)",
+        ));
+    }
+    if channels != 4 {
+        return Err(invalid(format!(
+            "rank-three NumPy RGBA8 input must have 4 channels; got {channels}"
+        )));
+    }
+    let reader = npy
+        .data::<u8>()
+        .map_err(|error| invalid(format!("NumPy dtype: {error}")))?;
+    let mut raw = Vec::new();
+    crate::data::source::reserve_source(&mut raw, count)?;
+    for (idx, value) in reader.enumerate() {
+        if idx.is_multiple_of(4096) {
+            crate::operation::check()?;
+        }
+        raw.push(value?);
+    }
+    let pixels = if fortran {
+        let mut reordered = Vec::new();
+        crate::data::source::reserve_source(&mut reordered, count)?;
+        for r in 0..height {
+            crate::operation::check()?;
+            for c in 0..width {
+                for ch in 0..4 {
+                    reordered.push(raw[r + height * (c + width * ch)]);
+                }
+            }
+        }
+        reordered
+    } else {
+        raw
+    };
+    BindingObject::rgba8(width, height, pixels)
 }
 
 pub(super) fn npz<'a>(path: &Path) -> Result<BindingObject<'a>> {

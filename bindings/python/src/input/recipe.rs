@@ -159,6 +159,9 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
     if let Some(content) = crate::owner::composition::recipe_binding_content(value)? {
         return Ok(BindingObject::content(content));
     }
+    if let Ok(buf) = value.extract::<PyRef<'_, crate::output::pixels::PyPixelBuffer>>() {
+        return BindingObject::pixel_buffer(&buf.native).map_err(crate::native_error);
+    }
     if let Some(native) = native_value_object(value)? {
         return Ok(native);
     }
@@ -188,6 +191,11 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
         return Ok(BindingObject::members(fields));
     }
     if super::instance(value, "numpy", "ndarray")? {
+        let raw_shape = value.getattr("shape")?.extract::<Vec<usize>>()?;
+        if raw_shape.len() == 3 {
+            let (width, height, bytes) = array::numpy_rgba8(value)?;
+            return BindingObject::rgba8(width, height, bytes).map_err(crate::native_error);
+        }
         let (rows, columns, rank) = array::shape(value)?;
         if rank == 1 {
             let kind = value
@@ -355,6 +363,7 @@ fn sequence<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Bindi
         }
     });
     let rectangle = BindingObject::deferred({
+        let values = values.clone();
         let failures = failures.clone();
         move || {
             host(&failures, |py| {
@@ -362,7 +371,64 @@ fn sequence<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Bindi
             })
         }
     });
-    Ok(BindingObject::sequence(rows, vector, rectangle))
+    let rgba8 = BindingObject::deferred({
+        let failures = failures.clone();
+        move || {
+            host(&failures, |py| {
+                sequence_rgba8(values.iter().map(|value| value.bind(py).clone()).collect())
+            })
+        }
+    });
+    Ok(BindingObject::sequence_with_rgba8(
+        rows, vector, rectangle, rgba8,
+    ))
+}
+
+fn sequence_rgba8<'a>(values: Vec<Bound<'_, PyAny>>) -> PyResult<BindingObject<'a>> {
+    let height = values.len();
+    if height == 0 {
+        return Err(crate::data_error("rgba8 pixel grid must be non-empty"));
+    }
+    let mut width: Option<usize> = None;
+    let mut bytes = Vec::new();
+    for (row_idx, row) in values.into_iter().enumerate() {
+        let cols = super::entries(&row, "rgba8 pixel row")?;
+        if let Some(expected) = width.replace(cols.len()) {
+            if expected != cols.len() {
+                return Err(crate::data_error(format!(
+                    "rgba8 pixel row {row_idx} expected width {expected}; got {}",
+                    cols.len()
+                )));
+            }
+        }
+        if bytes.is_empty() && !cols.is_empty() {
+            let total = height
+                .checked_mul(cols.len())
+                .and_then(|n| n.checked_mul(4))
+                .ok_or_else(|| crate::data_error("rgba8 pixel grid size overflow"))?;
+            bytes
+                .try_reserve_exact(total)
+                .map_err(|error| crate::data_error(format!("rgba8 pixel reservation: {error}")))?;
+        }
+        for (col_idx, px) in cols.into_iter().enumerate() {
+            let channels = super::entries(&px, "rgba8 pixel")?;
+            if channels.len() != 4 {
+                return Err(crate::data_error(format!(
+                    "rgba8 pixel at row {row_idx}, col {col_idx} must have 4 channels (R, G, B, A); got {}",
+                    channels.len()
+                )));
+            }
+            for ch in channels {
+                if ch.is_instance_of::<pyo3::types::PyBool>() {
+                    return Err(PyTypeError::new_err(
+                        "rgba8 pixel channel must be an int in 0..=255, not bool",
+                    ));
+                }
+                bytes.push(ch.extract::<u8>()?);
+            }
+        }
+    }
+    BindingObject::rgba8(width.unwrap_or(0), height, bytes).map_err(crate::native_error)
 }
 
 fn sequence_rectangle<'a>(values: Vec<Bound<'_, PyAny>>) -> PyResult<BindingObject<'a>> {
