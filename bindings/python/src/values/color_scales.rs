@@ -1,18 +1,18 @@
 //! Python wrappers for `Normalization`, `ColorExtremes`, and `ComponentColorScale` (`22` / `22a`).
 
-use std::sync::Arc;
-
 use lichtung_plot as core;
 use lichtung_plot::scales::{
     ColorCombination, ColorDomain, ColorExtremes, ColorLut, ColorSpace, ComponentColorScale,
     GamutPolicy, HueDirection, Normalization, OutsidePolicy, TableSampling, TableShape,
 };
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyFloat, PyInt, PyString, PyTuple};
+use pyo3::{PyTraverseError, PyVisit};
 
 use super::policy::{PyColorDomain, PyContinuousColorScale};
 use super::theme::{PyColor, PyOpaqueColor};
+use crate::callbacks::{self, CallbackRoots};
 use crate::native_error;
 
 /// Parse a `Color`, `OpaqueColor`, or hex `#RRGGBB[AA]` / namespaced named string into `core::Color`.
@@ -39,189 +39,179 @@ pub(crate) fn extract_color_any(value: &Bound<'_, PyAny>) -> PyResult<core::Colo
     ))
 }
 
-fn call_py_norm(cb: &Arc<Py<PyAny>>, x: f64, role: &str) -> core::Result<f64> {
-    Python::attach(|py| {
-        let res = cb.bind(py).call1((x,)).map_err(|err| {
-            core::Error::Data(format!("custom normalization {role} callback failed: {err}").into())
-        })?;
-        let val: f64 = res.extract().map_err(|err| {
-            core::Error::Data(
-                format!("custom normalization {role} callback must return float: {err}").into(),
-            )
-        })?;
-        if !val.is_finite() {
-            return Err(core::Error::Data(
-                format!("custom normalization {role}({x}) returned non-finite {val}").into(),
-            ));
-        }
-        Ok(val)
-    })
+#[pyclass(name = "Normalization", module = "lichtung_plot.scales", weakref)]
+pub(crate) struct PyNormalization {
+    native: Option<Normalization>,
+    roots: CallbackRoots,
 }
 
-#[pyclass(
-    name = "Normalization",
-    module = "lichtung_plot.scales",
-    frozen,
-    eq,
-    skip_from_py_object
-)]
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct PyNormalization {
-    pub(crate) native: Normalization,
+impl PyNormalization {
+    pub(crate) fn plain(native: Normalization) -> Self {
+        Self {
+            native: Some(native),
+            roots: Vec::new(),
+        }
+    }
+
+    pub(crate) fn from_parts(native: Normalization, roots: CallbackRoots) -> Self {
+        Self {
+            native: Some(native),
+            roots,
+        }
+    }
+
+    fn cleared() -> PyErr {
+        PyRuntimeError::new_err("this Normalization has been cleared by garbage collection")
+    }
+
+    pub(crate) fn live_native(&self, py: Python<'_>) -> PyResult<&Normalization> {
+        callbacks::ensure_live(py, &self.roots)?;
+        self.native.as_ref().ok_or_else(Self::cleared)
+    }
+
+    pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<(Normalization, CallbackRoots)> {
+        let native = self.live_native(py)?.clone();
+        let roots = callbacks::clone_roots(py, &self.roots)?;
+        Ok((native, roots))
+    }
 }
 
 #[pymethods]
 impl PyNormalization {
     #[staticmethod]
     fn linear() -> Self {
-        Self {
-            native: Normalization::linear(),
-        }
+        Self::plain(Normalization::linear())
     }
 
     #[staticmethod]
     #[pyo3(signature = (base = 10.0))]
     fn log(base: f64) -> PyResult<Self> {
-        Ok(Self {
-            native: Normalization::log(base).map_err(native_error)?,
-        })
+        Ok(Self::plain(Normalization::log(base).map_err(native_error)?))
     }
 
     #[staticmethod]
     #[pyo3(signature = (linthresh, *, linscale = 1.0, base = 10.0))]
     fn symlog(linthresh: f64, linscale: f64, base: f64) -> PyResult<Self> {
-        Ok(Self {
-            native: Normalization::symlog(linthresh, linscale, base).map_err(native_error)?,
-        })
+        Ok(Self::plain(
+            Normalization::symlog(linthresh, linscale, base).map_err(native_error)?,
+        ))
     }
 
     #[staticmethod]
     #[pyo3(signature = (linear_width = 1.0))]
     fn asinh(linear_width: f64) -> PyResult<Self> {
-        Ok(Self {
-            native: Normalization::asinh(linear_width).map_err(native_error)?,
-        })
+        Ok(Self::plain(
+            Normalization::asinh(linear_width).map_err(native_error)?,
+        ))
     }
 
     #[staticmethod]
     fn power(gamma: f64) -> PyResult<Self> {
-        Ok(Self {
-            native: Normalization::power(gamma).map_err(native_error)?,
-        })
+        Ok(Self::plain(
+            Normalization::power(gamma).map_err(native_error)?,
+        ))
     }
 
     #[staticmethod]
     fn two_slope(vcenter: f64) -> PyResult<Self> {
-        Ok(Self {
-            native: Normalization::two_slope(vcenter).map_err(native_error)?,
-        })
+        Ok(Self::plain(
+            Normalization::two_slope(vcenter).map_err(native_error)?,
+        ))
     }
 
     #[staticmethod]
     fn control_points(points: Vec<(f64, f64)>) -> PyResult<Self> {
-        Ok(Self {
-            native: Normalization::control_points(points).map_err(native_error)?,
-        })
+        Ok(Self::plain(
+            Normalization::control_points(points).map_err(native_error)?,
+        ))
     }
 
     #[staticmethod]
     fn cyclic(start: f64, period: f64) -> PyResult<Self> {
-        Ok(Self {
-            native: Normalization::cyclic(start, period).map_err(native_error)?,
-        })
+        Ok(Self::plain(
+            Normalization::cyclic(start, period).map_err(native_error)?,
+        ))
     }
 
     #[staticmethod]
     #[pyo3(signature = (boundaries, *, right_closed = false))]
     fn binned(boundaries: Vec<f64>, right_closed: bool) -> PyResult<Self> {
-        Ok(Self {
-            native: Normalization::binned(boundaries, right_closed).map_err(native_error)?,
-        })
+        Ok(Self::plain(
+            Normalization::binned(boundaries, right_closed).map_err(native_error)?,
+        ))
     }
 
     #[staticmethod]
-    fn function(forward: Py<PyAny>, inverse: Py<PyAny>, py: Python<'_>) -> PyResult<Self> {
-        if !forward.bind(py).is_callable() {
-            return Err(PyTypeError::new_err(
-                "Normalization.function forward must be callable",
-            ));
-        }
-        if !inverse.bind(py).is_callable() {
-            return Err(PyTypeError::new_err(
-                "Normalization.function inverse must be callable",
-            ));
-        }
-        let fwd = Arc::new(forward);
-        let inv = Arc::new(inverse);
-        Ok(Self {
-            native: Normalization::function(
-                move |x| call_py_norm(&fwd, x, "forward"),
-                move |y| call_py_norm(&inv, y, "inverse"),
-            ),
+    fn function(
+        forward: &Bound<'_, PyAny>,
+        inverse: &Bound<'_, PyAny>,
+        py: Python<'_>,
+    ) -> PyResult<Self> {
+        let (native, roots) = callbacks::normalization_functions(py, forward, inverse)?;
+        Ok(Self::from_parts(native, roots))
+    }
+
+    #[getter]
+    fn kind(&self, py: Python<'_>) -> PyResult<&'static str> {
+        Ok(self.live_native(py)?.kind_name())
+    }
+
+    #[getter]
+    fn is_portable(&self, py: Python<'_>) -> PyResult<bool> {
+        Ok(self.live_native(py)?.is_portable())
+    }
+
+    #[getter]
+    fn base(&self, py: Python<'_>) -> PyResult<Option<f64>> {
+        Ok(match self.live_native(py)? {
+            Normalization::Log { base } | Normalization::SymLog { base, .. } => Some(*base),
+            _ => None,
         })
     }
 
     #[getter]
-    fn kind(&self) -> &'static str {
-        self.native.kind_name()
-    }
-
-    #[getter]
-    fn is_portable(&self) -> bool {
-        self.native.is_portable()
-    }
-
-    #[getter]
-    fn base(&self) -> Option<f64> {
-        match &self.native {
-            Normalization::Log { base } | Normalization::SymLog { base, .. } => Some(*base),
-            _ => None,
-        }
-    }
-
-    #[getter]
-    fn linthresh(&self) -> Option<f64> {
-        match &self.native {
+    fn linthresh(&self, py: Python<'_>) -> PyResult<Option<f64>> {
+        Ok(match self.live_native(py)? {
             Normalization::SymLog { linthresh, .. } => Some(*linthresh),
             _ => None,
-        }
+        })
     }
 
     #[getter]
-    fn linscale(&self) -> Option<f64> {
-        match &self.native {
+    fn linscale(&self, py: Python<'_>) -> PyResult<Option<f64>> {
+        Ok(match self.live_native(py)? {
             Normalization::SymLog { linscale, .. } => Some(*linscale),
             _ => None,
-        }
+        })
     }
 
     #[getter]
-    fn linear_width(&self) -> Option<f64> {
-        match &self.native {
+    fn linear_width(&self, py: Python<'_>) -> PyResult<Option<f64>> {
+        Ok(match self.live_native(py)? {
             Normalization::Asinh { linear_width } => Some(*linear_width),
             _ => None,
-        }
+        })
     }
 
     #[getter]
-    fn gamma(&self) -> Option<f64> {
-        match &self.native {
+    fn gamma(&self, py: Python<'_>) -> PyResult<Option<f64>> {
+        Ok(match self.live_native(py)? {
             Normalization::Power { gamma } => Some(*gamma),
             _ => None,
-        }
+        })
     }
 
     #[getter]
-    fn vcenter(&self) -> Option<f64> {
-        match &self.native {
+    fn vcenter(&self, py: Python<'_>) -> PyResult<Option<f64>> {
+        Ok(match self.live_native(py)? {
             Normalization::TwoSlope { vcenter } => Some(*vcenter),
             _ => None,
-        }
+        })
     }
 
     #[getter]
-    fn points(&self) -> Option<Vec<(f64, f64)>> {
-        match &self.native {
+    fn points(&self, py: Python<'_>) -> PyResult<Option<Vec<(f64, f64)>>> {
+        Ok(match self.live_native(py)? {
             Normalization::ControlPoints { values, positions } => Some(
                 values
                     .iter()
@@ -230,57 +220,100 @@ impl PyNormalization {
                     .collect(),
             ),
             _ => None,
-        }
+        })
     }
 
     #[getter]
-    fn start(&self) -> Option<f64> {
-        match &self.native {
+    fn start(&self, py: Python<'_>) -> PyResult<Option<f64>> {
+        Ok(match self.live_native(py)? {
             Normalization::Cyclic { start, .. } => Some(*start),
             _ => None,
-        }
+        })
     }
 
     #[getter]
-    fn period(&self) -> Option<f64> {
-        match &self.native {
+    fn period(&self, py: Python<'_>) -> PyResult<Option<f64>> {
+        Ok(match self.live_native(py)? {
             Normalization::Cyclic { period, .. } => Some(*period),
             _ => None,
-        }
+        })
     }
 
     #[getter]
-    fn boundaries(&self) -> Option<Vec<f64>> {
-        match &self.native {
+    fn boundaries(&self, py: Python<'_>) -> PyResult<Option<Vec<f64>>> {
+        Ok(match self.live_native(py)? {
             Normalization::Binned { boundaries, .. } => Some(boundaries.to_vec()),
             _ => None,
-        }
+        })
     }
 
     #[getter]
-    fn right_closed(&self) -> Option<bool> {
-        match &self.native {
+    fn right_closed(&self, py: Python<'_>) -> PyResult<Option<bool>> {
+        Ok(match self.live_native(py)? {
             Normalization::Binned { right_closed, .. } => Some(*right_closed),
             _ => None,
-        }
+        })
     }
 
     #[getter]
-    fn closed(&self) -> Option<&'static str> {
-        match &self.native {
+    fn closed(&self, py: Python<'_>) -> PyResult<Option<&'static str>> {
+        Ok(match self.live_native(py)? {
             Normalization::Binned { right_closed, .. } => {
                 Some(if *right_closed { "right" } else { "left" })
             }
             _ => None,
+        })
+    }
+
+    fn forward(slf: &Bound<'_, Self>, x: f64) -> PyResult<f64> {
+        let py = slf.py();
+        let (native, pins) = slf.try_borrow()?.snapshot(py)?;
+        callbacks::with_operation(
+            py,
+            pins,
+            None,
+            core::operation::OperationOptions::default(),
+            move |_| native.forward_scalar(x),
+        )
+    }
+
+    fn inverse(slf: &Bound<'_, Self>, domain: (f64, f64), t: f64) -> PyResult<f64> {
+        let py = slf.py();
+        let (native, pins) = slf.try_borrow()?.snapshot(py)?;
+        callbacks::with_operation(
+            py,
+            pins,
+            None,
+            core::operation::OperationOptions::default(),
+            move |_| native.inverse(domain, t),
+        )
+    }
+
+    fn __eq__(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let Ok(other) = other.extract::<PyRef<'_, Self>>() else {
+            return Ok(false);
+        };
+        Ok(self.live_native(py)? == other.live_native(py)?)
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
         }
+        Ok(())
     }
 
-    fn forward(&self, x: f64) -> PyResult<f64> {
-        self.native.forward_scalar(x).map_err(native_error)
-    }
-
-    fn inverse(&self, domain: (f64, f64), t: f64) -> PyResult<f64> {
-        self.native.inverse(domain, t).map_err(native_error)
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            Some((inner.native.take(), std::mem::take(&mut inner.roots)))
+        } else {
+            None
+        };
+        drop(dropped);
     }
 }
 
@@ -487,16 +520,37 @@ fn extract_color_lut(value: &Bound<'_, PyAny>) -> PyResult<ColorLut> {
     ColorLut::new(ny, nx.unwrap_or(0), entries).map_err(native_error)
 }
 
-#[pyclass(
-    name = "ComponentColorScale",
-    module = "lichtung_plot.scales",
-    frozen,
-    eq,
-    skip_from_py_object
-)]
-#[derive(Clone, PartialEq, Eq)]
+#[pyclass(name = "ComponentColorScale", module = "lichtung_plot.scales", weakref)]
 pub(crate) struct PyComponentColorScale {
-    pub(crate) native: ComponentColorScale,
+    native: Option<ComponentColorScale>,
+    roots: CallbackRoots,
+}
+
+impl PyComponentColorScale {
+    pub(crate) fn from_parts(native: ComponentColorScale, roots: CallbackRoots) -> Self {
+        Self {
+            native: Some(native),
+            roots,
+        }
+    }
+
+    fn cleared() -> PyErr {
+        PyRuntimeError::new_err("this ComponentColorScale has been cleared by garbage collection")
+    }
+
+    pub(crate) fn live_native(&self, py: Python<'_>) -> PyResult<&ComponentColorScale> {
+        callbacks::ensure_live(py, &self.roots)?;
+        self.native.as_ref().ok_or_else(Self::cleared)
+    }
+
+    pub(crate) fn snapshot(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(ComponentColorScale, CallbackRoots)> {
+        let native = self.live_native(py)?.clone();
+        let roots = callbacks::clone_roots(py, &self.roots)?;
+        Ok((native, roots))
+    }
 }
 
 type DomainPair<'py> = (
@@ -530,6 +584,7 @@ impl PyComponentColorScale {
         labels = None,
     ))]
     fn table(
+        py: Python<'_>,
         lut: &Bound<'_, PyAny>,
         sampling: &str,
         space: &str,
@@ -572,23 +627,43 @@ impl PyComponentColorScale {
             .outside(outside_policy)
             .map_err(native_error)?
             .missing(missing.map(extract_color_any).transpose()?);
+        let mut roots = Vec::new();
         if let Some((n0, n1)) = normalizations {
-            native = native
-                .table_normalizations([
-                    n0.map_or(Normalization::Linear, |v| v.native.clone()),
-                    n1.map_or(Normalization::Linear, |v| v.native.clone()),
-                ])
-                .map_err(native_error)?;
+            let (norm0, r0) = match n0 {
+                Some(v) => v.snapshot(py)?,
+                None => (Normalization::Linear, Vec::new()),
+            };
+            let (norm1, r1) = match n1 {
+                Some(v) => v.snapshot(py)?,
+                None => (Normalization::Linear, Vec::new()),
+            };
+            roots.extend(r0);
+            roots.extend(r1);
+            let pins = callbacks::clone_roots(py, &roots)?;
+            native = callbacks::with_operation(
+                py,
+                pins,
+                None,
+                core::operation::OperationOptions::default(),
+                move |_| native.table_normalizations([norm0, norm1]),
+            )?;
         }
         if let Some((d0, d1)) = domains {
             let pair: [Option<ColorDomain>; 2] =
                 [d0.map(|v| v.native.clone()), d1.map(|v| v.native.clone())];
-            native = native.table_domains(pair).map_err(native_error)?;
+            let pins = callbacks::clone_roots(py, &roots)?;
+            native = callbacks::with_operation(
+                py,
+                pins,
+                None,
+                core::operation::OperationOptions::default(),
+                move |_| native.table_domains(pair),
+            )?;
         }
         if let Some((l0, l1)) = labels {
             native = native.labels([l0, l1]).map_err(native_error)?;
         }
-        Ok(Self { native })
+        Ok(Self::from_parts(native, roots))
     }
 
     #[staticmethod]
@@ -598,80 +673,102 @@ impl PyComponentColorScale {
     )]
     #[pyo3(signature = (scales, *, mode = "srgb_add", missing = None, labels = None))]
     fn combine(
+        py: Python<'_>,
         scales: Vec<PyRef<'_, PyContinuousColorScale>>,
         mode: &str,
         missing: Option<&Bound<'_, PyAny>>,
         labels: Option<Vec<Option<String>>>,
     ) -> PyResult<Self> {
         let comb = ColorCombination::parse(mode).map_err(native_error)?;
-        let raw_scales: Vec<_> = scales.iter().map(|s| s.native.clone()).collect();
+        let mut raw_scales = Vec::with_capacity(scales.len());
+        let mut roots = Vec::new();
+        for s in &scales {
+            let (sn, sr) = s.snapshot(py)?;
+            raw_scales.push(sn);
+            roots.extend(sr);
+        }
         let mut native = ComponentColorScale::combine(raw_scales, comb)
             .map_err(native_error)?
             .missing(missing.map(extract_color_any).transpose()?);
         if let Some(labs) = labels {
             native = native.labels(labs).map_err(native_error)?;
         }
-        Ok(Self { native })
+        Ok(Self::from_parts(native, roots))
     }
 
     #[getter]
-    fn kind(&self) -> &'static str {
-        self.native.kind_name()
+    fn kind(&self, py: Python<'_>) -> PyResult<&'static str> {
+        Ok(self.live_native(py)?.kind_name())
     }
 
     #[getter]
-    fn arity(&self) -> usize {
-        self.native.arity()
+    fn arity(&self, py: Python<'_>) -> PyResult<usize> {
+        Ok(self.live_native(py)?.arity())
     }
 
     #[getter]
-    fn sampling(&self) -> Option<&'static str> {
-        self.native.get_sampling().map(TableSampling::as_str)
+    fn sampling(&self, py: Python<'_>) -> PyResult<Option<&'static str>> {
+        Ok(self
+            .live_native(py)?
+            .get_sampling()
+            .map(TableSampling::as_str))
     }
 
     #[getter]
-    fn space(&self) -> Option<&'static str> {
-        self.native.get_space().map(ColorSpace::as_str)
+    fn space(&self, py: Python<'_>) -> PyResult<Option<&'static str>> {
+        Ok(self.live_native(py)?.get_space().map(ColorSpace::as_str))
     }
 
     #[getter]
-    fn hue_direction(&self) -> Option<&'static str> {
-        self.native.get_hue_direction().map(HueDirection::as_str)
+    fn hue_direction(&self, py: Python<'_>) -> PyResult<Option<&'static str>> {
+        Ok(self
+            .live_native(py)?
+            .get_hue_direction()
+            .map(HueDirection::as_str))
     }
 
     #[getter]
-    fn gamut(&self) -> Option<&'static str> {
-        self.native.get_gamut().map(GamutPolicy::as_str)
+    fn gamut(&self, py: Python<'_>) -> PyResult<Option<&'static str>> {
+        Ok(self.live_native(py)?.get_gamut().map(GamutPolicy::as_str))
     }
 
     #[getter]
-    fn shape(&self) -> Option<&'static str> {
-        self.native.get_shape().map(TableShape::as_str)
+    fn shape(&self, py: Python<'_>) -> PyResult<Option<&'static str>> {
+        Ok(self.live_native(py)?.get_shape().map(TableShape::as_str))
     }
 
     #[getter]
-    fn combination(&self) -> Option<&'static str> {
-        self.native.get_combination().map(ColorCombination::as_str)
+    fn combination(&self, py: Python<'_>) -> PyResult<Option<&'static str>> {
+        Ok(self
+            .live_native(py)?
+            .get_combination()
+            .map(ColorCombination::as_str))
     }
 
     #[getter]
-    fn missing(&self) -> Option<PyColor> {
-        self.native.get_missing().map(|native| PyColor { native })
+    fn missing(&self, py: Python<'_>) -> PyResult<Option<PyColor>> {
+        Ok(self
+            .live_native(py)?
+            .get_missing()
+            .map(|native| PyColor { native }))
     }
 
     #[getter]
-    fn labels(&self) -> Vec<Option<String>> {
-        self.native.get_labels().to_vec()
+    fn labels(&self, py: Python<'_>) -> PyResult<Vec<Option<String>>> {
+        Ok(self.live_native(py)?.get_labels().to_vec())
     }
 
     #[getter]
-    fn lut_shape(&self) -> Option<(usize, usize)> {
-        self.native.get_lut().map(|l| (l.rows(), l.cols()))
+    fn lut_shape(&self, py: Python<'_>) -> PyResult<Option<(usize, usize)>> {
+        Ok(self
+            .live_native(py)?
+            .get_lut()
+            .map(|l| (l.rows(), l.cols())))
     }
 
     #[getter]
     fn outside<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
-        match self.native.get_outside() {
+        match self.live_native(py)?.get_outside() {
             Some(OutsidePolicy::Clamp) => Ok(Some(PyString::new(py, "clamp").into_any())),
             Some(OutsidePolicy::Color(native)) => {
                 Ok(Some(Bound::new(py, PyColor { native })?.into_any()))
@@ -681,44 +778,62 @@ impl PyComponentColorScale {
     }
 
     #[getter]
-    fn domains(&self) -> Vec<Option<PyColorDomain>> {
-        (0..self.native.arity())
+    fn domains(&self, py: Python<'_>) -> PyResult<Vec<Option<PyColorDomain>>> {
+        let native = self.live_native(py)?;
+        Ok((0..native.arity())
             .map(|i| {
-                self.native
+                native
                     .get_component_domain(i)
                     .cloned()
                     .map(|native| PyColorDomain { native })
             })
-            .collect()
+            .collect())
     }
 
     #[getter]
-    fn normalizations(&self) -> Vec<PyNormalization> {
-        (0..self.native.arity())
-            .map(|i| PyNormalization {
-                native: self
-                    .native
-                    .get_component_normalization(i)
-                    .cloned()
-                    .unwrap_or(Normalization::Linear),
-            })
-            .collect()
-    }
-
-    #[getter]
-    fn scales(&self) -> Option<Vec<PyContinuousColorScale>> {
-        self.native.get_scales().map(|items| {
-            items
-                .iter()
+    fn normalizations(&self, py: Python<'_>) -> PyResult<Vec<PyNormalization>> {
+        let (native, roots) = self.snapshot(py)?;
+        let mut out = Vec::with_capacity(native.arity());
+        for i in 0..native.arity() {
+            let norm = native
+                .get_component_normalization(i)
                 .cloned()
-                .map(|native| PyContinuousColorScale { native })
-                .collect()
-        })
+                .unwrap_or(Normalization::Linear);
+            let nr = if norm.is_portable() {
+                Vec::new()
+            } else {
+                callbacks::clone_roots(py, &roots)?
+            };
+            out.push(PyNormalization::from_parts(norm, nr));
+        }
+        Ok(out)
     }
 
     #[getter]
-    fn entries(&self) -> Option<Vec<Vec<PyColor>>> {
-        let lut = self.native.get_lut()?;
+    fn scales(&self, py: Python<'_>) -> PyResult<Option<Vec<PyContinuousColorScale>>> {
+        let (native, roots) = self.snapshot(py)?;
+        match native.get_scales() {
+            None => Ok(None),
+            Some(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    let sr = if item.is_portable() {
+                        Vec::new()
+                    } else {
+                        callbacks::clone_roots(py, &roots)?
+                    };
+                    out.push(PyContinuousColorScale::from_parts(item.clone(), sr));
+                }
+                Ok(Some(out))
+            }
+        }
+    }
+
+    #[getter]
+    fn entries(&self, py: Python<'_>) -> PyResult<Option<Vec<Vec<PyColor>>>> {
+        let Some(lut) = self.live_native(py)?.get_lut() else {
+            return Ok(None);
+        };
         let mut rows = Vec::with_capacity(lut.rows());
         for j in 0..lut.rows() {
             let mut row = Vec::with_capacity(lut.cols());
@@ -729,7 +844,7 @@ impl PyComponentColorScale {
             }
             rows.push(row);
         }
-        Some(rows)
+        Ok(Some(rows))
     }
 
     #[expect(
@@ -750,7 +865,7 @@ impl PyComponentColorScale {
         labels = None,
     ))]
     fn copy_with(
-        &self,
+        slf: &Bound<'_, Self>,
         sampling: Option<&str>,
         space: Option<&str>,
         hue_direction: Option<&str>,
@@ -762,7 +877,8 @@ impl PyComponentColorScale {
         normalizations: Option<NormPair<'_>>,
         labels: Option<Vec<Option<String>>>,
     ) -> PyResult<Self> {
-        let mut native = self.native.clone();
+        let py = slf.py();
+        let (mut native, mut roots) = slf.try_borrow()?.snapshot(py)?;
         if let Some(s) = sampling {
             native = native
                 .sampling(TableSampling::parse(s).map_err(native_error)?)
@@ -804,69 +920,122 @@ impl PyComponentColorScale {
             native = native.missing(Some(extract_color_any(obj)?));
         }
         if let Some((d0, d1)) = domains {
-            native = native
-                .table_domains([d0.map(|v| v.native.clone()), d1.map(|v| v.native.clone())])
-                .map_err(native_error)?;
+            let pair = [d0.map(|v| v.native.clone()), d1.map(|v| v.native.clone())];
+            let pins = callbacks::clone_roots(py, &roots)?;
+            native = callbacks::with_operation(
+                py,
+                pins,
+                None,
+                core::operation::OperationOptions::default(),
+                move |_| native.table_domains(pair),
+            )?;
         }
         if let Some((n0, n1)) = normalizations {
-            native = native
-                .table_normalizations([
-                    n0.map_or(Normalization::Linear, |v| v.native.clone()),
-                    n1.map_or(Normalization::Linear, |v| v.native.clone()),
-                ])
-                .map_err(native_error)?;
+            let (norm0, r0) = match n0 {
+                Some(v) => v.snapshot(py)?,
+                None => (Normalization::Linear, Vec::new()),
+            };
+            let (norm1, r1) = match n1 {
+                Some(v) => v.snapshot(py)?,
+                None => (Normalization::Linear, Vec::new()),
+            };
+            roots.clear();
+            roots.extend(r0);
+            roots.extend(r1);
+            let pins = callbacks::clone_roots(py, &roots)?;
+            native = callbacks::with_operation(
+                py,
+                pins,
+                None,
+                core::operation::OperationOptions::default(),
+                move |_| native.table_normalizations([norm0, norm1]),
+            )?;
         }
         if let Some(labs) = labels {
             native = native.labels(labs).map_err(native_error)?;
         }
-        Ok(Self { native })
+        Ok(Self::from_parts(native, roots))
     }
 
     #[getter]
-    fn is_portable(&self) -> bool {
-        self.native.is_portable()
+    fn is_portable(&self, py: Python<'_>) -> PyResult<bool> {
+        Ok(self.live_native(py)?.is_portable())
     }
 
     #[getter]
-    fn has_transparency(&self) -> bool {
-        self.native.has_transparency()
+    fn has_transparency(&self, py: Python<'_>) -> PyResult<bool> {
+        Ok(self.live_native(py)?.has_transparency())
     }
 
     /// Exact index lookup `lut[row_j, col_i]` where `i` is column (`0..nx`) and `j` is row (`0..ny`).
-    fn at_index(&self, i: usize, j: usize) -> PyResult<PyColor> {
+    fn at_index(&self, py: Python<'_>, i: usize, j: usize) -> PyResult<PyColor> {
         Ok(PyColor {
-            native: self.native.at_index(i, j).map_err(native_error)?,
+            native: self.live_native(py)?.at_index(i, j).map_err(native_error)?,
         })
     }
 
     /// Evaluate color for one tuple when all component domains are explicitly fixed.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "PyO3 extracts Python sequence into owned Vec"
-    )]
-    fn at(&self, values: Vec<Option<f64>>) -> PyResult<PyColor> {
-        let default_theme = core::Theme::publication();
-        Ok(PyColor {
-            native: self
-                .native
-                .at(&values, Some(default_theme.color_scales()))
-                .map_err(native_error)?,
-        })
+    fn at(slf: &Bound<'_, Self>, values: Vec<Option<f64>>) -> PyResult<PyColor> {
+        let py = slf.py();
+        let (native, pins) = slf.try_borrow()?.snapshot(py)?;
+        let color = callbacks::with_operation(
+            py,
+            pins,
+            None,
+            core::operation::OperationOptions::default(),
+            move |_| {
+                let default_theme = core::Theme::publication();
+                native.at(&values, Some(default_theme.color_scales()))
+            },
+        )?;
+        Ok(PyColor { native: color })
     }
 
     /// Compute joint valid-tuple trained `(min, max)` domains across ordered component columns.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "PyO3 extracts nested Python sequences into owned Vec"
-    )]
     fn train_domains<'py>(
-        &self,
-        py: Python<'py>,
+        slf: &Bound<'py, Self>,
         columns: Vec<Vec<Option<f64>>>,
     ) -> PyResult<Bound<'py, PyTuple>> {
-        let slices: Vec<&[Option<f64>]> = columns.iter().map(Vec::as_slice).collect();
-        let doms = self.native.train_domains(&slices).map_err(native_error)?;
+        let py = slf.py();
+        let (native, pins) = slf.try_borrow()?.snapshot(py)?;
+        let doms = callbacks::with_operation(
+            py,
+            pins,
+            None,
+            core::operation::OperationOptions::default(),
+            move |_| {
+                let slices: Vec<&[Option<f64>]> = columns.iter().map(Vec::as_slice).collect();
+                native.train_domains(&slices)
+            },
+        )?;
         PyTuple::new(py, doms)
+    }
+
+    fn __eq__(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let Ok(other) = other.extract::<PyRef<'_, Self>>() else {
+            return Ok(false);
+        };
+        Ok(self.live_native(py)? == other.live_native(py)?)
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            Some((inner.native.take(), std::mem::take(&mut inner.roots)))
+        } else {
+            None
+        };
+        drop(dropped);
     }
 }
 

@@ -898,10 +898,12 @@ mod tests {
         assert!(ln_df.render().unwrap().width() > 0.0);
 
         let grid_df = polars_core::df!(
-            "u0" => [0.0_f64, 0.5],
-            "u1" => [1.0_f64, 0.5],
+            "u0" => [0.0_f64, 0.25],
+            "u1" => [0.5_f64, 0.5],
+            "u2" => [1.0_f64, 0.75],
             "v0" => [1.0_f64, 0.2],
-            "v1" => [0.0_f64, 0.8],
+            "v1" => [0.5_f64, 0.4],
+            "v2" => [0.0_f64, 0.8],
         )
         .unwrap();
         let lut2 = ColorLut::from_opaque(
@@ -917,10 +919,17 @@ mod tests {
         .unwrap();
         let px = crate::elements::pixel_data_components(
             &grid_df,
-            [["u0", "u1"], ["v0", "v1"]],
+            [["u0", "u1", "u2"], ["v0", "v1", "v2"]],
             ComponentColorScale::table(lut2).unwrap(),
         )
         .unwrap();
-        assert!(matches!(px, crate::elements::PixelData::Components { .. }));
+        assert!(matches!(
+            px,
+            crate::elements::PixelData::Components {
+                width: 3,
+                height: 2,
+                ..
+            }
+        ));
     }
 }

@@ -322,8 +322,8 @@ impl PyTimeTicks {
         })
     }
 
-    fn with_format(&self, py: Python<'_>, format: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
+    fn with_format(slf: &Bound<'_, Self>, format: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots) = slf.try_borrow()?.snapshot(slf.py())?;
         Ok(Self {
             native: Some(apply_options(native, None, Some(format))?),
             roots,

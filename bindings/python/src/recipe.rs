@@ -696,9 +696,14 @@ fn evaluate<T: Send>(
             ));
         }
     }
+    let mut pins = Vec::new();
+    for (_, value) in &sources {
+        let extra = crate::owner::composition::recipe_binding_pins(value.bind(slf.py()))?;
+        pins.extend(extra);
+    }
     let failures: Failures = Arc::new(Mutex::new(None));
     let errors = Arc::clone(&failures);
-    let result = callbacks::with_operation(slf.py(), Vec::new(), None, options, move |operation| {
+    let result = callbacks::with_operation(slf.py(), pins, None, options, move |operation| {
         let mut bindings = Bindings::new();
         for (name, value) in sources {
             bindings = bindings.bind(name, PythonBinding::new(value, failures.clone()))?;

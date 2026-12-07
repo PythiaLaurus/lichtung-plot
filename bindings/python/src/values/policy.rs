@@ -226,13 +226,56 @@ impl PyColorDomain {
 #[pyclass(
     name = "ContinuousColorScale",
     module = "lichtung_plot.scales",
-    frozen,
-    eq,
-    skip_from_py_object
+    weakref
 )]
-#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyContinuousColorScale {
-    pub(crate) native: core::scales::ContinuousColorScale,
+    native: Option<core::scales::ContinuousColorScale>,
+    roots: crate::callbacks::CallbackRoots,
+}
+
+impl PyContinuousColorScale {
+    pub(crate) fn plain(native: core::scales::ContinuousColorScale) -> Self {
+        Self {
+            native: Some(native),
+            roots: Vec::new(),
+        }
+    }
+
+    pub(crate) fn from_parts(
+        native: core::scales::ContinuousColorScale,
+        roots: crate::callbacks::CallbackRoots,
+    ) -> Self {
+        Self {
+            native: Some(native),
+            roots,
+        }
+    }
+
+    fn cleared() -> PyErr {
+        pyo3::exceptions::PyRuntimeError::new_err(
+            "this ContinuousColorScale has been cleared by garbage collection",
+        )
+    }
+
+    pub(crate) fn live_native(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<&core::scales::ContinuousColorScale> {
+        crate::callbacks::ensure_live(py, &self.roots)?;
+        self.native.as_ref().ok_or_else(Self::cleared)
+    }
+
+    pub(crate) fn snapshot(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(
+        core::scales::ContinuousColorScale,
+        crate::callbacks::CallbackRoots,
+    )> {
+        let native = self.live_native(py)?.clone();
+        let roots = crate::callbacks::clone_roots(py, &self.roots)?;
+        Ok((native, roots))
+    }
 }
 
 #[pymethods]
@@ -240,6 +283,7 @@ impl PyContinuousColorScale {
     #[staticmethod]
     #[pyo3(signature = (*, gradient = None, domain = None, normalization = None, extremes = None, alpha_range = None))]
     fn sequential(
+        py: Python<'_>,
         gradient: Option<PyRef<'_, PySequentialGradient>>,
         domain: Option<PyRef<'_, PyColorDomain>>,
         normalization: Option<PyRef<'_, super::color_scales::PyNormalization>>,
@@ -251,10 +295,18 @@ impl PyContinuousColorScale {
             domain.map(|v| v.native.clone()),
         )
         .map_err(native_error)?;
+        let mut roots = Vec::new();
         if let Some(norm) = normalization {
-            native = native
-                .normalization(norm.native.clone())
-                .map_err(native_error)?;
+            let (nn, nr) = norm.snapshot(py)?;
+            let pins = crate::callbacks::clone_roots(py, &nr)?;
+            native = crate::callbacks::with_operation(
+                py,
+                pins,
+                None,
+                core::operation::OperationOptions::default(),
+                move |_| native.normalization(nn),
+            )?;
+            roots = nr;
         }
         if let Some(ext) = extremes {
             native = native.extremes(ext.native);
@@ -262,12 +314,13 @@ impl PyContinuousColorScale {
         if alpha_range.is_some() {
             native = native.alpha_range(alpha_range).map_err(native_error)?;
         }
-        Ok(Self { native })
+        Ok(Self::from_parts(native, roots))
     }
 
     #[staticmethod]
     #[pyo3(signature = (center, *, gradient = None, domain = None, normalization = None, extremes = None, alpha_range = None))]
     fn diverging(
+        py: Python<'_>,
         center: f64,
         gradient: Option<PyRef<'_, PyDivergingGradient>>,
         domain: Option<PyRef<'_, PyColorDomain>>,
@@ -281,10 +334,18 @@ impl PyContinuousColorScale {
             domain.map(|v| v.native.clone()),
         )
         .map_err(native_error)?;
+        let mut roots = Vec::new();
         if let Some(norm) = normalization {
-            native = native
-                .normalization(norm.native.clone())
-                .map_err(native_error)?;
+            let (nn, nr) = norm.snapshot(py)?;
+            let pins = crate::callbacks::clone_roots(py, &nr)?;
+            native = crate::callbacks::with_operation(
+                py,
+                pins,
+                None,
+                core::operation::OperationOptions::default(),
+                move |_| native.normalization(nn),
+            )?;
+            roots = nr;
         }
         if let Some(ext) = extremes {
             native = native.extremes(ext.native);
@@ -292,7 +353,7 @@ impl PyContinuousColorScale {
         if alpha_range.is_some() {
             native = native.alpha_range(alpha_range).map_err(native_error)?;
         }
-        Ok(Self { native })
+        Ok(Self::from_parts(native, roots))
     }
 
     #[staticmethod]
@@ -316,7 +377,7 @@ impl PyContinuousColorScale {
         if alpha_range.is_some() {
             native = native.alpha_range(alpha_range).map_err(native_error)?;
         }
-        Ok(Self { native })
+        Ok(Self::plain(native))
     }
 
     #[staticmethod]
@@ -340,12 +401,12 @@ impl PyContinuousColorScale {
         if alpha_range.is_some() {
             native = native.alpha_range(alpha_range).map_err(native_error)?;
         }
-        Ok(Self { native })
+        Ok(Self::plain(native))
     }
 
     #[getter]
-    fn kind(&self) -> PyResult<&'static str> {
-        Ok(match self.native.kind() {
+    fn kind(&self, py: Python<'_>) -> PyResult<&'static str> {
+        Ok(match self.live_native(py)?.kind() {
             core::scales::ContinuousScaleKind::Sequential => "sequential",
             core::scales::ContinuousScaleKind::Diverging => "diverging",
             core::scales::ContinuousScaleKind::Cyclic => "cyclic",
@@ -355,65 +416,75 @@ impl PyContinuousColorScale {
     }
 
     #[getter]
-    fn domain(&self) -> Option<PyColorDomain> {
-        self.native
+    fn domain(&self, py: Python<'_>) -> PyResult<Option<PyColorDomain>> {
+        Ok(self
+            .live_native(py)?
             .get_domain()
             .cloned()
-            .map(|native| PyColorDomain { native })
+            .map(|native| PyColorDomain { native }))
     }
 
     #[getter]
-    fn center(&self) -> Option<f64> {
-        self.native.get_center()
+    fn center(&self, py: Python<'_>) -> PyResult<Option<f64>> {
+        Ok(self.live_native(py)?.get_center())
     }
 
     #[getter]
-    fn sequential_gradient(&self) -> Option<PySequentialGradient> {
-        self.native
+    fn sequential_gradient(&self, py: Python<'_>) -> PyResult<Option<PySequentialGradient>> {
+        Ok(self
+            .live_native(py)?
             .get_sequential_gradient()
             .cloned()
-            .map(|native| PySequentialGradient { native })
+            .map(|native| PySequentialGradient { native }))
     }
 
     #[getter]
-    fn diverging_gradient(&self) -> Option<PyDivergingGradient> {
-        self.native
+    fn diverging_gradient(&self, py: Python<'_>) -> PyResult<Option<PyDivergingGradient>> {
+        Ok(self
+            .live_native(py)?
             .get_diverging_gradient()
             .cloned()
-            .map(|native| PyDivergingGradient { native })
+            .map(|native| PyDivergingGradient { native }))
     }
 
     #[getter]
-    fn normalization(&self) -> super::color_scales::PyNormalization {
-        super::color_scales::PyNormalization {
-            native: self.native.get_normalization().clone(),
-        }
+    fn normalization(&self, py: Python<'_>) -> PyResult<super::color_scales::PyNormalization> {
+        let (native, roots) = self.snapshot(py)?;
+        let norm = native.get_normalization().clone();
+        let nr = if norm.is_portable() {
+            Vec::new()
+        } else {
+            roots
+        };
+        Ok(super::color_scales::PyNormalization::from_parts(norm, nr))
     }
 
     #[getter]
-    fn extremes(&self) -> super::color_scales::PyColorExtremes {
-        super::color_scales::PyColorExtremes {
-            native: self.native.get_extremes(),
-        }
+    fn extremes(&self, py: Python<'_>) -> PyResult<super::color_scales::PyColorExtremes> {
+        Ok(super::color_scales::PyColorExtremes {
+            native: self.live_native(py)?.get_extremes(),
+        })
     }
 
     #[getter]
-    fn alpha_range(&self) -> Option<(f64, f64)> {
-        self.native.get_alpha_range()
+    fn alpha_range(&self, py: Python<'_>) -> PyResult<Option<(f64, f64)>> {
+        Ok(self.live_native(py)?.get_alpha_range())
     }
 
     #[getter]
-    fn is_portable(&self) -> bool {
-        self.native.is_portable()
+    fn is_portable(&self, py: Python<'_>) -> PyResult<bool> {
+        Ok(self.live_native(py)?.is_portable())
     }
 
     #[pyo3(signature = (*, under = None, over = None, missing = None))]
     fn with_extremes(
-        &self,
+        slf: &Bound<'_, Self>,
         under: Option<&Bound<'_, PyAny>>,
         over: Option<&Bound<'_, PyAny>>,
         missing: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
+        let py = slf.py();
+        let (native, roots) = slf.try_borrow()?.snapshot(py)?;
         let ext = core::scales::ColorExtremes::with(
             under
                 .map(super::color_scales::extract_color_any)
@@ -424,14 +495,20 @@ impl PyContinuousColorScale {
                 .map(super::color_scales::extract_color_any)
                 .transpose()?,
         );
-        Ok(Self {
-            native: self.native.clone().extremes(ext),
-        })
+        Ok(Self::from_parts(native.extremes(ext), roots))
     }
 
-    fn map_value(&self, value: Option<f64>) -> PyResult<super::theme::PyColor> {
-        let native = self.native.map_value(value).map_err(native_error)?;
-        Ok(super::theme::PyColor { native })
+    fn map_value(slf: &Bound<'_, Self>, value: Option<f64>) -> PyResult<super::theme::PyColor> {
+        let py = slf.py();
+        let (native, pins) = slf.try_borrow()?.snapshot(py)?;
+        let color = crate::callbacks::with_operation(
+            py,
+            pins,
+            None,
+            core::operation::OperationOptions::default(),
+            move |_| native.map_value(value),
+        )?;
+        Ok(super::theme::PyColor { native: color })
     }
 
     #[expect(
@@ -444,8 +521,7 @@ impl PyContinuousColorScale {
         normalization = omitted(), extremes = omitted(), alpha_range = omitted()),
         text_signature = "($self, *, domain=..., center=..., sequential_gradient=..., diverging_gradient=..., normalization=..., extremes=..., alpha_range=...)")]
     fn copy_with(
-        &self,
-        py: Python<'_>,
+        slf: &Bound<'_, Self>,
         domain: Py<PyAny>,
         center: Py<PyAny>,
         sequential_gradient: Py<PyAny>,
@@ -454,6 +530,8 @@ impl PyContinuousColorScale {
         extremes: Py<PyAny>,
         alpha_range: Py<PyAny>,
     ) -> PyResult<Self> {
+        let py = slf.py();
+        let (cur_native, cur_roots) = slf.try_borrow()?.snapshot(py)?;
         let domain = &domain.into_bound(py);
         let center = &center.into_bound(py);
         let sequential_gradient = &sequential_gradient.into_bound(py);
@@ -462,16 +540,15 @@ impl PyContinuousColorScale {
         let ext_b = &extremes.into_bound(py);
         let alpha_b = &alpha_range.into_bound(py);
 
-        let next_norm = if is_omitted(norm_b) {
-            self.native.get_normalization().clone()
+        let (next_norm, next_roots) = if is_omitted(norm_b) {
+            (cur_native.get_normalization().clone(), cur_roots)
         } else {
             norm_b
                 .extract::<PyRef<'_, super::color_scales::PyNormalization>>()?
-                .native
-                .clone()
+                .snapshot(py)?
         };
         let next_ext = if is_omitted(ext_b) {
-            self.native.get_extremes()
+            cur_native.get_extremes()
         } else if ext_b.is_none() {
             core::scales::ColorExtremes::new()
         } else {
@@ -480,12 +557,12 @@ impl PyContinuousColorScale {
                 .native
         };
         let next_alpha = if is_omitted(alpha_b) {
-            self.native.get_alpha_range()
+            cur_native.get_alpha_range()
         } else {
             alpha_b.extract::<Option<(f64, f64)>>()?
         };
 
-        let mut base = match self.native.kind() {
+        let mut base = match cur_native.kind() {
             core::scales::ContinuousScaleKind::Sequential => {
                 if !is_omitted(center) || !is_omitted(diverging_gradient) {
                     return Err(PyTypeError::new_err(
@@ -493,14 +570,14 @@ impl PyContinuousColorScale {
                     ));
                 }
                 let domain = if is_omitted(domain) {
-                    self.native.get_domain().cloned()
+                    cur_native.get_domain().cloned()
                 } else {
                     domain
                         .extract::<Option<PyRef<'_, PyColorDomain>>>()?
                         .map(|value| value.native.clone())
                 };
                 let gradient = if is_omitted(sequential_gradient) {
-                    self.native.get_sequential_gradient().cloned()
+                    cur_native.get_sequential_gradient().cloned()
                 } else {
                     sequential_gradient
                         .extract::<Option<PyRef<'_, PySequentialGradient>>>()?
@@ -516,19 +593,19 @@ impl PyContinuousColorScale {
                     ));
                 }
                 let domain = if is_omitted(domain) {
-                    self.native.get_domain().cloned()
+                    cur_native.get_domain().cloned()
                 } else {
                     domain
                         .extract::<Option<PyRef<'_, PyColorDomain>>>()?
                         .map(|value| value.native.clone())
                 };
                 let center = if is_omitted(center) {
-                    self.native.get_center().expect("native diverging branch")
+                    cur_native.get_center().expect("native diverging branch")
                 } else {
                     center.extract()?
                 };
                 let gradient = if is_omitted(diverging_gradient) {
-                    self.native.get_diverging_gradient().cloned()
+                    cur_native.get_diverging_gradient().cloned()
                 } else {
                     diverging_gradient
                         .extract::<Option<PyRef<'_, PyDivergingGradient>>>()?
@@ -544,7 +621,7 @@ impl PyContinuousColorScale {
                         "copy_with cannot set diverging center/gradient on cyclic or binned scale",
                     ));
                 }
-                let mut cur = self.native.clone();
+                let mut cur = cur_native.clone();
                 if !is_omitted(sequential_gradient) {
                     let g = sequential_gradient
                         .extract::<Option<PyRef<'_, PySequentialGradient>>>()?
@@ -561,10 +638,44 @@ impl PyContinuousColorScale {
             }
             _ => return Err(PyValueError::new_err("unsupported native continuous scale")),
         };
-        base = base.normalization(next_norm).map_err(native_error)?;
+        let norm_pins = crate::callbacks::clone_roots(py, &next_roots)?;
+        base = crate::callbacks::with_operation(
+            py,
+            norm_pins,
+            None,
+            core::operation::OperationOptions::default(),
+            move |_| base.normalization(next_norm),
+        )?;
         base = base.extremes(next_ext);
         base = base.alpha_range(next_alpha).map_err(native_error)?;
-        Ok(Self { native: base })
+        Ok(Self::from_parts(base, next_roots))
+    }
+
+    fn __eq__(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let Ok(other) = other.extract::<PyRef<'_, Self>>() else {
+            return Ok(false);
+        };
+        Ok(self.live_native(py)? == other.live_native(py)?)
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            Some((inner.native.take(), std::mem::take(&mut inner.roots)))
+        } else {
+            None
+        };
+        drop(dropped);
     }
 }
 

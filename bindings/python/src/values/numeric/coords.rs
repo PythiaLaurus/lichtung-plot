@@ -200,9 +200,13 @@ impl PyUnitTransform {
         Ok(())
     }
 
-    fn __clear__(&mut self) {
-        self.native = None;
-        self.roots.clear();
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            Some((inner.native.take(), std::mem::take(&mut inner.roots)))
+        } else {
+            None
+        };
+        drop(dropped);
     }
 }
 
@@ -410,9 +414,13 @@ impl PySecondaryAxis {
         Ok(())
     }
 
-    fn __clear__(&mut self) {
-        self.native = None;
-        self.roots.clear();
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            Some((inner.native.take(), std::mem::take(&mut inner.roots)))
+        } else {
+            None
+        };
+        drop(dropped);
     }
 }
 
@@ -622,8 +630,9 @@ impl PyCoordinates {
         Ok(Self::from_parts(coords, Vec::new()))
     }
 
-    fn forward(&self, py: Python<'_>, u: f64, v: f64) -> PyResult<(f64, f64)> {
-        let (native, pins) = self.snapshot(py)?;
+    fn forward(slf: &Bound<'_, Self>, u: f64, v: f64) -> PyResult<(f64, f64)> {
+        let py = slf.py();
+        let (native, pins) = slf.try_borrow()?.snapshot(py)?;
         let [x, y] = callbacks::with_operation(
             py,
             pins,
@@ -634,8 +643,9 @@ impl PyCoordinates {
         Ok((x, y))
     }
 
-    fn inverse(&self, py: Python<'_>, x: f64, y: f64) -> PyResult<PyInverse2D> {
-        let (native, pins) = self.snapshot(py)?;
+    fn inverse(slf: &Bound<'_, Self>, x: f64, y: f64) -> PyResult<PyInverse2D> {
+        let py = slf.py();
+        let (native, pins) = slf.try_borrow()?.snapshot(py)?;
         let res = callbacks::with_operation(
             py,
             pins,
@@ -669,9 +679,13 @@ impl PyCoordinates {
         Ok(())
     }
 
-    fn __clear__(&mut self) {
-        self.native = None;
-        self.roots.clear();
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            Some((inner.native.take(), std::mem::take(&mut inner.roots)))
+        } else {
+            None
+        };
+        drop(dropped);
     }
 }
 
@@ -684,17 +698,14 @@ pub(crate) struct PyScaleRef {
 pub(crate) fn extract_scale_channel(
     value: &Bound<'_, PyAny>,
 ) -> PyResult<core::scales::ScaleChannel> {
-    let raw = if value.is_instance_of::<PyString>() {
-        return Err(PyTypeError::new_err(
-            "scale channel must be a ScaleChannel enum member, not str",
-        ));
-    } else if value.hasattr("value")? {
-        value.getattr("value")?.extract::<String>()?
-    } else {
+    let py = value.py();
+    let enum_cls = py.import("lichtung_plot.scales")?.getattr("ScaleChannel")?;
+    if !value.is_instance(&enum_cls)? {
         return Err(PyTypeError::new_err(
             "scale channel must be a ScaleChannel enum member",
         ));
-    };
+    }
+    let raw = value.getattr("value")?.extract::<String>()?;
     core::scales::ScaleChannel::parse(&raw).map_err(native_error)
 }
 

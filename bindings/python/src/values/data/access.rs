@@ -797,7 +797,7 @@ impl PyLayer {
         };
         use crate::values::numeric::coords::extract_axis_ref;
 
-        let (els, roots) = collect_elements(py, elements)?;
+        let (els, mut roots) = collect_elements(py, elements)?;
         let mut layer = Layer::new(els);
         if let Some(n) = name {
             layer = layer.name(n).map_err(crate::native_error)?;
@@ -922,9 +922,10 @@ impl PyLayer {
                 .map_err(crate::native_error)?;
         }
         if let Some(pc) = point_color {
-            layer = layer
-                .point_color(crate::values::object_model::extract_color_channel(pc)?)
-                .map_err(crate::native_error)?;
+            let (ch, ch_roots) =
+                crate::values::object_model::extract_color_channel_with_roots(py, pc)?;
+            roots.extend(ch_roots);
+            layer = layer.point_color(ch).map_err(crate::native_error)?;
         }
         if let Some(ps) = point_size {
             let pair = ps.cast::<PyTuple>().map_err(|_| {
@@ -982,13 +983,33 @@ impl PyLayer {
         })
     }
 
-    fn set_elements(&mut self, py: Python<'_>, elements: &Bound<'_, PyAny>) -> PyResult<()> {
-        let native = self.native.as_ref().ok_or_else(Self::cleared)?.clone();
-        let (els, new_roots) = collect_elements(py, elements)?;
+    fn set_elements<'py>(
+        slf: &Bound<'py, Self>,
+        elements: &Bound<'_, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        let py = slf.py();
+        let (native, existing_roots) = slf.try_borrow()?.snapshot_parts(py)?;
+        let (els, mut new_roots) = collect_elements(py, elements)?;
         let updated = native.set_elements(els).map_err(crate::native_error)?;
-        self.native = Some(updated);
-        self.roots = new_roots;
-        Ok(())
+        // Preserve any non-element callback roots (e.g. custom normalization on point_color)
+        // when the layer retains a non-portable channel.
+        if !existing_roots.is_empty()
+            && updated
+                .data_roles()
+                .iter()
+                .any(|r| r.role() == Some(lichtung_plot::data::DataRole::PointColor))
+        {
+            new_roots.extend(existing_roots);
+        }
+        let retired = {
+            let mut inner = slf.try_borrow_mut()?;
+            (
+                inner.native.replace(updated),
+                std::mem::replace(&mut inner.roots, new_roots),
+            )
+        };
+        drop(retired);
+        Ok(slf.clone())
     }
 
     #[getter]
@@ -1002,14 +1023,23 @@ impl PyLayer {
     }
 
     fn get_elements<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
-        let native = self.native.as_ref().ok_or_else(Self::cleared)?;
+        let (native, roots) = self.snapshot_parts(py)?;
         match native.get_elements() {
-            Some(els) => Ok(Some(PyTuple::new(
-                py,
-                els.iter()
-                    .cloned()
-                    .map(crate::values::elements::PyElement::plain),
-            )?)),
+            Some(els) => {
+                let mut wrapped = Vec::with_capacity(els.len());
+                for el in els {
+                    let er = if el.has_custom_callback() {
+                        crate::callbacks::clone_roots(py, &roots)?
+                    } else {
+                        Vec::new()
+                    };
+                    wrapped.push(crate::values::elements::PyElement::from_parts(
+                        el.clone(),
+                        er,
+                    ));
+                }
+                Ok(Some(PyTuple::new(py, wrapped)?))
+            }
             None => Ok(None),
         }
     }
@@ -1089,9 +1119,13 @@ impl PyLayer {
         Ok(())
     }
 
-    fn __clear__(&mut self) {
-        self.native = None;
-        self.roots.clear();
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            Some((inner.native.take(), std::mem::take(&mut inner.roots)))
+        } else {
+            None
+        };
+        drop(dropped);
     }
 }
 

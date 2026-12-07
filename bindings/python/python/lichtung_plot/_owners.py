@@ -2146,7 +2146,7 @@ class Scatter(
 
     def point_size(
         self,
-        values: Sequence[float | None],
+        values: _NumericInput,
         scale: SizeScale | None = None,
         *,
         name: str = "Size",
@@ -2302,7 +2302,7 @@ class Line(
 
     def line_width(
         self,
-        values: Sequence[float | None],
+        values: _NumericInput,
         scale: WidthScale | None = None,
         *,
         name: str = "Width",

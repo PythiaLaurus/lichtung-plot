@@ -33,6 +33,7 @@ pub(super) enum CallbackKind {
     Scale,
     Coordinate,
     CustomElement,
+    Normalization,
 }
 
 pub(super) struct CallbackSite(String);
@@ -79,6 +80,10 @@ impl CallbackSite {
 
     pub(super) fn custom_element(scope: core::elements::CustomElementScope) -> Self {
         Self(format!("Element.custom(per={:?})", scope.as_str()))
+    }
+
+    pub(super) fn normalization(direction: &'static str) -> Self {
+        Self(format!("custom normalization {direction}"))
     }
 }
 

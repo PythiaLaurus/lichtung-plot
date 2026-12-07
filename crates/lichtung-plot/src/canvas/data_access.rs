@@ -30,6 +30,14 @@ impl Canvas {
         Ok(index)
     }
 
+    /// Return the zero-based `(row, column)` anchor of the placed plot addressed by `panel`, if any.
+    #[must_use]
+    pub fn plot_anchor(&self, panel: &PanelPath) -> Option<(usize, usize)> {
+        self.panel_index(panel)
+            .ok()
+            .map(|idx| (idx / self.columns, idx % self.columns))
+    }
+
     fn canonical_panel_paths(&self, index: usize, panel: &PanelPath) -> (PanelPath, PanelPath) {
         let declaring = PanelPath::root().panel(index / self.columns, index % self.columns);
         let mut steps = declaring.steps().to_vec();

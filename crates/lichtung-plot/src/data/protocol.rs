@@ -947,6 +947,9 @@ impl DataValue {
             DataPayload::Numeric(values) => Ok(AxisValues::Numeric(values.clone())),
             DataPayload::Category(values) => Ok(AxisValues::Category(values.clone())),
             DataPayload::RawKeys(values) => Ok(AxisValues::Keys(values.clone())),
+            DataPayload::Date(values) => Ok(AxisValues::Date(values.clone())),
+            DataPayload::Instant(values) => Ok(AxisValues::Instant(values.clone())),
+            DataPayload::Duration(values) => Ok(AxisValues::Duration(values.clone())),
             _ => Err(self.incompatible(DataValueType::Axis)),
         }
     }

@@ -38,6 +38,7 @@ enum Input {
 struct Captured {
     input: Input,
     roots: CallbackRoots,
+    projection_roots: CallbackRoots,
     owner: Option<(usize, ErrorContext)>,
 }
 
@@ -46,6 +47,7 @@ impl Captured {
         Self {
             input: Input::Native(source.into()),
             roots: Vec::new(),
+            projection_roots: Vec::new(),
             owner: None,
         }
     }
@@ -56,10 +58,22 @@ fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
         return Ok(Captured::native(&asset.native));
     }
     if let Ok(output) = value.extract::<PyRef<'_, PyOutput>>() {
-        return Ok(Captured::native(&output.native));
+        let projection_roots = callbacks::clone_roots(value.py(), &output.roots)?;
+        return Ok(Captured {
+            input: Input::Native((&output.native).into()),
+            roots: Vec::new(),
+            projection_roots,
+            owner: None,
+        });
     }
     if let Ok(composite) = value.extract::<PyRef<'_, PyComposite>>() {
-        return Ok(Captured::native(&composite.native));
+        let projection_roots = callbacks::clone_roots(value.py(), &composite.roots)?;
+        return Ok(Captured {
+            input: Input::Native((&composite.native).into()),
+            roots: Vec::new(),
+            projection_roots,
+            owner: None,
+        });
     }
     if let Ok(drawn) = value.extract::<PyRef<'_, crate::values::object_model::PyDrawnElement>>() {
         return Ok(Captured::native(&drawn.native));
@@ -73,6 +87,7 @@ fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
         return Ok(Captured {
             input: Input::Native(CompositionSource::from(native)),
             roots,
+            projection_roots: Vec::new(),
             owner: None,
         });
     }
@@ -81,6 +96,7 @@ fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
         return Ok(Captured {
             input: Input::Native(CompositionSource::from(native)),
             roots,
+            projection_roots: Vec::new(),
             owner: None,
         });
     }
@@ -90,7 +106,7 @@ fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
     let owners = py.import("lichtung_plot._owners")?;
     if value.is_instance(&owners.getattr("Plot")?)? {
         let owner = value.getattr("_owner")?.cast_into::<PyPlotOwner>()?;
-        let (native, roots) = owner.try_borrow()?.snapshot(py)?;
+        let (native, roots, projection_roots) = owner.try_borrow()?.snapshot_split(py)?;
         let mut context = ErrorContext::new().with_panel(PanelPath::root());
         if let Ok(primary) = all_families!(call_configs,native.as_ref(),config => config.native.element_ref(lichtung_plot::elements::LayerSlot::Primary))
         {
@@ -100,15 +116,17 @@ fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
         return Ok(Captured {
             input: Input::Native(source),
             roots,
+            projection_roots,
             owner: Some((owner.as_ptr() as usize, context)),
         });
     }
     if value.is_instance(&owners.getattr("Canvas")?)? {
         let owner = value.getattr("_owner")?.cast_into::<PyCanvasOwner>()?;
-        let (native, roots) = owner.try_borrow()?.snapshot(py)?;
+        let (native, roots, projection_roots) = owner.try_borrow()?.snapshot_split(py)?;
         return Ok(Captured {
             input: Input::Native(native.as_ref().into()),
             roots,
+            projection_roots,
             owner: Some((
                 owner.as_ptr() as usize,
                 ErrorContext::new().with_panel(PanelPath::root()),
@@ -123,8 +141,35 @@ fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
     Ok(Captured {
         input: Input::Path(value.extract::<PathBuf>()?),
         roots: Vec::new(),
+        projection_roots: Vec::new(),
         owner: None,
     })
+}
+
+pub(crate) fn recipe_binding_pins(value: &Bound<'_, PyAny>) -> PyResult<CallbackRoots> {
+    let py = value.py();
+    if let Ok(output) = value.extract::<PyRef<'_, PyOutput>>() {
+        return callbacks::clone_roots(py, &output.roots);
+    }
+    if let Ok(composite) = value.extract::<PyRef<'_, PyComposite>>() {
+        return callbacks::clone_roots(py, &composite.roots);
+    }
+    if let Ok(layer) = value.extract::<PyRef<'_, crate::values::data::access::PyLayer>>() {
+        return layer.snapshot_parts(py).map(|(_, pins)| pins);
+    }
+    if let Ok(el) = value.extract::<PyRef<'_, crate::values::elements::PyElement>>() {
+        return el.snapshot(py).map(|(_, pins)| pins);
+    }
+    let owners = py.import("lichtung_plot._owners")?;
+    if value.is_instance(&owners.getattr("Plot")?)? {
+        let owner = value.getattr("_owner")?.cast_into::<PyPlotOwner>()?;
+        return owner.try_borrow()?.snapshot(py).map(|(_, pins)| pins);
+    }
+    if value.is_instance(&owners.getattr("Canvas")?)? {
+        let owner = value.getattr("_owner")?.cast_into::<PyCanvasOwner>()?;
+        return owner.try_borrow()?.snapshot(py).map(|(_, pins)| pins);
+    }
+    Ok(Vec::new())
 }
 
 pub(crate) fn recipe_binding_content(
@@ -178,6 +223,7 @@ pub(crate) fn recipe_binding_content(
 pub(crate) struct PyPlacement {
     native: Option<Placement>,
     roots: CallbackRoots,
+    projection_roots: CallbackRoots,
 }
 
 impl PyPlacement {
@@ -185,11 +231,24 @@ impl PyPlacement {
         Self {
             native: Some(native),
             roots: Vec::new(),
+            projection_roots: Vec::new(),
         }
     }
     pub(super) fn snapshot(&self, py: Python<'_>) -> PyResult<(Placement, CallbackRoots)> {
+        let (native, mut roots, proj) = self.snapshot_split(py)?;
+        append_roots(&mut roots, proj)?;
+        Ok((native, roots))
+    }
+    pub(super) fn snapshot_split(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(Placement, CallbackRoots, CallbackRoots)> {
         let native = self.native.as_ref().ok_or_else(cleared_owner)?.clone();
-        Ok((native, clone_roots(py, &self.roots)?))
+        Ok((
+            native,
+            clone_roots(py, &self.roots)?,
+            clone_roots(py, &self.projection_roots)?,
+        ))
     }
 }
 
@@ -291,6 +350,7 @@ impl PyPlacement {
         Ok(Self {
             native: Some(native),
             roots: captured.roots,
+            projection_roots: captured.projection_roots,
         })
     }
 
@@ -333,7 +393,7 @@ impl PyPlacement {
         reason = "PyO3 GC traversal needs its owned visit"
     )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
-        for root in &self.roots {
+        for root in self.roots.iter().chain(self.projection_roots.iter()) {
             visit.call(root)?;
         }
         Ok(())
@@ -342,14 +402,20 @@ impl PyPlacement {
     fn __clear__(slf: &Bound<'_, Self>) -> PyResult<()> {
         let retired = {
             let mut owner = slf.try_borrow_mut()?;
-            (owner.native.take(), std::mem::take(&mut owner.roots))
+            (
+                owner.native.take(),
+                std::mem::take(&mut owner.roots),
+                std::mem::take(&mut owner.projection_roots),
+            )
         };
         drop(retired);
         Ok(())
     }
 }
 
-fn capture_items(items: &Bound<'_, PyAny>) -> PyResult<(Vec<Placement>, CallbackRoots)> {
+fn capture_items(
+    items: &Bound<'_, PyAny>,
+) -> PyResult<(Vec<Placement>, CallbackRoots, CallbackRoots)> {
     let objects: Vec<Py<PyPlacement>> = callbacks::sequence_with_messages(
         items,
         "composition items require Placement values",
@@ -357,15 +423,17 @@ fn capture_items(items: &Bound<'_, PyAny>) -> PyResult<(Vec<Placement>, Callback
     )?;
     let mut placements = Vec::new();
     let mut pins = Vec::new();
+    let mut proj_pins = Vec::new();
     placements
         .try_reserve(objects.len())
         .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
     for object in objects {
-        let (native, roots) = object.try_borrow(items.py())?.snapshot(items.py())?;
+        let (native, roots, proj) = object.try_borrow(items.py())?.snapshot_split(items.py())?;
         append_roots(&mut pins, roots)?;
+        append_roots(&mut proj_pins, proj)?;
         placements.push(native);
     }
-    Ok((placements, pins))
+    Ok((placements, pins, proj_pins))
 }
 
 fn append_roots(target: &mut CallbackRoots, mut incoming: CallbackRoots) -> PyResult<()> {
@@ -384,18 +452,33 @@ fn append_roots(target: &mut CallbackRoots, mut incoming: CallbackRoots) -> PyRe
 pub(crate) struct PyCompositionPlan {
     native: Option<CompositionPlan>,
     roots: CallbackRoots,
+    projection_roots: CallbackRoots,
 }
 impl PyCompositionPlan {
     pub(crate) fn from_recipe(native: CompositionPlan) -> Self {
         Self {
             native: Some(native),
             roots: Vec::new(),
+            projection_roots: Vec::new(),
         }
     }
 
     fn snapshot(&self, py: Python<'_>) -> PyResult<(CompositionPlan, CallbackRoots)> {
+        let (native, mut roots, proj) = self.snapshot_split(py)?;
+        append_roots(&mut roots, proj)?;
+        Ok((native, roots))
+    }
+
+    fn snapshot_split(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(CompositionPlan, CallbackRoots, CallbackRoots)> {
         let native = self.native.as_ref().ok_or_else(cleared_owner)?.clone();
-        Ok((native, clone_roots(py, &self.roots)?))
+        Ok((
+            native,
+            clone_roots(py, &self.roots)?,
+            clone_roots(py, &self.projection_roots)?,
+        ))
     }
 }
 
@@ -409,14 +492,18 @@ impl PyCompositionPlan {
         expand_canvas: bool,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<Self> {
-        let (placements, roots) = capture_items(items)?;
+        let (placements, roots, item_proj) = capture_items(items)?;
         let captured = capture(base)?;
-        let mut pins = captured.roots;
-        append_roots(&mut pins, roots)?;
+        let mut non_proj = captured.roots;
+        append_roots(&mut non_proj, roots)?;
+        let mut proj = captured.projection_roots;
+        append_roots(&mut proj, item_proj)?;
+        let mut op_pins = clone_roots(base.py(), &non_proj)?;
+        append_roots(&mut op_pins, clone_roots(base.py(), &proj)?)?;
         let options = ComposeOptions { expand_canvas };
         let native = callbacks::with_operation(
             base.py(),
-            clone_roots(base.py(), &pins)?,
+            op_pins,
             None,
             operation::options(cancel),
             move |operation| match captured.input {
@@ -430,7 +517,8 @@ impl PyCompositionPlan {
         )?;
         Ok(Self {
             native: Some(native),
-            roots: pins,
+            roots: non_proj,
+            projection_roots: proj,
         })
     }
 
@@ -441,12 +529,15 @@ impl PyCompositionPlan {
         expand_canvas: bool,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<Self> {
-        let (placements, roots) = capture_items(items)?;
-        let (native, mut pins) = slf.try_borrow()?.snapshot(slf.py())?;
-        append_roots(&mut pins, roots)?;
+        let (placements, roots, item_proj) = capture_items(items)?;
+        let (native, mut non_proj, mut proj) = slf.try_borrow()?.snapshot_split(slf.py())?;
+        append_roots(&mut non_proj, roots)?;
+        append_roots(&mut proj, item_proj)?;
+        let mut op_pins = clone_roots(slf.py(), &non_proj)?;
+        append_roots(&mut op_pins, clone_roots(slf.py(), &proj)?)?;
         let native = callbacks::with_operation(
             slf.py(),
-            clone_roots(slf.py(), &pins)?,
+            op_pins,
             None,
             operation::options(cancel),
             move |operation| {
@@ -455,7 +546,8 @@ impl PyCompositionPlan {
         )?;
         Ok(Self {
             native: Some(native),
-            roots: pins,
+            roots: non_proj,
+            projection_roots: proj,
         })
     }
 
@@ -464,7 +556,9 @@ impl PyCompositionPlan {
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyComposite> {
-        let (native, pins) = slf.try_borrow()?.snapshot(slf.py())?;
+        let (native, mut pins, proj) = slf.try_borrow()?.snapshot_split(slf.py())?;
+        let out_roots = callbacks::clone_roots(slf.py(), &proj)?;
+        append_roots(&mut pins, proj)?;
         let context = ErrorContext::new().with_panel(PanelPath::root());
         callbacks::with_operation(
             slf.py(),
@@ -473,7 +567,7 @@ impl PyCompositionPlan {
             operation::options(cancel),
             move |operation| native.compose_with_operation(operation),
         )
-        .map(|native| PyComposite { native })
+        .map(|native| PyComposite::with_roots(native, out_roots))
     }
 
     #[pyo3(signature=(*,cancel=None))]
@@ -515,7 +609,7 @@ impl PyCompositionPlan {
         reason = "PyO3 GC traversal needs its owned visit"
     )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
-        for root in &self.roots {
+        for root in self.roots.iter().chain(self.projection_roots.iter()) {
             visit.call(root)?;
         }
         Ok(())
@@ -524,7 +618,11 @@ impl PyCompositionPlan {
     fn __clear__(slf: &Bound<'_, Self>) -> PyResult<()> {
         let retired = {
             let mut owner = slf.try_borrow_mut()?;
-            (owner.native.take(), std::mem::take(&mut owner.roots))
+            (
+                owner.native.take(),
+                std::mem::take(&mut owner.roots),
+                std::mem::take(&mut owner.projection_roots),
+            )
         };
         drop(retired);
         Ok(())
@@ -537,10 +635,13 @@ fn compose_native(
     expand_canvas: bool,
     cancel: Option<PyRef<'_, PyCancelToken>>,
 ) -> PyResult<PyComposite> {
-    let (placements, roots) = capture_items(items)?;
+    let (placements, roots, item_proj) = capture_items(items)?;
     let captured = capture(base)?;
     let mut pins = captured.roots;
     append_roots(&mut pins, roots)?;
+    let mut out_roots = captured.projection_roots;
+    append_roots(&mut out_roots, item_proj)?;
+    append_roots(&mut pins, callbacks::clone_roots(base.py(), &out_roots)?)?;
     let options = ComposeOptions { expand_canvas };
     callbacks::with_operation(
         base.py(),
@@ -554,7 +655,7 @@ fn compose_native(
             Input::Path(path) => Composite::with_operation(path, placements, options, operation),
         },
     )
-    .map(|native| PyComposite { native })
+    .map(|native| PyComposite::with_roots(native, out_roots))
 }
 
 // All receiver forms use the same public argument normalization as compose().
@@ -572,14 +673,16 @@ pub(crate) fn compose_receiver(
         .unbind())
 }
 
-#[pyclass(
-    frozen,
-    name = "Composite",
-    module = "lichtung_plot.composition",
-    skip_from_py_object
-)]
+#[pyclass(name = "Composite", module = "lichtung_plot.composition", weakref)]
 pub(crate) struct PyComposite {
     pub(crate) native: Composite,
+    pub(crate) roots: CallbackRoots,
+}
+
+impl PyComposite {
+    pub(crate) fn with_roots(native: Composite, roots: CallbackRoots) -> Self {
+        Self { native, roots }
+    }
 }
 
 #[pymethods]
@@ -590,13 +693,43 @@ impl PyComposite {
         reference: &crate::values::data::access::PyElementRef,
         panel: Option<&crate::values::data::access::PyPanelPath>,
     ) -> PyResult<crate::values::object_model::PyDrawnElement> {
-        let out = self.native.output();
         let piece = match panel {
-            Some(p) => out.drawn_element_in(&p.native, &reference.native),
-            None => out.drawn_element(&reference.native),
+            Some(p) => self.native.drawn_element_in(&p.native, &reference.native),
+            None => self.native.drawn_element(&reference.native),
         }
         .map_err(crate::native_error)?;
         Ok(crate::values::object_model::PyDrawnElement { native: piece })
+    }
+
+    fn select_drawn(
+        &self,
+        selector: &crate::values::object_model::PyDrawnSelector,
+    ) -> PyResult<crate::values::object_model::PyDrawnElement> {
+        let piece = self
+            .native
+            .select_drawn(&selector.native)
+            .map_err(crate::native_error)?;
+        Ok(crate::values::object_model::PyDrawnElement { native: piece })
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            Some(std::mem::take(&mut inner.roots))
+        } else {
+            None
+        };
+        drop(dropped);
     }
 
     #[pyo3(signature=(path, format, **kwargs))]
@@ -657,8 +790,9 @@ impl PyComposite {
         self.native.base_origin_in_output()
     }
     #[getter]
-    fn output(&self) -> PyOutput {
-        PyOutput::new(self.native.output().clone())
+    fn output(&self, py: Python<'_>) -> PyResult<PyOutput> {
+        let roots = callbacks::clone_roots(py, &self.roots)?;
+        Ok(PyOutput::with_roots(self.native.output().clone(), roots))
     }
 
     fn layout_report(&self) -> PyResult<PyLayoutReport> {

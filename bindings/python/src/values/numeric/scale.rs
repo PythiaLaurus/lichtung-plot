@@ -204,9 +204,13 @@ impl PyAxisScale {
         Ok(())
     }
 
-    fn __clear__(&mut self) {
-        self.native = None;
-        self.roots.clear();
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            Some((inner.native.take(), std::mem::take(&mut inner.roots)))
+        } else {
+            None
+        };
+        drop(dropped);
     }
 }
 
@@ -388,9 +392,13 @@ impl PyMinorTicks {
         Ok(())
     }
 
-    fn __clear__(&mut self) {
-        self.native = None;
-        self.roots.clear();
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            Some((inner.native.take(), std::mem::take(&mut inner.roots)))
+        } else {
+            None
+        };
+        drop(dropped);
     }
 }
 

@@ -298,33 +298,69 @@ fn extract_alpha_encoding(value: &Bound<'_, PyAny>) -> PyResult<core::scales::Al
 }
 
 pub(crate) fn extract_color_channel(value: &Bound<'_, PyAny>) -> PyResult<ColorChannel> {
+    extract_color_channel_with_roots(value.py(), value).map(|(ch, _)| ch)
+}
+
+pub(crate) fn extract_color_channel_with_roots(
+    py: Python<'_>,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<(ColorChannel, callbacks::CallbackRoots)> {
     if let Ok(ch) = value.extract::<PyRef<'_, PyColorChannel>>() {
-        return Ok(ch.native.clone());
+        return ch.snapshot(py);
     }
-    Ok(ColorChannel::fixed(parse_color_or_hex(value)?))
+    Ok((ColorChannel::fixed(parse_color_or_hex(value)?), Vec::new()))
 }
 
 // ── PyColorChannel (canonical module: lichtung_plot.scales) ──────────────────
 
-/// Complete color-channel specification (`fixed`, `literal`, `numeric`, or `categorical`).
-#[pyclass(
-    name = "ColorChannel",
-    module = "lichtung_plot.scales",
-    frozen,
-    skip_from_py_object
-)]
-#[derive(Clone)]
+/// Complete color-channel specification (`fixed`, `literal`, `numeric`, `categorical`, or `components`).
+#[pyclass(name = "ColorChannel", module = "lichtung_plot.scales", weakref)]
 pub(crate) struct PyColorChannel {
-    pub(crate) native: ColorChannel,
+    native: Option<ColorChannel>,
+    roots: callbacks::CallbackRoots,
+}
+
+impl PyColorChannel {
+    pub(crate) fn plain(native: ColorChannel) -> Self {
+        Self {
+            native: Some(native),
+            roots: Vec::new(),
+        }
+    }
+
+    pub(crate) fn from_parts(native: ColorChannel, roots: callbacks::CallbackRoots) -> Self {
+        Self {
+            native: Some(native),
+            roots,
+        }
+    }
+
+    fn cleared() -> PyErr {
+        pyo3::exceptions::PyRuntimeError::new_err(
+            "this ColorChannel has been cleared by garbage collection",
+        )
+    }
+
+    pub(crate) fn live_native(&self, py: Python<'_>) -> PyResult<&ColorChannel> {
+        callbacks::ensure_live(py, &self.roots)?;
+        self.native.as_ref().ok_or_else(Self::cleared)
+    }
+
+    pub(crate) fn snapshot(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(ColorChannel, callbacks::CallbackRoots)> {
+        let native = self.live_native(py)?.clone();
+        let roots = callbacks::clone_roots(py, &self.roots)?;
+        Ok((native, roots))
+    }
 }
 
 #[pymethods]
 impl PyColorChannel {
     #[staticmethod]
     fn fixed(color: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Ok(Self {
-            native: ColorChannel::fixed(parse_color_or_hex(color)?),
-        })
+        Ok(Self::plain(ColorChannel::fixed(parse_color_or_hex(color)?)))
     }
 
     #[staticmethod]
@@ -338,9 +374,7 @@ impl PyColorChannel {
         for item in colors.try_iter()? {
             out.push(parse_color_or_hex(&item?)?);
         }
-        Ok(Self {
-            native: ColorChannel::literal(out),
-        })
+        Ok(Self::plain(ColorChannel::literal(out)))
     }
 
     #[staticmethod]
@@ -360,7 +394,7 @@ impl PyColorChannel {
         if let Some(u) = unit {
             ch = ch.unit(u);
         }
-        Ok(Self { native: ch })
+        Ok(Self::plain(ch))
     }
 
     #[staticmethod]
@@ -376,9 +410,7 @@ impl PyColorChannel {
             )?;
             core::CategoryValues::nullable(name, raw).map_err(native_error)?
         };
-        Ok(Self {
-            native: ColorChannel::categorical(cv),
-        })
+        Ok(Self::plain(ColorChannel::categorical(cv)))
     }
 
     #[staticmethod]
@@ -388,6 +420,7 @@ impl PyColorChannel {
     )]
     #[pyo3(signature = (values, scale, *, units=None, names=None))]
     fn components(
+        py: Python<'_>,
         values: &Bound<'_, PyAny>,
         scale: PyRef<'_, super::color_scales::PyComponentColorScale>,
         units: Option<Vec<Option<String>>>,
@@ -398,6 +431,8 @@ impl PyColorChannel {
                 "ColorChannel.components expects a sequence of numeric variables, not str",
             ));
         }
+        let (scale_native, scale_roots) = scale.snapshot(py)?;
+        drop(scale);
         let mut cols = Vec::new();
         for (idx, item) in values.try_iter()?.enumerate() {
             let item = item?;
@@ -418,47 +453,56 @@ impl PyColorChannel {
             };
             cols.push(nv);
         }
-        let mut ch = ColorChannel::components(cols, scale.native.clone()).map_err(native_error)?;
+        let mut ch = ColorChannel::components(cols, scale_native).map_err(native_error)?;
         if let Some(u) = units {
             ch = ch.component_units(u).map_err(native_error)?;
         }
-        Ok(Self { native: ch })
+        Ok(Self::from_parts(ch, scale_roots))
     }
 
     #[getter]
-    fn kind(&self) -> &'static str {
-        match &self.native {
+    fn kind(&self, py: Python<'_>) -> PyResult<&'static str> {
+        Ok(match self.live_native(py)? {
             ColorChannel::Literal(_) => "literal",
             ColorChannel::Numeric { .. } => "numeric",
             ColorChannel::Categorical(_) => "categorical",
             ColorChannel::Components { .. } => "components",
             _ => "fixed",
-        }
+        })
     }
 
     #[getter]
-    fn component_scale(&self) -> Option<super::color_scales::PyComponentColorScale> {
-        match &self.native {
+    fn component_scale(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<Option<super::color_scales::PyComponentColorScale>> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(match native {
             ColorChannel::Components { scale, .. } => {
-                Some(super::color_scales::PyComponentColorScale {
-                    native: scale.clone(),
-                })
+                let sr = if scale.is_portable() {
+                    Vec::new()
+                } else {
+                    roots
+                };
+                Some(super::color_scales::PyComponentColorScale::from_parts(
+                    scale, sr,
+                ))
             }
             _ => None,
-        }
+        })
     }
 
     #[getter]
-    fn color(&self) -> Option<PyColor> {
-        match &self.native {
+    fn color(&self, py: Python<'_>) -> PyResult<Option<PyColor>> {
+        Ok(match self.live_native(py)? {
             ColorChannel::Fixed(c) => Some(PyColor { native: *c }),
             _ => None,
-        }
+        })
     }
 
     #[getter]
     fn colors<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
-        match &self.native {
+        match self.live_native(py)? {
             ColorChannel::Literal(v) => Ok(Some(PyTuple::new(
                 py,
                 v.iter().map(|&native| PyColor { native }),
@@ -468,31 +512,51 @@ impl PyColorChannel {
     }
 
     #[getter]
-    fn unit(&self) -> Option<String> {
-        match &self.native {
+    fn unit(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        Ok(match self.live_native(py)? {
             ColorChannel::Numeric { unit, .. } => unit.clone(),
             _ => None,
-        }
+        })
     }
 
     #[getter]
-    fn numeric_values(&self) -> Option<PyNumericValues> {
-        match &self.native {
+    fn numeric_values(&self, py: Python<'_>) -> PyResult<Option<PyNumericValues>> {
+        Ok(match self.live_native(py)? {
             ColorChannel::Numeric { values, .. } => Some(PyNumericValues {
                 native: values.clone(),
             }),
             _ => None,
-        }
+        })
     }
 
     #[getter]
-    fn category_values(&self) -> Option<PyCategoryValues> {
-        match &self.native {
+    fn category_values(&self, py: Python<'_>) -> PyResult<Option<PyCategoryValues>> {
+        Ok(match self.live_native(py)? {
             ColorChannel::Categorical(values) => Some(PyCategoryValues {
                 native: values.clone(),
             }),
             _ => None,
+        })
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
         }
+        Ok(())
+    }
+
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            Some((inner.native.take(), std::mem::take(&mut inner.roots)))
+        } else {
+            None
+        };
+        drop(dropped);
     }
 }
 
@@ -906,7 +970,7 @@ impl PyElementProperties {
             .native
             .point_color()
             .map_err(native_error)?
-            .map(|native| PyColorChannel { native }))
+            .map(PyColorChannel::plain))
     }
 
     #[getter]
@@ -962,7 +1026,7 @@ impl PyElementProperties {
             .native
             .line_color()
             .map_err(native_error)?
-            .map(|native| PyColorChannel { native }))
+            .map(PyColorChannel::plain))
     }
 
     #[getter]
@@ -1013,7 +1077,7 @@ impl PyElementProperties {
             .native
             .fill_color()
             .map_err(native_error)?
-            .map(|native| PyColorChannel { native }))
+            .map(PyColorChannel::plain))
     }
 
     #[getter]
@@ -1045,7 +1109,7 @@ impl PyElementProperties {
             .native
             .edge_color()
             .map_err(native_error)?
-            .map(|native| PyColorChannel { native }))
+            .map(PyColorChannel::plain))
     }
 
     #[getter]
@@ -1068,7 +1132,7 @@ impl PyElementProperties {
             .native
             .text_color()
             .map_err(native_error)?
-            .map(|native| PyColorChannel { native }))
+            .map(PyColorChannel::plain))
     }
 
     #[getter]
@@ -2674,14 +2738,190 @@ impl PyHit {
 }
 
 #[pyclass(
-    name = "PickFrame",
+    name = "DrawnSelector",
     module = "lichtung_plot.elements",
     frozen,
+    eq,
     skip_from_py_object
 )]
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyDrawnSelector {
+    pub(crate) native: core::elements::DrawnSelector,
+}
+
+#[pymethods]
+impl PyDrawnSelector {
+    #[new]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors full 36a DrawnSelector narrowing fields"
+    )]
+    #[pyo3(signature = (
+        *,
+        panel = None,
+        slot = None,
+        name = None,
+        role = None,
+        side = None,
+        axis = None,
+        element_path = None,
+        row_id = None,
+        row_slot = None,
+        group = None,
+        member = None,
+    ))]
+    fn new(
+        panel: Option<&Bound<'_, PyAny>>,
+        slot: Option<&Bound<'_, PyAny>>,
+        name: Option<String>,
+        role: Option<&Bound<'_, PyAny>>,
+        side: Option<&Bound<'_, PyAny>>,
+        axis: Option<&Bound<'_, PyAny>>,
+        element_path: Option<Vec<usize>>,
+        row_id: Option<usize>,
+        row_slot: Option<usize>,
+        group: Option<&Bound<'_, PyAny>>,
+        member: Option<&PyMemberKey>,
+    ) -> PyResult<Self> {
+        let mut sel = core::elements::DrawnSelector::new();
+        if let Some(p) = panel {
+            sel.panel = Some(super::data::access::panel_selector(p)?);
+        }
+        if let Some(s) = slot {
+            if let Ok(raw) = s.extract::<&str>() {
+                if raw == "primary" {
+                    sel.slot = Some(LayerSlot::Primary);
+                } else {
+                    return Err(PyValueError::new_err(format!(
+                        "DrawnSelector slot must be 'primary', LayerSlot, or non-negative int; got {raw:?}"
+                    )));
+                }
+            } else {
+                sel.slot = Some(super::data::access::layer_slot_from_py(s)?);
+            }
+        }
+        if let Some(n) = name {
+            if n.is_empty() {
+                return Err(PyValueError::new_err(
+                    "DrawnSelector name must not be empty",
+                ));
+            }
+            sel.name = Some(n);
+        }
+        if let Some(r) = role {
+            let raw = if let Ok(s) = r.extract::<String>() {
+                s
+            } else {
+                enum_value(r, "lichtung_plot.elements", "ElementRole")?
+            };
+            sel.role =
+                Some(core::elements::ElementRole::from_name(&raw).ok_or_else(|| {
+                    PyValueError::new_err(format!("unknown ElementRole {raw:?}"))
+                })?);
+        }
+        if let Some(sd) = side {
+            let raw = if let Ok(s) = sd.extract::<String>() {
+                s
+            } else {
+                enum_value(sd, "lichtung_plot.elements", "ElementSide")?
+            };
+            sel.side =
+                Some(core::elements::ElementSide::from_name(&raw).ok_or_else(|| {
+                    PyValueError::new_err(format!("unknown ElementSide {raw:?}"))
+                })?);
+        }
+        if let Some(ax) = axis {
+            sel.axis = Some(super::numeric::coords::extract_axis_ref(ax)?);
+        }
+        if let Some(ep) = element_path {
+            if ep.is_empty() {
+                return Err(PyValueError::new_err(
+                    "DrawnSelector element_path must not be empty when supplied",
+                ));
+            }
+            sel.element_path = ep;
+        }
+        let sel_count = usize::from(row_id.is_some())
+            + usize::from(row_slot.is_some())
+            + usize::from(group.is_some())
+            + usize::from(member.is_some());
+        if sel_count > 1 {
+            return Err(PyValueError::new_err(
+                "DrawnSelector row_id, row_slot, group, and member are mutually exclusive",
+            ));
+        }
+        if let Some(id) = row_id {
+            sel.selection = Some(ElementSelection::RowId(id));
+        } else if let Some(slot_idx) = row_slot {
+            sel.selection = Some(ElementSelection::RowSlot(slot_idx));
+        } else if let Some(g) = group {
+            sel.selection = Some(ElementSelection::Group(extract_group_key(g)?));
+        } else if let Some(m) = member {
+            sel.selection = Some(ElementSelection::Member(m.native.clone()));
+        }
+        if !sel.is_non_empty() {
+            return Err(PyValueError::new_err(
+                "DrawnSelector requires at least one narrowing constraint",
+            ));
+        }
+        Ok(Self { native: sel })
+    }
+
+    #[getter]
+    fn name(&self) -> Option<&str> {
+        self.native.name.as_deref()
+    }
+
+    #[getter]
+    fn role(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .role
+            .map(|r| role_enum_object(py, r))
+            .transpose()
+    }
+
+    #[getter]
+    fn side(&self) -> Option<&'static str> {
+        self.native.side.map(core::elements::ElementSide::as_str)
+    }
+
+    #[getter]
+    fn element_path(&self) -> Vec<usize> {
+        self.native.element_path.clone()
+    }
+
+    #[getter]
+    fn row_id(&self) -> Option<usize> {
+        match &self.native.selection {
+            Some(ElementSelection::RowId(id)) => Some(*id),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn row_slot(&self) -> Option<usize> {
+        match &self.native.selection {
+            Some(ElementSelection::RowSlot(s)) => Some(*s),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn is_non_empty(&self) -> bool {
+        self.native.is_non_empty()
+    }
+}
+
+#[pyclass(name = "PickFrame", module = "lichtung_plot.elements", weakref)]
 pub(crate) struct PyPickFrame {
     pub(crate) native: PickFrame,
+    pub(crate) roots: callbacks::CallbackRoots,
+}
+
+impl PyPickFrame {
+    pub(crate) fn with_roots(native: PickFrame, roots: callbacks::CallbackRoots) -> Self {
+        Self { native, roots }
+    }
 }
 
 #[pymethods]
@@ -2694,8 +2934,9 @@ impl PyPickFrame {
     }
 
     #[getter]
-    fn output(&self) -> PyOutput {
-        PyOutput::new(self.native.output().clone())
+    fn output(&self, py: Python<'_>) -> PyResult<PyOutput> {
+        let roots = callbacks::clone_roots(py, &self.roots)?;
+        Ok(PyOutput::with_roots(self.native.output().clone(), roots))
     }
 
     #[getter]
@@ -2727,31 +2968,81 @@ impl PyPickFrame {
 
     #[pyo3(signature = (x, y, *, panel=None))]
     fn project(
-        &self,
+        slf: &Bound<'_, Self>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] x: f64,
         #[pyo3(from_py_with = crate::input::numeric_argument)] y: f64,
         panel: Option<&PyPanelPath>,
     ) -> PyResult<Option<(f64, f64)>> {
-        match panel {
-            Some(p) => self.native.project_in(&p.native, (x, y)),
-            None => self.native.project((x, y)),
-        }
-        .map_err(native_error)
+        let py = slf.py();
+        let (native, pins) = {
+            let inner = slf.try_borrow()?;
+            callbacks::ensure_live(py, &inner.roots)?;
+            (
+                inner.native.clone(),
+                callbacks::clone_roots(py, &inner.roots)?,
+            )
+        };
+        let panel_owned = panel.map(|p| p.native.clone());
+        callbacks::with_operation(
+            py,
+            pins,
+            None,
+            core::operation::OperationOptions::default(),
+            move |_| match &panel_owned {
+                Some(p) => native.project_in(p, (x, y)),
+                None => native.project((x, y)),
+            },
+        )
     }
 
     #[pyo3(signature = (x, y, *, panel=None))]
     fn unproject(
-        &self,
+        slf: &Bound<'_, Self>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] x: f64,
         #[pyo3(from_py_with = crate::input::numeric_argument)] y: f64,
         panel: Option<&PyPanelPath>,
     ) -> PyResult<PyInverse2D> {
-        let inv = match panel {
-            Some(p) => self.native.unproject_in(&p.native, (x, y)),
-            None => self.native.unproject((x, y)),
-        }
-        .map_err(native_error)?;
+        let py = slf.py();
+        let (native, pins) = {
+            let inner = slf.try_borrow()?;
+            callbacks::ensure_live(py, &inner.roots)?;
+            (
+                inner.native.clone(),
+                callbacks::clone_roots(py, &inner.roots)?,
+            )
+        };
+        let panel_owned = panel.map(|p| p.native.clone());
+        let inv = callbacks::with_operation(
+            py,
+            pins,
+            None,
+            core::operation::OperationOptions::default(),
+            move |_| match &panel_owned {
+                Some(p) => native.unproject_in(p, (x, y)),
+                None => native.unproject((x, y)),
+            },
+        )?;
         Ok(PyInverse2D { native: inv })
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            Some(std::mem::take(&mut inner.roots))
+        } else {
+            None
+        };
+        drop(dropped);
     }
 }
 
@@ -2772,5 +3063,6 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyPickedElement>()?;
     module.add_class::<PyHit>()?;
     module.add_class::<PyPickFrame>()?;
+    module.add_class::<PyDrawnSelector>()?;
     module.add_class::<PyDrawnElement>()
 }

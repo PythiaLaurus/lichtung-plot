@@ -22,6 +22,7 @@ use crate::values::{self, PyLabels, PyTextLayout, PyTheme, TextIntent};
 struct PanelRoots {
     anchor: (usize, usize),
     roots: CallbackRoots,
+    projection_roots: CallbackRoots,
 }
 
 enum PanelTarget {
@@ -83,6 +84,7 @@ pub(crate) struct PyCanvasOwner {
     // Only actual Python references live here; core placements own all topology.
     roots: Vec<PanelRoots>,
     slot_roots: CallbackRoots,
+    slot_projection_roots: CallbackRoots,
 }
 
 #[derive(Clone, Copy)]
@@ -109,6 +111,7 @@ impl PyCanvasOwner {
             native: Some(Arc::new(canvas)),
             roots: Vec::new(),
             slot_roots: Vec::new(),
+            slot_projection_roots: Vec::new(),
         };
         Ok(py
             .import("lichtung_plot._owners")?
@@ -122,6 +125,7 @@ impl PyCanvasOwner {
         target: PanelTarget,
         content: PanelContent,
         mut incoming_roots: CallbackRoots,
+        mut incoming_proj: CallbackRoots,
         overwrite: bool,
     ) -> PyResult<()> {
         let mut retired = Vec::new();
@@ -149,10 +153,11 @@ impl PyCanvasOwner {
                     index += 1;
                 }
             }
-            if !incoming_roots.is_empty() {
+            if !incoming_roots.is_empty() || !incoming_proj.is_empty() {
                 roots.push(PanelRoots {
                     anchor: placed,
                     roots: std::mem::take(&mut incoming_roots),
+                    projection_roots: std::mem::take(&mut incoming_proj),
                 });
             }
             Ok(())
@@ -160,6 +165,7 @@ impl PyCanvasOwner {
         // Callable finalizers must run after the mutable owner borrow ends.
         drop(retired);
         drop(incoming_roots);
+        drop(incoming_proj);
         result
     }
 
@@ -240,6 +246,42 @@ impl PyCanvasOwner {
     }
 
     pub(super) fn snapshot(&self, py: Python<'_>) -> PyResult<(Arc<Canvas>, CallbackRoots)> {
+        let (native, mut roots, proj) = self.snapshot_split(py)?;
+        roots
+            .try_reserve(proj.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        roots.extend(proj);
+        Ok((native, roots))
+    }
+
+    pub(super) fn projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
+        let count =
+            self.roots
+                .iter()
+                .try_fold(self.slot_projection_roots.len(), |count, panel| {
+                    count
+                        .checked_add(panel.projection_roots.len())
+                        .ok_or_else(|| {
+                            PyMemoryError::new_err("callback root count overflows storage")
+                        })
+                })?;
+        let mut pins = Vec::new();
+        pins.try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        pins.extend(
+            self.roots
+                .iter()
+                .flat_map(|panel| panel.projection_roots.iter())
+                .chain(self.slot_projection_roots.iter())
+                .map(|root| root.clone_ref(py)),
+        );
+        Ok(pins)
+    }
+
+    pub(super) fn snapshot_split(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(Arc<Canvas>, CallbackRoots, CallbackRoots)> {
         let native = native_snapshot(self.native.as_ref())?;
         let count = self
             .roots
@@ -259,7 +301,8 @@ impl PyCanvasOwner {
                 .chain(self.slot_roots.iter())
                 .map(|root| root.clone_ref(py)),
         );
-        Ok((native, pins))
+        let proj = self.projection_pins(py)?;
+        Ok((native, pins, proj))
     }
 }
 
@@ -278,6 +321,7 @@ impl PyCanvasOwner {
             )),
             roots: Vec::new(),
             slot_roots: Vec::new(),
+            slot_projection_roots: Vec::new(),
         })
     }
 
@@ -340,11 +384,7 @@ impl PyCanvasOwner {
                     "Canvas changed during style preparation; the stale edit was not committed",
                 ));
             }
-            (
-                owner.native.replace(Arc::new(prepared)),
-                std::mem::take(&mut owner.roots),
-                std::mem::take(&mut owner.slot_roots),
-            )
+            owner.native.replace(Arc::new(prepared))
         };
         drop(retired);
         Ok(())
@@ -352,7 +392,7 @@ impl PyCanvasOwner {
 
     fn copy(slf: &Bound<'_, Self>) -> PyResult<Self> {
         let mut roots = Vec::new();
-        let (native, slot_roots) = {
+        let (native, slot_roots, slot_projection_roots) = {
             let owner = slf.try_borrow()?;
             let native = native_snapshot(owner.native.as_ref())?;
             roots
@@ -362,14 +402,20 @@ impl PyCanvasOwner {
                 roots.push(PanelRoots {
                     anchor: panel.anchor,
                     roots: clone_roots(slf.py(), &panel.roots)?,
+                    projection_roots: clone_roots(slf.py(), &panel.projection_roots)?,
                 });
             }
-            (native, clone_roots(slf.py(), &owner.slot_roots)?)
+            (
+                native,
+                clone_roots(slf.py(), &owner.slot_roots)?,
+                clone_roots(slf.py(), &owner.slot_projection_roots)?,
+            )
         };
         Ok(Self {
             native: Some(native),
             roots,
             slot_roots,
+            slot_projection_roots,
         })
     }
 
@@ -383,9 +429,9 @@ impl PyCanvasOwner {
         overwrite: bool,
     ) -> PyResult<()> {
         let target = PanelTarget::parse(target, row_span, column_span)?;
-        let (plot, roots) = plot.try_borrow()?.snapshot(slf.py())?;
+        let (plot, roots, proj) = plot.try_borrow()?.snapshot_split(slf.py())?;
         let content = all_families!(call_configs, plot.as_ref(), config => PanelContent::from(&config.native));
-        Self::place_content(slf, target, content, roots, overwrite)
+        Self::place_content(slf, target, content, roots, proj, overwrite)
     }
 
     #[pyo3(signature = (target, title, body, unset, *, row_span=1, column_span=1, overwrite=false))]
@@ -408,7 +454,7 @@ impl PyCanvasOwner {
         let body = values::text_intent(body, unset, unset, unset)?.native;
         let panel =
             lichtung_plot::layout::TextPanel::new(title, body).map_err(crate::native_error)?;
-        Self::place_content(slf, target, panel.into(), Vec::new(), overwrite)
+        Self::place_content(slf, target, panel.into(), Vec::new(), Vec::new(), overwrite)
     }
 
     #[pyo3(signature = (target, content, *, row_span=1, column_span=1, overwrite=false))]
@@ -451,7 +497,7 @@ impl PyCanvasOwner {
                 "panel content expects Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, or DrawnElement",
             ));
         };
-        Self::place_content(slf, target, panel_content, roots, overwrite)
+        Self::place_content(slf, target, panel_content, roots, Vec::new(), overwrite)
     }
 
     #[pyo3(signature=(target, source, *, width=None, height=None, fit, position, image_rendering, row_span=1, column_span=1, overwrite=false))]
@@ -482,28 +528,34 @@ impl PyCanvasOwner {
             image_rendering,
         )?;
         let content = PanelContent::try_from(image).map_err(crate::native_error)?;
-        Self::place_content(slf, target, content, Vec::new(), overwrite)
+        Self::place_content(slf, target, content, Vec::new(), Vec::new(), overwrite)
     }
 
     fn panel_placement(
         slf: &Bound<'_, Self>,
         placement: &Bound<'_, super::composition::PyPlacement>,
     ) -> PyResult<()> {
-        let (native, mut pins) = placement.try_borrow()?.snapshot(slf.py())?;
+        let (native, mut pins, mut proj) = placement.try_borrow()?.snapshot_split(slf.py())?;
         let result = (|| {
             let mut owner = slf.try_borrow_mut()?;
             owner
                 .slot_roots
                 .try_reserve(pins.len())
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            owner
+                .slot_projection_roots
+                .try_reserve(proj.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
             let canvas = owner.native.as_mut().ok_or_else(cleared_owner)?;
             Arc::make_mut(canvas)
                 .place_panel_placement(native)
                 .map_err(crate::native_error)?;
             owner.slot_roots.append(&mut pins);
+            owner.slot_projection_roots.append(&mut proj);
             Ok(())
         })();
         drop(pins);
+        drop(proj);
         result
     }
 
@@ -702,6 +754,9 @@ impl PyCanvasOwner {
                 pins.push(r.clone_ref(py));
             }
         }
+        for r in &self.slot_roots {
+            pins.push(r.clone_ref(py));
+        }
         values::object_model::snapshot_to_py_with_roots(py, snap, pins)
     }
 
@@ -752,23 +807,28 @@ impl PyCanvasOwner {
             .clone()
             .replace_element(&target, snap)
             .map_err(crate::native_error)?;
+        let target_anchor = candidate.plot_anchor(target.panel()).unwrap_or((0, 0));
+        let mut stale_roots = Some(roots);
         let retired = {
             let mut owner = slf.try_borrow_mut()?;
             let current = native_snapshot(owner.native.as_ref())?;
             if !Arc::ptr_eq(&current, &expected) {
+                drop(owner);
+                drop(stale_roots);
                 return Err(PyRuntimeError::new_err(
                     "canvas changed during configuration preparation; the stale replacement was not committed",
                 ));
             }
-            if !roots.is_empty() {
+            if let Some(new_roots) = stale_roots.take().filter(|r| !r.is_empty()) {
                 owner.roots.push(PanelRoots {
-                    anchor: (usize::MAX, usize::MAX),
-                    roots,
+                    anchor: target_anchor,
+                    roots: new_roots,
+                    projection_roots: Vec::new(),
                 });
             }
             owner.native.replace(Arc::new(candidate))
         };
-        drop(retired);
+        drop((retired, stale_roots));
         Ok(())
     }
 
@@ -795,11 +855,15 @@ impl PyCanvasOwner {
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<values::object_model::PyPickFrame> {
+        let frame_roots = slf.try_borrow()?.projection_pins(slf.py())?;
         let frame =
             Self::with_snapshot(slf, operation::options(cancel), move |native, options| {
                 native.render_for_picking_with_operation(options)
             })?;
-        Ok(values::object_model::PyPickFrame { native: frame })
+        Ok(values::object_model::PyPickFrame::with_roots(
+            frame,
+            frame_roots,
+        ))
     }
 
     #[pyo3(signature=(*, target=None, panel=None, role=None))]
@@ -1090,12 +1154,13 @@ impl PyCanvasOwner {
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
+        let out_roots = slf.try_borrow()?.projection_pins(slf.py())?;
         Self::with_snapshot(
             slf,
             operation::options(cancel),
             Canvas::render_with_operation,
         )
-        .map(PyOutput::new)
+        .map(|out| PyOutput::with_roots(out, out_roots))
     }
 
     #[pyo3(signature = (*, cancel=None))]
@@ -1206,8 +1271,9 @@ impl PyCanvasOwner {
         for root in self
             .roots
             .iter()
-            .flat_map(|panel| panel.roots.iter())
+            .flat_map(|panel| panel.roots.iter().chain(panel.projection_roots.iter()))
             .chain(self.slot_roots.iter())
+            .chain(self.slot_projection_roots.iter())
         {
             visit.call(root)?;
         }
@@ -1221,6 +1287,7 @@ impl PyCanvasOwner {
                 owner.native.take(),
                 std::mem::take(&mut owner.roots),
                 std::mem::take(&mut owner.slot_roots),
+                std::mem::take(&mut owner.slot_projection_roots),
             )
         };
         drop(retired);

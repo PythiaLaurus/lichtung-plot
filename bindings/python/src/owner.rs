@@ -69,9 +69,11 @@ enum CallbackSlot {
     PointSizeFormat,
     LineWidthFormat,
     Coordinates,
+    ColorScale,
     MatrixFormat(RawKey),
     DynamicFormat(lichtung_plot::formatting::NumericTarget),
     AppendExtra,
+    AppendProjection,
 }
 
 impl CallbackSlot {
@@ -95,7 +97,11 @@ impl CallbackSlot {
             Self::PointSizeFormat => 15,
             Self::LineWidthFormat => 16,
             Self::Coordinates => 17,
-            Self::MatrixFormat(_) | Self::DynamicFormat(_) | Self::AppendExtra => {
+            Self::ColorScale => 18,
+            Self::MatrixFormat(_)
+            | Self::DynamicFormat(_)
+            | Self::AppendExtra
+            | Self::AppendProjection => {
                 unreachable!("dynamic callback slots do not use fixed indices")
             }
         }
@@ -104,10 +110,11 @@ impl CallbackSlot {
 
 #[derive(Default)]
 struct PlotRoots {
-    slots: [CallbackRoots; 18],
+    slots: [CallbackRoots; 19],
     matrix: HashMap<RawKey, CallbackRoots>,
     dynamic: HashMap<lichtung_plot::formatting::NumericTarget, CallbackRoots>,
     extra: CallbackRoots,
+    projection_extra: CallbackRoots,
 }
 
 impl PlotRoots {
@@ -132,6 +139,7 @@ impl PlotRoots {
             target.dynamic.insert(key.clone(), clone_roots(py, roots)?);
         }
         target.extra = clone_roots(py, &self.extra)?;
+        target.projection_extra = clone_roots(py, &self.projection_extra)?;
         Ok(())
     }
 
@@ -141,6 +149,57 @@ impl PlotRoots {
             .chain(self.matrix.values())
             .chain(self.dynamic.values())
             .chain(std::iter::once(&self.extra))
+            .chain(std::iter::once(&self.projection_extra))
+    }
+
+    fn projection_iter(&self) -> impl Iterator<Item = &CallbackRoots> {
+        [
+            &self.slots[CallbackSlot::XScale.index()],
+            &self.slots[CallbackSlot::YScale.index()],
+            &self.slots[CallbackSlot::Coordinates.index()],
+            &self.projection_extra,
+        ]
+        .into_iter()
+    }
+
+    fn non_projection_iter(&self) -> impl Iterator<Item = &CallbackRoots> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| {
+                *i != CallbackSlot::XScale.index()
+                    && *i != CallbackSlot::YScale.index()
+                    && *i != CallbackSlot::Coordinates.index()
+            })
+            .map(|(_, roots)| roots)
+            .chain(self.matrix.values())
+            .chain(self.dynamic.values())
+            .chain(std::iter::once(&self.extra))
+    }
+
+    fn collect_iter<'a, I: Iterator<Item = &'a CallbackRoots>>(
+        py: Python<'_>,
+        mut count_iter: I,
+        fill_iter: I,
+    ) -> PyResult<CallbackRoots> {
+        let count = count_iter.try_fold(0_usize, |count, roots| {
+            count
+                .checked_add(roots.len())
+                .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))
+        })?;
+        let mut pins = Vec::new();
+        pins.try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        pins.extend(fill_iter.flatten().map(|root| root.clone_ref(py)));
+        Ok(pins)
+    }
+
+    fn projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
+        Self::collect_iter(py, self.projection_iter(), self.projection_iter())
+    }
+
+    fn non_projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
+        Self::collect_iter(py, self.non_projection_iter(), self.non_projection_iter())
     }
 
     fn pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
@@ -177,6 +236,11 @@ impl PlotRoots {
                     .try_reserve(incoming.len())
                     .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
             }
+            CallbackSlot::AppendProjection if !incoming.is_empty() => {
+                self.projection_extra
+                    .try_reserve(incoming.len())
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            }
             _ => {}
         }
         Ok(())
@@ -187,6 +251,7 @@ impl PlotRoots {
             CallbackSlot::MatrixFormat(key) => self.matrix.get(key).map_or(&[], Vec::as_slice),
             CallbackSlot::DynamicFormat(key) => self.dynamic.get(key).map_or(&[], Vec::as_slice),
             CallbackSlot::AppendExtra => self.extra.as_slice(),
+            CallbackSlot::AppendProjection => self.projection_extra.as_slice(),
             fixed => &self.slots[fixed.index()],
         }
     }
@@ -209,8 +274,37 @@ impl PlotRoots {
                 self.extra.extend(incoming);
                 Vec::new()
             }
+            CallbackSlot::AppendProjection => {
+                self.projection_extra.extend(incoming);
+                Vec::new()
+            }
             fixed => std::mem::replace(&mut self.slots[fixed.index()], incoming),
         }
+    }
+
+    /// Clear and return only the callback slots replaced by `apply_style`, preserving
+    /// non-style callbacks (`x_scale`, `y_scale`, `coordinates`, `point_size_label_format`,
+    /// `line_width_label_format`, secondary/floating/per-scale dynamic formats, and `extra`
+    /// roots such as `added_layers`, `temporal_generation`, `secondary_axes`, `floating_axis`,
+    /// `axis_in`, and `point_color` component scales).
+    fn take_style_replaced(&mut self) -> Vec<CallbackRoots> {
+        let mut retired = Vec::new();
+        for idx in 0..=12 {
+            let old = std::mem::take(&mut self.slots[idx]);
+            if !old.is_empty() {
+                retired.push(old);
+            }
+        }
+        let color_scale = std::mem::take(&mut self.slots[18]);
+        if !color_scale.is_empty() {
+            retired.push(color_scale);
+        }
+        for (_, old) in self.matrix.drain() {
+            if !old.is_empty() {
+                retired.push(old);
+            }
+        }
+        retired
     }
 
     fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {

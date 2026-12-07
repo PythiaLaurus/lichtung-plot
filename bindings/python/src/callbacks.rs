@@ -347,6 +347,60 @@ pub(crate) fn unit_transform_functions(
     Ok((native, roots))
 }
 
+fn extract_pair_no_bool(res: &Bound<'_, PyAny>, msg: &'static str) -> PyResult<(f64, f64)> {
+    if res.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(msg));
+    }
+    let items: Vec<Bound<'_, PyAny>> = res
+        .try_iter()
+        .map_err(|_| PyTypeError::new_err(msg))?
+        .collect::<PyResult<_>>()?;
+    if items.len() != 2 {
+        return Err(PyTypeError::new_err(msg));
+    }
+    let a: f64 = crate::input::numeric_argument(&items[0])?;
+    let b: f64 = crate::input::numeric_argument(&items[1])?;
+    Ok((a, b))
+}
+
+pub(crate) fn normalization_functions(
+    py: Python<'_>,
+    forward: &Bound<'_, PyAny>,
+    inverse: &Bound<'_, PyAny>,
+) -> PyResult<(core::scales::Normalization, CallbackRoots)> {
+    let (fwd_target, mut roots) = gc::holder(py, forward)?;
+    let (inv_target, inv_roots) = gc::holder(py, inverse)?;
+    roots
+        .try_reserve(inv_roots.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    roots.extend(inv_roots);
+    let native = core::scales::Normalization::function(
+        move |x| {
+            invoke(
+                &fwd_target,
+                CallbackKind::Normalization,
+                CallbackSite::normalization("forward"),
+                |_py, callable| {
+                    let result = callable.call1((x,))?;
+                    crate::input::numeric_argument::<f64>(&result)
+                },
+            )
+        },
+        move |y| {
+            invoke(
+                &inv_target,
+                CallbackKind::Normalization,
+                CallbackSite::normalization("inverse"),
+                |_py, callable| {
+                    let result = callable.call1((y,))?;
+                    crate::input::numeric_argument::<f64>(&result)
+                },
+            )
+        },
+    );
+    Ok((native, roots))
+}
+
 pub(crate) fn curvilinear_functions(
     py: Python<'_>,
     domain: core::coordinates::Domain2D,
@@ -361,7 +415,10 @@ pub(crate) fn curvilinear_functions(
             CallbackSite::coordinate("forward"),
             |_py, callable| {
                 let res = callable.call1((u, v))?;
-                let (x, y): (f64, f64) = res.extract()?;
+                let (x, y) = extract_pair_no_bool(
+                    &res,
+                    "coordinate forward must return a numeric (x, y) pair (bool is not numeric)",
+                )?;
                 Ok([x, y])
             },
         )
@@ -387,16 +444,29 @@ pub(crate) fn curvilinear_functions(
                     {
                         return Ok(inv.native.clone());
                     }
-                    if let Ok((u, v)) = res.extract::<(f64, f64)>() {
+                    if let Ok((u, v)) = extract_pair_no_bool(&res, "expected numeric (u, v) pair") {
                         return Ok(core::coordinates::Inverse2D::Unique([u, v]));
                     }
-                    if let Ok(pts) = res.extract::<Vec<(f64, f64)>>() {
-                        return Ok(core::coordinates::Inverse2D::many(
-                            pts.into_iter().map(|(u, v)| [u, v]).collect(),
-                        ));
+                    if !res.is_instance_of::<PyString>() && !res.is_instance_of::<PyDict>() {
+                        if let Ok(iter) = res.try_iter() {
+                            let mut pts = Vec::new();
+                            let mut ok = true;
+                            for item in iter {
+                                let item = item?;
+                                if let Ok((u, v)) = extract_pair_no_bool(&item, "expected (u, v)") {
+                                    pts.push([u, v]);
+                                } else {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                            if ok {
+                                return Ok(core::coordinates::Inverse2D::many(pts));
+                            }
+                        }
                     }
                     Err(PyTypeError::new_err(
-                        "coordinate inverse must return Inverse2D, (u, v), list[(u, v)], or None",
+                        "coordinate inverse must return Inverse2D, numeric (u, v), list[(u, v)], or None (bool is not numeric)",
                     ))
                 },
             )
@@ -407,6 +477,14 @@ pub(crate) fn curvilinear_functions(
             .map_err(crate::native_error)?
     };
     Ok((coords, roots))
+}
+
+struct RevokeGuard(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for RevokeGuard {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Release);
+    }
 }
 
 pub(crate) fn custom_element_function(
@@ -420,10 +498,14 @@ pub(crate) fn custom_element_function(
             CallbackKind::CustomElement,
             CallbackSite::custom_element(ctx.scope),
             |py, callable| {
+                let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+                let _guard = RevokeGuard(std::sync::Arc::clone(&alive));
                 let py_ctx = Py::new(
                     py,
                     crate::values::elements::PyCustomElementContext {
                         native: ctx.clone(),
+                        alive,
+                        thread: std::thread::current().id(),
                     },
                 )?;
                 let res = callable.call1((py_ctx,))?;

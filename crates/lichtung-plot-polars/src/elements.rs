@@ -39,7 +39,7 @@ pub fn pixel_data_components<G: crate::binding::ColumnsInput>(
                 flat.push(col[r]);
             }
         }
-        converted.push((width, rows, flat));
+        converted.push((rows, width, flat));
     }
     Ok(PixelData::components(converted, scale)?)
 }

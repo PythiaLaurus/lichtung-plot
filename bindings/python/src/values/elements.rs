@@ -251,6 +251,31 @@ fn resolve_column<'py>(
             let column = table.get_item(&col_name)?;
             return Ok((col_name, column));
         }
+        // Support positional integer column selectors (e.g. 2D numpy arrays or sequences of columns)
+        // and arbitrary hashable mapping keys (e.g. int/tuple keys on dict or pandas DataFrame).
+        if !spec.is_instance_of::<PyBool>() && spec.is_instance_of::<PyInt>() {
+            let idx: isize = spec.extract()?;
+            if let Ok(ndim_obj) = table.getattr("ndim") {
+                if ndim_obj.extract::<usize>().ok() == Some(2) {
+                    let py = table.py();
+                    let full = pyo3::types::PySlice::full(py);
+                    let col = table.get_item((full, idx))?;
+                    return Ok((format!("column_{idx}"), col));
+                }
+            }
+            let column = table.get_item(spec)?;
+            return Ok((idx.to_string(), column));
+        }
+        let mapping = PyModule::import(table.py(), "collections.abc")?.getattr("Mapping")?;
+        let is_df = table.hasattr("columns")?;
+        if (table.is_instance(&mapping)? || is_df)
+            && !spec.is_instance_of::<pyo3::types::PyList>()
+            && table.contains(spec).unwrap_or(false)
+        {
+            let column = table.get_item(spec)?;
+            let label = spec.str()?.to_string();
+            return Ok((label, column));
+        }
     }
     Ok((role.to_owned(), spec.clone()))
 }
@@ -302,7 +327,7 @@ pub(crate) fn bind_layer_numeric(
             )));
         }
         let f: f64 = it.extract()?;
-        vals.push(if f.is_nan() { None } else { Some(f) });
+        vals.push(Some(f));
     }
     Ok(NumericValues::nullable(name, vals))
 }
@@ -333,6 +358,10 @@ pub(crate) fn bind_layer_category(
     CategoryValues::nullable(name, vals).map_err(native_error)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "dispatches native typed columns, datetime/date/timedelta, strings, and numeric values"
+)]
 pub(crate) fn bind_layer_axis(
     data: Option<&Bound<'_, PyAny>>,
     spec: &Bound<'_, PyAny>,
@@ -378,6 +407,54 @@ pub(crate) fn bind_layer_axis(
     let items = iter_items(&col, role)?;
     let first_non_none = items.iter().find(|it| !it.is_none());
     if let Some(sample) = first_non_none {
+        let py = sample.py();
+        let dt_mod = PyModule::import(py, "datetime")?;
+        let py_datetime = dt_mod.getattr("datetime")?;
+        let py_date = dt_mod.getattr("date")?;
+        let py_timedelta = dt_mod.getattr("timedelta")?;
+        if sample.is_instance(&py_datetime)? {
+            let mut vals = Vec::with_capacity(items.len());
+            for it in &items {
+                if it.is_none() {
+                    vals.push(None);
+                } else {
+                    vals.push(Some(super::data::temporal_instant(it)?));
+                }
+            }
+            return core::data::TimeValues::nullable(name, vals)
+                .map(AxisValues::Instant)
+                .map_err(native_error);
+        }
+        if sample.is_instance(&py_date)? {
+            let mut vals = Vec::with_capacity(items.len());
+            for it in &items {
+                if it.is_none() {
+                    vals.push(None);
+                } else {
+                    vals.push(Some(super::data::temporal_date(it)?));
+                }
+            }
+            return core::data::DateValues::nullable(name, vals)
+                .map(AxisValues::Date)
+                .map_err(native_error);
+        }
+        if sample.is_instance(&py_timedelta)? {
+            let mut vals = Vec::with_capacity(items.len());
+            for it in &items {
+                if it.is_none() {
+                    vals.push(None);
+                } else {
+                    vals.push(Some(super::data::temporal_duration(it)?));
+                }
+            }
+            return core::data::DurationValues::nullable(
+                name,
+                core::data::DurationUnit::Nanosecond,
+                vals,
+            )
+            .map(AxisValues::Duration)
+            .map_err(native_error);
+        }
         if sample.is_instance_of::<PyString>() {
             let mut vals = Vec::with_capacity(items.len());
             for (idx, it) in items.iter().enumerate() {
@@ -404,11 +481,11 @@ pub(crate) fn bind_layer_axis(
             || !(it.is_instance_of::<PyInt>() || it.is_instance_of::<PyFloat>())
         {
             return Err(PyTypeError::new_err(format!(
-                "{role}[{idx}] must be int, float, str, or None"
+                "{role}[{idx}] must be int, float, str, date, datetime, timedelta, or None"
             )));
         }
         let f: f64 = it.extract()?;
-        vals.push(if f.is_nan() { None } else { Some(f) });
+        vals.push(Some(f));
     }
     Ok(AxisValues::Numeric(NumericValues::nullable(name, vals)))
 }
@@ -427,9 +504,17 @@ pub(crate) fn bind_layer_source_rows(
                 "{role}[{idx}] must be a non-negative integer row identity"
             )));
         }
-        let v: isize = it.extract()?;
-        let row_id = usize::try_from(v).map_err(|_| {
-            PyValueError::new_err(format!("{role}[{idx}] must be non-negative; got {v}"))
+        if let Ok(neg) = it.lt(0_i32) {
+            if neg {
+                return Err(PyValueError::new_err(format!(
+                    "{role}[{idx}] must be non-negative"
+                )));
+            }
+        }
+        let row_id: usize = it.extract().map_err(|_| {
+            PyValueError::new_err(format!(
+                "{role}[{idx}] row identity exceeds platform usize range"
+            ))
         })?;
         rows.push(row_id);
     }
@@ -1774,15 +1859,10 @@ impl PyArrowStyle {
 // PixelData & CustomElementContext & Element
 // ============================================================================
 
-#[pyclass(
-    name = "PixelData",
-    module = "lichtung_plot.elements",
-    frozen,
-    skip_from_py_object
-)]
-#[derive(Clone)]
+#[pyclass(name = "PixelData", module = "lichtung_plot.elements", weakref)]
 pub(crate) struct PyPixelData {
     pub(crate) native: PixelData,
+    pub(crate) roots: CallbackRoots,
 }
 
 #[pymethods]
@@ -1794,6 +1874,7 @@ impl PyPixelData {
     )]
     #[pyo3(signature = (values, *, extent=None, origin="upper", sampling="nearest", stage="rgba", color_scale=None, missing_color=None))]
     fn scalar(
+        py: Python<'_>,
         values: &Bound<'_, PyAny>,
         extent: Option<(f64, f64, f64, f64)>,
         origin: &str,
@@ -1848,13 +1929,16 @@ impl PyPixelData {
             .sampling(ImageSampling::parse_str(sampling).map_err(native_error)?)
             .interpolation_stage(InterpolationStage::parse_str(stage).map_err(native_error)?)
             .map_err(native_error)?;
+        let mut roots = Vec::new();
         if let Some(cs) = color_scale {
-            pd = pd.color_scale(cs.native.clone()).map_err(native_error)?;
+            let (cn, cr) = cs.snapshot(py)?;
+            pd = pd.color_scale(cn).map_err(native_error)?;
+            roots = cr;
         }
         if let Some(mc) = missing_color {
             pd = pd.missing_color(extract_color(mc)?).map_err(native_error)?;
         }
-        Ok(Self { native: pd })
+        Ok(Self { native: pd, roots })
     }
 
     #[staticmethod]
@@ -1911,12 +1995,16 @@ impl PyPixelData {
         pd = pd
             .origin(ImageOrigin::parse_str(origin).map_err(native_error)?)
             .sampling(ImageSampling::parse_str(sampling).map_err(native_error)?);
-        Ok(Self { native: pd })
+        Ok(Self {
+            native: pd,
+            roots: Vec::new(),
+        })
     }
 
     #[staticmethod]
     #[pyo3(signature = (grids, scale, *, extent=None, origin="upper", sampling="nearest"))]
     fn components(
+        py: Python<'_>,
         grids: &Bound<'_, PyAny>,
         scale: &super::color_scales::PyComponentColorScale,
         extent: Option<(f64, f64, f64, f64)>,
@@ -1967,14 +2055,38 @@ impl PyPixelData {
             }
             parsed.push((height, width.unwrap_or(0), flat));
         }
-        let mut pd = PixelData::components(parsed, scale.native.clone()).map_err(native_error)?;
+        let (scale_native, scale_roots) = scale.snapshot(py)?;
+        let mut pd = PixelData::components(parsed, scale_native).map_err(native_error)?;
         if let Some((x0, x1, y0, y1)) = extent {
             pd = pd.extent(x0, x1, y0, y1).map_err(native_error)?;
         }
         pd = pd
             .origin(ImageOrigin::parse_str(origin).map_err(native_error)?)
             .sampling(ImageSampling::parse_str(sampling).map_err(native_error)?);
-        Ok(Self { native: pd })
+        Ok(Self {
+            native: pd,
+            roots: scale_roots,
+        })
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            Some(std::mem::take(&mut inner.roots))
+        } else {
+            None
+        };
+        drop(dropped);
     }
 
     #[getter]
@@ -2000,27 +2112,49 @@ impl PyPixelData {
 )]
 pub(crate) struct PyCustomElementContext {
     pub(crate) native: CustomElementContext,
+    pub(crate) alive: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) thread: std::thread::ThreadId,
+}
+
+impl PyCustomElementContext {
+    fn check_live(&self) -> PyResult<()> {
+        if !self.alive.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(PyRuntimeError::new_err(
+                "CustomElementContext cannot be accessed after the Element.custom callback has returned",
+            ));
+        }
+        if std::thread::current().id() != self.thread {
+            return Err(PyRuntimeError::new_err(
+                "CustomElementContext cannot be accessed from a different thread",
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[pymethods]
 impl PyCustomElementContext {
     #[getter]
-    fn scope(&self) -> &'static str {
-        self.native.scope.as_str()
+    fn scope(&self) -> PyResult<&'static str> {
+        self.check_live()?;
+        Ok(self.native.scope.as_str())
     }
 
     #[getter]
     fn row_slots<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        self.check_live()?;
         PyTuple::new(py, &self.native.row_slots)
     }
 
     #[getter]
     fn source_rows<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        self.check_live()?;
         PyTuple::new(py, &self.native.source_rows)
     }
 
     #[getter]
     fn group(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.check_live()?;
         self.native
             .group
             .as_ref()
@@ -2030,16 +2164,19 @@ impl PyCustomElementContext {
 
     #[getter]
     fn x<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        self.check_live()?;
         PyTuple::new(py, &self.native.x)
     }
 
     #[getter]
     fn y<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        self.check_live()?;
         PyTuple::new(py, &self.native.y)
     }
 
     #[getter]
     fn x_keys<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        self.check_live()?;
         let items = self
             .native
             .x_keys
@@ -2051,6 +2188,7 @@ impl PyCustomElementContext {
 
     #[getter]
     fn y_keys<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        self.check_live()?;
         let items = self
             .native
             .y_keys
@@ -2062,6 +2200,7 @@ impl PyCustomElementContext {
 
     #[getter]
     fn text<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        self.check_live()?;
         PyTuple::new(py, &self.native.text)
     }
 }
@@ -2378,7 +2517,10 @@ impl PyElement {
                     "PixelData uses extent= rather than fixed width=/height=",
                 ));
             }
-            return Ok(Self::plain(Element::image(pd.native.clone())));
+            let py = source.py();
+            callbacks::ensure_live(py, &pd.roots)?;
+            let roots = callbacks::clone_roots(py, &pd.roots)?;
+            return Ok(Self::from_parts(Element::image(pd.native.clone()), roots));
         }
         Err(PyTypeError::new_err(
             "Element.image source must be ImageAsset or PixelData",
@@ -2684,19 +2826,37 @@ impl PyElement {
     }
 
     fn get_elements<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
-        let (native, _) = self.snapshot(py)?;
+        let (native, roots) = self.snapshot(py)?;
         match native.get_elements() {
-            Some(children) => Ok(Some(PyTuple::new(
-                py,
-                children.iter().cloned().map(Self::plain),
-            )?)),
+            Some(children) => {
+                let mut wrapped = Vec::with_capacity(children.len());
+                for child in children {
+                    let child_roots = if child.has_custom_callback() {
+                        callbacks::clone_roots(py, &roots)?
+                    } else {
+                        Vec::new()
+                    };
+                    wrapped.push(Self::from_parts(child.clone(), child_roots));
+                }
+                Ok(Some(PyTuple::new(py, wrapped)?))
+            }
             None => Ok(None),
         }
     }
 
     fn get_symbol(&self, py: Python<'_>) -> PyResult<Option<Self>> {
-        let (native, _) = self.snapshot(py)?;
-        Ok(native.get_symbol().cloned().map(Self::plain))
+        let (native, roots) = self.snapshot(py)?;
+        match native.get_symbol() {
+            Some(sym) => {
+                let sym_roots = if sym.has_custom_callback() {
+                    callbacks::clone_roots(py, &roots)?
+                } else {
+                    Vec::new()
+                };
+                Ok(Some(Self::from_parts(sym.clone(), sym_roots)))
+            }
+            None => Ok(None),
+        }
     }
 
     fn get_path(&self, py: Python<'_>) -> PyResult<Option<PyPath2D>> {
@@ -2800,9 +2960,13 @@ impl PyElement {
         Ok(())
     }
 
-    fn __clear__(&mut self) {
-        self.native = None;
-        self.roots.clear();
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            Some((inner.native.take(), std::mem::take(&mut inner.roots)))
+        } else {
+            None
+        };
+        drop(dropped);
     }
 }
 

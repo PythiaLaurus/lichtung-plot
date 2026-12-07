@@ -582,3 +582,420 @@ def test_color_guides_alpha_range_log_base_gap_paint_and_projection_from() -> No
     other = lp.line(x=[0.0, 1.0], y=[0.0, 1.0]).size(200, 150)
     with pytest.raises(lp.DataError, match="projection_from"):
         out.compose([Placement(other, box=(0, 0, 100, 100), projection_from=PanelPath.root())])
+
+
+def test_python_callback_gc_reentrancy_revocation_and_root_retention(
+    tmp_path: pathlib.Path,
+) -> None:
+    import gc
+    import weakref
+
+    from lichtung_plot.coordinates import Coordinates, Domain2D
+    from lichtung_plot.scales import ComponentColorScale, Normalization
+
+    # 1. Normalization.function GC cycle collection + exact exception + PyBool rejection
+    class _NormBoom(RuntimeError):
+        pass
+
+    norm_ref: weakref.ReferenceType[object]
+    holder: dict[str, object] = {}
+
+    def _build_cycle() -> weakref.ReferenceType[object]:
+        box: list[object] = []
+
+        def fwd(v: float) -> float:
+            _ = box
+            return v * 2.0
+
+        def inv(v: float) -> float:
+            _ = box
+            return v * 0.5
+
+        n = Normalization.function(fwd, inv)
+        box.append(n)
+        return weakref.ref(n)
+
+    norm_ref = _build_cycle()
+    gc.collect()
+    gc.collect()
+    assert norm_ref() is None, "Normalization.function self-referential cycle leaked"
+    del holder
+
+    bad_exc = Normalization.function(
+        lambda v: (_ for _ in ()).throw(_NormBoom("boom")),
+        lambda v: v,
+    )
+    with pytest.raises(_NormBoom, match="boom"):
+        bad_exc.forward(1.0)
+
+    bad_bool = Normalization.function(lambda v: True, lambda v: v)  # type: ignore[arg-type,return-value]
+    with pytest.raises(TypeError):
+        bad_bool.forward(1.0)
+
+    dom = Domain2D.rect((-10.0, 10.0), (-10.0, 10.0))
+    bad_coord = Coordinates.curvilinear(
+        domain=dom,
+        forward=lambda x, y: (True, y),  # type: ignore[arg-type,return-value]
+        inverse=lambda u, v: (u, v),
+    )
+    with pytest.raises(TypeError):
+        bad_coord.forward(1.0, 2.0)
+
+    # 2. CustomElementContext revocation after callback return
+    leaked_ctx: list[object] = []
+
+    def _capture_ctx(ctx: object) -> list[Element]:
+        leaked_ctx.append(ctx)
+        assert ctx.text == ("lbl",)  # type: ignore[attr-defined]
+        return [Element.point()]
+
+    p_ctx = lp.scatter(x=[0.0, 1.0], y=[0.0, 1.0]).size(320, 240)
+    p_ctx.add(
+        Layer(
+            Element.custom(per="row", build=_capture_ctx),
+            x=[0.5],
+            y=[0.5],
+            text=["lbl"],
+        )
+    )
+    p_ctx.render()
+    assert len(leaked_ctx) == 1
+    with pytest.raises(RuntimeError):
+        _ = leaked_ctx[0].x  # type: ignore[attr-defined]
+    with pytest.raises(RuntimeError):
+        _ = leaked_ctx[0].text  # type: ignore[attr-defined]
+
+    # 3. apply_style retains x_scale, curvilinear coordinates, and custom added_layers
+    p_styled = (
+        lp.scatter(x=[1.0, 2.0, 3.0], y=[1.0, 4.0, 9.0])
+        .x_scale(AxisScale.function(lambda v: v * 2.0, lambda v: v * 0.5))
+        .coordinates(
+            Coordinates.curvilinear(
+                domain=dom,
+                forward=lambda x, y: (x + 0.1 * y, y),
+                inverse=lambda u, v: (u - 0.1 * v, v),
+            )
+        )
+        .add(
+            Layer(
+                Element.custom(per="row", build=lambda ctx: Element.point()),
+                x=[1.5],
+                y=[2.0],
+            )
+        )
+        .size(360, 260)
+    )
+    style_rec = lp.scatter(x=[0.0, 1.0], y=[0.0, 1.0]).get_recipe(scope="style")
+    p_styled.apply_style(style_rec)
+    gc.collect()
+    assert len(p_styled.render().encode("svg")) > 100
+
+    # Canvas.apply_style retains placed plot custom callbacks
+    canvas_style_rec = (
+        lp.Canvas.grid(1, 1)
+        .panel(0, 0, lp.scatter(x=[0.0, 1.0], y=[0.0, 1.0]))
+        .get_recipe(scope="style")
+    )
+    c = lp.Canvas.grid(1, 1).panel(0, 0, p_styled).size(400, 300)
+    del p_styled
+    gc.collect()
+    c.apply_style(canvas_style_rec)
+    gc.collect()
+    assert len(c.render().encode("svg")) > 100
+
+    # 4. PickFrame & Output (including save_with) retain curvilinear projection after dropping Plot
+    def _make_pick_and_saved() -> tuple[object, lp.Output, lp.Output]:
+        def _fwd(x: float, y: float) -> tuple[float, float]:
+            return (x + 0.25 * y, y)
+
+        def _inv(u: float, v: float) -> tuple[float, float]:
+            return (u - 0.25 * v, v)
+
+        pl_tmp = (
+            lp.scatter(x=[0.0, 2.0], y=[0.0, 4.0])
+            .coordinates(Coordinates.curvilinear(domain=dom, forward=_fwd, inverse=_inv))
+            .size(360, 260)
+        )
+        pf = pl_tmp.render_for_picking()
+        out = pl_tmp.render()
+        saved = pl_tmp.save_with(tmp_path / "saved_proj.svg", "svg")
+        return pf, out, saved
+
+    pick_frame, out_only, saved_out = _make_pick_and_saved()
+    gc.collect()
+    gc.collect()
+    pt = pick_frame.project(1.0, 2.0)  # type: ignore[attr-defined]
+    assert pt is not None
+    inv_res = pick_frame.unproject(pt[0], pt[1])  # type: ignore[attr-defined]
+    assert inv_res.kind == "unique" and inv_res.point == pytest.approx((1.0, 2.0))
+    comp1 = out_only.compose(
+        [Placement(Element.point(x=1.0, y=2.0), box=(0, 0, 360, 260), projection_from=PanelPath.root())]
+    )
+    comp2 = saved_out.compose(
+        [Placement(Element.point(x=1.0, y=2.0), box=(0, 0, 360, 260), projection_from=PanelPath.root())]
+    )
+    assert comp1.width > 0.0 and comp2.width > 0.0
+
+    # 5. Normalization & ComponentColorScale readback getters + copy_with
+    n_log = Normalization.log(2.0)
+    assert n_log.base == 2.0 and n_log.gamma is None
+    n_sym = Normalization.symlog(0.5, linscale=2.0, base=10.0)
+    assert n_sym.linthresh == 0.5 and n_sym.linscale == 2.0 and n_sym.base == 10.0
+    n_asinh = Normalization.asinh(1.5)
+    assert n_asinh.linear_width == 1.5
+    n_pow = Normalization.power(0.5)
+    assert n_pow.gamma == 0.5
+    n_two = Normalization.two_slope(3.0)
+    assert n_two.vcenter == 3.0
+    n_cp = Normalization.control_points([(0.0, 0.0), (2.0, 0.25), (10.0, 1.0)])
+    assert n_cp.points == [(0.0, 0.0), (2.0, 0.25), (10.0, 1.0)]
+    n_cyc = Normalization.cyclic(1.0, 360.0)
+    assert n_cyc.start == 1.0 and n_cyc.period == 360.0
+    n_bin = Normalization.binned([0.0, 5.0, 10.0], right_closed=True)
+    assert n_bin.boundaries == [0.0, 5.0, 10.0]
+    assert n_bin.right_closed is True
+    assert n_bin.closed == "right"
+
+    lut = [
+        [Color(0, 0, 0), Color(255, 0, 0)],
+        [Color(0, 255, 0), Color(255, 255, 0)],
+    ]
+    cs = ComponentColorScale.table(
+        lut,
+        sampling="bilinear",
+        space="oklab",
+        outside="clamp",
+        domains=(ColorDomain(0.0, 1.0), ColorDomain(0.0, 1.0)),
+    )
+    assert cs.outside == "clamp"
+    assert len(cs.domains) == 2
+    assert len(cs.normalizations) == 2
+    assert cs.scales is None
+    assert cs.entries is not None and len(cs.entries) == 2
+    cs2 = cs.copy_with(space="cielab")
+    assert cs2.space == "cielab"
+
+
+def test_drawn_selector_submembers_layer_bindings_and_color_recipe_roundtrip(
+    tmp_path: pathlib.Path,
+) -> None:
+    import datetime as dt
+    import math
+
+    from lichtung_plot.elements import DrawnSelector, PixelData
+    from lichtung_plot.scales import (
+        ColorStop,
+        ComponentColorScale,
+        Normalization,
+        SequentialGradient,
+        WidthScale,
+    )
+
+    # 1. DrawnSelector validation & sub-member selection on Output and Composite
+    with pytest.raises(ValueError):
+        DrawnSelector()
+    with pytest.raises(ValueError):
+        DrawnSelector(row_id=0, row_slot=0)
+
+    df = pl.DataFrame({"x": [1.0, 2.0, 3.0], "y": [2.0, 5.0, 3.0], "w": [4.0, 8.0, 12.0]})
+    p = (
+        lp.scatter(df, x="x", y="y")
+        .source_rows([100, 200, 300])
+        .point_size("w", SizeScale.area(3.0, 10.0))
+        .size(420, 320)
+    )
+    layer = Layer(
+        Element.point().name("dot"),
+        x=[1.5, 2.5],
+        y=[3.5, 4.5],
+        source_rows=[10, 20],
+        name="authored_pts",
+    )
+    assert layer.set_elements([Element.point().name("dot")]) is layer
+    p.add(layer)
+    out = p.render()
+    prim = p.element_ref(LayerSlot.PRIMARY)
+    pt_ref = p.elements(parent=prim, role=ElementRole.POINT)[0]
+    sub_r0 = out.drawn_element(pt_ref.row_slot(0))
+    sub_r1 = out.drawn_element(pt_ref.row_slot(1))
+    assert not sub_r0.is_empty and not sub_r1.is_empty
+    assert sub_r0.origin != sub_r1.origin
+    assert out.drawn_element(pt_ref.row_id(200)).origin == sub_r1.origin
+
+    sel_primary = DrawnSelector(slot="primary", role=ElementRole.POINT, row_id=200)
+    assert sel_primary.row_id == 200 and sel_primary.is_non_empty
+    got_p = out.select_drawn(sel_primary)
+    assert not got_p.is_empty and got_p.origin == sub_r1.origin
+
+    sel_auth = DrawnSelector(slot=0, name="dot", row_id=20)
+    got_a = out.select_drawn(sel_auth)
+    assert not got_a.is_empty
+
+    comp = out.compose([Placement(Element.rect(0.0, 0.0, 10.0, 10.0), at=(10.0, 10.0))])
+    assert comp.select_drawn(sel_auth).origin == got_a.origin
+
+    # Line.line_width resolves column name from source DataFrame
+    ln = lp.line(df, x="x", y="y").line_width("w", WidthScale.linear(1.0, 4.0)).size(360, 260)
+    assert len(ln.render().encode("svg")) > 100
+
+    # 2. Layer NaN vs None, temporal datetime/date/timedelta, positional int column, negative source_rows
+    nan_layer = Layer(Element.point(), x=[1.0, math.nan, None], y=[0.0, 1.0, 2.0])
+    x_vals = nan_layer.axis(lp.data.DataRole.X)
+    assert len(x_vals) == 3
+    assert x_vals.is_valid(0) is True
+    assert x_vals.is_valid(1) is True and x_vals.is_valid(2) is False
+    # NaN preserved in numeric payload (not silently collapsed to None)
+    num_x = x_vals.get_numeric()
+    assert num_x is not None and math.isnan(num_x[1]) and num_x[2] is None  # type: ignore[arg-type]
+
+    d_layer = Layer(
+        Element.point(),
+        x=[dt.date(2026, 1, 1), dt.date(2026, 1, 2)],
+        y=[dt.timedelta(seconds=5), dt.timedelta(seconds=10)],
+    )
+    assert d_layer.axis(lp.data.DataRole.X).get_date() is not None
+    assert d_layer.axis(lp.data.DataRole.Y).get_duration() is not None
+
+    dt_layer = Layer(
+        Element.point(),
+        x=[
+            dt.datetime(2026, 1, 1, 0, 0, tzinfo=dt.timezone.utc),
+            dt.datetime(2026, 1, 1, 1, 0, tzinfo=dt.timezone.utc),
+        ],
+        y=[1.0, 2.0],
+    )
+    assert dt_layer.axis(lp.data.DataRole.X).get_instant() is not None
+
+    pos_layer = Layer(Element.point(), data=[[1.0, 2.0], [3.0, 4.0]], x=0, y=1)
+    assert list(pos_layer.axis(lp.data.DataRole.X)) == [1.0, 2.0]
+    with pytest.raises((OverflowError, ValueError, TypeError)):
+        Layer(Element.point(), x=[1.0], y=[2.0], source_rows=[-1])
+
+    from lichtung_plot.style import OpaqueColor
+
+    # 3. Adaptive Oklab stops, Binned discrete guide, CieLab + ComponentColorScale recipe roundtrip
+    oklab_grad = SequentialGradient(
+        [
+            ColorStop(0.0, OpaqueColor(20, 40, 220)),
+            ColorStop(1.0, OpaqueColor(240, 220, 20)),
+        ],
+        space="oklab",
+    )
+    hm_ok = (
+        lp.heatmap(x=["a", "b"], y=["r1", "r1"], fill=[0.0, 10.0])
+        .continuous_color_scale(ContinuousColorScale.sequential(gradient=oklab_grad))
+        .size(420, 300)
+    )
+    ok_svg = _svg(hm_ok).decode("utf-8")
+    assert ok_svg.count("<stop ") > 2
+
+    hm_bin = (
+        lp.heatmap(x=["a", "b", "c"], y=["r1", "r1", "r1"], fill=[1.0, 5.0, 9.0])
+        .continuous_color_scale(
+            ContinuousColorScale.sequential(
+                normalization=Normalization.binned([0.0, 3.0, 6.0, 10.0])
+            )
+        )
+        .size(420, 300)
+    )
+    bin_svg = _svg(hm_bin).decode("utf-8")
+    assert "<linearGradient" not in bin_svg
+
+    lut = [
+        [Color(0, 0, 0), Color(255, 0, 0)],
+        [Color(0, 255, 0), Color(255, 255, 0)],
+    ]
+    comp_scale = ComponentColorScale.table(lut, sampling="bilinear", space="cielab")
+    comp_df = pl.DataFrame(
+        {"x": [0.0, 1.0, 2.0], "y": [0.0, 1.0, 0.5], "u": [0.0, 0.5, 1.0], "v": [1.0, 0.5, 0.0]}
+    )
+    sc_comp = (
+        lp.scatter(comp_df, x="x", y="y")
+        .point_color(components=["u", "v"], scale=comp_scale)
+        .size(440, 320)
+    )
+    toml_txt = _recipe_toml(sc_comp.get_recipe(), tmp_path, "comp_cielab.toml")
+    assert "cielab" in toml_txt
+    reloaded_comp = lp.recipe.Recipe.read(tmp_path / "comp_cielab.toml")
+    assert reloaded_comp.warnings() == []
+
+    # 4. PixelImage flips actual raster pixels when host axis is reversed
+    px = PixelData.rgba8(
+        [
+            [(255, 0, 0, 255), (0, 0, 255, 255)],
+            [(255, 0, 0, 255), (0, 0, 255, 255)],
+        ],
+        extent=(0.0, 2.0, 0.0, 2.0),
+    )
+    p_norm = (
+        lp.scatter(x=[0.0, 2.0], y=[0.0, 2.0])
+        .add(Layer(Element.image(px)))
+        .size(300, 300)
+    )
+    p_rev = (
+        lp.scatter(x=[0.0, 2.0], y=[0.0, 2.0])
+        .x_reversed(True)
+        .add(Layer(Element.image(px)))
+        .size(300, 300)
+    )
+    buf_n = p_norm.render().pixels(dpi=96.0)
+    buf_r = p_rev.render().pixels(dpi=96.0)
+    # Sample left-of-center vs right-of-center inside the plot box on the middle row
+    mid_y = buf_n.height // 2
+    left_x = int(buf_n.width * 0.35)
+    right_x = int(buf_n.width * 0.70)
+    mv_n = bytes(buf_n.view)
+    mv_r = bytes(buf_r.view)
+    off_l = mid_y * buf_n.stride + left_x * 4
+    off_r = mid_y * buf_n.stride + right_x * 4
+    # Normal: left is red-dominant (R > B), right is blue-dominant (B > R)
+    assert mv_n[off_l] > mv_n[off_l + 2] and mv_n[off_r + 2] > mv_n[off_r]
+    # Reversed x: left is blue-dominant (B > R), right is red-dominant (R > B)
+    assert mv_r[off_l + 2] > mv_r[off_l] and mv_r[off_r] > mv_r[off_r + 2]
+
+    # 5. Non-Cartesian fixed aspect single-application, Domain2D hole clip, and typed temporal axis_in
+    from lichtung_plot.coordinates import Coordinates, Domain2D
+
+    # Equal aspect on affine identity coordinates matches Cartesian equal aspect bounds
+    p_cart = lp.scatter(x=[0.0, 4.0], y=[0.0, 2.0]).aspect("equal").size(480, 360)
+    p_aff = (
+        lp.scatter(x=[0.0, 4.0], y=[0.0, 2.0])
+        .coordinates(Coordinates.affine([[1.0, 0.0], [0.0, 1.0]]))
+        .aspect("equal")
+        .size(480, 360)
+    )
+    pf_cart = p_cart.render_for_picking()
+    pf_aff = p_aff.render_for_picking()
+    c0, c1 = pf_cart.project(0.0, 0.0), pf_cart.project(4.0, 2.0)
+    a0, a1 = pf_aff.project(0.0, 0.0), pf_aff.project(4.0, 2.0)
+    assert c0 is not None and c1 is not None and a0 is not None and a1 is not None
+    assert abs((c1[0] - c0[0]) - (a1[0] - a0[0])) < 1.0
+    assert abs((c0[1] - c1[1]) - (a0[1] - a1[1])) < 1.0
+
+    # Domain2D.polygon with hole clips marks in frame="domain" (evenodd clipPath emitted)
+    hole_dom = Domain2D.polygon(
+        [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)],
+        holes=[[(3.0, 3.0), (7.0, 3.0), (7.0, 7.0), (3.0, 7.0)]],
+    )
+    p_hole = (
+        lp.scatter(x=[1.0, 5.0, 9.0], y=[1.0, 5.0, 9.0])
+        .coordinates(
+            Coordinates.curvilinear(
+                domain=hole_dom,
+                forward=lambda u, v: (u, v),
+                inverse=lambda x, y: (x, y),
+                frame="domain",
+            )
+        )
+        .size(360, 360)
+    )
+    hole_svg = _svg(p_hole).decode("utf-8")
+    assert 'clip-rule="evenodd"' in hole_svg
+
+    # axis_in rejects wrong temporal kind (date window on numeric axis / numeric on date axis)
+    p_date = lp.line(
+        x=[dt.date(2026, 1, 1), dt.date(2026, 1, 10)],
+        y=[1.0, 2.0],
+    ).size(360, 260)
+    with pytest.raises((lp.DataError, TypeError)):
+        p_date.axis_in("x", window=(0.0, 5.0)).render()

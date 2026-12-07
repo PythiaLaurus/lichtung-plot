@@ -58,6 +58,34 @@ __all__: list[str] = [
     "DataError",
     "PanelPath",
     "ColorChannel",
+    "Affine2D",
+    "ArrowStyle",
+    "ColorExtremes",
+    "ComponentColorScale",
+    "CompositionPlan",
+    "CurveShape",
+    "CustomElementContext",
+    "DataClip",
+    "DrawnElement",
+    "DrawnSelector",
+    "Element",
+    "Geometry2D",
+    "HistogramBinsData",
+    "HistogramGeometry",
+    "HistogramKde",
+    "HistogramRugData",
+    "LinePattern",
+    "MultiPolygon",
+    "Normalization",
+    "Paint",
+    "PaintStop",
+    "Path2D",
+    "PathEffect",
+    "PixelData",
+    "PointShape",
+    "Polygon",
+    "Stroke",
+    "Transform2D",
     "ElementInfo",
     "ElementProperties",
     "ElementSelection",
@@ -1484,6 +1512,38 @@ class DrawnElement:
     def is_empty(self) -> bool: ...
 
 @final
+class DrawnSelector:
+    def __new__(
+        cls,
+        *,
+        panel: PanelPath | _tuple[int, int] | str | None = None,
+        slot: LayerSlot | Literal["primary"] | int | None = None,
+        name: str | None = None,
+        role: ElementRole | str | None = None,
+        side: ElementSide | str | None = None,
+        axis: AxisRef | Literal["x", "y"] | str | None = None,
+        element_path: Sequence[int] | None = None,
+        row_id: int | None = None,
+        row_slot: int | None = None,
+        group: GroupKey | RawKey | _tuple[RawKey, ...] | None = None,
+        member: MemberKey | None = None,
+    ) -> DrawnSelector: ...
+    @property
+    def name(self) -> str | None: ...
+    @property
+    def role(self) -> ElementRole | None: ...
+    @property
+    def side(self) -> Literal["lower", "upper", "left", "right"] | None: ...
+    @property
+    def element_path(self) -> list[int]: ...
+    @property
+    def row_id(self) -> int | None: ...
+    @property
+    def row_slot(self) -> int | None: ...
+    @property
+    def is_non_empty(self) -> bool: ...
+
+@final
 class ElementRef:
     def __new__(cls, _unavailable: NoReturn, /) -> ElementRef: ...
     @property
@@ -1779,6 +1839,8 @@ class CustomElementContext:
     def x_keys(self) -> tuple[RawKey | None, ...]: ...
     @property
     def y_keys(self) -> tuple[RawKey | None, ...]: ...
+    @property
+    def text(self) -> tuple[str | None, ...]: ...
 
 @final
 class Element:
@@ -1891,7 +1953,7 @@ class Layer:
         visible: bool = True,
     ) -> Layer: ...
     def copy(self) -> Layer: ...
-    def set_elements(self, elements: Element | Sequence[Element]) -> None: ...
+    def set_elements(self, elements: Element | Sequence[Element]) -> Layer: ...
     @property
     def get_name(self) -> str | None: ...
     def get_elements(self) -> tuple[Element, ...] | None: ...
@@ -5231,6 +5293,30 @@ class Normalization:
     def kind(self) -> Literal["linear", "log", "symlog", "asinh", "power", "two_slope", "control_points", "cyclic", "binned", "function"]: ...
     @property
     def is_portable(self) -> bool: ...
+    @property
+    def base(self) -> float | None: ...
+    @property
+    def linthresh(self) -> float | None: ...
+    @property
+    def linscale(self) -> float | None: ...
+    @property
+    def linear_width(self) -> float | None: ...
+    @property
+    def gamma(self) -> float | None: ...
+    @property
+    def vcenter(self) -> float | None: ...
+    @property
+    def points(self) -> list[tuple[float, float]] | None: ...
+    @property
+    def start(self) -> float | None: ...
+    @property
+    def period(self) -> float | None: ...
+    @property
+    def boundaries(self) -> list[float] | None: ...
+    @property
+    def right_closed(self) -> bool | None: ...
+    @property
+    def closed(self) -> Literal["left", "right"] | None: ...
     def forward(self, x: float) -> float: ...
     def inverse(self, domain: tuple[float, float], t: float) -> float: ...
 
@@ -5292,6 +5378,30 @@ class ComponentColorScale:
     def labels(self) -> list[str | None]: ...
     @property
     def lut_shape(self) -> tuple[int, int] | None: ...
+    @property
+    def outside(self) -> Literal["clamp"] | Color | None: ...
+    @property
+    def domains(self) -> list[ColorDomain | None]: ...
+    @property
+    def normalizations(self) -> list[Normalization]: ...
+    @property
+    def scales(self) -> list[ContinuousColorScale] | None: ...
+    @property
+    def entries(self) -> list[list[Color]] | None: ...
+    def copy_with(
+        self,
+        *,
+        sampling: Literal["cells", "bilinear"] | None = None,
+        space: _ColorSpaceLiteral | None = None,
+        hue_direction: _HueDirLiteral | None = None,
+        gamut: _GamutLiteral | None = None,
+        shape: Literal["square", "circle"] | None = None,
+        outside: Literal["clamp"] | Color | OpaqueColor | str | None = None,
+        missing: Color | OpaqueColor | str | None = None,
+        domains: tuple[ColorDomain | None, ColorDomain | None] | None = None,
+        normalizations: tuple[Normalization | None, Normalization | None] | None = None,
+        labels: Sequence[str | None] | None = None,
+    ) -> ComponentColorScale: ...
     @property
     def is_portable(self) -> bool: ...
     @property
@@ -5900,6 +6010,7 @@ class Composite:
         cancel: CancelToken | None = None,
     ) -> Output: ...
     def drawn_element(self, reference: ElementRef, *, panel: PanelPath | None = None) -> DrawnElement: ...
+    def select_drawn(self, selector: DrawnSelector) -> DrawnElement: ...
     def compose(
         self, asset: _ComposeItems, *,
         slot: _ComposeSlot | None = None, box: _ComposeBox | None = None,
@@ -6013,6 +6124,7 @@ class Output:
     ) -> None: ...
 
     def drawn_element(self, reference: ElementRef, *, panel: PanelPath | None = None) -> DrawnElement: ...
+    def select_drawn(self, selector: DrawnSelector) -> DrawnElement: ...
     def compose(
         self, asset: _ComposeItems, *,
         slot: _ComposeSlot | None = None, box: _ComposeBox | None = None,

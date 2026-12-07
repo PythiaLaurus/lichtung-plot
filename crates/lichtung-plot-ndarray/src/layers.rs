@@ -879,8 +879,8 @@ mod tests {
             .unwrap();
         assert!(ln_tbl.render().unwrap().width() > 0.0);
 
-        let g0 = ndarray::array![[0.0_f64, 1.0], [0.5, 0.5]];
-        let g1 = ndarray::array![[1.0_f64, 0.0], [0.2, 0.8]];
+        let g0 = ndarray::array![[0.0_f64, 0.5, 1.0], [0.25, 0.5, 0.75]];
+        let g1 = ndarray::array![[1.0_f64, 0.5, 0.0], [0.2, 0.4, 0.8]];
         let lut2 = ColorLut::from_opaque(
             2,
             2,
@@ -897,6 +897,13 @@ mod tests {
             ComponentColorScale::table(lut2).unwrap(),
         )
         .unwrap();
-        assert!(matches!(px, crate::elements::PixelData::Components { .. }));
+        assert!(matches!(
+            px,
+            crate::elements::PixelData::Components {
+                width: 3,
+                height: 2,
+                ..
+            }
+        ));
     }
 }

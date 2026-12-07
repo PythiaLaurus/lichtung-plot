@@ -284,49 +284,86 @@ fn dispatch(
     receiver: &Bound<'_, PyAny>,
     request: Request,
     options: OperationOptions,
-) -> PyResult<Response> {
+) -> PyResult<(Response, callbacks::CallbackRoots)> {
+    let py = receiver.py();
     if let Ok(owner) = receiver.cast::<PyPlotOwner>() {
-        return PyPlotOwner::with_snapshot(
-            owner,
+        let (native, pins, keep) = {
+            let guard = owner.try_borrow()?;
+            let (native, pins) = guard.snapshot(py)?;
+            let keep = guard.projection_pins(py)?;
+            (native, pins, keep)
+        };
+        let mut context = lichtung_plot::errors::ErrorContext::new()
+            .with_panel(lichtung_plot::layout::PanelPath::root());
+        if let Ok(primary) = all_families!(call_configs, native.as_ref(), config => config.native.element_ref(lichtung_plot::elements::LayerSlot::Primary))
+        {
+            context = context.with_element(primary);
+        }
+        let resp = callbacks::with_operation(
+            py,
+            pins,
+            Some((owner.as_ptr() as usize, context)),
             options,
-            move |native, operation| all_families!(call_configs,native,config=>apply_request!(config.native,request,operation)),
-        );
+            move |operation| all_families!(call_configs,native.as_ref(),config=>apply_request!(config.native,request,operation)),
+        )?;
+        return Ok((resp, keep));
     }
     if let Ok(owner) = receiver.cast::<PyCanvasOwner>() {
-        return PyCanvasOwner::with_snapshot(owner, options, move |native, operation| {
-            apply_request!(native, request, operation)
-        });
+        let (native, pins, keep) = {
+            let guard = owner.try_borrow()?;
+            let (native, pins) = guard.snapshot(py)?;
+            let keep = guard.projection_pins(py)?;
+            (native, pins, keep)
+        };
+        let context = lichtung_plot::errors::ErrorContext::new()
+            .with_panel(lichtung_plot::layout::PanelPath::root());
+        let resp = callbacks::with_operation(
+            py,
+            pins,
+            Some((owner.as_ptr() as usize, context)),
+            options,
+            move |operation| apply_request!(native.as_ref(), request, operation),
+        )?;
+        return Ok((resp, keep));
     }
     if let Ok(output) = receiver.cast::<PyOutput>() {
-        let output = output.get().native.clone();
-        return callbacks::with_operation(
-            receiver.py(),
-            Vec::new(),
-            None,
-            options,
-            move |operation| apply_request!(output, request, operation),
-        );
+        let (output, pins) = {
+            let guard = output.try_borrow()?;
+            (
+                guard.native.clone(),
+                callbacks::clone_roots(py, &guard.roots)?,
+            )
+        };
+        let keep = callbacks::clone_roots(py, &pins)?;
+        let resp = callbacks::with_operation(py, pins, None, options, move |operation| {
+            apply_request!(output, request, operation)
+        })?;
+        return Ok((resp, keep));
     }
     if let Ok(composite) = receiver.cast::<PyComposite>() {
-        let composite = composite.get().native.clone();
-        return callbacks::with_operation(
-            receiver.py(),
-            Vec::new(),
-            None,
-            options,
-            move |operation| apply_request!(composite, request, operation),
-        );
+        let (composite, pins) = {
+            let guard = composite.try_borrow()?;
+            (
+                guard.native.clone(),
+                callbacks::clone_roots(py, &guard.roots)?,
+            )
+        };
+        let keep = callbacks::clone_roots(py, &pins)?;
+        let resp = callbacks::with_operation(py, pins, None, options, move |operation| {
+            apply_request!(composite, request, operation)
+        })?;
+        return Ok((resp, keep));
     }
     Err(PyTypeError::new_err(
         "publication requires a native figure or frozen output",
     ))
 }
 
-fn output(response: Response) -> PyOutput {
+fn output((response, roots): (Response, callbacks::CallbackRoots)) -> PyOutput {
     let Response::Output(output) = response else {
         unreachable!("publication output")
     };
-    PyOutput::new(output)
+    PyOutput::with_roots(output, roots)
 }
 
 pub(crate) fn save_format(
@@ -357,7 +394,7 @@ pub(crate) fn encode<'py>(
     kwargs: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let kwargs = Kwargs(kwargs);
-    let Response::Bytes(bytes) = dispatch(
+    let (Response::Bytes(bytes), _) = dispatch(
         receiver,
         Request::Encode(kwargs.format(format)?),
         kwargs.operation()?,
@@ -392,7 +429,7 @@ pub(crate) fn pixels(
     kwargs: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<PyPixelBuffer> {
     let kwargs = Kwargs(kwargs);
-    let Response::Pixels(pixels) = dispatch(
+    let (Response::Pixels(pixels), _) = dispatch(
         receiver,
         Request::Pixels(kwargs.pixels(false)?),
         kwargs.operation()?,

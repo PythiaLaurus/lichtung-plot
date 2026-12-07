@@ -467,6 +467,21 @@ impl PyPlotOwner {
         result
     }
 
+    pub(super) fn snapshot_split(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(Arc<NativePlot>, CallbackRoots, CallbackRoots)> {
+        Ok((
+            native_snapshot(self.native.as_ref())?,
+            self.roots.non_projection_pins(py)?,
+            self.roots.projection_pins(py)?,
+        ))
+    }
+
+    pub(super) fn projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
+        self.roots.projection_pins(py)
+    }
+
     pub(super) fn with_snapshot<T: Send>(
         slf: &Bound<'_, Self>,
         options: OperationOptions,
@@ -1924,10 +1939,12 @@ owner_api! {
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<values::object_model::PyPickFrame> {
+        let py = slf.py();
+        let frame_roots = slf.try_borrow()?.projection_pins(py)?;
         let frame = Self::with_snapshot(slf, operation::options(cancel), move |native, options| {
             all_families!(call_configs, native, config => config.native.render_for_picking_with_operation(options))
         })?;
-        Ok(values::object_model::PyPickFrame { native: frame })
+        Ok(values::object_model::PyPickFrame::with_roots(frame, frame_roots))
     }
 
     #[pyo3(signature=(*, target=None, panel=None, role=None))]
@@ -2460,9 +2477,9 @@ owner_api! {
     fn continuous_color_scale(
         slf: &Bound<'_, Self>, scale: PyRef<'_, PyContinuousColorScale>,
     ) -> PyResult<()> {
-        let scale_native = scale.native.clone();
+        let (scale_native, scale_roots) = scale.snapshot(slf.py())?;
         drop(scale);
-        Self::update(slf, |native| {
+        Self::update_callback(slf, CallbackSlot::ColorScale, scale_roots, |native| {
             map_capability!(ContinuousColor, native, plot => plot.continuous_color_scale(scale_native))
         })
     }
@@ -2647,7 +2664,7 @@ owner_api! {
         axis: &crate::values::numeric::coords::PySecondaryAxis,
     ) -> PyResult<()> {
         let (sec, roots) = axis.snapshot(slf.py())?;
-        Self::update_callback(slf, CallbackSlot::AppendExtra, roots, |native| {
+        Self::update_callback(slf, CallbackSlot::AppendProjection, roots, |native| {
             Ok(all_families!(map_configs, native, config => {
                 let mut config = config;
                 config.native = config.native.secondary_axis(sec).map_err(crate::native_error)?;
@@ -2685,7 +2702,7 @@ owner_api! {
             .map(|sec| {
                 Ok(crate::values::numeric::coords::PySecondaryAxis::from_parts(
                     sec,
-                    callbacks::clone_roots(py, self.roots.for_slot(&CallbackSlot::AppendExtra))?,
+                    callbacks::clone_roots(py, self.roots.for_slot(&CallbackSlot::AppendProjection))?,
                 ))
             })
             .transpose()
@@ -2895,12 +2912,8 @@ owner_api! {
         scale: Option<&crate::values::numeric::coords::PySizeScale>,
         name: &str,
     ) -> PyResult<()> {
-        let raw = callbacks::sequence_with_messages::<Option<f64>>(
-            values,
-            "point_size values must not be str",
-            "point_size values must be a sequence of floats",
-        )?;
-        let nv = core::NumericValues::nullable(name, raw);
+        let input_roots = slf.try_borrow()?.inputs.clone_ref(slf.py());
+        let nv = input_roots.resolve_numeric_strict(values, name, "point_size")?;
         let sc = scale.map_or_else(core::scales::SizeScale::default, |s| s.native.clone());
         Self::update(slf, |native| match native {
             NativePlot::Scatter(config) => {
@@ -2955,6 +2968,8 @@ owner_api! {
                 "point_color requires exactly one of fixed color, numeric=, categories=, colors=, or components=",
             ));
         }
+        let py = slf.py();
+        let mut extra_roots = Vec::new();
         let channel = if let Some(c) = fixed {
             core::scales::ColorChannel::fixed(c.native)
         } else if let Some(cols) = colors {
@@ -2965,26 +2980,29 @@ owner_api! {
                     "point_color(components=...) requires scale=ComponentColorScale",
                 ));
             };
+            let (sc_native, sc_roots) = sc.snapshot(py)?;
+            drop(sc);
+            extra_roots = sc_roots;
             if comps.is_instance_of::<pyo3::types::PyString>() {
                 return Err(PyTypeError::new_err(
                     "point_color components must be a tuple/sequence of column names or numeric vectors, not str",
                 ));
             }
-            let input_roots = slf.try_borrow()?.inputs.clone_ref(slf.py());
+            let input_roots = slf.try_borrow()?.inputs.clone_ref(py);
             let mut cols = Vec::new();
             for (idx, item) in comps.try_iter()?.enumerate() {
                 let item = item?;
                 let fallback = format!("component_{idx}");
                 cols.push(input_roots.resolve_numeric_strict(&item, &fallback, "point_color")?);
             }
-            let mut ch = core::scales::ColorChannel::components(cols, sc.native.clone())
+            let mut ch = core::scales::ColorChannel::components(cols, sc_native)
                 .map_err(crate::native_error)?;
             if let Some(u) = units {
                 ch = ch.component_units(u).map_err(crate::native_error)?;
             }
             ch
         } else if let Some(num) = numeric {
-            let input_roots = slf.try_borrow()?.inputs.clone_ref(slf.py());
+            let input_roots = slf.try_borrow()?.inputs.clone_ref(py);
             let nv = input_roots.resolve_numeric_strict(num, name, "point_color")?;
             let mut ch = core::scales::ColorChannel::numeric(nv);
             if let Some(u) = unit {
@@ -2993,11 +3011,11 @@ owner_api! {
             ch
         } else {
             let cats = categories.expect("categories present");
-            let input_roots = slf.try_borrow()?.inputs.clone_ref(slf.py());
+            let input_roots = slf.try_borrow()?.inputs.clone_ref(py);
             let cv = input_roots.resolve_category_strict(cats, "point_color")?;
             core::scales::ColorChannel::categorical(cv)
         };
-        Self::update(slf, |native| match native {
+        Self::update_callback(slf, CallbackSlot::AppendExtra, extra_roots, |native| match native {
             NativePlot::Scatter(config) => {
                 Ok(NativePlot::Scatter(config.map_native(|plot| plot.point_color(channel))))
             }
@@ -3011,12 +3029,8 @@ owner_api! {
         scale: Option<&crate::values::numeric::coords::PyWidthScale>,
         name: &str,
     ) -> PyResult<()> {
-        let raw = callbacks::sequence_with_messages::<Option<f64>>(
-            values,
-            "line_width values must not be str",
-            "line_width values must be a sequence of floats",
-        )?;
-        let nv = core::NumericValues::nullable(name, raw);
+        let input_roots = slf.try_borrow()?.inputs.clone_ref(slf.py());
+        let nv = input_roots.resolve_numeric_strict(values, name, "line_width")?;
         let sc = scale.map_or_else(core::scales::WidthScale::default, |s| s.native.clone());
         Self::update(slf, |native| match native {
             NativePlot::Line(config) => {
@@ -3325,7 +3339,7 @@ owner_api! {
             if !Arc::ptr_eq(&current,&expected){
                 return Err(PyRuntimeError::new_err("plot changed during style preparation; the stale edit was not committed"));
             }
-            (owner.native.replace(Arc::new(prepared)),std::mem::take(&mut owner.roots))
+            (owner.native.replace(Arc::new(prepared)),owner.roots.take_style_replaced())
         };
         drop(retired);
         Ok(())
@@ -3353,7 +3367,8 @@ owner_api! {
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
-        Self::with_snapshot(slf, operation::options(cancel), |native, options| all_families!(call_configs, native, config => config.native.render_with_operation(options))).map(PyOutput::new)
+        let out_roots = slf.try_borrow()?.projection_pins(slf.py())?;
+        Self::with_snapshot(slf, operation::options(cancel), |native, options| all_families!(call_configs, native, config => config.native.render_with_operation(options))).map(|out| PyOutput::with_roots(out, out_roots))
     }
 
     #[pyo3(signature = (*, cancel=None))]

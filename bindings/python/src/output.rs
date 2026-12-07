@@ -94,14 +94,22 @@ impl PyPhysicalSize {
     }
 }
 
-#[pyclass(frozen, name = "Output", module = "lichtung_plot")]
+#[pyclass(name = "Output", module = "lichtung_plot", weakref)]
 pub(crate) struct PyOutput {
     pub(crate) native: Output,
+    pub(crate) roots: crate::callbacks::CallbackRoots,
 }
 
 impl PyOutput {
     pub(crate) fn new(native: Output) -> Self {
-        Self { native }
+        Self {
+            native,
+            roots: Vec::new(),
+        }
+    }
+
+    pub(crate) fn with_roots(native: Output, roots: crate::callbacks::CallbackRoots) -> Self {
+        Self { native, roots }
     }
 }
 
@@ -185,8 +193,9 @@ impl PyOutput {
             .map(|native| PyPhysicalSize { native })
     }
 
-    fn copy(&self) -> Self {
-        Self::new(self.native.clone())
+    fn copy(&self, py: Python<'_>) -> PyResult<Self> {
+        let roots = crate::callbacks::clone_roots(py, &self.roots)?;
+        Ok(Self::with_roots(self.native.clone(), roots))
     }
 
     fn layout_report(&self) -> PyResult<crate::values::layout_report::PyLayoutReport> {
@@ -211,6 +220,37 @@ impl PyOutput {
         }
         .map_err(crate::native_error)?;
         Ok(crate::values::object_model::PyDrawnElement { native: piece })
+    }
+
+    fn select_drawn(
+        &self,
+        selector: &crate::values::object_model::PyDrawnSelector,
+    ) -> PyResult<crate::values::object_model::PyDrawnElement> {
+        let piece = self
+            .native
+            .select_drawn(&selector.native)
+            .map_err(crate::native_error)?;
+        Ok(crate::values::object_model::PyDrawnElement { native: piece })
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(slf: &Bound<'_, Self>) {
+        let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
+            Some(std::mem::take(&mut inner.roots))
+        } else {
+            None
+        };
+        drop(dropped);
     }
 
     #[pyo3(signature = (path, *, preserve_text = false, region = None, pad = None, transparent = false, matte = None, cancel = None))]
