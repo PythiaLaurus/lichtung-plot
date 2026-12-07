@@ -13,6 +13,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::alpha::{AlphaEncoding, AlphaTarget};
+use crate::builder::alpha::AlphaRoleOwnership;
+use crate::builder::description::{
+    primary_single_point_role, LineWidthDeclaration, PointSizeDeclaration,
+};
 use crate::builder::{AddedLayerEntry, PlotDescription};
 use crate::data::{
     DataValue, DomainSlot, GroupDimension, GroupDimensionRef, GroupKey, InstanceId, RawKey,
@@ -35,6 +40,7 @@ use crate::layout::PanelPath;
 use crate::plots::HistogramComposite;
 use crate::scales::ColorChannel;
 use crate::spec::{PlotKind, QqLine, RawOverlay, RegressionBand};
+use crate::style::Paint;
 use crate::style::StyleOverride;
 use crate::{CategoryValues, Error, Result};
 
@@ -876,6 +882,7 @@ pub(crate) fn validate_primary_member_key(
 ) -> Result<()> {
     let dummy = ResolvedTarget::PrimaryChild {
         role,
+        side: None,
         instance: desc.identity.clone(),
         order: 0,
     };
@@ -1013,6 +1020,7 @@ pub(crate) enum ResolvedTarget {
     PrimaryRoot,
     PrimaryChild {
         role: ElementRole,
+        side: Option<ElementSide>,
         instance: InstanceId,
         order: usize,
     },
@@ -1047,6 +1055,7 @@ pub(crate) enum ResolvedTarget {
         vec_index: usize,
         slot: usize,
         role: ElementRole,
+        side: Option<ElementSide>,
         instance: InstanceId,
         order: usize,
     },
@@ -1307,6 +1316,7 @@ pub(crate) fn resolve_ref(
                         return Ok((
                             ResolvedTarget::PrimaryChild {
                                 role,
+                                side,
                                 instance: id.clone(),
                                 order,
                             },
@@ -1502,6 +1512,7 @@ pub(crate) fn resolve_ref(
                                             vec_index,
                                             slot: s,
                                             role,
+                                            side,
                                             instance: id.clone(),
                                             order,
                                         },
@@ -1703,8 +1714,47 @@ pub(crate) fn query_elements(
 
 // ── Local property assembly (`ElementProperties`) ────────────────────────────
 
-fn element_base_record(el: &Element) -> LocalEditRecord {
-    let mut rec = LocalEditRecord::default();
+const fn alpha_target_for_field(field: ElementEditField) -> Option<AlphaTarget> {
+    match field {
+        ElementEditField::PointAlpha => Some(AlphaTarget::Point),
+        ElementEditField::LineAlpha => Some(AlphaTarget::Line),
+        ElementEditField::FillAlpha => Some(AlphaTarget::Fill),
+        _ => None,
+    }
+}
+
+fn count_authored_kind(elements: &[Element], is_match: fn(&ElementKind) -> bool) -> usize {
+    let mut n = 0;
+    for el in elements {
+        if is_match(&el.kind) {
+            n += 1;
+        }
+        if let ElementKind::Group { children } = &el.kind {
+            n += count_authored_kind(children, is_match);
+        }
+    }
+    n
+}
+
+fn is_authored_point_kind(kind: &ElementKind) -> bool {
+    matches!(kind, ElementKind::Point { .. })
+}
+
+fn is_authored_line_kind(kind: &ElementKind) -> bool {
+    matches!(kind, ElementKind::Line { .. })
+}
+
+pub(crate) fn is_unique_authored_point_owner(layer: &AuthoredLayer, el: &Element) -> bool {
+    is_authored_point_kind(&el.kind)
+        && count_authored_kind(&layer.elements, is_authored_point_kind) == 1
+}
+
+pub(crate) fn is_unique_authored_line_owner(layer: &AuthoredLayer, el: &Element) -> bool {
+    is_authored_line_kind(&el.kind)
+        && count_authored_kind(&layer.elements, is_authored_line_kind) == 1
+}
+
+fn overlay_element_direct_fields(rec: &mut LocalEditRecord, el: &Element) {
     rec.visible = el.visible;
     rec.transform.clone_from(&el.transform);
     rec.placement_anchor = el.anchor;
@@ -1713,9 +1763,7 @@ fn element_base_record(el: &Element) -> LocalEditRecord {
     rec.opacity = el.opacity;
     rec.blend = el.blend;
     rec.isolation = el.isolation;
-    if !el.path_effects.is_empty() {
-        rec.path_effects = Some(el.path_effects.clone());
-    }
+    rec.path_effects = (!el.path_effects.is_empty()).then(|| el.path_effects.clone());
     rec.fill.clone_from(&el.fill);
     rec.fill_rule = el.fill_rule;
     rec.stroke.clone_from(&el.stroke);
@@ -1723,10 +1771,83 @@ fn element_base_record(el: &Element) -> LocalEditRecord {
     rec.point_size = el.point_radius;
     rec.point_outline.clone_from(&el.point_outline);
     rec.arrow = el.arrow;
+    if !matches!(el.kind, ElementKind::Text { .. }) {
+        rec.rotation = el.rotation;
+    }
     if let ElementKind::Text { text } = &el.kind {
         rec.text = Some(text.clone());
+        rec.text_style = text.get_style().cloned();
+        rec.text_layout = text.get_layout().cloned();
+    }
+}
+
+fn authored_element_record(
+    layer: &AuthoredLayer,
+    el: &Element,
+    override_rec: Option<&LocalEditRecord>,
+) -> LocalEditRecord {
+    let mut rec = override_rec.cloned().unwrap_or_default();
+    overlay_element_direct_fields(&mut rec, el);
+    match &el.kind {
+        ElementKind::Point { .. } => {
+            if is_unique_authored_point_owner(layer, el) {
+                rec.point_color = layer.point_color.clone().or_else(|| match &el.fill {
+                    StyleOverride::Set(Paint::Solid(c)) => Some(ColorChannel::Fixed(*c)),
+                    _ => None,
+                });
+                if let Some((vals, sc)) = &layer.point_size {
+                    rec.point_size = None;
+                    rec.point_size_mapped = Some((vals.clone(), sc.clone()));
+                } else {
+                    rec.point_size = el.point_radius;
+                    rec.point_size_mapped = None;
+                }
+            } else {
+                rec.point_color = match &el.fill {
+                    StyleOverride::Set(Paint::Solid(c)) => Some(ColorChannel::Fixed(*c)),
+                    _ => None,
+                };
+                rec.point_size = el.point_radius;
+                rec.point_size_mapped = None;
+            }
+        }
+        ElementKind::Markers { .. } => {
+            rec.point_color = match &el.fill {
+                StyleOverride::Set(Paint::Solid(c)) => Some(ColorChannel::Fixed(*c)),
+                _ => None,
+            };
+            rec.point_size = el.point_radius;
+            rec.point_size_mapped = None;
+        }
+        ElementKind::Line { .. } => {
+            if is_unique_authored_line_owner(layer, el) {
+                if let Some((vals, sc)) = &layer.line_width {
+                    rec.line_width = None;
+                    rec.line_width_mapped = Some((vals.clone(), sc.clone()));
+                } else {
+                    rec.line_width_mapped = None;
+                }
+            } else {
+                rec.line_width_mapped = None;
+            }
+        }
+        _ => {}
     }
     rec
+}
+
+fn authored_element_properties(
+    layer: &AuthoredLayer,
+    el: &Element,
+    override_rec: Option<&LocalEditRecord>,
+) -> ElementProperties {
+    let role = el.role();
+    ElementProperties {
+        label: format!("element role '{}'", role.as_str()),
+        supported: editable_fields_for_role(role),
+        ambiguous: HashMap::new(),
+        record: authored_element_record(layer, el, override_rec),
+    }
 }
 
 pub(crate) fn element_own_properties(
@@ -1734,9 +1855,15 @@ pub(crate) fn element_own_properties(
     override_rec: Option<&LocalEditRecord>,
 ) -> ElementProperties {
     let role = el.role();
-    let mut rec = element_base_record(el);
-    if let Some(ov) = override_rec {
-        rec.merge_from(ov);
+    let mut rec = override_rec.cloned().unwrap_or_default();
+    overlay_element_direct_fields(&mut rec, el);
+    if matches!(
+        el.kind,
+        ElementKind::Point { .. } | ElementKind::Markers { .. }
+    ) {
+        if let StyleOverride::Set(Paint::Solid(c)) = &el.fill {
+            rec.point_color = Some(ColorChannel::Fixed(*c));
+        }
     }
     ElementProperties {
         label: format!("element role '{}'", role.as_str()),
@@ -1749,44 +1876,161 @@ pub(crate) fn element_own_properties(
 fn primary_child_record(
     desc: &PlotDescription,
     role: ElementRole,
+    side: Option<ElementSide>,
     instance: &InstanceId,
 ) -> LocalEditRecord {
     let p = &desc.payload;
-    let mut rec = LocalEditRecord::default();
-    match role {
-        ElementRole::Point => {
-            rec.point_color.clone_from(&p.point_color);
-            if let Some((vals, sc)) = &p.point_size {
+    let mut rec = p
+        .element_overrides
+        .get(&OverrideKey {
+            instance: instance.clone(),
+            occurrence: None,
+            selection: None,
+        })
+        .cloned()
+        .unwrap_or_default();
+
+    // Authoritative native alpha channels for single-role owners.
+    if desc.alpha_role_ownership(AlphaTarget::Point) == AlphaRoleOwnership::SingleRole(role) {
+        let enc = p.alpha.get(AlphaTarget::Point);
+        rec.point_alpha = (!enc.is_theme()).then(|| enc.clone());
+    }
+    if desc.alpha_role_ownership(AlphaTarget::Line) == AlphaRoleOwnership::SingleRole(role) {
+        let enc = p.alpha.get(AlphaTarget::Line);
+        rec.line_alpha = (!enc.is_theme()).then(|| enc.clone());
+    }
+    if desc.alpha_role_ownership(AlphaTarget::Fill) == AlphaRoleOwnership::SingleRole(role) {
+        let enc = p.alpha.get(AlphaTarget::Fill);
+        rec.fill_alpha = (!enc.is_theme()).then(|| enc.clone());
+    }
+
+    // Authoritative Scatter point channels and sole-child path effects.
+    if desc.kind == PlotKind::Scatter && role == ElementRole::Point {
+        rec.point_color.clone_from(&p.point_color);
+        match &p.point_size {
+            None => {
+                rec.point_size = None;
+                rec.point_size_mapped = None;
+            }
+            Some(PointSizeDeclaration::Fixed(r)) => {
+                rec.point_size = Some(*r);
+                rec.point_size_mapped = None;
+            }
+            Some(PointSizeDeclaration::Mapped(vals, sc)) => {
+                rec.point_size = None;
                 rec.point_size_mapped = Some((vals.clone(), sc.clone()));
             }
-            rec.point_shape.clone_from(&p.point_shape_override);
-            if !matches!(p.point_outline_stroke, StyleOverride::Inherited) {
-                rec.point_outline.clone_from(&p.point_outline_stroke);
-            } else if !p.point_outline_visible {
-                rec.point_outline = StyleOverride::Disabled;
-            }
-            if !p.primary_path_effects.is_empty() {
-                rec.path_effects = Some(p.primary_path_effects.clone());
+        }
+        rec.path_effects =
+            (!p.primary_path_effects.is_empty()).then(|| p.primary_path_effects.clone());
+    }
+
+    // Authoritative Beeswarm non-numeric fixed point_color.
+    if desc.kind == PlotKind::Beeswarm && role == ElementRole::Point {
+        if let PlotInput::Beeswarm { color, .. } = p.input.as_ref() {
+            rec.point_color = match color {
+                Some(crate::scales::ColorSource::Fixed(c)) => Some(ColorChannel::Fixed(*c)),
+                None | Some(crate::scales::ColorSource::Numeric(_)) => None,
+            };
+        }
+    }
+
+    // Authoritative Dumbbell constructor-owned endpoint colors.
+    if desc.kind == PlotKind::Dumbbell && role == ElementRole::Endpoint {
+        if let PlotInput::Dumbbell { endpoints, .. } = p.input.as_ref() {
+            match side {
+                Some(ElementSide::Left) => {
+                    rec.point_color = Some(ColorChannel::Fixed(endpoints.left_color()));
+                }
+                Some(ElementSide::Right) => {
+                    rec.point_color = Some(ColorChannel::Fixed(endpoints.right_color()));
+                }
+                _ => {}
             }
         }
-        ElementRole::Line => {
-            if let Some((vals, sc)) = &p.line_width {
+    }
+
+    // Authoritative single-point role shape and outline (preserving local edge subfields).
+    if primary_single_point_role(desc.kind, desc.raw_overlay) == Some(role) {
+        rec.point_shape.clone_from(&p.point_shape_override);
+        rec.point_outline = if !matches!(p.point_outline_stroke, StyleOverride::Inherited) {
+            p.point_outline_stroke.clone()
+        } else if !p.point_outline_visible {
+            StyleOverride::Disabled
+        } else {
+            StyleOverride::Inherited
+        };
+    }
+
+    // Authoritative Line line_width channel.
+    if desc.kind == PlotKind::Line && role == ElementRole::Line {
+        match &p.line_width {
+            None => {
+                rec.line_width = None;
+                rec.line_width_mapped = None;
+            }
+            Some(LineWidthDeclaration::Fixed(w)) => {
+                rec.line_width = Some(*w);
+                rec.line_width_mapped = None;
+            }
+            Some(LineWidthDeclaration::Mapped(vals, sc)) => {
+                rec.line_width = None;
                 rec.line_width_mapped = Some((vals.clone(), sc.clone()));
             }
-            if !p.primary_path_effects.is_empty() {
-                rec.path_effects = Some(p.primary_path_effects.clone());
-            }
         }
-        _ => {}
     }
-    if let Some(ov) = p.element_overrides.get(&OverrideKey {
-        instance: instance.clone(),
-        occurrence: None,
-        selection: None,
-    }) {
-        rec.merge_from(ov);
+
+    // Authoritative Significance mark style.
+    if role == ElementRole::Significance {
+        rec.significance_mark_style = desc.significance_mark_style;
     }
+
     rec
+}
+
+struct PrimaryRootFieldPlan {
+    children_meta: Vec<(ElementRole, Option<ElementSide>, usize)>,
+    supported: Vec<ElementEditField>,
+    ambiguous: HashMap<ElementEditField, Vec<ElementRole>>,
+    delegates: HashMap<ElementEditField, usize>,
+    joint_alpha: Vec<ElementEditField>,
+}
+
+fn primary_root_field_plan(desc: &PlotDescription) -> PrimaryRootFieldPlan {
+    use ElementEditField as F;
+    let own = editable_fields_for_role(ElementRole::Layer);
+    let children_meta = active_primary_children(desc);
+    let child_fields: Vec<(ElementRole, Vec<ElementEditField>)> = children_meta
+        .iter()
+        .map(|&(r, _, _)| (r, editable_fields_for_primary_role(desc, r, false)))
+        .collect();
+    let (mut supported, mut ambiguous, mut delegates) =
+        aggregate_container_fields(&own, &child_fields);
+    let mut joint_alpha = Vec::new();
+    for (target, field) in [
+        (AlphaTarget::Point, F::PointAlpha),
+        (AlphaTarget::Line, F::LineAlpha),
+        (AlphaTarget::Fill, F::FillAlpha),
+    ] {
+        if desc.alpha_role_ownership(target) == AlphaRoleOwnership::JointRoot
+            && child_fields.iter().any(|(_, fs)| fs.contains(&field))
+        {
+            ambiguous.remove(&field);
+            delegates.remove(&field);
+            if !supported.contains(&field) {
+                supported.push(field);
+            }
+            joint_alpha.push(field);
+        }
+    }
+    sort_fields(&mut supported);
+    PrimaryRootFieldPlan {
+        children_meta,
+        supported,
+        ambiguous,
+        delegates,
+        joint_alpha,
+    }
 }
 
 fn aggregate_container_fields(
@@ -1891,14 +2135,11 @@ fn copy_field(dst: &mut LocalEditRecord, src: &LocalEditRecord, field: ElementEd
 
 fn point_layer_properties(layer: &PointLayer, ov: Option<&LocalEditRecord>) -> ElementProperties {
     use ElementEditField as F;
-    let mut rec = LocalEditRecord::default();
+    let mut rec = ov.cloned().unwrap_or_default();
     rec.point_layer_color = layer.color;
     rec.point_layer_radius = layer.radius;
     rec.point_layer_alpha = layer.alpha;
     rec.text_layout.clone_from(&layer.label_layout);
-    if let Some(o) = ov {
-        rec.merge_from(o);
-    }
     let mut supported = vec![
         F::Visible,
         F::TextLayout,
@@ -1920,12 +2161,9 @@ fn bar_point_layer_properties(
     ov: Option<&LocalEditRecord>,
 ) -> ElementProperties {
     use ElementEditField as F;
-    let mut rec = LocalEditRecord::default();
+    let mut rec = ov.cloned().unwrap_or_default();
     rec.point_layer_color = layer.color;
     rec.point_layer_radius = layer.radius;
-    if let Some(o) = ov {
-        rec.merge_from(o);
-    }
     let mut supported = vec![F::Visible, F::PointLayerColor, F::PointLayerRadius];
     sort_fields(&mut supported);
     ElementProperties {
@@ -1937,44 +2175,49 @@ fn bar_point_layer_properties(
 }
 
 fn primary_root_properties(desc: &PlotDescription, placement: &InstanceId) -> ElementProperties {
-    let own = editable_fields_for_role(ElementRole::Layer);
-    let children_meta = active_primary_children(desc);
-    let child_fields: Vec<(ElementRole, Vec<ElementEditField>)> = children_meta
-        .iter()
-        .map(|&(r, _, _)| (r, editable_fields_for_primary_role(desc, r, false)))
-        .collect();
-    let (supported, ambiguous, delegates) = aggregate_container_fields(&own, &child_fields);
-    let mut rec = LocalEditRecord::default();
-    if !desc.payload.primary_visible {
-        rec.visible = Some(false);
+    let plan = primary_root_field_plan(desc);
+    let mut rec = desc
+        .payload
+        .element_overrides
+        .get(&OverrideKey {
+            instance: placement.clone(),
+            occurrence: None,
+            selection: None,
+        })
+        .cloned()
+        .unwrap_or_default();
+    rec.visible = desc.primary_visible_override();
+    rec.path_effects = (!desc.payload.primary_path_effects.is_empty())
+        .then(|| desc.payload.primary_path_effects.clone());
+    for field in &plan.joint_alpha {
+        if let Some(target) = alpha_target_for_field(*field) {
+            let enc = desc.payload.alpha.get(target);
+            let val = (!enc.is_theme()).then(|| enc.clone());
+            match target {
+                AlphaTarget::Point => rec.point_alpha = val,
+                AlphaTarget::Line => rec.line_alpha = val,
+                AlphaTarget::Fill => rec.fill_alpha = val,
+            }
+        }
     }
-    if !desc.payload.primary_path_effects.is_empty() {
-        rec.path_effects = Some(desc.payload.primary_path_effects.clone());
-    }
-    if let Some(ov) = desc.payload.element_overrides.get(&OverrideKey {
-        instance: placement.clone(),
-        occurrence: None,
-        selection: None,
-    }) {
-        rec.merge_from(ov);
-    }
-    let child_records: Vec<LocalEditRecord> = children_meta
+    let child_records: Vec<LocalEditRecord> = plan
+        .children_meta
         .iter()
         .map(|&(r, s, o)| {
             desc.payload
                 .primary_child_ids
                 .get(r, s, o)
-                .map(|id| primary_child_record(desc, r, id))
+                .map(|id| primary_child_record(desc, r, s, id))
                 .unwrap_or_default()
         })
         .collect();
-    for (field, idx) in delegates {
+    for (field, idx) in plan.delegates {
         copy_field(&mut rec, &child_records[idx], field);
     }
     ElementProperties {
         label: format!("primary layer ({:?})", desc.kind),
-        supported,
-        ambiguous,
+        supported: plan.supported,
+        ambiguous: plan.ambiguous,
         record: rec,
     }
 }
@@ -1990,10 +2233,21 @@ fn authored_root_properties(
         .map(|el| (el.role(), editable_fields_for_role(el.role())))
         .collect();
     let (supported, ambiguous, delegates) = aggregate_container_fields(&own, &child_fields);
-    let mut rec = LocalEditRecord::default();
-    if !layer.visible {
-        rec.visible = Some(false);
-    }
+    let mut rec = overrides
+        .and_then(|map| {
+            map.get(&OverrideKey {
+                instance: layer.id.clone(),
+                occurrence: None,
+                selection: None,
+            })
+        })
+        .cloned()
+        .unwrap_or_default();
+    rec.visible = if layer.visible {
+        rec.visible
+    } else {
+        Some(false)
+    };
     rec.transform.clone_from(&layer.transform);
     rec.clip = Some(layer.clip.clone());
     rec.point_color.clone_from(&layer.point_color);
@@ -2003,28 +2257,16 @@ fn authored_root_properties(
     if let Some((vals, sc)) = &layer.line_width {
         rec.line_width_mapped = Some((vals.clone(), sc.clone()));
     }
-    if let Some(map) = overrides {
-        if let Some(ov) = map.get(&OverrideKey {
-            instance: layer.id.clone(),
-            occurrence: None,
-            selection: None,
-        }) {
-            rec.merge_from(ov);
-        }
-    }
     for (field, idx) in delegates {
         let el = &layer.elements[idx];
-        let mut child_rec = element_base_record(el);
-        if let Some(map) = overrides {
-            if let Some(ov) = map.get(&OverrideKey {
+        let child_ov = overrides.and_then(|map| {
+            map.get(&OverrideKey {
                 instance: el.id.clone(),
                 occurrence: None,
                 selection: None,
-            }) {
-                child_rec.merge_from(ov);
-            }
-        }
-        // Keep layer-level mapped channels when child has none locally.
+            })
+        });
+        let child_rec = authored_element_record(layer, el, child_ov);
         if field == ElementEditField::PointColor && child_rec.point_color.is_none() {
             continue;
         }
@@ -2264,7 +2506,7 @@ pub(crate) fn element_info(
                 None,
                 order,
                 gkinds,
-                desc.payload.primary_visible,
+                desc.primary_visible_spec(),
                 dims,
                 keys,
                 vec![MemberKind::Index],
@@ -2306,7 +2548,7 @@ pub(crate) fn element_info(
                         })
                         .and_then(|r| r.visible)
                 })
-                .unwrap_or(desc.payload.primary_visible);
+                .unwrap_or_else(|| desc.primary_visible_spec());
             let roles = desc
                 .primary_layer_data(&parent_ref.declaration())
                 .into_iter()
@@ -2455,6 +2697,7 @@ pub(crate) fn element_info(
             role,
             instance,
             order,
+            ..
         } => {
             let sci = desc.payload.added_layers[*vec_index]
                 .as_scientific()
@@ -2707,11 +2950,16 @@ fn element_properties_resolved(
 
     match target {
         ResolvedTarget::PrimaryRoot => primary_root_properties(desc, placement),
-        ResolvedTarget::PrimaryChild { role, instance, .. } => ElementProperties {
+        ResolvedTarget::PrimaryChild {
+            role,
+            side,
+            instance,
+            ..
+        } => ElementProperties {
             label: format!("element role '{}'", role.as_str()),
             supported: editable_fields_for_primary_role(desc, *role, false),
             ambiguous: HashMap::new(),
-            record: primary_child_record(desc, *role, instance),
+            record: primary_child_record(desc, *role, *side, instance),
         },
         ResolvedTarget::PointLayer { vec_index, .. } => {
             let l = &desc.payload.point_layers[*vec_index];
@@ -2749,19 +2997,24 @@ fn element_properties_resolved(
                 occurrence: None,
                 selection: None,
             });
-            element_own_properties(el, ov)
+            authored_element_properties(layer, el, ov)
         }
         ResolvedTarget::ScientificRoot { vec_index, .. } => {
             let sci = desc.payload.added_layers[*vec_index]
                 .as_scientific()
                 .expect("scientific layer entry");
             let mut props = primary_root_properties(&sci.source, &sci.source.identity);
-            props.record.visible = Some(sci.visible);
+            props.record.visible = sci
+                .source
+                .primary_visible_override()
+                .or((!sci.visible).then_some(false));
+            props.record.clip.clone_from(&sci.clip);
             props
         }
         ResolvedTarget::ScientificChild {
             vec_index,
             role,
+            side,
             instance,
             ..
         } => {
@@ -2772,7 +3025,7 @@ fn element_properties_resolved(
                 label: format!("element role '{}'", role.as_str()),
                 supported: editable_fields_for_primary_role(&sci.source, *role, false),
                 ambiguous: HashMap::new(),
-                record: primary_child_record(&sci.source, *role, instance),
+                record: primary_child_record(&sci.source, *role, *side, instance),
             }
         }
     }
@@ -2926,6 +3179,7 @@ fn scope_primary_child_data(
                     | R::Hue
                     | R::Series
                     | R::Group
+                    | R::FillAlpha
                     | R::FacetRow
                     | R::FacetColumn
             ),
@@ -2949,6 +3203,20 @@ fn scope_primary_child_data(
                     | R::Hue
                     | R::Group
                     | R::Series
+                    | R::PointAlpha
+                    | R::FacetRow
+                    | R::FacetColumn
+            ),
+            (PlotKind::Coefficient | PlotKind::Forest, ElementRole::ErrorBar) => matches!(
+                r,
+                R::Lower
+                    | R::Upper
+                    | R::Category
+                    | R::Term
+                    | R::Hue
+                    | R::Group
+                    | R::Series
+                    | R::LineAlpha
                     | R::FacetRow
                     | R::FacetColumn
             ),
@@ -3001,13 +3269,22 @@ fn build_closed_primary_child(
             l.group.clone_from(&p.group);
             l.source_rows.clone_from(&p.source_rows);
             l.point_color.clone_from(&p.point_color);
-            l.point_size.clone_from(&p.point_size);
+            l.point_size = p
+                .point_size
+                .as_ref()
+                .and_then(PointSizeDeclaration::mapped)
+                .map(|(v, s)| (v.clone(), s.clone()));
             let mut el = Element::point();
+            if let Some(r) = p.point_size.as_ref().and_then(PointSizeDeclaration::fixed) {
+                el.point_radius = Some(r);
+            }
             if let Some(sh) = &p.point_shape_override {
                 el.point_shape = Some(sh.clone());
             }
             if !matches!(p.point_outline_stroke, StyleOverride::Inherited) {
                 el.point_outline = p.point_outline_stroke.clone();
+            } else if !p.point_outline_visible {
+                el.point_outline = StyleOverride::Disabled;
             }
             if !p.primary_path_effects.is_empty() {
                 el.path_effects.clone_from(&p.primary_path_effects);
@@ -3021,10 +3298,12 @@ fn build_closed_primary_child(
             l.hue.clone_from(&p.hue);
             l.group = p.group.clone().or_else(|| p.series.clone());
             l.source_rows.clone_from(&p.source_rows);
-            l.point_color.clone_from(&p.point_color);
-            l.point_size.clone_from(&p.point_size);
-            l.line_width.clone_from(&p.line_width);
             let el = if role == ElementRole::Line {
+                l.line_width = p
+                    .line_width
+                    .as_ref()
+                    .and_then(LineWidthDeclaration::mapped)
+                    .map(|(v, s)| (v.clone(), s.clone()));
                 Element::line()
             } else {
                 Element::point()
@@ -3054,9 +3333,6 @@ fn build_closed_primary_child(
             l.hue.clone_from(&p.hue);
             l.group = Some(group.clone());
             l.source_rows.clone_from(&p.source_rows);
-            l.point_color.clone_from(&p.point_color);
-            l.point_size.clone_from(&p.point_size);
-            l.line_width.clone_from(&p.line_width);
             let el = if role == ElementRole::Line {
                 Element::line()
             } else {
@@ -3071,9 +3347,6 @@ fn build_closed_primary_child(
             l.hue.clone_from(&p.hue);
             l.group.clone_from(group);
             l.source_rows.clone_from(&p.source_rows);
-            l.point_color.clone_from(&p.point_color);
-            l.point_size.clone_from(&p.point_size);
-            l.line_width.clone_from(&p.line_width);
             let el = if role == ElementRole::Line {
                 Element::line()
             } else {
@@ -3088,8 +3361,6 @@ fn build_closed_primary_child(
             l.hue.clone_from(&p.hue);
             l.group.clone_from(&p.group);
             l.source_rows.clone_from(&p.source_rows);
-            l.point_color.clone_from(&p.point_color);
-            l.point_size.clone_from(&p.point_size);
             Ok((Element::point(), l))
         }
         (PlotInput::Dumbbell { category, left, right, .. }, ElementRole::Connector) => {
@@ -3287,7 +3558,7 @@ pub(crate) fn read_element(
             let data_values =
                 scope_primary_child_data(desc.kind, role, side, desc.primary_layer_data(&owner));
             let props = element_properties_resolved(desc, placement, &target, &canonical);
-            let rec = primary_child_record(desc, role, instance);
+            let rec = primary_child_record(desc, role, side, instance);
             let (mut el, authored_layer, dependency_error) =
                 match build_closed_primary_child(desc, role, side) {
                     Ok((el, layer)) => (el, Some(layer), None),
@@ -3328,7 +3599,11 @@ pub(crate) fn read_element(
                 .as_scientific()
                 .expect("scientific layer entry");
             let mut cloned = sci.source.clone();
-            cloned.payload_mut().primary_visible = sci.visible;
+            cloned.set_primary_visible(
+                sci.source
+                    .primary_visible_override()
+                    .or((!sci.visible).then_some(false)),
+            );
             Ok(ElementSnapshot::Layer(Layer {
                 declaration: LayerDeclaration::Primary(cloned),
                 reference: canonical,
@@ -3362,7 +3637,7 @@ pub(crate) fn read_element(
                 sci.source.primary_layer_data(&owner),
             );
             let props = element_properties_resolved(desc, placement, &target, &canonical);
-            let rec = primary_child_record(&sci.source, role, instance);
+            let rec = primary_child_record(&sci.source, role, side, instance);
             let (mut el, authored_layer, dependency_error) =
                 match build_closed_primary_child(&sci.source, role, side) {
                     Ok((el, layer)) => (el, Some(layer), None),
@@ -3624,94 +3899,1335 @@ fn ancestry_ids(
     }
 }
 
-fn sync_element_direct_edit(el: &mut Element, edit: &ElementEdit) {
-    use ElementEditField as F;
-    use ElementEditValue as V;
-    match (edit.field, &edit.value) {
-        (F::Visible, V::Clear) => el.visible = None,
-        (F::Visible, V::Bool(b)) => el.visible = Some(*b),
-        (F::Opacity, V::Clear) => el.opacity = None,
-        (F::Opacity, V::Float(v)) => el.opacity = Some(*v),
-        (F::Blend, V::Clear) => el.blend = None,
-        (F::Blend, V::Blend(b)) => el.blend = Some(*b),
-        (F::Isolation, V::Clear) => el.isolation = None,
-        (F::Isolation, V::Isolation(i)) => el.isolation = Some(*i),
-        (F::PathEffects, V::Clear) => el.path_effects.clear(),
-        (F::PathEffects, V::PathEffects(list)) => el.path_effects.clone_from(list),
-        (F::Fill, V::Clear) => el.fill = StyleOverride::Inherited,
-        (F::Fill, V::PaintOverride(p)) => el.fill = p.clone(),
-        (F::FillRule, V::Clear) => el.fill_rule = None,
-        (F::FillRule, V::FillRule(r)) => el.fill_rule = Some(*r),
-        (F::Stroke, V::Clear) => el.stroke = StyleOverride::Inherited,
-        (F::Stroke, V::StrokeOverride(s)) => el.stroke = s.clone(),
-        (F::PointShape, V::Clear) => el.point_shape = None,
-        (F::PointShape, V::PointShape(s)) => el.point_shape = Some(s.clone()),
-        (F::PointSize, V::Clear) => el.point_radius = None,
-        (F::PointSize, V::Float(r)) => el.point_radius = Some(*r),
-        (F::PointOutline, V::Clear) => el.point_outline = StyleOverride::Inherited,
-        (F::PointOutline, V::StrokeOverride(s)) => el.point_outline = s.clone(),
-        (F::Arrow, V::Clear) => el.arrow = None,
-        (F::Arrow, V::Arrow(a)) => el.arrow = Some(*a),
-        (F::Transform, V::Clear) => el.transform = None,
-        (F::Transform, V::Transform(t)) => el.transform = Some(t.clone()),
-        (F::PlacementAnchor, V::Clear) => el.anchor = None,
-        (F::PlacementAnchor, V::Anchor(a)) => el.anchor = Some(*a),
-        (F::PlacementOffset, V::Clear) => el.offset = None,
-        (F::PlacementOffset, V::Offset(o)) => el.offset = Some(*o),
-        (F::Clip, V::Clear) => el.clip = None,
-        (F::Clip, V::Clip(c)) => el.clip = Some(c.clone()),
-        (F::Text, V::Text(t)) => {
-            if let ElementKind::Text { text } = &mut el.kind {
-                *text = t.clone();
-            }
+fn clear_decl_override(
+    map: &mut HashMap<OverrideKey, LocalEditRecord>,
+    instance: &InstanceId,
+    clear_fn: impl FnOnce(&mut LocalEditRecord),
+) {
+    let key = OverrideKey {
+        instance: instance.clone(),
+        occurrence: None,
+        selection: None,
+    };
+    if let Some(rec) = map.get_mut(&key) {
+        clear_fn(rec);
+        if rec.is_empty() {
+            map.remove(&key);
         }
-        _ => {}
     }
 }
 
-fn sync_primary_direct_edit(desc: &mut PlotDescription, role: ElementRole, edit: &ElementEdit) {
+fn apply_decl_override(
+    map: &mut HashMap<OverrideKey, LocalEditRecord>,
+    instance: &InstanceId,
+    edit: &ElementEdit,
+) {
+    let key = OverrideKey {
+        instance: instance.clone(),
+        occurrence: None,
+        selection: None,
+    };
+    if matches!(edit.value, ElementEditValue::Clear) {
+        if let Some(rec) = map.get_mut(&key) {
+            rec.apply(edit);
+            if rec.is_empty() {
+                map.remove(&key);
+            }
+        }
+        return;
+    }
+    let rec = map.entry(key.clone()).or_default();
+    rec.apply(edit);
+    if rec.is_empty() {
+        map.remove(&key);
+    }
+}
+
+fn clear_record_stroke_subfields(rec: &mut LocalEditRecord) {
+    rec.line_color = None;
+    rec.line_width = None;
+    rec.line_width_mapped = None;
+    rec.line_pattern = None;
+    rec.line_cap = None;
+    rec.line_join = None;
+    rec.miter_limit = None;
+}
+
+fn clear_record_text_style_subfields(rec: &mut LocalEditRecord) {
+    rec.text_style = None;
+    rec.text_color = None;
+    rec.font_size = None;
+    rec.family = None;
+    rec.weight = None;
+    rec.line_height = None;
+}
+
+fn clear_record_text_layout_subfields(rec: &mut LocalEditRecord) {
+    rec.text_layout = None;
+    rec.rotation = None;
+    rec.text_anchor = None;
+    rec.text_offset = None;
+}
+
+fn validate_color_channel_len(
+    field: ElementEditField,
+    ch: &ColorChannel,
+    expected_len: usize,
+) -> Result<()> {
+    match ch {
+        ColorChannel::Fixed(_) => Ok(()),
+        ColorChannel::Literal(v) => {
+            if v.len() != expected_len {
+                return Err(Error::Data(
+                    format!(
+                        "mapped '{}' length ({}) does not match target row count ({expected_len})",
+                        field.as_str(),
+                        v.len()
+                    )
+                    .into(),
+                ));
+            }
+            Ok(())
+        }
+        ColorChannel::Numeric { values, .. } => {
+            if values.len() != expected_len {
+                return Err(Error::Data(
+                    format!(
+                        "mapped '{}' length ({}) does not match target row count ({expected_len})",
+                        field.as_str(),
+                        values.len()
+                    )
+                    .into(),
+                ));
+            }
+            Ok(())
+        }
+        ColorChannel::Categorical(cats) => {
+            if cats.len() != expected_len {
+                return Err(Error::Data(
+                    format!(
+                        "mapped '{}' length ({}) does not match target row count ({expected_len})",
+                        field.as_str(),
+                        cats.len()
+                    )
+                    .into(),
+                ));
+            }
+            Ok(())
+        }
+        ColorChannel::Components { values, scale, .. } => {
+            if values.len() != scale.arity() {
+                return Err(Error::Data(
+                    format!(
+                        "mapped '{}' component count ({}) does not match scale arity ({})",
+                        field.as_str(),
+                        values.len(),
+                        scale.arity()
+                    )
+                    .into(),
+                ));
+            }
+            for col in values {
+                if col.len() != expected_len {
+                    return Err(Error::Data(
+                        format!(
+                            "mapped '{}' component length ({}) does not match target row count ({expected_len})",
+                            field.as_str(),
+                            col.len()
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+pub(crate) fn validate_primary_child_edit(
+    desc: &PlotDescription,
+    role: ElementRole,
+    edit: &ElementEdit,
+) -> Result<()> {
     use ElementEditField as F;
     use ElementEditValue as V;
-    let p = desc.payload_mut();
-    match (role, edit.field, &edit.value) {
-        (ElementRole::Point, F::PointColor, V::Clear) => p.point_color = None,
-        (ElementRole::Point, F::PointColor, V::ColorChannel(c)) => {
-            p.point_color = Some(c.clone());
+    match (edit.field, &edit.value) {
+        (F::EdgeAlpha | F::TextAlpha, V::Alpha(enc))
+            if !enc.is_theme() && enc.get_fixed().is_none() =>
+        {
+            Err(Error::Data(
+                format!(
+                    "'{}' does not own a native mapped alpha channel; pass a fixed alpha or Theme",
+                    edit.field.as_str()
+                )
+                .into(),
+            ))
         }
-        (ElementRole::Point, F::PointSize, V::Clear | V::Float(_)) => p.point_size = None,
-        (ElementRole::Point, F::PointSize, V::SizeMapped(vals, sc)) => {
-            p.point_size = Some((vals.clone(), sc.clone()));
+        (F::PointAlpha | F::LineAlpha | F::FillAlpha, V::Alpha(enc)) => {
+            let target = alpha_target_for_field(edit.field).expect("alpha field");
+            match desc.alpha_role_ownership(target) {
+                AlphaRoleOwnership::SingleRole(owner) if owner == role => {
+                    desc.validate_alpha_encoding_atomic(target, enc)
+                }
+                AlphaRoleOwnership::JointRoot => {
+                    if !enc.is_theme() && enc.get_fixed().is_none() {
+                        return Err(Error::Data(
+                            format!(
+                                "mapped '{}' on {} is jointly owned across multiple roles; edit the owning layer root for mapped alpha or pass a fixed alpha for role '{}'",
+                                edit.field.as_str(),
+                                desc.kind().name(),
+                                role.as_str()
+                            )
+                            .into(),
+                        ));
+                    }
+                    Ok(())
+                }
+                _ => {
+                    if !enc.is_theme() && enc.get_fixed().is_none() {
+                        return Err(Error::Data(
+                            format!(
+                                "role '{}' on {} does not own a native mapped '{}' channel; pass a fixed alpha",
+                                role.as_str(),
+                                desc.kind().name(),
+                                edit.field.as_str()
+                            )
+                            .into(),
+                        ));
+                    }
+                    Ok(())
+                }
+            }
         }
-        (ElementRole::Point, F::PointShape, V::Clear) => p.point_shape_override = None,
-        (ElementRole::Point, F::PointShape, V::PointShape(s)) => {
-            p.point_shape_override = Some(s.clone());
+        (F::LineColor | F::FillColor | F::EdgeColor | F::TextColor, V::ColorChannel(ch))
+            if !matches!(ch, ColorChannel::Fixed(_)) =>
+        {
+            Err(Error::Data(
+                format!(
+                    "'{}' does not own a native mapped color channel; pass a fixed color",
+                    edit.field.as_str()
+                )
+                .into(),
+            ))
         }
-        (ElementRole::Point, F::PointOutline, V::Clear) => {
-            p.point_outline_stroke = StyleOverride::Inherited;
-            p.point_outline_visible = true;
+        (F::PointColor, V::Clear)
+            if desc.kind == PlotKind::Dumbbell && role == ElementRole::Endpoint =>
+        {
+            Err(Error::Data(
+                "dumbbell endpoint 'point_color' is a required constructor color and cannot be cleared on the whole declaration; pass a fixed color or edit a member selection"
+                    .into(),
+            ))
         }
-        (ElementRole::Point, F::PointOutline, V::StrokeOverride(st)) => {
-            p.point_outline_visible = !matches!(st, StyleOverride::Disabled);
-            p.point_outline_stroke = st.clone();
+        (F::PointColor, V::ColorChannel(ch)) if !matches!(ch, ColorChannel::Fixed(_)) => {
+            if desc.kind != PlotKind::Scatter || role != ElementRole::Point {
+                return Err(Error::Data(
+                    format!(
+                        "role '{}' on {} does not own a native mapped 'point_color' channel; pass a fixed color",
+                        role.as_str(),
+                        desc.kind().name()
+                    )
+                    .into(),
+                ));
+            }
+            validate_color_channel_len(edit.field, ch, desc.row_count())
         }
-        (ElementRole::Point | ElementRole::Line, F::PathEffects, V::Clear) => {
-            p.primary_path_effects.clear();
+        (F::PointSize, V::SizeMapped(vals, _)) => {
+            if desc.kind != PlotKind::Scatter || role != ElementRole::Point {
+                return Err(Error::Data(
+                    format!(
+                        "role '{}' on {} does not own a native mapped 'point_size' channel; pass a fixed size",
+                        role.as_str(),
+                        desc.kind().name()
+                    )
+                    .into(),
+                ));
+            }
+            if vals.len() != desc.row_count() {
+                return Err(Error::Data(
+                    format!(
+                        "mapped 'point_size' length ({}) does not match target row count ({})",
+                        vals.len(),
+                        desc.row_count()
+                    )
+                    .into(),
+                ));
+            }
+            Ok(())
         }
-        (ElementRole::Point | ElementRole::Line, F::PathEffects, V::PathEffects(list)) => {
-            p.primary_path_effects.clone_from(list);
+        (F::LineWidth, V::WidthMapped(vals, _)) => {
+            if desc.kind != PlotKind::Line || role != ElementRole::Line {
+                return Err(Error::Data(
+                    format!(
+                        "role '{}' on {} does not own a native mapped 'line_width' channel; pass a fixed width",
+                        role.as_str(),
+                        desc.kind().name()
+                    )
+                    .into(),
+                ));
+            }
+            if vals.len() != desc.row_count() {
+                return Err(Error::Data(
+                    format!(
+                        "mapped 'line_width' length ({}) does not match target row count ({})",
+                        vals.len(),
+                        desc.row_count()
+                    )
+                    .into(),
+                ));
+            }
+            Ok(())
         }
-        (ElementRole::Line, F::LineWidth, V::Clear | V::Float(_)) => p.line_width = None,
-        (ElementRole::Line, F::LineWidth, V::WidthMapped(vals, sc)) => {
-            p.line_width = Some((vals.clone(), sc.clone()));
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn validate_primary_root_edit(desc: &PlotDescription, edit: &ElementEdit) -> Result<()> {
+    let plan = primary_root_field_plan(desc);
+    if plan.joint_alpha.contains(&edit.field) {
+        if let ElementEditValue::Alpha(enc) = &edit.value {
+            let target = alpha_target_for_field(edit.field).expect("joint alpha field");
+            return desc.validate_alpha_encoding_atomic(target, enc);
         }
-        (ElementRole::Significance, F::SignificanceMarkStyle, V::Clear) => {
-            desc.significance_mark_style = None;
+        return Ok(());
+    }
+    if let Some(&child_idx) = plan.delegates.get(&edit.field) {
+        let (c_role, _, _) = plan.children_meta[child_idx];
+        return validate_primary_child_edit(desc, c_role, edit);
+    }
+    Ok(())
+}
+
+fn validate_authored_element_edit(
+    layer: &AuthoredLayer,
+    el: &Element,
+    edit: &ElementEdit,
+) -> Result<()> {
+    use ElementEditField as F;
+    use ElementEditValue as V;
+    match (edit.field, &edit.value) {
+        (
+            F::PointAlpha | F::LineAlpha | F::FillAlpha | F::EdgeAlpha | F::TextAlpha,
+            V::Alpha(enc),
+        ) if !enc.is_theme() && enc.get_fixed().is_none() => Err(Error::Data(
+            format!(
+                "authored layer element '{}' does not own a native mapped '{}' channel; pass a fixed alpha or Theme",
+                el.role().as_str(),
+                edit.field.as_str()
+            )
+            .into(),
+        )),
+        (F::LineColor | F::FillColor | F::EdgeColor | F::TextColor, V::ColorChannel(ch))
+            if !matches!(ch, ColorChannel::Fixed(_)) =>
+        {
+            Err(Error::Data(
+                format!(
+                    "'{}' does not own a native mapped color channel; pass a fixed color",
+                    edit.field.as_str()
+                )
+                .into(),
+            ))
         }
-        (ElementRole::Significance, F::SignificanceMarkStyle, V::SignificanceMarkStyle(st)) => {
-            desc.significance_mark_style = Some(*st);
+        (F::PointColor, V::ColorChannel(ch)) if !matches!(ch, ColorChannel::Fixed(_)) => {
+            if !is_unique_authored_point_owner(layer, el) {
+                return Err(Error::Data(
+                    "mapped 'point_color' on an authored layer requires a single Point element in that layer"
+                        .into(),
+                ));
+            }
+            let Some(exp) = layer.row_count() else {
+                return Err(Error::Data(
+                    "mapped 'point_color' requires row-oriented data on the owning authored layer"
+                        .into(),
+                ));
+            };
+            validate_color_channel_len(edit.field, ch, exp)
+        }
+        (F::PointSize, V::SizeMapped(vals, _)) => {
+            if !is_unique_authored_point_owner(layer, el) {
+                return Err(Error::Data(
+                    "mapped 'point_size' on an authored layer requires a single Point element in that layer"
+                        .into(),
+                ));
+            }
+            let Some(exp) = layer.row_count() else {
+                return Err(Error::Data(
+                    "mapped 'point_size' requires row-oriented data on the owning authored layer"
+                        .into(),
+                ));
+            };
+            if vals.len() != exp {
+                return Err(Error::Data(
+                    format!(
+                        "mapped 'point_size' length ({}) does not match target row count ({exp})",
+                        vals.len()
+                    )
+                    .into(),
+                ));
+            }
+            Ok(())
+        }
+        (F::LineWidth, V::WidthMapped(vals, _)) => {
+            if !is_unique_authored_line_owner(layer, el) {
+                return Err(Error::Data(
+                    "mapped 'line_width' on an authored layer requires a single Line element in that layer"
+                        .into(),
+                ));
+            }
+            let Some(exp) = layer.row_count() else {
+                return Err(Error::Data(
+                    "mapped 'line_width' requires row-oriented data on the owning authored layer"
+                        .into(),
+                ));
+            };
+            if vals.len() != exp {
+                return Err(Error::Data(
+                    format!(
+                        "mapped 'line_width' length ({}) does not match target row count ({exp})",
+                        vals.len()
+                    )
+                    .into(),
+                ));
+            }
+            Ok(())
+        }
+        (F::Text, V::Clear) if matches!(el.kind, ElementKind::Text { .. }) => Err(Error::Data(
+            "required 'text' content on a Text element cannot be cleared to None".into(),
+        )),
+        (F::Text, V::Text(t)) if matches!(el.kind, ElementKind::Text { .. }) => {
+            if !t.is_provided() {
+                return Err(Error::Data(
+                    "text replacement requires non-unset display source".into(),
+                ));
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn apply_primary_child_edit(
+    desc: &mut PlotDescription,
+    role: ElementRole,
+    side: Option<ElementSide>,
+    instance: &InstanceId,
+    edit: &ElementEdit,
+) -> Result<()> {
+    use ElementEditField as F;
+    use ElementEditValue as V;
+    match (edit.field, &edit.value) {
+        (F::PointAlpha | F::LineAlpha | F::FillAlpha, val) => {
+            let target = alpha_target_for_field(edit.field).expect("alpha field");
+            if desc.alpha_role_ownership(target) == AlphaRoleOwnership::SingleRole(role) {
+                let enc = match val {
+                    V::Alpha(a) => a.clone(),
+                    _ => AlphaEncoding::theme(),
+                };
+                desc.replace_alpha(target, enc);
+                clear_decl_override(&mut desc.payload_mut().element_overrides, instance, |rec| {
+                    match target {
+                        AlphaTarget::Point => rec.point_alpha = None,
+                        AlphaTarget::Line => rec.line_alpha = None,
+                        AlphaTarget::Fill => rec.fill_alpha = None,
+                    }
+                });
+                return Ok(());
+            }
+        }
+        (F::PointColor, val) if desc.kind == PlotKind::Scatter && role == ElementRole::Point => {
+            match val {
+                V::Clear => desc.set_point_color(None),
+                V::ColorChannel(c) => desc.set_point_color(Some(c.clone())),
+                _ => {}
+            }
+            clear_decl_override(&mut desc.payload_mut().element_overrides, instance, |rec| {
+                rec.point_color = None;
+            });
+            return Ok(());
+        }
+        (F::PointColor, val) if desc.kind == PlotKind::Beeswarm && role == ElementRole::Point => {
+            let p = desc.payload_mut();
+            let input = Arc::make_mut(&mut p.input);
+            if let PlotInput::Beeswarm { color, .. } = input {
+                if !matches!(color, Some(crate::scales::ColorSource::Numeric(_))) {
+                    match val {
+                        V::Clear => *color = None,
+                        V::ColorChannel(ColorChannel::Fixed(c)) => {
+                            *color = Some(crate::scales::ColorSource::Fixed(*c));
+                        }
+                        _ => {}
+                    }
+                    clear_decl_override(&mut p.element_overrides, instance, |rec| {
+                        rec.point_color = None;
+                    });
+                    desc.renew_role(crate::data::DataRole::PointColor);
+                    return Ok(());
+                }
+            }
+        }
+        (F::PointColor, val)
+            if desc.kind == PlotKind::Dumbbell && role == ElementRole::Endpoint =>
+        {
+            if matches!(val, V::Clear) {
+                return Err(Error::Data(
+                    "dumbbell endpoint 'point_color' is a required constructor color and cannot be cleared on the whole declaration"
+                        .into(),
+                ));
+            }
+            if let V::ColorChannel(ColorChannel::Fixed(c)) = val {
+                let p = desc.payload_mut();
+                let input = Arc::make_mut(&mut p.input);
+                if let PlotInput::Dumbbell { endpoints, .. } = input {
+                    match side {
+                        Some(ElementSide::Left) => endpoints.set_left_color(*c),
+                        Some(ElementSide::Right) => endpoints.set_right_color(*c),
+                        _ => {}
+                    }
+                    clear_decl_override(&mut p.element_overrides, instance, |rec| {
+                        rec.point_color = None;
+                    });
+                    return Ok(());
+                }
+            }
+        }
+        (F::PointSize, val) if desc.kind == PlotKind::Scatter && role == ElementRole::Point => {
+            match val {
+                V::Clear => desc.set_point_size(None),
+                V::Float(r) => desc.set_point_size(Some(PointSizeDeclaration::Fixed(*r))),
+                V::SizeMapped(vals, sc) => {
+                    desc.set_point_size(Some(PointSizeDeclaration::Mapped(
+                        vals.clone(),
+                        sc.clone(),
+                    )));
+                }
+                _ => {}
+            }
+            clear_decl_override(&mut desc.payload_mut().element_overrides, instance, |rec| {
+                rec.point_size = None;
+                rec.point_size_mapped = None;
+            });
+            return Ok(());
+        }
+        (F::PointShape, val)
+            if primary_single_point_role(desc.kind, desc.raw_overlay) == Some(role) =>
+        {
+            match val {
+                V::Clear => desc.set_primary_point_shape(None),
+                V::PointShape(s) => desc.set_primary_point_shape(Some(s.clone())),
+                _ => {}
+            }
+            clear_decl_override(&mut desc.payload_mut().element_overrides, instance, |rec| {
+                rec.point_shape = None;
+            });
+            return Ok(());
+        }
+        (F::PointOutline, val)
+            if primary_single_point_role(desc.kind, desc.raw_overlay) == Some(role) =>
+        {
+            match val {
+                V::Clear => desc.set_primary_point_outline(StyleOverride::Inherited),
+                V::StrokeOverride(st) => desc.set_primary_point_outline(st.clone()),
+                _ => {}
+            }
+            return Ok(());
+        }
+        (F::PathEffects, val) if desc.kind == PlotKind::Scatter && role == ElementRole::Point => {
+            match val {
+                V::Clear => desc.set_primary_path_effects(Vec::new()),
+                V::PathEffects(list) => desc.set_primary_path_effects(list.clone()),
+                _ => {}
+            }
+            clear_decl_override(&mut desc.payload_mut().element_overrides, instance, |rec| {
+                rec.path_effects = None;
+            });
+            return Ok(());
+        }
+        (F::LineWidth, val) if desc.kind == PlotKind::Line && role == ElementRole::Line => {
+            match val {
+                V::Clear => desc.set_line_width(None),
+                V::Float(w) => desc.set_line_width(Some(LineWidthDeclaration::Fixed(*w))),
+                V::WidthMapped(vals, sc) => {
+                    desc.set_line_width(Some(LineWidthDeclaration::Mapped(
+                        vals.clone(),
+                        sc.clone(),
+                    )));
+                }
+                _ => {}
+            }
+            clear_decl_override(&mut desc.payload_mut().element_overrides, instance, |rec| {
+                rec.line_width = None;
+                rec.line_width_mapped = None;
+            });
+            return Ok(());
+        }
+        (F::Stroke, _) if desc.kind == PlotKind::Line && role == ElementRole::Line => {
+            desc.set_line_width(None);
+        }
+        (F::SignificanceMarkStyle, val) if role == ElementRole::Significance => {
+            match val {
+                V::Clear => desc.set_significance_mark_style(None),
+                V::SignificanceMarkStyle(st) => desc.set_significance_mark_style(Some(*st)),
+                _ => {}
+            }
+            clear_decl_override(&mut desc.payload_mut().element_overrides, instance, |rec| {
+                rec.significance_mark_style = None;
+            });
+            return Ok(());
         }
         _ => {}
     }
+    apply_decl_override(&mut desc.payload_mut().element_overrides, instance, edit);
+    Ok(())
+}
+
+pub(crate) fn apply_primary_root_edit(
+    desc: &mut PlotDescription,
+    placement: &InstanceId,
+    edit: &ElementEdit,
+) -> Result<()> {
+    use ElementEditField as F;
+    use ElementEditValue as V;
+    let plan = primary_root_field_plan(desc);
+    if plan.joint_alpha.contains(&edit.field) {
+        let target = alpha_target_for_field(edit.field).expect("joint alpha field");
+        let enc = match &edit.value {
+            V::Alpha(a) => a.clone(),
+            _ => AlphaEncoding::theme(),
+        };
+        desc.replace_alpha(target, enc);
+        clear_decl_override(
+            &mut desc.payload_mut().element_overrides,
+            placement,
+            |rec| match target {
+                AlphaTarget::Point => rec.point_alpha = None,
+                AlphaTarget::Line => rec.line_alpha = None,
+                AlphaTarget::Fill => rec.fill_alpha = None,
+            },
+        );
+        return Ok(());
+    }
+    if let Some(&child_idx) = plan.delegates.get(&edit.field) {
+        let (c_role, c_side, c_ord) = plan.children_meta[child_idx];
+        let cid = desc
+            .payload
+            .primary_child_ids
+            .get(c_role, c_side, c_ord)
+            .expect("seeded child id")
+            .clone();
+        return apply_primary_child_edit(desc, c_role, c_side, &cid, edit);
+    }
+    match (edit.field, &edit.value) {
+        (F::Visible, V::Bool(b)) => {
+            desc.set_primary_visible(Some(*b));
+            clear_decl_override(
+                &mut desc.payload_mut().element_overrides,
+                placement,
+                |rec| {
+                    rec.visible = None;
+                },
+            );
+        }
+        (F::Visible, V::Clear) => {
+            desc.set_primary_visible(None);
+            clear_decl_override(
+                &mut desc.payload_mut().element_overrides,
+                placement,
+                |rec| {
+                    rec.visible = None;
+                },
+            );
+        }
+        (F::PathEffects, V::Clear) => {
+            desc.set_primary_path_effects(Vec::new());
+            clear_decl_override(
+                &mut desc.payload_mut().element_overrides,
+                placement,
+                |rec| {
+                    rec.path_effects = None;
+                },
+            );
+        }
+        (F::PathEffects, V::PathEffects(pe)) => {
+            desc.set_primary_path_effects(pe.clone());
+            clear_decl_override(
+                &mut desc.payload_mut().element_overrides,
+                placement,
+                |rec| {
+                    rec.path_effects = None;
+                },
+            );
+        }
+        _ => {
+            apply_decl_override(&mut desc.payload_mut().element_overrides, placement, edit);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn apply_point_layer_edit(
+    desc: &mut PlotDescription,
+    vec_index: usize,
+    edit: &ElementEdit,
+) {
+    use ElementEditField as F;
+    use ElementEditValue as V;
+    let id = desc.payload.point_layers[vec_index].identity.clone();
+    let p = desc.payload_mut();
+    let pl = &mut p.point_layers[vec_index];
+    match (edit.field, &edit.value) {
+        (F::PointLayerColor, V::Clear) => {
+            pl.color = None;
+            clear_decl_override(&mut p.element_overrides, &id, |r| {
+                r.point_layer_color = None;
+            });
+        }
+        (F::PointLayerColor, V::Color(c)) => {
+            pl.color = Some(*c);
+            clear_decl_override(&mut p.element_overrides, &id, |r| {
+                r.point_layer_color = None;
+            });
+        }
+        (F::PointLayerRadius, V::Clear) => {
+            pl.radius = None;
+            clear_decl_override(&mut p.element_overrides, &id, |r| {
+                r.point_layer_radius = None;
+            });
+        }
+        (F::PointLayerRadius, V::U32(u)) => {
+            pl.radius = Some(*u);
+            clear_decl_override(&mut p.element_overrides, &id, |r| {
+                r.point_layer_radius = None;
+            });
+        }
+        (F::PointLayerAlpha, V::Clear) => {
+            pl.alpha = None;
+            clear_decl_override(&mut p.element_overrides, &id, |r| {
+                r.point_layer_alpha = None;
+            });
+        }
+        (F::PointLayerAlpha, V::Float(a)) => {
+            pl.alpha = Some(*a);
+            clear_decl_override(&mut p.element_overrides, &id, |r| {
+                r.point_layer_alpha = None;
+            });
+        }
+        (F::TextLayout, V::Clear) => {
+            pl.label_layout = None;
+            clear_decl_override(&mut p.element_overrides, &id, |r| {
+                clear_record_text_layout_subfields(r);
+            });
+        }
+        (F::TextLayout, V::TextLayout(tl)) => {
+            pl.label_layout = Some(tl.clone());
+            clear_decl_override(&mut p.element_overrides, &id, |r| {
+                clear_record_text_layout_subfields(r);
+            });
+        }
+        _ => {
+            apply_decl_override(&mut p.element_overrides, &id, edit);
+        }
+    }
+}
+
+pub(crate) fn apply_bar_point_layer_edit(
+    desc: &mut PlotDescription,
+    vec_index: usize,
+    edit: &ElementEdit,
+) {
+    use ElementEditField as F;
+    use ElementEditValue as V;
+    let id = desc.payload.bar_point_layers[vec_index].identity.clone();
+    let p = desc.payload_mut();
+    let bpl = &mut p.bar_point_layers[vec_index];
+    match (edit.field, &edit.value) {
+        (F::PointLayerColor, V::Clear) => {
+            bpl.color = None;
+            clear_decl_override(&mut p.element_overrides, &id, |r| {
+                r.point_layer_color = None;
+            });
+        }
+        (F::PointLayerColor, V::Color(c)) => {
+            bpl.color = Some(*c);
+            clear_decl_override(&mut p.element_overrides, &id, |r| {
+                r.point_layer_color = None;
+            });
+        }
+        (F::PointLayerRadius, V::Clear) => {
+            bpl.radius = None;
+            clear_decl_override(&mut p.element_overrides, &id, |r| {
+                r.point_layer_radius = None;
+            });
+        }
+        (F::PointLayerRadius, V::U32(u)) => {
+            bpl.radius = Some(*u);
+            clear_decl_override(&mut p.element_overrides, &id, |r| {
+                r.point_layer_radius = None;
+            });
+        }
+        _ => {
+            apply_decl_override(&mut p.element_overrides, &id, edit);
+        }
+    }
+}
+
+pub(crate) fn apply_authored_element_edit(
+    desc: &mut PlotDescription,
+    vec_index: usize,
+    path: &[usize],
+    edit: &ElementEdit,
+) -> Result<()> {
+    use ElementEditField as F;
+    use ElementEditValue as V;
+    let (eid, unique_point, unique_line, is_text, is_point_or_markers) = {
+        let layer = desc.payload.added_layers[vec_index]
+            .as_authored()
+            .expect("authored layer entry");
+        let el = element_at_path(layer, path).expect("resolved element");
+        (
+            el.id.clone(),
+            is_unique_authored_point_owner(layer, el),
+            is_unique_authored_line_owner(layer, el),
+            matches!(el.kind, ElementKind::Text { .. }),
+            matches!(
+                el.kind,
+                ElementKind::Point { .. } | ElementKind::Markers { .. }
+            ),
+        )
+    };
+    let p = desc.payload_mut();
+    let layer = p.added_layers[vec_index]
+        .as_authored_mut()
+        .expect("authored layer entry");
+    let mut handled_directly = true;
+    match (edit.field, &edit.value) {
+        (F::Visible, V::Clear) => {
+            element_at_path_mut(layer, path).expect("el").visible = None;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.visible = None);
+        }
+        (F::Visible, V::Bool(b)) => {
+            element_at_path_mut(layer, path).expect("el").visible = Some(*b);
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.visible = None);
+        }
+        (F::Opacity, V::Clear) => {
+            element_at_path_mut(layer, path).expect("el").opacity = None;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.opacity = None);
+        }
+        (F::Opacity, V::Float(v)) => {
+            element_at_path_mut(layer, path).expect("el").opacity = Some(*v);
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.opacity = None);
+        }
+        (F::Blend, V::Clear) => {
+            element_at_path_mut(layer, path).expect("el").blend = None;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.blend = None);
+        }
+        (F::Blend, V::Blend(b)) => {
+            element_at_path_mut(layer, path).expect("el").blend = Some(*b);
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.blend = None);
+        }
+        (F::Isolation, V::Clear) => {
+            element_at_path_mut(layer, path).expect("el").isolation = None;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.isolation = None);
+        }
+        (F::Isolation, V::Isolation(i)) => {
+            element_at_path_mut(layer, path).expect("el").isolation = Some(*i);
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.isolation = None);
+        }
+        (F::PathEffects, V::Clear) => {
+            element_at_path_mut(layer, path)
+                .expect("el")
+                .path_effects
+                .clear();
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.path_effects = None);
+        }
+        (F::PathEffects, V::PathEffects(list)) => {
+            element_at_path_mut(layer, path)
+                .expect("el")
+                .path_effects
+                .clone_from(list);
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.path_effects = None);
+        }
+        (F::Fill, V::Clear) => {
+            element_at_path_mut(layer, path).expect("el").fill = StyleOverride::Inherited;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.fill = StyleOverride::Inherited;
+                r.fill_color = None;
+                r.fill_pattern = None;
+                r.hatch_spacing = None;
+            });
+        }
+        (F::Fill, V::PaintOverride(paint)) => {
+            element_at_path_mut(layer, path).expect("el").fill = paint.clone();
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.fill = StyleOverride::Inherited;
+                r.fill_color = None;
+                r.fill_pattern = None;
+                r.hatch_spacing = None;
+            });
+        }
+        (F::FillRule, V::Clear) => {
+            element_at_path_mut(layer, path).expect("el").fill_rule = None;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.fill_rule = None);
+        }
+        (F::FillRule, V::FillRule(fr)) => {
+            element_at_path_mut(layer, path).expect("el").fill_rule = Some(*fr);
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.fill_rule = None);
+        }
+        (F::Stroke, V::Clear) => {
+            element_at_path_mut(layer, path).expect("el").stroke = StyleOverride::Inherited;
+            if unique_line && layer.line_width.is_some() {
+                layer.line_width = None;
+                layer.bump_role(crate::data::DataRole::LineWidth);
+            }
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.stroke = StyleOverride::Inherited;
+                clear_record_stroke_subfields(r);
+            });
+        }
+        (F::Stroke, V::StrokeOverride(st)) => {
+            element_at_path_mut(layer, path).expect("el").stroke = st.clone();
+            if unique_line && layer.line_width.is_some() {
+                layer.line_width = None;
+                layer.bump_role(crate::data::DataRole::LineWidth);
+            }
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.stroke = StyleOverride::Inherited;
+                clear_record_stroke_subfields(r);
+            });
+        }
+        (F::PointShape, V::Clear) => {
+            element_at_path_mut(layer, path).expect("el").point_shape = None;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.point_shape = None);
+        }
+        (F::PointShape, V::PointShape(s)) => {
+            element_at_path_mut(layer, path).expect("el").point_shape = Some(s.clone());
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.point_shape = None);
+        }
+        (F::PointColor, V::Clear) if unique_point => {
+            layer.point_color = None;
+            layer.bump_role(crate::data::DataRole::PointColor);
+            element_at_path_mut(layer, path).expect("el").fill = StyleOverride::Inherited;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.point_color = None);
+        }
+        (F::PointColor, V::ColorChannel(c)) if unique_point => {
+            layer.point_color = Some(c.clone());
+            layer.bump_role(crate::data::DataRole::PointColor);
+            element_at_path_mut(layer, path).expect("el").fill = StyleOverride::Inherited;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.point_color = None);
+        }
+        (F::PointColor, V::Clear) if is_point_or_markers => {
+            element_at_path_mut(layer, path).expect("el").fill = StyleOverride::Inherited;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.point_color = None);
+        }
+        (F::PointColor, V::ColorChannel(ColorChannel::Fixed(c))) if is_point_or_markers => {
+            element_at_path_mut(layer, path).expect("el").fill =
+                StyleOverride::Set(Paint::Solid(*c));
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.point_color = None);
+        }
+        (F::PointSize, V::Clear) => {
+            element_at_path_mut(layer, path).expect("el").point_radius = None;
+            if unique_point && layer.point_size.is_some() {
+                layer.point_size = None;
+                layer.bump_role(crate::data::DataRole::PointSize);
+            }
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.point_size = None;
+                r.point_size_mapped = None;
+            });
+        }
+        (F::PointSize, V::Float(rad)) => {
+            element_at_path_mut(layer, path).expect("el").point_radius = Some(*rad);
+            if unique_point && layer.point_size.is_some() {
+                layer.point_size = None;
+                layer.bump_role(crate::data::DataRole::PointSize);
+            }
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.point_size = None;
+                r.point_size_mapped = None;
+            });
+        }
+        (F::PointSize, V::SizeMapped(v, s)) if unique_point => {
+            element_at_path_mut(layer, path).expect("el").point_radius = None;
+            layer.point_size = Some((v.clone(), s.clone()));
+            layer.bump_role(crate::data::DataRole::PointSize);
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.point_size = None;
+                r.point_size_mapped = None;
+            });
+        }
+        (F::LineWidth, V::WidthMapped(v, s)) if unique_line => {
+            layer.line_width = Some((v.clone(), s.clone()));
+            layer.bump_role(crate::data::DataRole::LineWidth);
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.line_width = None;
+                r.line_width_mapped = None;
+            });
+        }
+        (F::LineWidth, V::Float(_) | V::Clear) if unique_line => {
+            if layer.line_width.is_some() {
+                layer.line_width = None;
+                layer.bump_role(crate::data::DataRole::LineWidth);
+            }
+            handled_directly = false;
+        }
+        (F::PointOutline, V::Clear) => {
+            element_at_path_mut(layer, path).expect("el").point_outline = StyleOverride::Inherited;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.point_outline = StyleOverride::Inherited;
+                r.edge_color = None;
+                r.edge_width = None;
+            });
+        }
+        (F::PointOutline, V::StrokeOverride(s)) => {
+            element_at_path_mut(layer, path).expect("el").point_outline = s.clone();
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.point_outline = StyleOverride::Inherited;
+                r.edge_color = None;
+                r.edge_width = None;
+            });
+        }
+        (F::Arrow, V::Clear) => {
+            element_at_path_mut(layer, path).expect("el").arrow = None;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.arrow = None);
+        }
+        (F::Arrow, V::Arrow(a)) => {
+            element_at_path_mut(layer, path).expect("el").arrow = Some(*a);
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.arrow = None);
+        }
+        (F::Rotation, V::Clear) if !is_text => {
+            element_at_path_mut(layer, path).expect("el").rotation = None;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.rotation = None);
+        }
+        (F::Rotation, V::Float(deg)) if !is_text => {
+            element_at_path_mut(layer, path).expect("el").rotation = Some(*deg);
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.rotation = None);
+        }
+        (F::Transform, V::Clear) => {
+            let el = element_at_path_mut(layer, path).expect("el");
+            el.transform = None;
+            el.offset = None;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.transform = None;
+                r.placement_offset = None;
+            });
+        }
+        (F::Transform, V::Transform(t)) => {
+            let el = element_at_path_mut(layer, path).expect("el");
+            el.transform = Some(t.clone());
+            el.offset = None;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.transform = None;
+                r.placement_offset = None;
+            });
+        }
+        (F::PlacementAnchor, V::Clear) => {
+            element_at_path_mut(layer, path).expect("el").anchor = None;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.placement_anchor = None;
+            });
+        }
+        (F::PlacementAnchor, V::Anchor(a)) => {
+            element_at_path_mut(layer, path).expect("el").anchor = Some(*a);
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.placement_anchor = None;
+            });
+        }
+        (F::PlacementOffset, V::Clear) => {
+            element_at_path_mut(layer, path).expect("el").offset = None;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.placement_offset = None;
+            });
+        }
+        (F::PlacementOffset, V::Offset(o)) => {
+            element_at_path_mut(layer, path).expect("el").offset = Some(*o);
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.placement_offset = None;
+            });
+        }
+        (F::Clip, V::Clear) => {
+            element_at_path_mut(layer, path).expect("el").clip = None;
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.clip = None);
+        }
+        (F::Clip, V::Clip(c)) => {
+            element_at_path_mut(layer, path).expect("el").clip = Some(c.clone());
+            clear_decl_override(&mut p.element_overrides, &eid, |r| r.clip = None);
+        }
+        (F::Text, V::Clear) if is_text => {
+            return Err(Error::Data(
+                "required 'text' content on a Text element cannot be cleared to None".into(),
+            ));
+        }
+        (F::Text, V::Text(t)) if is_text => {
+            let has_style = t.get_style().is_some();
+            let has_layout = t.get_layout().is_some();
+            if let ElementKind::Text { text } =
+                &mut element_at_path_mut(layer, path).expect("el").kind
+            {
+                text.replace_from(t.clone())?;
+            }
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                r.text = None;
+                if has_style {
+                    clear_record_text_style_subfields(r);
+                }
+                if has_layout {
+                    clear_record_text_layout_subfields(r);
+                }
+            });
+        }
+        (F::TextStyle, V::Clear) if is_text => {
+            if let ElementKind::Text { text } =
+                &mut element_at_path_mut(layer, path).expect("el").kind
+            {
+                text.edit_clear_style();
+            }
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                clear_record_text_style_subfields(r);
+            });
+        }
+        (F::TextStyle, V::TextStyle(ts)) if is_text => {
+            if let ElementKind::Text { text } =
+                &mut element_at_path_mut(layer, path).expect("el").kind
+            {
+                text.edit_style(ts.clone());
+            }
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                clear_record_text_style_subfields(r);
+            });
+        }
+        (F::TextLayout, V::Clear) if is_text => {
+            if let ElementKind::Text { text } =
+                &mut element_at_path_mut(layer, path).expect("el").kind
+            {
+                text.edit_clear_layout();
+            }
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                clear_record_text_layout_subfields(r);
+            });
+        }
+        (F::TextLayout, V::TextLayout(tl)) if is_text => {
+            if let ElementKind::Text { text } =
+                &mut element_at_path_mut(layer, path).expect("el").kind
+            {
+                text.edit_layout(tl.clone());
+            }
+            clear_decl_override(&mut p.element_overrides, &eid, |r| {
+                clear_record_text_layout_subfields(r);
+            });
+        }
+        _ => {
+            handled_directly = false;
+        }
+    }
+    if !handled_directly {
+        apply_decl_override(&mut p.element_overrides, &eid, edit);
+    }
+    Ok(())
+}
+
+pub(crate) fn apply_authored_root_edit(
+    desc: &mut PlotDescription,
+    vec_index: usize,
+    edit: &ElementEdit,
+) -> Result<()> {
+    use ElementEditField as F;
+    use ElementEditValue as V;
+    let own = editable_fields_for_role(ElementRole::Layer);
+    let child_fields: Vec<(ElementRole, Vec<ElementEditField>)> = desc.payload.added_layers
+        [vec_index]
+        .as_authored()
+        .expect("authored layer entry")
+        .elements
+        .iter()
+        .map(|el| (el.role(), editable_fields_for_role(el.role())))
+        .collect();
+    let (_, _, delegates) = aggregate_container_fields(&own, &child_fields);
+    if let Some(&child_idx) = delegates.get(&edit.field) {
+        return apply_authored_element_edit(desc, vec_index, &[child_idx], edit);
+    }
+    let layer_id = desc.payload.added_layers[vec_index].id().clone();
+    let p = desc.payload_mut();
+    let layer_mut = p.added_layers[vec_index]
+        .as_authored_mut()
+        .expect("authored layer entry");
+    match (edit.field, &edit.value) {
+        (F::Visible, V::Bool(b)) => {
+            layer_mut.visible = *b;
+            clear_decl_override(&mut p.element_overrides, &layer_id, |r| r.visible = None);
+        }
+        (F::Visible, V::Clear) => {
+            layer_mut.visible = true;
+            clear_decl_override(&mut p.element_overrides, &layer_id, |r| r.visible = None);
+        }
+        (F::Transform, V::Transform(t)) => {
+            layer_mut.transform = Some(t.clone());
+            clear_decl_override(&mut p.element_overrides, &layer_id, |r| {
+                r.transform = None;
+                r.placement_offset = None;
+            });
+        }
+        (F::Transform, V::Clear) => {
+            layer_mut.transform = None;
+            clear_decl_override(&mut p.element_overrides, &layer_id, |r| {
+                r.transform = None;
+                r.placement_offset = None;
+            });
+        }
+        (F::Clip, V::Clip(c)) => {
+            layer_mut.clip = c.clone();
+            clear_decl_override(&mut p.element_overrides, &layer_id, |r| r.clip = None);
+        }
+        (F::Clip, V::Clear) => {
+            layer_mut.clip = crate::coordinates::DataClip::Panel;
+            clear_decl_override(&mut p.element_overrides, &layer_id, |r| r.clip = None);
+        }
+        _ => {
+            apply_decl_override(&mut p.element_overrides, &layer_id, edit);
+        }
+    }
+    Ok(())
+}
+
+fn effective_record_for_validation(
+    desc: &PlotDescription,
+    placement: &InstanceId,
+    target: &ResolvedTarget,
+    reference: &ElementRef,
+) -> LocalEditRecord {
+    let decl_ref = reference.declaration();
+    let mut eff = element_properties_resolved(desc, placement, target, &decl_ref).record;
+    if reference.selection().is_none() && !reference.is_occurrence_restricted() {
+        return eff;
+    }
+    let map = match target {
+        ResolvedTarget::ScientificRoot { vec_index, .. }
+        | ResolvedTarget::ScientificChild { vec_index, .. } => {
+            &desc.payload.added_layers[*vec_index]
+                .as_scientific()
+                .expect("scientific layer entry")
+                .source
+                .payload
+                .element_overrides
+        }
+        _ => &desc.payload.element_overrides,
+    };
+    if reference.is_occurrence_restricted() {
+        if let Some(ov) = map.get(&OverrideKey {
+            instance: reference.instance().clone(),
+            occurrence: Some(reference.panel().clone()),
+            selection: None,
+        }) {
+            eff.merge_from(ov);
+        }
+    }
+    if let Some(sel) = reference.selection() {
+        if let Some(ov) = map.get(&OverrideKey {
+            instance: reference.instance().clone(),
+            occurrence: None,
+            selection: Some(sel.clone()),
+        }) {
+            eff.merge_from(ov);
+        }
+        if reference.is_occurrence_restricted() {
+            if let Some(ov) = map.get(&OverrideKey {
+                instance: reference.instance().clone(),
+                occurrence: Some(reference.panel().clone()),
+                selection: Some(sel.clone()),
+            }) {
+                eff.merge_from(ov);
+            }
+        }
+    }
+    eff
+}
+
+fn is_clear_or_theme(val: &ElementEditValue) -> bool {
+    match val {
+        ElementEditValue::Clear => true,
+        ElementEditValue::Alpha(enc) => enc.is_theme(),
+        _ => false,
+    }
+}
+
+fn validate_final_structural_state(
+    desc: &PlotDescription,
+    placement: &InstanceId,
+    target: &ResolvedTarget,
+    reference: &ElementRef,
+    edits: &[ElementEdit],
+) -> Result<()> {
+    use ElementEditField as F;
+    let eff = effective_record_for_validation(desc, placement, target, reference);
+    for edit in edits {
+        if is_clear_or_theme(&edit.value) {
+            continue;
+        }
+        match edit.field {
+            F::LineColor
+            | F::LineWidth
+            | F::LinePattern
+            | F::LineAlpha
+            | F::LineCap
+            | F::LineJoin
+            | F::MiterLimit
+                if matches!(eff.stroke, StyleOverride::Disabled) =>
+            {
+                return Err(Error::Data(
+                    format!(
+                        "cannot edit '{}' while 'stroke' is disabled; enable or clear 'stroke' first",
+                        edit.field.as_str()
+                    )
+                    .into(),
+                ));
+            }
+            F::EdgeColor | F::EdgeWidth | F::EdgeAlpha
+                if matches!(eff.point_outline, StyleOverride::Disabled)
+                    || matches!(eff.outline, StyleOverride::Disabled) =>
+            {
+                let block = if matches!(eff.point_outline, StyleOverride::Disabled) {
+                    "point_outline"
+                } else {
+                    "outline"
+                };
+                return Err(Error::Data(
+                    format!(
+                        "cannot edit '{}' while '{block}' is disabled; enable or clear '{block}' first",
+                        edit.field.as_str()
+                    )
+                    .into(),
+                ));
+            }
+            F::FillColor | F::FillPattern | F::FillAlpha
+                if matches!(eff.fill, StyleOverride::Disabled) =>
+            {
+                return Err(Error::Data(
+                    format!(
+                        "cannot edit '{}' while 'fill' is disabled; enable or clear 'fill' first",
+                        edit.field.as_str()
+                    )
+                    .into(),
+                ));
+            }
+            F::HatchSpacing => {
+                if matches!(eff.fill, StyleOverride::Disabled) {
+                    return Err(Error::Data(
+                        "cannot edit 'hatch_spacing' while 'fill' is disabled; set a hatch fill first"
+                            .into(),
+                    ));
+                }
+                if eff.fill_pattern.is_none() {
+                    let explicitly_non_hatch = eff.fill_color.is_some()
+                        || matches!(&eff.fill, StyleOverride::Set(p) if !matches!(p, Paint::Hatch(_)));
+                    if explicitly_non_hatch {
+                        return Err(Error::Data(
+                            "cannot edit 'hatch_spacing' when local fill is explicitly non-hatch; set a Paint::hatch fill first"
+                                .into(),
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Atomically apply `edits` to all `refs` inside `desc` (commits ONLY if every single check passes).
@@ -3789,65 +5305,91 @@ pub(crate) fn edit_elements(
         }
     }
 
-    // Validate every edit against every target before mutating any state.
+    // Validate every edit against every target (permissions, ownership, source alignment/keys)
+    // before mutating any state.
     for (target, _, r) in &resolved {
         let props = element_properties_resolved(&staged, placement, target, r);
+        let is_scoped = r.selection().is_some() || r.is_occurrence_restricted();
         for edit in edits {
             props.check(edit.field)?;
-            if r.selection().is_some() && is_mapped_value(&edit.value) {
-                return Err(Error::Data(
-                    format!(
-                        "mapped channel for '{}' is not allowed on a member-selected reference; use a fixed value or edit the whole declaration",
-                        edit.field.as_str()
-                    )
-                    .into(),
-                ));
+            if is_scoped {
+                if is_mapped_value(&edit.value) {
+                    return Err(Error::Data(
+                        format!(
+                            "mapped channel for '{}' is not allowed on a member-selected or occurrence-restricted reference; use a fixed value or edit the whole declaration",
+                            edit.field.as_str()
+                        )
+                        .into(),
+                    ));
+                }
+                continue;
             }
-            // Validate row-length match for mapped channels on whole declarations.
-            if r.selection().is_none() {
-                let expected_len = match target {
-                    ResolvedTarget::PrimaryRoot | ResolvedTarget::PrimaryChild { .. } => {
-                        Some(staged.row_count())
-                    }
-                    ResolvedTarget::AuthoredRoot { vec_index, .. }
-                    | ResolvedTarget::AuthoredElement { vec_index, .. }
-                    | ResolvedTarget::ScientificRoot { vec_index, .. }
-                    | ResolvedTarget::ScientificChild { vec_index, .. } => {
-                        staged.payload.added_layers[*vec_index].content.row_count()
-                    }
-                    _ => None,
-                };
-                if let Some(exp) = expected_len {
-                    let got = match &edit.value {
-                        ElementEditValue::ColorChannel(ColorChannel::Numeric {
-                            values, ..
-                        }) => Some(values.len()),
-                        ElementEditValue::ColorChannel(ColorChannel::Categorical(c)) => {
-                            Some(c.len())
-                        }
-                        ElementEditValue::ColorChannel(ColorChannel::Literal(v)) => Some(v.len()),
-                        ElementEditValue::SizeMapped(v, _)
-                        | ElementEditValue::WidthMapped(v, _) => Some(v.len()),
-                        _ => None,
-                    };
-                    if let Some(g) = got {
-                        if g != exp {
-                            return Err(Error::Data(
-                                format!(
-                                    "mapped '{}' length ({g}) does not match target row count ({exp})",
-                                    edit.field.as_str()
-                                )
-                                .into(),
-                            ));
-                        }
+            match target {
+                ResolvedTarget::PrimaryRoot => validate_primary_root_edit(&staged, edit)?,
+                ResolvedTarget::PrimaryChild { role, .. } => {
+                    validate_primary_child_edit(&staged, *role, edit)?;
+                }
+                ResolvedTarget::ScientificRoot { vec_index, .. } => {
+                    let sci = staged.payload.added_layers[*vec_index]
+                        .as_scientific()
+                        .expect("scientific layer entry");
+                    validate_primary_root_edit(&sci.source, edit)?;
+                }
+                ResolvedTarget::ScientificChild {
+                    vec_index, role, ..
+                } => {
+                    let sci = staged.payload.added_layers[*vec_index]
+                        .as_scientific()
+                        .expect("scientific layer entry");
+                    validate_primary_child_edit(&sci.source, *role, edit)?;
+                }
+                ResolvedTarget::AuthoredRoot { vec_index, .. } => {
+                    let layer = staged.payload.added_layers[*vec_index]
+                        .as_authored()
+                        .expect("authored layer entry");
+                    let own = editable_fields_for_role(ElementRole::Layer);
+                    let child_fields: Vec<(ElementRole, Vec<ElementEditField>)> = layer
+                        .elements
+                        .iter()
+                        .map(|el| (el.role(), editable_fields_for_role(el.role())))
+                        .collect();
+                    let (_, _, delegates) = aggregate_container_fields(&own, &child_fields);
+                    if let Some(&child_idx) = delegates.get(&edit.field) {
+                        validate_authored_element_edit(layer, &layer.elements[child_idx], edit)?;
                     }
                 }
+                ResolvedTarget::AuthoredElement {
+                    vec_index, path, ..
+                } => {
+                    let layer = staged.payload.added_layers[*vec_index]
+                        .as_authored()
+                        .expect("authored layer entry");
+                    let el = element_at_path(layer, path).expect("resolved element");
+                    validate_authored_element_edit(layer, el, edit)?;
+                }
+                ResolvedTarget::PointLayer { .. } | ResolvedTarget::BarPointLayer { .. } => {}
             }
         }
     }
 
-    // All checks passed: apply mutations into `staged`.
-    for (target, _, r) in resolved {
+    // Track whether any whole-declaration scale/alpha channel changed for scale-group validation.
+    let touches_scale_channel = resolved
+        .iter()
+        .any(|(_, _, r)| r.selection().is_none() && !r.is_occurrence_restricted())
+        && edits.iter().any(|e| {
+            matches!(
+                e.field,
+                ElementEditField::PointColor
+                    | ElementEditField::PointSize
+                    | ElementEditField::LineWidth
+                    | ElementEditField::PointAlpha
+                    | ElementEditField::LineAlpha
+                    | ElementEditField::FillAlpha
+            )
+        });
+
+    // All pre-checks passed: apply mutations into `staged`.
+    for (target, _, r) in &resolved {
         let occurrence = r.is_occurrence_restricted().then(|| r.panel().clone());
         let selection = r.selection().cloned();
         if selection.is_some() || occurrence.is_some() {
@@ -3859,7 +5401,7 @@ pub(crate) fn edit_elements(
             let entry = match target {
                 ResolvedTarget::ScientificRoot { vec_index, .. }
                 | ResolvedTarget::ScientificChild { vec_index, .. } => {
-                    staged.payload_mut().added_layers[vec_index]
+                    staged.payload_mut().added_layers[*vec_index]
                         .as_scientific_mut()
                         .expect("scientific layer entry")
                         .source
@@ -3882,392 +5424,99 @@ pub(crate) fn edit_elements(
 
         match target {
             ResolvedTarget::PrimaryRoot => {
-                let own = editable_fields_for_role(ElementRole::Layer);
-                let children_meta = active_primary_children(&staged);
-                let child_fields: Vec<(ElementRole, Vec<ElementEditField>)> = children_meta
-                    .iter()
-                    .map(|&(role, _, _)| {
-                        (role, editable_fields_for_primary_role(&staged, role, false))
-                    })
-                    .collect();
-                let (_, _, delegates) = aggregate_container_fields(&own, &child_fields);
                 for edit in edits {
-                    if let Some(&child_idx) = delegates.get(&edit.field) {
-                        let (c_role, c_side, c_ord) = children_meta[child_idx];
-                        let cid = staged
-                            .payload
-                            .primary_child_ids
-                            .get(c_role, c_side, c_ord)
-                            .expect("seeded child id")
-                            .clone();
-                        staged
-                            .payload_mut()
-                            .element_overrides
-                            .entry(OverrideKey {
-                                instance: cid,
-                                occurrence: None,
-                                selection: None,
-                            })
-                            .or_default()
-                            .apply(edit);
-                        sync_primary_direct_edit(&mut staged, c_role, edit);
-                    } else {
-                        if edit.field == ElementEditField::Visible {
-                            staged.payload_mut().primary_visible = match edit.value {
-                                ElementEditValue::Bool(b) => b,
-                                _ => true,
-                            };
-                        } else if edit.field == ElementEditField::PathEffects {
-                            match &edit.value {
-                                ElementEditValue::Clear => {
-                                    staged.payload_mut().primary_path_effects.clear();
-                                }
-                                ElementEditValue::PathEffects(pe) => {
-                                    staged.payload_mut().primary_path_effects.clone_from(pe);
-                                }
-                                _ => {}
-                            }
-                        }
-                        staged
-                            .payload_mut()
-                            .element_overrides
-                            .entry(OverrideKey {
-                                instance: placement.clone(),
-                                occurrence: None,
-                                selection: None,
-                            })
-                            .or_default()
-                            .apply(edit);
-                    }
+                    apply_primary_root_edit(&mut staged, placement, edit)?;
                 }
             }
             ResolvedTarget::PrimaryChild {
-                role, ref instance, ..
+                role,
+                side,
+                instance,
+                ..
             } => {
                 for edit in edits {
-                    staged
-                        .payload_mut()
-                        .element_overrides
-                        .entry(OverrideKey {
-                            instance: instance.clone(),
-                            occurrence: None,
-                            selection: None,
-                        })
-                        .or_default()
-                        .apply(edit);
-                    sync_primary_direct_edit(&mut staged, role, edit);
+                    apply_primary_child_edit(&mut staged, *role, *side, instance, edit)?;
                 }
             }
             ResolvedTarget::PointLayer { vec_index, .. } => {
-                let id = staged.payload.point_layers[vec_index].identity.clone();
                 for edit in edits {
-                    let pl = &mut staged.payload_mut().point_layers[vec_index];
-                    match (edit.field, &edit.value) {
-                        (ElementEditField::PointLayerColor, ElementEditValue::Clear) => {
-                            pl.color = None;
-                        }
-                        (ElementEditField::PointLayerColor, ElementEditValue::Color(c)) => {
-                            pl.color = Some(*c);
-                        }
-                        (ElementEditField::PointLayerRadius, ElementEditValue::Clear) => {
-                            pl.radius = None;
-                        }
-                        (ElementEditField::PointLayerRadius, ElementEditValue::U32(u)) => {
-                            pl.radius = Some(*u);
-                        }
-                        (ElementEditField::PointLayerAlpha, ElementEditValue::Clear) => {
-                            pl.alpha = None;
-                        }
-                        (ElementEditField::PointLayerAlpha, ElementEditValue::Float(a)) => {
-                            pl.alpha = Some(*a);
-                        }
-                        (ElementEditField::TextLayout, ElementEditValue::Clear) => {
-                            pl.label_layout = None;
-                        }
-                        (ElementEditField::TextLayout, ElementEditValue::TextLayout(tl)) => {
-                            pl.label_layout = Some(tl.clone());
-                        }
-                        _ => {}
-                    }
-                    staged
-                        .payload_mut()
-                        .element_overrides
-                        .entry(OverrideKey {
-                            instance: id.clone(),
-                            occurrence: None,
-                            selection: None,
-                        })
-                        .or_default()
-                        .apply(edit);
+                    apply_point_layer_edit(&mut staged, *vec_index, edit);
                 }
             }
             ResolvedTarget::BarPointLayer { vec_index, .. } => {
-                let id = staged.payload.bar_point_layers[vec_index].identity.clone();
                 for edit in edits {
-                    let bpl = &mut staged.payload_mut().bar_point_layers[vec_index];
-                    match (edit.field, &edit.value) {
-                        (ElementEditField::PointLayerColor, ElementEditValue::Clear) => {
-                            bpl.color = None;
-                        }
-                        (ElementEditField::PointLayerColor, ElementEditValue::Color(c)) => {
-                            bpl.color = Some(*c);
-                        }
-                        (ElementEditField::PointLayerRadius, ElementEditValue::Clear) => {
-                            bpl.radius = None;
-                        }
-                        (ElementEditField::PointLayerRadius, ElementEditValue::U32(u)) => {
-                            bpl.radius = Some(*u);
-                        }
-                        _ => {}
-                    }
-                    staged
-                        .payload_mut()
-                        .element_overrides
-                        .entry(OverrideKey {
-                            instance: id.clone(),
-                            occurrence: None,
-                            selection: None,
-                        })
-                        .or_default()
-                        .apply(edit);
+                    apply_bar_point_layer_edit(&mut staged, *vec_index, edit);
                 }
             }
             ResolvedTarget::ScientificRoot { vec_index, .. } => {
-                let sci = staged.payload_mut().added_layers[vec_index]
-                    .as_scientific_mut()
-                    .expect("scientific layer entry");
-                let sid = sci.source.identity.clone();
-                let own = editable_fields_for_role(ElementRole::Layer);
-                let children_meta = active_primary_children(&sci.source);
-                let child_fields: Vec<(ElementRole, Vec<ElementEditField>)> = children_meta
-                    .iter()
-                    .map(|&(role, _, _)| {
-                        (
-                            role,
-                            editable_fields_for_primary_role(&sci.source, role, false),
-                        )
-                    })
-                    .collect();
-                let (_, _, delegates) = aggregate_container_fields(&own, &child_fields);
                 for edit in edits {
-                    if let Some(&child_idx) = delegates.get(&edit.field) {
-                        let (c_role, c_side, c_ord) = children_meta[child_idx];
-                        let cid = sci
-                            .source
-                            .payload
-                            .primary_child_ids
-                            .get(c_role, c_side, c_ord)
-                            .expect("seeded child id")
-                            .clone();
-                        sci.source
-                            .payload_mut()
-                            .element_overrides
-                            .entry(OverrideKey {
-                                instance: cid,
-                                occurrence: None,
-                                selection: None,
-                            })
-                            .or_default()
-                            .apply(edit);
-                        sync_primary_direct_edit(&mut sci.source, c_role, edit);
-                    } else {
-                        if edit.field == ElementEditField::Visible {
-                            let vis = match edit.value {
-                                ElementEditValue::Bool(b) => b,
-                                _ => true,
-                            };
-                            sci.visible = vis;
-                            sci.source.payload_mut().primary_visible = vis;
-                        } else if edit.field == ElementEditField::Clip {
-                            sci.clip = match &edit.value {
-                                ElementEditValue::Clip(c) => Some(c.clone()),
-                                _ => None,
-                            };
-                        } else if edit.field == ElementEditField::PathEffects {
-                            match &edit.value {
-                                ElementEditValue::Clear => {
-                                    sci.source.payload_mut().primary_path_effects.clear();
-                                }
-                                ElementEditValue::PathEffects(pe) => {
-                                    sci.source.payload_mut().primary_path_effects.clone_from(pe);
-                                }
-                                _ => {}
-                            }
+                    let sci = staged.payload_mut().added_layers[*vec_index]
+                        .as_scientific_mut()
+                        .expect("scientific layer entry");
+                    let sid = sci.source.identity.clone();
+                    match (edit.field, &edit.value) {
+                        (ElementEditField::Visible, ElementEditValue::Bool(b)) => {
+                            sci.set_visible(Some(*b));
+                            clear_decl_override(
+                                &mut sci.source.payload_mut().element_overrides,
+                                &sid,
+                                |rec| rec.visible = None,
+                            );
                         }
-                        sci.source
-                            .payload_mut()
-                            .element_overrides
-                            .entry(OverrideKey {
-                                instance: sid.clone(),
-                                occurrence: None,
-                                selection: None,
-                            })
-                            .or_default()
-                            .apply(edit);
+                        (ElementEditField::Visible, ElementEditValue::Clear) => {
+                            sci.set_visible(None);
+                            clear_decl_override(
+                                &mut sci.source.payload_mut().element_overrides,
+                                &sid,
+                                |rec| rec.visible = None,
+                            );
+                        }
+                        (ElementEditField::Clip, ElementEditValue::Clip(c)) => {
+                            sci.clip = Some(c.clone());
+                            clear_decl_override(
+                                &mut sci.source.payload_mut().element_overrides,
+                                &sid,
+                                |rec| rec.clip = None,
+                            );
+                        }
+                        (ElementEditField::Clip, ElementEditValue::Clear) => {
+                            sci.clip = None;
+                            clear_decl_override(
+                                &mut sci.source.payload_mut().element_overrides,
+                                &sid,
+                                |rec| rec.clip = None,
+                            );
+                        }
+                        _ => {
+                            apply_primary_root_edit(&mut sci.source, &sid, edit)?;
+                        }
                     }
                 }
             }
             ResolvedTarget::ScientificChild {
                 vec_index,
                 role,
-                ref instance,
+                side,
+                instance,
                 ..
             } => {
-                let sci = staged.payload_mut().added_layers[vec_index]
+                let sci = staged.payload_mut().added_layers[*vec_index]
                     .as_scientific_mut()
                     .expect("scientific layer entry");
                 for edit in edits {
-                    sci.source
-                        .payload_mut()
-                        .element_overrides
-                        .entry(OverrideKey {
-                            instance: instance.clone(),
-                            occurrence: None,
-                            selection: None,
-                        })
-                        .or_default()
-                        .apply(edit);
-                    sync_primary_direct_edit(&mut sci.source, role, edit);
+                    apply_primary_child_edit(&mut sci.source, *role, *side, instance, edit)?;
                 }
             }
             ResolvedTarget::AuthoredRoot { vec_index, .. } => {
-                let own = editable_fields_for_role(ElementRole::Layer);
-                let child_fields: Vec<(ElementRole, Vec<ElementEditField>)> =
-                    staged.payload.added_layers[vec_index]
-                        .as_authored()
-                        .expect("authored layer entry")
-                        .elements
-                        .iter()
-                        .map(|el| (el.role(), editable_fields_for_role(el.role())))
-                        .collect();
-                let (_, _, delegates) = aggregate_container_fields(&own, &child_fields);
-                let layer_id = staged.payload.added_layers[vec_index].id().clone();
                 for edit in edits {
-                    if let Some(&child_idx) = delegates.get(&edit.field) {
-                        let cid = staged.payload.added_layers[vec_index]
-                            .as_authored()
-                            .expect("authored layer entry")
-                            .elements[child_idx]
-                            .id
-                            .clone();
-                        let layer_mut = staged.payload_mut().added_layers[vec_index]
-                            .as_authored_mut()
-                            .expect("authored layer entry");
-                        sync_element_direct_edit(&mut layer_mut.elements[child_idx], edit);
-                        if edit.field == ElementEditField::PointColor {
-                            layer_mut.point_color = match &edit.value {
-                                ElementEditValue::ColorChannel(c) => Some(c.clone()),
-                                _ => None,
-                            };
-                        } else if edit.field == ElementEditField::PointSize {
-                            layer_mut.point_size = match &edit.value {
-                                ElementEditValue::SizeMapped(v, s) => Some((v.clone(), s.clone())),
-                                _ => None,
-                            };
-                        } else if edit.field == ElementEditField::LineWidth {
-                            layer_mut.line_width = match &edit.value {
-                                ElementEditValue::WidthMapped(v, s) => Some((v.clone(), s.clone())),
-                                _ => None,
-                            };
-                        }
-                        staged
-                            .payload_mut()
-                            .element_overrides
-                            .entry(OverrideKey {
-                                instance: cid,
-                                occurrence: None,
-                                selection: None,
-                            })
-                            .or_default()
-                            .apply(edit);
-                    } else {
-                        let layer_mut = staged.payload_mut().added_layers[vec_index]
-                            .as_authored_mut()
-                            .expect("authored layer entry");
-                        match (edit.field, &edit.value) {
-                            (ElementEditField::Visible, ElementEditValue::Bool(b)) => {
-                                layer_mut.visible = *b;
-                            }
-                            (ElementEditField::Visible, ElementEditValue::Clear) => {
-                                layer_mut.visible = true;
-                            }
-                            (ElementEditField::Transform, ElementEditValue::Transform(t)) => {
-                                layer_mut.transform = Some(t.clone());
-                            }
-                            (ElementEditField::Transform, ElementEditValue::Clear) => {
-                                layer_mut.transform = None;
-                            }
-                            (ElementEditField::Clip, ElementEditValue::Clip(c)) => {
-                                layer_mut.clip = c.clone();
-                            }
-                            (ElementEditField::Clip, ElementEditValue::Clear) => {
-                                layer_mut.clip = crate::coordinates::DataClip::Panel;
-                            }
-                            _ => {}
-                        }
-                        staged
-                            .payload_mut()
-                            .element_overrides
-                            .entry(OverrideKey {
-                                instance: layer_id.clone(),
-                                occurrence: None,
-                                selection: None,
-                            })
-                            .or_default()
-                            .apply(edit);
-                    }
+                    apply_authored_root_edit(&mut staged, *vec_index, edit)?;
                 }
             }
             ResolvedTarget::AuthoredElement {
                 vec_index, path, ..
             } => {
-                let eid = element_at_path(
-                    staged.payload.added_layers[vec_index]
-                        .as_authored()
-                        .expect("authored layer entry"),
-                    &path,
-                )
-                .expect("resolved element")
-                .id
-                .clone();
                 for edit in edits {
-                    let layer_mut = staged.payload_mut().added_layers[vec_index]
-                        .as_authored_mut()
-                        .expect("authored layer entry");
-                    let el_mut = element_at_path_mut(layer_mut, &path).expect("resolved element");
-                    sync_element_direct_edit(el_mut, edit);
-                    if edit.field == ElementEditField::PointColor {
-                        let write_layer = matches!(
-                            &edit.value,
-                            ElementEditValue::ColorChannel(ch) if !matches!(ch, ColorChannel::Fixed(_))
-                        ) || layer_mut.elements.len() == 1;
-                        if write_layer {
-                            layer_mut.point_color = match &edit.value {
-                                ElementEditValue::ColorChannel(c) => Some(c.clone()),
-                                _ => None,
-                            };
-                        }
-                    } else if edit.field == ElementEditField::PointSize {
-                        layer_mut.point_size = match &edit.value {
-                            ElementEditValue::SizeMapped(v, s) => Some((v.clone(), s.clone())),
-                            _ => None,
-                        };
-                    } else if edit.field == ElementEditField::LineWidth {
-                        layer_mut.line_width = match &edit.value {
-                            ElementEditValue::WidthMapped(v, s) => Some((v.clone(), s.clone())),
-                            _ => None,
-                        };
-                    }
-                    staged
-                        .payload_mut()
-                        .element_overrides
-                        .entry(OverrideKey {
-                            instance: eid.clone(),
-                            occurrence: None,
-                            selection: None,
-                        })
-                        .or_default()
-                        .apply(edit);
+                    apply_authored_element_edit(&mut staged, *vec_index, path, edit)?;
                 }
             }
         }
@@ -4286,6 +5535,15 @@ pub(crate) fn edit_elements(
                 .retain(|_, rec| !rec.is_empty());
         }
     }
+
+    // Validate full final local state and intra-plot scale groups atomically before commit.
+    for (target, _, r) in &resolved {
+        validate_final_structural_state(&staged, placement, target, r, edits)?;
+    }
+    if touches_scale_channel && !staged.payload.scale_groups.is_empty() {
+        crate::scales::resolve::refresh_plot_scale_groups(&mut staged)?;
+    }
+
     *desc = staged;
     Ok(())
 }
@@ -5133,17 +6391,18 @@ pub(crate) fn resolve_primary_mark_override(
                 apply_for(acc, cid, occ, sel);
             }
         };
-    // 1. Declaration-level (child only for child role, plus root occurrence/shared).
+    // 1. Declaration-level (child shared, then root occurrence, then child occurrence so
+    //    more specific child occurrence always overrides root occurrence).
     if let Some(cid) = child_id {
         apply_for(&mut merged, cid, None, None);
-        if let Some(occ) = facet_panel {
-            apply_for(&mut merged, cid, Some(occ), None);
-        }
     }
     if let Some(occ) = facet_panel {
         apply_for(&mut merged, root_id, Some(occ), None);
         if root_id != &desc.identity {
             apply_for(&mut merged, &desc.identity, Some(occ), None);
+        }
+        if let Some(cid) = child_id {
+            apply_for(&mut merged, cid, Some(occ), None);
         }
     }
     // 2. Group selection.

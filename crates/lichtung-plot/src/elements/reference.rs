@@ -540,7 +540,17 @@ impl Layer {
             crate::scales::ColorChannel::Categorical(cats) => {
                 check_layer_len(layer.row_count(), cats.len(), "point_color")?;
             }
-            crate::scales::ColorChannel::Components { values, .. } => {
+            crate::scales::ColorChannel::Components { values, scale, .. } => {
+                if values.len() != scale.arity() {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "point_color components count ({}) does not match scale arity ({})",
+                            values.len(),
+                            scale.arity()
+                        )
+                        .into(),
+                    ));
+                }
                 for col in values {
                     check_layer_len(layer.row_count(), col.len(), "point_color")?;
                 }

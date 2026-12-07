@@ -8,6 +8,56 @@ use super::{
     SourceRows, Theme, WaterfallLabels,
 };
 
+/// Single authoritative whole-owner declaration for primary `point_size` (`Scatter`).
+#[derive(Debug, Clone)]
+pub(crate) enum PointSizeDeclaration {
+    Fixed(f64),
+    Mapped(crate::NumericValues, crate::scales::SizeScale),
+}
+
+impl PointSizeDeclaration {
+    pub(crate) const fn fixed(&self) -> Option<f64> {
+        match self {
+            Self::Fixed(r) => Some(*r),
+            Self::Mapped(_, _) => None,
+        }
+    }
+
+    pub(crate) const fn mapped(
+        &self,
+    ) -> Option<(&crate::NumericValues, &crate::scales::SizeScale)> {
+        match self {
+            Self::Fixed(_) => None,
+            Self::Mapped(v, s) => Some((v, s)),
+        }
+    }
+}
+
+/// Single authoritative whole-owner declaration for primary `line_width` (`Line`).
+#[derive(Debug, Clone)]
+pub(crate) enum LineWidthDeclaration {
+    Fixed(f64),
+    Mapped(crate::NumericValues, crate::scales::WidthScale),
+}
+
+impl LineWidthDeclaration {
+    pub(crate) const fn fixed(&self) -> Option<f64> {
+        match self {
+            Self::Fixed(w) => Some(*w),
+            Self::Mapped(_, _) => None,
+        }
+    }
+
+    pub(crate) const fn mapped(
+        &self,
+    ) -> Option<(&crate::NumericValues, &crate::scales::WidthScale)> {
+        match self {
+            Self::Fixed(_) => None,
+            Self::Mapped(v, s) => Some((v, s)),
+        }
+    }
+}
+
 /// Host-assigned native scientific primary layer preserving its complete exact
 /// [`PlotDescription`] (native input mode, stat preparation, intervals, roles, explicit
 /// sub-theme, `element_overrides`, `source_rows`, and child identities) without flattening
@@ -37,7 +87,8 @@ pub(crate) struct ScientificLayer {
 
 impl ScientificLayer {
     pub(crate) fn from_description(mut source: PlotDescription, color_offset: usize) -> Self {
-        let visible = source.primary_visible_spec();
+        let vis_override = source.payload.primary_visible;
+        let visible = vis_override.unwrap_or(true);
         // Constructor/context `default_theme` inherits host theme; explicit `theme` stays intact.
         {
             let p = source.payload_mut();
@@ -49,7 +100,7 @@ impl ScientificLayer {
                         if p.point_layer_slots.contains(id) || p.bar_point_layer_slots.contains(id))
             });
             p.primary_present = true;
-            p.primary_visible = true;
+            p.primary_visible = vis_override;
         }
         let source = source.with_fresh_scientific_identity();
         Self {
@@ -86,6 +137,11 @@ impl ScientificLayer {
         self.facet_target = None;
         self.split = None;
         self.split_col = None;
+    }
+
+    pub(crate) fn set_visible(&mut self, visible: Option<bool>) {
+        self.visible = visible.unwrap_or(true);
+        self.source.set_primary_visible(visible);
     }
 }
 
@@ -326,12 +382,12 @@ pub(crate) struct SharedPayload {
     pub(super) coordinates: crate::coordinates::Coordinates,
     pub(super) coordinate_grids: Vec<crate::coordinates::CoordinateGrid>,
     pub(super) floating_axes: Vec<crate::coordinates::FloatingAxis>,
-    pub(crate) point_size: Option<(crate::NumericValues, crate::scales::SizeScale)>,
+    pub(crate) point_size: Option<PointSizeDeclaration>,
     pub(super) point_size_legend: bool,
     pub(super) point_size_label: crate::Text,
     pub(super) point_size_label_format: Option<Arc<NumericFormat>>,
     pub(crate) point_color: Option<crate::scales::ColorChannel>,
-    pub(crate) line_width: Option<(crate::NumericValues, crate::scales::WidthScale)>,
+    pub(crate) line_width: Option<LineWidthDeclaration>,
     pub(super) line_width_legend: bool,
     pub(super) line_width_label: crate::Text,
     pub(super) line_width_label_format: Option<Arc<NumericFormat>>,
@@ -356,7 +412,7 @@ pub(crate) struct SharedPayload {
     pub(crate) added_layers: Vec<AddedLayerEntry>,
     pub(crate) next_added_slot: usize,
     pub(crate) primary_present: bool,
-    pub(crate) primary_visible: bool,
+    pub(crate) primary_visible: Option<bool>,
     pub(crate) drawing_editable: bool,
     pub(crate) primary_child_ids: crate::elements::model::PrimaryChildIds,
     pub(crate) layer_draw_order: Vec<crate::elements::LayerSlot>,
@@ -474,7 +530,7 @@ impl PlotDescription {
                 added_layers: Vec::new(),
                 next_added_slot: 0,
                 primary_present: kind != PlotKind::Drawing,
-                primary_visible: true,
+                primary_visible: None,
                 drawing_editable: kind == PlotKind::Drawing,
                 primary_child_ids: crate::elements::model::PrimaryChildIds::seed_for_kind(kind),
                 layer_draw_order: if kind == PlotKind::Drawing {
@@ -823,7 +879,134 @@ impl PlotDescription {
     }
 
     pub(crate) fn primary_visible_spec(&self) -> bool {
+        self.payload.primary_visible.unwrap_or(true)
+    }
+
+    pub(crate) fn primary_visible_override(&self) -> Option<bool> {
         self.payload.primary_visible
+    }
+
+    pub(crate) fn set_primary_visible(&mut self, visible: Option<bool>) {
+        self.payload_mut().primary_visible = visible;
+    }
+
+    pub(crate) fn set_point_color(&mut self, channel: Option<crate::scales::ColorChannel>) {
+        self.payload_mut().point_color = channel;
+        self.renew_role(crate::data::DataRole::PointColor);
+    }
+
+    pub(crate) fn set_point_size(&mut self, decl: Option<PointSizeDeclaration>) {
+        self.payload_mut().point_size = decl;
+        self.renew_role(crate::data::DataRole::PointSize);
+    }
+
+    pub(crate) fn set_line_width(&mut self, decl: Option<LineWidthDeclaration>) {
+        self.payload_mut().line_width = decl;
+        self.renew_role(crate::data::DataRole::LineWidth);
+    }
+
+    pub(crate) fn set_primary_point_shape(&mut self, shape: Option<crate::style::PointShape>) {
+        self.payload_mut().point_shape_override = shape;
+    }
+
+    pub(crate) fn set_primary_point_outline(
+        &mut self,
+        stroke: crate::style::StyleOverride<crate::style::Stroke>,
+    ) {
+        let kind = self.kind;
+        let raw_overlay = self.raw_overlay;
+        let p = self.payload_mut();
+        p.point_outline_visible = !matches!(stroke, crate::style::StyleOverride::Disabled);
+        p.point_outline_stroke = stroke;
+        let roles_to_clear: &[crate::elements::ElementRole] = if kind == PlotKind::Boxplot {
+            &[
+                crate::elements::ElementRole::Outlier,
+                crate::elements::ElementRole::RawPoint,
+            ]
+        } else if let Some(role) = primary_single_point_role(kind, raw_overlay) {
+            match role {
+                crate::elements::ElementRole::Point => &[crate::elements::ElementRole::Point],
+                crate::elements::ElementRole::RawPoint => &[crate::elements::ElementRole::RawPoint],
+                crate::elements::ElementRole::StripPoint => {
+                    &[crate::elements::ElementRole::StripPoint]
+                }
+                _ => &[],
+            }
+        } else {
+            &[]
+        };
+        for &role in roles_to_clear {
+            if let Some(cid) = p.primary_child_ids.get(role, None, 0).cloned() {
+                let key = crate::elements::model::OverrideKey {
+                    instance: cid,
+                    occurrence: None,
+                    selection: None,
+                };
+                if let Some(rec) = p.element_overrides.get_mut(&key) {
+                    rec.point_outline = crate::style::StyleOverride::Inherited;
+                    rec.edge_color = None;
+                    rec.edge_width = None;
+                    if rec.is_empty() {
+                        p.element_overrides.remove(&key);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn set_primary_path_effects(&mut self, effects: Vec<crate::style::PathEffect>) {
+        self.payload_mut().primary_path_effects = effects;
+    }
+
+    pub(crate) fn set_markers_visible(&mut self, visible: bool) {
+        let p = self.payload_mut();
+        p.markers_visible = visible;
+        if let Some(cid) = p
+            .primary_child_ids
+            .get(crate::elements::ElementRole::Point, None, 0)
+            .cloned()
+        {
+            let key = crate::elements::model::OverrideKey {
+                instance: cid,
+                occurrence: None,
+                selection: None,
+            };
+            if let Some(rec) = p.element_overrides.get_mut(&key) {
+                rec.visible = None;
+                if rec.is_empty() {
+                    p.element_overrides.remove(&key);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn set_interaction_connectors(&mut self, visible: bool) {
+        self.interaction_connectors = Some(visible);
+        let p = self.payload_mut();
+        if let Some(cid) = p
+            .primary_child_ids
+            .get(crate::elements::ElementRole::Line, None, 0)
+            .cloned()
+        {
+            let key = crate::elements::model::OverrideKey {
+                instance: cid,
+                occurrence: None,
+                selection: None,
+            };
+            if let Some(rec) = p.element_overrides.get_mut(&key) {
+                rec.visible = None;
+                if rec.is_empty() {
+                    p.element_overrides.remove(&key);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn set_significance_mark_style(
+        &mut self,
+        style: Option<crate::elements::SignificanceMarkStyle>,
+    ) {
+        self.significance_mark_style = style;
     }
 
     pub(crate) fn layer_draw_order_spec(&self) -> &[crate::elements::LayerSlot] {
@@ -1029,6 +1212,47 @@ impl PlotDescription {
 
     pub(crate) fn input_ref(&self) -> &PlotInput {
         &self.payload.input
+    }
+}
+
+/// Unique primary point-mark role directly owned by single-point scientific families.
+///
+/// `Dumbbell` returns `None` because it owns two distinct endpoint roles (`Left` and `Right`).
+pub(crate) const fn primary_single_point_role(
+    kind: PlotKind,
+    raw_overlay: RawOverlay,
+) -> Option<crate::elements::ElementRole> {
+    use crate::elements::ElementRole as R;
+    match kind {
+        PlotKind::Scatter
+        | PlotKind::Qq
+        | PlotKind::PointInterval
+        | PlotKind::Line
+        | PlotKind::Trajectory
+        | PlotKind::LinePath
+        | PlotKind::Interaction
+        | PlotKind::Coefficient
+        | PlotKind::Forest
+        | PlotKind::Regression
+        | PlotKind::Marginal
+        | PlotKind::Matrix
+        | PlotKind::Beeswarm => Some(R::Point),
+        PlotKind::Boxplot => match raw_overlay {
+            RawOverlay::Hidden => Some(R::Outlier),
+            RawOverlay::Points | RawOverlay::Jittered => Some(R::RawPoint),
+        },
+        PlotKind::Violin => Some(R::RawPoint),
+        PlotKind::Raincloud => Some(R::StripPoint),
+        PlotKind::Dumbbell
+        | PlotKind::Histogram
+        | PlotKind::Density
+        | PlotKind::Heatmap
+        | PlotKind::Bar
+        | PlotKind::HorizontalBar
+        | PlotKind::StackedBar
+        | PlotKind::StackedHorizontalBar
+        | PlotKind::Waterfall
+        | PlotKind::Drawing => None,
     }
 }
 

@@ -886,7 +886,7 @@ pub(crate) fn extract_composite_source_view(
             p.added_layers.clear();
             p.layer_draw_order = vec![LayerSlot::Primary];
             p.primary_present = true;
-            p.primary_visible = other.primary_visible_spec();
+            p.primary_visible = other.primary_visible_override();
             if !matches!(part, MarginalRegion::Joint) {
                 p.axes[0].window = None;
                 p.axes[1].window = None;
@@ -938,7 +938,7 @@ pub(crate) fn extract_composite_source_view(
             p.added_layers.clear();
             p.layer_draw_order = vec![LayerSlot::Primary];
             p.primary_present = true;
-            p.primary_visible = other.primary_visible_spec();
+            p.primary_visible = other.primary_visible_override();
             p.axes[0].window = None;
             p.axes[1].window = None;
             p.axes[0].exact_ticks = None;

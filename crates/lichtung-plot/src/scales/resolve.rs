@@ -226,6 +226,7 @@ fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
         PlotKind::Bar
         | PlotKind::StackedBar
         | PlotKind::HorizontalBar
+        | PlotKind::StackedHorizontalBar
         | PlotKind::Boxplot
         | PlotKind::Violin
         | PlotKind::Raincloud

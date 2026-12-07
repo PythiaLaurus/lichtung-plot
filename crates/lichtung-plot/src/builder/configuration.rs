@@ -816,7 +816,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     where
         K: crate::kind::Markers,
     {
-        self.description.payload_mut().markers_visible = visible;
+        self.description.set_markers_visible(visible);
         self
     }
 
@@ -900,7 +900,8 @@ impl<K: crate::kind::Marker> Plot<K> {
     where
         K: crate::kind::PointOutline,
     {
-        self.description.payload_mut().point_outline_visible = false;
+        self.description
+            .set_primary_point_outline(crate::style::StyleOverride::Disabled);
         self
     }
 
@@ -1615,7 +1616,10 @@ impl Plot<crate::kind::Scatter> {
         values: crate::NumericValues,
         scale: crate::scales::SizeScale,
     ) -> Self {
-        self.description.payload_mut().point_size = Some((values, scale));
+        self.description
+            .set_point_size(Some(super::description::PointSizeDeclaration::Mapped(
+                values, scale,
+            )));
         self
     }
 
@@ -1646,7 +1650,7 @@ impl Plot<crate::kind::Scatter> {
     /// Encode scatter point colors (`Fixed`, per-row `Literal`, `Numeric`, or `Categorical`).
     #[must_use]
     pub fn point_color(mut self, channel: crate::scales::ColorChannel) -> Self {
-        self.description.payload_mut().point_color = Some(channel);
+        self.description.set_point_color(Some(channel));
         self
     }
 }
@@ -1659,7 +1663,10 @@ impl Plot<crate::kind::Line> {
         values: crate::NumericValues,
         scale: crate::scales::WidthScale,
     ) -> Self {
-        self.description.payload_mut().line_width = Some((values, scale));
+        self.description
+            .set_line_width(Some(super::description::LineWidthDeclaration::Mapped(
+                values, scale,
+            )));
         self
     }
 
@@ -1884,8 +1891,8 @@ impl Plot<crate::kind::Coefficient> {
 impl Plot<crate::kind::Interaction> {
     /// Set whether connectors are drawn between category estimates.
     #[must_use]
-    pub const fn connectors(mut self, visible: bool) -> Self {
-        self.description.interaction_connectors = Some(visible);
+    pub fn connectors(mut self, visible: bool) -> Self {
+        self.description.set_interaction_connectors(visible);
         self
     }
 

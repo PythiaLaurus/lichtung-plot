@@ -79,6 +79,13 @@ const FIELDS: &[&str] = &[
     "fill_alpha",
     "endpoints",
     "fixed_color",
+    "primary_visible",
+    "point_color",
+    "point_size",
+    "line_width",
+    "point_shape_override",
+    "point_outline_stroke",
+    "primary_path_effects",
     "element_overrides",
 ];
 
@@ -185,6 +192,52 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
     }
     if let Some(color) = description.beeswarm_fixed_color() {
         fields.insert("fixed_color", color.encode());
+    }
+    capture_v04_style(description, fields)
+}
+
+fn capture_v04_style(description: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
+    let payload = &description.payload;
+    if let Some(vis) = payload.primary_visible {
+        fields.insert("primary_visible", Value::from(vis));
+    }
+    if description.kind() == PlotKind::Scatter {
+        if let Some(crate::scales::ColorChannel::Fixed(c)) = &payload.point_color {
+            let mut pc = InlineTable::new();
+            pc.insert("kind", Value::from("fixed"));
+            pc.insert("color", c.encode());
+            fields.insert("point_color", Value::from(pc));
+        }
+        if let Some(r) = description.point_size_fixed_spec() {
+            let mut ps = InlineTable::new();
+            ps.insert("fixed", r.encode());
+            fields.insert("point_size", Value::from(ps));
+        }
+    }
+    if description.kind() == PlotKind::Line {
+        if let Some(w) = description.line_width_fixed_spec() {
+            let mut lw = InlineTable::new();
+            lw.insert("fixed", w.encode());
+            fields.insert("line_width", Value::from(lw));
+        }
+    }
+    if let Some(sh) = &payload.point_shape_override {
+        fields.insert("point_shape_override", sh.encode());
+    }
+    match &payload.point_outline_stroke {
+        crate::style::StyleOverride::Inherited => {}
+        crate::style::StyleOverride::Disabled => {
+            fields.insert("point_outline_stroke", Value::from(false));
+        }
+        crate::style::StyleOverride::Set(s) => {
+            fields.insert("point_outline_stroke", super::overrides::encode_stroke(s)?);
+        }
+    }
+    if !payload.primary_path_effects.is_empty() {
+        fields.insert(
+            "primary_path_effects",
+            super::overrides::encode_path_effects(&payload.primary_path_effects)?,
+        );
     }
     Ok(())
 }
@@ -294,6 +347,162 @@ fn input_paint(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
     }))
 }
 
+fn decode_fixed_scalar(
+    fields: &dyn TableLike,
+    name: &str,
+    required_kind: PlotKind,
+    kind: PlotKind,
+) -> Result<Option<f64>> {
+    fields
+        .get(name)
+        .map(|it| {
+            if kind != required_kind {
+                return Err(invalid(format!(
+                    "{name} style requires {} content",
+                    required_kind.name()
+                )));
+            }
+            let t = table(it, &["fixed"])?;
+            let v: f64 = field(t, "fixed", None)?;
+            if !v.is_finite() || v < 0.0 {
+                return Err(invalid(format!(
+                    "{name}.fixed must be finite and non-negative"
+                )));
+            }
+            Ok(v)
+        })
+        .transpose()
+}
+
+fn apply_v04_channels(
+    description: &mut PlotDescription,
+    kind: PlotKind,
+    point_color: Option<crate::Color>,
+    point_size: Option<f64>,
+    line_width: Option<f64>,
+) -> Result<()> {
+    if kind == PlotKind::Scatter {
+        let target_color_mapped = description
+            .payload
+            .point_color
+            .as_ref()
+            .is_some_and(|ch| !matches!(ch, crate::scales::ColorChannel::Fixed(_)));
+        if target_color_mapped {
+            if point_color.is_some() {
+                return Err(invalid(
+                    "fixed point_color style would replace a mapped point_color domain",
+                ));
+            }
+        } else {
+            description.set_point_color(point_color.map(crate::scales::ColorChannel::Fixed));
+        }
+        let target_size_mapped = description
+            .payload
+            .point_size
+            .as_ref()
+            .is_some_and(|d| d.mapped().is_some());
+        if target_size_mapped {
+            if point_size.is_some() {
+                return Err(invalid(
+                    "fixed point_size style would replace a mapped point_size domain",
+                ));
+            }
+        } else {
+            description.set_point_size(
+                point_size.map(crate::builder::description::PointSizeDeclaration::Fixed),
+            );
+        }
+    }
+    if kind == PlotKind::Line {
+        let target_lw_mapped = description
+            .payload
+            .line_width
+            .as_ref()
+            .is_some_and(|d| d.mapped().is_some());
+        if target_lw_mapped {
+            if line_width.is_some() {
+                return Err(invalid(
+                    "fixed line_width style would replace a mapped line_width domain",
+                ));
+            }
+        } else {
+            description.set_line_width(
+                line_width.map(crate::builder::description::LineWidthDeclaration::Fixed),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn read_v04_style(fields: &dyn TableLike, kind: PlotKind, outline: bool) -> Result<StyleEdit> {
+    let primary_visible: Option<bool> = fields
+        .get("primary_visible")
+        .map(|it| bool::decode(it, None))
+        .transpose()?;
+    let point_color: Option<crate::Color> = fields
+        .get("point_color")
+        .map(|it| {
+            if kind != PlotKind::Scatter {
+                return Err(invalid("point_color style requires Scatter content"));
+            }
+            let t = table(it, &["kind", "color"])?;
+            let k: String = field(t, "kind", None)?;
+            if k != "fixed" {
+                return Err(invalid(
+                    "style recipe point_color only supports fixed colors (kind = \"fixed\")",
+                ));
+            }
+            field::<crate::Color>(t, "color", None)
+        })
+        .transpose()?;
+    let point_size = decode_fixed_scalar(fields, "point_size", PlotKind::Scatter, kind)?;
+    let line_width = decode_fixed_scalar(fields, "line_width", PlotKind::Line, kind)?;
+    let point_shape_override = fields
+        .get("point_shape_override")
+        .map(|it| crate::style::PointShape::decode(it, None))
+        .transpose()?;
+    let explicit_outline_stroke = fields
+        .get("point_outline_stroke")
+        .map(|v| {
+            if v.as_bool() == Some(false) {
+                Ok::<_, crate::Error>(crate::style::StyleOverride::Disabled)
+            } else {
+                Ok(crate::style::StyleOverride::Set(
+                    super::overrides::decode_stroke(v)?,
+                ))
+            }
+        })
+        .transpose()?;
+    if !outline
+        && matches!(
+            explicit_outline_stroke,
+            Some(crate::style::StyleOverride::Set(_))
+        )
+    {
+        return Err(invalid(
+            "conflicting point_outline_visible = false and explicit point_outline_stroke",
+        ));
+    }
+    let resolved_outline_stroke = match explicit_outline_stroke {
+        Some(st) => st,
+        None if !outline => crate::style::StyleOverride::Disabled,
+        None => crate::style::StyleOverride::Inherited,
+    };
+    let primary_path_effects = fields
+        .get("primary_path_effects")
+        .map(super::overrides::decode_path_effects)
+        .transpose()?
+        .unwrap_or_default();
+    Ok(Box::new(move |description| {
+        apply_v04_channels(description, kind, point_color, point_size, line_width)?;
+        description.set_primary_visible(primary_visible);
+        description.set_primary_point_shape(point_shape_override);
+        description.set_primary_point_outline(resolved_outline_stroke);
+        description.set_primary_path_effects(primary_path_effects);
+        Ok(())
+    }))
+}
+
 fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
     let prose = read_prose(fields)?;
     let input = input_paint(fields, kind)?;
@@ -323,6 +532,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
     let continuous = field(fields, "continuous_color_scale", Some(None))?;
     let significance = field(fields, "significance_mark_style", Some(None))?;
     let interaction = field(fields, "interaction_styles", Some(None))?;
+    let v04_style = read_v04_style(fields, kind, outline)?;
 
     // Compare the actual reference of a fixed visual scale before replacing
     // any formatting policy. Literal unit text never supplies a conversion.
@@ -349,6 +559,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         }
         prose(description)?;
         input(description)?;
+        v04_style(description)?;
         description.raw_overlay = raw_overlay;
         description.line_path_style = line_path_style;
         description.interaction_connectors = interaction_connectors;
@@ -357,7 +568,6 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         let payload = description.payload_mut();
         payload.legend_policy = legend;
         payload.bar_spacing = bar_spacing;
-        payload.point_outline_visible = outline;
         payload.markers_visible = markers;
         payload.color_by_sign = color_by_sign;
         payload.zero_line = zero_line;
@@ -402,6 +612,16 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                     }
                     "endpoints" => grammar::record(ctx, ENDPOINT_STYLE_FIELDS),
                     "fixed_color" => ctx.reference::<Option<crate::Color>>(),
+                    "point_color" => grammar::object(
+                        vec![
+                            ("kind", grammar::literal("fixed")),
+                            ("color", ctx.reference::<crate::Color>()),
+                        ],
+                        &["kind", "color"],
+                    ),
+                    "point_size" | "line_width" => {
+                        grammar::object(vec![("fixed", grammar::primitive("number"))], &["fixed"])
+                    }
                     "axes" => grammar::primitive("object"),
                     field => layers::schema(ctx, field)
                         .unwrap_or_else(|| native["properties"][field].clone()),
@@ -425,6 +645,9 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                         !super::admission::permits(*kind, field)
                             || (*field == "endpoints" && *kind != PlotKind::Dumbbell)
                             || (*field == "fixed_color" && *kind != PlotKind::Beeswarm)
+                            || ((*field == "point_color" || *field == "point_size")
+                                && *kind != PlotKind::Scatter)
+                            || (*field == "line_width" && *kind != PlotKind::Line)
                     })
                     .collect::<Vec<_>>();
                 grammar::with(
@@ -543,6 +766,39 @@ pub(crate) fn apply_plot_recipe<K: Marker>(
     crate::recipe::figure::check_plot(&target.description)
 }
 
+fn project_fixed_channels(
+    source: &dyn TableLike,
+    kind: PlotKind,
+    style: &mut InlineTable,
+) -> Result<()> {
+    use crate::recipe::style::copy_fields;
+    if kind == PlotKind::Scatter {
+        if let Some(pc) = source.get("point_color") {
+            if pc
+                .as_table_like()
+                .and_then(|t| t.get("kind"))
+                .and_then(Item::as_str)
+                == Some("fixed")
+            {
+                copy_fields(source, style, &["point_color"])?;
+            }
+        }
+        if let Some(ps) = source.get("point_size") {
+            if ps.as_table_like().is_some_and(|t| t.contains_key("fixed")) {
+                copy_fields(source, style, &["point_size"])?;
+            }
+        }
+    }
+    if kind == PlotKind::Line {
+        if let Some(lw) = source.get("line_width") {
+            if lw.as_table_like().is_some_and(|t| t.contains_key("fixed")) {
+                copy_fields(source, style, &["line_width"])?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Project only the actual visual declarations; no bound observations are required.
 pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result<Value> {
     use crate::recipe::style::{
@@ -595,8 +851,13 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "continuous_color_scale",
             "significance_mark_style",
             "interaction_styles",
+            "primary_visible",
+            "point_shape_override",
+            "point_outline_stroke",
+            "primary_path_effects",
         ],
     )?;
+    project_fixed_channels(source, kind, &mut style)?;
     if let Some(input) = source.get("input") {
         if let Some(endpoints) = input.get("endpoints").and_then(Item::as_table_like) {
             let mut paint = InlineTable::new();
@@ -616,10 +877,8 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             style.insert(name, super::opacity::project_style(item)?);
         }
     }
-    if let Some(ov) = source.get("element_overrides") {
-        if let Some(projected) = super::overrides::project_style_overrides(ov)? {
-            style.insert("element_overrides", projected);
-        }
+    if let Some(projected) = super::overrides::project_style_overrides_from_source(source)? {
+        style.insert("element_overrides", projected);
     }
     Ok(style.into())
 }

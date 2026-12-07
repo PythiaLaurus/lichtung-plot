@@ -10,7 +10,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 mod accessors;
-mod alpha;
+pub(crate) mod alpha;
 mod configuration;
 mod facets;
 mod layout;
@@ -463,7 +463,7 @@ pub struct Plot<K: crate::kind::Marker = crate::kind::Any> {
 }
 
 pub(crate) mod data_access;
-mod description;
+pub(crate) mod description;
 pub(crate) mod recipe;
 pub(crate) use description::{
     AddedLayerContent, AddedLayerEntry, PlotDescription, ScientificLayer,
@@ -1162,14 +1162,14 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Override the primary marker shape (including custom [`crate::style::PointShape::path`], `03`).
     #[must_use]
     pub fn point_shape(mut self, shape: crate::style::PointShape) -> Self {
-        self.description.payload_mut().point_shape_override = Some(shape);
+        self.description.set_primary_point_shape(Some(shape));
         self
     }
 
     /// Clear any explicit primary marker shape override so the plot inherits its theme default.
     #[must_use]
     pub fn clear_point_shape(mut self) -> Self {
-        self.description.payload_mut().point_shape_override = None;
+        self.description.set_primary_point_shape(None);
         self
     }
 
@@ -1185,11 +1185,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         stroke: impl Into<crate::style::StyleOverride<crate::style::Stroke>>,
     ) -> Self {
-        let stroke = stroke.into();
-        if matches!(stroke, crate::style::StyleOverride::Disabled) {
-            self.description.payload_mut().point_outline_visible = false;
-        }
-        self.description.payload_mut().point_outline_stroke = stroke;
+        self.description.set_primary_point_outline(stroke.into());
         self
     }
 
@@ -1205,7 +1201,8 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         effects: impl IntoIterator<Item = crate::style::PathEffect>,
     ) -> Self {
-        self.description.payload_mut().primary_path_effects = effects.into_iter().collect();
+        self.description
+            .set_primary_path_effects(effects.into_iter().collect());
         self
     }
 

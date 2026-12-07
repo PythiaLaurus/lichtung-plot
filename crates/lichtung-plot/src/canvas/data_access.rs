@@ -172,6 +172,20 @@ impl Canvas {
         if refs.is_empty() {
             return Ok(self);
         }
+        let touches_scale_channel = refs
+            .iter()
+            .any(|r| r.selection().is_none() && !r.is_occurrence_restricted())
+            && edit_list.iter().any(|e| {
+                matches!(
+                    e.field,
+                    crate::elements::ElementEditField::PointColor
+                        | crate::elements::ElementEditField::PointSize
+                        | crate::elements::ElementEditField::LineWidth
+                        | crate::elements::ElementEditField::PointAlpha
+                        | crate::elements::ElementEditField::LineAlpha
+                        | crate::elements::ElementEditField::FillAlpha
+                )
+            });
         let mut staged = self.clone();
         let mut by_panel: std::collections::BTreeMap<usize, Vec<ElementRef>> =
             std::collections::BTreeMap::new();
@@ -190,6 +204,11 @@ impl Canvas {
             crate::elements::ops::edit_elements(
                 plot, &root_id, &id, &declaring, &group, &edit_list,
             )?;
+        }
+        if touches_scale_channel && !staged.scale_groups.is_empty() {
+            let reconciled = staged.reconcile_all_scale_groups(&staged.scale_groups)?;
+            let placements = std::sync::Arc::make_mut(&mut staged.placements);
+            Self::install_reconciled_scales(placements, &reconciled);
         }
         self = staged;
         Ok(self)

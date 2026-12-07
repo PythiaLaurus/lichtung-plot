@@ -19,7 +19,7 @@ use crate::{
 use DataRole as Role;
 
 impl PlotDescription {
-    pub(super) fn renew_role(&mut self, role: DataRole) {
+    pub(crate) fn renew_role(&mut self, role: DataRole) {
         self.payload_mut()
             .binding_revisions
             .insert(role, InstanceId::new());
@@ -666,7 +666,7 @@ impl<'a> RoleInventory<'a> {
         ] {
             self.alpha(role, target);
         }
-        if let Some(pc) = &plot.payload.point_color {
+        if let Some(pc) = plot.point_color_spec() {
             match pc {
                 crate::scales::ColorChannel::Numeric { values, .. } => {
                     self.numeric(Role::PointColor, values);
@@ -679,10 +679,10 @@ impl<'a> RoleInventory<'a> {
                 | crate::scales::ColorChannel::Fixed(_) => {}
             }
         }
-        if let Some((ps, _)) = &plot.payload.point_size {
+        if let Some((ps, _)) = plot.point_size_spec() {
             self.numeric(Role::PointSize, ps);
         }
-        if let Some((lw, _)) = &plot.payload.line_width {
+        if let Some((lw, _)) = plot.line_width_spec() {
             self.numeric(Role::LineWidth, lw);
         }
     }

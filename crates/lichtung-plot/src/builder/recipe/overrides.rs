@@ -22,6 +22,7 @@ use std::sync::Arc;
 use toml_edit::{Array, InlineTable, Item, TableLike, Value};
 
 use crate::alpha::AlphaEncoding;
+use crate::builder::description::{LineWidthDeclaration, PointSizeDeclaration};
 use crate::builder::{AddedLayerEntry, PlotDescription};
 use crate::coordinates::space::Affine2D;
 use crate::coordinates::{
@@ -30,8 +31,8 @@ use crate::coordinates::{
 };
 use crate::data::{AxisValues, GroupKey, InstanceId, RawKey};
 use crate::elements::model::{
-    ElementEditField, ElementRole, ElementSelection, ElementSide, LocalEditRecord, MemberKey,
-    MemberKeyValue, OverrideKey,
+    ElementEdit, ElementEditField, ElementEditValue, ElementRole, ElementSelection, ElementSide,
+    LocalEditRecord, MemberKey, MemberKeyValue, OverrideKey,
 };
 use crate::elements::overlay::{DomainUse, ViewTarget};
 use crate::elements::path::{AngleUnit, ArcEnd, CurveShape, Geometry2D, Path2D, PathCommand};
@@ -2500,7 +2501,10 @@ fn encode_inline_color_channel(ch: &ColorChannel) -> Result<Value> {
             if units.iter().any(Option::is_some) {
                 let mut uarr = Array::new();
                 for u in units {
-                    uarr.push(Value::from(u.as_deref().unwrap_or("")));
+                    match u {
+                        Some(s) => uarr.push(Value::from(s.as_str())),
+                        None => uarr.push(Value::from(false)),
+                    }
                 }
                 t.insert("units", Value::from(uarr));
             }
@@ -2557,8 +2561,14 @@ fn decode_inline_color_channel(item: &Item) -> Result<ColorChannel> {
             if let Some(u) = t.get("units") {
                 let uvec = array_items(u)?
                     .map(|s| {
-                        let st = s.as_str().ok_or_else(|| invalid("unit must be string"))?;
-                        Ok((!st.is_empty()).then(|| st.to_owned()))
+                        if s.as_bool() == Some(false) {
+                            Ok(None)
+                        } else {
+                            let st = s
+                                .as_str()
+                                .ok_or_else(|| invalid("unit must be string or false"))?;
+                            Ok(Some(st.to_owned()))
+                        }
                     })
                     .collect::<Result<Vec<_>>>()?;
                 ch = ch.component_units(uvec)?;
@@ -2673,7 +2683,9 @@ impl PendingAddedLayer {
                     color_offset,
                     from_read_element,
                 };
-                sci.source.payload_mut().primary_visible = sci.visible;
+                if !sci.visible && sci.source.primary_visible_override().is_none() {
+                    sci.source.set_primary_visible(Some(false));
+                }
                 Ok(AddedLayerEntry::scientific(slot, sci))
             }
         }
@@ -3978,11 +3990,11 @@ pub(crate) fn capture_element_overrides(
                 if let Some(s) = side {
                     sel.insert("side", Value::from(s.as_str()));
                 }
+                let sort_key = sel.to_string();
                 let mut row = InlineTable::new();
                 row.insert("selector", Value::from(sel));
                 row.insert("properties", Value::from(props));
-                let v = Value::from(row);
-                rows.push((v.to_string(), v));
+                rows.push((sort_key, Value::from(row)));
             }
         }
     }
@@ -4200,206 +4212,260 @@ fn resolve_element_at_path<'a>(elements: &'a [Element], path: &[usize]) -> Optio
     }
 }
 
+fn record_field_to_edit(rec: &LocalEditRecord, field: ElementEditField) -> Option<ElementEdit> {
+    use ElementEditField as F;
+    use ElementEditValue as V;
+    let value = match field {
+        F::PointColor => V::ColorChannel(rec.point_color.clone()?),
+        F::PointSize => {
+            if let Some((vals, sc)) = &rec.point_size_mapped {
+                V::SizeMapped(vals.clone(), sc.clone())
+            } else {
+                V::Float(rec.point_size?)
+            }
+        }
+        F::PointShape => V::PointShape(rec.point_shape.clone()?),
+        F::PointAlpha => V::Alpha(rec.point_alpha.clone()?),
+        F::PointOutline => {
+            if matches!(rec.point_outline, StyleOverride::Inherited) {
+                return None;
+            }
+            V::StrokeOverride(rec.point_outline.clone())
+        }
+        F::Stroke => {
+            if matches!(rec.stroke, StyleOverride::Inherited) {
+                return None;
+            }
+            V::StrokeOverride(rec.stroke.clone())
+        }
+        F::LineColor => V::ColorChannel(rec.line_color.clone()?),
+        F::LineWidth => {
+            if let Some((vals, sc)) = &rec.line_width_mapped {
+                V::WidthMapped(vals.clone(), sc.clone())
+            } else {
+                V::Float(rec.line_width?)
+            }
+        }
+        F::LinePattern => V::LinePattern(rec.line_pattern.clone()?),
+        F::LineAlpha => V::Alpha(rec.line_alpha.clone()?),
+        F::Fill => {
+            if matches!(rec.fill, StyleOverride::Inherited) {
+                return None;
+            }
+            V::PaintOverride(rec.fill.clone())
+        }
+        F::FillColor => V::ColorChannel(rec.fill_color.clone()?),
+        F::FillPattern => V::Paint(rec.fill_pattern.clone()?),
+        F::FillAlpha => V::Alpha(rec.fill_alpha.clone()?),
+        F::Outline => {
+            if matches!(rec.outline, StyleOverride::Inherited) {
+                return None;
+            }
+            V::StrokeOverride(rec.outline.clone())
+        }
+        F::EdgeColor => V::ColorChannel(rec.edge_color.clone()?),
+        F::EdgeWidth => V::Float(rec.edge_width?),
+        F::EdgeAlpha => V::Alpha(rec.edge_alpha.clone()?),
+        F::TextColor => V::ColorChannel(rec.text_color.clone()?),
+        F::TextAlpha => V::Alpha(rec.text_alpha.clone()?),
+        F::FontSize => V::Float(rec.font_size?),
+        F::Rotation => V::Float(rec.rotation?),
+        F::HatchSpacing => V::Float(rec.hatch_spacing?),
+        F::Visible => V::Bool(rec.visible?),
+        F::LineCap => V::LineCap(rec.line_cap?),
+        F::LineJoin => V::LineJoin(rec.line_join?),
+        F::MiterLimit => V::Float(rec.miter_limit?),
+        F::FillRule => V::FillRule(rec.fill_rule?),
+        F::PathEffects => V::PathEffects(rec.path_effects.clone()?),
+        F::Opacity => V::Float(rec.opacity?),
+        F::Blend => V::Blend(rec.blend?),
+        F::Isolation => V::Isolation(rec.isolation?),
+        F::TextStyle => V::TextStyle(rec.text_style.clone()?),
+        F::Family => V::Family(rec.family.clone()?),
+        F::Weight => V::Weight(rec.weight?),
+        F::LineHeight => V::Float(rec.line_height?),
+        F::TextLayout => V::TextLayout(rec.text_layout.clone()?),
+        F::PointLayerColor => V::Color(rec.point_layer_color?),
+        F::PointLayerRadius => V::U32(rec.point_layer_radius?),
+        F::PointLayerAlpha => V::Float(rec.point_layer_alpha?),
+        F::SignificanceMarkStyle => V::SignificanceMarkStyle(rec.significance_mark_style?),
+        F::BarWidth => V::Float(rec.bar_width?),
+        F::BodyWidth => V::Float(rec.body_width?),
+        F::Arrow => V::Arrow(rec.arrow?),
+        F::BracketDepthPx => V::Float(rec.bracket_depth_px?),
+        F::BracketOffsetPx => V::Float(rec.bracket_offset_px?),
+        F::Text => V::Text(rec.text.clone()?),
+        F::TextAnchor => V::Anchor(rec.text_anchor?),
+        F::TextOffset => V::Offset(rec.text_offset?),
+        F::Transform => V::Transform(rec.transform.clone()?),
+        F::PlacementAnchor => V::Anchor(rec.placement_anchor?),
+        F::PlacementOffset => V::Offset(rec.placement_offset?),
+        F::Clip => V::Clip(rec.clip.clone()?),
+    };
+    Some(ElementEdit { field, value })
+}
+
+enum OverrideTargetKind {
+    PrimaryRoot,
+    PrimaryChild {
+        role: ElementRole,
+        side: Option<ElementSide>,
+    },
+    ScientificRoot {
+        vec_idx: usize,
+    },
+    ScientificChild {
+        vec_idx: usize,
+        role: ElementRole,
+        side: Option<ElementSide>,
+    },
+    AuthoredRoot {
+        vec_idx: usize,
+    },
+    AuthoredElement {
+        vec_idx: usize,
+        path: Vec<usize>,
+    },
+    PointLayer {
+        vec_idx: usize,
+    },
+    BarPointLayer {
+        vec_idx: usize,
+    },
+}
+
 /// Validate and atomically install portable `element_overrides` onto a rebuilt or style-targeted
 /// [`PlotDescription`].
 pub(crate) fn apply_element_overrides(
     desc: &mut PlotDescription,
     entries: Vec<PortableOverrideEntry>,
 ) -> Result<()> {
+    type TargetKind = OverrideTargetKind;
     if entries.is_empty() {
         return Ok(());
     }
-    let mut staged = desc.payload.element_overrides.clone();
-    let mut sci_staged: std::collections::HashMap<
-        usize,
-        Vec<(OverrideKey, LocalEditRecord, Option<bool>)>,
-    > = std::collections::HashMap::new();
-    let mut sync_sig_style = None;
+
+    let mut staged_desc = desc.clone();
     for entry in entries {
         let sel = &entry.selector;
         if let Some(panel) = &sel.panel {
-            desc.check_panel(panel.steps())?;
+            staged_desc.check_panel(panel.steps())?;
         }
         let is_selected = sel.selection.is_some();
-        let (instance, allowed_fields, row_count, source_rows, group_keys, member_kind_target) =
-            match &sel.layer {
-                LayerAddress::Primary => {
-                    if !desc.payload.primary_present {
+        let is_scoped = is_selected || sel.panel.is_some();
+
+        let (
+            target_kind,
+            instance,
+            allowed_fields,
+            row_count,
+            source_rows,
+            group_keys,
+            member_kind_target,
+        ) = match &sel.layer {
+            LayerAddress::Primary => {
+                if !staged_desc.payload.primary_present {
+                    return Err(Error::Data(
+                        "element_overrides selector targets removed primary layer".into(),
+                    ));
+                }
+                let rc = staged_desc.payload.input.len();
+                let sr = staged_desc.payload.source_rows.clone();
+                let (_, gkeys) = crate::elements::ops::primary_group_keys(&staged_desc);
+                if let Some(role) = sel.role {
+                    let rel = sel.panel.as_ref().map_or(&[][..], PanelPath::steps);
+                    let active =
+                        crate::elements::ops::active_primary_children_in(&staged_desc, rel);
+                    if !active.iter().any(|&(r, s, _)| r == role && s == sel.side) {
                         return Err(Error::Data(
-                            "element_overrides selector targets removed primary layer".into(),
+                            format!(
+                                "element_overrides selector role '{}' (side {:?}) is not active on this {} plot",
+                                role.as_str(),
+                                sel.side,
+                                staged_desc.kind().name()
+                            )
+                            .into(),
                         ));
                     }
-                    let rc = desc.payload.input.len();
-                    let sr = desc.payload.source_rows.as_ref();
-                    let (_, gkeys) = crate::elements::ops::primary_group_keys(desc);
-                    if let Some(role) = sel.role {
-                        let rel = sel.panel.as_ref().map_or(&[][..], PanelPath::steps);
-                        let active = crate::elements::ops::active_primary_children_in(desc, rel);
-                        if !active.iter().any(|&(r, s, _)| r == role && s == sel.side) {
-                            return Err(Error::Data(
-                                format!(
-                                    "element_overrides selector role '{}' (side {:?}) is not active on this {} plot",
-                                    role.as_str(),
-                                    sel.side,
-                                    desc.kind().name()
-                                )
-                                .into(),
-                            ));
-                        }
-                        let cid = desc
-                            .payload
-                            .primary_child_ids
-                            .get(role, sel.side, 0)
-                            .ok_or_else(|| {
-                                Error::Data(
-                                    format!(
-                                        "element_overrides selector role '{}' (side {:?}) has no primary slot",
-                                        role.as_str(),
-                                        sel.side
-                                    )
-                                    .into(),
-                                )
-                            })?
-                            .clone();
-                        let allowed = crate::elements::ops::editable_fields_for_primary_role(
-                            desc,
-                            role,
-                            is_selected,
-                        );
-                        (cid, allowed, rc, sr, gkeys, Some(role))
-                    } else {
-                        if sel.side.is_some() {
-                            return Err(Error::Data(
-                                "element_overrides selector 'side' requires a child 'role'".into(),
-                            ));
-                        }
-                        let allowed = crate::elements::ops::editable_fields_for_primary_role(
-                            desc,
-                            ElementRole::Layer,
-                            is_selected,
-                        );
-                        (desc.identity.clone(), allowed, rc, sr, gkeys, None)
-                    }
-                }
-                LayerAddress::AddedSlot(slot) => {
-                    if let Some(ae) = desc.payload.added_layers.iter().find(|e| e.slot == *slot) {
-                        match &ae.content {
-                            crate::builder::AddedLayerContent::Authored(layer) => {
-                                let rc = layer.row_count().unwrap_or(0);
-                                let sr = layer.source_rows.as_ref();
-                                let (_, gkeys) = crate::elements::ops::collect_group_keys(
-                                    layer.hue.as_ref(),
-                                    layer.group.as_ref(),
-                                    None,
-                                );
-                                if sel.element_path.is_empty() {
-                                    let allowed = crate::elements::ops::editable_fields_for_role(
-                                        ElementRole::Layer,
-                                    );
-                                    (layer.id.clone(), allowed, rc, sr, gkeys, None)
-                                } else {
-                                    let el =
-                                        resolve_element_at_path(&layer.elements, &sel.element_path)
-                                            .ok_or_else(|| {
-                                                Error::Data(
-                                                    format!(
-                                                        "element_overrides selector element_path {:?} does not exist in layer slot {slot}",
-                                                        sel.element_path
-                                                    )
-                                                    .into(),
-                                                )
-                                            })?;
-                                    let allowed =
-                                        crate::elements::ops::editable_fields_for_role(el.role());
-                                    (el.id.clone(), allowed, rc, sr, gkeys, None)
-                                }
-                            }
-                            crate::builder::AddedLayerContent::Scientific(sci) => {
-                                resolve_scientific_override_target(
-                                    &sci.source,
-                                    sel,
-                                    is_selected,
-                                    &format!("layer slot {slot}"),
-                                )?
-                            }
-                        }
-                    } else if let Some(pos) = desc
+                    let cid = staged_desc
                         .payload
-                        .point_layer_slots
-                        .iter()
-                        .position(|&s| s == *slot)
-                    {
-                        let pl = &desc.payload.point_layers[pos];
-                        let allowed = vec![
-                            ElementEditField::Visible,
-                            ElementEditField::PointLayerColor,
-                            ElementEditField::PointLayerRadius,
-                            ElementEditField::PointLayerAlpha,
-                            ElementEditField::PointColor,
-                            ElementEditField::PointSize,
-                            ElementEditField::Opacity,
-                        ];
-                        (
-                            pl.identity.clone(),
-                            allowed,
-                            pl.x.len(),
-                            None,
-                            Vec::new(),
-                            None,
-                        )
-                    } else if let Some(pos) = desc
-                        .payload
-                        .bar_point_layer_slots
-                        .iter()
-                        .position(|&s| s == *slot)
-                    {
-                        let bpl = &desc.payload.bar_point_layers[pos];
-                        let (_, gkeys) = crate::elements::ops::collect_group_keys(
-                            None,
-                            None,
-                            bpl.series_values(),
-                        );
-                        let allowed = vec![
-                            ElementEditField::Visible,
-                            ElementEditField::PointLayerColor,
-                            ElementEditField::PointLayerRadius,
-                            ElementEditField::PointColor,
-                            ElementEditField::PointSize,
-                            ElementEditField::Opacity,
-                        ];
-                        (
-                            bpl.identity.clone(),
-                            allowed,
-                            bpl.values().len(),
-                            None,
-                            gkeys,
-                            None,
-                        )
-                    } else {
-                        return Err(Error::Data(
-                            format!("element_overrides selector layer slot {slot} does not exist")
-                                .into(),
-                        ));
-                    }
-                }
-                LayerAddress::AddedName(name) => {
-                    let ae = desc
-                        .payload
-                        .added_layers
-                        .iter()
-                        .find(|e| e.name() == Some(name.as_str()))
+                        .primary_child_ids
+                        .get(role, sel.side, 0)
                         .ok_or_else(|| {
                             Error::Data(
                                 format!(
-                                    "element_overrides selector named layer {name:?} does not exist"
+                                    "element_overrides selector role '{}' (side {:?}) has no primary slot",
+                                    role.as_str(),
+                                    sel.side
                                 )
                                 .into(),
                             )
-                        })?;
-                    match &ae.content {
+                        })?
+                        .clone();
+                    let allowed = crate::elements::ops::editable_fields_for_primary_role(
+                        &staged_desc,
+                        role,
+                        is_selected,
+                    );
+                    (
+                        TargetKind::PrimaryChild {
+                            role,
+                            side: sel.side,
+                        },
+                        cid,
+                        allowed,
+                        rc,
+                        sr,
+                        gkeys,
+                        Some(role),
+                    )
+                } else {
+                    if sel.side.is_some() {
+                        return Err(Error::Data(
+                            "element_overrides selector 'side' requires a child 'role'".into(),
+                        ));
+                    }
+                    let mut allowed = crate::elements::ops::editable_fields_for_primary_role(
+                        &staged_desc,
+                        ElementRole::Layer,
+                        is_selected,
+                    );
+                    for (t, f) in [
+                        (
+                            crate::alpha::AlphaTarget::Point,
+                            ElementEditField::PointAlpha,
+                        ),
+                        (crate::alpha::AlphaTarget::Line, ElementEditField::LineAlpha),
+                        (crate::alpha::AlphaTarget::Fill, ElementEditField::FillAlpha),
+                    ] {
+                        if staged_desc.alpha_role_ownership(t)
+                            == crate::builder::alpha::AlphaRoleOwnership::JointRoot
+                        {
+                            allowed.push(f);
+                        }
+                    }
+                    (
+                        TargetKind::PrimaryRoot,
+                        staged_desc.identity.clone(),
+                        allowed,
+                        rc,
+                        sr,
+                        gkeys,
+                        None,
+                    )
+                }
+            }
+            LayerAddress::AddedSlot(slot) => {
+                if let Some(vec_idx) = staged_desc
+                    .payload
+                    .added_layers
+                    .iter()
+                    .position(|e| e.slot == *slot)
+                {
+                    match &staged_desc.payload.added_layers[vec_idx].content {
                         crate::builder::AddedLayerContent::Authored(layer) => {
                             let rc = layer.row_count().unwrap_or(0);
-                            let sr = layer.source_rows.as_ref();
+                            let sr = layer.source_rows.clone();
                             let (_, gkeys) = crate::elements::ops::collect_group_keys(
                                 layer.hue.as_ref(),
                                 layer.group.as_ref(),
@@ -4409,14 +4475,22 @@ pub(crate) fn apply_element_overrides(
                                 let allowed = crate::elements::ops::editable_fields_for_role(
                                     ElementRole::Layer,
                                 );
-                                (layer.id.clone(), allowed, rc, sr, gkeys, None)
+                                (
+                                    TargetKind::AuthoredRoot { vec_idx },
+                                    layer.id.clone(),
+                                    allowed,
+                                    rc,
+                                    sr,
+                                    gkeys,
+                                    None,
+                                )
                             } else {
                                 let el =
                                     resolve_element_at_path(&layer.elements, &sel.element_path)
                                         .ok_or_else(|| {
                                             Error::Data(
                                                 format!(
-                                                    "element_overrides selector element_path {:?} does not exist in layer {name:?}",
+                                                    "element_overrides selector element_path {:?} does not exist in layer slot {slot}",
                                                     sel.element_path
                                                 )
                                                 .into(),
@@ -4424,25 +4498,215 @@ pub(crate) fn apply_element_overrides(
                                         })?;
                                 let allowed =
                                     crate::elements::ops::editable_fields_for_role(el.role());
-                                (el.id.clone(), allowed, rc, sr, gkeys, None)
+                                (
+                                    TargetKind::AuthoredElement {
+                                        vec_idx,
+                                        path: sel.element_path.clone(),
+                                    },
+                                    el.id.clone(),
+                                    allowed,
+                                    rc,
+                                    sr,
+                                    gkeys,
+                                    None,
+                                )
                             }
                         }
                         crate::builder::AddedLayerContent::Scientific(sci) => {
+                            let (id, mut allowed, rc, sr, gkeys, mkt) =
+                                resolve_scientific_override_target(
+                                    &sci.source,
+                                    sel,
+                                    is_selected,
+                                    &format!("layer slot {slot}"),
+                                )?;
+                            let tk = if let Some(role) = sel.role {
+                                TargetKind::ScientificChild {
+                                    vec_idx,
+                                    role,
+                                    side: sel.side,
+                                }
+                            } else {
+                                for (t, f) in [
+                                    (
+                                        crate::alpha::AlphaTarget::Point,
+                                        ElementEditField::PointAlpha,
+                                    ),
+                                    (crate::alpha::AlphaTarget::Line, ElementEditField::LineAlpha),
+                                    (crate::alpha::AlphaTarget::Fill, ElementEditField::FillAlpha),
+                                ] {
+                                    if sci.source.alpha_role_ownership(t)
+                                        == crate::builder::alpha::AlphaRoleOwnership::JointRoot
+                                    {
+                                        allowed.push(f);
+                                    }
+                                }
+                                TargetKind::ScientificRoot { vec_idx }
+                            };
+                            (tk, id, allowed, rc, sr.cloned(), gkeys, mkt)
+                        }
+                    }
+                } else if let Some(pos) = staged_desc
+                    .payload
+                    .point_layer_slots
+                    .iter()
+                    .position(|&s| s == *slot)
+                {
+                    let pl = &staged_desc.payload.point_layers[pos];
+                    let allowed = vec![
+                        ElementEditField::Visible,
+                        ElementEditField::TextLayout,
+                        ElementEditField::PointLayerColor,
+                        ElementEditField::PointLayerRadius,
+                        ElementEditField::PointLayerAlpha,
+                        ElementEditField::PointColor,
+                        ElementEditField::PointSize,
+                        ElementEditField::Opacity,
+                    ];
+                    (
+                        TargetKind::PointLayer { vec_idx: pos },
+                        pl.identity.clone(),
+                        allowed,
+                        pl.x.len(),
+                        None,
+                        Vec::new(),
+                        None,
+                    )
+                } else if let Some(pos) = staged_desc
+                    .payload
+                    .bar_point_layer_slots
+                    .iter()
+                    .position(|&s| s == *slot)
+                {
+                    let bpl = &staged_desc.payload.bar_point_layers[pos];
+                    let (_, gkeys) =
+                        crate::elements::ops::collect_group_keys(None, None, bpl.series_values());
+                    let allowed = vec![
+                        ElementEditField::Visible,
+                        ElementEditField::PointLayerColor,
+                        ElementEditField::PointLayerRadius,
+                        ElementEditField::PointColor,
+                        ElementEditField::PointSize,
+                        ElementEditField::Opacity,
+                    ];
+                    (
+                        TargetKind::BarPointLayer { vec_idx: pos },
+                        bpl.identity.clone(),
+                        allowed,
+                        bpl.values().len(),
+                        None,
+                        gkeys,
+                        None,
+                    )
+                } else {
+                    return Err(Error::Data(
+                        format!("element_overrides selector layer slot {slot} does not exist")
+                            .into(),
+                    ));
+                }
+            }
+            LayerAddress::AddedName(name) => {
+                let vec_idx = staged_desc
+                    .payload
+                    .added_layers
+                    .iter()
+                    .position(|e| e.name() == Some(name.as_str()))
+                    .ok_or_else(|| {
+                        Error::Data(
+                            format!(
+                                "element_overrides selector named layer {name:?} does not exist"
+                            )
+                            .into(),
+                        )
+                    })?;
+                match &staged_desc.payload.added_layers[vec_idx].content {
+                    crate::builder::AddedLayerContent::Authored(layer) => {
+                        let rc = layer.row_count().unwrap_or(0);
+                        let sr = layer.source_rows.clone();
+                        let (_, gkeys) = crate::elements::ops::collect_group_keys(
+                            layer.hue.as_ref(),
+                            layer.group.as_ref(),
+                            None,
+                        );
+                        if sel.element_path.is_empty() {
+                            let allowed =
+                                crate::elements::ops::editable_fields_for_role(ElementRole::Layer);
+                            (
+                                TargetKind::AuthoredRoot { vec_idx },
+                                layer.id.clone(),
+                                allowed,
+                                rc,
+                                sr,
+                                gkeys,
+                                None,
+                            )
+                        } else {
+                            let el = resolve_element_at_path(&layer.elements, &sel.element_path)
+                                .ok_or_else(|| {
+                                    Error::Data(
+                                        format!(
+                                            "element_overrides selector element_path {:?} does not exist in layer {name:?}",
+                                            sel.element_path
+                                        )
+                                        .into(),
+                                    )
+                                })?;
+                            let allowed = crate::elements::ops::editable_fields_for_role(el.role());
+                            (
+                                TargetKind::AuthoredElement {
+                                    vec_idx,
+                                    path: sel.element_path.clone(),
+                                },
+                                el.id.clone(),
+                                allowed,
+                                rc,
+                                sr,
+                                gkeys,
+                                None,
+                            )
+                        }
+                    }
+                    crate::builder::AddedLayerContent::Scientific(sci) => {
+                        let (id, mut allowed, rc, sr, gkeys, mkt) =
                             resolve_scientific_override_target(
                                 &sci.source,
                                 sel,
                                 is_selected,
                                 &format!("layer {name:?}"),
-                            )?
-                        }
+                            )?;
+                        let tk = if let Some(role) = sel.role {
+                            TargetKind::ScientificChild {
+                                vec_idx,
+                                role,
+                                side: sel.side,
+                            }
+                        } else {
+                            for (t, f) in [
+                                (
+                                    crate::alpha::AlphaTarget::Point,
+                                    ElementEditField::PointAlpha,
+                                ),
+                                (crate::alpha::AlphaTarget::Line, ElementEditField::LineAlpha),
+                                (crate::alpha::AlphaTarget::Fill, ElementEditField::FillAlpha),
+                            ] {
+                                if sci.source.alpha_role_ownership(t)
+                                    == crate::builder::alpha::AlphaRoleOwnership::JointRoot
+                                {
+                                    allowed.push(f);
+                                }
+                            }
+                            TargetKind::ScientificRoot { vec_idx }
+                        };
+                        (tk, id, allowed, rc, sr.cloned(), gkeys, mkt)
                     }
                 }
-            };
+            }
+        };
 
         if let Some(selection) = &sel.selection {
             match selection {
                 ElementSelection::RowId(id) => {
-                    let Some(sr) = source_rows else {
+                    let Some(sr) = source_rows.as_ref() else {
                         return Err(Error::Data(
                             format!(
                                 "element_overrides selector row_id {id} requires bound source_rows on the target layer"
@@ -4485,9 +4749,19 @@ pub(crate) fn apply_element_overrides(
                     }
                 }
                 ElementSelection::Member(mk) => {
+                    let member_desc = match &target_kind {
+                        TargetKind::ScientificRoot { vec_idx }
+                        | TargetKind::ScientificChild { vec_idx, .. } => {
+                            &staged_desc.payload.added_layers[*vec_idx]
+                                .as_scientific()
+                                .expect("scientific layer")
+                                .source
+                        }
+                        _ => &staged_desc,
+                    };
                     let allowed_kinds = member_kind_target.map_or_else(
                         || vec![crate::elements::MemberKind::Index],
-                        |r| crate::elements::ops::member_kinds_for_primary(desc.kind(), r),
+                        |r| crate::elements::ops::member_kinds_for_primary(member_desc.kind(), r),
                     );
                     if !allowed_kinds.contains(&mk.kind()) {
                         return Err(Error::Data(
@@ -4500,7 +4774,7 @@ pub(crate) fn apply_element_overrides(
                     }
                     if let Some(r) = member_kind_target {
                         crate::elements::ops::validate_primary_member_key(
-                            desc,
+                            member_desc,
                             r,
                             row_count,
                             &group_keys,
@@ -4523,64 +4797,164 @@ pub(crate) fn apply_element_overrides(
             }
         }
 
-        if sel.role == Some(ElementRole::Significance) {
-            if let Some(ref sms) = entry.record.significance_mark_style {
-                sync_sig_style = Some(*sms);
+        let edits: Vec<ElementEdit> = entry
+            .set_fields
+            .iter()
+            .filter_map(|&f| record_field_to_edit(&entry.record, f))
+            .collect();
+
+        if is_scoped {
+            for ed in &edits {
+                if crate::elements::ops::edit_is_mapped(ed) {
+                    return Err(Error::Data(
+                        format!(
+                            "element_overrides mapped channel '{}' is not allowed on a member-selected or panel-occurrence selector",
+                            ed.field.as_str()
+                        )
+                        .into(),
+                    ));
+                }
             }
+            let okey = OverrideKey {
+                instance,
+                occurrence: sel.panel.clone(),
+                selection: sel.selection.clone(),
+            };
+            match target_kind {
+                TargetKind::ScientificRoot { vec_idx }
+                | TargetKind::ScientificChild { vec_idx, .. } => {
+                    staged_desc.payload_mut().added_layers[vec_idx]
+                        .as_scientific_mut()
+                        .expect("scientific layer")
+                        .source
+                        .payload_mut()
+                        .element_overrides
+                        .entry(okey)
+                        .or_default()
+                        .merge_from(&entry.record);
+                }
+                _ => {
+                    staged_desc
+                        .payload_mut()
+                        .element_overrides
+                        .entry(okey)
+                        .or_default()
+                        .merge_from(&entry.record);
+                }
+            }
+            continue;
         }
 
-        let okey = OverrideKey {
-            instance,
-            occurrence: sel.panel.clone(),
-            selection: sel.selection.clone(),
-        };
-        let sci_slot = match &sel.layer {
-            LayerAddress::AddedSlot(slot) => desc
-                .payload
-                .added_layers
-                .iter()
-                .position(|e| e.slot == *slot && e.as_scientific().is_some()),
-            LayerAddress::AddedName(name) => desc
-                .payload
-                .added_layers
-                .iter()
-                .position(|e| e.name() == Some(name.as_str()) && e.as_scientific().is_some()),
-            LayerAddress::Primary => None,
-        };
-        if let Some(vec_idx) = sci_slot {
-            let root_vis = (sel.role.is_none() && sel.selection.is_none() && sel.panel.is_none())
-                .then_some(entry.record.visible)
-                .flatten();
-            sci_staged
-                .entry(vec_idx)
-                .or_default()
-                .push((okey, entry.record.clone(), root_vis));
-        } else {
-            staged.entry(okey).or_default().merge_from(&entry.record);
+        // Whole-declaration override entry: route through the single authoritative declaration
+        // editors so native-owned fields never dual-write into `element_overrides`.
+        match target_kind {
+            TargetKind::PrimaryRoot => {
+                let placement = staged_desc.identity.clone();
+                for ed in &edits {
+                    crate::elements::ops::validate_primary_root_edit(&staged_desc, ed)?;
+                    crate::elements::ops::apply_primary_root_edit(
+                        &mut staged_desc,
+                        &placement,
+                        ed,
+                    )?;
+                }
+            }
+            TargetKind::PrimaryChild { role, side } => {
+                for ed in &edits {
+                    crate::elements::ops::validate_primary_child_edit(&staged_desc, role, ed)?;
+                    crate::elements::ops::apply_primary_child_edit(
+                        &mut staged_desc,
+                        role,
+                        side,
+                        &instance,
+                        ed,
+                    )?;
+                }
+            }
+            TargetKind::ScientificRoot { vec_idx } => {
+                for ed in &edits {
+                    let sci = staged_desc.payload_mut().added_layers[vec_idx]
+                        .as_scientific_mut()
+                        .expect("scientific layer");
+                    crate::elements::ops::validate_primary_root_edit(&sci.source, ed)?;
+                    let sid = sci.source.identity.clone();
+                    match (ed.field, &ed.value) {
+                        (ElementEditField::Visible, ElementEditValue::Bool(b)) => {
+                            sci.set_visible(Some(*b));
+                        }
+                        (ElementEditField::Clip, ElementEditValue::Clip(c)) => {
+                            sci.clip = Some(c.clone());
+                        }
+                        _ => {
+                            crate::elements::ops::apply_primary_root_edit(
+                                &mut sci.source,
+                                &sid,
+                                ed,
+                            )?;
+                        }
+                    }
+                }
+            }
+            TargetKind::ScientificChild {
+                vec_idx,
+                role,
+                side,
+            } => {
+                let sci = staged_desc.payload_mut().added_layers[vec_idx]
+                    .as_scientific_mut()
+                    .expect("scientific layer");
+                for ed in &edits {
+                    crate::elements::ops::validate_primary_child_edit(&sci.source, role, ed)?;
+                    crate::elements::ops::apply_primary_child_edit(
+                        &mut sci.source,
+                        role,
+                        side,
+                        &instance,
+                        ed,
+                    )?;
+                }
+            }
+            TargetKind::AuthoredRoot { vec_idx } => {
+                for ed in &edits {
+                    crate::elements::ops::apply_authored_root_edit(&mut staged_desc, vec_idx, ed)?;
+                }
+            }
+            TargetKind::AuthoredElement { vec_idx, path } => {
+                for ed in &edits {
+                    crate::elements::ops::apply_authored_element_edit(
+                        &mut staged_desc,
+                        vec_idx,
+                        &path,
+                        ed,
+                    )?;
+                }
+            }
+            TargetKind::PointLayer { vec_idx } => {
+                for ed in &edits {
+                    crate::elements::ops::apply_point_layer_edit(&mut staged_desc, vec_idx, ed);
+                }
+            }
+            TargetKind::BarPointLayer { vec_idx } => {
+                for ed in &edits {
+                    crate::elements::ops::apply_bar_point_layer_edit(&mut staged_desc, vec_idx, ed);
+                }
+            }
         }
     }
 
-    desc.payload_mut().element_overrides = staged;
-    for (vec_idx, items) in sci_staged {
-        let sci = desc.payload_mut().added_layers[vec_idx]
-            .as_scientific_mut()
-            .expect("scientific layer");
-        for (okey, rec, root_vis) in items {
-            if let Some(vis) = root_vis {
-                sci.visible = vis;
-                sci.source.payload_mut().primary_visible = vis;
-            }
+    staged_desc
+        .payload_mut()
+        .element_overrides
+        .retain(|_, r| !r.is_empty());
+    for entry in &mut staged_desc.payload_mut().added_layers {
+        if let Some(sci) = entry.as_scientific_mut() {
             sci.source
                 .payload_mut()
                 .element_overrides
-                .entry(okey)
-                .or_default()
-                .merge_from(&rec);
+                .retain(|_, r| !r.is_empty());
         }
     }
-    if let Some(sms) = sync_sig_style {
-        desc.significance_mark_style = Some(sms);
-    }
+    *desc = staged_desc;
     Ok(())
 }
 
@@ -4678,19 +5052,21 @@ pub(crate) fn element_overrides_schema(_ctx: &mut Schema) -> serde_json::Value {
 }
 
 /// Project a full-recipe `element_overrides` array into style-only declaration overrides.
-pub(crate) fn project_style_overrides(item: &Item) -> Result<Option<Value>> {
-    let entries = decode_element_overrides(item, false)?;
-    let mut arr = Array::new();
-    for entry in entries {
+pub(crate) fn project_style_overrides_from_source(source: &dyn TableLike) -> Result<Option<Value>> {
+    let mut rows: Vec<(String, Value)> = Vec::new();
+    let push_entry = |rows: &mut Vec<(String, Value)>,
+                      layer_addr: LayerAddress,
+                      entry: PortableOverrideEntry|
+     -> Result<()> {
         if entry.selector.selection.is_some() || entry.selector.panel.is_some() {
-            continue;
+            return Ok(());
         }
         let props = encode_local_record(&entry.record, true)?;
         if props.is_empty() {
-            continue;
+            return Ok(());
         }
         let mut sel = InlineTable::new();
-        match entry.selector.layer {
+        match layer_addr {
             LayerAddress::Primary => {
                 sel.insert("layer", Value::from("primary"));
             }
@@ -4716,12 +5092,58 @@ pub(crate) fn project_style_overrides(item: &Item) -> Result<Option<Value>> {
             }
             sel.insert("element_path", Value::from(pa));
         }
+        let sort_key = sel.to_string();
         let mut row = InlineTable::new();
         row.insert("selector", Value::from(sel));
         row.insert("properties", Value::from(props));
-        arr.push(Value::from(row));
+        rows.push((sort_key, Value::from(row)));
+        Ok(())
+    };
+    if let Some(added) = source.get("added_layers") {
+        for (idx, item) in array_items(added)?.enumerate() {
+            let Some(t) = item.as_table_like() else {
+                continue;
+            };
+            if t.get("kind").and_then(Item::as_str) != Some("scientific") {
+                continue;
+            }
+            let Some(plot_ov) = t
+                .get("plot")
+                .and_then(Item::as_table_like)
+                .and_then(|pt| pt.get("element_overrides"))
+            else {
+                continue;
+            };
+            let addr = if let Some(name) = t.get("name").and_then(Item::as_str) {
+                LayerAddress::AddedName(name.to_owned())
+            } else {
+                let slot = t
+                    .get("slot")
+                    .and_then(Item::as_integer)
+                    .and_then(|n| usize::try_from(n).ok())
+                    .unwrap_or(idx);
+                LayerAddress::AddedSlot(slot)
+            };
+            for entry in decode_element_overrides(plot_ov, false)? {
+                push_entry(&mut rows, addr.clone(), entry)?;
+            }
+        }
     }
-    Ok((!arr.is_empty()).then(|| Value::from(arr)))
+    if let Some(item) = source.get("element_overrides") {
+        for entry in decode_element_overrides(item, false)? {
+            let addr = entry.selector.layer.clone();
+            push_entry(&mut rows, addr, entry)?;
+        }
+    }
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut arr = Array::new();
+    for (_, v) in rows {
+        arr.push(v);
+    }
+    Ok(Some(Value::from(arr)))
 }
 
 // ── AxisOptions portable helper (FloatingAxis + `axis_in`) ───────────────────
@@ -5012,8 +5434,8 @@ pub(crate) fn capture_plot_v04(
     if !p.primary_present {
         fields.insert("primary_present", Value::from(false));
     }
-    if !p.primary_visible {
-        fields.insert("primary_visible", Value::from(false));
+    if let Some(vis) = p.primary_visible {
+        fields.insert("primary_visible", Value::from(vis));
     }
     if p.drawing_editable {
         fields.insert("drawing_editable", Value::from(true));
@@ -5040,13 +5462,20 @@ pub(crate) fn capture_plot_v04(
             capture_color_channel(ch, capture, &format!("{path}.point_color"))?,
         );
     }
-    if let Some((vals, sc)) = &p.point_size {
+    if let Some(decl) = &p.point_size {
         let mut pt = InlineTable::new();
-        pt.insert(
-            "values",
-            capture.numeric(vals, "point_size", &format!("{path}.point_size.values"))?,
-        );
-        pt.insert("scale", encode_size_scale(sc));
+        match decl {
+            PointSizeDeclaration::Fixed(r) => {
+                pt.insert("fixed", r.encode());
+            }
+            PointSizeDeclaration::Mapped(vals, sc) => {
+                pt.insert(
+                    "values",
+                    capture.numeric(vals, "point_size", &format!("{path}.point_size.values"))?,
+                );
+                pt.insert("scale", encode_size_scale(sc));
+            }
+        }
         fields.insert("point_size", Value::from(pt));
     }
     if !p.point_size_legend {
@@ -5062,13 +5491,20 @@ pub(crate) fn capture_plot_v04(
                 .map_err(|e| e.with_prefix("point_size_label_format"))?,
         );
     }
-    if let Some((vals, sc)) = &p.line_width {
+    if let Some(decl) = &p.line_width {
         let mut wt = InlineTable::new();
-        wt.insert(
-            "values",
-            capture.numeric(vals, "line_width", &format!("{path}.line_width.values"))?,
-        );
-        wt.insert("scale", encode_width_scale(sc));
+        match decl {
+            LineWidthDeclaration::Fixed(w) => {
+                wt.insert("fixed", w.encode());
+            }
+            LineWidthDeclaration::Mapped(vals, sc) => {
+                wt.insert(
+                    "values",
+                    capture.numeric(vals, "line_width", &format!("{path}.line_width.values"))?,
+                );
+                wt.insert("scale", encode_width_scale(sc));
+            }
+        }
         fields.insert("line_width", Value::from(wt));
     }
     if !p.line_width_legend {
@@ -5197,6 +5633,16 @@ pub(crate) fn capture_plot_v04(
 
 pub(crate) type ApplyV04 = Box<dyn FnOnce(&mut PlotDescription, &mut Resolver<'_>) -> Result<()>>;
 
+enum PendingPointSize<R> {
+    Fixed(f64),
+    Mapped(R, crate::scales::SizeScale),
+}
+
+enum PendingLineWidth<R> {
+    Fixed(f64),
+    Mapped(R, crate::scales::WidthScale),
+}
+
 pub(crate) fn read_plot_v04(
     fields: &dyn TableLike,
     path: &str,
@@ -5204,7 +5650,10 @@ pub(crate) fn read_plot_v04(
     requirements: &mut Vec<BindingRequirement>,
 ) -> Result<ApplyV04> {
     let primary_present = field(fields, "primary_present", Some(true))?;
-    let primary_visible = field(fields, "primary_visible", Some(true))?;
+    let primary_visible: Option<bool> = fields
+        .get("primary_visible")
+        .map(|it| bool::decode(it, None))
+        .transpose()?;
     let drawing_editable = field(fields, "drawing_editable", Some(false))?;
     let added_layers = fields
         .get("added_layers")
@@ -5236,6 +5685,18 @@ pub(crate) fn read_plot_v04(
     let point_size = fields
         .get("point_size")
         .map(|it| {
+            if it.as_table_like().is_some_and(|t| t.contains_key("fixed")) {
+                let ft = table(it, &["fixed"])?;
+                let r = num(
+                    ft.get("fixed")
+                        .ok_or_else(|| invalid("point_size missing fixed"))?,
+                    "point_size.fixed",
+                )?;
+                if !r.is_finite() || r < 0.0 {
+                    return Err(invalid("point_size.fixed must be finite and non-negative"));
+                }
+                return Ok::<_, Error>(PendingPointSize::Fixed(r));
+            }
             let mut g = Group::new(
                 it,
                 &["values", "scale", "binding"],
@@ -5251,7 +5712,7 @@ pub(crate) fn read_plot_v04(
                 .map(decode_size_scale)
                 .transpose()?
                 .unwrap_or_default();
-            Ok::<_, Error>((req, sc))
+            Ok::<_, Error>(PendingPointSize::Mapped(req, sc))
         })
         .transpose()?;
     let point_size_legend = field(fields, "point_size_legend", Some(true))?;
@@ -5263,6 +5724,18 @@ pub(crate) fn read_plot_v04(
     let line_width = fields
         .get("line_width")
         .map(|it| {
+            if it.as_table_like().is_some_and(|t| t.contains_key("fixed")) {
+                let ft = table(it, &["fixed"])?;
+                let w = num(
+                    ft.get("fixed")
+                        .ok_or_else(|| invalid("line_width missing fixed"))?,
+                    "line_width.fixed",
+                )?;
+                if !w.is_finite() || w < 0.0 {
+                    return Err(invalid("line_width.fixed must be finite and non-negative"));
+                }
+                return Ok::<_, Error>(PendingLineWidth::Fixed(w));
+            }
             let mut g = Group::new(
                 it,
                 &["values", "scale", "binding"],
@@ -5278,7 +5751,7 @@ pub(crate) fn read_plot_v04(
                 .map(decode_width_scale)
                 .transpose()?
                 .unwrap_or_default();
-            Ok::<_, Error>((req, sc))
+            Ok::<_, Error>(PendingLineWidth::Mapped(req, sc))
         })
         .transpose()?;
     let line_width_legend = field(fields, "line_width_legend", Some(true))?;
@@ -5472,10 +5945,20 @@ pub(crate) fn read_plot_v04(
     Ok(Box::new(move |desc, resolver| {
         let pc = point_color.map(|b| b(resolver)).transpose()?;
         let ps = point_size
-            .map(|(req, sc)| Ok::<_, Error>((req.numeric(resolver)?, sc)))
+            .map(|pending| match pending {
+                PendingPointSize::Fixed(r) => Ok::<_, Error>(PointSizeDeclaration::Fixed(r)),
+                PendingPointSize::Mapped(req, sc) => {
+                    Ok(PointSizeDeclaration::Mapped(req.numeric(resolver)?, sc))
+                }
+            })
             .transpose()?;
         let lw = line_width
-            .map(|(req, sc)| Ok::<_, Error>((req.numeric(resolver)?, sc)))
+            .map(|pending| match pending {
+                PendingLineWidth::Fixed(w) => Ok::<_, Error>(LineWidthDeclaration::Fixed(w)),
+                PendingLineWidth::Mapped(req, sc) => {
+                    Ok(LineWidthDeclaration::Mapped(req.numeric(resolver)?, sc))
+                }
+            })
             .transpose()?;
         let built_added_layers: Vec<AddedLayerEntry> = added_layers
             .into_iter()
@@ -5508,7 +5991,23 @@ pub(crate) fn read_plot_v04(
             p.line_width_label = line_width_label;
             p.line_width_label_format = line_width_label_format;
             p.point_shape_override = point_shape_override;
-            p.point_outline_stroke = point_outline_stroke;
+            match &point_outline_stroke {
+                StyleOverride::Disabled => {
+                    p.point_outline_visible = false;
+                    p.point_outline_stroke = StyleOverride::Disabled;
+                }
+                StyleOverride::Set(_) => {
+                    p.point_outline_visible = true;
+                    p.point_outline_stroke = point_outline_stroke;
+                }
+                StyleOverride::Inherited => {
+                    p.point_outline_stroke = if p.point_outline_visible {
+                        StyleOverride::Inherited
+                    } else {
+                        StyleOverride::Disabled
+                    };
+                }
+            }
             p.primary_path_effects = primary_path_effects;
             for (sr, fmt) in scale_color_formats {
                 p.scale_color_formats.insert(sr, fmt);

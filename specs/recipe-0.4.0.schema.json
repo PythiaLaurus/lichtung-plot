@@ -28427,7 +28427,8 @@
                         "line_alpha",
                         "fill_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "line_width"
                       ]
                     }
                   }
@@ -28558,7 +28559,10 @@
                         "waterfall_labels",
                         "point_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -28687,7 +28691,10 @@
                         "waterfall_labels",
                         "point_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -28817,7 +28824,10 @@
                         "waterfall_labels",
                         "fill_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -28946,7 +28956,10 @@
                         "waterfall_labels",
                         "fill_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -29050,7 +29063,9 @@
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size"
                       ]
                     }
                   }
@@ -29179,7 +29194,10 @@
                         "waterfall_labels",
                         "fill_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -29306,7 +29324,10 @@
                         "waterfall_labels",
                         "fill_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -29432,7 +29453,10 @@
                         "waterfall_labels",
                         "fill_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -29543,7 +29567,10 @@
                         "waterfall_labels",
                         "fill_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -29647,7 +29674,10 @@
                         "waterfall_labels",
                         "fill_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -29755,7 +29785,10 @@
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "fill_alpha",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -29867,7 +29900,10 @@
                         "point_alpha",
                         "line_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -29951,7 +29987,10 @@
                         "waterfall_labels",
                         "point_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -30055,7 +30094,10 @@
                         "waterfall_labels",
                         "point_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -30165,7 +30207,10 @@
                         "point_alpha",
                         "line_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -30274,7 +30319,10 @@
                         "point_alpha",
                         "line_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -30378,7 +30426,10 @@
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -30482,7 +30533,10 @@
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -30586,7 +30640,10 @@
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -30693,7 +30750,10 @@
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -30822,7 +30882,10 @@
                         "waterfall_labels",
                         "line_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -30962,7 +31025,10 @@
                         "waterfall_labels",
                         "line_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -31056,7 +31122,10 @@
                         "waterfall_labels",
                         "line_alpha",
                         "fill_alpha",
-                        "endpoints"
+                        "endpoints",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -31171,7 +31240,10 @@
                         "point_alpha",
                         "line_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -31274,7 +31346,10 @@
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -31640,6 +31715,18 @@
         "line_path_style": {
           "$ref": "#/$defs/LinePathStyle"
         },
+        "line_width": {
+          "additionalProperties": false,
+          "properties": {
+            "fixed": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "fixed"
+          ],
+          "type": "object"
+        },
         "markers_visible": {
           "$ref": "#/$defs/bool"
         },
@@ -31674,6 +31761,22 @@
         "point_alpha_label_format": {
           "$ref": "#/$defs/NumericFormatStyle"
         },
+        "point_color": {
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "kind": {
+              "const": "fixed"
+            }
+          },
+          "required": [
+            "kind",
+            "color"
+          ],
+          "type": "object"
+        },
         "point_layers": {
           "items": {
             "additionalProperties": false,
@@ -31699,7 +31802,29 @@
           },
           "type": "array"
         },
+        "point_outline_stroke": {},
         "point_outline_visible": {
+          "$ref": "#/$defs/bool"
+        },
+        "point_shape_override": {
+          "$ref": "#/$defs/PointShape"
+        },
+        "point_size": {
+          "additionalProperties": false,
+          "properties": {
+            "fixed": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "fixed"
+          ],
+          "type": "object"
+        },
+        "primary_path_effects": {
+          "type": "array"
+        },
+        "primary_visible": {
           "$ref": "#/$defs/bool"
         },
         "raincloud_hue_label": {
@@ -31794,7 +31919,8 @@
                         "line_alpha",
                         "fill_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "line_width"
                       ]
                     }
                   }
@@ -31925,7 +32051,10 @@
                         "waterfall_labels",
                         "point_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -32054,7 +32183,10 @@
                         "waterfall_labels",
                         "point_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -32184,7 +32316,10 @@
                         "waterfall_labels",
                         "fill_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -32313,7 +32448,10 @@
                         "waterfall_labels",
                         "fill_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -32417,7 +32555,9 @@
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size"
                       ]
                     }
                   }
@@ -32546,7 +32686,10 @@
                         "waterfall_labels",
                         "fill_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -32673,7 +32816,10 @@
                         "waterfall_labels",
                         "fill_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -32799,7 +32945,10 @@
                         "waterfall_labels",
                         "fill_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -32910,7 +33059,10 @@
                         "waterfall_labels",
                         "fill_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -33014,7 +33166,10 @@
                         "waterfall_labels",
                         "fill_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -33122,7 +33277,10 @@
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "fill_alpha",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -33234,7 +33392,10 @@
                         "point_alpha",
                         "line_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -33318,7 +33479,10 @@
                         "waterfall_labels",
                         "point_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -33422,7 +33586,10 @@
                         "waterfall_labels",
                         "point_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -33532,7 +33699,10 @@
                         "point_alpha",
                         "line_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -33641,7 +33811,10 @@
                         "point_alpha",
                         "line_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -33745,7 +33918,10 @@
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -33849,7 +34025,10 @@
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -33953,7 +34132,10 @@
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -34060,7 +34242,10 @@
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -34189,7 +34374,10 @@
                         "waterfall_labels",
                         "line_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -34329,7 +34517,10 @@
                         "waterfall_labels",
                         "line_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -34423,7 +34614,10 @@
                         "waterfall_labels",
                         "line_alpha",
                         "fill_alpha",
-                        "endpoints"
+                        "endpoints",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -34538,7 +34732,10 @@
                         "point_alpha",
                         "line_alpha",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -34641,7 +34838,10 @@
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "endpoints",
-                        "fixed_color"
+                        "fixed_color",
+                        "point_color",
+                        "point_size",
+                        "line_width"
                       ]
                     }
                   }
@@ -35007,6 +35207,18 @@
         "line_path_style": {
           "$ref": "#/$defs/LinePathStyle"
         },
+        "line_width": {
+          "additionalProperties": false,
+          "properties": {
+            "fixed": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "fixed"
+          ],
+          "type": "object"
+        },
         "markers_visible": {
           "$ref": "#/$defs/bool"
         },
@@ -35041,6 +35253,22 @@
         "point_alpha_label_format": {
           "$ref": "#/$defs/NumericFormatStyle"
         },
+        "point_color": {
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "kind": {
+              "const": "fixed"
+            }
+          },
+          "required": [
+            "kind",
+            "color"
+          ],
+          "type": "object"
+        },
         "point_layers": {
           "items": {
             "additionalProperties": false,
@@ -35066,7 +35294,29 @@
           },
           "type": "array"
         },
+        "point_outline_stroke": {},
         "point_outline_visible": {
+          "$ref": "#/$defs/bool"
+        },
+        "point_shape_override": {
+          "$ref": "#/$defs/PointShape"
+        },
+        "point_size": {
+          "additionalProperties": false,
+          "properties": {
+            "fixed": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "fixed"
+          ],
+          "type": "object"
+        },
+        "primary_path_effects": {
+          "type": "array"
+        },
+        "primary_visible": {
           "$ref": "#/$defs/bool"
         },
         "raincloud_hue_label": {

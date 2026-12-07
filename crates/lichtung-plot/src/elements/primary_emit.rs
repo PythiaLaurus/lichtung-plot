@@ -498,8 +498,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
         source: &'a PlotDescription,
         ctx: &'a PrimaryRenderContext,
     ) -> Self {
+        let has_native_style_overrides = source.point_shape_override_spec().is_some()
+            || matches!(source.point_outline_stroke_spec(), StyleOverride::Set(_))
+            || !source.primary_path_effects_spec().is_empty();
         let has_overrides = crate::elements::ops::has_any_primary_overrides(source)
-            || !source.payload.element_overrides.is_empty();
+            || !source.payload.element_overrides.is_empty()
+            || has_native_style_overrides;
         let primary_visible = source.primary_visible_spec();
         let capture_picks = ctx.pick_collector.is_some();
         if capture_picks && !ctx.is_overlay() {
@@ -737,6 +741,15 @@ impl<'a> PrimaryOverrideBackend<'a> {
             }) {
                 rec.merge_from(r);
             }
+            if self.ctx.placement_id != self.source.identity {
+                if let Some(r) = map.get(&OverrideKey {
+                    instance: self.source.identity.clone(),
+                    occurrence: Some(self.ctx.panel_path.clone()),
+                    selection: None,
+                }) {
+                    rec.merge_from(r);
+                }
+            }
         }
         rec
     }
@@ -825,8 +838,93 @@ impl<'a> PrimaryOverrideBackend<'a> {
             rec.edge_width = None;
             rec.path_effects = None;
             rec.opacity = None;
+        } else if tag.auxiliary_layer.is_none() {
+            // Apply authoritative native primary declaration defaults for non-Scatter families
+            // when no role/member/occurrence override sets the same field.
+            if matches!(
+                tag.role,
+                ElementRole::Point
+                    | ElementRole::RawPoint
+                    | ElementRole::StripPoint
+                    | ElementRole::Outlier
+                    | ElementRole::Endpoint
+            ) {
+                if rec.point_shape.is_none() {
+                    if let Some(sh) = self.source.point_shape_override_spec() {
+                        rec.point_shape = Some(sh.clone());
+                    }
+                }
+                if matches!(rec.point_outline, StyleOverride::Inherited)
+                    && matches!(
+                        self.source.point_outline_stroke_spec(),
+                        StyleOverride::Set(_)
+                    )
+                {
+                    rec.point_outline = self.source.point_outline_stroke_spec().clone();
+                }
+            }
+            if rec.path_effects.is_none() && !self.source.primary_path_effects_spec().is_empty() {
+                rec.path_effects = Some(self.source.primary_path_effects_spec().to_vec());
+            }
         }
         (!rec.is_empty()).then_some(rec)
+    }
+
+    fn preserve_native_line_width(&self) -> bool {
+        if self.source.kind != crate::spec::PlotKind::Line
+            || self.source.payload.line_width.is_none()
+        {
+            return false;
+        }
+        let Some(tag) = self.current_tag() else {
+            return false;
+        };
+        if tag.role != ElementRole::Line || tag.auxiliary_layer.is_some() {
+            return false;
+        }
+        let Some(cid) = self
+            .source
+            .payload
+            .primary_child_ids
+            .get(tag.role, tag.side, 0)
+        else {
+            return true;
+        };
+        let map = &self.source.payload.element_overrides;
+        let has_scoped_stroke =
+            |occ: Option<&PanelPath>, sel: Option<crate::elements::ElementSelection>| -> bool {
+                let check = |inst: &InstanceId| {
+                    map.get(&OverrideKey {
+                        instance: inst.clone(),
+                        occurrence: occ.cloned(),
+                        selection: sel.clone(),
+                    })
+                    .is_some_and(|r| !matches!(r.stroke, StyleOverride::Inherited))
+                };
+                check(cid) || check(&self.ctx.placement_id) || check(&self.source.identity)
+            };
+        let facet = self.ctx.is_facet_panel.then_some(&self.ctx.panel_path);
+        if facet.is_some_and(|f| has_scoped_stroke(Some(f), None)) {
+            return false;
+        }
+        let selections = [
+            tag.group_key
+                .as_ref()
+                .map(|g| crate::elements::ElementSelection::Group(g.clone())),
+            tag.member_key
+                .as_ref()
+                .map(|m| crate::elements::ElementSelection::Member(m.clone())),
+            tag.row_slot.map(crate::elements::ElementSelection::RowSlot),
+            tag.row_id.map(crate::elements::ElementSelection::RowId),
+        ];
+        for sel in selections.into_iter().flatten() {
+            if has_scoped_stroke(None, Some(sel.clone()))
+                || facet.is_some_and(|f| has_scoped_stroke(Some(f), Some(sel)))
+            {
+                return false;
+            }
+        }
+        true
     }
 
     fn y_css(&self, y_up: f64) -> f64 {
@@ -1790,7 +1888,12 @@ impl Backend for PrimaryOverrideBackend<'_> {
             if use_vector {
                 let mut st = match &r.stroke {
                     StyleOverride::Set(s) => {
-                        stroke_to_canonical(s, &self.ctx.projection, self.ctx.root_size)
+                        let mut c =
+                            stroke_to_canonical(s, &self.ctx.projection, self.ctx.root_size);
+                        if self.preserve_native_line_width() {
+                            c.width = f64::from(style.width);
+                        }
+                        c
                     }
                     StyleOverride::Inherited => line_style_to_canonical(style),
                     StyleOverride::Disabled => return Ok(()),
@@ -1854,7 +1957,9 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 if let Some(c) = s.get_paint().as_solid() {
                     modified.color = c;
                 }
-                modified.width = s.get_width() as f32;
+                if !self.preserve_native_line_width() {
+                    modified.width = s.get_width() as f32;
+                }
                 modified.pattern = s.get_pattern().clone();
             }
             if let Some(c) = r.line_color.as_ref().and_then(ColorChannel::fixed_color) {
@@ -2699,6 +2804,9 @@ impl Backend for PrimaryOverrideBackend<'_> {
     }
 
     fn draw_bracket(&mut self, bracket: &SignificanceBracket, style: &BracketStyle) -> Result<()> {
+        if self.is_suppressed_by_visibility() {
+            return Ok(());
+        }
         if let Some(r) = self.resolve_override() {
             if r.visible == Some(false) {
                 return Ok(());
@@ -2708,6 +2816,9 @@ impl Backend for PrimaryOverrideBackend<'_> {
     }
 
     fn draw_planned_bracket(&mut self, call: PlannedSignificanceCall<'_>) -> Result<()> {
+        if self.is_suppressed_by_visibility() {
+            return Ok(());
+        }
         if let Some(r) = self.resolve_override() {
             if r.visible == Some(false) {
                 return Ok(());

@@ -958,6 +958,9 @@ fn apply_authored_element_override(
         if !matches!(rec.stroke, StyleOverride::Inherited) {
             el.stroke = rec.stroke.clone();
         }
+        if !matches!(rec.fill, StyleOverride::Inherited) {
+            el.fill = rec.fill.clone();
+        }
         if let Some(fr) = rec.fill_rule {
             el.fill_rule = Some(fr);
         }
@@ -1129,6 +1132,9 @@ fn apply_authored_element_override(
             }
         }
         if let ElementKind::Text { ref mut text } = el.kind {
+            if let Some(t) = &rec.text {
+                let _ = text.replace_from(t.clone());
+            }
             if let Some(ts) = &rec.text_style {
                 text.edit_style(ts.clone());
             }

@@ -1115,7 +1115,25 @@ fn project(
                 theme.marks.get_data_lines().get_path_line()
             }
             .backend_style(color);
-            let line = line_style(group.line_alpha, line);
+            let mut line = line_style(group.line_alpha, line);
+            if let Some(w_fixed) = chart.line_width_fixed_spec() {
+                #[expect(clippy::cast_possible_truncation, reason = "CSS pixel stroke width")]
+                {
+                    line.width = w_fixed as f32;
+                }
+            }
+            if let Some((vals, _)) = chart.line_width_spec() {
+                let row_count = chart.row_count();
+                if vals.len() != row_count {
+                    return Err(crate::layout::fit::PlanError::Fatal(Error::Data(
+                        format!(
+                            "line line_width length {} does not match observation row count {row_count}",
+                            vals.len()
+                        )
+                        .into(),
+                    )));
+                }
+            }
             let point_style = chart.point_style(
                 theme,
                 color,
@@ -1284,7 +1302,25 @@ fn project(
             theme.marks.get_data_lines().get_path_line()
         }
         .backend_style(color);
-        let line = line_style(group.line_alpha, line);
+        let mut line = line_style(group.line_alpha, line);
+        if let Some(w_fixed) = chart.line_width_fixed_spec() {
+            #[expect(clippy::cast_possible_truncation, reason = "CSS pixel stroke width")]
+            {
+                line.width = w_fixed as f32;
+            }
+        }
+        if let Some((vals, _)) = chart.line_width_spec() {
+            let row_count = chart.row_count();
+            if vals.len() != row_count {
+                return Err(crate::layout::fit::PlanError::Fatal(Error::Data(
+                    format!(
+                        "line line_width length {} does not match observation row count {row_count}",
+                        vals.len()
+                    )
+                    .into(),
+                )));
+            }
+        }
         let point_style = chart.point_style(
             theme,
             color,

@@ -207,7 +207,7 @@ impl<K: crate::kind::Marker> Plot<K> {
 }
 
 impl PlotDescription {
-    pub(super) fn replace_alpha(&mut self, target: AlphaTarget, encoding: AlphaEncoding) {
+    pub(crate) fn replace_alpha(&mut self, target: AlphaTarget, encoding: AlphaEncoding) {
         self.payload_mut().alpha.set(target, encoding);
         let role = match target {
             AlphaTarget::Point => crate::data::DataRole::PointAlpha,
@@ -216,6 +216,462 @@ impl PlotDescription {
         };
         self.renew_role(role);
         self.renew_domain(crate::data::DomainSlot::Alpha(role));
+    }
+}
+
+/// Authoritative declaration-level owner of `SharedPayload::alpha[target]` for a scientific family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AlphaRoleOwnership {
+    /// One unique primary child role directly owns `payload.alpha[target]`.
+    SingleRole(crate::elements::ElementRole),
+    /// Multiple primary child roles jointly share `payload.alpha[target]`; the layer root
+    /// owns the whole-channel binding while individual child roles admit only local fixed overrides.
+    JointRoot,
+    /// This plot family has no native `payload.alpha[target]` channel owner.
+    None,
+}
+
+impl PlotDescription {
+    /// Classify which declaration owns `payload.alpha[target]` on this exact scientific family.
+    #[must_use]
+    pub(crate) const fn alpha_role_ownership(&self, target: AlphaTarget) -> AlphaRoleOwnership {
+        use crate::elements::ElementRole as R;
+        use crate::spec::{PlotKind as K, RawOverlay};
+        match target {
+            AlphaTarget::Point => match self.kind {
+                K::Scatter
+                | K::Qq
+                | K::PointInterval
+                | K::Line
+                | K::Trajectory
+                | K::LinePath
+                | K::Interaction
+                | K::Coefficient
+                | K::Forest
+                | K::Regression
+                | K::Marginal
+                | K::Matrix
+                | K::Beeswarm => AlphaRoleOwnership::SingleRole(R::Point),
+                K::Boxplot => match self.raw_overlay {
+                    RawOverlay::Hidden => AlphaRoleOwnership::SingleRole(R::Outlier),
+                    RawOverlay::Points | RawOverlay::Jittered => {
+                        AlphaRoleOwnership::SingleRole(R::RawPoint)
+                    }
+                },
+                K::Violin => AlphaRoleOwnership::SingleRole(R::RawPoint),
+                K::Raincloud => AlphaRoleOwnership::SingleRole(R::StripPoint),
+                K::Dumbbell => AlphaRoleOwnership::JointRoot,
+                K::Histogram
+                | K::Density
+                | K::Heatmap
+                | K::Bar
+                | K::HorizontalBar
+                | K::StackedBar
+                | K::StackedHorizontalBar
+                | K::Waterfall
+                | K::Drawing => AlphaRoleOwnership::None,
+            },
+            AlphaTarget::Line => match self.kind {
+                K::Histogram | K::Density => AlphaRoleOwnership::SingleRole(R::DensityCurve),
+                K::Qq => AlphaRoleOwnership::SingleRole(R::ReferenceLine),
+                K::Line | K::Trajectory | K::LinePath => AlphaRoleOwnership::SingleRole(R::Line),
+                K::Coefficient | K::Forest => AlphaRoleOwnership::SingleRole(R::ErrorBar),
+                K::Dumbbell => AlphaRoleOwnership::SingleRole(R::Connector),
+                K::Regression => AlphaRoleOwnership::SingleRole(R::FitLine),
+                K::Raincloud => AlphaRoleOwnership::SingleRole(R::Median),
+                K::PointInterval
+                | K::Interaction
+                | K::Bar
+                | K::HorizontalBar
+                | K::Boxplot
+                | K::Violin => AlphaRoleOwnership::JointRoot,
+                K::Scatter
+                | K::Heatmap
+                | K::StackedBar
+                | K::StackedHorizontalBar
+                | K::Marginal
+                | K::Matrix
+                | K::Beeswarm
+                | K::Waterfall
+                | K::Drawing => AlphaRoleOwnership::None,
+            },
+            AlphaTarget::Fill => match self.kind {
+                K::Histogram => AlphaRoleOwnership::SingleRole(R::Bin),
+                K::Density | K::Marginal | K::Matrix => {
+                    AlphaRoleOwnership::SingleRole(R::DensityFill)
+                }
+                K::Line | K::Regression => AlphaRoleOwnership::SingleRole(R::Band),
+                K::Heatmap => AlphaRoleOwnership::SingleRole(R::Cell),
+                K::Bar
+                | K::HorizontalBar
+                | K::StackedBar
+                | K::StackedHorizontalBar
+                | K::Waterfall => AlphaRoleOwnership::SingleRole(R::Bar),
+                K::Boxplot => AlphaRoleOwnership::SingleRole(R::BoxBody),
+                K::Violin | K::Raincloud => AlphaRoleOwnership::SingleRole(R::ViolinBody),
+                K::Scatter
+                | K::Qq
+                | K::PointInterval
+                | K::Trajectory
+                | K::LinePath
+                | K::Interaction
+                | K::Coefficient
+                | K::Forest
+                | K::Dumbbell
+                | K::Beeswarm
+                | K::Drawing => AlphaRoleOwnership::None,
+            },
+        }
+    }
+
+    /// Return the exact `(AlphaUnitKind, required_selector_fields)` contract for `target`
+    /// matching the family's native preparation path.
+    pub(crate) fn alpha_binding_contract(
+        &self,
+        target: AlphaTarget,
+    ) -> Option<(AlphaUnitKind, Vec<RawKey>)> {
+        use crate::spec::{LinePathStyle, PlotKind as K};
+        let collective = |include_hue: bool| -> Vec<RawKey> {
+            let mut fields = Vec::with_capacity(2);
+            fields.extend(
+                self.legend_group_values()
+                    .map(CategoryValues::original_field),
+            );
+            if include_hue {
+                fields.extend(self.legend_hue_values().map(CategoryValues::original_field));
+            }
+            fields
+        };
+        let aggregate = || -> Vec<RawKey> {
+            if let Some(geom) = self.raincloud_geometry_input() {
+                let mut fields = Vec::with_capacity(2);
+                fields.push(RawKey::from(&geom.data.category_dimension));
+                fields.extend(geom.data.hue_dimension.as_deref().map(RawKey::from));
+                return fields;
+            }
+            let mut fields = Vec::with_capacity(2);
+            if let Some(crate::data::DataColumn::Category(cat)) =
+                self.x_col().and_then(|c| self.data_column(c))
+            {
+                fields.push(cat.original_field());
+            }
+            fields.extend(
+                self.legend_group_values()
+                    .map(CategoryValues::original_field),
+            );
+            fields
+        };
+        match target {
+            AlphaTarget::Point => match self.alpha_role_ownership(target) {
+                AlphaRoleOwnership::None => None,
+                _ => Some((AlphaUnitKind::Observation, Vec::new())),
+            },
+            AlphaTarget::Line => match self.kind {
+                K::Histogram | K::Qq | K::Regression => Some((AlphaUnitKind::Single, Vec::new())),
+                K::PointInterval | K::Coefficient | K::Forest | K::Dumbbell => {
+                    Some((AlphaUnitKind::Observation, Vec::new()))
+                }
+                K::Density | K::Line | K::Interaction => {
+                    Some((AlphaUnitKind::Series, collective(true)))
+                }
+                K::Trajectory => Some((AlphaUnitKind::Series, collective(false))),
+                K::LinePath => Some((
+                    AlphaUnitKind::Series,
+                    collective(self.line_path_style == LinePathStyle::Hue),
+                )),
+                K::Bar | K::HorizontalBar | K::Boxplot | K::Violin | K::Raincloud => {
+                    Some((AlphaUnitKind::Aggregate, aggregate()))
+                }
+                K::Scatter
+                | K::Heatmap
+                | K::StackedBar
+                | K::StackedHorizontalBar
+                | K::Marginal
+                | K::Matrix
+                | K::Beeswarm
+                | K::Waterfall
+                | K::Drawing => None,
+            },
+            AlphaTarget::Fill => match self.kind {
+                K::Histogram => Some((AlphaUnitKind::Bin, Vec::new())),
+                K::Regression => Some((AlphaUnitKind::Single, Vec::new())),
+                K::Heatmap | K::Waterfall => Some((AlphaUnitKind::Observation, Vec::new())),
+                K::Density | K::Line | K::Marginal | K::Matrix => {
+                    Some((AlphaUnitKind::Series, collective(true)))
+                }
+                K::Bar
+                | K::HorizontalBar
+                | K::StackedBar
+                | K::StackedHorizontalBar
+                | K::Boxplot
+                | K::Violin
+                | K::Raincloud => Some((AlphaUnitKind::Aggregate, aggregate())),
+                K::Scatter
+                | K::Qq
+                | K::PointInterval
+                | K::Trajectory
+                | K::LinePath
+                | K::Interaction
+                | K::Coefficient
+                | K::Forest
+                | K::Dumbbell
+                | K::Beeswarm
+                | K::Drawing => None,
+            },
+        }
+    }
+
+    /// Atomically validate `encoding` against this family's native alpha contract, source length,
+    /// selector schema, and present bound keys/supplied bins before committing an edit.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates Observations, Single, Keyed (with bound raw key tuples), and Bins (with supplied edges) across all 25 families"
+    )]
+    pub(crate) fn validate_alpha_encoding_atomic(
+        &self,
+        target: AlphaTarget,
+        encoding: &AlphaEncoding,
+    ) -> crate::Result<()> {
+        use crate::input::PlotInput;
+        use crate::spec::{LinePathStyle, PlotKind as K};
+        let Some((unit, required_fields)) = self.alpha_binding_contract(target) else {
+            return Err(crate::Error::Data(
+                format!(
+                    "{} does not own a native {} alpha channel",
+                    self.kind.name(),
+                    match target {
+                        AlphaTarget::Point => "point",
+                        AlphaTarget::Line => "line",
+                        AlphaTarget::Fill => "fill",
+                    }
+                )
+                .into(),
+            ));
+        };
+        if encoding.is_theme() || encoding.get_fixed().is_some() {
+            return Ok(());
+        }
+        let mut facets = Vec::new();
+        if let Some(facet) = &self.payload.facet {
+            crate::data::source::reserve_source(&mut facets, 3)?;
+            facets.extend(facet.values().map(CategoryValues::original_field));
+        }
+        let original_len = if let Some(geometry) = self.raincloud_geometry_input() {
+            geometry.data.point_y.len()
+        } else {
+            self.row_count()
+        };
+        let prepared = encoding.prepare(unit, original_len, &required_fields, &facets)?;
+
+        // Check actual tuple completeness for Keyed encodings when the component is active.
+        if encoding.get_keyed().is_some() {
+            let component_present = match (self.kind, target) {
+                (K::Line, AlphaTarget::Fill) => self.payload.line_band.is_some(),
+                (K::Bar, AlphaTarget::Line) => matches!(
+                    self.payload.input.as_ref(),
+                    PlotInput::Bar { input, .. }
+                        if input.bounds().is_some()
+                            || input.error_bar().is_some_and(|eb| {
+                                !matches!(eb.kind(), crate::spec::ErrorBarKind::Hidden)
+                            })
+                ),
+                (K::HorizontalBar, AlphaTarget::Line) => matches!(
+                    self.payload.input.as_ref(),
+                    PlotInput::HorizontalBar { input, .. }
+                        if input.bounds().is_some()
+                            || input.error_bar().is_some_and(|eb| {
+                                !matches!(eb.kind(), crate::spec::ErrorBarKind::Hidden)
+                            })
+                ),
+                _ => true,
+            };
+            if component_present {
+                if let Some(geom) = self.raincloud_geometry_input() {
+                    let mut tuple = Vec::with_capacity(2);
+                    for row in 0..geom.data.category.len() {
+                        tuple.clear();
+                        let Some(ck) = geom.data.category.key_at(row) else {
+                            continue;
+                        };
+                        tuple.push((RawKey::from(&geom.data.category_dimension), ck));
+                        if let (Some(hd), Some(hv)) =
+                            (geom.data.hue_dimension.as_deref(), geom.data.hue.as_ref())
+                        {
+                            let Some(hk) = hv.key_at(row) else {
+                                continue;
+                            };
+                            tuple.push((RawKey::from(hd), hk));
+                        }
+                        let _ = prepared.keyed(&tuple)?;
+                    }
+                } else {
+                    let sel_fields = prepared.selector_fields();
+                    let active_facets: Vec<&CategoryValues> = self
+                        .payload
+                        .facet
+                        .as_ref()
+                        .map(|f| {
+                            f.values()
+                                .filter(|cv| sel_fields.contains(&cv.original_field()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let mut cols: Vec<&CategoryValues> = Vec::with_capacity(2);
+                    match unit {
+                        AlphaUnitKind::Aggregate => {
+                            if let Some(crate::data::DataColumn::Category(cat)) =
+                                self.x_col().and_then(|c| self.data_column(c))
+                            {
+                                cols.push(cat);
+                            }
+                            if let Some(series) = self.legend_group_values() {
+                                cols.push(series);
+                            }
+                        }
+                        AlphaUnitKind::Series => {
+                            let include_hue = match (self.kind, target) {
+                                (K::Trajectory, AlphaTarget::Line) => false,
+                                (K::LinePath, AlphaTarget::Line) => {
+                                    self.line_path_style == LinePathStyle::Hue
+                                }
+                                _ => true,
+                            };
+                            if let Some(g) = self.legend_group_values() {
+                                cols.push(g);
+                            }
+                            if include_hue {
+                                if let Some(h) = self.legend_hue_values() {
+                                    cols.push(h);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                    let row_count = self.row_count();
+                    let mut tuple = Vec::with_capacity(cols.len() + active_facets.len());
+                    for row in 0..row_count {
+                        if !self.alpha_row_values_valid(row, target) {
+                            continue;
+                        }
+                        tuple.clear();
+                        let mut complete = true;
+                        for col in &cols {
+                            if let Some(k) = col.key_at(row) {
+                                tuple.push((col.original_field(), k));
+                            } else {
+                                complete = false;
+                                break;
+                            }
+                        }
+                        if !complete {
+                            continue;
+                        }
+                        for fc in &active_facets {
+                            if let Some(k) = fc.key_at(row) {
+                                tuple.push((fc.original_field(), k));
+                            } else {
+                                complete = false;
+                                break;
+                            }
+                        }
+                        if !complete {
+                            continue;
+                        }
+                        let _ = prepared.keyed(&tuple)?;
+                    }
+                }
+            }
+        }
+
+        // Check exact supplied Histogram bin edges immediately when geometry is supplied.
+        if encoding.get_bins().is_some() && prepared.selector_fields().is_empty() {
+            if let PlotInput::Histogram { input } = self.payload.input.as_ref() {
+                if let Some(geom) = input.get_geometry() {
+                    let bins = geom.get_bins();
+                    let len = bins.bin_lower().len().min(bins.bin_upper().len());
+                    for i in 0..len {
+                        if let (Some(lo), Some(hi)) = (
+                            bins.bin_lower().get(i).flatten(),
+                            bins.bin_upper().get(i).flatten(),
+                        ) {
+                            if lo.is_finite() && hi.is_finite() && lo < hi {
+                                let _ = prepared.bin((lo, hi), &[])?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn alpha_row_values_valid(&self, row: usize, target: AlphaTarget) -> bool {
+        use crate::data::AxisValues;
+        use crate::input::PlotInput;
+        let axis_ok = |ax: &AxisValues| -> bool {
+            match ax {
+                AxisValues::Numeric(nv) => nv.get(row).flatten().is_some_and(f64::is_finite),
+                AxisValues::Category(cv) => cv.key_at(row).is_some(),
+                AxisValues::Keys(rk) => rk.get(row).is_some(),
+                AxisValues::Date(dv) => dv.get(row).flatten().is_some(),
+                AxisValues::Instant(iv) => iv.get(row).flatten().is_some(),
+                AxisValues::Duration(du) => du.get(row).flatten().is_some(),
+            }
+        };
+        let num_ok = |nv: &crate::NumericValues| -> bool {
+            nv.get(row).flatten().is_some_and(f64::is_finite)
+        };
+        match self.payload.input.as_ref() {
+            PlotInput::Line { x, y } => {
+                if target == AlphaTarget::Fill {
+                    axis_ok(x)
+                        && self
+                            .payload
+                            .line_band
+                            .as_ref()
+                            .is_some_and(|b| num_ok(b.lower()) && num_ok(b.upper()))
+                } else {
+                    axis_ok(x) && axis_ok(y)
+                }
+            }
+            PlotInput::Trajectory { x, y, .. } | PlotInput::LinePath { x, y, .. } => {
+                axis_ok(x) && axis_ok(y)
+            }
+            PlotInput::Density { values } => num_ok(values),
+            PlotInput::Interaction {
+                condition,
+                estimate,
+                bounds,
+                ..
+            } => {
+                condition.key_at(row).is_some()
+                    && num_ok(estimate)
+                    && num_ok(bounds.lower())
+                    && num_ok(bounds.upper())
+            }
+            PlotInput::Marginal { x, y } => num_ok(x) && num_ok(y),
+            PlotInput::Matrix { variables } => {
+                variables.variables().iter().all(|v| num_ok(&v.values))
+            }
+            PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. } => {
+                if target == AlphaTarget::Line {
+                    num_ok(input.values())
+                        && input
+                            .bounds()
+                            .is_none_or(|b| num_ok(b.lower()) && num_ok(b.upper()))
+                } else {
+                    num_ok(input.values())
+                }
+            }
+            PlotInput::StackedBar { value, .. }
+            | PlotInput::StackedHorizontalBar { value, .. }
+            | PlotInput::Boxplot { value, .. }
+            | PlotInput::Violin { value, .. } => num_ok(value),
+            PlotInput::Raincloud { input } => {
+                input.samples_input().is_none_or(|(_, value)| num_ok(value))
+            }
+            _ => true,
+        }
     }
 }
 

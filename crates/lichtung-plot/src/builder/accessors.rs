@@ -1392,8 +1392,16 @@ impl PlotDescription {
 
     pub(crate) fn point_size_spec(
         &self,
-    ) -> Option<&(crate::NumericValues, crate::scales::SizeScale)> {
-        self.payload.point_size.as_ref()
+    ) -> Option<(&crate::NumericValues, &crate::scales::SizeScale)> {
+        (self.kind == PlotKind::Scatter)
+            .then(|| self.payload.point_size.as_ref()?.mapped())
+            .flatten()
+    }
+
+    pub(crate) fn point_size_fixed_spec(&self) -> Option<f64> {
+        (self.kind == PlotKind::Scatter)
+            .then(|| self.payload.point_size.as_ref()?.fixed())
+            .flatten()
     }
 
     pub(crate) fn point_size_legend_spec(&self) -> bool {
@@ -1409,13 +1417,23 @@ impl PlotDescription {
     }
 
     pub(crate) fn point_color_spec(&self) -> Option<&crate::scales::ColorChannel> {
-        self.payload.point_color.as_ref()
+        (self.kind == PlotKind::Scatter)
+            .then_some(self.payload.point_color.as_ref())
+            .flatten()
     }
 
     pub(crate) fn line_width_spec(
         &self,
-    ) -> Option<&(crate::NumericValues, crate::scales::WidthScale)> {
-        self.payload.line_width.as_ref()
+    ) -> Option<(&crate::NumericValues, &crate::scales::WidthScale)> {
+        (self.kind == PlotKind::Line)
+            .then(|| self.payload.line_width.as_ref()?.mapped())
+            .flatten()
+    }
+
+    pub(crate) fn line_width_fixed_spec(&self) -> Option<f64> {
+        (self.kind == PlotKind::Line)
+            .then(|| self.payload.line_width.as_ref()?.fixed())
+            .flatten()
     }
 
     pub(crate) fn line_width_legend_spec(&self) -> bool {

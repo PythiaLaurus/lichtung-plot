@@ -381,6 +381,7 @@ impl PreparedScatter {
                 .unwrap_or((0.0, 1.0));
             (vals, scale, dom)
         });
+        let fixed_size = chart.point_size_fixed_spec();
         let color_channel = chart.point_color_spec();
         let row_count = chart
             .x_col()
@@ -611,7 +612,13 @@ impl PreparedScatter {
                 }
                 let mut pt_style = base_style.clone();
                 let mut radius_f = f64::from(pt_style.radius);
-                if let Some((vals, scale, dom)) = size_channel {
+                if let Some(r_fixed) = fixed_size {
+                    if r_fixed <= 0.0 {
+                        continue;
+                    }
+                    radius_f = r_fixed;
+                    pt_style.radius = r_fixed.round().max(1.0) as u32;
+                } else if let Some((vals, scale, dom)) = size_channel {
                     let Some(Some(sv)) = vals.get(point.row) else {
                         continue;
                     };
@@ -692,10 +699,7 @@ impl PreparedScatter {
                     .as_ref()
                     .and_then(crate::scales::ColorChannel::fixed_color)
                 {
-                    let explicit_alpha = col.get_alpha();
-                    resolved_style.color = if (explicit_alpha - 1.0).abs() < f64::EPSILON
-                        && point.alpha.value.is_some()
-                    {
+                    resolved_style.color = if point.alpha.value.is_some() {
                         col.with_alpha(prev_alpha)
                     } else {
                         col
@@ -926,9 +930,13 @@ pub(crate) fn measure_marks(
         crate::elements::ElementRole::Point,
         None,
     );
+    let fractional_fixed_size = chart
+        .point_size_fixed_spec()
+        .is_some_and(|r| r > 0.0 && (r - r.round()).abs() > 1e-9);
     let need_vector = shape_ov.is_some()
-        || !matches!(outline_ov, crate::style::StyleOverride::Inherited)
+        || matches!(outline_ov, crate::style::StyleOverride::Set(_))
         || !effects_ov.is_empty()
+        || fractional_fixed_size
         || has_overrides;
     let capturing_picks = context.operation.pick_collector.is_some();
     let panel_path = context.registered.scope.panel_path();

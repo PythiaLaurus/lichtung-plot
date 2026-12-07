@@ -385,6 +385,14 @@ impl DumbbellEndpoints {
     pub const fn right_color(&self) -> crate::Color {
         self.right_color
     }
+
+    pub(crate) const fn set_left_color(&mut self, color: crate::Color) {
+        self.left_color = color;
+    }
+
+    pub(crate) const fn set_right_color(&mut self, color: crate::Color) {
+        self.right_color = color;
+    }
 }
 
 /// Caller-owned labels for waterfall base and terminal annotations.
