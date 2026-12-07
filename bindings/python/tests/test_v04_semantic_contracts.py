@@ -1237,3 +1237,504 @@ def test_scalar_pixel_data_values_stage_exact_centers_wide_width_and_nonlinear_d
     assert mids["values"] > mids["rgba"] + 50, (
         f"expected log(50.5) >> 0.5*(log(1)+log(100)), got {mids}"
     )
+
+
+def _svg_texts(out: lp.Output) -> list[str]:
+    from xml.etree import ElementTree as ET
+
+    root = ET.fromstring(out.encode("svg", preserve_text=True))
+    return ["".join(n.itertext()) for n in root.iter("{http://www.w3.org/2000/svg}text")]
+
+
+def _point_records_by_row(frame: lp.PickFrame) -> dict[int, object]:
+    return {
+        e.source_rows[0]: e
+        for e in frame.elements
+        if e.role == ElementRole.POINT and e.source_rows and e.ink_bounds is not None
+    }
+
+
+def _bounds_center(rec: object) -> tuple[float, float]:
+    b = rec.ink_bounds  # type: ignore[attr-defined]
+    return (b.left + b.width * 0.5, b.top + b.height * 0.5)
+
+
+def _pixel_at_record(frame: lp.PickFrame, rec: object) -> tuple[int, int, int, int]:
+    buf = frame.output.pixels()
+    raw = buf.view.tobytes()
+    cx, cy = _bounds_center(rec)
+    off = (round(cy) * buf.width + round(cx)) * 4
+    return (raw[off], raw[off + 1], raw[off + 2], raw[off + 3])
+
+
+def test_exact_temporal_overlay_date_duration_secondary_facet_canvas_and_1ns_picking() -> None:
+    import datetime as dt
+
+    from lichtung_plot.coordinates import TimeTicks
+    from lichtung_plot.data import (
+        DateValues,
+        Duration,
+        DurationUnit,
+        DurationValues,
+        Timestamp,
+        TimeValues,
+    )
+
+    t0 = 1_800_000_000_000_000_000
+
+    # 1. Host [T, T+100] ns + overlay T+50, T+75 projects at exact 50% / 75% AND picks original Timestamps for overlay too.
+    host = (
+        lp.scatter(x=TimeValues.unix_ns("t", [t0, t0 + 100]), y=[1.0, 2.0])
+        .source_rows([1, 2])
+        .x_limits(Timestamp.from_unix_ns(t0), Timestamp.from_unix_ns(t0 + 100))
+        .y_limits(0.0, 5.0)
+        .size(850, 640)
+        .legend("hidden")
+    )
+    ov = lp.scatter(x=TimeValues.unix_ns("t", [t0 + 50, t0 + 75]), y=[3.0, 4.0]).source_rows([17, 42])
+    frame = host.overlay(ov).render_for_picking()
+    recs = _point_records_by_row(frame)
+    x0, x1 = _bounds_center(recs[1])[0], _bounds_center(recs[2])[0]
+    assert _bounds_center(recs[17])[0] == pytest.approx(x0 + 0.5 * (x1 - x0), abs=0.002)
+    assert _bounds_center(recs[42])[0] == pytest.approx(x0 + 0.75 * (x1 - x0), abs=0.002)
+    for row, expected_ns in ((1, t0), (17, t0 + 50), (42, t0 + 75)):
+        dp = recs[row].data_position  # type: ignore[attr-defined]
+        assert dp is not None and isinstance(dp.x.value, Timestamp)
+        assert dp.x.value.unix_ns == expected_ns
+
+    # 2. 1 ns window: project / unproject exact inverse and hit_test Hit.data_position.
+    p1 = (
+        lp.scatter(x=TimeValues.unix_ns("t", [t0, t0 + 1]), y=[1.0, 2.0])
+        .source_rows([1, 2])
+        .x_limits(Timestamp.from_unix_ns(t0), Timestamp.from_unix_ns(t0 + 1))
+        .y_limits(0.0, 3.0)
+        .size(640, 400)
+        .legend("hidden")
+    )
+    f1 = p1.render_for_picking()
+    for offset, yv in ((0, 1.0), (1, 2.0)):
+        ts = Timestamp.from_unix_ns(t0 + offset)
+        px, py = f1.project(ts, yv)
+        inv = f1.unproject(px, py)
+        assert inv.kind == "unique"
+        assert isinstance(inv.point[0], Timestamp) and inv.point[0].unix_ns == t0 + offset
+        assert inv.position is not None and inv.position.x.value == ts
+        assert inv.point[1] == pytest.approx(yv, abs=1e-4)
+
+    # Interior hit_test returns exact Timestamp in Hit.data_position.
+    p_hit = (
+        lp.scatter(x=TimeValues.unix_ns("t", [t0, t0 + 1, t0 + 2]), y=[1.0, 2.0, 3.0])
+        .source_rows([1, 2, 3])
+        .x_limits(Timestamp.from_unix_ns(t0), Timestamp.from_unix_ns(t0 + 2))
+        .y_limits(0.0, 4.0)
+        .size(640, 400)
+        .legend("hidden")
+    )
+    f_hit = p_hit.render_for_picking()
+    ts_mid = Timestamp.from_unix_ns(t0 + 1)
+    hpx, hpy = f_hit.project(ts_mid, 2.0)
+    hits = f_hit.hit_test(hpx, hpy)
+    assert hits and hits[0].data_position is not None
+    assert hits[0].data_position.x.value == ts_mid
+
+    # Numeric inverse.point preserves tuple approx compatibility.
+    fn = lp.scatter(x=[1.0, 3.0], y=[2.0, 4.0]).size(320, 220).render_for_picking()
+    npx, npy = fn.project(2.0, 3.0)
+    ninv = fn.unproject(npx, npy)
+    assert ninv.kind == "unique" and ninv.point == pytest.approx((2.0, 3.0), abs=1e-6)
+
+    # 3. Date & Duration automatic domain union (extending both below & above) + DomainUse.ignore.
+    date_domains: list[tuple[dt.date, dt.date]] = []
+
+    def cap_date(view: object) -> list[dt.date]:
+        lo, hi = view.domain  # type: ignore[attr-defined]
+        date_domains.append((lo, hi))
+        return [lo, hi]
+
+    dh = (
+        lp.scatter(x=DateValues.ymd("d", [(2025, 3, 10), (2025, 3, 20)]), y=[1.0, 2.0])
+        .x_tick_generation(TimeTicks.function(cap_date))
+        .size(640, 400)
+    )
+    do = lp.scatter(x=DateValues.ymd("d", [(2025, 1, 1), (2025, 12, 31)]), y=[2.0, 3.0])
+    dh.copy().overlay(do).render()
+    assert date_domains and all(
+        lo <= dt.date(2025, 1, 1) and hi >= dt.date(2025, 12, 31) for lo, hi in date_domains
+    )
+
+    date_domains.clear()
+    dh.copy().overlay(do, domain="ignore").render()
+    assert date_domains and all(
+        lo >= dt.date(2025, 2, 1) and hi <= dt.date(2025, 5, 1) for lo, hi in date_domains
+    )
+
+    dur_domains: list[tuple[int, int]] = []
+
+    def cap_dur(view: object) -> list[Duration]:
+        lo, hi = view.domain  # type: ignore[attr-defined]
+        dur_domains.append((lo.nanoseconds, hi.nanoseconds))
+        return [lo, hi]
+
+    uh = (
+        lp.scatter(x=DurationValues("dt", [10, 20], unit=DurationUnit.NANOSECOND), y=[1.0, 2.0])
+        .x_tick_generation(TimeTicks.function(cap_dur))
+        .size(640, 400)
+    )
+    uo = lp.scatter(x=DurationValues("dt", [0, 500], unit=DurationUnit.NANOSECOND), y=[2.0, 3.0])
+    uh.overlay(uo).render()
+    assert dur_domains and all(lo <= 0 and hi >= 500 for lo, hi in dur_domains)
+
+    # 4. Independent secondary top temporal axis does not pollute host bottom window.
+    sec_domains: list[tuple[int, int]] = []
+
+    def cap_ts(view: object) -> list[Timestamp]:
+        lo, hi = view.domain  # type: ignore[attr-defined]
+        sec_domains.append((lo.unix_ns, hi.unix_ns))
+        return [lo, hi]
+
+    sh = (
+        lp.scatter(x=TimeValues.unix_ns("t", [t0, t0 + 10]), y=[1.0, 2.0])
+        .x_tick_generation(TimeTicks.function(cap_ts))
+        .size(640, 400)
+    )
+    so = lp.scatter(x=TimeValues.unix_ns("t", [t0 + 9_000, t0 + 10_000]), y=[1.0, 2.0])
+    sh.overlay(so, x_axis="top").render()
+    assert sec_domains and all(hi < t0 + 1_000 for _, hi in sec_domains)
+
+    # 5. Faceted free_x and Canvas range_group temporal unification render cleanly.
+    fh = (
+        lp.scatter(
+            x=TimeValues.unix_ns("t", [t0, t0 + 10, t0 + 1000, t0 + 1010]),
+            y=[1.0, 2.0, 1.0, 2.0],
+        )
+        .facet_column(["L", "L", "R", "R"])
+        .facet_scales("free_x")
+        .size(1100, 360)
+    )
+    fo = lp.scatter(x=TimeValues.unix_ns("t", [t0 + 5, t0 + 1005]), y=[1.5, 1.5])
+    assert _svg(fh.overlay(fo, split=["L", "R"]))
+
+    c0 = lp.scatter(x=TimeValues.unix_ns("t", [t0, t0 + 10]), y=[1.0, 2.0]).source_rows([1, 2])
+    c1 = lp.scatter(x=TimeValues.unix_ns("t", [t0 + 90, t0 + 100]), y=[1.0, 2.0]).source_rows([3, 4])
+    canvas = (
+        lp.Canvas.grid(1, 2)
+        .panel(0, 0, c0)
+        .panel(0, 1, c1)
+        .range_group("x", [(0, 0), (0, 1)], mode="domain")
+        .size(1200, 380)
+    )
+    assert _svg(canvas)
+
+
+def test_raw_key_category_union_collision_isolation_and_four_endpoints(
+    tmp_path: pathlib.Path,
+) -> None:
+    pd = pytest.importorskip("pandas")
+    from lichtung_plot.data import DataRole
+    from lichtung_plot.formatting import Labels
+    from lichtung_plot.recipe import Recipe
+
+    def raw_keys(order: tuple[object, ...]) -> object:
+        df = pd.DataFrame({"x": [0.0]})
+        for k in order:
+            df[k] = [1.0]
+        return lp.line(df, x="x", y=lp.cols[order]).data(DataRole.GROUP).value
+
+    # 1. Overlapping + non-overlapping non-string keys across distinct declared orders share exact slot center.
+    a, b, c = 7, ("both", 2), 9
+    host = lp.bar(category=raw_keys((a, b)), estimate=[2.0, 4.0]).source_rows([1, 2]).size(900, 520)
+    other = lp.bar(category=raw_keys((c, b)), estimate=[3.0, 1.0]).source_rows([3, 4])
+    comb = host.copy().overlay(other, name="ov")
+    frame = comb.render_for_picking()
+    txts = _svg_texts(frame.output)
+    for k in (a, b, c):
+        assert txts.count(str(k)) == 1, f"unexpected tick labels: {txts}"
+    assert not any("__lichtung" in t or "lichtung python key" in t.lower() for t in txts)
+
+    # Bar centers for shared tuple ('both', 2) match exactly between host Primary and overlay slot 0,
+    # and PickFrame.unproject restores exact original RawKey identities with zero token leaks.
+    bar_x: dict[tuple[object, object], float] = {}
+    for e in frame.elements:
+        if e.role == ElementRole.BAR and e.ink_bounds is not None:
+            cx, cy = _bounds_center(e)
+            inv_bar = frame.unproject(cx, cy)
+            assert inv_bar.kind == "unique"
+            bar_x[(e.layer_slot, inv_bar.point[0])] = cx
+            if e.member_key is not None:
+                assert "__lichtung_python_key_" not in repr(e.member_key)
+    assert bar_x[(LayerSlot.PRIMARY, b)] == pytest.approx(bar_x[(0, b)], abs=0.01)
+    assert bar_x[(LayerSlot.PRIMARY, a)] < bar_x[(LayerSlot.PRIMARY, b)] < bar_x[(0, c)]
+    assert Labels(mode="raw").aliases is None
+
+    # 2. Categorical point_color guide renders original non-string displays without internal tokens.
+    k_hue = raw_keys((7, ("both", 2)))
+    sc = lp.scatter(x=[1.0, 2.0], y=[1.0, 2.0]).point_color(categories=k_hue).size(500, 320)
+    sc_txts = _svg_texts(sc.render())
+    assert "7" in sc_txts and "('both', 2)" in sc_txts
+    sc_svg = _svg(sc).decode("utf-8")
+    assert "__lichtung_python_key_" not in sc_svg and "lichtung python key" not in sc_svg.lower()
+
+    # 3. int 7 vs str "7" collision diagnostic has zero internal tokens and no misleading raw() hint;
+    #    disambiguating "7" resolves cleanly.
+    h_int = lp.bar(category=raw_keys((7, 9)), estimate=[1.0, 2.0]).size(600, 360)
+    o_str = lp.bar(category=["7", "eight"], estimate=[3.0, 4.0])
+    with pytest.raises((lp.DataError, lp.RenderError)) as exc_info:
+        h_int.copy().overlay(o_str).render()
+    err_msg = str(exc_info.value)
+    assert "__lichtung" not in err_msg
+    assert "does not change identical display text" in err_msg.lower()
+
+    disamb = h_int.copy().labels(Labels(mode="raw", aliases=[("7", "str seven")])).overlay(o_str)
+    d_txts = _svg_texts(disamb.render())
+    assert "7" in d_txts and "str seven" in d_txts and "9" in d_txts and "eight" in d_txts
+
+    # 4. Wide DataFrame non-string column keys recipe TOML round-trip contains zero private key tokens
+    #    and preserves rendered SVG on rebind.
+    df_a = pd.DataFrame({"x": [0.0, 1.0], a: [1.0, 2.0], b: [2.0, 3.0]})
+    df_b = pd.DataFrame({"x": [0.0, 1.0], c: [3.0, 4.0], b: [2.5, 3.5]})
+    wide_comb = (
+        lp.line(df_a, x="x", y=lp.cols[a, b])
+        .size(720, 420)
+        .overlay(lp.line(df_b, x="x", y=lp.cols[c, b]), name="wide_ov")
+    )
+    rpath = tmp_path / "raw_key_union.toml"
+    rec = wide_comb.get_recipe()
+    rec.write(rpath)
+    toml_str = rpath.read_text(encoding="utf-8")
+    assert "__lichtung_python_key_" not in toml_str
+    bnames = [bnd.name for bnd in rec.bindings()]
+    rebuilt = Recipe.read(rpath).build({bnames[0]: df_a, bnames[1]: df_b})
+    assert _svg(rebuilt) == _svg(wide_comb)
+
+    # 5. Four endpoints: overlay, read_element -> add, Canvas.panel, Output.compose.
+    snap = other.read_element(other.element_ref(LayerSlot.PRIMARY))
+    via_add = host.copy().add(snap, name="via_add")
+    assert _svg_texts(via_add.render()).count(str(b)) == 1
+    cv = lp.Canvas.grid(1, 2).panel(0, 0, comb).panel(0, 1, via_add).size(1100, 420)
+    assert b"__lichtung_python_key_" not in _svg(cv)
+    base_out = comb.render()
+    composed = base_out.compose([Placement(snap, box=(16, 16, 260, 180))])
+    assert b"__lichtung_python_key_" not in composed.encode("svg", preserve_text=True)
+
+    # 6. Polars wide non-string/distinct overlay categories compose cleanly.
+    pl_a = pl.DataFrame({"cat": ["alpha", "beta"], "val": [1.0, 2.0]})
+    pl_b = pl.DataFrame({"cat": ["gamma", "beta"], "val": [3.0, 4.0]})
+    p_pl = lp.bar(pl_a, category="cat", estimate="val").overlay(
+        lp.bar(pl_b, category="cat", estimate="val")
+    )
+    pl_txts = _svg_texts(p_pl.size(600, 360).render())
+    for lbl in ("Alpha", "Beta", "Gamma"):
+        assert pl_txts.count(lbl) == 1
+
+
+def test_multiscale_guides_owner_layer_slot_forwarding_clear_style_and_gc() -> None:
+    import gc
+    import weakref
+
+    from lichtung_plot.scales import ColorStop, SequentialGradient, WidthScale
+    from lichtung_plot.style import OpaqueColor
+
+    # 1. Independent numeric color guides with real owner.layer_slot callback identity & single call pass.
+    seen_primary: list[object] = []
+    seen_added: list[object] = []
+
+    def fmt_primary(ctx: object) -> str:
+        seen_primary.append(ctx.set.owner.layer_slot)  # type: ignore[attr-defined]
+        return f"P:{ctx.format_builtin()}"  # type: ignore[attr-defined]
+
+    def fmt_added(ctx: object) -> str:
+        seen_added.append(ctx.set.owner.layer_slot)  # type: ignore[attr-defined]
+        return f"A:{ctx.format_builtin()}"  # type: ignore[attr-defined]
+
+    h_ind = (
+        lp.scatter(x=[0.0, 1.0, 2.0], y=[0.0, 1.0, 0.0])
+        .point_color(numeric=[0.0, 5.0, 10.0])
+        .color_label("HostMeasure")
+        .color_label_format(lp.NumericFormat.value_function(fmt_primary))
+        .size(1400, 900)
+    )
+    o_ind = (
+        lp.scatter(x=[0.0, 1.0, 2.0], y=[2.0, 3.0, 2.0])
+        .point_color(numeric=[100.0, 150.0, 200.0])
+        .color_label("OtherMeasure")
+        .color_label_format(lp.NumericFormat.value_function(fmt_added))
+    )
+    p_ind = h_ind.overlay(o_ind, name="other_sc")
+    txts = _svg_texts(p_ind.render())
+    assert "HostMeasure" in txts and "OtherMeasure" in txts
+    assert any(t.startswith("P:") for t in txts) and any(t.startswith("A:") for t in txts)
+    assert seen_primary and all(s == LayerSlot.PRIMARY for s in seen_primary)
+    assert seen_added and all(s == 0 for s in seen_added)
+    # Single pass: callback count matches bounded colorbar tick labels (not duplicated across prep stages).
+    assert len(seen_added) <= 12
+
+    # 2. Scoped ScaleRef numeric_format with ScaleChannel.COLOR alias overrides overlay guide only.
+    def fmt_scoped(ctx: object) -> str:
+        assert ctx.set.owner.layer_slot == 0  # type: ignore[attr-defined]
+        return f"S:{ctx.format_builtin()}"  # type: ignore[attr-defined]
+
+    ref_added_alias = ScaleRef.at(PanelPath.root(), layer=0, channel=ScaleChannel.COLOR)
+    p_ind.numeric_format(
+        lp.NumericFormat.value_function(fmt_scoped),
+        target="color_label",
+        owner=ref_added_alias,
+    )
+    txts_scoped = _svg_texts(p_ind.render())
+    assert any(t.startswith("P:") for t in txts_scoped)
+    assert any(t.startswith("S:") for t in txts_scoped)
+    assert not any(t.startswith("A:") for t in txts_scoped)
+
+    # 3. remove_elements releases BOTH attached overlay formatter closure AND host-scoped formatter closure.
+    ref_added_fn = weakref.ref(fmt_added)
+    ref_scoped_fn = weakref.ref(fmt_scoped)
+    ov_el_ref = p_ind.element_ref("other_sc")
+    p_ind.remove_elements([ov_el_ref])
+    del o_ind, fmt_added, fmt_scoped
+    gc.collect()
+    assert ref_added_fn() is None
+    assert ref_scoped_fn() is None
+
+    # 4. ScaleShare.full pixel RGBA equality for 50 + clear_scale_groups restores distinct pixels;
+    #    ScaleShare.domain keeps separate guides and allows distinct gradients.
+    ref_p = ScaleRef.at(PanelPath.root(), channel=ScaleChannel.POINT_COLOR)
+    ref_a = ScaleRef.at(PanelPath.root(), layer=0, channel=ScaleChannel.POINT_COLOR)
+    sh = (
+        lp.scatter(x=[1.0, 2.0], y=[1.0, 1.0])
+        .point_color(numeric=[0.0, 50.0])
+        .color_label("Shared")
+        .source_rows([17, 42])
+        .size(850, 640)
+    )
+    so = (
+        lp.scatter(x=[1.0, 2.0], y=[2.0, 2.0])
+        .point_color(numeric=[50.0, 100.0])
+        .color_label("Shared")
+        .source_rows([71, 99])
+    )
+    pf = sh.copy().overlay(so.copy())
+    pf.scale_group([ref_p, ref_a], mode="full")
+    ff = pf.render_for_picking()
+    rf = _point_records_by_row(ff)
+    assert _pixel_at_record(ff, rf[42]) == _pixel_at_record(ff, rf[71])
+    assert _svg_texts(ff.output).count("Shared") == 1
+
+    pf.clear_scale_group(0)
+    fc = pf.render_for_picking()
+    rc = _point_records_by_row(fc)
+    assert _pixel_at_record(fc, rc[42]) != _pixel_at_record(fc, rc[71])
+
+    red_grad = SequentialGradient(
+        [ColorStop(0.0, OpaqueColor(255, 240, 240)), ColorStop(1.0, OpaqueColor(180, 0, 0))],
+        space="srgb",
+    )
+    blue_grad = SequentialGradient(
+        [ColorStop(0.0, OpaqueColor(240, 240, 255)), ColorStop(1.0, OpaqueColor(0, 0, 180))],
+        space="srgb",
+    )
+    pd_dom = (
+        sh.copy()
+        .continuous_color_scale(ContinuousColorScale.sequential(gradient=red_grad))
+        .color_label("RedDom")
+        .overlay(
+            so.copy()
+            .continuous_color_scale(ContinuousColorScale.sequential(gradient=blue_grad))
+            .color_label("BlueDom")
+        )
+    )
+    pd_dom.scale_group([ref_p, ref_a], mode="domain")
+    assert pd_dom.get_scale(ref_p) == pd_dom.get_scale(ref_a) == (0.0, 100.0)
+    fd = pd_dom.render_for_picking()
+    dom_txts = _svg_texts(fd.output)
+    assert "RedDom" in dom_txts and "BlueDom" in dom_txts
+    rd = _point_records_by_row(fd)
+    assert _pixel_at_record(fd, rd[42]) != _pixel_at_record(fd, rd[71])
+
+    # 5. Shared point_size & line_width forward resolved domain to drawn geometry.
+    sz_h = (
+        lp.scatter(x=[1.0, 2.0], y=[1.0, 1.0])
+        .point_size([0.0, 50.0], SizeScale.area(4.0, 20.0))
+        .source_rows([1, 2])
+        .size(640, 400)
+        .legend("hidden")
+    )
+    sz_o = (
+        lp.scatter(x=[1.0, 2.0], y=[2.0, 2.0])
+        .point_size([50.0, 100.0], SizeScale.area(4.0, 20.0))
+        .source_rows([3, 4])
+    )
+    sz_p = sz_h.overlay(sz_o).scale_group(
+        [
+            ScaleRef.at(PanelPath.root(), channel=ScaleChannel.POINT_SIZE),
+            ScaleRef.at(PanelPath.root(), layer=0, channel=ScaleChannel.POINT_SIZE),
+        ],
+        mode="full",
+    )
+    sz_r = _point_records_by_row(sz_p.render_for_picking())
+    assert sz_r[2].ink_bounds.width == pytest.approx(sz_r[3].ink_bounds.width, abs=1e-4)  # type: ignore[attr-defined]
+
+    lw_h = (
+        lp.line(x=[0.0, 1.0], y=[1.0, 1.0])
+        .line_width([0.0, 50.0], WidthScale.linear(1.0, 10.0))
+        .theme(lp.Theme.publication())
+        .size(500, 320)
+        .legend("hidden")
+    )
+    lw_o = (
+        lp.line(x=[0.0, 1.0], y=[2.0, 2.0])
+        .line_width([50.0, 100.0], WidthScale.linear(1.0, 10.0))
+        .theme(lp.Theme.publication())
+    )
+    lw_p = lw_h.overlay(lw_o)
+    lw_before = _svg(lw_p)
+    lw_p.scale_group(
+        [
+            ScaleRef.at(PanelPath.root(), channel=ScaleChannel.LINE_WIDTH),
+            ScaleRef.at(PanelPath.root(), layer=0, channel=ScaleChannel.LINE_WIDTH),
+        ],
+        mode="full",
+    )
+    assert _svg(lw_p) != lw_before
+
+    # 6. Overlaid Heatmap fill_color and Beeswarm point_color forward shared domains to rendered output.
+    hm_h = lp.heatmap(
+        x=["c1", "c2"], y=["r1", "r1"], fill=[0.0, 50.0]
+    ).size(520, 340).color_label("HMHost")
+    hm_o = lp.heatmap(
+        x=["c1", "c2"], y=["r2", "r2"], fill=[50.0, 100.0]
+    ).color_label("HMOther")
+    hm_p = hm_h.overlay(hm_o)
+    hm_unshared_svg = _svg(hm_p)
+    assert "HMHost" in _svg_texts(hm_p.render()) and "HMOther" in _svg_texts(hm_p.render())
+    hm_p.scale_group(
+        [
+            ScaleRef.at(PanelPath.root(), channel=ScaleChannel.FILL_COLOR),
+            ScaleRef.at(PanelPath.root(), layer=0, channel=ScaleChannel.FILL_COLOR),
+        ],
+        mode="full",
+    )
+    assert _svg(hm_p) != hm_unshared_svg
+
+    # 7. Style recipe transfers color_label_format on Scatter point_color while preserving target prose,
+    #    and invalid overlay admission errors propagate (never swallowed).
+    styled_src = (
+        lp.scatter(x=[0.0, 1.0], y=[0.0, 1.0])
+        .point_color(numeric=[1.0, 2.0])
+        .color_label("StyledTitle")
+        .color_label_format(lp.NumericFormat(prefix="ST:"))
+        .size(480, 320)
+    )
+    style = styled_src.get_recipe(scope="style")
+    target_sc = (
+        lp.scatter(x=[0.0, 1.0], y=[0.0, 1.0])
+        .point_color(numeric=[10.0, 20.0])
+        .color_label("OldTitle")
+        .size(480, 320)
+    )
+    target_sc.apply_style(style)
+    st_txts = _svg_texts(target_sc.render())
+    assert "OldTitle" in st_txts
+    assert any(t.startswith("ST:") for t in st_txts), f"expected ST: in {st_txts}"
+
+    bad_reg = lp.regression(x=[1.0, 1.0, 1.0], y=[2.0, 3.0, 4.0])
+    with pytest.raises((lp.DataError, lp.RenderError)):
+        lp.scatter(x=[1.0, 2.0], y=[1.0, 2.0]).size(320, 220).overlay(bad_reg).render()
