@@ -1104,7 +1104,9 @@ fn capture_raincloud(
     Ok(group_record("geometry", fields))
 }
 
-fn axis_binding_type(axis_type: &str, allow_category: bool) -> Result<BindingValueType> {
+pub(crate) const DURATION_UNITS: &[&str] = modes::DURATION_UNITS;
+
+pub(crate) fn axis_binding_type(axis_type: &str, allow_category: bool) -> Result<BindingValueType> {
     match axis_type {
         "numeric" => Ok(BindingValueType::Numeric),
         "category" if allow_category => Ok(BindingValueType::Category),
@@ -1113,7 +1115,7 @@ fn axis_binding_type(axis_type: &str, allow_category: bool) -> Result<BindingVal
     }
 }
 
-fn read_duration_unit(
+pub(crate) fn read_duration_unit(
     fields: &dyn toml_edit::TableLike,
     unit_field: &str,
     axis_type: &str,
@@ -1128,7 +1130,7 @@ fn read_duration_unit(
     }
 }
 
-fn resolve_axis(
+pub(crate) fn resolve_axis(
     role: &crate::recipe::declaration::BindingRequirement,
     axis_type: &str,
     duration_unit: crate::data::DurationUnit,
@@ -1201,33 +1203,32 @@ fn resolve_axis(
     }
 }
 
-fn capture_axis(
+pub(crate) fn capture_axis_at(
     axis: &AxisValues,
     name: &str,
     type_field: &str,
+    field_path: &str,
     fields: &mut InlineTable,
     context: &mut Capture,
-    path: &str,
 ) -> Result<()> {
-    let field_path = format!("{path}.input.xy.{name}");
     match axis {
         AxisValues::Numeric(values) => {
-            fields.insert(name, context.numeric(values, name, &field_path)?);
+            fields.insert(name, context.numeric(values, name, field_path)?);
         }
         AxisValues::Category(values) => {
-            fields.insert(name, context.category(values, name, &field_path)?);
+            fields.insert(name, context.category(values, name, field_path)?);
             fields.insert(type_field, Value::from("category"));
         }
         AxisValues::Date(values) => {
-            fields.insert(name, context.temporal_dates(values, name, &field_path)?);
+            fields.insert(name, context.temporal_dates(values, name, field_path)?);
             fields.insert(type_field, Value::from("date"));
         }
         AxisValues::Instant(values) => {
-            fields.insert(name, context.temporal_instants(values, name, &field_path)?);
+            fields.insert(name, context.temporal_instants(values, name, field_path)?);
             fields.insert(type_field, Value::from("instant"));
         }
         AxisValues::Duration(values) => {
-            fields.insert(name, context.temporal_durations(values, name, &field_path)?);
+            fields.insert(name, context.temporal_durations(values, name, field_path)?);
             fields.insert(type_field, Value::from("duration"));
             if values.unit() != crate::data::DurationUnit::Nanosecond {
                 fields.insert(
@@ -1241,4 +1242,16 @@ fn capture_axis(
         }
     }
     Ok(())
+}
+
+fn capture_axis(
+    axis: &AxisValues,
+    name: &str,
+    type_field: &str,
+    fields: &mut InlineTable,
+    context: &mut Capture,
+    path: &str,
+) -> Result<()> {
+    let field_path = format!("{path}.input.xy.{name}");
+    capture_axis_at(axis, name, type_field, &field_path, fields, context)
 }

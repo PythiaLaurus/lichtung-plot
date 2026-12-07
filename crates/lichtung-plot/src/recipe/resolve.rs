@@ -510,6 +510,16 @@ impl<'a> Resolver<'a> {
         out
     }
 
+    pub(crate) fn with_nested_layer<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let saved_rect = self.rectangle.take();
+        let out = f(self);
+        self.rectangle = saved_rect;
+        out
+    }
+
     fn selected_rectangle(
         &mut self,
         reference: &DataReference,

@@ -376,17 +376,17 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
         overrides::element_overrides_schema,
     ),
     grammar::custom("scale_groups", false, overrides::scale_groups_schema),
-    grammar::custom("added_layers", false, |_| grammar::primitive("array")),
+    grammar::custom("added_layers", false, overrides::added_layers_schema),
     grammar::optional::<Vec<crate::elements::LayerSlot>>("layer_draw_order"),
     grammar::optional::<bool>("primary_present"),
     grammar::optional::<bool>("primary_visible"),
     grammar::optional::<bool>("drawing_editable"),
-    grammar::custom("point_color", false, |_| grammar::primitive("object")),
-    grammar::custom("point_size", false, |_| grammar::primitive("object")),
+    grammar::custom("point_color", false, overrides::plot_color_channel_schema),
+    grammar::custom("point_size", false, overrides::plot_point_size_schema),
     grammar::optional::<bool>("point_size_legend"),
     grammar::optional::<Text>("point_size_label"),
     grammar::custom("point_size_label_format", false, NumericFormat::schema),
-    grammar::custom("line_width", false, |_| grammar::primitive("object")),
+    grammar::custom("line_width", false, overrides::plot_line_width_schema),
     grammar::optional::<bool>("line_width_legend"),
     grammar::optional::<Text>("line_width_label"),
     grammar::custom("line_width_label_format", false, NumericFormat::schema),
@@ -415,11 +415,20 @@ type ConfigurePlot = Box<dyn FnOnce(&mut PlotDescription, &mut Resolver<'_>) -> 
 
 pub(crate) struct Blueprint {
     kind: PlotKind,
+    rectangular: bool,
+    binding: Option<String>,
     input: BuildInput,
     configure: ConfigurePlot,
 }
 
 impl Blueprint {
+    pub(crate) const fn is_rectangular(&self) -> bool {
+        self.rectangular
+    }
+
+    pub(crate) fn binding(&self) -> Option<&str> {
+        self.binding.as_deref()
+    }
     #[expect(
         clippy::too_many_lines,
         reason = "validate the complete authored plot field set before installing it"
@@ -750,6 +759,8 @@ impl Blueprint {
         );
         Ok(Self {
             kind,
+            rectangular,
+            binding,
             input,
             configure,
         })

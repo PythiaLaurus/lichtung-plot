@@ -72,7 +72,7 @@ const fn geometry(fields: &'static [Field]) -> Mode {
     }
 }
 
-const DURATION_UNITS: &[&str] = &["ns", "us", "ms", "s", "min", "h", "d", "w"];
+pub(crate) const DURATION_UNITS: &[&str] = &["ns", "us", "ms", "s", "min", "h", "d", "w"];
 const XY: &[Field] = &[numeric("x", true), numeric("y", true)];
 const SCATTER_XY: &[Field] = &[
     numeric("x", true),

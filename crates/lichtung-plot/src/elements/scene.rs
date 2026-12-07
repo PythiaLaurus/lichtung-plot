@@ -2919,6 +2919,106 @@ impl AuthoredLayer {
             })
     }
 
+    /// Validate that all bound columns on this authored layer share a consistent row count
+    /// and that paired geometry groups (`endpoints`, `arc_*`, `split_col`) are complete.
+    pub(crate) fn validate_alignment(&self) -> Result<()> {
+        let endpoint_count = [
+            self.x0.is_some(),
+            self.y0.is_some(),
+            self.x1.is_some(),
+            self.y1.is_some(),
+        ]
+        .into_iter()
+        .filter(|present| *present)
+        .count();
+        if endpoint_count > 0 && endpoint_count < 4 {
+            return Err(Error::Data(
+                "layer endpoints require all four columns (x0, y0, x1, y1)".into(),
+            ));
+        }
+        let arc_count = [
+            self.arc_radius.is_some(),
+            self.arc_start.is_some(),
+            self.arc_end.is_some(),
+        ]
+        .into_iter()
+        .filter(|present| *present)
+        .count();
+        if arc_count > 0 && (arc_count < 3 || self.x.is_none() || self.y.is_none()) {
+            return Err(Error::Data(
+                "layer arc bindings require x, y, arc_radius, arc_start, and arc_end".into(),
+            ));
+        }
+        if self.split_col.is_some() && self.split.is_none() {
+            return Err(Error::Data("split_col requires split".into()));
+        }
+        let mut expected: Option<(&'static str, usize)> = None;
+        let mut check = |role: &'static str, len: usize| -> Result<()> {
+            if let Some((first_role, first_len)) = expected {
+                if len != first_len {
+                    return Err(Error::Data(
+                        format!(
+                            "layer column {role:?} has length {len}, expected {first_len} to match {first_role:?}"
+                        )
+                        .into(),
+                    ));
+                }
+            } else {
+                expected = Some((role, len));
+            }
+            Ok(())
+        };
+        let lengths = [
+            ("x", self.x.as_ref().map(AxisValues::len)),
+            ("y", self.y.as_ref().map(AxisValues::len)),
+            ("hue", self.hue.as_ref().map(CategoryValues::len)),
+            ("group", self.group.as_ref().map(CategoryValues::len)),
+            (
+                "source_rows",
+                self.source_rows.as_ref().map(SourceRows::len),
+            ),
+            ("x0", self.x0.as_ref().map(AxisValues::len)),
+            ("y0", self.y0.as_ref().map(AxisValues::len)),
+            ("x1", self.x1.as_ref().map(AxisValues::len)),
+            ("y1", self.y1.as_ref().map(AxisValues::len)),
+            ("lower", self.lower.as_ref().map(NumericValues::len)),
+            ("upper", self.upper.as_ref().map(NumericValues::len)),
+            ("text", self.text.as_ref().map(CategoryValues::len)),
+            (
+                "arc_radius",
+                self.arc_radius.as_ref().map(NumericValues::len),
+            ),
+            ("arc_start", self.arc_start.as_ref().map(NumericValues::len)),
+            ("arc_end", self.arc_end.as_ref().map(NumericValues::len)),
+            ("point_size", self.point_size.as_ref().map(|(v, _)| v.len())),
+            ("line_width", self.line_width.as_ref().map(|(v, _)| v.len())),
+            ("split", self.split.as_ref().map(CategoryValues::len)),
+            (
+                "split_col",
+                self.split_col.as_ref().map(CategoryValues::len),
+            ),
+        ];
+        for (role, len) in lengths {
+            if let Some(len) = len {
+                check(role, len)?;
+            }
+        }
+        if let Some(ch) = &self.point_color {
+            match ch {
+                ColorChannel::Fixed(_) => {}
+                ColorChannel::Literal(cols) => check("point_color", cols.len())?,
+                ColorChannel::Numeric { values, .. } => check("point_color", values.len())?,
+                ColorChannel::Categorical(cv) => check("point_color", cv.len())?,
+                ColorChannel::Components { values, .. } => {
+                    for col in values {
+                        check("point_color", col.len())?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Accumulate finite numeric `(x, y)` data bounds contributed by this layer.
     #[allow(
         clippy::too_many_lines,
