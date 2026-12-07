@@ -76,15 +76,17 @@ impl Expansion {
                 <[RawKey]>::to_vec,
             )
         };
+        let verbatim = local
+            || origin.selected_names().is_some_and(|names| {
+                names.len() != original.len()
+                    || !names
+                        .iter()
+                        .zip(&original)
+                        .all(|(name, key)| matches!(key, RawKey::String(raw) if raw == name))
+            });
         let categories = origin
             .clone()
-            .generated_columns(
-                &field,
-                local,
-                local || origin.selected_names().is_some(),
-                keys.clone(),
-                original.clone(),
-            )
+            .generated_columns(&field, local, verbatim, keys.clone(), original.clone())
             .generated_column_values()?;
         Ok(Self {
             rows,
