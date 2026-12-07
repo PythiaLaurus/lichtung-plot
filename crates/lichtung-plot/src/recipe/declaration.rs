@@ -368,11 +368,16 @@ impl<'a, 'r> Group<'a, 'r> {
         if matches!(reference.scope, Some(ValueScope::Rows))
             && !matches!(
                 value_type,
-                BindingValueType::Numeric | BindingValueType::Category
+                BindingValueType::Numeric | BindingValueType::Category | BindingValueType::Key
             )
         {
             return Err(invalid(format!(
                 "{role}: this value role does not broadcast source rows"
+            )));
+        }
+        if reference.scope == Some(ValueScope::Cells) && value_type == BindingValueType::Key {
+            return Err(invalid(format!(
+                "{role}: typed key roles do not flatten two-dimensional cell rectangles"
             )));
         }
         if reference.scope == Some(ValueScope::Wide) && value_type != BindingValueType::Numeric {

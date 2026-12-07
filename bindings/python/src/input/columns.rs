@@ -512,10 +512,6 @@ pub(super) fn literal(value: &Bound<'_, PyAny>, role: &str) -> PyResult<f64> {
 
 /// Axis classification uses dtype/elements before the one selected native
 /// protocol. In particular a Null import must not turn into numeric F64 scratch.
-#[expect(
-    clippy::too_many_lines,
-    reason = "single temporal admission dispatcher across native, polars, pandas, numpy and Python sequences"
-)]
 pub(super) fn try_temporal_axis(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
@@ -524,19 +520,43 @@ pub(super) fn try_temporal_axis(
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<Option<AxisValues>> {
+    try_temporal_axis_scoped(source, value, role, copies, false, roots, aliases)
+}
+
+#[allow(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "handles Polars/pandas selected and direct temporal inputs with uniform row-scope provenance"
+)]
+pub(super) fn try_temporal_axis_scoped(
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    copies: usize,
+    expanded: bool,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<Option<AxisValues>> {
     use crate::values::data::{
         access::PyAxisValues, capture_key, temporal_date, temporal_duration, temporal_instant,
         PyDateValues, PyDurationValues, PyTimeValues,
     };
     use lichtung_plot::data::{
-        CapturedValue, Date, DateValues, Duration, DurationUnit, DurationValues, TimeValues,
-        TimeZone, Timestamp,
+        CapturedValue, DataSourceInfo, Date, DateValues, Duration, DurationUnit, DurationValues,
+        TimeValues, TimeZone, Timestamp,
     };
 
     let finish = |axis: AxisValues| -> PyResult<Option<AxisValues>> {
-        axis.repeat_rows(copies)
-            .map(Some)
-            .map_err(crate::native_error)
+        let rows = axis.len();
+        let repeated = axis.repeat_rows(copies).map_err(crate::native_error)?;
+        if expanded || copies > 1 {
+            let origin = DataSourceInfo::direct(vec![rows]);
+            let retained = repeated
+                .retain(origin, copies, None)
+                .map_err(crate::native_error)?;
+            return Ok(Some(retained.row_scoped()));
+        }
+        Ok(Some(repeated))
     };
 
     if let Ok(values) = value.extract::<PyRef<'_, PyDateValues>>() {
@@ -603,6 +623,11 @@ pub(super) fn try_temporal_axis(
                 let retained = repeated
                     .retain(origin, copies, field)
                     .map_err(crate::native_error)?;
+                let retained = if expanded {
+                    retained.row_scoped()
+                } else {
+                    retained
+                };
                 return Ok(Some(retained));
             }
             return Ok(None);
@@ -955,9 +980,17 @@ pub(super) fn try_pandas_temporal_series(
                 out.push(Some(temporal_duration(&item)?));
             }
         }
+        let unit = if dtype_str.contains("[s]") {
+            DurationUnit::Second
+        } else if dtype_str.contains("[ms]") {
+            DurationUnit::Millisecond
+        } else if dtype_str.contains("[us]") {
+            DurationUnit::Microsecond
+        } else {
+            DurationUnit::Nanosecond
+        };
         return Ok(Some(AxisValues::Duration(
-            DurationValues::nullable(label, DurationUnit::Nanosecond, out)
-                .map_err(crate::native_error)?,
+            DurationValues::nullable(label, unit, out).map_err(crate::native_error)?,
         )));
     }
     Ok(None)

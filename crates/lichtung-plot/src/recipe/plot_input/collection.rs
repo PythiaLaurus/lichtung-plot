@@ -95,24 +95,37 @@ pub(super) fn read(
     )?;
     let values = group.required(values_role, BindingValueType::NumericVariables)?;
     if xy {
-        let x = has_first
-            .then(|| group.required_rows("x", BindingValueType::Numeric))
-            .transpose()?;
+        let (x, x_type, x_unit) = if has_first {
+            let x_type = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let binding_type = super::axis_binding_type(&x_type, false)?;
+            let x_unit = super::read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            (
+                Some(group.required_rows("x", binding_type)?),
+                x_type,
+                x_unit,
+            )
+        } else {
+            (
+                None,
+                "numeric".to_owned(),
+                crate::data::DurationUnit::Nanosecond,
+            )
+        };
         return Ok(Box::new(move |resolver| {
             let y = values.primary_rectangle(resolver, "y", Some(identity))?;
             let x = if let Some(x) = x {
-                x.numeric(resolver)?
+                super::resolve_axis(&x, &x_type, x_unit, resolver)?
             } else {
-                resolver.row_positions()?
+                AxisValues::Numeric(resolver.row_positions()?)
             };
             Ok(if kind == PlotKind::Line {
                 PlotInput::Line {
-                    x: AxisValues::Numeric(x),
+                    x,
                     y: AxisValues::Numeric(y),
                 }
             } else {
                 PlotInput::Scatter {
-                    x: AxisValues::Numeric(x),
+                    x,
                     y: AxisValues::Numeric(y),
                 }
             })
@@ -163,13 +176,24 @@ fn insert_identity(fields: &mut InlineTable, values: &NumericValues) -> Result<(
 }
 
 fn capture_xy(
-    x: &NumericValues,
+    x: &AxisValues,
     y: &NumericValues,
     context: &mut Capture,
     path: &str,
 ) -> Result<Value> {
-    let indexed = x.get_source().generation() == Some(BindingGeneration::RowPosition);
-    let mode = if indexed { "indexed" } else { "wide" };
+    let indexed_x = match x {
+        AxisValues::Numeric(xn)
+            if xn.get_source().generation() == Some(BindingGeneration::RowPosition) =>
+        {
+            Some(xn)
+        }
+        _ => None,
+    };
+    let mode = if indexed_x.is_some() {
+        "indexed"
+    } else {
+        "wide"
+    };
     let prefix = format!("{path}.input.{mode}");
     let mut fields = InlineTable::new();
     fields.insert(
@@ -177,7 +201,7 @@ fn capture_xy(
         context.primary_rectangle(y, "y", &format!("{prefix}.y"))?,
     );
     insert_identity(&mut fields, y)?;
-    if indexed {
+    if let Some(x) = indexed_x {
         let x_source = x.get_source();
         let y_source = y.get_source();
         if x_source.reference() != y_source.reference()
@@ -201,10 +225,23 @@ fn capture_xy(
             ));
         }
     } else {
-        fields.insert(
+        if matches!(x, AxisValues::Category(_)) {
+            return Err(invalid(format!(
+                "{prefix}.x: wide Scatter/Line does not accept categorical x"
+            )));
+        }
+        super::capture_axis_at(
+            x,
             "x",
-            explicit_records(context.numeric(x, "x", &format!("{prefix}.x"))?),
-        );
+            "x_type",
+            &format!("{prefix}.x"),
+            &mut fields,
+            context,
+        )?;
+        if let Some(slot) = fields.get_mut("x") {
+            let updated = explicit_records(slot.clone());
+            *slot = updated;
+        }
     }
     Ok(group_record(mode, fields))
 }
@@ -274,11 +311,11 @@ pub(super) fn capture(
             Ok(Some(group_record("grid", fields)))
         }
         PlotInput::Scatter {
-            x: AxisValues::Numeric(x),
+            x,
             y: AxisValues::Numeric(y),
         }
         | PlotInput::Line {
-            x: AxisValues::Numeric(x),
+            x,
             y: AxisValues::Numeric(y),
         } if actual_wide(y) => capture_xy(x, y, context, path).map(Some),
         PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value }

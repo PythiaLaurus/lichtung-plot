@@ -1283,9 +1283,9 @@ fn prepare_x(
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<AxisValues> {
-    if let Some(temporal) =
-        super::columns::try_temporal_axis(source, value, "x", copies, roots, aliases)?
-    {
+    if let Some(temporal) = super::columns::try_temporal_axis_scoped(
+        source, value, "x", copies, expanded, roots, aliases,
+    )? {
         return Ok(temporal);
     }
     let scalar =

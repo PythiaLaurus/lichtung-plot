@@ -281,16 +281,23 @@ pub(super) fn project(
     kind: crate::spec::PlotKind,
     target: &mut InlineTable,
 ) -> Result<()> {
-    let categorical_x = source
-        .get("input")
-        .and_then(|item| item.get("xy"))
-        .and_then(|item| item.get("x_type"))
-        .and_then(Item::as_str)
-        == Some("category");
+    let input = source.get("input");
+    let non_numeric_axis = |mode: &str, field_name: &str| {
+        matches!(
+            input
+                .and_then(|item| item.get(mode))
+                .and_then(|item| item.get(field_name))
+                .and_then(Item::as_str),
+            Some("category" | "date" | "instant" | "duration")
+        )
+    };
+    let non_numeric_x = non_numeric_axis("xy", "x_type") || non_numeric_axis("wide", "x_type");
+    let non_numeric_y = non_numeric_axis("xy", "y_type");
     let mut axis_fields = InlineTable::new();
     for (index, key) in ["x", "y"].into_iter().enumerate() {
         if ![Capability::NumericX, Capability::NumericY][index].admits(kind)
-            || (index == 0 && categorical_x)
+            || (index == 0 && non_numeric_x)
+            || (index == 1 && non_numeric_y)
         {
             continue;
         }

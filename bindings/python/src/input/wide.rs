@@ -270,11 +270,12 @@ pub(crate) fn line(
     let copies = y.copies_for("y")?;
     let x = if args.by_row_position {
         None
-    } else if let Some(temporal) = columns::try_temporal_axis(
+    } else if let Some(temporal) = columns::try_temporal_axis_scoped(
         source.as_ref(),
         args.x,
         "x",
         copies,
+        y.collection(),
         &mut roots,
         &mut aliases,
     )? {

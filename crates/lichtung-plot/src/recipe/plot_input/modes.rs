@@ -227,6 +227,12 @@ const WIDE_XY: &[Field] = &[
     scoped_role("x", true).example(Example::Column("one numeric value per source row")),
     collection("y"),
     optional::<GeneratedColumns>("column_identity"),
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
 ];
 const INDEXED: &[Field] = &[
     collection("y"),

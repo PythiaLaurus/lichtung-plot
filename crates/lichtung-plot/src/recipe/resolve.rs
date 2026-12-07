@@ -727,16 +727,24 @@ impl<'a> Resolver<'a> {
     }
 
     pub(crate) fn key_category(&mut self, reference: &DataReference) -> Result<CategoryValues> {
-        // Result-address and opacity-selector keys never own display labels
+        // Result-address, temporal-axis, and opacity-selector keys never own display labels
         // in the plot. Their internal category projection is call-local.
         let (selection, info) = self.selected(reference, false)?;
-        Self::convert_vector(
+        let values = Self::convert_vector(
             reference,
             &selection,
             info,
             &mut super::bindings::KeyProjection::default(),
             super::bindings::Column::key_category,
-        )
+        )?;
+        if reference.scope == Some(ValueScope::Rows) {
+            let copies = self.copies(values.len())?;
+            let expanded = values
+                .select(&repeat_indices(values.len(), copies)?)?
+                .with_repeated_source(values.get_source().clone(), copies)?;
+            return Ok(expanded.row_scoped());
+        }
+        Ok(values)
     }
 
     pub(crate) fn supplied_column_keys(
