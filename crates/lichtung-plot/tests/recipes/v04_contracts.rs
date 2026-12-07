@@ -3585,7 +3585,7 @@ fn pixel_data_scalar_rgba8_and_components_portable_recipes_and_limits() {
             pd = pd.color_scale(sc).unwrap();
         }
         Plot::drawing()
-            .size(100, 72)
+            .size(160, 120)
             .axes([AxisRef::X, AxisRef::Y])
             .unwrap()
             .x_limits(0.0, 4.0)
