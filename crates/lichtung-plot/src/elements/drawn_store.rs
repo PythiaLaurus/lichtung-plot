@@ -127,6 +127,8 @@ pub(crate) struct ScatterPointMeta {
     pub(crate) row_id: Option<usize>,
     pub(crate) group_key: Option<GroupKey>,
     pub(crate) member_key: Option<MemberKey>,
+    /// Transient original numeric data coordinate for `render_for_picking()`; never stored in `Output`.
+    pub(crate) data_pos: Option<(f64, f64)>,
 }
 
 impl ScatterPointMeta {
@@ -137,6 +139,7 @@ impl ScatterPointMeta {
             row_id,
             group_key: None,
             member_key: None,
+            data_pos: None,
         }
     }
 
@@ -147,6 +150,7 @@ impl ScatterPointMeta {
             row_id: None,
             group_key: Some(group_key),
             member_key: None,
+            data_pos: None,
         }
     }
 
@@ -159,6 +163,12 @@ impl ScatterPointMeta {
     #[must_use]
     pub(crate) fn with_member(mut self, member_key: Option<MemberKey>) -> Self {
         self.member_key = member_key;
+        self
+    }
+
+    #[must_use]
+    pub(crate) const fn with_data_pos(mut self, data_pos: Option<(f64, f64)>) -> Self {
+        self.data_pos = data_pos;
         self
     }
 
@@ -1092,7 +1102,10 @@ pub(crate) fn draw_op_eq(a: &DrawOp, b: &DrawOp) -> bool {
                 fill_rule: f2,
             },
         ) => d1 == d2 && f1 == f2,
-        (DrawOp::EndClip, DrawOp::EndClip) | (DrawOp::EndGroup, DrawOp::EndGroup) => true,
+        (DrawOp::EndClip, DrawOp::EndClip)
+        | (DrawOp::EndGroup, DrawOp::EndGroup)
+        | (DrawOp::EndPickOwner, DrawOp::EndPickOwner) => true,
+        (DrawOp::BeginPickOwner(a), DrawOp::BeginPickOwner(b)) => a == b,
         (
             DrawOp::BeginGroup {
                 opacity: o1,

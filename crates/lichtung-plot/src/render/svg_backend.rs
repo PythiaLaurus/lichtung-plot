@@ -812,7 +812,7 @@ impl<S: SvgSink> ttf_parser::OutlineBuilder for SvgGlyphPath<S> {
     }
 }
 
-fn glyph_transform(
+pub(crate) fn glyph_transform(
     scale: f64,
     origin_x: f64,
     origin_y: f64,
@@ -2012,31 +2012,18 @@ impl<S: SvgSink> SvgSerializer<S> {
                 if path.fill.is_some() {
                     let _ = writeln!(out, "<path d=\"{d}\" {fill_attr} fill-rule=\"{rule}\"/>");
                 }
-                let parsed: Vec<f64> = arr
-                    .split_whitespace()
-                    .filter_map(|tok| tok.parse::<f64>().ok())
-                    .collect();
-                let gap_extra = if parsed.len() >= 2 && parsed.len().is_multiple_of(2) {
-                    let period: f64 = parsed.iter().sum();
-                    if period > 0.0 {
-                        let mut rotated = Vec::with_capacity(parsed.len());
-                        rotated.extend_from_slice(&parsed[1..]);
-                        rotated.push(parsed[0]);
-                        let gap_arr = rotated
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        let gap_off = (st.dashoffset - parsed[0]).rem_euclid(period);
-                        if gap_off == 0.0 {
-                            format!(" stroke-dasharray=\"{gap_arr}\"")
-                        } else {
-                            format!(
-                                " stroke-dasharray=\"{gap_arr}\" stroke-dashoffset=\"{gap_off}\""
-                            )
-                        }
+                let gap_extra = if let Some((rotated, gap_off)) =
+                    super::vector::compute_gap_dash(arr, st.dashoffset)
+                {
+                    let gap_arr = rotated
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if gap_off == 0.0 {
+                        format!(" stroke-dasharray=\"{gap_arr}\"")
                     } else {
-                        String::new()
+                        format!(" stroke-dasharray=\"{gap_arr}\" stroke-dashoffset=\"{gap_off}\"")
                     }
                 } else {
                     String::new()

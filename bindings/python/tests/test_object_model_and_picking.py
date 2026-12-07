@@ -298,21 +298,36 @@ def test_render_for_picking_exact_hole_hidden_reorder_and_path_effect_dedup():
     d.add(lp.Layer([overlay_rect], name="front", clip=DataClip.visible()))
 
     frame = d.render_for_picking()
-    # Inside outer ring: hit!
+    # Inside outer ring: opaque front rect completely occludes donut behind it.
     hits_ring = frame.hit_test(20.0, 20.0)
-    assert len(hits_ring) == 2
-    assert hits_ring[0].layer_slot == 1  # front drawn on top
-    assert hits_ring[1].layer_slot == 0  # donut behind
+    assert [h.layer_slot for h in hits_ring] == [1]
     # Inside hole: MISS!
     assert frame.hit_test(50.0, 50.0) == ()
 
-    # Reordering changes topmost hit!
+    # Reordering changes topmost visible hit (opaque donut now occludes front rect).
     r_front = d.element_ref("front")
     r_donut = d.element_ref("donut")
     d.move_elements(r_front, before=r_donut)
     frame2 = d.render_for_picking()
     hits_reordered = frame2.hit_test(20.0, 20.0)
-    assert [h.layer_slot for h in hits_reordered] == [0, 1]
+    assert [h.layer_slot for h in hits_reordered] == [0]
+
+    # Translucent front layer lets both front and behind contributors remain visible.
+    d_trans = lp.Drawing().size(120, 120)
+    d_trans.add(lp.Layer([donut], name="donut", clip=DataClip.visible()))
+    d_trans.add(
+        lp.Layer(
+            [
+                lp.Element.rect(15.0, 15.0, 20.0, 20.0)
+                .fill(lp.Color(30, 30, 200, alpha=0.5))
+                .stroke(False)
+                .transform(Transform2D.figure_px())
+            ],
+            name="front",
+            clip=DataClip.visible(),
+        )
+    )
+    assert [h.layer_slot for h in d_trans.render_for_picking().hit_test(20.0, 20.0)] == [1, 0]
 
     # Hiding front element removes it from hit testing.
     d.edit_elements(r_front, visible=False)

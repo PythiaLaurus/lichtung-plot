@@ -476,10 +476,6 @@ impl PlotDescription {
         &self.payload.layer_draw_order
     }
 
-    pub(crate) fn primary_child_ids_spec(&self) -> &crate::elements::model::PrimaryChildIds {
-        &self.payload.primary_child_ids
-    }
-
     pub(crate) fn prune_source_row_overrides(&mut self, rows: &SourceRows) {
         let valid: std::collections::HashSet<usize> = rows.as_slice().iter().copied().collect();
         let payload = self.payload_mut();

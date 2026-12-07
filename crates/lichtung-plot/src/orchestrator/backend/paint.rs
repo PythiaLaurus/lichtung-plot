@@ -134,7 +134,7 @@ fn extent(call: &PlannedCall, viewport: Rect, clip: Rect) -> Result<InkExtent> {
                 InkExtent::Bounds(Rect::from_canonical(*bounds)?)
             }
         }
-        PlannedCall::Scatter(scatter) => {
+        PlannedCall::Scatter(scatter) | PlannedCall::ScatterWithPickOwners(scatter, _) => {
             let stroke = scatter
                 .outline
                 .map_or(0., |(paint, width)| stroke(paint, width.value()));

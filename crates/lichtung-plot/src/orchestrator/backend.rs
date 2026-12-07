@@ -122,6 +122,11 @@ impl TextReplayPlan {
                 role,
             } => backend.draw_canonical_surface(*bounds, *paint, *role)?,
             PlannedCall::Scatter(scatter) => backend.draw_canonical_scatter(scatter)?,
+            PlannedCall::ScatterWithPickOwners(scatter, owners) => {
+                backend.draw_canonical_scatter_with_pick_owners(scatter, owners)?;
+            }
+            PlannedCall::BeginPickOwner(owner) => backend.begin_pick_owner(*owner),
+            PlannedCall::EndPickOwner => backend.end_pick_owner(),
             PlannedCall::Line { points, style } => backend.draw_canonical_line(points, style)?,
             PlannedCall::Polygon { points, style } => {
                 backend.draw_canonical_polygon(points, style)?;
@@ -208,6 +213,9 @@ enum PlannedCall {
         role: SurfaceRole,
     },
     Scatter(CanonicalScatter),
+    ScatterWithPickOwners(CanonicalScatter, Vec<u32>),
+    BeginPickOwner(u32),
+    EndPickOwner,
     Line {
         points: Vec<CanonicalPoint>,
         style: CanonicalLineStyle,
@@ -253,7 +261,10 @@ impl PlannedCall {
                 paint,
                 role,
             } => serializer.draw_canonical_surface(*bounds, *paint, *role)?,
-            Self::Scatter(scatter) => serializer.draw_canonical_scatter(scatter)?,
+            Self::Scatter(scatter) | Self::ScatterWithPickOwners(scatter, _) => {
+                serializer.draw_canonical_scatter(scatter)?;
+            }
+            Self::BeginPickOwner(_) | Self::EndPickOwner => {}
             Self::Line { points, style } => serializer.draw_canonical_line(points, style)?,
             Self::Polygon { points, style } => serializer.draw_canonical_polygon(points, style)?,
             Self::LinearGradient(gradient) => serializer.draw_canonical_gradient(gradient)?,
@@ -568,10 +579,39 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         Ok(())
     }
 
+    fn begin_pick_owner(&mut self, owner: u32) {
+        if self.reserve_call().is_ok() {
+            self.calls.push(PlannedCall::BeginPickOwner(owner));
+        }
+    }
+
+    fn end_pick_owner(&mut self) {
+        if self.reserve_call().is_ok() {
+            self.calls.push(PlannedCall::EndPickOwner);
+        }
+    }
+
     fn draw_scatter(&mut self, points: &[Point2D], style: &PointStyle) -> Result<(), Error> {
         self.reserve_call()?;
         let scatter = CanonicalScatter::new(points, style, self.height, Some(self.final_stage))?;
         self.calls.push(PlannedCall::Scatter(scatter));
+        Ok(())
+    }
+
+    fn draw_scatter_with_pick_owners(
+        &mut self,
+        points: &[Point2D],
+        style: &PointStyle,
+        owners: &[u32],
+    ) -> Result<(), Error> {
+        self.reserve_call()?;
+        let scatter = CanonicalScatter::new(points, style, self.height, Some(self.final_stage))?;
+        let mut owned = Vec::new();
+        self.final_stage
+            .reserve_capture(&mut owned, owners.len(), "scatter pick owners")?;
+        owned.extend_from_slice(owners);
+        self.calls
+            .push(PlannedCall::ScatterWithPickOwners(scatter, owned));
         Ok(())
     }
 

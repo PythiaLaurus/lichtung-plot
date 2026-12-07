@@ -2,7 +2,7 @@
 //! programs use the same geometry where their paint and clipping semantics
 //! can be established; unsupported effects keep an unknown extent.
 
-mod geometry;
+pub(crate) mod geometry;
 
 use kurbo::{Affine, BezPath, PathEl, Point, Vec2};
 use roxmltree::{Document, Node};

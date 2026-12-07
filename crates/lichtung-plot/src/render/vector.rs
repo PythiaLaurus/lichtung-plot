@@ -91,3 +91,47 @@ pub(crate) struct CanonicalInlineImage {
     /// sampling at arbitrary device resolution (`pixels()`, `encode("png")`, picking).
     pub(crate) deferred: Option<std::sync::Arc<super::pixel_field::FrozenPixelImage>>,
 }
+
+/// Parse an SVG `stroke-dasharray` string into a normalized even-length dash/gap cycle.
+///
+/// Follows SVG 1.1/2 rules: whitespace or comma delimited finite non-negative lengths;
+/// odd-length sequences are duplicated once; empty, negative, non-finite, or zero-period
+/// lists yield an empty `Vec` (rendered as a solid stroke).
+pub(crate) fn parse_svg_dasharray(arr: &str) -> Vec<f64> {
+    let mut parsed: Vec<f64> = arr
+        .split(|c: char| c.is_ascii_whitespace() || c == ',')
+        .filter(|tok| !tok.is_empty())
+        .filter_map(|tok| tok.parse::<f64>().ok())
+        .collect();
+    if parsed.is_empty() || parsed.iter().any(|v| !v.is_finite() || *v < 0.0) {
+        return Vec::new();
+    }
+    if !parsed.len().is_multiple_of(2) {
+        let copy = parsed.clone();
+        parsed.extend(copy);
+    }
+    let period: f64 = parsed.iter().sum();
+    if period > 0.0 && period.is_finite() {
+        parsed
+    } else {
+        Vec::new()
+    }
+}
+
+/// Compute the rotated `(gap_dasharray, gap_dashoffset)` matching `SvgSerializer`
+/// `gap_paint` emission so SVG output and exact picking share the identical dash split.
+pub(crate) fn compute_gap_dash(arr: &str, dashoffset: f64) -> Option<(Vec<f64>, f64)> {
+    let parsed = parse_svg_dasharray(arr);
+    if parsed.len() < 2 || !parsed.len().is_multiple_of(2) {
+        return None;
+    }
+    let period: f64 = parsed.iter().sum();
+    if period <= 0.0 || !period.is_finite() {
+        return None;
+    }
+    let mut rotated = Vec::with_capacity(parsed.len());
+    rotated.extend_from_slice(&parsed[1..]);
+    rotated.push(parsed[0]);
+    let gap_off = (dashoffset - parsed[0]).rem_euclid(period);
+    Some((rotated, gap_off))
+}

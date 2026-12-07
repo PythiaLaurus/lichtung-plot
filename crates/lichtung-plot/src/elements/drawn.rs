@@ -397,6 +397,7 @@ pub(crate) fn render_ops_to_output(
                 isolation,
             } => backend.begin_composite_group(*opacity, *blend, *isolation)?,
             DrawOp::EndGroup => backend.end_composite_group()?,
+            DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner => {}
             DrawOp::Path(vp) => backend.draw_vector_path(vp)?,
             DrawOp::Image(img) => backend.draw_inline_image(img)?,
             DrawOp::Text(placed) => {
@@ -1319,7 +1320,11 @@ pub(crate) fn compute_clipped_ink_bounds(
                     include_box(ax + lx0, ay + ly0, ax + lx0 + w, ay + ly0 + h, &clip_stack);
                 }
             }
-            DrawOp::BeginGroup { .. } | DrawOp::EndGroup | DrawOp::Image(_) => {}
+            DrawOp::BeginGroup { .. }
+            | DrawOp::EndGroup
+            | DrawOp::BeginPickOwner(_)
+            | DrawOp::EndPickOwner
+            | DrawOp::Image(_) => {}
         }
     }
 

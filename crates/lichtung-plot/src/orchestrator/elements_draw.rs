@@ -55,6 +55,10 @@ pub(crate) enum DrawOp {
     Path(CanonicalVectorPath),
     Image(CanonicalInlineImage),
     Text(PlacedText),
+    /// Transient pick-owner scope spliced only during `render_for_picking()`.
+    BeginPickOwner(u32),
+    /// Closes [`DrawOp::BeginPickOwner`].
+    EndPickOwner,
 }
 
 /// Frozen authored vector content ready for deterministic replay (`01`–`04`),
@@ -652,6 +656,8 @@ pub(crate) fn replay_draw_ops(ops: &[DrawOp], backend: &mut dyn Backend) -> Resu
             DrawOp::Path(path) => backend.draw_vector_path(path)?,
             DrawOp::Image(img) => backend.draw_inline_image(img)?,
             DrawOp::Text(placed) => placed.draw(backend)?,
+            DrawOp::BeginPickOwner(owner) => backend.begin_pick_owner(*owner),
+            DrawOp::EndPickOwner => backend.end_pick_owner(),
         }
     }
     Ok(())
@@ -682,6 +688,12 @@ pub(crate) fn replay_tagged_draw_ops(
             if let Some(mk) = &span.meta.member_key {
                 tag = tag.with_member(mk.clone());
             }
+            if let Some((dx, dy)) = span.meta.data_pos {
+                tag.data_pos = crate::coordinates::DataCoordinate::numeric(dx)
+                    .ok()
+                    .zip(crate::coordinates::DataCoordinate::numeric(dy).ok())
+                    .map(|(x, y)| crate::coordinates::DataPosition::new(x, y));
+            }
             crate::elements::primary_emit::with_mark_tag(backend, &tag, |b| {
                 replay_draw_ops(&tagged.ops[s..e], b)
             })?;
@@ -692,28 +704,6 @@ pub(crate) fn replay_tagged_draw_ops(
         replay_draw_ops(&tagged.ops[cursor..], backend)?;
     }
     Ok(())
-}
-
-fn clip_from_op(op: &DrawOp, root_h: f64) -> Option<crate::elements::picking::PickClip> {
-    match op {
-        DrawOp::BeginRectClip(r) => {
-            let top = root_h - r.y1;
-            let w = (r.x1 - r.x0).max(0.0);
-            let h = (r.y1 - r.y0).max(0.0);
-            crate::layout::Rect::new(r.x0, top, w, h)
-                .ok()
-                .map(crate::elements::picking::PickClip::Rect)
-        }
-        DrawOp::BeginPathClip { svg_d, fill_rule } => {
-            Path2D::from_svg_d(svg_d, *fill_rule).map(|path| {
-                crate::elements::picking::PickClip::Path {
-                    path,
-                    rule: *fill_rule,
-                }
-            })
-        }
-        _ => None,
-    }
 }
 
 #[allow(
@@ -1072,164 +1062,44 @@ fn apply_authored_layer_overrides(
     (out, grp)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "handles paths, images, anchored/rotated text, and clip stacks for hit testing"
-)]
-fn extract_hit_shapes(
-    ops: &[DrawOp],
-    inherited_clips: &[crate::elements::picking::PickClip],
-    root_h: f64,
-) -> Vec<crate::elements::picking::PickHitShape> {
-    let mut clips: Vec<Option<crate::elements::picking::PickClip>> =
-        inherited_clips.iter().cloned().map(Some).collect();
-    let mut shapes = Vec::new();
-    for op in ops {
-        match op {
-            DrawOp::BeginRectClip(_) | DrawOp::BeginPathClip { .. } => {
-                // Push `None` for empty/degenerate clips so `EndClip` stays balanced and
-                // hits inside an empty clip are rejected rather than escaping to outer clip.
-                clips.push(clip_from_op(op, root_h));
-            }
-            DrawOp::EndClip => {
-                let _ = clips.pop();
-            }
-            DrawOp::Path(vp) => {
-                if clips.iter().any(Option::is_none) {
-                    continue;
-                }
-                let active_clips: Vec<crate::elements::picking::PickClip> =
-                    clips.iter().filter_map(Clone::clone).collect();
-                let Some(path) = Path2D::from_svg_d(&vp.svg_d, vp.fill_rule) else {
-                    continue;
-                };
-                let filled = match &vp.fill {
-                    None => false,
-                    Some(CanonicalSvgPaint::Solid(c)) => c.get_alpha() > 0.0,
-                    Some(_) => true,
-                };
-                let stroke_width = vp.stroke.as_ref().and_then(|s| {
-                    let visible = match &s.paint {
-                        CanonicalSvgPaint::Solid(c) => c.get_alpha() > 0.0,
-                        _ => true,
-                    };
-                    (visible && s.width > 0.0).then_some(s.width)
-                });
-                if !filled && stroke_width.is_none() {
-                    continue;
-                }
-                shapes.push(crate::elements::picking::PickHitShape {
-                    element_index: 0,
-                    pass_order: 0,
-                    path,
-                    filled,
-                    fill_rule: vp.fill_rule,
-                    stroke_width,
-                    clips: active_clips,
-                });
-            }
-            DrawOp::Image(img) if img.width > 0.0 && img.height > 0.0 => {
-                if clips.iter().any(Option::is_none) {
-                    continue;
-                }
-                let active_clips: Vec<crate::elements::picking::PickClip> =
-                    clips.iter().filter_map(Clone::clone).collect();
-                let img_path = if let Some(mat) = img.transform {
-                    let c0 = mat.apply((0.0, 0.0));
-                    let c1 = mat.apply((img.width, 0.0));
-                    let c2 = mat.apply((img.width, img.height));
-                    let c3 = mat.apply((0.0, img.height));
-                    Path2D::from_points([c0, c1, c2, c3], true)
-                } else {
-                    Path2D::rect(img.x, img.y, img.width, img.height)
-                };
-                if let Ok(path) = img_path {
-                    shapes.push(crate::elements::picking::PickHitShape {
-                        element_index: 0,
-                        pass_order: 0,
-                        path,
-                        filled: true,
-                        fill_rule: FillRule::NonZero,
-                        stroke_width: None,
-                        clips: active_clips,
-                    });
-                }
-            }
-            DrawOp::Text(placed) => {
-                if clips.iter().any(Option::is_none) {
-                    continue;
-                }
-                let active_clips: Vec<crate::elements::picking::PickClip> =
-                    clips.iter().filter_map(Clone::clone).collect();
-                let w = placed.plan.width().max(4.0);
-                let h = placed.plan.height().max(4.0);
-                let ax = placed.placement.position.x;
-                let ay = root_h - placed.placement.position.y;
-                let left = match placed.placement.anchor {
-                    TextAnchor::Start => ax,
-                    TextAnchor::Middle => ax - w * 0.5,
-                    TextAnchor::End => ax - w,
-                };
-                let top = ay - h * 0.5;
-                if let Ok(mut path) = Path2D::rect(left, top, w, h) {
-                    let deg = placed.placement.rotation;
-                    if deg.abs() > 1e-9 {
-                        // Math CCW rotation maps to clockwise negative angle in top-down CSS y.
-                        let rad = (-deg).to_radians();
-                        let (s, c) = rad.sin_cos();
-                        path = path.map_affine(|(x, y)| {
-                            let dx = x - ax;
-                            let dy = y - ay;
-                            (ax + dx * c - dy * s, ay + dx * s + dy * c)
-                        });
-                    }
-                    shapes.push(crate::elements::picking::PickHitShape {
-                        element_index: 0,
-                        pass_order: 0,
-                        path,
-                        filled: true,
-                        fill_rule: FillRule::NonZero,
-                        stroke_width: None,
-                        clips: active_clips,
-                    });
-                }
-            }
-            _ => {}
-        }
+type PickSpanTuple = (usize, usize, Option<usize>, Option<usize>, Option<u32>);
+
+fn strip_pick_ops(ops: &[DrawOp], capturing_picks: bool) -> Vec<DrawOp> {
+    if !capturing_picks {
+        return ops.to_vec();
     }
-    shapes
+    ops.iter()
+        .filter(|op| !matches!(op, DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner))
+        .cloned()
+        .collect()
 }
 
-fn aggregate_pick_bounds(
-    shapes: &[crate::elements::picking::PickHitShape],
-) -> (Option<crate::layout::Rect>, Option<crate::layout::Rect>) {
-    let mut ink: Option<(f64, f64, f64, f64)> = None;
-    let mut vis: Option<(f64, f64, f64, f64)> = None;
-    let merge = |acc: &mut Option<(f64, f64, f64, f64)>, r: crate::layout::Rect| {
-        let b = (
-            r.left(),
-            r.top(),
-            r.left() + r.width(),
-            r.top() + r.height(),
-        );
-        *acc = Some(match *acc {
-            None => b,
-            Some(a) => (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)),
-        });
-    };
-    for sh in shapes {
-        let (i, v) = sh.bounds();
-        if let Some(r) = i {
-            merge(&mut ink, r);
-        }
-        if let Some(r) = v {
-            merge(&mut vis, r);
-        }
+fn splice_pick_owner_spans(
+    ops: &mut Vec<DrawOp>,
+    range_start: usize,
+    range_end: usize,
+    tagged: &[(usize, usize, u32)],
+) {
+    if range_start >= range_end || range_end > ops.len() || tagged.is_empty() {
+        return;
     }
-    let to_rect = |b: (f64, f64, f64, f64)| {
-        crate::layout::Rect::new(b.0, b.1, (b.2 - b.0).max(0.0), (b.3 - b.1).max(0.0)).ok()
-    };
-    (ink.and_then(to_rect), vis.and_then(to_rect))
+    let slice_len = range_end - range_start;
+    let mut rebuilt = Vec::with_capacity(slice_len + tagged.len() * 2);
+    let mut cursor = 0_usize;
+    for &(s, e, owner) in tagged {
+        let s = s.min(slice_len);
+        let e = e.min(slice_len);
+        if e <= s || s < cursor {
+            continue;
+        }
+        rebuilt.extend_from_slice(&ops[range_start + cursor..range_start + s]);
+        rebuilt.push(DrawOp::BeginPickOwner(owner));
+        rebuilt.extend_from_slice(&ops[range_start + s..range_start + e]);
+        rebuilt.push(DrawOp::EndPickOwner);
+        cursor = e;
+    }
+    rebuilt.extend_from_slice(&ops[range_start + cursor..range_end]);
+    ops.splice(range_start..range_end, rebuilt);
 }
 
 fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind> {
@@ -1293,14 +1163,6 @@ fn emit_authored_layer_captured(
         .iter()
         .filter_map(|op| crate::elements::drawn::clip_op_rect(op, root_h))
         .collect();
-    let mut inherited_clips = Vec::new();
-    if capturing_picks {
-        for op in &ancestor_clip_ops {
-            if let Some(c) = clip_from_op(op, root_h) {
-                inherited_clips.push(c);
-            }
-        }
-    }
     let row_mask = build_split_mask(layer, facet_cell);
     let mut custom_ordinal = 0_usize;
     let mut drawn_entries = Vec::new();
@@ -1314,7 +1176,6 @@ fn emit_authored_layer_captured(
             layer_scales,
             row_mask.as_deref(),
             &base_tf,
-            &inherited_clips,
             &ancestor_clip_ops,
             &ancestor_clip_rects,
             frame,
@@ -1348,7 +1209,7 @@ fn emit_authored_layer_captured(
     }
     if let (Some(op), Some((root_id, placement_id, decl_panel, panel_path))) = (operation, pick_ref)
     {
-        let layer_ops: Arc<[DrawOp]> = ops[layer_start..].to_vec().into();
+        let layer_ops: Arc<[DrawOp]> = strip_pick_ops(&ops[layer_start..], capturing_picks).into();
         let layer_len = u32::try_from(layer_ops.len())
             .map_err(|_| Error::Render("authored layer draw operation count overflow".into()))?;
         let layer_indexed = Arc::new(crate::elements::drawn_store::IndexedDrawnOps::new(
@@ -1421,7 +1282,6 @@ fn emit_element_captured(
     layer_scales: Option<&AuthoredLayerScaleContext>,
     row_mask: Option<&[bool]>,
     inherited_tf: &Transform2D,
-    inherited_clips: &[crate::elements::picking::PickClip],
     ancestor_clip_ops: &[DrawOp],
     ancestor_clip_rects: &[crate::layout::Rect],
     frame: &FrameContext<'_>,
@@ -1479,7 +1339,6 @@ fn emit_element_captured(
         } else {
             *frame
         };
-        let mut next_clips = inherited_clips.to_vec();
         let mut next_clip_ops = ancestor_clip_ops.to_vec();
         let mut next_clip_rects = ancestor_clip_rects.to_vec();
         let clip_start = ops.len();
@@ -1491,11 +1350,6 @@ fn emit_element_captured(
             next_clip_ops.push(op.clone());
             if let Some(r) = crate::elements::drawn::clip_op_rect(op, root_h) {
                 next_clip_rects.push(r);
-            }
-            if capturing_picks {
-                if let Some(c) = clip_from_op(op, root_h) {
-                    next_clips.push(c);
-                }
             }
         }
         let mut child_drawn: Vec<crate::elements::drawn::DrawnEntry> = Vec::new();
@@ -1518,7 +1372,6 @@ fn emit_element_captured(
                 layer_scales,
                 row_mask,
                 &eff_tf,
-                &next_clips,
                 &next_clip_ops,
                 &next_clip_rects,
                 &child_frame,
@@ -1601,13 +1454,14 @@ fn emit_element_captured(
                     entry.prepend_group_scope(opacity, BlendMode::Normal, Isolation::Auto);
                 }
             }
+            let clean_group_ops = strip_pick_ops(&ops[group_start..], capturing_picks);
             let group_ops =
-                crate::elements::drawn::wrap_with_clips(ancestor_clip_ops, &ops[group_start..]);
+                crate::elements::drawn::wrap_with_clips(ancestor_clip_ops, &clean_group_ops);
             let group_ink = if invisible_opacity {
                 None
             } else {
                 crate::elements::drawn::compute_clipped_ink_bounds(
-                    &ops[group_start..],
+                    &clean_group_ops,
                     ancestor_clip_rects,
                     root_h,
                 )
@@ -1679,97 +1533,28 @@ fn emit_element_captured(
             wrapper_ops.extend(ops[start..inner_start].iter().cloned());
         }
 
-        // Per-row picking records built directly in O(n) from the single-pass member spans.
-        let mut emitted_row_picks = false;
-        if capturing_picks
-            && !invisible_opacity
-            && matches!(&el.kind, ElementKind::Point { x: None, y: None })
-        {
-            if let (Some(sr), Some(op)) = (&layer.source_rows, operation) {
-                emitted_row_picks = true;
-                let mut per_row: std::collections::BTreeMap<usize, Vec<std::ops::Range<usize>>> =
-                    std::collections::BTreeMap::new();
-                for span in recorder.spans() {
-                    if let Some(slot_idx) = span.row_slot {
-                        per_row
-                            .entry(slot_idx as usize)
-                            .or_default()
-                            .push((span.start as usize)..(span.end as usize));
-                    }
-                }
-                let mut entries = Vec::with_capacity(per_row.len());
-                let mut local_clips = inherited_clips.to_vec();
-                if inner_start > start && inner_start <= end {
-                    for wop in &ops[start..inner_start] {
-                        if let Some(c) = clip_from_op(wop, root_h) {
-                            local_clips.push(c);
-                        }
-                    }
-                }
-                for (row_idx, ranges) in per_row {
-                    let mut row_ops = Vec::new();
-                    for r in ranges {
-                        if r.start < r.end && r.end <= ops.len() {
-                            row_ops.extend(ops[r].iter().cloned());
-                        }
-                    }
-                    let hit_shapes = extract_hit_shapes(&row_ops, &local_clips, root_h);
-                    if hit_shapes.is_empty() {
-                        continue;
-                    }
-                    let (ink_bounds, visible_bounds) = aggregate_pick_bounds(&hit_shapes);
-                    let row_id = sr.get(row_idx);
-                    let data_pos = layer
-                        .x
-                        .as_ref()
-                        .and_then(|ax| ax.as_numeric())
-                        .and_then(|nv| nv.get(row_idx).flatten())
-                        .zip(
-                            layer
-                                .y
-                                .as_ref()
-                                .and_then(|ay| ay.as_numeric())
-                                .and_then(|nv| nv.get(row_idx).flatten()),
-                        )
-                        .and_then(|(xv, yv)| {
-                            Some(crate::coordinates::DataPosition::new(
-                                crate::coordinates::DataCoordinate::numeric(xv).ok()?,
-                                crate::coordinates::DataCoordinate::numeric(yv).ok()?,
-                            ))
-                        });
-                    let row_ref =
-                        row_id.map_or_else(|| decl_ref.row_slot(row_idx), |id| decl_ref.row_id(id));
-                    let row_sr = row_id.and_then(|id| crate::data::SourceRows::new([id]).ok());
-                    let picked = crate::elements::PickedElement {
-                        frame_id: crate::elements::FrameId::new(),
-                        panel: panel_path.clone(),
-                        layer_slot: Some(crate::elements::LayerSlot::Added(slot)),
-                        role: el.role(),
-                        geometry_kinds: vec![crate::elements::GeometryKind::Point],
-                        declaration: Some(decl_ref.clone()),
-                        reference: Some(row_ref),
-                        member_key: None,
-                        source_rows: row_sr,
-                        data_position: data_pos,
-                        draw_order: 0,
-                        ink_bounds,
-                        visible_bounds,
-                        parts: Vec::new(),
-                    };
-                    entries.push((picked, hit_shapes));
-                }
-                if let Some(pick_arc) = &op.pick_collector {
-                    if let Ok(mut guard) = pick_arc.lock() {
-                        for (p, s) in entries {
-                            guard.push_authored(panel_path, p, s);
-                        }
-                    }
-                }
-            }
-        }
-
         let (mut member_spans, group_palette, member_palette, hidden_members) =
             recorder.into_parts();
+        let pick_spans: Option<Vec<PickSpanTuple>> = if capturing_picks {
+            Some(
+                member_spans
+                    .iter()
+                    .map(|sp| {
+                        (
+                            (sp.start as usize).saturating_sub(inner_start),
+                            (sp.end as usize).saturating_sub(inner_start),
+                            sp.row_slot.map(|v| v as usize),
+                            sp.row_id,
+                            sp.group_id,
+                        )
+                    })
+                    .collect(),
+            )
+        } else {
+            None
+        };
+        let pick_groups = capturing_picks.then(|| Arc::clone(&group_palette));
+
         if invisible_opacity {
             let el_ops =
                 crate::elements::drawn::wrap_with_clips(ancestor_clip_ops, &ops[start..end]);
@@ -1833,14 +1618,164 @@ fn emit_element_captured(
                 hidden_members,
             ));
         }
-        if emitted_row_picks {
-            return Ok(());
-        }
-        if capturing_picks && !invisible_opacity {
-            if let Some(op) = operation {
-                let hit_shapes = extract_hit_shapes(&ops[start..], inherited_clips, root_h);
-                if !hit_shapes.is_empty() {
-                    let (ink_bounds, visible_bounds) = aggregate_pick_bounds(&hit_shapes);
+
+        // Splice exact pick-owner scopes into `ops` only during `render_for_picking()`, AFTER
+        // `DrawnEntry` captured clean pick-op-free geometry.
+        if capturing_picks {
+            if let Some(pick_arc) = operation.and_then(|op| op.pick_collector.as_ref()) {
+                let is_row_pick = matches!(
+                    &el.kind,
+                    ElementKind::Point { x: None, y: None }
+                        | ElementKind::Markers { .. }
+                        | ElementKind::Custom {
+                            scope: CustomElementScope::Row,
+                            ..
+                        }
+                );
+                let is_group_pick = matches!(
+                    &el.kind,
+                    ElementKind::Custom {
+                        scope: CustomElementScope::Group,
+                        ..
+                    }
+                );
+                let mut spliced = false;
+                if is_row_pick && !invisible_opacity {
+                    if let Some(spans) = &pick_spans {
+                        if spans.iter().any(|s| s.2.is_some()) {
+                            let mut row_owner: std::collections::HashMap<usize, u32> =
+                                std::collections::HashMap::new();
+                            let mut tagged = Vec::with_capacity(spans.len());
+                            if let Ok(mut guard) = pick_arc.lock() {
+                                for &(rs, re, rslot, rid, _) in spans {
+                                    let Some(row_idx) = rslot else {
+                                        continue;
+                                    };
+                                    let oid = if let Some(&existing) = row_owner.get(&row_idx) {
+                                        existing
+                                    } else {
+                                        let resolved_id = rid.or_else(|| {
+                                            layer
+                                                .source_rows
+                                                .as_ref()
+                                                .and_then(|sr| sr.get(row_idx))
+                                        });
+                                        let data_pos = layer
+                                            .x
+                                            .as_ref()
+                                            .and_then(|ax| ax.as_numeric())
+                                            .and_then(|nv| nv.get(row_idx).flatten())
+                                            .zip(
+                                                layer
+                                                    .y
+                                                    .as_ref()
+                                                    .and_then(|ay| ay.as_numeric())
+                                                    .and_then(|nv| nv.get(row_idx).flatten()),
+                                            )
+                                            .and_then(|(xv, yv)| {
+                                                Some(crate::coordinates::DataPosition::new(
+                                                    crate::coordinates::DataCoordinate::numeric(xv)
+                                                        .ok()?,
+                                                    crate::coordinates::DataCoordinate::numeric(yv)
+                                                        .ok()?,
+                                                ))
+                                            });
+                                        let row_ref = resolved_id.map_or_else(
+                                            || decl_ref.row_slot(row_idx),
+                                            |id| decl_ref.row_id(id),
+                                        );
+                                        let row_sr = resolved_id
+                                            .and_then(|id| crate::data::SourceRows::new([id]).ok());
+                                        let picked = crate::elements::PickedElement {
+                                            frame_id: crate::elements::FrameId::new(),
+                                            panel: panel_path.clone(),
+                                            layer_slot: Some(crate::elements::LayerSlot::Added(
+                                                slot,
+                                            )),
+                                            role: el.role(),
+                                            geometry_kinds: geometry_kind_for_element(el),
+                                            declaration: Some(decl_ref.clone()),
+                                            reference: Some(row_ref),
+                                            member_key: None,
+                                            source_rows: row_sr,
+                                            data_position: data_pos,
+                                            draw_order: 0,
+                                            ink_bounds: None,
+                                            visible_bounds: None,
+                                            parts: Vec::new(),
+                                        };
+                                        let Some(id) =
+                                            guard.register_authored_owner(panel_path, picked)
+                                        else {
+                                            continue;
+                                        };
+                                        row_owner.insert(row_idx, id);
+                                        id
+                                    };
+                                    tagged.push((rs, re, oid));
+                                }
+                            }
+                            if !tagged.is_empty() {
+                                splice_pick_owner_spans(ops, inner_start, inner_end, &tagged);
+                                spliced = true;
+                            }
+                        }
+                    }
+                } else if is_group_pick && !invisible_opacity {
+                    if let (Some(spans), Some(gpal)) = (&pick_spans, &pick_groups) {
+                        if spans.iter().any(|s| s.4.is_some()) {
+                            let mut grp_owner: std::collections::HashMap<u32, u32> =
+                                std::collections::HashMap::new();
+                            let mut tagged = Vec::with_capacity(spans.len());
+                            if let Ok(mut guard) = pick_arc.lock() {
+                                for &(rs, re, _, _, gid_opt) in spans {
+                                    let Some(gid) = gid_opt else {
+                                        continue;
+                                    };
+                                    let oid = if let Some(&existing) = grp_owner.get(&gid) {
+                                        existing
+                                    } else {
+                                        let g_ref = gpal.get(gid as usize).map_or_else(
+                                            || decl_ref.clone(),
+                                            |gk| decl_ref.group(gk.clone()),
+                                        );
+                                        let picked = crate::elements::PickedElement {
+                                            frame_id: crate::elements::FrameId::new(),
+                                            panel: panel_path.clone(),
+                                            layer_slot: Some(crate::elements::LayerSlot::Added(
+                                                slot,
+                                            )),
+                                            role: el.role(),
+                                            geometry_kinds: geometry_kind_for_element(el),
+                                            declaration: Some(decl_ref.clone()),
+                                            reference: Some(g_ref),
+                                            member_key: None,
+                                            source_rows: None,
+                                            data_position: None,
+                                            draw_order: 0,
+                                            ink_bounds: None,
+                                            visible_bounds: None,
+                                            parts: Vec::new(),
+                                        };
+                                        let Some(id) =
+                                            guard.register_authored_owner(panel_path, picked)
+                                        else {
+                                            continue;
+                                        };
+                                        grp_owner.insert(gid, id);
+                                        id
+                                    };
+                                    tagged.push((rs, re, oid));
+                                }
+                            }
+                            if !tagged.is_empty() {
+                                splice_pick_owner_spans(ops, inner_start, inner_end, &tagged);
+                                spliced = true;
+                            }
+                        }
+                    }
+                }
+                if !spliced {
                     let picked = crate::elements::PickedElement {
                         frame_id: crate::elements::FrameId::new(),
                         panel: panel_path.clone(),
@@ -1853,13 +1788,16 @@ fn emit_element_captured(
                         source_rows: layer.source_rows.clone(),
                         data_position: None,
                         draw_order: 0,
-                        ink_bounds,
-                        visible_bounds,
+                        ink_bounds: None,
+                        visible_bounds: None,
                         parts: Vec::new(),
                     };
-                    if let Some(pick_arc) = &op.pick_collector {
-                        if let Ok(mut guard) = pick_arc.lock() {
-                            guard.push_authored(panel_path, picked, hit_shapes);
+                    if let Ok(mut guard) = pick_arc.lock() {
+                        if let Some(oid) = guard.register_authored_owner(panel_path, picked) {
+                            if !invisible_opacity && end > start && end <= ops.len() {
+                                ops.insert(end, DrawOp::EndPickOwner);
+                                ops.insert(start, DrawOp::BeginPickOwner(oid));
+                            }
                         }
                     }
                 }
@@ -1891,47 +1829,31 @@ pub(crate) struct ScatterPointRecord {
     pub(crate) effects: Vec<PathEffect>,
 }
 
-pub(crate) type ScatterPickEntry = (
-    crate::elements::PickedElement,
-    Vec<crate::elements::picking::PickHitShape>,
-);
-
-/// Build pass-major vector paths AND per-point deduplicated picking records for `Scatter` (`02` / `03` / `03a`).
+/// Build pass-major vector paths for styled/edited primary `Scatter` (`02` / `03` / `03a`).
+/// Picking is derived directly from the winning replayed `TextReplayPlan` via `PrimaryOverrideBackend`.
 #[expect(
     clippy::too_many_lines,
-    reason = "emits per-point styled scatter paths and matching exact pick shapes in one pass"
+    reason = "emits per-point styled scatter paths in uniform or heterogeneous pass-major order"
 )]
-pub(crate) fn build_scatter_records_and_picks(
+pub(crate) fn build_scatter_vector_ops(
     records: &[ScatterPointRecord],
     root_size: (f64, f64),
     projection: &Projection,
-    panel_clip: PixelRect,
     theme: &ResolvedTheme,
-    emit_vector: bool,
-    pick_target: Option<(&crate::elements::ElementRef, &crate::layout::PanelPath)>,
-) -> Result<(
-    Option<crate::elements::drawn_store::TaggedDrawOps>,
-    Vec<ScatterPickEntry>,
-)> {
+) -> Result<Option<crate::elements::drawn_store::TaggedDrawOps>> {
     let frame = FrameContext::from_projection(projection, root_size.0, root_size.1);
     let tf = Transform2D::figure_px();
-    let clip_rect = crate::layout::Rect::new(
-        panel_clip.x0,
-        root_size.1 - panel_clip.y1,
-        (panel_clip.x1 - panel_clip.x0).max(0.0),
-        (panel_clip.y1 - panel_clip.y0).max(0.0),
-    )
-    .ok()
-    .map(crate::elements::picking::PickClip::Rect);
-    let clips: Vec<_> = clip_rect.into_iter().collect();
 
     // Fast path for uniform `effects` pass-major batching when all points share the exact same effects list.
     let all_same_effects = records
         .first()
         .is_none_or(|first| records.iter().all(|r| r.effects == first.effects));
 
+    let mut row_to_pos: std::collections::HashMap<usize, (f64, f64)> =
+        std::collections::HashMap::with_capacity(records.len());
     let mut prepared_all: Vec<PreparedShape> = Vec::with_capacity(records.len());
     for rec in records {
+        row_to_pos.insert(rec.row_slot, (rec.data_x, rec.data_y));
         let cx = rec.px;
         let cy = root_size.1 - rec.py;
         let marker_path = build_marker_path_css(
@@ -1964,12 +1886,13 @@ pub(crate) fn build_scatter_records_and_picks(
             fill_rule,
             member: Some(
                 crate::elements::drawn_store::ScatterPointMeta::row(rec.row_slot, rec.row_id)
-                    .with_group(rec.group_key.clone()),
+                    .with_group(rec.group_key.clone())
+                    .with_data_pos(Some((rec.data_x, rec.data_y))),
             ),
         });
     }
 
-    let vector_ops = if emit_vector {
+    let vector_ops = {
         let mut ops = Vec::new();
         let mut tagged_spans: Vec<crate::elements::drawn_store::TaggedOpSpan> = Vec::new();
         let has_blend_or_iso = records.iter().any(|r| {
@@ -1989,14 +1912,16 @@ pub(crate) fn build_scatter_records_and_picks(
                 &mut ops,
             )?;
             for s in rec_sink.spans() {
+                let slot_opt = s.row_slot.map(|v| v as usize);
                 tagged_spans.push(crate::elements::drawn_store::TaggedOpSpan {
                     start: s.start,
                     end: s.end,
                     meta: crate::elements::drawn_store::ScatterPointMeta {
-                        row_slot: s.row_slot.map(|v| v as usize),
+                        row_slot: slot_opt,
                         row_id: s.row_id,
                         group_key: s.group_id.and_then(|gid| rec_sink.group_key(gid).cloned()),
                         member_key: None,
+                        data_pos: slot_opt.and_then(|idx| row_to_pos.get(&idx).copied()),
                     },
                 });
             }
@@ -2067,61 +1992,9 @@ pub(crate) fn build_scatter_records_and_picks(
             ops,
             spans: tagged_spans,
         })
-    } else {
-        None
     };
 
-    let mut picks = Vec::new();
-    if let Some((decl_ref, panel_path)) = pick_target {
-        for (rec, shape) in records.iter().zip(&prepared_all) {
-            let mut single_ops = Vec::new();
-            emit_shapes_pass_major(
-                std::slice::from_ref(shape),
-                &rec.effects,
-                &tf,
-                &frame,
-                theme,
-                None,
-                &mut single_ops,
-            )?;
-            let hit_shapes = extract_hit_shapes(&single_ops, &clips, root_size.1);
-            if hit_shapes.is_empty() {
-                continue;
-            }
-            let (ink_bounds, visible_bounds) = aggregate_pick_bounds(&hit_shapes);
-            let row_ref = rec
-                .row_id
-                .map_or_else(|| decl_ref.row_slot(rec.row_slot), |id| decl_ref.row_id(id));
-            let sr = rec
-                .row_id
-                .and_then(|id| crate::data::SourceRows::new([id]).ok());
-            let data_pos = crate::coordinates::DataCoordinate::numeric(rec.data_x)
-                .ok()
-                .zip(crate::coordinates::DataCoordinate::numeric(rec.data_y).ok())
-                .map(|(x, y)| crate::coordinates::DataPosition::new(x, y));
-            picks.push((
-                crate::elements::PickedElement {
-                    frame_id: crate::elements::FrameId::new(),
-                    panel: panel_path.clone(),
-                    layer_slot: Some(crate::elements::LayerSlot::Primary),
-                    role: crate::elements::ElementRole::Point,
-                    geometry_kinds: vec![crate::elements::GeometryKind::Point],
-                    declaration: Some(decl_ref.clone()),
-                    reference: Some(row_ref),
-                    member_key: None,
-                    source_rows: sr,
-                    data_position: data_pos,
-                    draw_order: 0,
-                    ink_bounds,
-                    visible_bounds,
-                    parts: Vec::new(),
-                },
-                hit_shapes,
-            ));
-        }
-    }
-
-    Ok((vector_ops, picks))
+    Ok(vector_ops)
 }
 
 fn push_clip(
@@ -3283,6 +3156,7 @@ fn emit_element(
                             row_id: unit.row_id,
                             group_key: unit.group_key.clone(),
                             member_key: None,
+                            data_pos: None,
                         };
                         rec.push_range(u_start, u_end, &meta)?;
                     }

@@ -782,7 +782,9 @@ impl PreparedScatter {
                     });
                 }
                 let row_gk = crate::elements::ops::primary_row_group_key(chart, point.row);
-                let meta = ScatterPointMeta::row(point.row, row_id).with_group(row_gk);
+                let meta = ScatterPointMeta::row(point.row, row_id)
+                    .with_group(row_gk)
+                    .with_data_pos(Some((point.x, point.y)));
                 let prev_len = groups.len();
                 push_point(&mut groups, Point2D::new(x, y), resolved_style)?;
                 if groups.len() > prev_len {
@@ -904,82 +906,24 @@ pub(crate) fn measure_marks(
         theme,
         data,
         has_overrides,
-        need_vector || capturing_picks,
+        need_vector,
         facet_panel,
     )?;
-    if need_vector || capturing_picks {
+    if need_vector {
         let (root_w, root_h) = context
             .assignment
             .local
             .dimensions
             .canvas_size()
             .layout_dimensions()?;
-        let primary_drawn = chart.primary_present_spec() && chart.primary_visible_spec();
-        let pt_decl_ref = if capturing_picks && primary_drawn {
-            let (root_id, placement_id, decl_panel) = context
-                .canvas
-                .zip(context.registered.scope.numeric_owner.canvas)
-                .and_then(|(canvas, (r, c))| canvas.panel_ref_context(r, c))
-                .unwrap_or_else(|| {
-                    (
-                        chart.identity.clone(),
-                        chart.identity.clone(),
-                        crate::layout::PanelPath::root(),
-                    )
-                });
-            let obs_rev = chart
-                .payload
-                .domain_revisions
-                .get(&crate::data::DomainSlot::Observations)
-                .cloned()
-                .unwrap_or_else(|| placement_id.clone());
-            chart
-                .primary_child_ids_spec()
-                .get(crate::elements::ElementRole::Point, None, 0)
-                .map(|pt_id| {
-                    crate::elements::ElementRef::child(
-                        &root_id,
-                        &placement_id,
-                        &placement_id,
-                        pt_id,
-                        crate::elements::LayerSlot::Primary,
-                        crate::elements::ElementRole::Point,
-                        None,
-                        &panel_path,
-                        &decl_panel,
-                        Some(obs_rev),
-                    )
-                })
-        } else {
-            None
-        };
-        let (vec_paths, picks) =
-            crate::orchestrator::elements_draw::build_scatter_records_and_picks(
-                &point_records,
-                (root_w, root_h),
-                &layout.projection,
-                payload.clip,
-                &context.registered.appearance,
-                need_vector,
-                pt_decl_ref.as_ref().map(|r| (r, &panel_path)),
-            )?;
-        payload.vector_override = vec_paths;
-        if let Some(pick_arc) = &context.operation.pick_collector {
-            if let Ok(mut guard) = pick_arc.lock() {
-                guard.reset_panel_primary(
-                    &panel_path,
-                    layout.projection.clone(),
-                    root_h,
-                    chart.layer_draw_order_spec().to_vec(),
-                );
-                if primary_drawn {
-                    for (el, shapes) in picks {
-                        guard.push_primary(&panel_path, el, shapes);
-                    }
-                }
-            }
-        }
+        payload.vector_override = crate::orchestrator::elements_draw::build_scatter_vector_ops(
+            &point_records,
+            (root_w, root_h),
+            &layout.projection,
+            &context.registered.appearance,
+        )?;
     }
+    let _ = (capturing_picks, panel_path);
     let point_style = chart.point_style(
         theme,
         (0, 0, 0),

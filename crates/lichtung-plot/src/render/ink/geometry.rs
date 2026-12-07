@@ -11,7 +11,7 @@ use crate::{
 use kurbo::{Affine, BezPath, ParamCurve, ParamCurveExtrema, PathEl, PathSeg, Point, Shape, Vec2};
 
 #[derive(Clone, Copy)]
-pub(super) enum FillRule {
+pub(crate) enum FillRule {
     NonZero,
     EvenOdd,
 }
@@ -86,7 +86,7 @@ impl Bounds {
     }
 }
 
-pub(super) fn close_for_fill(path: &BezPath) -> BezPath {
+pub(crate) fn close_for_fill(path: &BezPath) -> BezPath {
     let mut closed = BezPath::new();
     for contour in path.subpaths() {
         // Fonts may include degenerate design points outside the visible
@@ -213,7 +213,7 @@ fn segment_pieces(seg: PathSeg, clip: Rect, mut visit: impl FnMut(PathSeg, Point
 
 /// A rectangle with no curve crossing its open interior is in a single
 /// winding face. This recognizes holes and wholly clipped shapes too.
-pub(super) fn covers_rect(path: &BezPath, rule: FillRule, clip: Rect) -> Result<Option<bool>> {
+pub(crate) fn covers_rect(path: &BezPath, rule: FillRule, clip: Rect) -> Result<Option<bool>> {
     for (index, seg) in path.segments().enumerate() {
         if index.is_multiple_of(64) {
             crate::operation::checkpoint()?;

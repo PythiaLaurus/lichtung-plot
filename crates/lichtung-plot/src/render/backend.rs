@@ -494,6 +494,36 @@ pub trait Backend {
         self.draw_scatter(points, style)
     }
 
+    /// Begin a pick-owner metadata scope (active only during `render_for_picking()`).
+    #[doc(hidden)]
+    fn begin_pick_owner(&mut self, _owner: u32) {}
+
+    /// End the active pick-owner metadata scope.
+    #[doc(hidden)]
+    fn end_pick_owner(&mut self) {}
+
+    /// Emit a single batched scatter call paired with per-point pick owner IDs
+    /// (SVG output remains a single identical scatter batch; pick replay assigns per-point owners).
+    #[doc(hidden)]
+    fn draw_scatter_with_pick_owners(
+        &mut self,
+        points: &[Point2D],
+        style: &PointStyle,
+        _owners: &[u32],
+    ) -> Result<(), Error> {
+        self.draw_scatter(points, style)
+    }
+
+    /// Replay a canonical scatter batch paired with per-point pick owner IDs.
+    #[doc(hidden)]
+    fn draw_canonical_scatter_with_pick_owners(
+        &mut self,
+        scatter: &CanonicalScatter,
+        _owners: &[u32],
+    ) -> Result<(), Error> {
+        self.draw_canonical_scatter(scatter)
+    }
+
     /// Begin a semantic batch in the actual native capture.
     #[doc(hidden)]
     fn begin_paint_batch(

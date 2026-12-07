@@ -1,13 +1,15 @@
-//! Real per-frame semantic picking, exact vector hit-testing, and coordinate unprojection (`02`).
+//! Real per-frame semantic picking, exact binary64 visible hit-testing, and coordinate unprojection (`02`).
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use crate::{
     coordinates::{AxisRef, DataPosition, Inverse2D},
     data::{InstanceId, SourceRows},
-    elements::{ElementRef, ElementRole, ElementSide, GeometryKind, LayerSlot, MemberKey, Path2D},
+    elements::{
+        picking_scene::PickScene, ElementRef, ElementRole, ElementSide, GeometryKind, LayerSlot,
+        MemberKey,
+    },
     layout::{PanelPath, Projection, Rect},
-    style::FillRule,
     Error, Output, Result,
 };
 
@@ -224,104 +226,6 @@ impl Hit {
     }
 }
 
-/// Active CSS clipping shape checked prior to fill/stroke hit tests.
-#[derive(Debug, Clone)]
-pub(crate) enum PickClip {
-    Rect(Rect),
-    Path { path: Path2D, rule: FillRule },
-}
-
-impl PickClip {
-    fn contains(&self, pt: (f64, f64)) -> bool {
-        match self {
-            Self::Rect(r) => {
-                pt.0 >= r.left()
-                    && pt.0 <= r.left() + r.width()
-                    && pt.1 >= r.top()
-                    && pt.1 <= r.top() + r.height()
-            }
-            Self::Path { path, rule } => path.contains_point(pt, *rule),
-        }
-    }
-
-    fn bounds(&self) -> Option<Rect> {
-        match self {
-            Self::Rect(r) => Some(*r),
-            Self::Path { path, .. } => path.bounds().and_then(|(x0, y0, x1, y1)| {
-                let w = (x1 - x0).max(0.0);
-                let h = (y1 - y0).max(0.0);
-                (w > 0.0 && h > 0.0)
-                    .then(|| Rect::new(x0, y0, w, h).ok())
-                    .flatten()
-            }),
-        }
-    }
-}
-
-/// Exact CSS vector shape contributing to one [`PickedElement`] (including shifted `PathEffect` passes).
-#[derive(Debug, Clone)]
-pub(crate) struct PickHitShape {
-    pub(crate) element_index: usize,
-    pub(crate) pass_order: usize,
-    pub(crate) path: Path2D,
-    pub(crate) filled: bool,
-    pub(crate) fill_rule: FillRule,
-    pub(crate) stroke_width: Option<f64>,
-    pub(crate) clips: Vec<PickClip>,
-}
-
-impl PickHitShape {
-    fn hits(&self, pt: (f64, f64), radius: f64) -> bool {
-        for clip in &self.clips {
-            if !clip.contains(pt) {
-                return false;
-            }
-        }
-        // Quick bbox reject expanded by half-stroke + hit radius.
-        if let Some((x0, y0, x1, y1)) = self.path.bounds() {
-            let pad = self.stroke_width.unwrap_or(0.0) * 0.5 + radius + 1e-6;
-            if pt.0 < x0 - pad || pt.0 > x1 + pad || pt.1 < y0 - pad || pt.1 > y1 + pad {
-                return false;
-            }
-        } else {
-            return false;
-        }
-        if self.filled && self.path.contains_point(pt, self.fill_rule) {
-            return true;
-        }
-        if let Some(sw) = self.stroke_width {
-            if sw > 0.0 && self.path.distance_to_stroke(pt) <= sw * 0.5 + radius {
-                return true;
-            }
-        }
-        if self.filled && radius > 0.0 && self.path.distance_to_stroke(pt) <= radius {
-            return true;
-        }
-        false
-    }
-
-    pub(crate) fn bounds(&self) -> (Option<Rect>, Option<Rect>) {
-        let Some((x0, y0, x1, y1)) = self.path.bounds() else {
-            return (None, None);
-        };
-        let pad = self.stroke_width.unwrap_or(0.0) * 0.5;
-        let w = (x1 - x0 + 2.0 * pad).max(0.0);
-        let h = (y1 - y0 + 2.0 * pad).max(0.0);
-        let ink = if w > 0.0 || h > 0.0 {
-            Rect::new(x0 - pad, y0 - pad, w.max(1e-9), h.max(1e-9)).ok()
-        } else {
-            None
-        };
-        let mut vis = ink;
-        for clip in &self.clips {
-            if let (Some(v), Some(cb)) = (vis, clip.bounds()) {
-                vis = v.intersection(cb);
-            }
-        }
-        (ink, vis)
-    }
-}
-
 /// Captured projection for one panel in a [`PickFrame`].
 #[derive(Debug, Clone)]
 pub(crate) struct PanelProjectionRecord {
@@ -331,19 +235,25 @@ pub(crate) struct PanelProjectionRecord {
 }
 
 /// Per-render collector stored inside `OperationContext` only during `render_for_picking()`.
+///
+/// Allocates monotonic `u32` owner IDs across layout-fit trials so every ID referenced inside
+/// the winning frozen `TextReplayPlan` resolves without stale indices, while per-panel buckets
+/// track only the latest trial's registered declarations (including prepared-but-clipped or
+/// zero-alpha elements retained with `visible_bounds: None`).
 #[derive(Debug, Default)]
 pub(crate) struct PickCollector {
     pub(crate) frame_id: Option<FrameId>,
-    /// Keyed per `(panel, layer_slot)` so later winning layout-fit trial rounds overwrite earlier trials!
-    pub(crate) panels: std::collections::HashMap<PanelPath, PanelPickBucket>,
+    pub(crate) owners: Vec<PickedElement>,
+    pub(crate) panels: HashMap<PanelPath, PanelPickBucket>,
+    pub(crate) scene: Option<PickScene>,
 }
 
-/// One panel's latest-trial pick entries (replaced cleanly on each fit round).
+/// One panel's latest-trial pick owner IDs (reset cleanly on each fit round).
 #[derive(Debug, Default, Clone)]
 pub(crate) struct PanelPickBucket {
     pub(crate) projection: Option<PanelProjectionRecord>,
-    pub(crate) primary: Vec<(PickedElement, Vec<PickHitShape>)>,
-    pub(crate) authored: Vec<(PickedElement, Vec<PickHitShape>)>,
+    pub(crate) primary_owners: Vec<u32>,
+    pub(crate) authored_owners: Vec<u32>,
     pub(crate) layer_order: Vec<LayerSlot>,
 }
 
@@ -351,7 +261,9 @@ impl PickCollector {
     pub(crate) fn new() -> Self {
         Self {
             frame_id: Some(FrameId::new()),
-            panels: std::collections::HashMap::new(),
+            owners: Vec::new(),
+            panels: HashMap::new(),
+            scene: None,
         }
     }
 
@@ -388,118 +300,200 @@ impl PickCollector {
             projection,
             root_height,
         });
-        bucket.primary.clear();
+        bucket.primary_owners.clear();
         bucket.layer_order = layer_order;
     }
 
     pub(crate) fn reset_panel_authored(&mut self, panel: &PanelPath) {
         let bucket = self.panels.entry(panel.clone()).or_default();
-        bucket.authored.clear();
+        bucket.authored_owners.clear();
     }
 
-    pub(crate) fn push_primary(
+    pub(crate) fn register_primary_owner(
         &mut self,
         panel: &PanelPath,
         element: PickedElement,
-        shapes: Vec<PickHitShape>,
-    ) {
+    ) -> Option<u32> {
+        let id = u32::try_from(self.owners.len()).ok()?;
+        self.owners.push(element);
         self.panels
             .entry(panel.clone())
             .or_default()
-            .primary
-            .push((element, shapes));
+            .primary_owners
+            .push(id);
+        Some(id)
     }
 
-    pub(crate) fn push_authored(
+    pub(crate) fn register_authored_owner(
         &mut self,
         panel: &PanelPath,
         element: PickedElement,
-        shapes: Vec<PickHitShape>,
-    ) {
+    ) -> Option<u32> {
+        let id = u32::try_from(self.owners.len()).ok()?;
+        self.owners.push(element);
         self.panels
             .entry(panel.clone())
             .or_default()
-            .authored
-            .push((element, shapes));
+            .authored_owners
+            .push(id);
+        Some(id)
     }
 
+    pub(crate) fn add_owner_geometry_kind(&mut self, owner_id: u32, kind: GeometryKind) {
+        if let Some(el) = self.owners.get_mut(owner_id as usize) {
+            if !el.geometry_kinds.contains(&kind) {
+                el.geometry_kinds.push(kind);
+            }
+        }
+    }
+
+    pub(crate) fn set_scene(&mut self, scene: PickScene) {
+        self.scene = Some(scene);
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "reconciles winning paint order with logical layer order and retains unrendered declarations"
+    )]
     pub(crate) fn finish(self, output: Output) -> PickFrame {
         let frame_id = self.frame_id();
-        let mut elements = Vec::new();
-        let mut shapes = Vec::new();
+        let scene = self.scene.unwrap_or_default();
+        let extents = scene.owner_extents();
         let mut projections = Vec::new();
         let mut panel_keys: Vec<_> = self.panels.into_iter().collect();
         panel_keys.sort_by(|a, b| format!("{:?}", a.0).cmp(&format!("{:?}", b.0)));
-        let mut next_draw_order = 0_usize;
-        let mut next_pass_order = 0_usize;
 
+        // Gather all active owner IDs from latest-trial panel buckets plus any owner actually
+        // emitted into the winning frozen replay plan (preserving logical order for unrendered
+        // declarations so `visible_bounds: None` items stay inspectable in `elements()`).
+        let mut ordered_ids: Vec<u32> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for (_panel, bucket) in panel_keys {
             if let Some(proj) = bucket.projection {
                 projections.push(proj);
             }
-            // Merge primary + authored items in exact `layer_order` when present.
-            let mut combined: Vec<(PickedElement, Vec<PickHitShape>)> = Vec::new();
             if bucket.layer_order.is_empty() {
-                combined.extend(bucket.primary);
-                combined.extend(bucket.authored);
+                for id in bucket
+                    .primary_owners
+                    .into_iter()
+                    .chain(bucket.authored_owners)
+                {
+                    if seen.insert(id) {
+                        ordered_ids.push(id);
+                    }
+                }
             } else {
-                let mut primary = Some(bucket.primary);
-                let mut authored = bucket.authored;
+                let mut primary = Some(bucket.primary_owners);
+                let mut authored = bucket.authored_owners;
                 for slot in &bucket.layer_order {
                     if *slot == LayerSlot::Primary {
-                        if let Some(p) = primary.take() {
-                            combined.extend(p);
+                        if let Some(ids) = primary.take() {
+                            for id in ids {
+                                if seen.insert(id) {
+                                    ordered_ids.push(id);
+                                }
+                            }
                         }
                     } else {
                         let mut rest = Vec::new();
-                        for entry in authored {
-                            if entry.0.layer_slot == Some(*slot) {
-                                combined.push(entry);
+                        for id in authored {
+                            if self
+                                .owners
+                                .get(id as usize)
+                                .is_some_and(|e| e.layer_slot == Some(*slot))
+                            {
+                                if seen.insert(id) {
+                                    ordered_ids.push(id);
+                                }
                             } else {
-                                rest.push(entry);
+                                rest.push(id);
                             }
                         }
                         authored = rest;
                     }
                 }
-                if let Some(p) = primary.take() {
-                    combined.extend(p);
+                if let Some(ids) = primary.take() {
+                    for id in ids {
+                        if seen.insert(id) {
+                            ordered_ids.push(id);
+                        }
+                    }
                 }
-                combined.extend(authored);
+                for id in authored {
+                    if seen.insert(id) {
+                        ordered_ids.push(id);
+                    }
+                }
             }
+        }
+        let mut extra_emitted: Vec<(usize, u32)> = extents
+            .iter()
+            .filter(|(&id, _)| !seen.contains(&id))
+            .map(|(&id, ext)| (ext.last_op_order.unwrap_or(usize::MAX), id))
+            .collect();
+        extra_emitted.sort_unstable();
+        for (_, id) in extra_emitted {
+            if seen.insert(id) {
+                ordered_ids.push(id);
+            }
+        }
 
-            for (mut el, el_shapes) in combined {
-                let el_idx = elements.len();
-                el.frame_id = frame_id.clone();
-                el.draw_order = next_draw_order;
-                next_draw_order += 1;
-                for mut sh in el_shapes {
-                    sh.element_index = el_idx;
-                    sh.pass_order = next_pass_order;
-                    next_pass_order += 1;
-                    shapes.push(sh);
-                }
-                elements.push(el);
+        // Order elements with emitted ops strictly by actual winning paint ordinal, keeping
+        // prepared-but-unrendered entries stably positioned alongside them.
+        let mut ranked: Vec<(usize, usize, u32)> = ordered_ids
+            .into_iter()
+            .enumerate()
+            .map(|(logical, id)| {
+                let op_ord = extents
+                    .get(&id)
+                    .and_then(|e| e.last_op_order)
+                    .unwrap_or(usize::MAX);
+                (op_ord, logical, id)
+            })
+            .collect();
+        ranked.sort_unstable_by_key(|&(op_ord, logical, _)| (op_ord, logical));
+
+        let mut elements = Vec::with_capacity(ranked.len());
+        let mut owner_to_element: HashMap<u32, usize> = HashMap::with_capacity(ranked.len());
+        let mut owners = self.owners;
+        for (draw_order, (_, _, id)) in ranked.into_iter().enumerate() {
+            let Some(slot_ref) = owners.get_mut(id as usize) else {
+                continue;
+            };
+            let mut el = slot_ref.clone();
+            el.frame_id = frame_id.clone();
+            el.draw_order = draw_order;
+            if let Some(ext) = extents.get(&id) {
+                el.ink_bounds = ext.ink_rect();
+                el.visible_bounds = ext.visible_rect();
+            } else {
+                el.ink_bounds = None;
+                el.visible_bounds = None;
             }
+            let el_idx = elements.len();
+            elements.push(el);
+            owner_to_element.insert(id, el_idx);
         }
 
         PickFrame {
             frame_id,
             output,
             elements,
-            shapes,
+            owner_to_element,
+            scene,
             projections,
         }
     }
 }
 
-/// Same-frame frozen output paired with exact semantic geometry index and projections (`02`).
+/// Same-frame frozen output paired with exact binary64 visible geometry scene and projections (`02`).
 #[derive(Debug, Clone)]
 pub struct PickFrame {
     frame_id: FrameId,
     output: Output,
     elements: Vec<PickedElement>,
-    shapes: Vec<PickHitShape>,
+    owner_to_element: HashMap<u32, usize>,
+    scene: PickScene,
     projections: Vec<PanelProjectionRecord>,
 }
 
@@ -522,16 +516,20 @@ impl PickFrame {
         &self.elements
     }
 
-    /// Exact hit test at top-down CSS pixel `point` with radius `0.0`.
+    /// Exact visible hit test at top-down CSS pixel `point` with radius `0.0`.
     pub fn hit_test(&self, point: (f64, f64)) -> Result<Vec<Hit>> {
         self.hit_test_with_radius(point, 0.0)
     }
 
-    /// Exact hit test at top-down CSS pixel `point` with non-negative CSS pixel `radius`.
+    /// Exact visible hit test at top-down CSS pixel `point` with non-negative CSS pixel `radius`.
     ///
-    /// Hits are returned front-to-back (topmost drawn first). Multiple `PathEffect`
-    /// passes (e.g. shadow + stroke + normal) belonging to the same semantic element
-    /// or source row are deduplicated into one [`Hit`] preserving original identity.
+    /// Hits are returned front-to-back (topmost visible paint pass first) and include only
+    /// semantic elements whose actual frozen painted ink contributes visibly at `point`
+    /// (or within `radius`), respecting exact stroke dashes and `gap_paint`, caps/joins/miter,
+    /// fill rules and holes, clipping, glyph outlines, pixel alpha, spatial paint alpha,
+    /// opaque occlusion (including non-pickable chrome), and W3C group compositing.
+    /// Multiple `PathEffect` passes belonging to the same semantic element or source row are
+    /// deduplicated into one [`Hit`] ranked by its topmost visible pass.
     pub fn hit_test_with_radius(&self, point: (f64, f64), radius: f64) -> Result<Vec<Hit>> {
         if !point.0.is_finite() || !point.1.is_finite() {
             return Err(Error::Data(
@@ -543,20 +541,12 @@ impl PickFrame {
                 format!("hit_test radius must be finite and non-negative; got {radius}").into(),
             ));
         }
-        let mut seen = HashSet::new();
-        let mut matched_indices: Vec<(usize, usize)> = Vec::new();
-        for shape in self.shapes.iter().rev() {
-            if shape.hits(point, radius) && seen.insert(shape.element_index) {
-                matched_indices.push((
-                    self.elements[shape.element_index].draw_order,
-                    shape.element_index,
-                ));
-            }
-        }
-        // Strictly front-to-back by element draw_order.
-        matched_indices.sort_by_key(|b| std::cmp::Reverse(b.0));
-        let mut hits = Vec::with_capacity(matched_indices.len());
-        for (_, idx) in matched_indices {
+        let owner_ids = self.scene.hit_owners(point, radius);
+        let mut hits = Vec::with_capacity(owner_ids.len());
+        for owner_id in owner_ids {
+            let Some(&idx) = self.owner_to_element.get(&owner_id) else {
+                continue;
+            };
             let el = self.elements[idx].clone();
             hits.push(Hit {
                 panel: el.panel.clone(),

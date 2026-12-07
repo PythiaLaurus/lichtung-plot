@@ -112,7 +112,7 @@ fn render_scene_captured(
     capture_results: bool,
     capture_picking: bool,
 ) -> Result<RenderedSceneCapture, Error> {
-    let (frozen, results, collector, drawn) =
+    let (frozen, results, mut collector, drawn) =
         plan_scene_captured(source, capture_results, capture_picking)?;
     let (width, height) = frozen.size().layout_dimensions()?;
     let mut backend = frozen.plan().take_svg_backend()?;
@@ -138,7 +138,22 @@ fn render_scene_captured(
                 .expect("native accepted layout"),
         );
     let frozen_fonts = scene.native_frozen_fonts();
-    scene = scene.with_drawn_registry(drawn.finish(frozen_fonts));
+    scene = scene.with_drawn_registry(drawn.finish(frozen_fonts.clone()));
+    let mut pick_builder = if capture_picking {
+        let mut pb = crate::elements::picking_scene::PickSceneBuilder::new(frozen_fonts);
+        frozen.plan().replay(
+            width,
+            height,
+            &mut pb,
+            match source {
+                RootSource::Plot(_) => "prepared plot picking replay",
+                RootSource::Canvas(_) => "prepared canvas picking replay",
+            },
+        )?;
+        Some(pb)
+    } else {
+        None
+    };
     if let RootSource::Canvas(canvas) = source {
         if !canvas.slot_placements().is_empty() {
             let theme = canvas.get_theme().or(canvas.get_default_theme());
@@ -154,7 +169,24 @@ fn render_scene_captured(
                 canvas.slot_placements(),
                 theme,
             )?;
+            if let (Some(pb), Some(comp)) = (pick_builder.as_mut(), scene.composition()) {
+                use crate::render::backend::Backend as _;
+                for placement in &comp.placements {
+                    let clip_up = crate::layout::PixelRect {
+                        x0: placement.clip.left(),
+                        x1: placement.clip.left() + placement.clip.width(),
+                        y0: height - (placement.clip.top() + placement.clip.height()),
+                        y1: height - placement.clip.top(),
+                    };
+                    pb.begin_clip(clip_up)?;
+                    pb.draw_fixed_content(&placement.content)?;
+                    pb.end_clip()?;
+                }
+            }
         }
+    }
+    if let (Some(pb), Some(col)) = (pick_builder, collector.as_mut()) {
+        col.set_scene(pb.finish());
     }
     crate::operation::phase(crate::errors::OperationPhase::Publish)?;
     Ok((scene, results, collector))

@@ -1264,7 +1264,8 @@ impl Path2D {
         if self.commands.is_empty() || !pt.0.is_finite() || !pt.1.is_finite() {
             return false;
         }
-        let winding = self.to_kurbo().winding(Point::new(pt.0, pt.1));
+        let closed = crate::render::ink::geometry::close_for_fill(&self.to_kurbo());
+        let winding = closed.winding(Point::new(pt.0, pt.1));
         match rule {
             FillRule::NonZero => winding != 0,
             FillRule::EvenOdd => winding % 2 != 0,
