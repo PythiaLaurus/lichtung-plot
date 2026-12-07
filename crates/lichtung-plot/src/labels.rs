@@ -656,9 +656,11 @@ impl Labels {
                 _ => None,
             } {
                 (copy_label(host_str_alias)?, false)
-            } else if let Some(host_raw_alias) = (!Self::is_internal_token(raw))
-                .then(|| self.aliases.as_ref().and_then(|a| a.get(raw)))
-                .flatten()
+            } else if let Some(host_raw_alias) = (!Self::is_internal_token(raw)
+                && (matches!(key, crate::data::RawKey::String(_))
+                    || raw != format_raw_key_display(key)))
+            .then(|| self.aliases.as_ref().and_then(|a| a.get(raw)))
+            .flatten()
             {
                 (copy_label(host_raw_alias)?, false)
             } else if let Some(disp) = source_display {

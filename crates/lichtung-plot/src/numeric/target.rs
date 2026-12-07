@@ -91,6 +91,15 @@ impl NumericTarget {
         Self(Target::ColorLabelFor(owner))
     }
 
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn color_label_scale(&self) -> Option<&ScaleRef> {
+        match &self.0 {
+            Target::ColorLabelFor(owner) => Some(owner),
+            _ => None,
+        }
+    }
+
     /// Generated horizontal and vertical ticks belonging to one original
     /// Matrix variable. Display labels and declaration positions are not keys.
     pub fn matrix_tick(variable: impl Into<RawKey>) -> Self {

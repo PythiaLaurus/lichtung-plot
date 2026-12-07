@@ -151,6 +151,8 @@ pub(crate) struct InputRoots {
     field_keys: std::collections::BTreeMap<String, std::sync::Arc<(RawKey, String)>>,
 }
 
+pub(crate) type ResolvedCategory = (CategoryValues, InputRoots, Vec<(String, String)>);
+
 impl InputRoots {
     pub(crate) fn from_source_opt(data: Option<&Bound<'_, PyAny>>) -> Self {
         Self {
@@ -189,6 +191,15 @@ impl InputRoots {
         value: &Bound<'_, PyAny>,
         role: &'static str,
     ) -> PyResult<CategoryValues> {
+        self.resolve_category_strict_with_aliases(value, role)
+            .map(|(cv, _, _)| cv)
+    }
+
+    pub(crate) fn resolve_category_strict_with_aliases(
+        &self,
+        value: &Bound<'_, PyAny>,
+        role: &'static str,
+    ) -> PyResult<ResolvedCategory> {
         let py = value.py();
         let target = if let Ok(col_name) = value.extract::<&str>() {
             let Some(src) = self.source.as_ref() else {
@@ -206,7 +217,7 @@ impl InputRoots {
             value.clone()
         };
         if target.is_instance_of::<PyList>() || target.is_instance_of::<PyTuple>() {
-            return category(&target, role);
+            return Ok((category(&target, role)?, Self::default(), Vec::new()));
         }
         let mut staged = self.stage(py)?;
         let mut aliases = Vec::new();
@@ -218,7 +229,15 @@ impl InputRoots {
             &mut staged,
             &mut aliases,
         )?;
-        scalar.category(role)
+        Ok((scalar.category(role)?, staged, aliases))
+    }
+
+    pub(crate) fn apply_category_aliases<K: lichtung_plot::kind::Marker>(
+        &self,
+        config: Config<K>,
+        aliases: Vec<(String, String)>,
+    ) -> Config<K> {
+        binding::defaults(config, self, aliases)
     }
 
     /// Resolve a numeric column strictly against `self.source` when passed a string column name,

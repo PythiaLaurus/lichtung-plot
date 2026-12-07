@@ -56,6 +56,7 @@ pub(super) struct OwnedOwner {
     canvas: Option<(usize, usize)>,
     facet: Option<core::layout::FacetCell>,
     shared: bool,
+    layer_slot: core::elements::LayerSlot,
     matrix_variable: Option<core::data::RawKey>,
 }
 
@@ -163,6 +164,7 @@ fn owner(value: &core::formatting::NumericOwner<'_>) -> core::Result<OwnedOwner>
         canvas: value.canvas_cell(),
         facet: value.facet_cell().cloned(),
         shared: value.is_shared(),
+        layer_slot: value.layer_slot(),
         matrix_variable: value.matrix_variable().cloned(),
     })
 }
@@ -590,6 +592,11 @@ impl PyNumericOwner {
     #[getter]
     fn is_shared(&self, py: Python<'_>) -> PyResult<bool> {
         Ok(self.snapshot(py)?.shared)
+    }
+
+    #[getter]
+    fn layer_slot(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        crate::values::data::access::layer_slot_object(py, self.snapshot(py)?.layer_slot)
     }
 
     #[getter]

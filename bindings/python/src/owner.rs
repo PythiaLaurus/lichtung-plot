@@ -243,12 +243,16 @@ impl PlotRoots {
                     .try_reserve(1)
                     .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
             }
-            CallbackSlot::LayerExtra(slot_id)
-                if !incoming.is_empty() && !self.layer_extra.contains_key(slot_id) =>
-            {
-                self.layer_extra
-                    .try_reserve(1)
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            CallbackSlot::LayerExtra(slot_id) if !incoming.is_empty() => {
+                if let Some(existing) = self.layer_extra.get_mut(slot_id) {
+                    existing
+                        .try_reserve(incoming.len())
+                        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                } else {
+                    self.layer_extra
+                        .try_reserve(1)
+                        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                }
             }
             CallbackSlot::AppendExtra if !incoming.is_empty() => {
                 self.extra
@@ -349,6 +353,26 @@ impl PlotRoots {
             .collect();
         for id in drop_ids {
             if let Some(old) = self.layer_extra.remove(&id) {
+                if !old.is_empty() {
+                    retired.push(old);
+                }
+            }
+        }
+        let drop_dynamic: Vec<lichtung_plot::formatting::NumericTarget> = self
+            .dynamic
+            .keys()
+            .filter(|target| {
+                target.color_label_scale().is_some_and(|sref| {
+                    matches!(
+                        sref.slot(),
+                        lichtung_plot::elements::LayerSlot::Added(id) if !active.contains(&id)
+                    )
+                })
+            })
+            .cloned()
+            .collect();
+        for key in drop_dynamic {
+            if let Some(old) = self.dynamic.remove(&key) {
                 if !old.is_empty() {
                     retired.push(old);
                 }

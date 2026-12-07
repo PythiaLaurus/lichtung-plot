@@ -3050,6 +3050,7 @@ owner_api! {
         }
         let py = slf.py();
         let mut extra_roots = Vec::new();
+        let mut cat_aliases: Option<(crate::input::InputRoots, Vec<(String, String)>)> = None;
         let channel = if let Some(c) = fixed {
             core::scales::ColorChannel::fixed(c.native)
         } else if let Some(cols) = colors {
@@ -3092,15 +3093,29 @@ owner_api! {
         } else {
             let cats = categories.expect("categories present");
             let input_roots = slf.try_borrow()?.inputs.clone_ref(py);
-            let cv = input_roots.resolve_category_strict(cats, "point_color")?;
+            let (cv, staged, aliases) =
+                input_roots.resolve_category_strict_with_aliases(cats, "point_color")?;
+            cat_aliases = Some((staged, aliases));
             core::scales::ColorChannel::categorical(cv)
         };
-        Self::update_callback(slf, CallbackSlot::AppendExtra, extra_roots, |native| match native {
-            NativePlot::Scatter(config) => {
-                Ok(NativePlot::Scatter(config.map_native(|plot| plot.point_color(channel))))
-            }
-            _ => Err(PyTypeError::new_err("point_color is only supported on Scatter")),
-        })
+        Self::update_callback(
+            slf,
+            CallbackSlot::AppendExtra,
+            extra_roots,
+            |native| match native {
+                NativePlot::Scatter(config) => {
+                    let config = config.map_native(|plot| plot.point_color(channel));
+                    let config = match cat_aliases {
+                        Some((staged, aliases)) => staged.apply_category_aliases(config, aliases),
+                        None => config,
+                    };
+                    Ok(NativePlot::Scatter(config))
+                }
+                _ => Err(PyTypeError::new_err(
+                    "point_color is only supported on Scatter",
+                )),
+            },
+        )
     }
 
     fn line_width(

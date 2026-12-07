@@ -5007,15 +5007,19 @@ pub(crate) fn remove_elements(
     }
 
     if remove_primary {
-        staged.payload_mut().primary_present = false;
-        staged
-            .payload_mut()
-            .layer_draw_order
-            .retain(|&s| s != LayerSlot::Primary);
+        let p = staged.payload_mut();
+        p.primary_present = false;
+        p.layer_draw_order.retain(|&s| s != LayerSlot::Primary);
+        p.scale_color_formats
+            .retain(|sref, _| sref.slot() != LayerSlot::Primary);
     }
 
     if !remove_slots.is_empty() {
         let p = staged.payload_mut();
+        p.scale_color_formats.retain(|sref, _| match sref.slot() {
+            LayerSlot::Added(n) => !remove_slots.contains(&n),
+            LayerSlot::Primary => true,
+        });
         p.layer_draw_order.retain(|s| match s {
             LayerSlot::Added(n) => !remove_slots.contains(n),
             LayerSlot::Primary => true,

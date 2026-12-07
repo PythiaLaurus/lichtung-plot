@@ -1,6 +1,6 @@
 from builtins import tuple as _tuple
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
-from datetime import date, datetime, timedelta
+from datetime import date, date as _date, datetime, timedelta
 from os import PathLike
 from pathlib import Path
 from typing import ContextManager, Generic, Literal, NoReturn, TypeAlias, TypeVar, final, overload
@@ -4238,11 +4238,11 @@ class DataCoordinate:
         "duration",
     ]: ...
     @property
-    def value(self) -> float | date | Timestamp | Duration | RawKey | tuple[RawKey, RawKey]: ...
+    def value(self) -> float | _date | Timestamp | Duration | RawKey | tuple[RawKey, RawKey]: ...
     def copy_with(
         self,
         *,
-        value: float | date | datetime | Timestamp | Duration | timedelta | RawKey | tuple[RawKey, RawKey] = ...,
+        value: float | _date | datetime | Timestamp | Duration | timedelta | RawKey | tuple[RawKey, RawKey] = ...,
     ) -> DataCoordinate: ...
 
 @final
@@ -4864,6 +4864,8 @@ class TimeTickContext:
     @property
     def is_shared(self) -> bool: ...
     @property
+    def layer_slot(self) -> LayerSlot | int: ...
+    @property
     def canvas_cell(self) -> tuple[int, int] | None: ...
 
 @final
@@ -5059,6 +5061,8 @@ class NumericOwner:
     def canvas_cell(self) -> tuple[int, int] | None: ...
     @property
     def is_shared(self) -> bool: ...
+    @property
+    def layer_slot(self) -> LayerSlot | int: ...
     @property
     def facet_cell(self) -> FacetCellView | None: ...
     @property
