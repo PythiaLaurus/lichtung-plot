@@ -2297,12 +2297,13 @@ def test_authored_layer_and_overlay_split_portable_recipes_and_temporal_rebind(
     tmp_path: Path,
 ) -> None:
     import datetime as dt
+    import re
 
     import numpy as np
     import pandas as pd
     import polars as pl
-    from lichtung_plot import _native
-    from lichtung_plot.elements import DataRole, Element, Layer
+    from lichtung_plot import Element, Layer, _native
+    from lichtung_plot.data import DataRole, DateValues, DurationUnit, DurationValues, TimeValues
     from lichtung_plot.scales import SizeScale, WidthScale
 
     # 1. Authored Layer on pandas DataFrame with string + non-string RawKey selectors + source_rows
@@ -2327,7 +2328,7 @@ def test_authored_layer_and_overlay_split_portable_recipes_and_temporal_rebind(
     )
     dr = lp.Drawing(axes=("x", "y")).size(640, 400).add(lay, name="obs")
     r42 = dr.element_ref(parent=dr.element_ref(name="obs")).row_id(42)
-    dr.edit(r42, point_size=12.0)
+    dr.edit_elements(r42, point_size=12.0)
     rec = dr.get_recipe()
     assert len(rec.bindings()) == 1
     bname = rec.bindings()[0].name
@@ -2343,7 +2344,9 @@ def test_authored_layer_and_overlay_split_portable_recipes_and_temporal_rebind(
             "u": [20.0, 30.0, 10.0],
         }
     )
-    rebuilt = lp.Recipe.read_toml(rec.to_toml_string()).build({bname: df2})
+    rec_path = tmp_path / "authored_pd.toml"
+    rec.write(rec_path)
+    rebuilt = lp.recipe.Recipe.read(rec_path).build({bname: df2})
     fresh = (
         lp.Drawing(axes=("x", "y"))
         .size(640, 400)
@@ -2360,7 +2363,9 @@ def test_authored_layer_and_overlay_split_portable_recipes_and_temporal_rebind(
             name="obs",
         )
     )
-    fresh.edit(fresh.element_ref(parent=fresh.element_ref(name="obs")).row_id(42), point_size=12.0)
+    fresh.edit_elements(
+        fresh.element_ref(parent=fresh.element_ref(name="obs")).row_id(42), point_size=12.0
+    )
     assert rebuilt.encode("svg") == fresh.encode("svg")
 
     df_missing_id = df2.assign(id=[100, 99, 17])
@@ -2378,21 +2383,30 @@ def test_authored_layer_and_overlay_split_portable_recipes_and_temporal_rebind(
     assert {r.selector.key for r in d_rec.bindings()[1].requirements} == {"u", "v", "id", "site"}
     d_swapped = {"u": [2.0, 8.0], "v": [3.0, 7.0], "id": [17, 42], "site": ["B", "A"]}
     d_rebuilt = d_rec.build({"data": host_df, "layer_0_data": d_swapped})
-    d_out = d_rebuilt.render("svg")
-    got_panels = {}
-    for rid in (17, 42):
-        ref = d_rebuilt.element_ref(parent=d_rebuilt.element_ref(name="dict_obs")).row_id(rid)
-        box = d_out.layout.element(ref).box
-        picked = d_out.pick_data(box.x + box.width / 2.0, box.y + box.height / 2.0)
-        got_panels[rid] = picked.panel
-    assert got_panels[17] != got_panels[42]
-    assert got_panels[17].facet_cell == lp.FacetCell.single("B")
-    assert got_panels[42].facet_cell == lp.FacetCell.single("A")
+    d_expected = lp.scatter(host_df, x="x", y="y").facet_column("site").size(800, 400)
+    d_expected.add(
+        Layer(Element.point(), data=d_swapped, x="u", y="v", source_rows="id"),
+        split="site",
+        name="dict_obs",
+    )
+    def _norm_svg(raw: bytes) -> str:
+        return re.sub(r"__lichtung_(recipe|python)_key_\d+", "__key__", raw.decode("utf-8"))
+
+    assert _norm_svg(d_rebuilt.encode("svg")) == _norm_svg(d_expected.encode("svg"))
+    assert d_rebuilt.encode("png") == d_expected.encode("png")
+    assert d_rebuilt.encode("png") != d_host.encode("png")
+    d_out = d_rebuilt.render()
+    dict_pts = d_rebuilt.element_ref(parent=d_rebuilt.element_ref(name="dict_obs"))
+    # Swapped sites put row 42 in left panel A and row 17 in right panel B.
+    assert (
+        d_out.drawn_element(dict_pts.row_id(42)).origin[0]
+        < d_out.drawn_element(dict_pts.row_id(17)).origin[0]
+    )
 
     # 3. Direct TimeValues / DateValues / DurationValues / 1D NumPy timedelta64 & fixed geometry.
     t_base = 1_800_000_000_000_000_000
-    tv1 = lp.TimeValues.unix_ns("t", [t_base, t_base + 1], tz="UTC")
-    dv1 = lp.DurationValues("d", [lp.Duration.from_nanos(5_000_000), lp.Duration.from_nanos(9_000_000)], unit="ms")
+    tv1 = TimeValues.unix_ns("t", [t_base, t_base + 1])
+    dv1 = DurationValues("d", [5, 9], unit=DurationUnit.MILLISECOND)
     direct_plot = (
         lp.Drawing(axes=("x", "y"))
         .size(640, 400)
@@ -2400,15 +2414,15 @@ def test_authored_layer_and_overlay_split_portable_recipes_and_temporal_rebind(
     )
     dt_rec = direct_plot.get_recipe()
     assert [b.name for b in dt_rec.bindings()] == ["layer_0_x", "layer_0_y"]
-    tv2 = lp.TimeValues.unix_ns("t", [t_base + 500, t_base + 501], tz="UTC")
+    tv2 = TimeValues.unix_ns("t", [t_base + 500, t_base + 501])
     td_arr = np.array([15_000_000, 25_000_000], dtype="timedelta64[ns]")
     dt_rebuilt = dt_rec.build({"layer_0_x": tv2, "layer_0_y": td_arr})
     snap_dt = dt_rebuilt.read_element(dt_rebuilt.element_ref(name="dt_direct"))
     got_t = snap_dt.axis(DataRole.X).get_instant()
     assert [v.unix_ns for v in got_t] == [t_base + 500, t_base + 501]
 
-    date_v1 = lp.DateValues("day", [dt.date(2025, 1, 1), dt.date(2025, 1, 2)])
-    date_v2 = lp.DateValues("day", [dt.date(2026, 6, 1), dt.date(2026, 6, 15)])
+    date_v1 = DateValues("day", [dt.date(2025, 1, 1), dt.date(2025, 1, 2)])
+    date_v2 = DateValues("day", [dt.date(2026, 6, 1), dt.date(2026, 6, 15)])
     date_plot = lp.Drawing(axes=("x", "y")).add(Layer(Element.point(), x=date_v1, y=[1.0, 2.0]))
     date_rec = date_plot.get_recipe()
     assert len(date_rec.build({"layer_0_x": date_v2, "layer_0_y": [3.0, 4.0]}).encode("svg")) > 100
@@ -2457,7 +2471,7 @@ def test_authored_layer_and_overlay_split_portable_recipes_and_temporal_rebind(
 
     # End-to-end CLI Parquet rebind preserving exact 1ns UTC timestamps.
     pq_path = tmp_path / "temporal.parquet"
-    pl_df2.write_parquet(pq_path)
+    pl_df2.write_parquet(pq_path, compression="uncompressed")
     pq_toml = tmp_path / "temporal.toml"
     pl_cli_rec = pl_plot.get_recipe()
     pl_cli_rec.set_binding_source(pl_cli_rec.bindings()[0].name, pq_path)
@@ -2470,15 +2484,19 @@ def test_authored_layer_and_overlay_split_portable_recipes_and_temporal_rebind(
     # 5. Wide overlay `split="site"` preserves row scope and routes reversed sites cleanly.
     wide_ov_df1 = pd.DataFrame({"x": [1.0, 2.0], "c1": [2.0, 4.0], "c2": [3.0, 5.0], "site": ["A", "B"]})
     w_host = lp.scatter(host_df, x="x", y="y").facet_column("site").size(800, 420)
-    w_host.overlay(lp.line(wide_ov_df1, x="x", y=["c1", "c2"]), split="site")
+    w_host.overlay(lp.line(wide_ov_df1, x="x", y=lp.cols["c1", "c2"]), split="site")
     w_rec = w_host.get_recipe()
     assert [b.name for b in w_rec.bindings()] == ["data", "layer_0_data"]
-    assert 'scope = "rows"' in w_rec.to_toml_string()
+    w_path = tmp_path / "wide_split.toml"
+    w_rec.write(w_path)
+    assert 'scope = "rows"' in w_path.read_text(encoding="utf-8")
     wide_ov_df2 = pd.DataFrame({"x": [1.0, 2.0], "c1": [2.0, 4.0], "c2": [3.0, 5.0], "site": ["B", "A"]})
     w_rebuilt = w_rec.build({"data": host_df, "layer_0_data": wide_ov_df2})
     w_expected = lp.scatter(host_df, x="x", y="y").facet_column("site").size(800, 420)
-    w_expected.overlay(lp.line(wide_ov_df2, x="x", y=["c1", "c2"]), split="site")
-    assert w_rebuilt.encode("svg") == w_expected.encode("svg")
+    w_expected.overlay(lp.line(wide_ov_df2, x="x", y=lp.cols["c1", "c2"]), split="site")
+    assert _norm_svg(w_rebuilt.encode("svg")) == _norm_svg(w_expected.encode("svg"))
+    assert w_rebuilt.encode("png") == w_expected.encode("png")
+    assert w_rebuilt.encode("png") != w_host.encode("png")
 
     # 6. Crossed split_row / split_column shares one staged batch even when DataFrame was mutated.
     grid_host_df = pd.DataFrame(
@@ -2496,17 +2514,29 @@ def test_authored_layer_and_overlay_split_portable_recipes_and_temporal_rebind(
 
     # 7. Element.markers rebind, non-portable callback rejection, Canvas panel Layer, style preserves data.
     m_el = Element.markers(tv1, [1.0, 2.0], Element.rect(-1.0, -1.0, 2.0, 2.0), source_rows=[7, 8])
-    m_plot = lp.Drawing(axes=("x", "y")).add(Layer(m_el), name="mk")
+    m_plot = lp.scatter(x=tv1, y=[1.0, 2.0]).size(640, 400).add(Layer(m_el), name="mk")
     m_rec = m_plot.get_recipe()
-    assert [b.name for b in m_rec.bindings()] == ["layer_0_x", "layer_0_y", "layer_0_source_rows"]
-    assert (
-        len(
-            m_rec.build(
-                {"layer_0_x": tv2, "layer_0_y": [5.0, 6.0], "layer_0_source_rows": [8, 7]}
-            ).encode("svg")
-        )
-        > 100
+    assert [b.name for b in m_rec.bindings()] == [
+        "x",
+        "y",
+        "layer_0_x",
+        "layer_0_y",
+        "layer_0_source_rows",
+    ]
+    m_rebuilt = m_rec.build(
+        {
+            "x": tv2,
+            "y": [5.0, 6.0],
+            "layer_0_x": tv2,
+            "layer_0_y": [5.0, 6.0],
+            "layer_0_source_rows": [8, 7],
+        }
     )
+    m_expected = lp.scatter(x=tv2, y=[5.0, 6.0]).size(640, 400).add(
+        Layer(Element.markers(tv2, [5.0, 6.0], Element.rect(-1.0, -1.0, 2.0, 2.0), source_rows=[8, 7])),
+        name="mk",
+    )
+    assert m_rebuilt.encode("svg") == m_expected.encode("svg")
 
     custom_plot = lp.Drawing(axes=("x", "y")).add(
         Layer(Element.custom(per="row", build=lambda ctx: Element.point()), data=df1, x="u", y=lp.col[7])
@@ -2524,7 +2554,7 @@ def test_authored_layer_and_overlay_split_portable_recipes_and_temporal_rebind(
     assert styled.encode("svg") == d_rebuilt.encode("svg")
 
     # 8. Unknown new split key rejected and line_width tuple binds cleanly to same table.
-    with pytest.raises(lp.DataError):
+    with pytest.raises(KeyError):
         w_rec.build({"data": host_df, "layer_0_data": wide_ov_df2.assign(site=["Z", "A"])})
 
     lw_layer = Layer(
