@@ -1973,10 +1973,12 @@ def test_channel_and_component_color_source_identity_rebind_and_cli(tmp_path: Pa
     import math
     import weakref
 
+    import numpy as np
+    import pandas as pd
     import polars as pl
     from lichtung_plot import _native
-    from lichtung_plot.data import BindingSelectorKind, DataRole, NumericValues
-    from lichtung_plot.recipe import Recipe
+    from lichtung_plot.data import BindingSelectorKind, DataRole
+    from lichtung_plot.recipe import RecipeWarning
     from lichtung_plot.scales import (
         ComponentColorScale,
         Normalization,
@@ -2097,7 +2099,9 @@ def test_channel_and_component_color_source_identity_rebind_and_cli(tmp_path: Pa
         components=(lp.col[ok], "v"), scale=bi_scale()
     )
     assert b"__lichtung_python_key_" not in p_np.encode("svg", preserve_text=True)
-    assert any(w.field == "plot.point_color.values.c0" for w in p_np.get_recipe().warnings())
+    with pytest.warns(RecipeWarning):
+        np_warnings = p_np.get_recipe().warnings()
+    assert any(w.field == "plot.point_color.values.c0" for w in np_warnings)
     del ok, df_np, p_np
     gc.collect()
     assert ok_ref() is None
@@ -2135,11 +2139,15 @@ def test_channel_and_component_color_source_identity_rebind_and_cli(tmp_path: Pa
     assert mix_reqs["plot.point_color.values.c1"] == ("data", BindingSelectorKind.KEY)
 
     pl_s = pl.Series("u", [0.0, 50.0, 100.0])
-    nv_v = NumericValues("v", [100.0, 50.0, 0.0])
+    nv_v = lp.scatter(x=[100.0, 50.0, 0.0], y=[1.0, 2.0, 3.0]).data(DataRole.X).numeric()
     masked = np.ma.array([0.0, 50.0, 999.0], mask=[False, False, True])
-    assert lp.scatter(df, x="x", y="y").point_color(
-        components=(pl_s, nv_v), scale=bi_scale()
-    ).get_recipe().bindings()[1].name == "point_color_0"
+    assert [
+        b.name
+        for b in lp.scatter(df, x="x", y="y")
+        .point_color(components=(pl_s, nv_v), scale=bi_scale())
+        .get_recipe()
+        .bindings()
+    ] == ["data", "point_color_0", "point_color_1"]
     p_ma = lp.scatter(df, x="x", y="y").point_color(
         components=(masked, [0.0, 100.0, 500.0]), scale=bi_scale()
     )
@@ -2249,7 +2257,8 @@ def test_channel_and_component_color_source_identity_rebind_and_cli(tmp_path: Pa
 
     with pytest.raises(RuntimeError, match="plot changed during input preparation"):
         p_cas.point_color(components=(_ReentrantIdx(), 3), scale=bi_scale())
-    assert p_cas.element_properties(_pt_ref(p_cas)).point_color is None
+    cas_pt = p_cas.element_ref(parent=p_cas.element_ref(), role=ElementRole.POINT)
+    assert p_cas.element_properties(cas_pt).point_color is None
 
     # 10. Python Layer with real pandas/NumPy selectors preserves nullable pd.NA and raw key lookup.
     df_layer = pd.DataFrame(
