@@ -776,3 +776,267 @@ fn cli_rebinds_authored_layer_and_overlay_split_from_csv() {
     std::fs::write(&ov_csv, "x,y,row,site\n1.5,1.5,17,Z\n2.5,2.5,42,A\n").unwrap();
     failure(&["check", path(&ov_toml)], "unknown original facet key");
 }
+
+fn write_npy(path: &Path, descr: &str, fortran: bool, shape: &str, payload: &[u8]) {
+    let mut header = format!(
+        "{{'descr': '{descr}', 'fortran_order': {}, 'shape': ({shape}), }}",
+        if fortran { "True" } else { "False" }
+    );
+    while (10 + header.len() + 1) % 16 != 0 {
+        header.push(' ');
+    }
+    header.push('\n');
+    let mut bytes = Vec::with_capacity(10 + header.len() + payload.len());
+    bytes.extend_from_slice(b"\x93NUMPY\x01\x00");
+    bytes.extend_from_slice(&u16::try_from(header.len()).unwrap().to_le_bytes());
+    bytes.extend_from_slice(header.as_bytes());
+    bytes.extend_from_slice(payload);
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end CLI verification across scalar/rgba8/components formats and frozen binding rejection"
+)]
+fn cli_pixel_data_formats_and_frozen_binding_diagnosis() {
+    use lichtung_plot::{
+        elements::{Element, PixelData},
+        Color, Plot,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    // 1. Scalar pixel_image from CSV (with null cell) & 2D f64 .npy.
+    let grid_csv = fixture(root, "grid.csv", "c0,c1\n0.0,NA\n2.0,3.0\n");
+    let scalar_toml = fixture(
+        root,
+        "scalar.toml",
+        format!(
+            r##"
+recipe_version = "0.4.0"
+[bindings.values]
+path = "{}"
+null_values = ["NA"]
+[plot]
+kind = "drawing"
+size = {{ width = 120, height = 80 }}
+input.blank = {{}}
+primary_present = false
+axes.x.window = [0.0, 2.0]
+axes.y.window = [0.0, 2.0]
+[[plot.added_layers]]
+slot = 0
+elements = [{{ kind = "pixel_image", mode = "scalar", values = {{ binding = "values", keys = ["c0", "c1"] }}, extent = [0.0, 2.0, 0.0, 2.0], missing_color = "#707070ff" }}]
+"##,
+            grid_csv.display()
+        ),
+    );
+    let scalar_png = root.join("scalar.png");
+    assert!(success(&[
+        "run",
+        path(&scalar_toml),
+        "--action",
+        "image",
+        "-o",
+        path(&scalar_png)
+    ])
+    .is_empty());
+    let expected_scalar = Plot::drawing()
+        .size(120, 80)
+        .x_limits(0.0, 2.0)
+        .y_limits(0.0, 2.0)
+        .add(Element::image(
+            PixelData::scalar(2, 2, [Some(0.0), None, Some(2.0), Some(3.0)])
+                .unwrap()
+                .extent(0.0, 2.0, 0.0, 2.0)
+                .unwrap()
+                .missing_color(Color::rgb(112, 112, 112))
+                .unwrap(),
+        ))
+        .unwrap();
+    assert_eq!(
+        std::fs::read(&scalar_png).unwrap(),
+        expected_scalar.encode(Format::png()).unwrap().as_ref()
+    );
+
+    // 2. RGBA8 pixel_image from C-order .npy, Fortran-order .npy, .json, and .png.
+    let c_bytes: Vec<u8> = vec![
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+    ];
+    let npy_c = root.join("rgba_c.npy");
+    write_npy(&npy_c, "|u1", false, "2, 2, 4", &c_bytes);
+    let mut f_bytes = Vec::with_capacity(16);
+    for ch in 0..4 {
+        for col in 0..2 {
+            for row in 0..2 {
+                f_bytes.push(c_bytes[(row * 2 + col) * 4 + ch]);
+            }
+        }
+    }
+    let npy_f = root.join("rgba_f.npy");
+    write_npy(&npy_f, "|u1", true, "2, 2, 4", &f_bytes);
+    let json_rgba = fixture(
+        root,
+        "rgba.json",
+        "[[[255,0,0,255],[0,255,0,255]],[[0,0,255,255],[255,255,0,255]]]",
+    );
+    let expected_rgba = Plot::drawing()
+        .size(80, 60)
+        .x_limits(0.0, 2.0)
+        .y_limits(0.0, 2.0)
+        .add(Element::image(
+            PixelData::rgba8(2, 2, c_bytes)
+                .unwrap()
+                .extent(0.0, 2.0, 0.0, 2.0)
+                .unwrap(),
+        ))
+        .unwrap()
+        .encode(Format::png())
+        .unwrap();
+    for (label, src) in [("c", &npy_c), ("f", &npy_f), ("json", &json_rgba)] {
+        let toml = fixture(
+            root,
+            &format!("rgba_{label}.toml"),
+            format!(
+                r#"
+recipe_version = "0.4.0"
+[bindings.pixels]
+path = "{}"
+[plot]
+kind = "drawing"
+size = {{ width = 80, height = 60 }}
+input.blank = {{}}
+primary_present = false
+axes.x.window = [0.0, 2.0]
+axes.y.window = [0.0, 2.0]
+[[plot.added_layers]]
+slot = 0
+elements = [{{ kind = "pixel_image", mode = "rgba8", pixels = {{ binding = "pixels" }}, extent = [0.0, 2.0, 0.0, 2.0] }}]
+"#,
+                src.display()
+            ),
+        );
+        let out = root.join(format!("rgba_{label}.png"));
+        assert!(success(&["run", path(&toml), "--action", "image", "-o", path(&out)]).is_empty());
+        assert_eq!(
+            std::fs::read(&out).unwrap(),
+            expected_rgba.as_ref(),
+            "{label}"
+        );
+    }
+    // Raster PNG file as rgba8 binding source.
+    let src_png = fixture(root, "src.png", expected_rgba.as_ref());
+    let png_toml = fixture(
+        root,
+        "rgba_png.toml",
+        format!(
+            r#"
+recipe_version = "0.4.0"
+[bindings.pixels]
+path = "{}"
+[plot]
+kind = "drawing"
+size = {{ width = 80, height = 60 }}
+input.blank = {{}}
+primary_present = false
+axes.x.window = [0.0, 2.0]
+axes.y.window = [0.0, 2.0]
+[[plot.added_layers]]
+slot = 0
+elements = [{{ kind = "pixel_image", mode = "rgba8", pixels = {{ binding = "pixels" }}, extent = [0.0, 2.0, 0.0, 2.0] }}]
+"#,
+            src_png.display()
+        ),
+    );
+    assert!(success(&["check", path(&png_toml)]).is_empty());
+
+    // Wrong channel count (RGB 3-channel raw .npy) fails cleanly.
+    let bad_npy = root.join("rgb3.npy");
+    write_npy(&bad_npy, "|u1", false, "2, 2, 3", &[0_u8; 12]);
+    let bad_toml = fixture(
+        root,
+        "bad_rgba.toml",
+        format!(
+            r#"
+recipe_version = "0.4.0"
+[bindings.pixels]
+path = "{}"
+[plot]
+kind = "drawing"
+input.blank = {{}}
+primary_present = false
+[[plot.added_layers]]
+slot = 0
+elements = [{{ kind = "pixel_image", mode = "rgba8", pixels = {{ binding = "pixels" }} }}]
+"#,
+            bad_npy.display()
+        ),
+    );
+    failure(&["check", path(&bad_toml)], "4");
+
+    // 3. Components pixel_image from CSV.
+    let comp_toml = fixture(
+        root,
+        "comp.toml",
+        format!(
+            r##"
+recipe_version = "0.4.0"
+[bindings.grid]
+path = "{}"
+null_values = ["NA"]
+[plot]
+kind = "drawing"
+size = {{ width = 80, height = 60 }}
+input.blank = {{}}
+primary_present = false
+axes.x.window = [0.0, 2.0]
+axes.y.window = [0.0, 2.0]
+[[plot.added_layers]]
+slot = 0
+elements = [{{ kind = "pixel_image", mode = "components", components = {{ c0 = {{ binding = "grid", keys = ["c0", "c1"] }}, c1 = {{ binding = "grid", keys = ["c1", "c0"] }} }}, scale = {{ kind = "table", rows = 2, cols = 2, entries = ["#000000ff", "#ff0000ff", "#00ff00ff", "#ffff00ff"] }} }}]
+"##,
+            grid_csv.display()
+        ),
+    );
+    assert!(success(&["check", path(&comp_toml)]).is_empty());
+
+    // 4. Frozen element binding (`frozen = { binding = "kept" }`) cannot fall back to files in CLI.
+    let frozen_toml = fixture(
+        root,
+        "frozen.toml",
+        r#"
+recipe_version = "0.4.0"
+[bindings.kept]
+[plot]
+kind = "drawing"
+input.blank = {}
+primary_present = false
+[[plot.added_layers]]
+slot = 0
+elements = [{ kind = "frozen", frozen = { binding = "kept" } }]
+"#,
+    );
+    failure(&["check", path(&frozen_toml)], "kept");
+    let frozen_file_toml = fixture(
+        root,
+        "frozen_file.toml",
+        format!(
+            r#"
+recipe_version = "0.4.0"
+[bindings.kept]
+path = "{}"
+[plot]
+kind = "drawing"
+input.blank = {{}}
+primary_present = false
+[[plot.added_layers]]
+slot = 0
+elements = [{{ kind = "frozen", frozen = {{ binding = "kept" }} }}]
+"#,
+            src_png.display()
+        ),
+    );
+    failure(&["check", path(&frozen_file_toml)], "in-memory");
+}

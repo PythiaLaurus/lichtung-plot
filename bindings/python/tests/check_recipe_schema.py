@@ -575,6 +575,140 @@ x={binding="data",key="day"}
 x_type="numeric"
 x_duration_unit="s"
 ''', True, False, False),
+        ("pixel-image-scalar-valid-and-checkable", '''
+[bindings.grid]
+path="measurements.csv"
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+axes.x.window=[0.0,2.0]
+axes.y.window=[0.0,2.0]
+[[plot.added_layers]]
+slot=0
+elements=[{kind="pixel_image",mode="scalar",values={binding="grid",keys=["day","rain_mm"]},extent=[0.0,2.0,0.0,2.0],origin="lower",sampling="bilinear",stage="values",missing_color="#808080ff"}]
+''', True, True, True),
+        ("pixel-image-scalar-cross-mode-field-rejected", '''
+[bindings.grid]
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+[[plot.added_layers]]
+slot=0
+elements=[{kind="pixel_image",mode="scalar",values={binding="grid"},pixels={binding="grid"}}]
+''', False, False, False),
+        ("pixel-image-bad-extent-length-rejected", '''
+[bindings.grid]
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+[[plot.added_layers]]
+slot=0
+elements=[{kind="pixel_image",mode="scalar",values={binding="grid"},extent=[0.0,1.0,0.0]}]
+''', False, False, False),
+        ("pixel-image-unknown-mode-rejected", '''
+[bindings.grid]
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+[[plot.added_layers]]
+slot=0
+elements=[{kind="pixel_image",mode="indexed",values={binding="grid"}}]
+''', False, False, False),
+        ("pixel-image-rgba8-unbound-valid-uncheckable", '''
+[bindings.pixels]
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+[[plot.added_layers]]
+slot=0
+elements=[{kind="pixel_image",mode="rgba8",pixels={binding="pixels"},extent=[0.0,2.0,0.0,2.0],sampling="bilinear"}]
+''', True, True, False),
+        ("pixel-image-components-valid-and-checkable", '''
+[bindings.grid]
+path="measurements.csv"
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+axes.x.window=[0.0,2.0]
+axes.y.window=[0.0,2.0]
+[[plot.added_layers]]
+slot=0
+elements=[{kind="pixel_image",mode="components",components={c0={binding="grid",keys=["day","rain_mm"]},c1={binding="grid",keys=["rain_mm","day"]}},scale={kind="table",rows=2,cols=2,entries=["#000000ff","#ff0000ff","#00ff00ff","#ffff00ff"]}}]
+''', True, True, True),
+        ("pixel-image-components-skipped-key-rejected", '''
+[bindings.grid]
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+[[plot.added_layers]]
+slot=0
+elements=[{kind="pixel_image",mode="components",components={c1={binding="grid"}},scale={kind="table",rows=2,cols=2,entries=["#000000ff","#ff0000ff","#00ff00ff","#ffff00ff"]}}]
+''', True, False, False),
+        ("frozen-element-binding-valid-requires-memory", '''
+[bindings.kept]
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+[[plot.added_layers]]
+slot=0
+elements=[{kind="frozen",frozen={binding="kept"},opacity=0.8,blend="color_dodge",range_effect="exclude",rotation=15.0}]
+''', True, True, False),
+        ("frozen-element-unknown-fill-rejected", '''
+[bindings.kept]
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+[[plot.added_layers]]
+slot=0
+elements=[{kind="frozen",frozen={binding="kept"},fill="#ff0000ff"}]
+''', False, False, False),
+        ("wide-temporal-scatter-instant-valid", '''
+[bindings.data]
+[plot]
+kind="scatter"
+input.wide={binding="data",x="t",x_type="instant",y={keys=["a","b"]}}
+''', True, True, False),
+        ("wide-temporal-line-duration-unit-valid", '''
+[bindings.data]
+[plot]
+kind="line"
+input.wide={binding="data",x="d",x_type="duration",x_duration_unit="ms",y={keys=["a","b"]}}
+''', True, True, False),
+        ("wide-temporal-duration-unit-on-instant-rejected", '''
+[bindings.data]
+[plot]
+kind="scatter"
+input.wide={binding="data",x="t",x_type="instant",x_duration_unit="s",y={keys=["a","b"]}}
+''', True, False, False),
+        ("wide-categorical-x-rejected", '''
+[bindings.data]
+[plot]
+kind="scatter"
+input.wide={binding="data",x="site",x_type="category",y={keys=["a","b"]}}
+''', False, False, False),
+        ("audited-blend-range-effect-image-asset-and-temporal-secondary", '''
+[bindings.img]
+[plot]
+kind="drawing"
+input.blank={}
+drawing_axes=["x","y"]
+primary_present=false
+axes.x.window=[{timestamp="2026-01-01T00:00:00.000000000+01:00",timezone={offset_seconds=3600},offset_seconds=3600},{timestamp="2026-01-01T00:00:01.000000000+01:00",timezone={offset_seconds=3600},offset_seconds=3600}]
+axes.y.window=[0.0,10.0]
+secondary_axes=[{side="top",kind="independent",window=[{date="2026-01-01"},{date="2026-01-10"}],exact_ticks=[{position={date="2026-01-05"},label="mid"}],time_generation={kind="calendar",unit="day",step=2}}]
+[[plot.added_layers]]
+slot=0
+elements=[{kind="rect",x=0.0,y=1.0,width=2.0,height=3.0,blend="soft_light",rotation=30.0,range_effect="exclude"},{kind="image_asset",asset="asset.svg",range_effect="include"},{kind="image_asset",asset={binding="img"}}]
+''', True, True, False),
     ]
 
 

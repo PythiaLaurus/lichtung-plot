@@ -3532,3 +3532,857 @@ y = { binding = "by" }
         )
         .is_err());
 }
+
+fn rect_binding(rows: &[&[Option<f64>]]) -> Vec<NumericValues> {
+    let ncols = rows[0].len();
+    let mut cols = Vec::with_capacity(ncols);
+    for c in 0..ncols {
+        let name = format!("c{c}");
+        let col: Vec<Option<f64>> = rows.iter().map(|r| r[c]).collect();
+        cols.push(NumericValues::nullable(&name, col));
+    }
+    cols
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers scalar, rgba8, components, auto/explicit domain, style protection, and callback rejection"
+)]
+fn pixel_data_scalar_rgba8_and_components_portable_recipes_and_limits() {
+    use lichtung_plot::{
+        coordinates::AxisRef,
+        elements::{ImageOrigin, ImageSampling, InterpolationStage, PixelData},
+        output::{PixelFormat, PixelOptions},
+        recipe::{BindingValueType, PlotRecipeScope},
+        scales::{ColorDomain, ColorLut, ComponentColorScale, ContinuousColorScale, Normalization},
+        style::BlendMode,
+    };
+
+    // 1. Scalar grid with missing cell, missing_color, extent, origin, sampling, stage, explicit domain.
+    let raw_tbl = rect_binding(&[&[Some(0.0), None], &[Some(2.0), Some(3.0)]]);
+    let raw_flat = vec![Some(0.0), None, Some(2.0), Some(3.0)];
+    let new_tbl = rect_binding(&[&[Some(3.0), Some(2.0)], &[None, Some(0.0)]]);
+    let new_flat = vec![Some(3.0), Some(2.0), None, Some(0.0)];
+    let explicit_scale =
+        ContinuousColorScale::sequential(None, Some(ColorDomain::exact(0.0, 3.0).unwrap()))
+            .unwrap()
+            .normalization(Normalization::power(0.5).unwrap())
+            .unwrap();
+    let missing = Color::rgba(90, 80, 70, 1.0).unwrap();
+    let make_scalar = |flat: Vec<Option<f64>>, scale: Option<ContinuousColorScale>| {
+        let mut pd = PixelData::scalar(2, 2, flat)
+            .unwrap()
+            .extent(0.0, 4.0, 1.0, 5.0)
+            .unwrap()
+            .origin(ImageOrigin::Lower)
+            .sampling(ImageSampling::Bilinear)
+            .interpolation_stage(InterpolationStage::Values)
+            .unwrap()
+            .missing_color(missing)
+            .unwrap();
+        if let Some(sc) = scale {
+            pd = pd.color_scale(sc).unwrap();
+        }
+        Plot::drawing()
+            .size(100, 72)
+            .axes([AxisRef::X, AxisRef::Y])
+            .unwrap()
+            .x_limits(0.0, 4.0)
+            .y_limits(1.0, 5.0)
+            .add(Element::image(pd))
+            .unwrap()
+    };
+    let scalar_plot = make_scalar(raw_flat.clone(), Some(explicit_scale.clone()));
+    let scalar_rec = scalar_plot.get_recipe().unwrap();
+    let scalar_toml = recipe_toml(&scalar_rec);
+    assert!(
+        scalar_toml.contains(r#"kind = "pixel_image""#),
+        "{scalar_toml}"
+    );
+    assert!(scalar_toml.contains(r#"mode = "scalar""#), "{scalar_toml}");
+    assert_eq!(scalar_rec.bindings().len(), 1);
+    let scalar_name = scalar_rec.bindings()[0].name().to_owned();
+    assert_eq!(
+        scalar_rec.bindings()[0].requirements()[0].value_type(),
+        BindingValueType::NumericVariables
+    );
+    let same_png = scalar_rec
+        .build_with(&Bindings::new().bind(&scalar_name, &raw_tbl).unwrap())
+        .unwrap()
+        .encode(Format::png())
+        .unwrap();
+    assert_eq!(
+        same_png.as_ref(),
+        scalar_plot.encode(Format::png()).unwrap().as_ref()
+    );
+    let rebind_png = scalar_rec
+        .build_with(&Bindings::new().bind(&scalar_name, &new_tbl).unwrap())
+        .unwrap()
+        .encode(Format::png())
+        .unwrap();
+    assert_eq!(
+        rebind_png.as_ref(),
+        make_scalar(new_flat.clone(), Some(explicit_scale))
+            .encode(Format::png())
+            .unwrap()
+            .as_ref()
+    );
+    assert_ne!(rebind_png.as_ref(), same_png.as_ref());
+
+    // Auto domain re-trains on rebound data rather than freezing the old domain.
+    let auto_plot = make_scalar(raw_flat, None);
+    let auto_rec = auto_plot.get_recipe().unwrap();
+    let auto_name = auto_rec.bindings()[0].name().to_owned();
+    let scaled_tbl = rect_binding(&[&[Some(10.0), None], &[Some(20.0), Some(30.0)]]);
+    let auto_rebuilt = auto_rec
+        .build_with(&Bindings::new().bind(&auto_name, &scaled_tbl).unwrap())
+        .unwrap();
+    assert_eq!(
+        auto_rebuilt.encode(Format::png()).unwrap().as_ref(),
+        make_scalar(vec![Some(10.0), None, Some(20.0), Some(30.0)], None)
+            .encode(Format::png())
+            .unwrap()
+            .as_ref()
+    );
+
+    // Style recipe protects the target scientific source pixels.
+    let style = scalar_plot
+        .get_recipe_with_scope(PlotRecipeScope::Style)
+        .unwrap();
+    let target = make_scalar(new_flat, None).apply_style(&style).unwrap();
+    assert_eq!(
+        target.encode(Format::png()).unwrap().as_ref(),
+        make_scalar(vec![Some(3.0), Some(2.0), None, Some(0.0)], None)
+            .encode(Format::png())
+            .unwrap()
+            .as_ref()
+    );
+
+    // Non-portable Normalization::function callback rejected explicitly.
+    let cb_scale = ContinuousColorScale::sequential(None, None)
+        .unwrap()
+        .normalization(Normalization::function(Ok, Ok))
+        .unwrap();
+    let cb_plot = Plot::drawing()
+        .size(80, 60)
+        .x_limits(0.0, 2.0)
+        .y_limits(0.0, 2.0)
+        .add(Element::image(
+            PixelData::scalar(2, 2, [Some(0.0), Some(1.0), Some(2.0), Some(3.0)])
+                .unwrap()
+                .color_scale(cb_scale)
+                .unwrap(),
+        ))
+        .unwrap();
+    let err = cb_plot.get_recipe().unwrap_err().to_string();
+    assert!(
+        err.contains("non-portable") || err.contains("callback") || err.contains("normalization"),
+        "unexpected error: {err}"
+    );
+
+    // 2. RGBA8 bytes via Vec<Vec<[u8; 4]>> and PixelBuffer (Rgb8 -> straight RGBA8).
+    let rgba_grid: Vec<Vec<[u8; 4]>> = vec![
+        vec![[255, 0, 0, 255], [0, 255, 0, 128]],
+        vec![[0, 0, 255, 255], [255, 255, 0, 255]],
+    ];
+    let rgba_flat: Vec<u8> = rgba_grid.iter().flatten().flatten().copied().collect();
+    let rgba_plot = Plot::drawing()
+        .size(120, 80)
+        .x_limits(0.0, 2.0)
+        .y_limits(0.0, 2.0)
+        .add(
+            Element::image(
+                PixelData::rgba8(2, 2, rgba_flat)
+                    .unwrap()
+                    .extent(0.0, 2.0, 0.0, 2.0)
+                    .unwrap()
+                    .sampling(ImageSampling::Nearest),
+            )
+            .blend(BlendMode::Multiply),
+        )
+        .unwrap();
+    let rgba_rec = rgba_plot.get_recipe().unwrap();
+    assert_eq!(rgba_rec.bindings().len(), 1);
+    let rgba_name = rgba_rec.bindings()[0].name().to_owned();
+    assert_eq!(
+        rgba_rec.bindings()[0].requirements()[0].value_type(),
+        BindingValueType::Rgba8
+    );
+    assert_eq!(
+        rgba_rec
+            .build_with(&Bindings::new().bind(&rgba_name, &rgba_grid).unwrap())
+            .unwrap()
+            .encode(Format::png())
+            .unwrap()
+            .as_ref(),
+        rgba_plot.encode(Format::png()).unwrap().as_ref()
+    );
+    let buf_source = Plot::drawing()
+        .size(64, 48)
+        .add(
+            Element::rect(0.0, 0.0, 64.0, 48.0)
+                .unwrap()
+                .fill(Paint::solid(Color::rgb(20, 140, 220))),
+        )
+        .unwrap();
+    let pixel_buf = buf_source
+        .pixels_with_options(PixelOptions::default().pixel_format(PixelFormat::Rgb8))
+        .unwrap();
+    assert!(rgba_rec
+        .build_with(&Bindings::new().bind(&rgba_name, &pixel_buf).unwrap())
+        .is_ok());
+    assert!(rgba_rec
+        .build_with(&Bindings::new().bind(&rgba_name, &raw_tbl).unwrap())
+        .is_err());
+
+    // 3. Components ordered aligned grids + shape mismatch rejection.
+    let comp_scale = ComponentColorScale::table(
+        ColorLut::new(
+            2,
+            2,
+            vec![
+                Color::rgb(0, 0, 0),
+                Color::rgb(255, 0, 0),
+                Color::rgb(0, 255, 0),
+                Color::rgb(255, 255, 0),
+            ],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let c0_tbl = rect_binding(&[
+        &[Some(0.0), Some(1.0), Some(0.5)],
+        &[Some(0.2), Some(0.8), Some(0.4)],
+    ]);
+    let c1_tbl = rect_binding(&[
+        &[Some(1.0), Some(0.0), Some(0.5)],
+        &[Some(0.7), Some(0.3), Some(0.9)],
+    ]);
+    let c0_flat = vec![
+        Some(0.0),
+        Some(1.0),
+        Some(0.5),
+        Some(0.2),
+        Some(0.8),
+        Some(0.4),
+    ];
+    let c1_flat = vec![
+        Some(1.0),
+        Some(0.0),
+        Some(0.5),
+        Some(0.7),
+        Some(0.3),
+        Some(0.9),
+    ];
+    let comp_plot = Plot::drawing()
+        .size(120, 80)
+        .x_limits(0.0, 3.0)
+        .y_limits(0.0, 2.0)
+        .add(Element::image(
+            PixelData::components(vec![(2, 3, c0_flat), (2, 3, c1_flat)], comp_scale)
+                .unwrap()
+                .extent(0.0, 3.0, 0.0, 2.0)
+                .unwrap(),
+        ))
+        .unwrap();
+    let comp_rec = comp_plot.get_recipe().unwrap();
+    assert_eq!(comp_rec.bindings().len(), 2);
+    let b0 = comp_rec.bindings()[0].name().to_owned();
+    let b1 = comp_rec.bindings()[1].name().to_owned();
+    assert_eq!(
+        comp_rec
+            .build_with(
+                &Bindings::new()
+                    .bind(&b0, &c0_tbl)
+                    .unwrap()
+                    .bind(&b1, &c1_tbl)
+                    .unwrap(),
+            )
+            .unwrap()
+            .encode(Format::png())
+            .unwrap()
+            .as_ref(),
+        comp_plot.encode(Format::png()).unwrap().as_ref()
+    );
+    let transposed_tbl = rect_binding(&[
+        &[Some(0.0), Some(1.0)],
+        &[Some(0.5), Some(0.2)],
+        &[Some(0.8), Some(0.4)],
+    ]);
+    assert!(comp_rec
+        .build_with(
+            &Bindings::new()
+                .bind(&b0, &c0_tbl)
+                .unwrap()
+                .bind(&b1, &transposed_tbl)
+                .unwrap(),
+        )
+        .is_err());
+
+    // Present NaN remains strictly rejected on rebind.
+    let nan_tbl = rect_binding(&[&[Some(0.0), Some(f64::NAN)], &[Some(1.0), Some(2.0)]]);
+    assert!(scalar_rec
+        .build_with(&Bindings::new().bind(&scalar_name, &nan_tbl).unwrap())
+        .is_err());
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers frozen DrawnElement bindings across add, Group, Canvas, compose, and invalid binding rejections"
+)]
+fn direct_drawn_element_frozen_bindings_across_add_canvas_and_compose() {
+    use lichtung_plot::{
+        composition::{CompositionPlan, ImageAsset, Placement},
+        coordinates::{DataClip, Transform2D},
+        layout::{Anchor, Rect},
+        recipe::BindingValueType,
+    };
+
+    let make_piece = |r: u8, g: u8, b: u8, w: f64| {
+        let rect = Element::rect(10.0, 20.0, w, 35.0)
+            .unwrap()
+            .fill(Paint::solid(Color::rgb(r, g, b)))
+            .transform(Transform2D::figure_px())
+            .name("box")
+            .unwrap();
+        let src = Plot::drawing().size(100, 80).add(rect).unwrap();
+        let out = src.render().unwrap();
+        let eref = src
+            .elements(ElementQuery::default().name("box"))
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+        let piece = out.drawn_element(&eref).unwrap();
+        (piece, out)
+    };
+    let (piece_a, full_output) = make_piece(200, 0, 0, 30.0);
+    let (piece_b, _) = make_piece(0, 120, 220, 45.0);
+
+    // 1. Direct add(piece) and different-fragment rebind.
+    let direct = Plot::drawing()
+        .size(160, 120)
+        .add(Element::frozen(piece_a.clone()))
+        .unwrap();
+    let direct_png = direct.encode(Format::png()).unwrap();
+    let direct_rec = direct.get_recipe().unwrap();
+    assert_eq!(direct_rec.bindings().len(), 1);
+    assert_eq!(
+        direct_rec.bindings()[0].requirements()[0].value_type(),
+        BindingValueType::Frozen
+    );
+    let bname = direct_rec.bindings()[0].name().to_owned();
+    assert_eq!(
+        direct_rec
+            .build_with(&Bindings::new().bind(&bname, &piece_a).unwrap())
+            .unwrap()
+            .encode(Format::png())
+            .unwrap()
+            .as_ref(),
+        direct_png.as_ref()
+    );
+    let rebound_b = direct_rec
+        .build_with(&Bindings::new().bind(&bname, &piece_b).unwrap())
+        .unwrap()
+        .encode(Format::png())
+        .unwrap();
+    assert_ne!(rebound_b.as_ref(), direct_png.as_ref());
+
+    // Reject full Output, Composite, ImageAsset, numeric column when DrawnElement fragment is required.
+    assert!(direct_rec
+        .build_with(&Bindings::new().bind(&bname, &full_output).unwrap())
+        .is_err());
+    let comp_val = full_output.compose([]).unwrap();
+    assert!(direct_rec
+        .build_with(&Bindings::new().bind(&bname, &comp_val).unwrap())
+        .is_err());
+    let svg_asset = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>"#,
+    )
+    .unwrap();
+    assert!(direct_rec
+        .build_with(&Bindings::new().bind(&bname, &svg_asset).unwrap())
+        .is_err());
+    assert!(direct_rec
+        .build_with(
+            &Bindings::new()
+                .bind(&bname, NumericValues::new("x", [1.0]))
+                .unwrap(),
+        )
+        .is_err());
+
+    // Explicit `frozen = { binding = "kept" }` inside Group with at/anchor/offset/opacity/clip.
+    let placed_el = Element::frozen(piece_a.clone())
+        .at((40.0, 30.0), Transform2D::figure_px())
+        .unwrap()
+        .anchor(Anchor::Center)
+        .offset(5.0, -4.0)
+        .unwrap()
+        .opacity(0.6)
+        .unwrap()
+        .clip(DataClip::Panel);
+    let placed_group = Plot::drawing()
+        .size(180, 140)
+        .add(Layer::new([Element::group([placed_el])]))
+        .unwrap();
+    let mut g_rec = placed_group.get_recipe().unwrap();
+    let old_name = g_rec.bindings()[0].name().to_owned();
+    g_rec.rename_binding(&old_name, "kept").unwrap();
+    let g_toml = recipe_toml(&g_rec);
+    assert!(g_toml.contains(r#"binding = "kept""#), "{g_toml}");
+    assert_eq!(
+        g_rec
+            .build_with(&Bindings::new().bind("kept", &piece_a).unwrap())
+            .unwrap()
+            .encode(Format::png())
+            .unwrap()
+            .as_ref(),
+        placed_group.encode(Format::png()).unwrap().as_ref()
+    );
+
+    // 2. Canvas panel entrance with detached DrawnElement.
+    let cv = Canvas::grid(1, 1)
+        .unwrap()
+        .panel(0, 0, piece_a.clone())
+        .unwrap();
+    let cv_rec = cv.get_recipe().unwrap();
+    let cv_b = cv_rec.bindings()[0].name().to_owned();
+    assert_eq!(
+        cv_rec
+            .build_with(&Bindings::new().bind(&cv_b, &piece_a).unwrap())
+            .unwrap()
+            .encode(Format::png())
+            .unwrap()
+            .as_ref(),
+        cv.encode(Format::png()).unwrap().as_ref()
+    );
+
+    // 3. Compose entrance with detached DrawnElement.
+    let base_plot = Plot::drawing().size(160, 120);
+    let placement =
+        Placement::boxed(piece_a.clone(), Rect::new(12.0, 12.0, 80.0, 60.0).unwrap()).unwrap();
+    let plan = CompositionPlan::new(&base_plot, [placement]).unwrap();
+    let composed = plan.compose().unwrap();
+    let comp_rec = plan.get_recipe().unwrap();
+    let comp_b = comp_rec.bindings()[0].name().to_owned();
+    assert_eq!(
+        comp_rec
+            .composition_with(&Bindings::new().bind(&comp_b, &piece_a).unwrap())
+            .unwrap()
+            .compose()
+            .unwrap()
+            .encode(Format::png())
+            .unwrap()
+            .as_ref(),
+        composed.encode(Format::png()).unwrap().as_ref()
+    );
+
+    // 4. Base drawn dependency referencing missing source fails structural validation.
+    let bad_base = r#"
+recipe_version = "0.4.0"
+base = { drawn = { source = "missing", selector = { name = "x" } } }
+size = { width = 100, height = 80 }
+"#;
+    assert!(read_toml(bad_base).is_err());
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers wide Instant, Duration with unit, Date, column reorder, and Style projection"
+)]
+fn wide_temporal_scatter_and_line_collection_recipes_preserve_exact_ns_and_style() {
+    use lichtung_plot::{
+        data::{Date, DateValues, TimeValues, Timestamp},
+        recipe::PlotRecipeScope,
+    };
+
+    let t0 = 1_800_000_000_000_000_000_i128;
+    let wide_instant = r#"
+recipe_version = "0.4.0"
+[bindings.data]
+[plot]
+kind = "scatter"
+size = { width = 640, height = 400 }
+input.wide = { binding = "data", x = "t", x_type = "instant", y = { keys = ["a", "b"] } }
+"#;
+    let rec = read_toml(wide_instant).unwrap();
+    let ts1 = TimeValues::new(
+        "t",
+        [
+            Timestamp::from_unix_ns(t0).unwrap(),
+            Timestamp::from_unix_ns(t0 + 1).unwrap(),
+        ],
+    )
+    .unwrap();
+    let ts2 = TimeValues::new(
+        "t",
+        [
+            Timestamp::from_unix_ns(t0 + 50).unwrap(),
+            Timestamp::from_unix_ns(t0 + 51).unwrap(),
+        ],
+    )
+    .unwrap();
+    let table1 = Bindings::new()
+        .bind("t", ts1)
+        .unwrap()
+        .bind("a", NumericValues::new("a", [1.0, 2.0]))
+        .unwrap()
+        .bind("b", NumericValues::new("b", [3.0, 4.0]))
+        .unwrap();
+    let table2 = Bindings::new()
+        .bind("b", NumericValues::new("b", [8.0, 9.0]))
+        .unwrap()
+        .bind("t", ts2)
+        .unwrap()
+        .bind("a", NumericValues::new("a", [5.0, 6.0]))
+        .unwrap();
+    let RecipeFigure::Scatter(built1) = rec
+        .build_with(&Bindings::new().bind("data", &table1).unwrap())
+        .unwrap()
+    else {
+        panic!("expected scatter");
+    };
+    let roundtrip = built1.get_recipe().unwrap();
+    let rt_toml = recipe_toml(&roundtrip);
+    assert!(rt_toml.contains(r#"x_type = "instant""#), "{rt_toml}");
+    assert_eq!(roundtrip.bindings().len(), 1);
+    let built2 = roundtrip
+        .build_with(&Bindings::new().bind("data", &table2).unwrap())
+        .unwrap();
+    assert_ne!(
+        built1.encode(Format::svg()).unwrap().as_ref(),
+        built2.encode(Format::svg()).unwrap().as_ref()
+    );
+    let projected = roundtrip.style().unwrap();
+    let direct_style = built1
+        .get_recipe_with_scope(PlotRecipeScope::Style)
+        .unwrap();
+    assert_eq!(recipe_toml(&projected), recipe_toml(&direct_style));
+    let _styled = built1.apply_style(&projected).unwrap();
+
+    // 1-column wide line with Duration and explicit duration_unit.
+    let wide_dur = r#"
+recipe_version = "0.4.0"
+[bindings.data]
+[plot]
+kind = "line"
+size = { width = 640, height = 400 }
+input.wide = { binding = "data", x = "d", x_type = "duration", x_duration_unit = "ms", y = { keys = ["only"] } }
+"#;
+    let d_vals = DurationValues::new(
+        "d",
+        DurationUnit::Millisecond,
+        [
+            Duration::from_nanos(1_000_000),
+            Duration::from_nanos(2_500_000),
+        ],
+    )
+    .unwrap();
+    let dur_tbl = Bindings::new()
+        .bind("d", d_vals)
+        .unwrap()
+        .bind("only", NumericValues::new("only", [10.0, 20.0]))
+        .unwrap();
+    let RecipeFigure::Line(dur_plot) = read_toml(wide_dur)
+        .unwrap()
+        .build_with(&Bindings::new().bind("data", &dur_tbl).unwrap())
+        .unwrap()
+    else {
+        panic!("expected line");
+    };
+    let dur_rt = recipe_toml(&dur_plot.get_recipe().unwrap());
+    assert!(dur_rt.contains(r#"x_type = "duration""#), "{dur_rt}");
+    assert!(dur_rt.contains(r#"x_duration_unit = "ms""#), "{dur_rt}");
+
+    // Date wide line.
+    let wide_date = r#"
+recipe_version = "0.4.0"
+[bindings.data]
+[plot]
+kind = "line"
+input.wide = { binding = "data", x = "day", x_type = "date", y = { keys = ["a", "b"] } }
+"#;
+    let date_tbl = Bindings::new()
+        .bind(
+            "day",
+            DateValues::new(
+                "day",
+                [
+                    Date::new(2026, 1, 1).unwrap(),
+                    Date::new(2026, 1, 2).unwrap(),
+                ],
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .bind("a", NumericValues::new("a", [1.0, 2.0]))
+        .unwrap()
+        .bind("b", NumericValues::new("b", [3.0, 4.0]))
+        .unwrap();
+    let RecipeFigure::Line(date_plot) = read_toml(wide_date)
+        .unwrap()
+        .build_with(&Bindings::new().bind("data", &date_tbl).unwrap())
+        .unwrap()
+    else {
+        panic!("expected line");
+    };
+    assert!(recipe_toml(&date_plot.get_recipe().unwrap()).contains(r#"x_type = "date""#));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers temporal markers auto domain training, exact picking, eligibility rules, and audited codec round-trips"
+)]
+fn standalone_temporal_markers_train_axes_and_audited_codecs_roundtrip() {
+    use lichtung_plot::{
+        composition::ImageAsset,
+        coordinates::{AxisOptions, AxisRef, AxisSide, SecondaryAxis, TimeTicks, Transform2D},
+        data::{AxisValues, TimeValues, Timestamp},
+        elements::{DomainUse, GuideRangeEffect, Overlay, Path2D},
+        recipe::PlotRecipeScope,
+        style::BlendMode,
+    };
+
+    let t0 = 1_800_000_000_000_000_000_i128;
+    let tv = TimeValues::new(
+        "t",
+        [
+            Timestamp::from_unix_ns(t0).unwrap(),
+            Timestamp::from_unix_ns(t0 + 1).unwrap(),
+        ],
+    )
+    .unwrap();
+    let sym = Element::path(Path2D::circle(0.0, 0.0, 2.5).unwrap())
+        .fill(Paint::solid(Color::rgb(200, 0, 0)));
+    let markers = Element::markers(
+        AxisValues::Instant(tv),
+        AxisValues::Numeric(NumericValues::new("y", [1.0, 2.0])),
+        sym,
+    )
+    .unwrap()
+    .marker_source_rows(SourceRows::new([17_usize, 42]).unwrap())
+    .unwrap();
+
+    // 1. Standalone temporal markers train X and Y automatically, including exact picking & row_id.
+    let plot = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])
+        .unwrap()
+        .size(800, 600)
+        .add(markers.clone())
+        .unwrap();
+    let pick = plot.render_for_picking().unwrap();
+    let pts: Vec<_> = pick
+        .elements()
+        .iter()
+        .filter(|e| e.role() == ElementRole::Point)
+        .collect();
+    assert_eq!(pts.len(), 2);
+    assert_eq!(pts[0].source_rows().unwrap().as_slice(), &[17]);
+    assert_eq!(pts[1].source_rows().unwrap().as_slice(), &[42]);
+    assert!(pts[1].ink_bounds().unwrap().left() - pts[0].ink_bounds().unwrap().left() > 100.0);
+
+    // Style projection from full temporal Drawing recipe matches direct style recipe and applies cleanly.
+    let full = plot.get_recipe().unwrap();
+    let direct_style = plot.get_recipe_with_scope(PlotRecipeScope::Style).unwrap();
+    assert_eq!(
+        recipe_toml(&full.style().unwrap()),
+        recipe_toml(&direct_style)
+    );
+    let _styled = plot.apply_style(&full.style().unwrap()).unwrap();
+
+    // Excluded / invisible / DomainUse::Ignore / Transform2D::panel do NOT train the missing domain.
+    let excluded = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])
+        .unwrap()
+        .add(markers.clone().range_effect(GuideRangeEffect::Exclude))
+        .unwrap();
+    assert!(excluded.encode(Format::svg()).is_err());
+    let invisible = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])
+        .unwrap()
+        .add(markers.clone().visible(false))
+        .unwrap();
+    assert!(invisible.encode(Format::svg()).is_err());
+    let ignored = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])
+        .unwrap()
+        .add_with(
+            Layer::new([markers.clone()]),
+            Overlay::default().domain(DomainUse::Ignore),
+        )
+        .unwrap();
+    assert!(ignored.encode(Format::svg()).is_err());
+    let panel_space = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])
+        .unwrap()
+        .add(markers.clone().transform(Transform2D::panel()))
+        .unwrap();
+    assert!(panel_space.encode(Format::svg()).is_err());
+
+    // Group recursion DOES train the domain.
+    let grouped = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])
+        .unwrap()
+        .size(640, 400)
+        .add(Element::group([markers.clone()]))
+        .unwrap();
+    assert!(!grouped.encode(Format::svg()).unwrap().is_empty());
+
+    // Temporal markers targeting a numeric host scatter axis fail explicitly instead of silently dropping.
+    let mismatch = Plot::scatter(
+        NumericValues::new("x", [0.0, 10.0]),
+        NumericValues::new("y", [0.0, 10.0]),
+    )
+    .add(markers)
+    .unwrap();
+    assert!(mismatch.encode(Format::svg()).is_err());
+
+    // 2. Audited Step 6 codec round-trips: BlendMode, rotation, range_effect, pathless ImageAsset, relative ImageAsset, SecondaryAxis temporal options & TimeTicks::function rejection.
+    let mem_svg = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="blue"/></svg>"#,
+    )
+    .unwrap();
+    let sec_opts = AxisOptions::default()
+        .time_generation(TimeTicks::elapsed(Duration::from_nanos(1_000_000_000)).unwrap());
+    let sec = SecondaryAxis::independent(AxisSide::Top)
+        .options(sec_opts)
+        .unwrap();
+    let audited = Plot::drawing()
+        .size(320, 240)
+        .axes([AxisRef::X, AxisRef::Y])
+        .unwrap()
+        .x_limits(0.0, 10.0)
+        .y_limits(0.0, 10.0)
+        .secondary_axis(sec)
+        .unwrap()
+        .add(
+            Element::rect(1.0, 1.0, 3.0, 3.0)
+                .unwrap()
+                .fill(Paint::solid(Color::rgb(120, 60, 180)))
+                .blend(BlendMode::ColorDodge)
+                .range_effect(GuideRangeEffect::Exclude),
+        )
+        .unwrap()
+        .add(
+            Element::rect(2.0, 2.0, 3.0, 3.0)
+                .unwrap()
+                .fill(Paint::solid(Color::rgb(60, 180, 120)))
+                .blend(BlendMode::SoftLight),
+        )
+        .unwrap()
+        .add(Element::image_asset(mem_svg.clone()).range_effect(GuideRangeEffect::Include))
+        .unwrap();
+    let audited_rec = audited.get_recipe().unwrap();
+    let audited_toml = recipe_toml(&audited_rec);
+    assert!(
+        audited_toml.contains(r#"blend = "color_dodge""#),
+        "{audited_toml}"
+    );
+    assert!(
+        audited_toml.contains(r#"blend = "soft_light""#),
+        "{audited_toml}"
+    );
+    assert!(
+        audited_toml.contains(r#"range_effect = "exclude""#),
+        "{audited_toml}"
+    );
+    assert!(
+        audited_toml.contains(r#"range_effect = "include""#),
+        "{audited_toml}"
+    );
+    assert!(audited_toml.contains("time_generation"), "{audited_toml}");
+    let img_binding = audited_rec.bindings()[0].name().to_owned();
+    let rebuilt_audited = audited_rec
+        .build_with(&Bindings::new().bind(&img_binding, &mem_svg).unwrap())
+        .unwrap();
+    assert_eq!(
+        rebuilt_audited.encode(Format::svg()).unwrap().as_ref(),
+        audited.encode(Format::svg()).unwrap().as_ref()
+    );
+
+    // Relative path ImageAsset resolves against the recipe file's directory, not CWD.
+    let tmp = tempfile::tempdir().unwrap();
+    let sub = tmp.path().join("nested");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(
+        sub.join("pic.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="6" fill="green"/></svg>"#,
+    )
+    .unwrap();
+    let rel_recipe_path = sub.join("rel.toml");
+    std::fs::write(
+        &rel_recipe_path,
+        r#"
+recipe_version = "0.4.0"
+[plot]
+kind = "drawing"
+size = { width = 120, height = 80 }
+input.blank = {}
+primary_present = false
+[[plot.added_layers]]
+slot = 0
+elements = [{ kind = "image_asset", asset = "pic.svg", width = 16.0, height = 16.0 }]
+"#,
+    )
+    .unwrap();
+    assert!(Recipe::read(&rel_recipe_path).unwrap().build().is_ok());
+
+    // SecondaryAxis with TimeTicks::function callback rejects portable export.
+    let cb_sec = SecondaryAxis::independent(AxisSide::Top)
+        .options(
+            AxisOptions::default().time_generation(TimeTicks::function(|_| {
+                Ok(lichtung_plot::coordinates::TimeTickPositions::Dates(
+                    Vec::new(),
+                ))
+            })),
+        )
+        .unwrap();
+    let cb_sec_plot = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])
+        .unwrap()
+        .x_limits(0.0, 1.0)
+        .y_limits(0.0, 1.0)
+        .secondary_axis(cb_sec)
+        .unwrap();
+    assert!(cb_sec_plot.get_recipe().is_err());
+
+    // SecondaryAxis temporal date window & exact_ticks round-trip.
+    let sec_date_toml = r#"
+recipe_version = "0.4.0"
+[plot]
+kind = "drawing"
+input.blank = {}
+drawing_axes = ["x", "y"]
+primary_present = false
+axes.x.window = [0.0, 10.0]
+axes.y.window = [0.0, 10.0]
+secondary_axes = [{ side = "top", kind = "independent", window = [{ date = "2026-01-01" }, { date = "2026-01-10" }], exact_ticks = [{ position = { date = "2026-01-05" }, label = "mid" }] }]
+"#;
+    let RecipeFigure::Drawing(sec_date_plot) = read_toml(sec_date_toml).unwrap().build().unwrap()
+    else {
+        panic!("expected drawing");
+    };
+    let sec_rt = recipe_toml(&sec_date_plot.get_recipe().unwrap());
+    assert!(sec_rt.contains("2026-01-01"), "{sec_rt}");
+    assert!(sec_rt.contains("2026-01-05"), "{sec_rt}");
+
+    // Element rotation survives read_element -> get_recipe round-trip.
+    let rot_toml = r#"
+recipe_version = "0.4.0"
+[plot]
+kind = "drawing"
+input.blank = {}
+primary_present = false
+[[plot.added_layers]]
+slot = 0
+elements = [{ kind = "rect", x = 1.0, y = 1.0, width = 2.0, height = 2.0, rotation = 25.0 }]
+"#;
+    let RecipeFigure::Drawing(rot_plot) = read_toml(rot_toml).unwrap().build().unwrap() else {
+        panic!("expected drawing");
+    };
+    assert!(recipe_toml(&rot_plot.get_recipe().unwrap()).contains("rotation = 25"));
+}

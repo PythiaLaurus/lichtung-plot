@@ -585,3 +585,151 @@ fn polars_authored_layer_temporal_and_channels_recipe_rebind() {
         .into_column();
     assert!(crate::recipe_column(&naive).is_err());
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies shared DataFrame PixelData components binding and wide temporal Scatter/Line rebind"
+)]
+fn pixel_data_components_shared_binding_and_wide_temporal_scatter_line_rebind() {
+    use lichtung_plot::{
+        elements::Element, output::Format, recipe::Bindings, scales::ComponentColorScale, Color,
+        Plot,
+    };
+
+    // 1. pixel_data_components from ONE Polars DataFrame shares ONE single binding and survives column reorder.
+    let df1 = DataFrame::new(
+        2,
+        vec![
+            Series::new("r0".into(), &[0.0_f64, 0.4]).into_column(),
+            Series::new("r1".into(), &[0.6_f64, 1.0]).into_column(),
+            Series::new("g0".into(), &[1.0_f64, 0.5]).into_column(),
+            Series::new("g1".into(), &[0.2_f64, 0.8]).into_column(),
+        ],
+    )
+    .unwrap();
+    let df2 = DataFrame::new(
+        2,
+        vec![
+            Series::new("g1".into(), &[0.9_f64, 0.1]).into_column(),
+            Series::new("r0".into(), &[0.8_f64, 0.2]).into_column(),
+            Series::new("g0".into(), &[0.3_f64, 0.7]).into_column(),
+            Series::new("r1".into(), &[0.1_f64, 0.9]).into_column(),
+        ],
+    )
+    .unwrap();
+    let scale = ComponentColorScale::table(
+        lichtung_plot::scales::ColorLut::new(
+            2,
+            2,
+            vec![
+                Color::rgb(0, 0, 0),
+                Color::rgb(255, 0, 0),
+                Color::rgb(0, 255, 0),
+                Color::rgb(255, 255, 0),
+            ],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let pd1 =
+        crate::elements::pixel_data_components(&df1, [["r0", "r1"], ["g0", "g1"]], scale.clone())
+            .unwrap();
+    let p_comp = Plot::drawing()
+        .size(120, 80)
+        .x_limits(0.0, 2.0)
+        .y_limits(0.0, 2.0)
+        .add(Element::image(pd1))
+        .unwrap();
+    let comp_rec = p_comp.get_recipe().unwrap();
+    assert_eq!(comp_rec.bindings().len(), 1);
+    let bname = comp_rec.bindings()[0].name().to_owned();
+    let expected_comp = Plot::drawing()
+        .size(120, 80)
+        .x_limits(0.0, 2.0)
+        .y_limits(0.0, 2.0)
+        .add(Element::image(
+            crate::elements::pixel_data_components(&df2, [["r0", "r1"], ["g0", "g1"]], scale)
+                .unwrap(),
+        ))
+        .unwrap();
+    assert_eq!(
+        comp_rec
+            .build_with(&Bindings::new().bind(&bname, &df2).unwrap())
+            .unwrap()
+            .encode(Format::png())
+            .unwrap()
+            .as_ref(),
+        expected_comp.encode(Format::png()).unwrap().as_ref()
+    );
+
+    // 2. Wide temporal Scatter & Line with exact 1 ns tz-aware Datetime, Date, and Duration columns.
+    let t0 = 1_800_000_000_000_000_000_i64;
+    let make_temporal_df = |base_ns: i64, reorder: bool| {
+        let utc = TimeZone::opt_try_new(Some(PlSmallStr::from("UTC"))).unwrap();
+        let ts = Series::new("t".into(), &[base_ns, base_ns + 1])
+            .cast(&DataType::Datetime(TimeUnit::Nanoseconds, utc))
+            .unwrap()
+            .into_column();
+        let day = Series::new("day".into(), &[20_454_i32, 20_455])
+            .cast(&DataType::Date)
+            .unwrap()
+            .into_column();
+        let dur = Series::new("dur".into(), &[1_000_i64, 2_500])
+            .cast(&DataType::Duration(TimeUnit::Milliseconds))
+            .unwrap()
+            .into_column();
+        let a = Series::new("a".into(), &[1.0_f64, 2.0]).into_column();
+        let b = Series::new("b".into(), &[3.0_f64, 4.0]).into_column();
+        if reorder {
+            DataFrame::new(2, vec![b, dur, ts, a, day]).unwrap()
+        } else {
+            DataFrame::new(2, vec![ts, day, dur, a, b]).unwrap()
+        }
+    };
+    let tdf1 = make_temporal_df(t0, false);
+    let tdf2 = make_temporal_df(t0 + 100, true);
+    for col_name in ["t", "day", "dur"] {
+        let sc = crate::Scatter::from_data(&tdf1, col_name, ["a", "b"])
+            .unwrap()
+            .size(640, 400);
+        let sc_rec = sc.into_parts().0.get_recipe().unwrap();
+        assert_eq!(sc_rec.bindings().len(), 1);
+        let name = sc_rec.bindings()[0].name().to_owned();
+        let expected_sc = crate::Scatter::from_data(&tdf2, col_name, ["a", "b"])
+            .unwrap()
+            .size(640, 400)
+            .into_parts()
+            .0;
+        assert_eq!(
+            sc_rec
+                .build_with(&Bindings::new().bind(&name, &tdf2).unwrap())
+                .unwrap()
+                .encode(Format::svg())
+                .unwrap()
+                .as_ref(),
+            expected_sc.encode(Format::svg()).unwrap().as_ref()
+        );
+
+        let ln = crate::Line::from_data(&tdf1, col_name, ["a", "b"])
+            .unwrap()
+            .size(640, 400);
+        let ln_rec = ln.into_parts().0.get_recipe().unwrap();
+        assert_eq!(ln_rec.bindings().len(), 1);
+        let ln_name = ln_rec.bindings()[0].name().to_owned();
+        let expected_ln = crate::Line::from_data(&tdf2, col_name, ["a", "b"])
+            .unwrap()
+            .size(640, 400)
+            .into_parts()
+            .0;
+        assert_eq!(
+            ln_rec
+                .build_with(&Bindings::new().bind(&ln_name, &tdf2).unwrap())
+                .unwrap()
+                .encode(Format::svg())
+                .unwrap()
+                .as_ref(),
+            expected_ln.encode(Format::svg()).unwrap().as_ref()
+        );
+    }
+}

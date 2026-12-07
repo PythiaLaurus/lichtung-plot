@@ -8,12 +8,15 @@ is installed; it does not supply replacement pandas declarations.
 
 from __future__ import annotations
 
+from typing import Literal
+
 import pandas as pd
 import polars as pl
 
-from lichtung_plot import Canvas, Color, NumericFormat, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter
+from lichtung_plot import Canvas, Color, DrawnElement, Element, ElementRef, NumericFormat, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter
 from lichtung_plot.plots import Beeswarm, Heatmap, LinePath, Matrix
 from lichtung_plot.data import Wide
+from lichtung_plot.recipe import BindingRequirement
 from lichtung_plot.scales import Alpha, AlphaValues, ColorChannel, ComponentColorScale
 
 
@@ -119,3 +122,30 @@ def role_boundaries(
     plot.point_size(frame)  # type: ignore[arg-type]
     line(frame, x="x", y="y").line_width(expression)  # type: ignore[arg-type]
     ColorChannel.components((col["u"],), bi)  # type: ignore[arg-type]
+
+
+def round7_contracts(
+    piece: DrawnElement,
+    ref: ElementRef,
+    req: BindingRequirement,
+    unrelated: object,
+) -> None:
+    _el: Element = Element.frozen(piece)
+    Element.frozen(unrelated)  # type: ignore[arg-type]
+    plot = scatter(x=[1.0, 2.0], y=[3.0, 4.0])
+    plot.replace_element(ref, piece)
+    plot.replace_element(ref, unrelated)  # type: ignore[arg-type]
+    _vt: Literal[
+        "numeric",
+        "key",
+        "boolean",
+        "source_rows",
+        "numeric_variables",
+        "date",
+        "instant",
+        "duration",
+        "rgba8",
+        "asset",
+        "frozen",
+        "native",
+    ] = req.value_type

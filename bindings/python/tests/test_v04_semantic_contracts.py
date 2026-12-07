@@ -2567,3 +2567,287 @@ def test_authored_layer_and_overlay_split_portable_recipes_and_temporal_rebind(
     lw_rec = lp.Drawing(axes=("x", "y")).add(lw_layer).get_recipe()
     assert len(lw_rec.bindings()) == 1
     assert {r.selector.key for r in lw_rec.bindings()[0].requirements} == {"u", 7, ("met", 2)}
+
+
+def test_round7_pixel_data_scalar_rgba8_components_and_limits(tmp_path):
+    import numpy as np
+    import pandas as pd
+    from lichtung_plot.elements import PixelData
+    from lichtung_plot.scales import ColorDomain, ComponentColorScale, ContinuousColorScale, Normalization
+
+    # 1. Scalar NumPy MaskedArray (masked NaN allowed; unmasked NaN rejected) & DataFrame rebind.
+    masked = np.ma.array([[0.0, np.nan], [2.0, 3.0]], mask=[[False, True], [False, False]])
+    sc = ContinuousColorScale.sequential(
+        domain=ColorDomain(0.0, 3.0),
+        normalization=Normalization.power(0.75),
+    )
+    make_scalar = lambda arr: (
+        lp.Drawing(axes=("x", "y"))
+        .size(160, 110)
+        .x_limits(0, 4)
+        .y_limits(1, 5)
+        .add(
+            Element.image(
+                PixelData.scalar(
+                    arr,
+                    extent=(0, 4, 1, 5),
+                    origin="lower",
+                    sampling="bilinear",
+                    stage="values",
+                    color_scale=sc,
+                    missing_color=lp.Color(80, 90, 100),
+                )
+            )
+        )
+    )
+    p = make_scalar(masked)
+    rec = p.get_recipe()
+    assert len(rec.bindings()) == 1
+    name = rec.bindings()[0].name
+    assert rec.build({name: masked}).encode("png") == p.encode("png")
+    df_new = pd.DataFrame({"c0": [3.0, None], "c1": [1.0, 0.0]})
+    rebuilt_df = rec.build({name: df_new}).encode("png")
+    assert rebuilt_df == make_scalar(df_new).encode("png")
+    assert rebuilt_df != p.encode("png")
+
+    with pytest.raises(lp.DataError):
+        rec.build({name: np.array([[0.0, np.nan], [1.0, 2.0]])})
+
+    # Style protects target scientific pixel source.
+    style = p.get_recipe(scope="style")
+    target = make_scalar(df_new)
+    target_before = target.encode("png")
+    assert target.copy().apply_style(style).encode("png") == target_before
+
+    # Non-portable Normalization.function callback rejected explicitly.
+    cb_scale = ContinuousColorScale.sequential(
+        normalization=Normalization.function(lambda x, dom: (x - dom[0]) / (dom[1] - dom[0]))
+    )
+    cb_plot = lp.Drawing().size(80, 60).x_limits(0, 2).y_limits(0, 2).add(
+        Element.image(PixelData.scalar([[0.0, 1.0], [2.0, 3.0]], color_scale=cb_scale))
+    )
+    with pytest.raises(lp.DataError, match="non-portable|callback|normalization"):
+        cb_plot.get_recipe()
+
+    # 2. RGBA8 ndarray, nested 3D list, PixelBuffer, PNG/NPY/NPZ files, and bad channel rejection.
+    rgba = np.array(
+        [[[255, 0, 0, 255], [0, 255, 0, 128]], [[0, 0, 255, 255], [255, 255, 0, 255]]],
+        dtype=np.uint8,
+    )
+    rp = lp.Drawing().size(100, 80).x_limits(0, 2).y_limits(0, 2).add(
+        Element.image(PixelData.rgba8(rgba, extent=(0, 2, 0, 2), sampling="nearest"))
+    )
+    r_rec = rp.get_recipe()
+    rb = r_rec.bindings()[0]
+    assert rb.requirements[0].value_type == "rgba8"
+    assert r_rec.build({rb.name: rgba}).encode("png") == rp.encode("png")
+    assert r_rec.build({rb.name: rgba.tolist()}).encode("png") == rp.encode("png")
+    pbuf = lp.Drawing().size(64, 48).add(Element.rect(0, 0, 64, 48).fill(lp.Color(10, 20, 30))).pixels(pixel_format="rgb8")
+    assert len(r_rec.build({rb.name: pbuf}).encode("png")) > 50
+    npy_path = tmp_path / "pix.npy"
+    np.save(npy_path, rgba)
+    r_file = r_rec.copy()
+    r_file.set_binding_source(rb.name, npy_path)
+    assert r_file.build().encode("png") == rp.encode("png")
+    with pytest.raises(lp.DataError):
+        r_rec.build({rb.name: np.zeros((2, 2, 3), dtype=np.uint8)})
+    with pytest.raises(lp.DataError):
+        r_rec.build({rb.name: np.zeros((2, 2, 4), dtype=np.float32)})
+
+    # 3. Components ordered aligned grids + shape mismatch rejection.
+    bi = ComponentColorScale.table([[(0, 0, 0), (255, 0, 0)], [(0, 255, 0), (255, 255, 0)]])
+    c0 = np.array([[0.0, 0.5, 1.0], [0.2, 0.7, 0.9]])
+    c1 = np.array([[1.0, 0.5, 0.0], [0.8, 0.3, 0.1]])
+    cp = lp.Drawing().size(120, 80).x_limits(0, 3).y_limits(0, 2).add(
+        Element.image(PixelData.components([c0, c1], bi, extent=(0, 3, 0, 2)))
+    )
+    c_rec = cp.get_recipe()
+    b0, b1 = [b.name for b in c_rec.bindings()]
+    assert c_rec.build({b0: c0, b1: c1}).encode("png") == cp.encode("png")
+    with pytest.raises(lp.DataError):
+        c_rec.build({b0: c0, b1: c1.T})
+
+
+def test_round7_frozen_drawn_element_detached_gc_and_zero_callbacks():
+    import gc
+    import pandas as pd
+
+    calls = 0
+
+    def build_once():
+        def cb(ctx):
+            nonlocal calls
+            calls += 1
+            return Element.rect(10, 20, 30, 40).fill(lp.Color(200, 0, 0)).transform("figure_px")
+
+        df = pd.DataFrame({"x": [1.0]})
+        src = lp.Drawing().size(100, 80).add(
+            Layer(Element.custom(per="layer", build=cb), data=df, x="x", y="x"),
+            name="box",
+        )
+        out = src.render()
+        return out.drawn_element(src.element_ref("box"))
+
+    piece = build_once()
+    calls_after_freeze = calls
+    assert calls_after_freeze >= 1
+    gc.collect()
+
+    piece_b_src = lp.Drawing().size(100, 80).add(
+        Element.rect(5, 5, 50, 50).fill(lp.Color(0, 120, 220)).transform("figure_px"),
+        name="b",
+    )
+    full_out = piece_b_src.render()
+    piece_b = full_out.drawn_element(piece_b_src.element_ref("b"))
+
+    # Direct add, Layer/Group placement, Canvas, compose, and replace_element.
+    q = lp.Drawing().size(160, 120).add(piece)
+    base_png = q.encode("png")
+    r = q.get_recipe()
+    r.rename_binding(r.bindings()[0].name, "kept")
+    assert r.bindings()[0].requirements[0].value_type == "frozen"
+    assert r.build({"kept": piece}).encode("png") == base_png
+    assert r.build({"kept": piece_b}).encode("png") != base_png
+    assert calls == calls_after_freeze
+
+    # Reject full Output, Composite, DataFrame for fragment binding.
+    with pytest.raises(lp.DataError):
+        r.build({"kept": full_out})
+    with pytest.raises(lp.DataError):
+        r.build({"kept": lp.compose(full_out)})
+    with pytest.raises(lp.DataError):
+        r.build({"kept": pd.DataFrame({"x": [1.0]})})
+
+    # Group + Element.frozen placement options.
+    gq = lp.Drawing().size(160, 120).add(
+        Layer(Element.group([Element.frozen(piece).at((50, 40), "figure_px").anchor("center").offset(4, -3).opacity(0.7)]))
+    )
+    grec = gq.get_recipe()
+    assert grec.build({grec.bindings()[0].name: piece}).encode("png") == gq.encode("png")
+
+    # Canvas and compose entrances.
+    cv = lp.Canvas.grid(1, 1).panel(0, 0, piece)
+    cv_rec = cv.get_recipe()
+    assert cv_rec.build({cv_rec.bindings()[0].name: piece}).encode("png") == cv.encode("png")
+    comp = lp.compose(lp.Drawing().size(160, 120)).place(piece, box=(10, 10, 80, 60))
+    comp_rec = comp.get_recipe()
+    assert comp_rec.build({comp_rec.bindings()[0].name: piece}).encode("png") == comp.encode("png")
+    assert calls == calls_after_freeze
+
+
+def test_round7_wide_temporal_scatter_line_and_parquet(tmp_path):
+    import pandas as pd
+    import polars as pl
+    from lichtung_plot.data import TimeValues
+
+    t = 1_800_000_000_000_000_000
+    df = pd.DataFrame(
+        {
+            "t": pd.to_datetime([t, t + 1], unit="ns", utc=True),
+            "d": pd.to_timedelta([10, 25], unit="ms"),
+            "a": [1.0, 2.0],
+            "b": [3.0, 4.0],
+            "site": ["S1", "S2"],
+        }
+    )
+    df_new = pd.DataFrame(
+        {
+            "b": [6.0, 5.0],
+            "site": ["S2", "S1"],
+            "d": pd.to_timedelta([30, 50], unit="ms"),
+            "t": pd.to_datetime([t + 100, t + 101], unit="ns", utc=True),
+            "a": [2.5, 4.5],
+        }
+    )
+    for builder in (lp.scatter, lp.line):
+        # Multi-column + facet + Full/Style projection.
+        p = builder(df, x="t", y=lp.cols["a", "b"]).facet(column="site").size(760, 420)
+        rec = p.get_recipe()
+        assert len(rec.bindings()) == 1
+        bn = rec.bindings()[0].name
+        assert rec.build({bn: df}).encode("svg") == p.encode("svg")
+        expected_new = builder(df_new, x="t", y=lp.cols["a", "b"]).facet(column="site").size(760, 420)
+        assert rec.build({bn: df_new}).encode("svg") == expected_new.encode("svg")
+        style_proj = rec.style()
+        assert style_proj.to_toml() == p.get_recipe(scope="style").to_toml()
+        assert expected_new.copy().apply_style(style_proj).encode("svg") == expected_new.encode("svg")
+
+        # 1-column wide temporal (copies == 1) and pandas timedelta64[ms].
+        p1 = builder(df, x="d", y=lp.cols["a"]).size(640, 380)
+        r1 = p1.get_recipe()
+        assert 'x_type = "duration"' in r1.to_toml()
+        assert 'x_duration_unit = "ms"' in r1.to_toml()
+        assert r1.build({r1.bindings()[0].name: df_new}).encode("svg") == builder(df_new, x="d", y=lp.cols["a"]).size(640, 380).encode("svg")
+
+        # Direct TimeValues x with wide columns.
+        tv1 = TimeValues.unix_ns("t", [t, t + 1])
+        tv2 = TimeValues.unix_ns("t", [t + 20, t + 21])
+        pd_direct = builder(df, x=tv1, y=lp.cols["a", "b"]).size(640, 380)
+        rd = pd_direct.get_recipe()
+        xb, yb = [b.name for b in rd.bindings()]
+        assert rd.build({xb: tv2, yb: df_new}).encode("svg") == builder(df_new, x=tv2, y=lp.cols["a", "b"]).size(640, 380).encode("svg")
+
+    # Uncompressed Parquet disk source rebind with Polars Date + tz-aware Datetime + Duration.
+    pq_path = tmp_path / "wide_temporal.parquet"
+    pl_df = pl.DataFrame(
+        {
+            "t": pl.Series([t + 500, t + 501], dtype=pl.Datetime("ns", "UTC")),
+            "a": [1.5, 2.5],
+            "b": [3.5, 4.5],
+        }
+    )
+    pl_df.write_parquet(pq_path, compression="uncompressed")
+    p_pq = lp.line(pl_df, x="t", y=lp.cols["a", "b"]).size(640, 380)
+    r_pq = p_pq.get_recipe()
+    r_pq.set_binding_source(r_pq.bindings()[0].name, pq_path)
+    assert r_pq.build().encode("svg") == p_pq.encode("svg")
+
+
+def test_round7_temporal_markers_auto_training_and_audited_codecs():
+    from lichtung_plot.coordinates import AxisOptions, SecondaryAxis, TimeTicks
+    from lichtung_plot.data import Duration, TimeValues, Timestamp
+    from lichtung_plot.elements import ElementRole, Path2D
+
+    t = 1_800_000_000_000_000_000
+    sym = Element.path(Path2D.circle(0, 0, 2)).fill(lp.Color(200, 0, 0))
+    tv = TimeValues.unix_ns("t", [t, t + 1])
+    p = lp.Drawing(axes=("x", "y")).size(800, 600).add(
+        Element.markers(tv, [1.0, 2.0], sym, source_rows=[17, 42])
+    )
+    picked = p.render_for_picking()
+    pts = [e for e in picked.elements if e.role == ElementRole.POINT]
+    assert len(pts) == 2
+    assert [e.row_id for e in pts] == [17, 42]
+    assert [e.data_position.x.value.unix_ns for e in pts] == [t, t + 1]
+    assert all(isinstance(e.data_position.x.value, Timestamp) for e in pts)
+    assert pts[1].ink_bounds.left - pts[0].ink_bounds.left > 100
+
+    # Style projection from full temporal Drawing omits numeric axes.x and round-trips cleanly.
+    full = p.get_recipe()
+    assert full.style().to_toml() == p.get_recipe(scope="style").to_toml()
+    assert p.copy().apply_style(full.style()).encode("svg") == p.encode("svg")
+
+    # BlendMode color_dodge / soft_light, rotation, range_effect, and in-memory ImageAsset round-trip.
+    svg_asset = lp.ImageAsset.from_bytes(
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="12" height="12" fill="red"/></svg>'
+    )
+    sec = SecondaryAxis.independent(
+        "top",
+        options=AxisOptions(time_generation=TimeTicks.elapsed(Duration.seconds(1))),
+    )
+    ap = (
+        lp.Drawing(axes=("x", "y"))
+        .size(320, 220)
+        .x_limits(0, 10)
+        .y_limits(0, 10)
+        .secondary_axis(sec)
+        .add(Element.rect(1, 1, 3, 3).fill(lp.Color(120, 40, 200)).blend("color_dodge").range_effect("exclude"))
+        .add(Element.image_asset(svg_asset).range_effect("include"))
+    )
+    arec = ap.get_recipe()
+    toml = arec.to_toml()
+    assert 'blend = "color_dodge"' in toml
+    assert 'range_effect = "exclude"' in toml
+    assert 'range_effect = "include"' in toml
+    assert "time_generation" in toml
+    assert arec.build({arec.bindings()[0].name: svg_asset}).encode("svg") == ap.encode("svg")
