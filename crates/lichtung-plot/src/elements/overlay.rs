@@ -210,10 +210,26 @@ impl Overlay {
         self
     }
 
-    /// Select one explicit sub-panel from a composite overlaid source plot
-    /// (`Marginal` region or `Matrix` variable pair).
+    /// Select one explicit sub-panel from a faceted or composite overlaid source plot
+    /// (facet cell, `Marginal` region, `Matrix` variable pair, or faceted composite path).
     pub fn source_panel(mut self, path: PanelPath) -> Self {
-        self.source_region = Some(path);
+        match path.steps() {
+            [PanelStep::Facet(cell)] => {
+                self.source_view = Some(cell.clone());
+                self.source_region = None;
+            }
+            [PanelStep::Facet(cell), PanelStep::Marginal(part)] => {
+                self.source_view = Some(cell.clone());
+                self.source_region = Some(PanelPath::root().marginal(*part));
+            }
+            [PanelStep::Facet(cell), PanelStep::Matrix(x_key, y_key)] => {
+                self.source_view = Some(cell.clone());
+                self.source_region = Some(PanelPath::root().matrix(x_key.clone(), y_key.clone()));
+            }
+            _ => {
+                self.source_region = Some(path);
+            }
+        }
         self
     }
 

@@ -1450,22 +1450,9 @@ pub(crate) fn snapshot_to_py_with_roots(
     snapshot: ElementSnapshot,
     roots: callbacks::CallbackRoots,
 ) -> PyResult<Py<PyAny>> {
-    snapshot_to_py_with_roots_and_inputs(py, snapshot, roots, None)
-}
-
-pub(crate) fn snapshot_to_py_with_roots_and_inputs(
-    py: Python<'_>,
-    snapshot: ElementSnapshot,
-    roots: callbacks::CallbackRoots,
-    inputs: Option<crate::input::InputRoots>,
-) -> PyResult<Py<PyAny>> {
     match snapshot {
         ElementSnapshot::Layer(layer) => {
-            let py_layer = match inputs {
-                Some(inp) => PyLayer::from_native_with_roots_and_inputs(layer, roots, inp),
-                None => PyLayer::from_native_with_roots(layer, roots),
-            };
-            Ok(Py::new(py, py_layer)?.into_any())
+            Ok(Py::new(py, PyLayer::from_native_with_roots(layer, roots))?.into_any())
         }
         ElementSnapshot::Element(el) => {
             Ok(Py::new(py, PyElement::with_roots(el, roots))?.into_any())
@@ -1627,10 +1614,27 @@ pub(crate) fn extract_overlay_axis_ref(value: &Bound<'_, PyAny>) -> PyResult<Axi
     super::numeric::coords::extract_axis_ref(value)
 }
 
+fn resolve_layer_category_column(
+    layer: &core::elements::Layer,
+    col: &str,
+) -> Option<core::CategoryValues> {
+    for info in layer.data_roles() {
+        let Some(role) = info.role() else {
+            continue;
+        };
+        if let Ok(cv) = layer.category(role) {
+            if cv.original_name() == col {
+                return Some(cv);
+            }
+        }
+    }
+    None
+}
+
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "decodes the complete DF16 Overlay keyword bundle in one place"
+    reason = "decodes the complete public Python Overlay keyword bundle in one place"
 )]
 pub(crate) fn build_overlay_options(
     facet: Option<&Bound<'_, PyAny>>,
@@ -1639,6 +1643,7 @@ pub(crate) fn build_overlay_options(
     split_row: Option<&Bound<'_, PyAny>>,
     split_column: Option<&Bound<'_, PyAny>>,
     split_source: Option<&crate::input::InputRoots>,
+    frozen_layer: Option<&core::elements::Layer>,
     source_view: Option<&Bound<'_, PyAny>>,
     x_axis: Option<&Bound<'_, PyAny>>,
     y_axis: Option<&Bound<'_, PyAny>>,
@@ -1661,8 +1666,21 @@ pub(crate) fn build_overlay_options(
                        role: &'static str|
      -> PyResult<core::CategoryValues> {
         if let Some(roots) = split_source {
-            roots.resolve_category_strict(v, role)
+            match roots.resolve_category_strict(v, role) {
+                Ok(cv) => Ok(cv),
+                Err(err) => {
+                    if let (Ok(col), Some(layer)) = (v.extract::<&str>(), frozen_layer) {
+                        if let Some(cv) = resolve_layer_category_column(layer, col) {
+                            return Ok(cv);
+                        }
+                    }
+                    Err(err)
+                }
+            }
         } else if let Ok(col) = v.extract::<&str>() {
+            if let Some(cv) = frozen_layer.and_then(|l| resolve_layer_category_column(l, col)) {
+                return Ok(cv);
+            }
             Err(crate::data_error(format!(
                 "{role}: column name {col:?} requires a bound data source on the overlaid object (pass an explicit sequence/Series or bind data on Layer/Plot)"
             )))

@@ -687,18 +687,6 @@ impl PyLayer {
         }
     }
 
-    pub(crate) fn from_native_with_roots_and_inputs(
-        native: Layer,
-        roots: crate::callbacks::CallbackRoots,
-        inputs: crate::input::InputRoots,
-    ) -> Self {
-        Self {
-            native: Some(native),
-            roots,
-            inputs,
-        }
-    }
-
     pub(crate) fn snapshot(snapshot: ElementSnapshot) -> PyResult<Self> {
         match snapshot {
             ElementSnapshot::Layer(native) => Ok(Self {

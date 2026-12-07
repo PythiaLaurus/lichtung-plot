@@ -1433,6 +1433,10 @@ owner_api! {
             || domain.is_some()
             || key.is_some()
             || clip.is_some();
+        let frozen_layer = match &snapshot {
+            core::elements::ElementSnapshot::Layer(layer) => Some(layer),
+            _ => None,
+        };
         let overlay = if has_overlay_opts {
             Some(values::object_model::build_overlay_options(
                 facet,
@@ -1441,6 +1445,7 @@ owner_api! {
                 split_row,
                 split_column,
                 layer_inputs.as_ref(),
+                frozen_layer,
                 source_view,
                 x_axis,
                 y_axis,
@@ -1513,6 +1518,7 @@ owner_api! {
             split_row,
             split_column,
             Some(&other_inputs),
+            None,
             source_view,
             x_axis,
             y_axis,
@@ -1848,8 +1854,7 @@ owner_api! {
         let native = native_snapshot(self.native.as_ref())?;
         let snap = all_families!(call_configs, native.as_ref(), config => config.native.read_element(&reference.native)).map_err(crate::native_error)?;
         let roots = self.roots.pins(py)?;
-        let inputs = self.inputs.clone_ref(py);
-        values::object_model::snapshot_to_py_with_roots_and_inputs(py, snap, roots, Some(inputs))
+        values::object_model::snapshot_to_py_with_roots(py, snap, roots)
     }
 
     fn edit_elements_dict(

@@ -754,7 +754,7 @@ impl CoordinateExtrasSnapshot {
                 .any(|(_, lines)| !lines.is_empty())
     }
 
-    /// Draw host and overlay coordinate gridlines underneath data marks (`DF16 §07`).
+    /// Draw host and overlay coordinate gridlines underneath data marks.
     pub(crate) fn draw_grids(&self, backend: &mut dyn Backend) -> Result<()> {
         if !self.has_grids() {
             return Ok(());

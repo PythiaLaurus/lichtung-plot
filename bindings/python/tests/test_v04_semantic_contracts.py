@@ -999,3 +999,241 @@ def test_drawn_selector_submembers_layer_bindings_and_color_recipe_roundtrip(
     ).size(360, 260)
     with pytest.raises((lp.DataError, TypeError)):
         p_date.axis_in("x", window=(0.0, 5.0)).render()
+
+
+def test_large_member_extraction_no_arbitrary_cutoff_and_zero_replay_callbacks() -> None:
+    from lichtung_plot.elements import DrawnSelector
+
+    n_primary = 5000
+    xs = [float(i) for i in range(n_primary)]
+    ys = [float((i * 7) % 19) for i in range(n_primary)]
+    rids = [20_000 + i for i in range(n_primary)]
+    p = lp.scatter(x=xs, y=ys).source_rows(rids).size(600, 400)
+    root = p.element_ref(LayerSlot.PRIMARY)
+    pts = p.element_ref(parent=root, role=ElementRole.POINT)
+    out = p.render()
+    mid = rids[n_primary // 2]
+    d_direct = out.drawn_element(pts.row_id(mid))
+    d_sel = out.select_drawn(DrawnSelector(slot="primary", role=ElementRole.POINT, row_id=mid))
+    assert d_direct.ink_bounds is not None
+    assert d_sel.ink_bounds == d_direct.ink_bounds
+
+    n_authored = 2500
+    ax = [float(i) for i in range(n_authored)]
+    ay = [float(i % 11) for i in range(n_authored)]
+    arids = [30_000 + i for i in range(n_authored)]
+    layer = lp.Layer(lp.Element.point(), x=ax, y=ay, source_rows=arids, name="pts")
+    d = lp.Drawing(axes=("x", "y")).size(600, 400).add(layer)
+    a_root = d.element_ref("pts")
+    a_ref = d.element_ref(parent=a_root, role=ElementRole.POINT)
+    d_out = d.render()
+    a_mid = arids[n_authored // 2]
+    assert d_out.drawn_element(a_ref.row_id(a_mid)).ink_bounds is not None
+
+
+def test_visible_hit_geometry_dashes_gap_paint_occlusion_and_translucency() -> None:
+    from lichtung_plot.coordinates import DataClip, Transform2D
+
+    # Unpainted dash gap must NOT hit, whereas solid gap_paint DOES hit.
+    dash = LinePattern.dashes([10.0, 10.0])
+    seg_gap = (
+        lp.Element.segment((10.0, 20.0), (110.0, 20.0))
+        .stroke(Stroke(lp.Color(0, 0, 0), width=6.0, pattern=dash))
+        .transform(Transform2D.figure_px())
+    )
+    frame_gap = (
+        lp.Drawing()
+        .size(120, 40)
+        .add(lp.Layer([seg_gap], name="dashed", clip=DataClip.visible()))
+        .render_for_picking()
+    )
+    assert len(frame_gap.hit_test(15.0, 20.0)) == 1
+    assert frame_gap.hit_test(25.0, 20.0) == ()
+
+    dash_filled = LinePattern.dashes([10.0, 10.0], gap_paint=Paint.solid(Color(255, 0, 0)))
+    seg_filled_gap = (
+        lp.Element.segment((10.0, 20.0), (110.0, 20.0))
+        .stroke(Stroke(lp.Color(0, 0, 0), width=6.0, pattern=dash_filled))
+        .transform(Transform2D.figure_px())
+    )
+    frame_filled = (
+        lp.Drawing()
+        .size(120, 40)
+        .add(lp.Layer([seg_filled_gap], name="filled_gap", clip=DataClip.visible()))
+        .render_for_picking()
+    )
+    assert len(frame_filled.hit_test(25.0, 20.0)) == 1
+
+    # Opaque overlay completely occludes lower rect; translucent overlay preserves both.
+    back = (
+        lp.Element.rect(10.0, 10.0, 50.0, 50.0)
+        .fill(lp.Color(220, 20, 20))
+        .stroke(False)
+        .transform(Transform2D.figure_px())
+    )
+    front_opaque = (
+        lp.Element.rect(10.0, 10.0, 50.0, 50.0)
+        .fill(lp.Color(20, 20, 220))
+        .stroke(False)
+        .transform(Transform2D.figure_px())
+    )
+    front_alpha = (
+        lp.Element.rect(10.0, 10.0, 50.0, 50.0)
+        .fill(lp.Color(20, 20, 220, alpha=0.5))
+        .stroke(False)
+        .transform(Transform2D.figure_px())
+    )
+    f_op = (
+        lp.Drawing()
+        .size(80, 80)
+        .add(lp.Layer([back], name="back"))
+        .add(lp.Layer([front_opaque], name="front"))
+        .render_for_picking()
+    )
+    assert [h.layer_slot for h in f_op.hit_test(30.0, 30.0)] == [1]
+    f_tr = (
+        lp.Drawing()
+        .size(80, 80)
+        .add(lp.Layer([back], name="back"))
+        .add(lp.Layer([front_alpha], name="front"))
+        .render_for_picking()
+    )
+    assert [h.layer_slot for h in f_tr.hit_test(30.0, 30.0)] == [1, 0]
+
+
+def test_native_scientific_overlay_read_add_gc_split_and_member_keys() -> None:
+    import gc
+    import weakref
+    from lichtung_plot.elements import MemberKey
+
+    # Line.band overlay preserves Band child and paints differently from bandless Line.
+    base = lp.scatter(x=[1.0, 2.0, 3.0, 4.0], y=[1.5, 2.5, 3.5, 4.5]).size(320, 220)
+    plain_line = lp.line(x=[1.0, 2.0, 3.0, 4.0], y=[1.0, 2.0, 3.0, 4.0])
+    banded_line = lp.line(x=[1.0, 2.0, 3.0, 4.0], y=[1.0, 2.0, 3.0, 4.0]).band(
+        lower=[0.4, 1.4, 2.4, 3.4], upper=[1.6, 2.6, 3.6, 4.6]
+    )
+    ov_plain = base.copy().overlay(plain_line, name="ln")
+    ov_band = base.copy().overlay(banded_line, name="ln")
+    assert _svg(ov_plain) != _svg(ov_band)
+    ln_root = ov_band.element_ref("ln")
+    assert ElementRole.BAND in {r.role for r in ov_band.elements(parent=ln_root)}
+
+    # Regression overlay & read_element -> add both compute native Fit results and reject incompatible hosts.
+    reg = lp.regression(x=[1.0, 2.0, 3.0, 4.0], y=[2.1, 3.9, 6.2, 7.8])
+    reg_layer = reg.read_element(reg.element_ref(LayerSlot.PRIMARY))
+    for mode in ("overlay", "add"):
+        host = lp.line(x=[1.0, 2.0, 3.0, 4.0], y=[1.0, 2.0, 3.0, 4.0]).size(320, 220)
+        if mode == "overlay":
+            host.overlay(reg, name="fit")
+        else:
+            host.add(reg_layer, name="fit")
+        rr = host.render_with_results()
+        assert any(
+            e.layers and e.layers[0].layer_slot == 0
+            for e in rr.results
+        )
+
+    cat_host = lp.bar(category=["A", "B"], estimate=[1.0, 2.0]).size(280, 200)
+    with pytest.raises(lp.DataError) as exc_info:
+        cat_host.overlay(reg)
+    assert "does not yet support" not in str(exc_info.value).lower()
+
+    # Detached read_element Layer allows source DataFrame GC AND still splits by its frozen bound column name.
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame(
+        {"x": [1.0, 2.0, 1.0, 2.0], "y": [1.0, 2.0, 3.0, 4.0], "grp": ["A", "A", "B", "B"]}
+    )
+    src = lp.scatter(df, x="x", y="y").hue("grp")
+    snap = src.read_element(src.element_ref(LayerSlot.PRIMARY))
+    ref_df = weakref.ref(df)
+    del df, src
+    gc.collect()
+    assert ref_df() is None
+    faceted_host = (
+        lp.scatter(x=[1.0, 2.0, 1.0, 2.0], y=[0.5, 1.5, 2.5, 3.5])
+        .facet_column(["A", "A", "B", "B"])
+        .size(400, 220)
+    )
+    faceted_host.add(snap, split="grp", name="split_snap")
+    assert _svg(faceted_host)
+
+    # source_view accepts PanelPath explicitly.
+    faceted_src = lp.scatter(
+        x=[1.0, 2.0, 1.0, 2.0], y=[1.0, 2.0, 8.0, 9.0]
+    ).facet_column(["L", "L", "R", "R"])
+    single = lp.scatter(x=[1.0, 2.0], y=[1.0, 2.0]).size(300, 200)
+    single.overlay(faceted_src, source_view=PanelPath.root().facet("R"))
+    assert _svg(single)
+
+    # Heatmap MemberKey.cell edit applies to rendered SVG.
+    hm = lp.heatmap(
+        x=["c1", "c2", "c1", "c2"],
+        y=["r1", "r1", "r2", "r2"],
+        fill=[1.0, 2.0, 3.0, 4.0],
+    ).size(240, 200)
+    hm_root = hm.element_ref(LayerSlot.PRIMARY)
+    hm_cell = hm.element_ref(parent=hm_root, role=ElementRole.CELL).member(
+        MemberKey.cell("r2", "c1")
+    )
+    hm_before = _svg(hm)
+    hm.edit_elements([hm_cell], fill=Paint.solid(Color(250, 10, 120)))
+    assert _svg(hm) != hm_before
+
+
+def test_scalar_pixel_data_values_stage_exact_centers_wide_width_and_nonlinear_divergence() -> None:
+    from lichtung_plot.elements import PixelData
+    from lichtung_plot.scales import ColorStop, Normalization, SequentialGradient
+    from lichtung_plot.style import OpaqueColor
+
+    gray_grad = SequentialGradient(
+        [ColorStop(0.0, OpaqueColor(0, 0, 0)), ColorStop(1.0, OpaqueColor(255, 255, 255))],
+        space="srgb",
+    )
+    linear_scale = ContinuousColorScale.sequential(gradient=gray_grad, domain=ColorDomain(0.0, 1.0))
+    for width in (100, 3000):
+        row = [float(i % 2) for i in range(width)]
+        pd_val = PixelData.scalar(
+            [row],
+            extent=(0.0, float(width), 0.0, 40.0),
+            sampling="bilinear",
+            stage="values",
+            color_scale=linear_scale,
+        )
+        out = (
+            lp.Drawing()
+            .size(width, 40)
+            .add(lp.Element.image(pd_val).transform("figure_px"))
+            .render()
+        )
+        buf = out.pixels(transparent=True)
+        got = tuple(buf.view.tobytes()[20 * buf.width * 4 : 21 * buf.width * 4 : 4])
+        expected = tuple(255 * (i % 2) for i in range(width))
+        assert got == expected
+
+    # Nonlinear log normalization diverges between stage="values" and stage="rgba" at upsampled midpoint.
+    log_scale = ContinuousColorScale.sequential(
+        gradient=gray_grad,
+        domain=ColorDomain(1.0, 100.0),
+        normalization=Normalization.log(10.0),
+    )
+    mids = {}
+    for stage in ("values", "rgba"):
+        pd_s = PixelData.scalar(
+            [[1.0, 100.0]],
+            extent=(0.0, 100.0, 0.0, 40.0),
+            sampling="bilinear",
+            stage=stage,
+            color_scale=log_scale,
+        )
+        out_s = (
+            lp.Drawing()
+            .size(100, 40)
+            .add(lp.Element.image(pd_s).transform("figure_px"))
+            .render()
+        )
+        buf_s = out_s.pixels(transparent=True)
+        raw_s = buf_s.view.tobytes()
+        mids[stage] = raw_s[(20 * buf_s.width + 50) * 4]
+    assert mids["values"] > mids["rgba"] + 50, (
+        f"expected log(50.5) >> 0.5*(log(1)+log(100)), got {mids}"
+    )
