@@ -3,9 +3,14 @@
 //! that point: authored opacity participates in source-over compositing before
 //! the completed pixel is encoded as straight RGBA8.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use resvg::{tiny_skia as skia, usvg};
 
+use crate::coordinates::Affine2D;
 use crate::output::{PixelFormat, PixelOptions, RowOrder};
+use crate::render::pixel_field::FrozenPixelImage;
 use crate::{Error, Result};
 
 const TILE: u32 = 256;
@@ -23,6 +28,10 @@ struct Opacity {
 enum ImageSamples {
     Png(crate::composition::PngSamples),
     Svg(Box<ForeignSvg>),
+    Field {
+        field: Arc<FrozenPixelImage>,
+        local_to_root_css: Affine2D,
+    },
 }
 
 struct ForeignSvg {
@@ -56,6 +65,7 @@ impl RasterImage {
                 f64::from(svg.tree.size().width()),
                 f64::from(svg.tree.size().height()),
             ),
+            ImageSamples::Field { .. } => unreachable!("prepare only constructs Png or Svg"),
         };
         // The parser resolves placement using the source's actual viewport.
         // Its image node is a geometry carrier; sampling is performed by the
@@ -65,6 +75,132 @@ impl RasterImage {
             .map_err(|error| Error::Render(format!("fixed image viewport: {error}").into()))?;
         Ok(Self { geometry, samples })
     }
+
+    fn prepare_field(
+        width: f64,
+        height: f64,
+        field: Arc<FrozenPixelImage>,
+        local_to_root_css: Affine2D,
+    ) -> Result<Self> {
+        let svg = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\"><rect width=\"{width}\" height=\"{height}\"/></svg>"
+        );
+        let geometry = usvg::Tree::from_str(&svg, &usvg::Options::default())
+            .map_err(|error| Error::Render(format!("deferred image viewport: {error}").into()))?;
+        Ok(Self {
+            geometry,
+            samples: ImageSamples::Field {
+                field,
+                local_to_root_css,
+            },
+        })
+    }
+}
+
+fn parse_svg_transform_attr(raw: &str) -> Result<Affine2D> {
+    let mut acc = Affine2D::identity();
+    for token in svgtypes::TransformListParser::from(raw) {
+        let token = token.map_err(|error| {
+            Error::Render(format!("invalid SVG transform on raster element: {error}").into())
+        })?;
+        let step = match token {
+            svgtypes::TransformListToken::Matrix { a, b, c, d, e, f } => {
+                Affine2D::matrix(a, b, c, d, e, f)?
+            }
+            svgtypes::TransformListToken::Translate { tx, ty } => Affine2D::translate(tx, ty)?,
+            svgtypes::TransformListToken::Scale { sx, sy } => Affine2D::scale(sx, sy)?,
+            svgtypes::TransformListToken::Rotate { angle } => Affine2D::rotate_degrees(angle)?,
+            svgtypes::TransformListToken::SkewX { angle } => Affine2D::skew_degrees(angle, 0.0)?,
+            svgtypes::TransformListToken::SkewY { angle } => Affine2D::skew_degrees(0.0, angle)?,
+        };
+        // SVG transform lists apply right-to-left (`T1 T2` => `T1(T2(p))`).
+        acc = step.then(acc)?;
+    }
+    Ok(acc)
+}
+
+fn parse_svg_viewport_transform(node: roxmltree::Node<'_, '_>) -> Result<Affine2D> {
+    let x = node
+        .attribute("x")
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let y = node
+        .attribute("y")
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let width = node.attribute("width").and_then(|v| v.parse::<f64>().ok());
+    let height = node.attribute("height").and_then(|v| v.parse::<f64>().ok());
+    if let (Some(w), Some(h), Some(vb_raw)) = (width, height, node.attribute("viewBox")) {
+        let mut parts = vb_raw
+            .split(|c: char| c.is_ascii_whitespace() || c == ',')
+            .filter(|s| !s.is_empty());
+        if let (Some(vx), Some(vy), Some(vw), Some(vh)) = (
+            parts.next().and_then(|s| s.parse::<f64>().ok()),
+            parts.next().and_then(|s| s.parse::<f64>().ok()),
+            parts.next().and_then(|s| s.parse::<f64>().ok()),
+            parts.next().and_then(|s| s.parse::<f64>().ok()),
+        ) {
+            if vw > 0.0 && vh > 0.0 && w > 0.0 && h > 0.0 {
+                let sx = if w.to_bits() == vw.to_bits() {
+                    1.0
+                } else {
+                    w / vw
+                };
+                let sy = if h.to_bits() == vh.to_bits() {
+                    1.0
+                } else {
+                    h / vh
+                };
+                return Affine2D::matrix(sx, 0.0, 0.0, sy, x - vx * sx, y - vy * sy);
+            }
+        }
+    }
+    Affine2D::translate(x, y)
+}
+
+fn collect_image_transforms(
+    node: roxmltree::Node<'_, '_>,
+    parent_to_root: Affine2D,
+    out: &mut HashMap<String, (f64, f64, Affine2D)>,
+) -> Result<()> {
+    if !node.is_element() {
+        return Ok(());
+    }
+    let mut local_to_root = parent_to_root;
+    if let Some(tf_attr) = node.attribute("transform") {
+        let tf = parse_svg_transform_attr(tf_attr)?;
+        local_to_root = tf.then(local_to_root)?;
+    }
+    if node.has_tag_name("svg") {
+        let vp = parse_svg_viewport_transform(node)?;
+        local_to_root = vp.then(local_to_root)?;
+    } else if node.has_tag_name("image") {
+        if let Some(id) = node.attribute("id") {
+            let x = node
+                .attribute("x")
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or(0.0);
+            let y = node
+                .attribute("y")
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or(0.0);
+            let w = node
+                .attribute("width")
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or(0.0);
+            let h = node
+                .attribute("height")
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or(0.0);
+            let img_to_root = Affine2D::translate(x, y)?.then(local_to_root)?;
+            out.insert(id.to_owned(), (w, h, img_to_root));
+        }
+        return Ok(());
+    }
+    for child in node.children() {
+        collect_image_transforms(child, local_to_root, out)?;
+    }
+    Ok(())
 }
 
 impl Default for Opacity {
@@ -126,12 +262,32 @@ pub(super) struct RasterScene {
 }
 
 impl RasterScene {
+    #[cfg(test)]
     pub(super) fn parse(bytes: &[u8]) -> Result<Self> {
+        Self::parse_with_fields(bytes, &HashMap::new())
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single XML pass extracts binary64 opacities, image hrefs, and exact f64 deferred field transforms"
+    )]
+    pub(super) fn parse_with_fields(
+        bytes: &[u8],
+        inline_fields: &HashMap<String, Arc<FrozenPixelImage>>,
+    ) -> Result<Self> {
         let svg = std::str::from_utf8(bytes)
             .map_err(|error| Error::Render(format!("invalid frozen SVG: {error}").into()))?;
         let doc = roxmltree::Document::parse(svg).map_err(|error| {
             Error::Render(format!("parse native paint operands: {error}").into())
         })?;
+        let mut image_transforms = HashMap::new();
+        if !inline_fields.is_empty() {
+            collect_image_transforms(
+                doc.root_element(),
+                Affine2D::identity(),
+                &mut image_transforms,
+            )?;
+        }
         let mut opacities = Vec::new();
         let mut images = std::collections::HashMap::new();
         let mut edits = Vec::new();
@@ -154,7 +310,17 @@ impl RasterScene {
                 let href = node
                     .attribute_node("href")
                     .ok_or_else(|| Error::Render("native image has no retained source".into()))?;
-                let image = RasterImage::prepare(href.value())?;
+                let image = if let (Some(field), Some(&(iw, ih, local_to_root))) =
+                    (inline_fields.get(id), image_transforms.get(id))
+                {
+                    if iw > 0.0 && ih > 0.0 {
+                        RasterImage::prepare_field(iw, ih, Arc::clone(field), local_to_root)?
+                    } else {
+                        RasterImage::prepare(href.value())?
+                    }
+                } else {
+                    RasterImage::prepare(href.value())?
+                };
                 if images.insert(id.to_owned(), image).is_some() {
                     return Err(Error::Render("duplicate native image identity".into()));
                 }
@@ -568,6 +734,10 @@ fn convert_spread(method: usvg::SpreadMethod) -> skia::SpreadMode {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "handles Color, LinearGradient, RadialGradient, and validated Pattern tile shaders"
+)]
 fn coverage_paint<'p>(
     scene: &RasterScene,
     source: &usvg::Paint,
@@ -619,27 +789,56 @@ fn coverage_paint<'p>(
             let combined = device_transform.pre_concat(pattern.transform());
             let scale_x = combined.sx.hypot(combined.ky).max(1.0);
             let scale_y = combined.kx.hypot(combined.sy).max(1.0);
+            let cell_width = (f64::from(rect.width()) * f64::from(scale_x))
+                .ceil()
+                .max(1.0);
+            let cell_height = (f64::from(rect.height()) * f64::from(scale_y))
+                .ceil()
+                .max(1.0);
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
-                reason = "bounded device-scaled pattern cell dimensions"
+                reason = "validated immediately by validate_png_target_dimensions"
             )]
-            let pw = ((rect.width() * scale_x).ceil().clamp(1.0, 2048.0)) as u32;
+            let pw = if cell_width.is_finite() && cell_width <= f64::from(u32::MAX) {
+                cell_width as u32
+            } else {
+                u32::MAX
+            };
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
-                reason = "bounded device-scaled pattern cell dimensions"
+                reason = "validated immediately by validate_png_target_dimensions"
             )]
-            let ph = ((rect.height() * scale_y).ceil().clamp(1.0, 2048.0)) as u32;
+            let ph = if cell_height.is_finite() && cell_height <= f64::from(u32::MAX) {
+                cell_height as u32
+            } else {
+                u32::MAX
+            };
+            crate::scene::validate_png_target_dimensions(pw, ph)?;
             let cell_region = skia::IntRect::from_xywh(0, 0, pw, ph)
                 .ok_or_else(|| Error::Render("invalid pattern tile region".into()))?;
             let mut cell = Tile::new(cell_region, cell_region)?;
-            #[expect(clippy::cast_precision_loss, reason = "pw/ph <= 2048")]
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "pw/ph validated by validate_png_target_dimensions"
+            )]
             let sx = pw as f32 / rect.width().max(1e-6);
-            #[expect(clippy::cast_precision_loss, reason = "pw/ph <= 2048")]
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "pw/ph validated by validate_png_target_dimensions"
+            )]
             let sy = ph as f32 / rect.height().max(1e-6);
             let cell_tf = skia::Transform::from_scale(sx, sy).pre_translate(-rect.x(), -rect.y());
-            children(scene, pattern.root(), cell_tf, &mut cell)?;
+            let cell_css_tf = Affine2D::matrix(
+                f64::from(cell_tf.sx),
+                f64::from(cell_tf.ky),
+                f64::from(cell_tf.kx),
+                f64::from(cell_tf.sy),
+                f64::from(cell_tf.tx),
+                f64::from(cell_tf.ty),
+            )?;
+            children(scene, pattern.root(), cell_tf, cell_css_tf, &mut cell)?;
             let mut pm = skia::Pixmap::new(pw, ph)
                 .ok_or_else(|| Error::Render("allocate pattern tile pixmap".into()))?;
             for (dst, src) in pm.pixels_mut().iter_mut().zip(&cell.pixels) {
@@ -809,7 +1008,12 @@ fn view_mask(
     clippy::cast_sign_loss,
     reason = "source indices are clamped to the validated PNG sample dimensions"
 )]
-fn png_sample(png: &crate::composition::PngSamples, x: f64, y: f64, nearest: bool) -> Pixel {
+pub(crate) fn png_sample(
+    png: &crate::composition::PngSamples,
+    x: f64,
+    y: f64,
+    nearest: bool,
+) -> Pixel {
     let at = |x: f64, y: f64| {
         let x = x.clamp(0., f64::from(png.width - 1)) as usize;
         let y = y.clamp(0., f64::from(png.height - 1)) as usize;
@@ -869,10 +1073,76 @@ fn draw_png_image(
     Ok(())
 }
 
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "actual target pixel coordinates are bounded by the raster device"
+)]
+fn draw_field_image(
+    field: &FrozenPixelImage,
+    local_to_root_css: Affine2D,
+    root_css_to_device: Affine2D,
+    tile: &mut Tile,
+    mask: &skia::Mask,
+) -> Result<()> {
+    let local_to_dev = local_to_root_css.then(root_css_to_device)?;
+    let [a, b, c, d, tx, ty] = local_to_dev.coeffs();
+    let width = tile.region.width() as usize;
+    let x_base = f64::from(tile.region.x());
+    let y_base = f64::from(tile.region.y());
+    if b == 0.0 && c == 0.0 {
+        if a == 0.0 || d == 0.0 {
+            return Err(Error::Render(
+                "deferred image transform is singular on the raster device".into(),
+            ));
+        }
+        let inv_a = 1.0 / a;
+        let inv_d = 1.0 / d;
+        for (index, (pixel, coverage)) in tile.pixels.iter_mut().zip(mask.data()).enumerate() {
+            if *coverage == 0 {
+                continue;
+            }
+            let dev_x = x_base + (index % width) as f64 + 0.5;
+            let dev_y = y_base + (index / width) as f64 + 0.5;
+            let lx = if a.to_bits() == 1.0_f64.to_bits() {
+                dev_x - tx
+            } else {
+                (dev_x - tx) / a
+            };
+            let ly = if d.to_bits() == 1.0_f64.to_bits() {
+                dev_y - ty
+            } else {
+                (dev_y - ty) / d
+            };
+            let sample = field.sample_local(lx, ly, inv_a, 0.0, 0.0, inv_d)?;
+            let cov = f64::from(*coverage) / 255.0;
+            over(pixel, sample.map(|channel| channel * cov));
+        }
+    } else {
+        let inverse = local_to_dev.inverse().ok_or_else(|| {
+            Error::Render("deferred image transform is singular on the raster device".into())
+        })?;
+        let [ia, ib, ic, id, itx, ity] = inverse.coeffs();
+        for (index, (pixel, coverage)) in tile.pixels.iter_mut().zip(mask.data()).enumerate() {
+            if *coverage == 0 {
+                continue;
+            }
+            let dev_x = x_base + (index % width) as f64 + 0.5;
+            let dev_y = y_base + (index / width) as f64 + 0.5;
+            let lx = ia * dev_x + ic * dev_y + itx;
+            let ly = ib * dev_x + id * dev_y + ity;
+            let sample = field.sample_local(lx, ly, ia, ic, ib, id)?;
+            let cov = f64::from(*coverage) / 255.0;
+            over(pixel, sample.map(|channel| channel * cov));
+        }
+    }
+    Ok(())
+}
+
 fn draw_image(
     image: &RasterImage,
     placement: &usvg::Image,
     transform: skia::Transform,
+    root_css_to_device: Affine2D,
     tile: &mut Tile,
 ) -> Result<()> {
     if !placement.is_visible() {
@@ -883,6 +1153,10 @@ fn draw_image(
     match &image.samples {
         ImageSamples::Png(png) => draw_png_image(png, placement, transform, tile, &mask),
         ImageSamples::Svg(svg) => draw_foreign_svg(svg, placement, transform, tile, &mask),
+        ImageSamples::Field {
+            field,
+            local_to_root_css,
+        } => draw_field_image(field, *local_to_root_css, root_css_to_device, tile, &mask),
     }
 }
 
@@ -941,6 +1215,7 @@ fn group(
     scene: &RasterScene,
     source: &usvg::Group,
     transform: skia::Transform,
+    root_css_to_device: Affine2D,
     tile: &mut Tile,
 ) -> Result<()> {
     if let Some(image) = scene.images.get(source.id()) {
@@ -949,7 +1224,7 @@ fn group(
                 "native image lost its isolated placement".into(),
             ));
         };
-        return draw_image(image, placement, transform, tile);
+        return draw_image(image, placement, transform, root_css_to_device, tile);
     }
     if source.mask().is_some() || !source.filters().is_empty() {
         return Err(Error::Render(
@@ -963,7 +1238,7 @@ fn group(
     }
     let isolated_backdrop = source.isolate() || opacity < 1.0 || blend != usvg::BlendMode::Normal;
     if !isolated_backdrop && source.clip_path().is_none() {
-        return children(scene, source, transform, tile);
+        return children(scene, source, transform, root_css_to_device, tile);
     }
     let mut layer = Tile::new(tile.region, tile.viewport)?;
     if !isolated_backdrop {
@@ -971,7 +1246,7 @@ fn group(
         // `mix-blend-mode` elements blend against the real backdrop per W3C Compositing Level 1.
         layer.pixels.clone_from(&tile.pixels);
     }
-    children(scene, source, transform, &mut layer)?;
+    children(scene, source, transform, root_css_to_device, &mut layer)?;
     crate::operation::check()?;
     let mask = source
         .clip_path()
@@ -1011,6 +1286,7 @@ fn children(
     scene: &RasterScene,
     source: &usvg::Group,
     transform: skia::Transform,
+    root_css_to_device: Affine2D,
     tile: &mut Tile,
 ) -> Result<()> {
     for (index, node) in source.children().iter().enumerate() {
@@ -1032,7 +1308,9 @@ fn children(
                     scene.opacity(value.id())?,
                 )?;
             }
-            usvg::Node::Group(value) => group(scene, value, transform, tile)?,
+            usvg::Node::Group(value) => {
+                group(scene, value, transform, root_css_to_device, tile)?;
+            }
             _ => {
                 return Err(Error::Render(
                     "raster publication requires the outlined native scene".into(),
@@ -1048,7 +1326,7 @@ fn children(
     clippy::cast_sign_loss,
     reason = "final samples are clamped and rounded to the complete byte range"
 )]
-fn sample_byte(value: f64) -> u8 {
+pub(crate) fn sample_byte(value: f64) -> u8 {
     let value = value.clamp(0.0, 1.0);
     let scaled = value * 255.0;
     let mut rounded = scaled.round_ties_even();
@@ -1101,11 +1379,30 @@ fn write_pixel(destination: &mut [u8], pixel: Pixel, format: PixelFormat) -> Res
     Ok(())
 }
 
-/// Tile-local premultiplied binary64 compositing bounds working storage by
-/// the actual tile and isolated-group depth, rather than the entire page.
+#[cfg(test)]
 pub(super) fn render(
     scene: &RasterScene,
     transform: skia::Transform,
+    size: skia::IntSize,
+    options: &PixelOptions,
+) -> Result<Vec<u8>> {
+    let root_css_to_device = Affine2D::matrix(
+        f64::from(transform.sx),
+        f64::from(transform.ky),
+        f64::from(transform.kx),
+        f64::from(transform.sy),
+        f64::from(transform.tx),
+        f64::from(transform.ty),
+    )?;
+    render_with_css_transform(scene, transform, root_css_to_device, size, options)
+}
+
+/// Tile-local premultiplied binary64 compositing bounds working storage by
+/// the actual tile and isolated-group depth, rather than the entire page.
+pub(super) fn render_with_css_transform(
+    scene: &RasterScene,
+    transform: skia::Transform,
+    root_css_to_device: Affine2D,
     size: skia::IntSize,
     options: &PixelOptions,
 ) -> Result<Vec<u8>> {
@@ -1144,7 +1441,13 @@ pub(super) fn render(
             if options.matte.is_some() {
                 tile.pixels.fill(paper);
             }
-            children(scene, scene.tree.root(), transform, &mut tile)?;
+            children(
+                scene,
+                scene.tree.root(),
+                transform,
+                root_css_to_device,
+                &mut tile,
+            )?;
             let span = region.width() as usize;
             crate::operation::check()?;
             for (row, pixels) in tile.pixels.chunks_exact(span).enumerate() {

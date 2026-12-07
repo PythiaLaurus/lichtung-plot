@@ -829,13 +829,33 @@ pub(crate) fn compute_clipped_ink_bounds(
                 include_box(x0 - pad_x, y0 - pad_y, x1 + pad_x, y1 + pad_y, &clip_stack);
             }
             DrawOp::Image(img) if img.width > 0.0 && img.height > 0.0 => {
-                include_box(
-                    img.x,
-                    img.y,
-                    img.x + img.width,
-                    img.y + img.height,
-                    &clip_stack,
-                );
+                if let Some(mat) = img.transform {
+                    let corners = [
+                        mat.apply((0.0, 0.0)),
+                        mat.apply((img.width, 0.0)),
+                        mat.apply((img.width, img.height)),
+                        mat.apply((0.0, img.height)),
+                    ];
+                    let x0 = corners.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+                    let y0 = corners.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+                    let x1 = corners
+                        .iter()
+                        .map(|p| p.0)
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    let y1 = corners
+                        .iter()
+                        .map(|p| p.1)
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    include_box(x0, y0, x1, y1, &clip_stack);
+                } else {
+                    include_box(
+                        img.x,
+                        img.y,
+                        img.x + img.width,
+                        img.y + img.height,
+                        &clip_stack,
+                    );
+                }
             }
             DrawOp::Text(placed) => {
                 let x = placed.placement.position.x;

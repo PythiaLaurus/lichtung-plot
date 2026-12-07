@@ -121,6 +121,8 @@ impl SvgBackend {
             fonts,
             replacements: Vec::new(),
             replacement_count: 0,
+            inline_fields: Vec::new(),
+            inline_field_count: 0,
             fixed: false,
             document: String::new(),
             expected_document_bytes: None,
@@ -564,6 +566,49 @@ impl SvgOutlinePlan {
             }
         }
     }
+
+    /// Collect all retained callback-free deferred inline pixel fields keyed by their
+    /// exact namespaced SVG `<image id="...">` values across nested panels and compositions.
+    pub(crate) fn collect_inline_fields(
+        &self,
+        prefix: &str,
+        out: &mut std::collections::HashMap<String, Arc<super::pixel_field::FrozenPixelImage>>,
+    ) {
+        match self {
+            Self::Ready(source) => {
+                for (id, field) in &source.inline_fields {
+                    out.insert(format!("{prefix}{id}"), Arc::clone(field));
+                }
+                for replacement in &source.replacements {
+                    if let ReplacementKind::Fixed { content, index } = &replacement.kind {
+                        if let Some(native) = content.native_output() {
+                            let child_prefix = format!("{prefix}__lichtung_panel_{index}_");
+                            native.scene().collect_inline_fields(&child_prefix, out);
+                        }
+                    }
+                }
+            }
+            Self::Composed(plan) => {
+                match &plan.base {
+                    crate::composition::FrozenBase::Native(base) => {
+                        base.scene().collect_inline_fields(prefix, out);
+                    }
+                    crate::composition::FrozenBase::Image(base) => {
+                        if let Some(native) = base.native_output() {
+                            let child_prefix = format!("{prefix}__lichtung_composite_base_");
+                            native.scene().collect_inline_fields(&child_prefix, out);
+                        }
+                    }
+                }
+                for (index, item) in plan.placements.iter().enumerate() {
+                    if let Some(native) = item.content.native_output() {
+                        let child_prefix = format!("{prefix}__lichtung_composite_{index}_");
+                        native.scene().collect_inline_fields(&child_prefix, out);
+                    }
+                }
+            }
+        }
+    }
     pub(crate) fn count_bytes(&self, size: crate::layout::RootSize) -> Result<usize, Error> {
         let mut count = CountBuffer::default();
         self.emit(&mut count, size, ReplayPolicy::new(true))?;
@@ -682,6 +727,7 @@ pub(crate) struct SvgOutlineSource {
     gradient_defs: String,
     clip_defs: String,
     replacements: Vec<SvgReplacement>,
+    inline_fields: Vec<(String, Arc<super::pixel_field::FrozenPixelImage>)>,
 }
 
 impl SvgOutlineSource {
@@ -1190,11 +1236,13 @@ impl fmt::Display for SvgPaint {
     }
 }
 
-/// Sample one finalized path-only scene, without an intermediate PNG.
-pub(crate) fn rasterize_svg_bytes(
+/// Sample one finalized path-only scene with optional retained callback-free deferred
+/// pixel fields evaluated once at exact binary64 device pixel centers.
+pub(crate) fn rasterize_svg_bytes_with_fields(
     svg_data: &[u8],
     plan: PngTargetPlan,
     options: &crate::output::PixelOptions,
+    inline_fields: &std::collections::HashMap<String, Arc<super::pixel_field::FrozenPixelImage>>,
 ) -> Result<crate::output::PixelBuffer, Error> {
     crate::scene::validate_png_parser_bytes(svg_data.len())?;
     if contains_svg_text(svg_data) {
@@ -1203,7 +1251,7 @@ pub(crate) fn rasterize_svg_bytes(
         ));
     }
     crate::operation::checkpoint()?;
-    let scene = super::raster::RasterScene::parse(svg_data)?;
+    let scene = super::raster::RasterScene::parse_with_fields(svg_data, inline_fields)?;
     crate::operation::checkpoint()?;
     let source_size = scene.size();
     let (width, height) = plan.source.dimensions()?;
@@ -1220,8 +1268,27 @@ pub(crate) fn rasterize_svg_bytes(
         ));
     }
     let transform = png_transform(source_size, plan.target_size);
+    let tw = f64::from(plan.target_size.width());
+    let th = f64::from(plan.target_size.height());
+    let sx = if tw.to_bits() == width.to_bits() {
+        1.0
+    } else {
+        tw / width
+    };
+    let sy = if th.to_bits() == height.to_bits() {
+        1.0
+    } else {
+        th / height
+    };
+    let root_css_to_device = crate::coordinates::Affine2D::scale(sx, sy)?;
 
-    let samples = super::raster::render(&scene, transform, plan.target_size, options)?;
+    let samples = super::raster::render_with_css_transform(
+        &scene,
+        transform,
+        root_css_to_device,
+        plan.target_size,
+        options,
+    )?;
     Ok(crate::output::PixelBuffer::new(
         samples,
         plan.target_size.width(),
@@ -1457,6 +1524,8 @@ pub struct SvgSerializer<S: SvgSink> {
     fonts: Option<Arc<FrozenFontRegistry>>,
     replacements: Vec<SvgReplacement>,
     replacement_count: usize,
+    inline_fields: Vec<(String, Arc<super::pixel_field::FrozenPixelImage>)>,
+    inline_field_count: usize,
     fixed: bool,
     document: String,
     expected_document_bytes: Option<usize>,
@@ -1475,6 +1544,10 @@ pub(crate) struct SvgStorageRequirements {
 }
 
 impl SvgStorage {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "counts and pre-reserves all canonical SVG buffers, replacements, and inline pixel fields together"
+    )]
     pub(crate) fn prepare(
         size: crate::layout::RootSize,
         fonts: Arc<FrozenFontRegistry>,
@@ -1508,6 +1581,8 @@ impl SvgStorage {
             fonts: None,
             replacements: Vec::new(),
             replacement_count: 0,
+            inline_fields: Vec::new(),
+            inline_field_count: 0,
             fixed: true,
             document: String::new(),
             expected_document_bytes: None,
@@ -1538,6 +1613,13 @@ impl SvgStorage {
             &mut replacements,
             count.replacement_count,
             "canonical SVG replacements",
+        )?;
+        let mut inline_fields = Vec::new();
+        reserve_storage(
+            stage,
+            &mut inline_fields,
+            count.inline_field_count,
+            "canonical SVG inline pixel fields",
         )?;
         let document_storage =
             WriteBuffer::prepare(document.len(), stage, "canonical SVG document")?;
@@ -1576,6 +1658,8 @@ impl SvgStorage {
                 fonts: Some(fonts),
                 replacements,
                 replacement_count: 0,
+                inline_fields,
+                inline_field_count: 0,
                 fixed: true,
                 document: document_storage.text,
                 expected_document_bytes: Some(document.len()),
@@ -1629,6 +1713,8 @@ impl SvgBackend {
         self.next_gradient_id = 0;
         self.replacements.clear();
         self.replacement_count = 0;
+        self.inline_fields.clear();
+        self.inline_field_count = 0;
         self.state = SvgCanvasState::Open;
         Ok(())
     }
@@ -2026,13 +2112,34 @@ impl<S: SvgSink> SvgSerializer<S> {
         } else {
             "auto"
         };
+        if let Some(field) = image.deferred.as_ref() {
+            self.inline_field_count = self
+                .inline_field_count
+                .checked_add(1)
+                .ok_or_else(|| Error::Render("SVG inline pixel field count overflow".into()))?;
+            if !S::COUNTING {
+                self.inline_fields
+                    .push((format!("__lichtung_inline_{id}"), Arc::clone(field)));
+            }
+        }
         let href = Self::escape_text(&image.data_uri);
         let buf = self.buf();
-        let _ = writeln!(
-            buf,
-            "<image id=\"__lichtung_inline_{id}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" image-rendering=\"{rendering}\" href=\"{href}\"/>",
-            image.x, image.y, image.width, image.height
-        );
+        if let Some(mat) = image.transform {
+            let [a, b, c, d, tx, ty] = mat.coeffs();
+            let _ = writeln!(buf, "<g transform=\"matrix({a} {b} {c} {d} {tx} {ty})\">");
+            let _ = writeln!(
+                buf,
+                "<image id=\"__lichtung_inline_{id}\" x=\"0\" y=\"0\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" image-rendering=\"{rendering}\" href=\"{href}\"/>",
+                image.width, image.height
+            );
+            let _ = writeln!(buf, "</g>");
+        } else {
+            let _ = writeln!(
+                buf,
+                "<image id=\"__lichtung_inline_{id}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" image-rendering=\"{rendering}\" href=\"{href}\"/>",
+                image.x, image.y, image.width, image.height
+            );
+        }
         Ok(())
     }
 
@@ -2624,6 +2731,7 @@ impl SvgBackend {
             gradient_defs: std::mem::take(&mut self.gradient_defs).text,
             clip_defs: std::mem::take(&mut self.clip_defs).text,
             replacements: std::mem::take(&mut self.replacements),
+            inline_fields: std::mem::take(&mut self.inline_fields),
         });
         self.output = Some(FinalizedSvgOutput {
             size: self.size,

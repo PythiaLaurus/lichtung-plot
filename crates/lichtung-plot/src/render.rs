@@ -6,8 +6,9 @@ pub mod backend;
 pub(crate) mod coordinates;
 pub(crate) mod geometry;
 pub(crate) mod ink;
+pub(crate) mod pixel_field;
 pub(crate) mod primitives;
-mod raster;
+pub(crate) mod raster;
 pub(crate) mod vector;
 
 pub mod svg_backend;

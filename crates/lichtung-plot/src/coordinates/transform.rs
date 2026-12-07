@@ -793,6 +793,12 @@ impl Coordinates {
         }
     }
 
+    /// True if this coordinate system retains user callback closures.
+    #[must_use]
+    pub(crate) const fn has_callbacks(&self) -> bool {
+        matches!(self.inner, CoordinatesInner::Custom(_))
+    }
+
     /// Invertible 2D affine coordinate system `[x, y] = matrix * [u, v] + translation`.
     pub fn affine(
         matrix: [[f64; 2]; 2],

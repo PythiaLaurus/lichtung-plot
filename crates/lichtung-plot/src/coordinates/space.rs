@@ -420,6 +420,38 @@ impl Transform2D {
             || !proj.y_breaks().is_empty()
     }
 
+    /// Composed pre-projection affine transform (`None` when empty/identity or overflow).
+    #[must_use]
+    pub(crate) fn composed_before(&self) -> Option<Affine2D> {
+        if self.before.is_empty() {
+            return None;
+        }
+        let mut acc = Affine2D::identity();
+        for &a in &self.before {
+            acc = acc.then(a).ok()?;
+        }
+        (!acc.is_identity()).then_some(acc)
+    }
+
+    /// Composed post-projection affine transform (`None` when empty/identity or overflow).
+    #[must_use]
+    pub(crate) fn composed_after(&self) -> Option<Affine2D> {
+        if self.after.is_empty() {
+            return None;
+        }
+        let mut acc = Affine2D::identity();
+        for &a in &self.after {
+            acc = acc.then(a).ok()?;
+        }
+        (!acc.is_identity()).then_some(acc)
+    }
+
+    /// True if the base coordinate space is plain `CoordSpace::Data` (not `Blend`).
+    #[must_use]
+    pub(crate) const fn is_pure_data_space(&self) -> bool {
+        matches!(self.kind, TransformKind::Space(CoordSpace::Data))
+    }
+
     /// Project a source point into top-down root CSS-pixel coordinates `(css_x, css_y)`.
     #[must_use]
     pub(crate) fn resolve_css(

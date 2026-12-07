@@ -485,80 +485,116 @@ impl PixelData {
         matches!(self, Self::Rgba8 { .. })
     }
 
-    /// Configured sampling mode mapped to fixed-image `ImageRendering`.
+    /// Configured row-0 origin (`Upper` or `Lower`).
     #[must_use]
-    pub const fn image_rendering(&self) -> ImageRendering {
-        let s = match *self {
+    pub const fn image_origin(&self) -> ImageOrigin {
+        match *self {
+            Self::Scalar { origin, .. }
+            | Self::Rgba8 { origin, .. }
+            | Self::Components { origin, .. } => origin,
+        }
+    }
+
+    /// Configured sampling mode (`Nearest` or `Bilinear`).
+    #[must_use]
+    pub const fn image_sampling(&self) -> ImageSampling {
+        match *self {
             Self::Scalar { sampling, .. }
             | Self::Rgba8 { sampling, .. }
             | Self::Components { sampling, .. } => sampling,
-        };
-        match s {
+        }
+    }
+
+    /// Configured sampling mode mapped to fixed-image `ImageRendering`.
+    #[must_use]
+    pub const fn image_rendering(&self) -> ImageRendering {
+        match self.image_sampling() {
             ImageSampling::Nearest => ImageRendering::CrispEdges,
             ImageSampling::Bilinear => ImageRendering::Auto,
         }
     }
 
-    /// Encode this pixel grid to deterministic straight-RGBA8 PNG bytes (top-down row order),
-    /// flipping horizontally/vertically when rendered under reversed axes or mirrored transforms.
-    #[allow(
+    /// Validate contents and prepare a callback-free [`FrozenPixelSource`] for
+    /// single-stage value or RGBA resampling (`04` / `22`).
+    #[expect(
         clippy::too_many_lines,
-        reason = "handles scalar colormap, bilinear pre-colormap upsampling, orientation flips, and rgba8 PNG encoding"
+        reason = "validates Scalar, Rgba8, and Components pixel grids uniformly and freezes color callbacks once"
     )]
-    pub(crate) fn encode_png_asset(
+    pub(crate) fn prepare_frozen_source(
         &self,
         theme: &crate::theme::ResolvedTheme,
-        flip_x: bool,
-        flip_y: bool,
-        target_px: Option<(f64, f64)>,
-    ) -> Result<ImageAsset> {
-        let map_row = |row: usize, height: usize, origin: ImageOrigin| -> usize {
-            let eff_upper = matches!(origin, ImageOrigin::Upper) ^ flip_y;
-            if eff_upper {
-                row
-            } else {
-                height - 1 - row
-            }
+        layer_color_scale: Option<&ContinuousColorScale>,
+    ) -> Result<(
+        usize,
+        usize,
+        ImageSampling,
+        bool,
+        crate::render::pixel_field::FrozenPixelSource,
+    )> {
+        use crate::render::pixel_field::{
+            allocate_rgba8_buffer, color_to_premul, color_to_rgba8_ties_even, FrozenPixelSource,
+            FrozenScalarScale,
         };
-        let map_col = |col: usize, width: usize| -> usize {
-            if flip_x {
-                width - 1 - col
-            } else {
-                col
-            }
-        };
-        let (w, h, rgba) = match self {
+
+        let (width, height) = self.dimensions();
+        if width == 0 || height == 0 {
+            return Err(Error::Data(
+                "PixelData dimensions must be at least 1x1".into(),
+            ));
+        }
+        let cell_count = width
+            .checked_mul(height)
+            .ok_or_else(|| Error::Data("PixelData cell count overflow".into()))?;
+        match self {
             Self::Rgba8 {
-                width,
-                height,
-                pixels,
-                origin,
-                ..
+                pixels, sampling, ..
             } => {
-                let mut out = vec![0_u8; pixels.len()];
-                for row in 0..*height {
-                    let src_row = map_row(row, *height, *origin);
-                    for col in 0..*width {
-                        let src_col = map_col(col, *width);
-                        let s0 = (src_row * width + src_col) * 4;
-                        let d0 = (row * width + col) * 4;
-                        out[d0..d0 + 4].copy_from_slice(&pixels[s0..s0 + 4]);
-                    }
+                let expected = cell_count
+                    .checked_mul(4)
+                    .ok_or_else(|| Error::Data("PixelData RGBA8 byte count overflow".into()))?;
+                if pixels.len() != expected {
+                    return Err(Error::Data(
+                        format!(
+                            "PixelData::Rgba8 buffer length {} does not match {width}x{height}x4 ({expected})",
+                            pixels.len()
+                        )
+                        .into(),
+                    ));
                 }
-                (*width, *height, out)
+                let mut retained = Vec::new();
+                retained.try_reserve_exact(pixels.len()).map_err(|_| {
+                    Error::Render("unable to reserve RGBA8 pixel image buffer".into())
+                })?;
+                retained.extend_from_slice(pixels);
+                Ok((
+                    width,
+                    height,
+                    *sampling,
+                    false,
+                    FrozenPixelSource::Rgba8 {
+                        pixels: retained.into(),
+                    },
+                ))
             }
             Self::Scalar {
-                width,
-                height,
                 values,
                 color_scale,
-                origin,
                 sampling,
                 stage,
                 missing_color,
                 ..
             } => {
-                let selection = if let Some(sel) = color_scale.as_ref() {
+                if values.len() != cell_count {
+                    return Err(Error::Data(
+                        format!(
+                            "PixelData::Scalar length {} does not match {width}x{height} ({cell_count})",
+                            values.len()
+                        )
+                        .into(),
+                    ));
+                }
+                let effective_scale = color_scale.as_ref().or(layer_color_scale);
+                let selection = if let Some(sel) = effective_scale {
                     sel.resolved_in(theme.color_scales())?
                 } else {
                     crate::theme::ContinuousColorScale::sequential(
@@ -566,172 +602,300 @@ impl PixelData {
                         None,
                     )?
                 };
-                for &v in values.iter().flatten() {
-                    if v.is_finite() {
+                for (idx, item) in values.iter().enumerate() {
+                    if idx % 4096 == 0 {
+                        crate::operation::checkpoint()?;
+                    }
+                    if let Some(v) = *item {
+                        if !v.is_finite() {
+                            return Err(Error::Data(
+                                format!(
+                                    "PixelData::Scalar contains non-finite value {v} at index {idx}; use None for missing cells"
+                                )
+                                .into(),
+                            ));
+                        }
                         selection.get_normalization().validate_input(v)?;
                     }
                 }
-                let (lo, hi) = scalar_domain(values, color_scale.as_ref());
-                let resolved_scale =
-                    crate::theme::ContinuousColors::selected((lo, hi), &selection)?;
-                let color_to_bytes = |color: Color| -> [u8; 4] {
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "alpha in [0, 1] scaled to 0..=255"
-                    )]
-                    let a = (color.get_alpha() * 255.0).round().clamp(0.0, 255.0) as u8;
-                    [color.red(), color.green(), color.blue(), a]
-                };
-                let miss = color_to_bytes(resolved_scale.missing_color().unwrap_or(*missing_color));
-                // When filtering values *before* colormapping (`stage == Values` + `Bilinear`),
-                // interpolate scalar field directly in value space without silently falling back
-                // for grids larger than 128x128 (bounded cleanly to keep output size finite).
-                let value_bilinear =
-                    *stage == InterpolationStage::Values && *sampling == ImageSampling::Bilinear;
-                let (ow, oh) = if value_bilinear {
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "clamped positive pixel dimensions <= 2048"
-                    )]
-                    let desired = target_px.map_or_else(
-                        || {
-                            (
-                                width.saturating_mul(8).min(2048),
-                                height.saturating_mul(8).min(2048),
-                            )
-                        },
-                        |(tw, th)| {
-                            let dw = (tw.ceil().clamp(1.0, 2048.0)) as usize;
-                            let dh = (th.ceil().clamp(1.0, 2048.0)) as usize;
-                            (
-                                dw.max(width.saturating_mul(2).min(2048))
-                                    .max(*width)
-                                    .min(2048),
-                                dh.max(height.saturating_mul(2).min(2048))
-                                    .max(*height)
-                                    .min(2048),
-                            )
-                        },
-                    );
-                    (desired.0.max(1), desired.1.max(1))
-                } else {
-                    (*width, *height)
-                };
-                let mut out = vec![0_u8; ow * oh * 4];
-                if value_bilinear {
-                    let eff_origin = if flip_y {
-                        match origin {
-                            ImageOrigin::Upper => ImageOrigin::Lower,
-                            ImageOrigin::Lower => ImageOrigin::Upper,
-                        }
+                let domain_opt = scalar_domain_opt(values, effective_scale);
+                let (frozen_scale, miss_color) = if let Some((lo, hi)) = domain_opt {
+                    let resolved = crate::theme::ContinuousColors::selected((lo, hi), &selection)?;
+                    let miss = resolved.missing_color().unwrap_or(*missing_color);
+                    if *stage == InterpolationStage::Values && *sampling == ImageSampling::Bilinear
+                    {
+                        let cb_free = resolved.freeze_without_callbacks(values)?;
+                        (FrozenScalarScale::Continuous(Box::new(cb_free)), miss)
                     } else {
-                        *origin
-                    };
-                    #[expect(clippy::cast_precision_loss, reason = "bounded grid size <= 2048")]
-                    let scale_x = *width as f64 / ow as f64;
-                    #[expect(clippy::cast_precision_loss, reason = "bounded grid size <= 2048")]
-                    let scale_y = *height as f64 / oh as f64;
-                    for row in 0..oh {
-                        #[expect(clippy::cast_precision_loss, reason = "bounded grid size <= 2048")]
-                        let fy = ((row as f64 + 0.5) * scale_y) - 0.5;
-                        for col in 0..ow {
-                            #[expect(
-                                clippy::cast_precision_loss,
-                                reason = "bounded grid size <= 2048"
-                            )]
-                            let raw_fx = ((col as f64 + 0.5) * scale_x) - 0.5;
-                            #[expect(
-                                clippy::cast_precision_loss,
-                                reason = "bounded grid size <= 2048"
-                            )]
-                            let fx = if flip_x {
-                                (*width as f64 - 1.0) - raw_fx
-                            } else {
-                                raw_fx
-                            };
-                            let px = match bilinear_scalar(
-                                *width, *height, values, eff_origin, fx, fy,
-                            ) {
-                                Some(v) => color_to_bytes(resolved_scale.color_rgba(Some(v))?),
-                                None => miss,
-                            };
-                            let d = (row * ow + col) * 4;
-                            out[d..d + 4].copy_from_slice(&px);
-                        }
+                        (FrozenScalarScale::Continuous(Box::new(resolved)), miss)
                     }
                 } else {
-                    for row in 0..*height {
-                        let src_row = map_row(row, *height, *origin);
-                        for col in 0..*width {
-                            let src_col = map_col(col, *width);
-                            let idx = src_row * width + src_col;
-                            let px = match values[idx] {
-                                Some(v) if v.is_finite() => {
-                                    color_to_bytes(resolved_scale.color_rgba(Some(v))?)
-                                }
-                                _ => miss,
-                            };
-                            let d = (row * width + col) * 4;
-                            out[d..d + 4].copy_from_slice(&px);
+                    let miss = selection.get_extremes().missing.unwrap_or(*missing_color);
+                    (FrozenScalarScale::AllMissing, miss)
+                };
+                let value_bilinear =
+                    *stage == InterpolationStage::Values && *sampling == ImageSampling::Bilinear;
+                if value_bilinear {
+                    let mut retained = Vec::new();
+                    retained.try_reserve_exact(values.len()).map_err(|_| {
+                        Error::Render("unable to reserve frozen scalar pixel field".into())
+                    })?;
+                    retained.extend_from_slice(values);
+                    Ok((
+                        width,
+                        height,
+                        *sampling,
+                        true,
+                        FrozenPixelSource::Scalar {
+                            values: retained.into(),
+                            scale: frozen_scale,
+                            missing: color_to_premul(miss_color),
+                        },
+                    ))
+                } else {
+                    let (_, _, mut rgba) = allocate_rgba8_buffer(width, height)?;
+                    let miss_bytes = color_to_rgba8_ties_even(miss_color);
+                    for (idx, item) in values.iter().enumerate() {
+                        if idx % 4096 == 0 {
+                            crate::operation::checkpoint()?;
+                        }
+                        let px = match (item, &frozen_scale) {
+                            (Some(v), FrozenScalarScale::Continuous(scale)) => {
+                                color_to_rgba8_ties_even(scale.color_rgba(Some(*v))?)
+                            }
+                            _ => miss_bytes,
+                        };
+                        let d = idx * 4;
+                        rgba[d..d + 4].copy_from_slice(&px);
+                    }
+                    Ok((
+                        width,
+                        height,
+                        *sampling,
+                        false,
+                        FrozenPixelSource::Rgba8 {
+                            pixels: rgba.into(),
+                        },
+                    ))
+                }
+            }
+            Self::Components {
+                components,
+                scale,
+                sampling,
+                ..
+            } => {
+                for (k, grid) in components.iter().enumerate() {
+                    if grid.len() != cell_count {
+                        return Err(Error::Data(
+                            format!(
+                                "PixelData::Components grid {k} length {} does not match {width}x{height} ({cell_count})",
+                                grid.len()
+                            )
+                            .into(),
+                        ));
+                    }
+                    for (idx, item) in grid.iter().enumerate() {
+                        if idx % 4096 == 0 {
+                            crate::operation::checkpoint()?;
+                        }
+                        if let Some(v) = *item {
+                            if !v.is_finite() {
+                                return Err(Error::Data(
+                                    format!(
+                                        "PixelData::Components grid {k} contains non-finite value {v} at index {idx}; use None for missing cells"
+                                    )
+                                    .into(),
+                                ));
+                            }
                         }
                     }
                 }
-                (ow, oh, out)
-            }
-            Self::Components {
-                width,
-                height,
-                components,
-                scale,
-                origin,
-                ..
-            } => {
                 let slices: Vec<&[Option<f64>]> = components.iter().map(Vec::as_slice).collect();
                 let domains = scale.train_domains(&slices)?;
                 let resolved = scale.prepare(&domains, Some(theme.color_scales()))?;
-                let mut out = vec![0_u8; width * height * 4];
+                let (_, _, mut rgba) = allocate_rgba8_buffer(width, height)?;
                 let mut tuple = vec![None; components.len()];
-                for row in 0..*height {
-                    let src_row = map_row(row, *height, *origin);
-                    for col in 0..*width {
-                        let src_col = map_col(col, *width);
-                        let idx = src_row * width + src_col;
-                        for (k, grid) in components.iter().enumerate() {
-                            tuple[k] = grid[idx];
+                for idx in 0..cell_count {
+                    if idx % 4096 == 0 {
+                        crate::operation::checkpoint()?;
+                    }
+                    for (k, grid) in components.iter().enumerate() {
+                        tuple[k] = grid[idx];
+                    }
+                    let c = resolved.color(&tuple)?;
+                    let d = idx * 4;
+                    rgba[d..d + 4].copy_from_slice(&color_to_rgba8_ties_even(c));
+                }
+                Ok((
+                    width,
+                    height,
+                    *sampling,
+                    false,
+                    FrozenPixelSource::Rgba8 {
+                        pixels: rgba.into(),
+                    },
+                ))
+            }
+        }
+    }
+
+    /// Encode this pixel grid into an immutable inline image operand (`04` / `22`) for an
+    /// affine placement covering `[0, img_w] x [0, img_h]` mapped to normalized raw source
+    /// bounds `(u_start, u_span, v_start, v_span)` (negative spans represent reversals).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "passes placement rect, sub-rect source span, optional affine, and layer scale without extra wrapper struct"
+    )]
+    pub(crate) fn encode_affine_inline(
+        &self,
+        theme: &crate::theme::ResolvedTheme,
+        layer_color_scale: Option<&ContinuousColorScale>,
+        x: f64,
+        y: f64,
+        img_w: f64,
+        img_h: f64,
+        u_start: f64,
+        u_span: f64,
+        v_start: f64,
+        v_span: f64,
+        transform: Option<crate::coordinates::Affine2D>,
+    ) -> Result<crate::render::vector::CanonicalInlineImage> {
+        use crate::render::pixel_field::{
+            allocate_rgba8_buffer, encode_rgba8_png_data_uri, resolve_css_axis_pixels,
+            FrozenPixelImage, FrozenPixelMapping, FrozenPixelSource,
+        };
+
+        let (width, height, sampling, value_bilinear, source) =
+            self.prepare_frozen_source(theme, layer_color_scale)?;
+        let pixelated = sampling == ImageSampling::Nearest;
+        let is_full_axis = |start: f64, span: f64| {
+            (start == 0.0 && span.to_bits() == 1.0_f64.to_bits())
+                || (start.to_bits() == 1.0_f64.to_bits() && span.to_bits() == (-1.0_f64).to_bits())
+        };
+        let full_unclipped = is_full_axis(u_start, u_span) && is_full_axis(v_start, v_span);
+        if !value_bilinear && full_unclipped {
+            if let FrozenPixelSource::Rgba8 { ref pixels } = source {
+                let flip_x = u_span < 0.0;
+                let flip_y = v_span < 0.0;
+                let (w32, h32, mut ordered) = allocate_rgba8_buffer(width, height)?;
+                for row in 0..height {
+                    crate::operation::checkpoint()?;
+                    let src_row = if flip_y { height - 1 - row } else { row };
+                    let dst_row_off = row * width * 4;
+                    let src_row_off = src_row * width * 4;
+                    if flip_x {
+                        for col in 0..width {
+                            let s0 = src_row_off + (width - 1 - col) * 4;
+                            let d0 = dst_row_off + col * 4;
+                            ordered[d0..d0 + 4].copy_from_slice(&pixels[s0..s0 + 4]);
                         }
-                        let c = resolved.color(&tuple)?;
-                        #[expect(
-                            clippy::cast_possible_truncation,
-                            clippy::cast_sign_loss,
-                            reason = "float alpha in [0, 1] quantized once at RGBA8 device boundary"
-                        )]
-                        let a = (c.get_alpha() * 255.0).round().clamp(0.0, 255.0) as u8;
-                        let d = (row * width + col) * 4;
-                        out[d..d + 4].copy_from_slice(&[c.red(), c.green(), c.blue(), a]);
+                    } else {
+                        ordered[dst_row_off..dst_row_off + width * 4]
+                            .copy_from_slice(&pixels[src_row_off..src_row_off + width * 4]);
                     }
                 }
-                (*width, *height, out)
+                let data_uri = encode_rgba8_png_data_uri(w32, h32, &ordered)?;
+                return Ok(crate::render::vector::CanonicalInlineImage {
+                    data_uri,
+                    x,
+                    y,
+                    width: img_w,
+                    height: img_h,
+                    pixelated,
+                    transform,
+                    deferred: None,
+                });
             }
-        };
-        let mut png_bytes = Vec::new();
-        {
-            let w32 = u32::try_from(w)
-                .map_err(|_| Error::Render("pixel image width exceeds PNG limit".into()))?;
-            let h32 = u32::try_from(h)
-                .map_err(|_| Error::Render("pixel image height exceeds PNG limit".into()))?;
-            let mut enc = png::Encoder::new(&mut png_bytes, w32, h32);
-            enc.set_color(png::ColorType::Rgba);
-            enc.set_depth(png::BitDepth::Eight);
-            let mut writer = enc
-                .write_header()
-                .map_err(|e| Error::Render(format!("encode pixel image header: {e}").into()))?;
-            writer
-                .write_image_data(&rgba)
-                .map_err(|e| Error::Render(format!("encode pixel image body: {e}").into()))?;
         }
-        ImageAsset::from_png_bytes(&png_bytes)
+        let field = Arc::new(FrozenPixelImage {
+            width,
+            height,
+            sampling,
+            source,
+            mapping: FrozenPixelMapping::Affine {
+                img_w,
+                img_h,
+                u_start,
+                u_span,
+                v_start,
+                v_span,
+            },
+        });
+        let ow = resolve_css_axis_pixels(img_w, width, true)? as usize;
+        let oh = resolve_css_axis_pixels(img_h, height, true)? as usize;
+        let data_uri = field.bake_png_data_uri(ow, oh, img_w, img_h)?;
+        Ok(crate::render::vector::CanonicalInlineImage {
+            data_uri,
+            x,
+            y,
+            width: img_w,
+            height: img_h,
+            pixelated,
+            transform,
+            deferred: Some(field),
+        })
+    }
+
+    /// Encode this pixel grid under a nonlinear `Projection` by back-projecting exact pixel
+    /// centers through the inverse mapping once (retaining the deferred field only when the
+    /// projection itself carries zero user callbacks).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "passes clipped CSS box, figure height, projection, pre/post affine inverses, extent, and origin"
+    )]
+    pub(crate) fn encode_nonlinear_inline(
+        &self,
+        theme: &crate::theme::ResolvedTheme,
+        layer_color_scale: Option<&ContinuousColorScale>,
+        box_left: f64,
+        box_top: f64,
+        box_w: f64,
+        box_h: f64,
+        figure_height: f64,
+        projection: &crate::layout::Projection,
+        before_inv: Option<crate::coordinates::Affine2D>,
+        after_inv: Option<crate::coordinates::Affine2D>,
+        extent: (f64, f64, f64, f64),
+        row0_at_ey1: bool,
+    ) -> Result<crate::render::vector::CanonicalInlineImage> {
+        use crate::render::pixel_field::{
+            resolve_css_axis_pixels, FrozenPixelImage, FrozenPixelMapping,
+        };
+
+        let (width, height, sampling, _, source) =
+            self.prepare_frozen_source(theme, layer_color_scale)?;
+        let pixelated = sampling == ImageSampling::Nearest;
+        let retain_deferred = !projection.has_callbacks();
+        let field = Arc::new(FrozenPixelImage {
+            width,
+            height,
+            sampling,
+            source,
+            mapping: FrozenPixelMapping::Nonlinear {
+                box_left,
+                box_top,
+                figure_height,
+                projection: Box::new(projection.clone()),
+                before_inv,
+                after_inv,
+                extent,
+                row0_at_ey1,
+            },
+        });
+        let ow = resolve_css_axis_pixels(box_w, width, false)? as usize;
+        let oh = resolve_css_axis_pixels(box_h, height, false)? as usize;
+        let data_uri = field.bake_png_data_uri(ow, oh, box_w, box_h)?;
+        Ok(crate::render::vector::CanonicalInlineImage {
+            data_uri,
+            x: box_left,
+            y: box_top,
+            width: box_w,
+            height: box_h,
+            pixelated,
+            transform: None,
+            deferred: retain_deferred.then_some(field),
+        })
     }
 
     #[expect(
@@ -884,9 +1048,12 @@ impl PixelData {
     }
 }
 
-fn scalar_domain(values: &[Option<f64>], scale: Option<&ContinuousColorScale>) -> (f64, f64) {
+fn scalar_domain_opt(
+    values: &[Option<f64>],
+    scale: Option<&ContinuousColorScale>,
+) -> Option<(f64, f64)> {
     if let Some(dom) = scale.and_then(ContinuousColorScale::get_domain) {
-        return dom.as_pair();
+        return Some(dom.as_pair());
     }
     let mut lo = f64::INFINITY;
     let mut hi = f64::NEG_INFINITY;
@@ -896,52 +1063,7 @@ fn scalar_domain(values: &[Option<f64>], scale: Option<&ContinuousColorScale>) -
             hi = hi.max(v);
         }
     }
-    if lo.is_finite() && hi.is_finite() {
-        (lo, hi)
-    } else {
-        (0.0, 1.0)
-    }
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss,
-    reason = "clamped grid indices <= 128"
-)]
-fn bilinear_scalar(
-    width: usize,
-    height: usize,
-    values: &[Option<f64>],
-    origin: ImageOrigin,
-    fx: f64,
-    fy: f64,
-) -> Option<f64> {
-    let x0 = fx.floor().clamp(0.0, (width - 1) as f64) as usize;
-    let x1 = (x0 + 1).min(width - 1);
-    let y0 = fy.floor().clamp(0.0, (height - 1) as f64) as usize;
-    let y1 = (y0 + 1).min(height - 1);
-    let wx = (fx - x0 as f64).clamp(0.0, 1.0);
-    let wy = (fy - y0 as f64).clamp(0.0, 1.0);
-    let sample = |r: usize, c: usize| -> Option<f64> {
-        let sr = match origin {
-            ImageOrigin::Upper => r,
-            ImageOrigin::Lower => height - 1 - r,
-        };
-        values[sr * width + c].filter(|v| v.is_finite())
-    };
-    let mut sum = 0.0;
-    let mut weight = 0.0;
-    for (r, ry) in [(y0, 1.0 - wy), (y1, wy)] {
-        for (c, rx) in [(x0, 1.0 - wx), (x1, wx)] {
-            if let Some(v) = sample(r, c) {
-                let w = rx * ry;
-                sum += v * w;
-                weight += w;
-            }
-        }
-    }
-    (weight > 1e-12).then_some(sum / weight)
+    (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
 }
 
 /// Invocation granularity of [`Element::custom`] (`01`).

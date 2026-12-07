@@ -390,6 +390,106 @@ impl ContinuousColors {
         self.extremes.missing
     }
 
+    /// Return a strictly callback-free clone safe to store inside a frozen `Output`.
+    ///
+    /// Built-in normalizations are already pure data and clone directly.
+    /// `Normalization::Function` is frozen once into `Normalization::ControlPoints`
+    /// by pinning unique in-domain observed samples (when compact) plus adaptive midpoint
+    /// subdivision over `[lo, hi]` so replay invokes zero user callbacks.
+    pub(crate) fn freeze_without_callbacks(&self, observed: &[Option<f64>]) -> Result<Self, Error> {
+        const UNIFORM_SEEDS: usize = 64;
+        const MAX_DEPTH: u8 = 12;
+        const TOL: f64 = 0.05 / 255.0;
+        const MAX_POINTS: usize = 16_384;
+        type IntervalTask = ((f64, f64), (f64, f64), u8);
+
+        if self.normalization.is_portable() {
+            return Ok(self.clone());
+        }
+        let domain = self.domain();
+        let (lo, hi) = domain;
+        if lo.to_bits() == hi.to_bits() {
+            let mut frozen = self.clone();
+            frozen.normalization = Normalization::Linear;
+            return Ok(frozen);
+        }
+        let mut xs: Vec<f64> = Vec::new();
+        xs.push(lo);
+        xs.push(hi);
+        for i in 1..UNIFORM_SEEDS {
+            #[expect(clippy::cast_precision_loss, reason = "small seed index <= 64")]
+            let frac = i as f64 / UNIFORM_SEEDS as f64;
+            xs.push(lo + (hi - lo) * frac);
+        }
+        let mut unique_obs: Vec<f64> = Vec::new();
+        for &v in observed.iter().flatten() {
+            if v > lo && v < hi && v.is_finite() {
+                unique_obs.push(v);
+            }
+        }
+        unique_obs.sort_by(f64::total_cmp);
+        unique_obs.dedup_by(|a, b| a.to_bits() == b.to_bits());
+        if unique_obs.len() <= 2048 {
+            xs.extend(unique_obs);
+        }
+        xs.sort_by(f64::total_cmp);
+        xs.dedup_by(|a, b| a.to_bits() == b.to_bits());
+
+        let eval_t = |x: f64| -> Result<f64, Error> {
+            let t = self.normalization.normalize_unclamped(domain, x)?;
+            if !t.is_finite() {
+                return Err(Error::Data(
+                    format!("custom normalization returned non-finite position {t} at {x}").into(),
+                ));
+            }
+            Ok(t.clamp(0.0, 1.0))
+        };
+
+        let mut pairs: Vec<(f64, f64)> = Vec::with_capacity(xs.len());
+        for x in xs {
+            crate::operation::checkpoint()?;
+            pairs.push((x, eval_t(x)?));
+        }
+        let mut refined: Vec<(f64, f64)> = Vec::new();
+        let mut stack: Vec<IntervalTask> = Vec::new();
+        for win in pairs.windows(2) {
+            stack.push((win[0], win[1], 0));
+            while let Some((p0, p1, depth)) = stack.pop() {
+                let mid_x = 0.5 * (p0.0 + p1.0);
+                if depth < MAX_DEPTH
+                    && mid_x > p0.0
+                    && mid_x < p1.0
+                    && refined.len() + stack.len() < MAX_POINTS
+                {
+                    let mid_t = eval_t(mid_x)?;
+                    let linear_t = 0.5 * (p0.1 + p1.1);
+                    if (mid_t - linear_t).abs() > TOL {
+                        let pm = (mid_x, mid_t);
+                        stack.push((pm, p1, depth + 1));
+                        stack.push((p0, pm, depth + 1));
+                        continue;
+                    }
+                }
+                refined.push(p0);
+            }
+        }
+        if let Some(&last) = pairs.last() {
+            refined.push(last);
+        }
+        let mut values = Vec::with_capacity(refined.len());
+        let mut positions = Vec::with_capacity(refined.len());
+        for (x, t) in refined {
+            values.push(x);
+            positions.push(t);
+        }
+        let mut frozen = self.clone();
+        frozen.normalization = Normalization::ControlPoints {
+            values: values.into(),
+            positions: positions.into(),
+        };
+        Ok(frozen)
+    }
+
     pub(crate) fn invert_or_linear(&self, t: f64) -> Result<f64, Error> {
         let (lo, hi) = self.domain();
         match &self.normalization {

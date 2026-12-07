@@ -1095,7 +1095,16 @@ fn extract_hit_shapes(
                 }
                 let active_clips: Vec<crate::elements::picking::PickClip> =
                     clips.iter().filter_map(Clone::clone).collect();
-                if let Ok(path) = Path2D::rect(img.x, img.y, img.width, img.height) {
+                let img_path = if let Some(mat) = img.transform {
+                    let c0 = mat.apply((0.0, 0.0));
+                    let c1 = mat.apply((img.width, 0.0));
+                    let c2 = mat.apply((img.width, img.height));
+                    let c3 = mat.apply((0.0, img.height));
+                    Path2D::from_points([c0, c1, c2, c3], true)
+                } else {
+                    Path2D::rect(img.x, img.y, img.width, img.height)
+                };
+                if let Ok(path) = img_path {
                     shapes.push(crate::elements::picking::PickHitShape {
                         element_index: 0,
                         pass_order: 0,
@@ -3069,38 +3078,24 @@ fn emit_element(
                         width: w,
                         height: h,
                         pixelated: *rendering == crate::composition::ImageRendering::CrispEdges,
+                        transform: None,
+                        deferred: None,
                     }));
                 }
             }
         }
         ElementKind::PixelImage { pixels } => {
-            let (ex0, ex1, ey0, ey1) = pixels.resolved_extent();
-            let c0 = eff_tf.resolve_css((ex0, ey0), frame);
-            let c1 = eff_tf.resolve_css((ex1, ey1), frame);
-            if let (Some(p0), Some(p1)) = (c0, c1) {
-                let left = p0.0.min(p1.0);
-                let top = p0.1.min(p1.1);
-                let w = (p1.0 - p0.0).abs();
-                let h = (p1.1 - p0.1).abs();
-                if w > 0.0 && h > 0.0 {
-                    let flip_x = p1.0 < p0.0;
-                    let flip_y = if eff_tf.y_increases_upward() {
-                        p1.1 > p0.1
-                    } else {
-                        p1.1 < p0.1
-                    };
-                    let asset = pixels.encode_png_asset(theme, flip_x, flip_y, Some((w, h)))?;
-                    let uri = asset.inline_data_uri((w, h))?;
-                    ops.push(DrawOp::Image(CanonicalInlineImage {
-                        data_uri: uri,
-                        x: left,
-                        y: top,
-                        width: w,
-                        height: h,
-                        pixelated: pixels.image_rendering()
-                            == crate::composition::ImageRendering::CrispEdges,
-                    }));
-                }
+            if let Some(img) = emit_pixel_image(
+                pixels,
+                el,
+                layer,
+                layer_scales,
+                &eff_tf,
+                frame,
+                panel_clip,
+                theme,
+            )? {
+                ops.push(DrawOp::Image(img));
             }
         }
         ElementKind::Group { children } => {
@@ -3307,8 +3302,16 @@ fn emit_element(
                         }
                         DrawOp::Image(img) => {
                             let mut next = img.clone();
-                            next.x += dx;
-                            next.y += dy;
+                            if let Some(mat) = next.transform {
+                                if let Ok(tr) = crate::coordinates::Affine2D::translate(dx, dy) {
+                                    if let Ok(shifted) = mat.then(tr) {
+                                        next.transform = Some(shifted);
+                                    }
+                                }
+                            } else {
+                                next.x += dx;
+                                next.y += dy;
+                            }
                             ops.push(DrawOp::Image(next));
                         }
                         DrawOp::Text(placed) => {
@@ -3336,6 +3339,330 @@ fn emit_element(
         ops.push(DrawOp::EndGroup);
     }
     Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "resolves exact 3-corner affine, rotated/sheared, panel-clipped, and nonlinear PixelData placements"
+)]
+fn emit_pixel_image(
+    pixels: &crate::elements::PixelData,
+    el: &Element,
+    layer: Option<&AuthoredLayer>,
+    layer_scales: Option<&AuthoredLayerScaleContext>,
+    eff_tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    panel_clip: PixelRect,
+    theme: &ResolvedTheme,
+) -> Result<Option<CanonicalInlineImage>> {
+    use crate::coordinates::Affine2D;
+    use crate::elements::ImageOrigin;
+
+    let (ex0, ex1, ey0, ey1) = pixels.resolved_extent();
+    if !ex0.is_finite() || !ex1.is_finite() || !ey0.is_finite() || !ey1.is_finite() {
+        return Err(Error::Data(
+            "PixelData extent coordinates must be finite".into(),
+        ));
+    }
+    if (ex1 - ex0) == 0.0 || (ey1 - ey0) == 0.0 {
+        return Ok(None);
+    }
+    let row0_at_ey1 =
+        matches!(pixels.image_origin(), ImageOrigin::Upper) == eff_tf.y_increases_upward();
+    let eff_clip = el.clip.as_ref().or_else(|| layer.map(|l| &l.clip));
+    let clip_to_panel = eff_clip.is_none_or(|c| matches!(c, DataClip::Panel));
+    let layer_scale = layer_scales.and_then(|s| s.continuous_color_scale.as_ref());
+
+    // Nonlinear coordinate/axis resampling: compute visible CSS box (including geometric
+    // probes for positive-domain scales such as log10 and inverse panel probes when zoomed
+    // strictly inside the image extent), then back-project exact pixel centers once.
+    if eff_tf.is_nonlinear_in(frame)
+        && eff_tf.is_pure_data_space()
+        && eff_tf.get_x_axis().is_none()
+        && eff_tf.get_y_axis().is_none()
+    {
+        if let Some(proj) = frame.projection {
+            let before_inv = match eff_tf.composed_before() {
+                Some(b) => Some(b.inverse().ok_or_else(|| {
+                    Error::Data("singular pre-projection Affine2D on nonlinear PixelData".into())
+                })?),
+                None => None,
+            };
+            let mut after = eff_tf.composed_after();
+            let sample_axis = |a: f64, b: f64| -> Vec<f64> {
+                const N: usize = 16;
+                let mut pts = Vec::with_capacity(N + 1 + N);
+                for i in 0..=N {
+                    #[expect(clippy::cast_precision_loss, reason = "small fixed probe index <= 16")]
+                    let t = i as f64 / N as f64;
+                    pts.push(a + (b - a) * t);
+                }
+                let lo = a.min(b);
+                let hi = a.max(b);
+                if hi > 0.0 && lo <= 0.0 {
+                    // Add positive interior log probes so negative/zero lower extent corner
+                    // does not hide the valid positive portion on log scales.
+                    let pos_lo = (hi * 1e-6).max(f64::MIN_POSITIVE);
+                    let r = (hi / pos_lo).ln();
+                    for i in 0..N {
+                        #[expect(
+                            clippy::cast_precision_loss,
+                            reason = "small fixed probe index < 16"
+                        )]
+                        let t = i as f64 / N as f64;
+                        pts.push(pos_lo * (r * t).exp());
+                    }
+                } else if lo > 0.0 && hi / lo > 4.0 {
+                    let r = (hi / lo).ln();
+                    for i in 1..N {
+                        #[expect(
+                            clippy::cast_precision_loss,
+                            reason = "small fixed probe index < 16"
+                        )]
+                        let t = i as f64 / N as f64;
+                        pts.push(lo * (r * t).exp());
+                    }
+                }
+                pts
+            };
+            let xs = sample_axis(ex0, ex1);
+            let ys = sample_axis(ey0, ey1);
+            let mut min_x = f64::INFINITY;
+            let mut min_y = f64::INFINITY;
+            let mut max_x = f64::NEG_INFINITY;
+            let mut max_y = f64::NEG_INFINITY;
+            for &x in &xs {
+                for &y in &ys {
+                    if let Some((cx, cy)) = eff_tf.resolve_css((x, y), frame) {
+                        if cx.is_finite() && cy.is_finite() {
+                            min_x = min_x.min(cx);
+                            min_y = min_y.min(cy);
+                            max_x = max_x.max(cx);
+                            max_y = max_y.max(cy);
+                        }
+                    }
+                }
+            }
+            {
+                let pc = panel_clip;
+                let p_left = pc.x0;
+                let p_top = frame.figure_height - pc.y1;
+                let p_w = (pc.x1 - pc.x0).max(0.0);
+                let p_h = (pc.y1 - pc.y0).max(0.0);
+                let after_inv_probe = after.and_then(Affine2D::inverse);
+                for iy in 0..=8_u8 {
+                    let ty = f64::from(iy) / 8.0;
+                    let cy = p_top + ty * p_h;
+                    for ix in 0..=8_u8 {
+                        let tx = f64::from(ix) / 8.0;
+                        let cx = p_left + tx * p_w;
+                        let c = after_inv_probe.map_or((cx, cy), |inv| inv.apply((cx, cy)));
+                        let py = frame.figure_height - c.1;
+                        if let Ok(inv_res) = proj.unproject_2d(c.0, py) {
+                            for raw in inv_res.points() {
+                                let p = before_inv
+                                    .map_or((raw[0], raw[1]), |binv| binv.apply((raw[0], raw[1])));
+                                let u = (p.0 - ex0) / (ex1 - ex0);
+                                let v = (p.1 - ey0) / (ey1 - ey0);
+                                if (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v) {
+                                    min_x = min_x.min(cx);
+                                    min_y = min_y.min(cy);
+                                    max_x = max_x.max(cx);
+                                    max_y = max_y.max(cy);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !min_x.is_finite() || !max_x.is_finite() || !min_y.is_finite() || !max_y.is_finite()
+            {
+                return Ok(None);
+            }
+            if let Some(deg) = el.rotation.filter(|d| d.is_finite() && *d != 0.0) {
+                let cx = 0.5 * (min_x + max_x);
+                let cy = 0.5 * (min_y + max_y);
+                let rot = Affine2D::translate(-cx, -cy)?
+                    .then(Affine2D::rotate_degrees(deg)?)?
+                    .then(Affine2D::translate(cx, cy)?)?;
+                let corners = [
+                    rot.apply((min_x, min_y)),
+                    rot.apply((max_x, min_y)),
+                    rot.apply((max_x, max_y)),
+                    rot.apply((min_x, max_y)),
+                ];
+                min_x = corners.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+                min_y = corners.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+                max_x = corners
+                    .iter()
+                    .map(|p| p.0)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                max_y = corners
+                    .iter()
+                    .map(|p| p.1)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                after = Some(match after {
+                    Some(prev) => prev.then(rot)?,
+                    None => rot,
+                });
+            }
+            if clip_to_panel {
+                let pc = panel_clip;
+                let c_top = frame.figure_height - pc.y1;
+                let c_bot = frame.figure_height - pc.y0;
+                min_x = min_x.max(pc.x0);
+                max_x = max_x.min(pc.x1);
+                min_y = min_y.max(c_top);
+                max_y = max_y.min(c_bot);
+            }
+            let bw = max_x - min_x;
+            let bh = max_y - min_y;
+            if bw <= 0.0 || bh <= 0.0 {
+                return Ok(None);
+            }
+            let after_inv = match after {
+                Some(a) => Some(a.inverse().ok_or_else(|| {
+                    Error::Data("singular post-projection Affine2D on nonlinear PixelData".into())
+                })?),
+                None => None,
+            };
+            return pixels
+                .encode_nonlinear_inline(
+                    theme,
+                    layer_scale,
+                    min_x,
+                    min_y,
+                    bw,
+                    bh,
+                    frame.figure_height,
+                    proj,
+                    before_inv,
+                    after_inv,
+                    (ex0, ex1, ey0, ey1),
+                    row0_at_ey1,
+                )
+                .map(Some);
+        }
+    }
+
+    // Affine placement via three ordered extent corners: row-0 top-left, row-0 top-right,
+    // and row-H bottom-left. Reversed axes, mirrored transforms, rotations, and shears
+    // are represented directly with zero loss of orientation.
+    let (y_row0, y_rowh) = if row0_at_ey1 { (ey1, ey0) } else { (ey0, ey1) };
+    let (Some(mut p_tl), Some(mut p_tr), Some(mut p_bl)) = (
+        eff_tf.resolve_css((ex0, y_row0), frame),
+        eff_tf.resolve_css((ex1, y_row0), frame),
+        eff_tf.resolve_css((ex0, y_rowh), frame),
+    ) else {
+        return Ok(None);
+    };
+    if let Some(deg) = el.rotation.filter(|d| d.is_finite() && *d != 0.0) {
+        let cx = 0.5 * (p_tr.0 + p_bl.0);
+        let cy = 0.5 * (p_tr.1 + p_bl.1);
+        let rot = Affine2D::translate(-cx, -cy)?
+            .then(Affine2D::rotate_degrees(deg)?)?
+            .then(Affine2D::translate(cx, cy)?)?;
+        p_tl = rot.apply(p_tl);
+        p_tr = rot.apply(p_tr);
+        p_bl = rot.apply(p_bl);
+    }
+    let u_vec = (p_tr.0 - p_tl.0, p_tr.1 - p_tl.1);
+    let v_vec = (p_bl.0 - p_tl.0, p_bl.1 - p_tl.1);
+    let det = u_vec.0 * v_vec.1 - u_vec.1 * v_vec.0;
+    if !det.is_finite() || det.abs() <= 1e-18 {
+        return Ok(None);
+    }
+    if u_vec.1.abs() <= 1e-12 && v_vec.0.abs() <= 1e-12 {
+        let mut left = p_tl.0.min(p_tr.0);
+        let mut top = p_tl.1.min(p_bl.1);
+        let mut w = u_vec.0.abs();
+        let mut h = v_vec.1.abs();
+        let (mut u_start, mut u_span) = if u_vec.0 < 0.0 {
+            (1.0, -1.0)
+        } else {
+            (0.0, 1.0)
+        };
+        let (mut v_start, mut v_span) = if v_vec.1 < 0.0 {
+            (1.0, -1.0)
+        } else {
+            (0.0, 1.0)
+        };
+        if clip_to_panel {
+            let pc = panel_clip;
+            let c_top = frame.figure_height - pc.y1;
+            let c_bot = frame.figure_height - pc.y0;
+            let right = left + w;
+            let bottom = top + h;
+            let cl = left.max(pc.x0);
+            let cr = right.min(pc.x1);
+            let ct = top.max(c_top);
+            let cb = bottom.min(c_bot);
+            if cr <= cl || cb <= ct {
+                return Ok(None);
+            }
+            if cl > left || cr < right {
+                let t0 = (cl - left) / w;
+                let t1 = (cr - left) / w;
+                u_start += t0 * u_span;
+                u_span *= t1 - t0;
+                left = cl;
+                w = cr - cl;
+            }
+            if ct > top || cb < bottom {
+                let t0 = (ct - top) / h;
+                let t1 = (cb - top) / h;
+                v_start += t0 * v_span;
+                v_span *= t1 - t0;
+                top = ct;
+                h = cb - ct;
+            }
+        }
+        pixels
+            .encode_affine_inline(
+                theme,
+                layer_scale,
+                left,
+                top,
+                w,
+                h,
+                u_start,
+                u_span,
+                v_start,
+                v_span,
+                None,
+            )
+            .map(Some)
+    } else {
+        let edge_u = u_vec.0.hypot(u_vec.1);
+        let edge_v = v_vec.0.hypot(v_vec.1);
+        if !edge_u.is_finite() || !edge_v.is_finite() || edge_u <= 0.0 || edge_v <= 0.0 {
+            return Ok(None);
+        }
+        let mat = Affine2D::matrix(
+            u_vec.0 / edge_u,
+            u_vec.1 / edge_u,
+            v_vec.0 / edge_v,
+            v_vec.1 / edge_v,
+            p_tl.0,
+            p_tl.1,
+        )?;
+        pixels
+            .encode_affine_inline(
+                theme,
+                layer_scale,
+                0.0,
+                0.0,
+                edge_u,
+                edge_v,
+                0.0,
+                1.0,
+                0.0,
+                1.0,
+                Some(mat),
+            )
+            .map(Some)
+    }
 }
 
 #[expect(

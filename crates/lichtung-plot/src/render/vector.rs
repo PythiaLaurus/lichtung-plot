@@ -84,4 +84,10 @@ pub(crate) struct CanonicalInlineImage {
     pub(crate) width: f64,
     pub(crate) height: f64,
     pub(crate) pixelated: bool,
+    /// Optional exact 2D affine mapping image-local `(0..width, 0..height)` to root CSS px
+    /// (set for rotated/sheared/axis-swapped placements; `None` emits plain `<image x y width height/>`).
+    pub(crate) transform: Option<Affine2D>,
+    /// Optional immutable, callback-free pixel field enabling exact single-stage binary64
+    /// sampling at arbitrary device resolution (`pixels()`, `encode("png")`, picking).
+    pub(crate) deferred: Option<std::sync::Arc<super::pixel_field::FrozenPixelImage>>,
 }

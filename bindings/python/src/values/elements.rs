@@ -1984,6 +1984,11 @@ impl PyPixelData {
                     )));
                 }
                 for c in ch {
+                    if c.is_instance_of::<pyo3::types::PyBool>() {
+                        return Err(PyTypeError::new_err(
+                            "rgba8 pixel channel must be an int in 0..=255, not bool",
+                        ));
+                    }
                     bytes.push(c.extract::<u8>()?);
                 }
             }

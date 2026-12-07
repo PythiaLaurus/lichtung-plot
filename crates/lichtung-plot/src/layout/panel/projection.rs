@@ -208,6 +208,17 @@ impl Projection {
             .is_some_and(|t| t.coordinates.is_some())
     }
 
+    /// True if any attached 1D axis scale or 2D coordinate system carries user callbacks.
+    #[must_use]
+    pub(crate) fn has_callbacks(&self) -> bool {
+        let Some(tr) = &self.transforms else {
+            return false;
+        };
+        tr.x_scale.is_function()
+            || tr.y_scale.is_function()
+            || tr.coordinates.as_ref().is_some_and(|c| c.has_callbacks())
+    }
+
     /// Invert a math-style canvas pixel position `(px, py)` through joint 2D coordinates
     /// and 1D scales, rejecting candidates inside open break intervals.
     #[allow(

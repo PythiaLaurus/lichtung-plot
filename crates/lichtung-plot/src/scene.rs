@@ -261,7 +261,11 @@ impl RenderedScene {
         } else {
             frame_svg(source, frame, None, None, Some(MAX_CONVERSION_SCENE_BYTES))?.into()
         };
-        let pixels = crate::render::svg_backend::rasterize_svg_bytes(&framed, target, &options)?;
+        let mut fields = std::collections::HashMap::new();
+        self.collect_inline_fields("", &mut fields);
+        let pixels = crate::render::svg_backend::rasterize_svg_bytes_with_fields(
+            &framed, target, &options, &fields,
+        )?;
         let (width, height) = (pixels.width(), pixels.height());
         let mut ink = None;
         for (y, row) in pixels
@@ -484,7 +488,22 @@ impl RenderedScene {
             None,
             Some(MAX_CONVERSION_SCENE_BYTES),
         )?;
-        crate::render::svg_backend::rasterize_svg_bytes(&outlined, target, options)
+        let mut fields = std::collections::HashMap::new();
+        self.collect_inline_fields("", &mut fields);
+        crate::render::svg_backend::rasterize_svg_bytes_with_fields(
+            &outlined, target, options, &fields,
+        )
+    }
+
+    pub(crate) fn collect_inline_fields(
+        &self,
+        prefix: &str,
+        out: &mut std::collections::HashMap<
+            String,
+            Arc<crate::render::pixel_field::FrozenPixelImage>,
+        >,
+    ) {
+        self.outline_plan.collect_inline_fields(prefix, out);
     }
     fn outlined_for_raster(&self, parser_limit: usize) -> Result<&[u8], Error> {
         let outlined = if let Some(bytes) = self.outlined_svg.get() {
