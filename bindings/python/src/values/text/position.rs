@@ -1,9 +1,46 @@
-//! Scalar authored data references required by data-direction orientation.
+//! Scalar authored and readback data references preserving exact scientific types.
 
+use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
 use super::{core, is_omitted, native_error, omitted};
+use crate::values::data::{
+    capture_axis_value, capture_key, date_object, key_object, PyDuration, PyTimestamp,
+};
+
+pub(in crate::values) fn data_coord_value_to_py(
+    py: Python<'_>,
+    coord: &core::coordinates::DataCoordinate,
+) -> PyResult<Py<PyAny>> {
+    if let Some(value) = coord.get_numeric_value() {
+        Ok(value.into_pyobject(py)?.into_any().unbind())
+    } else if let Some(value) = coord.get_date_value() {
+        date_object(py, value)
+    } else if let Some(value) = coord.get_instant_value() {
+        Ok(Py::new(
+            py,
+            PyTimestamp {
+                native: value.clone(),
+            },
+        )?
+        .into_any())
+    } else if let Some(value) = coord.get_duration_value() {
+        Ok(Py::new(py, PyDuration { native: value })?.into_any())
+    } else if let Some(value) = coord.get_category_value() {
+        Ok(value.into_pyobject(py)?.into_any().unbind())
+    } else if let Some(key) = coord.get_key_value() {
+        key_object(py, key)
+    } else if let Some((cat, ser)) = coord.get_key_series_value() {
+        Ok(
+            PyTuple::new(py, [key_object(py, cat)?, key_object(py, ser)?])?
+                .into_any()
+                .unbind(),
+        )
+    } else {
+        unreachable!("a native DataCoordinate has one branch")
+    }
+}
 
 #[pyclass(
     name = "DataCoordinate",
@@ -20,7 +57,9 @@ pub(in crate::values) struct PyDataCoordinate {
 #[pymethods]
 impl PyDataCoordinate {
     #[staticmethod]
-    fn numeric(value: f64) -> PyResult<Self> {
+    fn numeric(
+        #[pyo3(from_py_with = crate::input::numeric_argument)] value: f64,
+    ) -> PyResult<Self> {
         Ok(Self {
             native: core::coordinates::DataCoordinate::numeric(value).map_err(native_error)?,
         })
@@ -34,9 +73,60 @@ impl PyDataCoordinate {
     }
 
     #[staticmethod]
+    fn key(raw: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: core::coordinates::DataCoordinate::key(capture_key(raw)?),
+        })
+    }
+
+    #[staticmethod]
     fn category_series(category: String, series: String) -> Self {
         Self {
             native: core::coordinates::DataCoordinate::category_series(category, series),
+        }
+    }
+
+    #[staticmethod]
+    fn key_series(category: &Bound<'_, PyAny>, series: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: core::coordinates::DataCoordinate::key_series(
+                capture_key(category)?,
+                capture_key(series)?,
+            ),
+        })
+    }
+
+    #[staticmethod]
+    fn date(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        match capture_axis_value(value)? {
+            core::coordinates::AxisValue::Date(d) => Ok(Self {
+                native: core::coordinates::DataCoordinate::date(d),
+            }),
+            _ => Err(PyTypeError::new_err("expected datetime.date")),
+        }
+    }
+
+    #[staticmethod]
+    fn instant(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        match capture_axis_value(value)? {
+            core::coordinates::AxisValue::Instant(ts) => Ok(Self {
+                native: core::coordinates::DataCoordinate::instant(ts),
+            }),
+            _ => Err(PyTypeError::new_err(
+                "expected Timestamp or timezone-aware datetime",
+            )),
+        }
+    }
+
+    #[staticmethod]
+    fn duration(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        match capture_axis_value(value)? {
+            core::coordinates::AxisValue::Duration(dur) => Ok(Self {
+                native: core::coordinates::DataCoordinate::duration(dur),
+            }),
+            _ => Err(PyTypeError::new_err(
+                "expected Duration or datetime.timedelta",
+            )),
         }
     }
 
@@ -44,28 +134,28 @@ impl PyDataCoordinate {
     fn kind(&self) -> &'static str {
         if self.native.get_numeric_value().is_some() {
             "numeric"
+        } else if self.native.get_date_value().is_some() {
+            "date"
+        } else if self.native.get_instant_value().is_some() {
+            "instant"
+        } else if self.native.get_duration_value().is_some() {
+            "duration"
         } else if self.native.get_category_value().is_some() {
             "category"
+        } else if self.native.get_key_value().is_some() {
+            "key"
         } else if self.native.get_category_series_value().is_some() {
             "category_series"
+        } else if self.native.get_key_series_value().is_some() {
+            "key_series"
         } else {
             unreachable!("a native coordinate has one authored branch")
         }
     }
 
     #[getter]
-    fn value<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        if let Some(value) = self.native.get_numeric_value() {
-            Ok(value.into_pyobject(py)?.into_any())
-        } else if let Some(value) = self.native.get_category_value() {
-            Ok(value.into_pyobject(py)?.into_any())
-        } else {
-            let value = self
-                .native
-                .get_category_series_value()
-                .expect("a native coordinate has one authored branch");
-            Ok(value.into_pyobject(py)?.into_any())
-        }
+    fn value(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        data_coord_value_to_py(py, &self.native)
     }
 
     #[pyo3(signature = (*, value = omitted()),
@@ -76,12 +166,28 @@ impl PyDataCoordinate {
             return Ok(self.clone());
         }
         if self.native.get_numeric_value().is_some() {
-            Self::numeric(value.extract()?)
+            Self::numeric(crate::input::numeric_argument(value)?)
+        } else if self.native.get_date_value().is_some() {
+            Self::date(value)
+        } else if self.native.get_instant_value().is_some() {
+            Self::instant(value)
+        } else if self.native.get_duration_value().is_some() {
+            Self::duration(value)
         } else if self.native.get_category_value().is_some() {
             Ok(Self::category(value.extract()?))
-        } else {
+        } else if self.native.get_key_value().is_some() {
+            Self::key(value)
+        } else if self.native.get_category_series_value().is_some() {
             let (category, series) = value.cast::<PyTuple>()?.extract::<(String, String)>()?;
             Ok(Self::category_series(category, series))
+        } else {
+            let tuple = value.cast::<PyTuple>()?;
+            if tuple.len() != 2 {
+                return Err(PyTypeError::new_err(
+                    "key_series value must be a 2-tuple (category, series)",
+                ));
+            }
+            Self::key_series(&tuple.get_item(0)?, &tuple.get_item(1)?)
         }
     }
 }
@@ -94,8 +200,8 @@ impl PyDataCoordinate {
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct PyDataPosition {
-    pub(super) native: core::coordinates::DataPosition,
+pub(in crate::values) struct PyDataPosition {
+    pub(in crate::values) native: core::coordinates::DataPosition,
 }
 
 #[pymethods]

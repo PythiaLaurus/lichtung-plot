@@ -3750,6 +3750,95 @@
             "series"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "$ref": "#/$defs/RawKey"
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "category_key": {
+              "$ref": "#/$defs/RawKey"
+            },
+            "series_key": {
+              "$ref": "#/$defs/RawKey"
+            }
+          },
+          "required": [
+            "category_key",
+            "series_key"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "date": {
+              "$ref": "#/$defs/String"
+            }
+          },
+          "required": [
+            "date"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fold": {
+              "$ref": "#/$defs/Option_u32"
+            },
+            "offset_seconds": {
+              "$ref": "#/$defs/Option_i32"
+            },
+            "timestamp": {
+              "$ref": "#/$defs/String"
+            },
+            "timezone": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/String"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "offset_seconds": {
+                      "$ref": "#/$defs/i32"
+                    }
+                  },
+                  "required": [
+                    "offset_seconds"
+                  ],
+                  "type": "object"
+                }
+              ]
+            }
+          },
+          "required": [
+            "timestamp"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "duration_ns": {
+              "$ref": "#/$defs/String"
+            }
+          },
+          "required": [
+            "duration_ns"
+          ],
+          "type": "object"
         }
       ]
     },

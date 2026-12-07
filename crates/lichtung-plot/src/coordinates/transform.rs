@@ -15,11 +15,11 @@ use crate::{Color, Error, Result, Text};
 
 /// Five-outcome inverse query result for arbitrary joint 2D projections.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Inverse2D {
+pub enum Inverse2D<P = [f64; 2]> {
     /// One unique valid source coordinate inside the declared domain.
-    Unique([f64; 2]),
+    Unique(P),
     /// Multiple distinct valid source coordinates (e.g. folded projection branches).
-    Multiple(Vec<[f64; 2]>),
+    Multiple(Vec<P>),
     /// Continuous family of valid source coordinates (e.g. degenerate pole).
     Continuous,
     /// No valid source coordinate maps to the queried plane point.
@@ -28,13 +28,28 @@ pub enum Inverse2D {
     Unsupported,
 }
 
-impl Inverse2D {
+impl<P> Inverse2D<P> {
     /// Construct a unique preimage result.
     #[must_use]
-    pub const fn one(point: [f64; 2]) -> Self {
+    pub const fn one(point: P) -> Self {
         Self::Unique(point)
     }
 
+    /// Return the resolved candidate points (`0` for `None`/`Unsupported`/`Continuous`).
+    #[must_use]
+    pub fn points(&self) -> Vec<P>
+    where
+        P: Clone,
+    {
+        match self {
+            Self::Unique(p) => vec![p.clone()],
+            Self::Multiple(pts) => pts.clone(),
+            Self::Continuous | Self::None | Self::Unsupported => Vec::new(),
+        }
+    }
+}
+
+impl Inverse2D<[f64; 2]> {
     /// Normalize a list of candidate preimages, deduplicating coincident points (`<= 1e-10`).
     #[must_use]
     pub fn many(points: Vec<[f64; 2]>) -> Self {
@@ -56,14 +71,54 @@ impl Inverse2D {
             _ => Self::Multiple(unique),
         }
     }
+}
 
-    /// Return the resolved finite candidate points (`0` for `None`/`Unsupported`/`Continuous`).
+impl Inverse2D<crate::coordinates::DataPosition> {
+    /// Normalize typed [`crate::coordinates::DataPosition`] candidate preimages, deduplicating
+    /// exact equal non-numeric coordinates and coincident numeric coordinates (`<= 1e-10`).
     #[must_use]
-    pub fn points(&self) -> Vec<[f64; 2]> {
+    pub fn many_positions(points: Vec<crate::coordinates::DataPosition>) -> Self {
+        fn same_coord(
+            a: &crate::coordinates::DataCoordinate,
+            b: &crate::coordinates::DataCoordinate,
+        ) -> bool {
+            match (a.get_numeric_value(), b.get_numeric_value()) {
+                (Some(x), Some(y)) => (x - y).abs() <= 1e-10,
+                (None, None) => a == b,
+                _ => false,
+            }
+        }
+        let mut unique: Vec<crate::coordinates::DataPosition> = Vec::new();
+        for p in points {
+            if !unique
+                .iter()
+                .any(|q| same_coord(q.get_x(), p.get_x()) && same_coord(q.get_y(), p.get_y()))
+            {
+                unique.push(p);
+            }
+        }
+        match unique.len() {
+            0 => Self::None,
+            1 => Self::Unique(unique.remove(0)),
+            _ => Self::Multiple(unique),
+        }
+    }
+
+    /// Project a pure-numeric inverse result to `Inverse2D<[f64; 2]>`.
+    #[must_use]
+    pub fn as_numeric(&self) -> Option<Inverse2D<[f64; 2]>> {
         match self {
-            Self::Unique(p) => vec![*p],
-            Self::Multiple(pts) => pts.clone(),
-            Self::Continuous | Self::None | Self::Unsupported => Vec::new(),
+            Self::Unique(p) => Some(Inverse2D::Unique(p.as_numeric()?)),
+            Self::Multiple(pts) => {
+                let mut out = Vec::with_capacity(pts.len());
+                for p in pts {
+                    out.push(p.as_numeric()?);
+                }
+                Some(Inverse2D::Multiple(out))
+            }
+            Self::Continuous => Some(Inverse2D::Continuous),
+            Self::None => Some(Inverse2D::None),
+            Self::Unsupported => Some(Inverse2D::Unsupported),
         }
     }
 }

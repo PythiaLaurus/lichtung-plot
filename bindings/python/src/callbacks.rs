@@ -442,7 +442,11 @@ pub(crate) fn curvilinear_functions(
                     if let Ok(inv) =
                         res.extract::<PyRef<'_, crate::values::numeric::coords::PyInverse2D>>()
                     {
-                        return Ok(inv.native.clone());
+                        return inv.to_numeric().ok_or_else(|| {
+                            PyTypeError::new_err(
+                                "coordinate inverse callback must return a numeric Inverse2D",
+                            )
+                        });
                     }
                     if let Ok((u, v)) = extract_pair_no_bool(&res, "expected numeric (u, v) pair") {
                         return Ok(core::coordinates::Inverse2D::Unique([u, v]));

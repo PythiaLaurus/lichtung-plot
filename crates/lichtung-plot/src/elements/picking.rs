@@ -226,12 +226,29 @@ impl Hit {
     }
 }
 
+/// Axis coordinate family for a captured panel projection in [`PickFrame`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickAxisKind {
+    /// Continuous numeric axis (`f64`).
+    Numeric,
+    /// Gregorian calendar day axis ([`crate::data::Date`]).
+    Date,
+    /// Exact UTC instant axis ([`crate::data::Timestamp`]).
+    Instant,
+    /// Exact signed elapsed duration axis ([`crate::data::Duration`]).
+    Duration,
+    /// Discrete ordered raw-key category axis ([`crate::data::RawKey`]).
+    Categorical,
+}
+
 /// Captured projection for one panel in a [`PickFrame`].
 #[derive(Debug, Clone)]
 pub(crate) struct PanelProjectionRecord {
     pub(crate) panel: PanelPath,
     pub(crate) projection: Projection,
     pub(crate) root_height: f64,
+    pub(crate) temporal: [Option<crate::coordinates::time::PreparedTemporalAxis>; 2],
+    pub(crate) categories: [Option<Vec<(crate::data::RawKey, f64)>>; 2],
 }
 
 /// Per-render collector stored inside `OperationContext` only during `render_for_picking()`.
@@ -276,6 +293,8 @@ impl PickCollector {
         panel: &PanelPath,
         projection: Projection,
         root_height: f64,
+        temporal: [Option<crate::coordinates::time::PreparedTemporalAxis>; 2],
+        categories: [Option<Vec<(crate::data::RawKey, f64)>>; 2],
         layer_order: Vec<LayerSlot>,
     ) {
         let bucket = self.panels.entry(panel.clone()).or_default();
@@ -283,6 +302,8 @@ impl PickCollector {
             panel: panel.clone(),
             projection,
             root_height,
+            temporal,
+            categories,
         });
         bucket.layer_order = layer_order;
     }
@@ -295,10 +316,18 @@ impl PickCollector {
         layer_order: Vec<LayerSlot>,
     ) {
         let bucket = self.panels.entry(panel.clone()).or_default();
+        let (temporal, categories) = bucket
+            .projection
+            .take()
+            .map_or(([None, None], [None, None]), |prev| {
+                (prev.temporal, prev.categories)
+            });
         bucket.projection = Some(PanelProjectionRecord {
             panel: panel.clone(),
             projection,
             root_height,
+            temporal,
+            categories,
         });
         bucket.primary_owners.clear();
         bucket.layer_order = layer_order;
@@ -579,46 +608,228 @@ impl PickFrame {
         }
     }
 
-    /// Project a 2D data coordinate `(x, y)` to top-down CSS pixels in the unique panel.
-    pub fn project(&self, point: (f64, f64)) -> Result<Option<(f64, f64)>> {
-        self.project_with(None, point)
+    /// Return the actual coordinate kinds `[x_kind, y_kind]` for `panel` (or the unique panel).
+    pub fn axis_kinds(&self, panel: Option<&PanelPath>) -> Result<[PickAxisKind; 2]> {
+        let rec = self.resolve_projection(panel)?;
+        Ok(std::array::from_fn(|side| {
+            if let Some(temp) = &rec.temporal[side] {
+                match temp.kind {
+                    crate::coordinates::time::TemporalKind::Date => PickAxisKind::Date,
+                    crate::coordinates::time::TemporalKind::Instant => PickAxisKind::Instant,
+                    crate::coordinates::time::TemporalKind::Duration => PickAxisKind::Duration,
+                }
+            } else if rec.categories[side].is_some() {
+                PickAxisKind::Categorical
+            } else {
+                PickAxisKind::Numeric
+            }
+        }))
     }
 
-    /// Project a 2D data coordinate `(x, y)` to top-down CSS pixels in `panel`.
-    pub fn project_in(&self, panel: &PanelPath, point: (f64, f64)) -> Result<Option<(f64, f64)>> {
-        self.project_with(Some(panel), point)
+    /// Project a typed 2D scientific coordinate (e.g. `(f64, f64)`, `(Timestamp, f64)`,
+    /// `(RawKey, f64)`, or [`DataPosition`]) to top-down CSS pixels in the unique panel.
+    pub fn project(
+        &self,
+        point: impl crate::coordinates::IntoDataPosition,
+    ) -> Result<Option<(f64, f64)>> {
+        self.project_with(None, &point.into_data_position()?)
+    }
+
+    /// Project a typed 2D scientific coordinate to top-down CSS pixels in `panel`.
+    pub fn project_in(
+        &self,
+        panel: &PanelPath,
+        point: impl crate::coordinates::IntoDataPosition,
+    ) -> Result<Option<(f64, f64)>> {
+        self.project_with(Some(panel), &point.into_data_position()?)
+    }
+
+    fn resolve_side_coord(
+        rec: &PanelProjectionRecord,
+        side: usize,
+        coord: &crate::coordinates::DataCoordinate,
+    ) -> Result<Option<f64>> {
+        use crate::coordinates::time::TemporalKind;
+        use crate::text::position::DataValue;
+        let axis_name = if side == 0 { "x-axis" } else { "y-axis" };
+        if let Some(temp) = &rec.temporal[side] {
+            let raw = match (&coord.0, temp.kind) {
+                (DataValue::Date(d), TemporalKind::Date) => i128::from(d.days_since_epoch()),
+                (DataValue::Instant(ts), TemporalKind::Instant) => ts.unix_ns(),
+                (DataValue::Duration(dur), TemporalKind::Duration) => dur.nanoseconds(),
+                _ => {
+                    return Err(Error::Data(
+                        format!(
+                            "project {axis_name}: expected {} coordinate matching the actual temporal axis",
+                            temp.kind.label()
+                        )
+                        .into(),
+                    ));
+                }
+            };
+            return Ok(Some(temp.to_display(raw)?));
+        }
+        if let Some(cats) = &rec.categories[side] {
+            return match &coord.0 {
+                DataValue::Category(key) => Ok(cats
+                    .iter()
+                    .find_map(|(hk, pos)| (hk == key.as_ref()).then_some(*pos))),
+                _ => Err(Error::Data(
+                    format!("project {axis_name}: expected categorical key coordinate matching the actual axis").into(),
+                )),
+            };
+        }
+        match &coord.0 {
+            DataValue::Numeric(v) => Ok(Some(v.get())),
+            _ => Err(Error::Data(
+                format!("project {axis_name}: expected finite numeric coordinate matching the actual axis").into(),
+            )),
+        }
+    }
+
+    fn unproject_side_coord(
+        rec: &PanelProjectionRecord,
+        side: usize,
+        display: f64,
+    ) -> Result<Option<crate::coordinates::DataCoordinate>> {
+        use crate::coordinates::time::TemporalKind;
+        use crate::coordinates::DataCoordinate;
+        if !display.is_finite() {
+            return Ok(None);
+        }
+        if let Some(temp) = &rec.temporal[side] {
+            let Some(mut raw) = temp.display_to_nearest_exact(display) else {
+                return Ok(None);
+            };
+            if let Ok((lo_d, hi_d)) = temp.display_extent() {
+                let eps = (hi_d - lo_d).abs().max(1.0) * 1e-12;
+                if display >= lo_d - eps && display <= hi_d + eps {
+                    raw = raw.clamp(temp.lower, temp.upper);
+                }
+            }
+            let coord = match temp.kind {
+                TemporalKind::Date => {
+                    let days = i64::try_from(raw)
+                        .map_err(|_| Error::Data("unprojected date overflows range".into()))?;
+                    DataCoordinate::date(crate::data::Date::from_days_since_epoch(days)?)
+                }
+                TemporalKind::Instant => {
+                    DataCoordinate::instant(crate::data::Timestamp::from_unix_ns(raw)?)
+                }
+                TemporalKind::Duration => {
+                    DataCoordinate::duration(crate::data::Duration::from_nanos(raw))
+                }
+            };
+            return Ok(Some(coord));
+        }
+        if let Some(cats) = &rec.categories[side] {
+            if cats.is_empty() {
+                return Ok(None);
+            }
+            // Pick nearest category slot center within half-band width (supports non-uniform tracks).
+            let mut best: Option<(usize, f64)> = None;
+            for (idx, (_, pos)) in cats.iter().enumerate() {
+                let dist = (display - *pos).abs();
+                if best.is_none_or(|(_, bd)| dist < bd) {
+                    best = Some((idx, dist));
+                }
+            }
+            let Some((idx, dist)) = best else {
+                return Ok(None);
+            };
+            let mut half_band = 0.5_f64;
+            if cats.len() > 1 {
+                let center = cats[idx].1;
+                let nearest_neighbor = cats
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| *j != idx)
+                    .map(|(_, (_, p))| (p - center).abs())
+                    .fold(f64::INFINITY, f64::min);
+                if nearest_neighbor.is_finite() && nearest_neighbor > 0.0 {
+                    half_band = (nearest_neighbor * 0.5).max(0.5);
+                }
+            }
+            if dist <= half_band + 1e-9 {
+                return Ok(Some(DataCoordinate::key(cats[idx].0.clone())));
+            }
+            return Ok(None);
+        }
+        Ok(Some(DataCoordinate::numeric(display)?))
     }
 
     fn project_with(
         &self,
         panel: Option<&PanelPath>,
-        point: (f64, f64),
+        point: &DataPosition,
     ) -> Result<Option<(f64, f64)>> {
-        if !point.0.is_finite() || !point.1.is_finite() {
+        let rec = self.resolve_projection(panel)?;
+        let Some(dx) = Self::resolve_side_coord(rec, 0, point.get_x())? else {
+            return Ok(None);
+        };
+        let Some(dy) = Self::resolve_side_coord(rec, 1, point.get_y())? else {
+            return Ok(None);
+        };
+        if !dx.is_finite() || !dy.is_finite() {
             return Err(Error::Data("project point must be finite".into()));
         }
-        let rec = self.resolve_projection(panel)?;
         Ok(rec
             .projection
-            .project_checked(point.0, point.1)
+            .project_checked(dx, dy)
             .map(|(px, py_up)| (px, rec.root_height - py_up)))
     }
 
-    /// Invert a top-down CSS pixel position back to data space (`Inverse2D`) in the unique panel.
-    pub fn unproject(&self, css: (f64, f64)) -> Result<Inverse2D> {
+    /// Invert a top-down CSS pixel position back to typed scientific data space
+    /// (`Inverse2D<DataPosition>`) in the unique panel.
+    pub fn unproject(&self, css: (f64, f64)) -> Result<Inverse2D<DataPosition>> {
         self.unproject_with(None, css)
     }
 
-    /// Invert a top-down CSS pixel position back to data space (`Inverse2D`) in `panel`.
-    pub fn unproject_in(&self, panel: &PanelPath, css: (f64, f64)) -> Result<Inverse2D> {
+    /// Invert a top-down CSS pixel position back to typed scientific data space
+    /// (`Inverse2D<DataPosition>`) in `panel`.
+    pub fn unproject_in(
+        &self,
+        panel: &PanelPath,
+        css: (f64, f64),
+    ) -> Result<Inverse2D<DataPosition>> {
         self.unproject_with(Some(panel), css)
     }
 
-    fn unproject_with(&self, panel: Option<&PanelPath>, css: (f64, f64)) -> Result<Inverse2D> {
+    fn unproject_with(
+        &self,
+        panel: Option<&PanelPath>,
+        css: (f64, f64),
+    ) -> Result<Inverse2D<DataPosition>> {
         if !css.0.is_finite() || !css.1.is_finite() {
             return Err(Error::Data("unproject point must be finite".into()));
         }
         let rec = self.resolve_projection(panel)?;
-        rec.projection.unproject_2d(css.0, rec.root_height - css.1)
+        let raw = rec
+            .projection
+            .unproject_2d(css.0, rec.root_height - css.1)?;
+        let convert = |xy: [f64; 2]| -> Result<Option<DataPosition>> {
+            let Some(cx) = Self::unproject_side_coord(rec, 0, xy[0])? else {
+                return Ok(None);
+            };
+            let Some(cy) = Self::unproject_side_coord(rec, 1, xy[1])? else {
+                return Ok(None);
+            };
+            Ok(Some(DataPosition::new(cx, cy)))
+        };
+        match raw {
+            Inverse2D::Unique(xy) => Ok(convert(xy)?.map_or(Inverse2D::None, Inverse2D::Unique)),
+            Inverse2D::Multiple(pts) => {
+                let mut out = Vec::with_capacity(pts.len());
+                for xy in pts {
+                    if let Some(pos) = convert(xy)? {
+                        out.push(pos);
+                    }
+                }
+                Ok(Inverse2D::many_positions(out))
+            }
+            Inverse2D::Continuous => Ok(Inverse2D::Continuous),
+            Inverse2D::None => Ok(Inverse2D::None),
+            Inverse2D::Unsupported => Ok(Inverse2D::Unsupported),
+        }
     }
 }

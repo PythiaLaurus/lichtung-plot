@@ -77,6 +77,64 @@ pub(crate) struct PrimaryMarkTag {
     pub(crate) is_chrome: bool,
 }
 
+fn resolve_exact_tag_data_position(
+    source: &PlotDescription,
+    row_slot: Option<usize>,
+    fallback: Option<&DataPosition>,
+) -> Option<DataPosition> {
+    use crate::coordinates::DataCoordinate;
+    use crate::data::AxisValues;
+    let Some(row) = row_slot else {
+        return fallback.cloned();
+    };
+    let resolve_side = |is_x: bool, fb: Option<&DataCoordinate>| -> Option<DataCoordinate> {
+        if let Some(axis_vals) = source.temporal_axis_values(is_x) {
+            return match axis_vals {
+                AxisValues::Date(dv) => Some(DataCoordinate::date(dv.get(row).flatten()?)),
+                AxisValues::Instant(tv) => {
+                    Some(DataCoordinate::instant(tv.get(row).flatten()?.clone()))
+                }
+                AxisValues::Duration(duv) => {
+                    Some(DataCoordinate::duration(duv.get(row).flatten()?))
+                }
+                _ => fb.cloned(),
+            };
+        }
+        if let Some(cat_col) = source.automatic_axis_category_values(source.kind(), is_x) {
+            if let Some(key) = cat_col.key_at(row) {
+                return Some(DataCoordinate::key(key));
+            }
+        }
+        if let Some(c) = fb {
+            return Some(c.clone());
+        }
+        let col_name = if is_x { source.x_col() } else { source.y_col() };
+        if let Some(crate::data::DataColumn::Numeric(nv)) =
+            col_name.and_then(|name| source.data_column(name))
+        {
+            return DataCoordinate::numeric(nv.get(row).flatten()?).ok();
+        }
+        None
+    };
+    let fb_x = fallback.map(DataPosition::get_x);
+    let fb_y = fallback.map(DataPosition::get_y);
+    if fallback.is_none()
+        && !matches!(
+            source.kind(),
+            crate::plots::PlotKind::Scatter
+                | crate::plots::PlotKind::Line
+                | crate::plots::PlotKind::Trajectory
+                | crate::plots::PlotKind::LinePath
+        )
+    {
+        return None;
+    }
+    Some(DataPosition::new(
+        resolve_side(true, fb_x)?,
+        resolve_side(false, fb_y)?,
+    ))
+}
+
 impl PrimaryMarkTag {
     #[must_use]
     pub(crate) const fn role(role: ElementRole) -> Self {
@@ -952,6 +1010,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
             }
         });
         let source_rows = tag.row_id.and_then(|id| SourceRows::new([id]).ok());
+        let data_position =
+            resolve_exact_tag_data_position(self.source, tag.row_slot, tag.data_pos.as_ref());
         let el = PickedElement {
             frame_id: FrameId::new(),
             panel: panel.clone(),
@@ -962,7 +1022,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             reference: selected_ref,
             member_key: tag.member_key.clone(),
             source_rows,
-            data_position: tag.data_pos.clone(),
+            data_position,
             draw_order: 0,
             ink_bounds: None,
             visible_bounds: None,

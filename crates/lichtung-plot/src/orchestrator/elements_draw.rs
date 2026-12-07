@@ -1850,25 +1850,47 @@ fn emit_element_captured(
                                                 .as_ref()
                                                 .and_then(|sr| sr.get(row_idx))
                                         });
+                                        let coord_at = |vals: &crate::data::AxisValues| {
+                                            use crate::coordinates::DataCoordinate;
+                                            match vals {
+                                                crate::data::AxisValues::Numeric(nv) => {
+                                                    DataCoordinate::numeric(
+                                                        nv.get(row_idx).flatten()?,
+                                                    )
+                                                    .ok()
+                                                }
+                                                crate::data::AxisValues::Date(dv) => {
+                                                    Some(DataCoordinate::date(
+                                                        dv.get(row_idx).flatten()?,
+                                                    ))
+                                                }
+                                                crate::data::AxisValues::Instant(tv) => {
+                                                    Some(DataCoordinate::instant(
+                                                        tv.get(row_idx).flatten()?.clone(),
+                                                    ))
+                                                }
+                                                crate::data::AxisValues::Duration(duv) => {
+                                                    Some(DataCoordinate::duration(
+                                                        duv.get(row_idx).flatten()?,
+                                                    ))
+                                                }
+                                                crate::data::AxisValues::Category(cv) => {
+                                                    Some(DataCoordinate::key(cv.key_at(row_idx)?))
+                                                }
+                                                crate::data::AxisValues::Keys(kv) => {
+                                                    Some(DataCoordinate::key(
+                                                        kv.get(row_idx).flatten()?.clone(),
+                                                    ))
+                                                }
+                                            }
+                                        };
                                         let data_pos = layer
                                             .x
                                             .as_ref()
-                                            .and_then(|ax| ax.as_numeric())
-                                            .and_then(|nv| nv.get(row_idx).flatten())
-                                            .zip(
-                                                layer
-                                                    .y
-                                                    .as_ref()
-                                                    .and_then(|ay| ay.as_numeric())
-                                                    .and_then(|nv| nv.get(row_idx).flatten()),
-                                            )
-                                            .and_then(|(xv, yv)| {
-                                                Some(crate::coordinates::DataPosition::new(
-                                                    crate::coordinates::DataCoordinate::numeric(xv)
-                                                        .ok()?,
-                                                    crate::coordinates::DataCoordinate::numeric(yv)
-                                                        .ok()?,
-                                                ))
+                                            .and_then(coord_at)
+                                            .zip(layer.y.as_ref().and_then(coord_at))
+                                            .map(|(x, y)| {
+                                                crate::coordinates::DataPosition::new(x, y)
                                             });
                                         let row_ref = resolved_id.map_or_else(
                                             || decl_ref.row_slot(row_idx),

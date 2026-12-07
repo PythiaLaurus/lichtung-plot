@@ -19,6 +19,43 @@ impl ReferenceAxis {
     }
 }
 
+fn find_category_index(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    categories: &crate::orchestrator::registration::PreparedCategorySource,
+    side: usize,
+    key: &crate::data::RawKey,
+) -> Option<usize> {
+    let orig_col = registered
+        .source
+        .automatic_axis_category_values(registered.source.kind(), side == 0);
+    categories.raw.iter().enumerate().find_map(|(idx, raw)| {
+        let matched = orig_col
+            .and_then(|col| col.key_for_level(raw))
+            .is_some_and(|k| k == *key)
+            || matches!(key, crate::data::RawKey::String(s) if s == raw);
+        matched.then_some(idx)
+    })
+}
+
+fn resolve_series_token<'a>(
+    registered: &'a crate::orchestrator::registration::PlotRegistration<'_>,
+    series: &'a crate::data::RawKey,
+) -> Option<String> {
+    if let Some(col) = registered.source.color_category_values() {
+        for i in 0..col.len() {
+            if let (Some(tok), Some(k)) = (col.get(i).flatten(), col.key_at(i)) {
+                if k == *series {
+                    return Some(tok.to_owned());
+                }
+            }
+        }
+    }
+    match series {
+        crate::data::RawKey::String(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
 pub(crate) fn resolve(
     position: &TextPosition,
     reference: &crate::text::orientation::TextReferenceResolver<'_, '_>,
@@ -52,7 +89,9 @@ pub(crate) fn resolve(
                     })?;
                     let index = axes
                         .categories(side)
-                        .and_then(|categories| categories.raw.iter().position(|label| label == raw))
+                        .and_then(|categories| {
+                            find_category_index(registered, categories, side, raw)
+                        })
                         .ok_or_else(|| {
                             Error::Data(
                                 format!(
@@ -110,6 +149,10 @@ pub(crate) fn point(reference: [ReferenceAxis; 2], panel: PixelRect) -> Point2D 
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "resolves numeric, Date, Instant, Duration, RawKey category, and positioned series coordinates"
+)]
 pub(crate) fn data(
     coordinate: &DataCoordinate,
     side: usize,
@@ -121,11 +164,21 @@ pub(crate) fn data(
         .coordinate()
         .ok_or_else(|| Error::Render("data text reference requires prepared actual axes".into()))?;
     let categories = axes.categories(side);
+    let temporal = axes.sources()[side].temporal.as_ref();
     match &coordinate.0 {
         DataValue::Numeric(value) => {
             if categories.is_some() {
                 return Err(Error::Data(
                     "numeric text reference requires an actual numeric axis".into(),
+                ));
+            }
+            if let Some(temp) = temporal {
+                return Err(Error::Data(
+                    format!(
+                        "numeric text reference cannot be placed on a {} temporal axis",
+                        temp.kind.label()
+                    )
+                    .into(),
                 ));
             }
             let value = value.get();
@@ -140,12 +193,50 @@ pub(crate) fn data(
                 Ok(value)
             }
         }
+        DataValue::Date(day) => {
+            let temp = temporal.ok_or_else(|| {
+                Error::Data("date coordinate requires an actual date axis".into())
+            })?;
+            if temp.kind != crate::coordinates::time::TemporalKind::Date {
+                return Err(Error::Data(
+                    format!("date coordinate does not match {} axis", temp.kind.label()).into(),
+                ));
+            }
+            temp.to_display(i128::from(day.days_since_epoch()))
+        }
+        DataValue::Instant(ts) => {
+            let temp = temporal.ok_or_else(|| {
+                Error::Data("timestamp coordinate requires an actual instant axis".into())
+            })?;
+            if temp.kind != crate::coordinates::time::TemporalKind::Instant {
+                return Err(Error::Data(
+                    format!(
+                        "timestamp coordinate does not match {} axis",
+                        temp.kind.label()
+                    )
+                    .into(),
+                ));
+            }
+            temp.to_display(ts.unix_ns())
+        }
+        DataValue::Duration(dur) => {
+            let temp = temporal.ok_or_else(|| {
+                Error::Data("duration coordinate requires an actual duration axis".into())
+            })?;
+            if temp.kind != crate::coordinates::time::TemporalKind::Duration {
+                return Err(Error::Data(
+                    format!(
+                        "duration coordinate does not match {} axis",
+                        temp.kind.label()
+                    )
+                    .into(),
+                ));
+            }
+            temp.to_display(dur.nanoseconds())
+        }
         DataValue::Category(raw) => categories
             .and_then(|categories| {
-                categories
-                    .raw
-                    .iter()
-                    .position(|label| label == raw)
+                find_category_index(registered, categories, side, raw)
                     .map(|index| categories.ticks[index].position)
             })
             .ok_or_else(|| {
@@ -153,12 +244,18 @@ pub(crate) fn data(
                     format!("annotation category {raw:?} is absent from the actual axis").into(),
                 )
             }),
-        DataValue::Series(category, series) => {
-            if categories.is_none() {
+        DataValue::Series(pair) => {
+            let (category, series) = (&pair.0, &pair.1);
+            let Some(cats) = categories else {
                 return Err(Error::Data(
                     "category-series reference requires the categorical axis".into(),
                 ));
-            }
+            };
+            let cat_index = find_category_index(registered, cats, side, category)
+                .ok_or_else(|| Error::Data("annotation category is absent".into()))?;
+            let cat_token = cats.raw[cat_index].as_str();
+            let series_token = resolve_series_token(registered, series)
+                .ok_or_else(|| Error::Data("annotation series is absent".into()))?;
             if matches!(
                 &registered.family,
                 crate::orchestrator::registration::PreparedFamily::Distribution { .. }
@@ -172,28 +269,31 @@ pub(crate) fn data(
                         _ => None,
                     })
                     .ok_or_else(|| Error::Data("annotation distribution scope is absent".into()))?;
-                return marks.series_center(category, series);
+                return marks.series_center(cat_token, &series_token);
             }
-            let mode = Some(registered.family.as_ref()).and_then(|family| match family { crate::orchestrator::registration::FamilyRef::Bars { mode, .. } => Some(mode), _ => None })
-                .ok_or_else(||Error::Data("category-series text reference requires positioned series on the actual axis".into()))?;
-            let category = categories
-                .expect("positioned categorical axis")
-                .raw
-                .iter()
-                .position(|raw| raw == category)
-                .ok_or_else(|| Error::Data("annotation category is absent".into()))?;
+            let mode = Some(registered.family.as_ref())
+                .and_then(|family| match family {
+                    crate::orchestrator::registration::FamilyRef::Bars { mode, .. } => Some(mode),
+                    _ => None,
+                })
+                .ok_or_else(|| {
+                    Error::Data(
+                        "category-series text reference requires positioned series on the actual axis"
+                            .into(),
+                    )
+                })?;
             let groups = registered
                 .family
                 .as_ref()
                 .positioned_groups()
                 .expect("prepared Bar group domain");
-            let series = groups
+            let series_idx = groups
                 .iter()
-                .position(|raw| raw == series)
+                .position(|raw| raw == &series_token)
                 .ok_or_else(|| Error::Data("annotation series is absent".into()))?;
             Ok(crate::plots::bar_data::category_center(
-                category,
-                Some(series),
+                cat_index,
+                Some(series_idx),
                 groups.len(),
                 mode,
                 theme

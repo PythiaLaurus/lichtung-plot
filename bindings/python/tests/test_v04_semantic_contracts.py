@@ -724,9 +724,9 @@ def test_python_callback_gc_reentrancy_revocation_and_root_retention(
     pick_frame, out_only, saved_out = _make_pick_and_saved()
     gc.collect()
     gc.collect()
-    pt = pick_frame.project(1.0, 2.0)  # type: ignore[attr-defined]
+    pt = pick_frame.project(1.0, 2.0)
     assert pt is not None
-    inv_res = pick_frame.unproject(pt[0], pt[1])  # type: ignore[attr-defined]
+    inv_res = pick_frame.unproject(pt[0], pt[1])
     assert inv_res.kind == "unique" and inv_res.point == pytest.approx((1.0, 2.0))
     comp1 = out_only.compose(
         [Placement(Element.point(x=1.0, y=2.0), box=(0, 0, 360, 260), projection_from=PanelPath.root())]

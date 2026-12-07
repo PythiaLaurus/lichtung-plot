@@ -2855,7 +2855,9 @@ owner_api! {
                     config.native.unproject_coordinates([x, y]))
             },
         )?;
-        Ok(crate::values::numeric::coords::PyInverse2D { native: result })
+        Ok(crate::values::numeric::coords::PyInverse2D::from_numeric(
+            result,
+        ))
     }
 
     fn scale_group(

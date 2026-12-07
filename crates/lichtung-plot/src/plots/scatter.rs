@@ -202,7 +202,7 @@ impl PreparedScatter {
 
                 for &(row, x, y) in rows.iter().filter(|(row, _, _)| hues[*row] == label) {
                     points.push(ScatterPoint {
-                        row,
+                        row: data.row_index(row),
                         x,
                         y,
                         alpha: ObservationAlpha::resolve(data, &alpha, row)?,
@@ -219,7 +219,7 @@ impl PreparedScatter {
                 label: None,
                 points: crate::data::source::collect_source(rows.iter().map(|&(row, x, y)| {
                     Ok(ScatterPoint {
-                        row,
+                        row: data.row_index(row),
                         x,
                         y,
                         alpha: ObservationAlpha::resolve(data, &alpha, row)?,

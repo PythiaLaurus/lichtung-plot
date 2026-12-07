@@ -221,6 +221,28 @@ const DATA_COORDINATE_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<String>("category"),
     grammar::mandatory::<String>("series"),
 ];
+const DATA_COORDINATE_KEY_FIELDS: &[grammar::Field] =
+    &[grammar::mandatory::<crate::data::RawKey>("key")];
+const DATA_COORDINATE_KEY_SERIES_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<crate::data::RawKey>("category_key"),
+    grammar::mandatory::<crate::data::RawKey>("series_key"),
+];
+const DATA_COORDINATE_DATE_FIELDS: &[grammar::Field] = &[grammar::mandatory::<String>("date")];
+const DATA_COORDINATE_DURATION_FIELDS: &[grammar::Field] =
+    &[grammar::mandatory::<String>("duration_ns")];
+const DATA_COORDINATE_ZONE_FIELDS: &[grammar::Field] =
+    &[grammar::mandatory::<i32>("offset_seconds")];
+const DATA_COORDINATE_INSTANT_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<String>("timestamp"),
+    grammar::custom("timezone", false, |ctx| {
+        grammar::any_of([
+            ctx.reference::<String>(),
+            grammar::record(ctx, DATA_COORDINATE_ZONE_FIELDS),
+        ])
+    }),
+    grammar::optional::<Option<i32>>("offset_seconds"),
+    grammar::optional::<Option<u32>>("fold"),
+];
 
 impl Codec for DataCoordinate {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
@@ -228,19 +250,42 @@ impl Codec for DataCoordinate {
             ctx.reference::<String>(),
             ctx.reference::<f64>(),
             grammar::record(ctx, DATA_COORDINATE_FIELDS),
+            grammar::record(ctx, DATA_COORDINATE_KEY_FIELDS),
+            grammar::record(ctx, DATA_COORDINATE_KEY_SERIES_FIELDS),
+            grammar::record(ctx, DATA_COORDINATE_DATE_FIELDS),
+            grammar::record(ctx, DATA_COORDINATE_INSTANT_FIELDS),
+            grammar::record(ctx, DATA_COORDINATE_DURATION_FIELDS),
         ])
     }
 
     fn encode(&self) -> Value {
         match &self.0 {
             DataValue::Numeric(value) => value.get().encode(),
-            DataValue::Category(category) => category.encode(),
-            DataValue::Series(category, series) => {
-                let mut fields = InlineTable::new();
-                fields.insert("category", category.encode());
-                fields.insert("series", series.encode());
-                fields.into()
-            }
+            DataValue::Category(key) => match key.as_ref() {
+                crate::data::RawKey::String(category) => category.encode(),
+                other => {
+                    let mut fields = InlineTable::new();
+                    fields.insert("key", other.encode());
+                    fields.into()
+                }
+            },
+            DataValue::Series(pair) => match (&pair.0, &pair.1) {
+                (crate::data::RawKey::String(category), crate::data::RawKey::String(series)) => {
+                    let mut fields = InlineTable::new();
+                    fields.insert("category", category.encode());
+                    fields.insert("series", series.encode());
+                    fields.into()
+                }
+                (category, series) => {
+                    let mut fields = InlineTable::new();
+                    fields.insert("category_key", category.encode());
+                    fields.insert("series_key", series.encode());
+                    fields.into()
+                }
+            },
+            DataValue::Date(date) => crate::data::RawKey::Date(*date).encode(),
+            DataValue::Instant(ts) => crate::data::RawKey::Instant(ts.as_ref().clone()).encode(),
+            DataValue::Duration(dur) => crate::data::RawKey::Duration(*dur).encode(),
         }
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -249,6 +294,34 @@ impl Codec for DataCoordinate {
         }
         if item.as_integer().is_some() || item.as_float().is_some() {
             return Self::numeric(f64::decode(item, None)?);
+        }
+        if let Some(tbl) = item.as_table_like() {
+            if tbl.contains_key("key") {
+                let fields = grammar::record_fields(item, DATA_COORDINATE_KEY_FIELDS)?;
+                return Ok(Self::key(field::<crate::data::RawKey>(
+                    fields, "key", None,
+                )?));
+            }
+            if tbl.contains_key("category_key") || tbl.contains_key("series_key") {
+                let fields = grammar::record_fields(item, DATA_COORDINATE_KEY_SERIES_FIELDS)?;
+                return Ok(Self::key_series(
+                    field::<crate::data::RawKey>(fields, "category_key", None)?,
+                    field::<crate::data::RawKey>(fields, "series_key", None)?,
+                ));
+            }
+            if tbl.contains_key("date")
+                || tbl.contains_key("timestamp")
+                || tbl.contains_key("duration_ns")
+            {
+                return match crate::data::RawKey::decode(item, None)? {
+                    crate::data::RawKey::Date(d) => Ok(Self::date(d)),
+                    crate::data::RawKey::Instant(ts) => Ok(Self::instant(ts)),
+                    crate::data::RawKey::Duration(dur) => Ok(Self::duration(dur)),
+                    other => Err(invalid(format!(
+                        "expected temporal data coordinate, got {other:?}"
+                    ))),
+                };
+            }
         }
         let fields = grammar::record_fields(item, DATA_COORDINATE_FIELDS)?;
         Ok(Self::category_series(

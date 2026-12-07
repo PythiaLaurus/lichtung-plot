@@ -2582,23 +2582,57 @@ fn data_position_to_py(
     py: Python<'_>,
     pos: Option<&core::coordinates::DataPosition>,
 ) -> PyResult<Py<PyAny>> {
-    let Some(p) = pos else {
-        return Ok(py.None());
-    };
-    let coord = |c: &core::coordinates::DataCoordinate| -> PyResult<Py<PyAny>> {
-        if let Some(v) = c.get_numeric_value() {
-            Ok(v.into_pyobject(py)?.into_any().unbind())
-        } else if let Some(s) = c.get_category_value() {
-            Ok(s.into_pyobject(py)?.into_any().unbind())
-        } else if let Some((a, b)) = c.get_category_series_value() {
-            Ok(PyTuple::new(py, [a, b])?.into_any().unbind())
-        } else {
-            Ok(py.None())
+    match pos {
+        Some(p) => Ok(Py::new(
+            py,
+            crate::values::text::PyDataPosition { native: p.clone() },
+        )?
+        .into_any()),
+        None => Ok(py.None()),
+    }
+}
+
+fn capture_pick_coordinate(
+    value: &Bound<'_, PyAny>,
+    kind: core::elements::PickAxisKind,
+) -> PyResult<core::coordinates::DataCoordinate> {
+    if let Ok(coord) = value.extract::<PyRef<'_, crate::values::text::PyDataCoordinate>>() {
+        return Ok(coord.native.clone());
+    }
+    match kind {
+        core::elements::PickAxisKind::Numeric => {
+            let num = crate::input::numeric_argument(value)?;
+            core::coordinates::DataCoordinate::numeric(num).map_err(native_error)
         }
-    };
-    Ok(PyTuple::new(py, [coord(p.get_x())?, coord(p.get_y())?])?
-        .into_any()
-        .unbind())
+        core::elements::PickAxisKind::Date => match crate::values::data::capture_axis_value(value)?
+        {
+            core::coordinates::AxisValue::Date(d) => Ok(core::coordinates::DataCoordinate::date(d)),
+            _ => Err(PyTypeError::new_err("expected datetime.date for date axis")),
+        },
+        core::elements::PickAxisKind::Instant => {
+            match crate::values::data::capture_axis_value(value)? {
+                core::coordinates::AxisValue::Instant(ts) => {
+                    Ok(core::coordinates::DataCoordinate::instant(ts))
+                }
+                _ => Err(PyTypeError::new_err(
+                    "expected Timestamp or timezone-aware datetime for instant axis",
+                )),
+            }
+        }
+        core::elements::PickAxisKind::Duration => {
+            match crate::values::data::capture_axis_value(value)? {
+                core::coordinates::AxisValue::Duration(dur) => {
+                    Ok(core::coordinates::DataCoordinate::duration(dur))
+                }
+                _ => Err(PyTypeError::new_err(
+                    "expected Duration or datetime.timedelta for duration axis",
+                )),
+            }
+        }
+        core::elements::PickAxisKind::Categorical => Ok(core::coordinates::DataCoordinate::key(
+            crate::values::data::capture_key(value)?,
+        )),
+    }
 }
 
 #[pyclass(
@@ -3001,11 +3035,11 @@ impl PyPickFrame {
         PyTuple::new(py, hits.into_iter().map(|native| PyHit { native }))
     }
 
-    #[pyo3(signature = (x, y, *, panel=None))]
+    #[pyo3(signature = (x, y=None, *, panel=None))]
     fn project(
         slf: &Bound<'_, Self>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] x: f64,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] y: f64,
+        x: &Bound<'_, PyAny>,
+        y: Option<&Bound<'_, PyAny>>,
         panel: Option<&PyPanelPath>,
     ) -> PyResult<Option<(f64, f64)>> {
         let py = slf.py();
@@ -3018,14 +3052,29 @@ impl PyPickFrame {
             )
         };
         let panel_owned = panel.map(|p| p.native.clone());
+        let position = if let Some(y_val) = y {
+            let kinds = native
+                .axis_kinds(panel_owned.as_ref())
+                .map_err(native_error)?;
+            core::coordinates::DataPosition::new(
+                capture_pick_coordinate(x, kinds[0])?,
+                capture_pick_coordinate(y_val, kinds[1])?,
+            )
+        } else if let Ok(pos) = x.extract::<PyRef<'_, crate::values::text::PyDataPosition>>() {
+            pos.native.clone()
+        } else {
+            return Err(PyTypeError::new_err(
+                "project() expects (x, y) coordinates or a single DataPosition argument",
+            ));
+        };
         callbacks::with_operation(
             py,
             pins,
             None,
             core::operation::OperationOptions::default(),
             move |_| match &panel_owned {
-                Some(p) => native.project_in(p, (x, y)),
-                None => native.project((x, y)),
+                Some(p) => native.project_in(p, &position),
+                None => native.project(&position),
             },
         )
     }
@@ -3057,7 +3106,7 @@ impl PyPickFrame {
                 None => native.unproject((x, y)),
             },
         )?;
-        Ok(PyInverse2D { native: inv })
+        Ok(PyInverse2D::from_positioned(inv))
     }
 
     #[allow(

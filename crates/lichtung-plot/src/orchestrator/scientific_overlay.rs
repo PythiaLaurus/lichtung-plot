@@ -3419,4 +3419,123 @@ mod tests {
             .iter()
             .any(|&(lo, hi)| lo >= T + 980 && hi >= T + 1010));
     }
+
+    #[test]
+    fn typed_data_position_picking_and_exact_1ns_project_unproject() {
+        use crate::coordinates::{DataCoordinate, DataPosition, Inverse2D};
+        use crate::data::{Duration, DurationUnit, DurationValues, RawKey};
+        use crate::recipe::codec::Codec;
+
+        const T: i128 = 1_800_000_000_000_000_000;
+        let p = Plot::scatter(
+            TimeValues::unix_ns("t", [Some(T), Some(T + 50), Some(T + 100)]).expect("tv"),
+            NumericValues::new("y", [1.0, 2.0, 3.0]),
+        )
+        .source_rows(SourceRows::new([1, 2, 3]).expect("sr"))
+        .x_limits(
+            Timestamp::from_unix_ns(T).expect("lo"),
+            Timestamp::from_unix_ns(T + 100).expect("hi"),
+        )
+        .y_limits(0.0, 4.0)
+        .size(850, 640);
+        let frame = p.render_for_picking().expect("pick");
+        let rec = frame
+            .elements()
+            .iter()
+            .find(|e| {
+                e.role() == ElementRole::Point
+                    && e.source_rows().is_some_and(|sr| sr.as_slice() == [2])
+            })
+            .expect("row 2");
+        let pos = rec.data_position().expect("data_position");
+        assert_eq!(
+            pos.get_x().get_instant_value().expect("ts").unix_ns(),
+            T + 50
+        );
+        assert_eq!(pos.get_y().get_numeric_value(), Some(2.0));
+        let b = rec.ink_bounds().expect("bounds");
+        let (px, py) = (b.left() + b.width() * 0.5, b.top() + b.height() * 0.5);
+        let exact = frame
+            .project((Timestamp::from_unix_ns(T + 50).expect("ts"), 2.0))
+            .expect("project")
+            .expect("in bounds");
+        assert!((exact.0 - px).abs() < 0.002 && (exact.1 - py).abs() < 0.002);
+        assert!(frame.project((50.0, 2.0)).is_err());
+        let Inverse2D::Unique(inv) = frame.unproject(exact).expect("unproject") else {
+            panic!("expected unique inverse");
+        };
+        assert_eq!(
+            inv.get_x().get_instant_value().expect("ts").unix_ns(),
+            T + 50
+        );
+        assert!((inv.get_y().get_numeric_value().expect("y") - 2.0).abs() < 1e-6);
+
+        // Exact 1 ns window [T, T+1]: endpoints invert identically.
+        let p1 = Plot::scatter(
+            TimeValues::unix_ns("t", [Some(T), Some(T + 1)]).expect("tv"),
+            NumericValues::new("y", [1.0, 2.0]),
+        )
+        .x_limits(
+            Timestamp::from_unix_ns(T).expect("lo"),
+            Timestamp::from_unix_ns(T + 1).expect("hi"),
+        )
+        .y_limits(0.0, 3.0)
+        .size(850, 640);
+        let f1 = p1.render_for_picking().expect("1ns pick");
+        for offset in [0_i128, 1_i128] {
+            let ts = Timestamp::from_unix_ns(T + offset).expect("ts");
+            let css = f1.project((ts, 1.5)).expect("proj 1ns").expect("in bounds");
+            let Inverse2D::Unique(back) = f1.unproject(css).expect("unproj 1ns") else {
+                panic!("expected unique 1ns inverse");
+            };
+            assert_eq!(
+                back.get_x().get_instant_value().expect("ts").unix_ns(),
+                T + offset
+            );
+        }
+
+        // DataCoordinate codec roundtrip across all typed 0.4.0 variants.
+        let samples = [
+            DataCoordinate::numeric(3.25).expect("num"),
+            DataCoordinate::category("alpha"),
+            DataCoordinate::key(RawKey::Tuple(vec![
+                RawKey::from("both"),
+                RawKey::Integer(2_i64.into()),
+            ])),
+            DataCoordinate::category_series("alpha", "s1"),
+            DataCoordinate::key_series(RawKey::Integer(7_i64.into()), RawKey::from("s2")),
+            DataCoordinate::date(Date::new(2025, 6, 15).expect("d")),
+            DataCoordinate::instant(Timestamp::from_unix_ns(T + 123).expect("ts")),
+            DataCoordinate::duration(Duration::from_nanos(-42)),
+        ];
+        for sample in samples {
+            let encoded = toml_edit::Item::Value(sample.encode());
+            let decoded = DataCoordinate::decode(&encoded, None).expect("decode DataCoordinate");
+            assert_eq!(decoded, sample);
+        }
+
+        // Duration picking preserves exact Duration coordinate.
+        let pdur = Plot::scatter(
+            DurationValues::from_units("dt", [Some(10_i128), Some(20)], DurationUnit::Nanosecond)
+                .expect("dur"),
+            NumericValues::new("y", [1.0, 2.0]),
+        )
+        .source_rows(SourceRows::new([5, 6]).expect("sr"))
+        .size(640, 420);
+        let fdur = pdur.render_for_picking().expect("dur pick");
+        let r5 = fdur
+            .elements()
+            .iter()
+            .find(|e| e.source_rows().is_some_and(|sr| sr.as_slice() == [5]))
+            .expect("row 5");
+        assert_eq!(
+            r5.data_position()
+                .and_then(|p| p.get_x().get_duration_value()),
+            Some(Duration::from_nanos(10))
+        );
+        let _ = DataPosition::new(
+            DataCoordinate::numeric(1.0).expect("1"),
+            DataCoordinate::numeric(2.0).expect("2"),
+        );
+    }
 }

@@ -1,10 +1,129 @@
 //! Typed scientific, panel and owning-output references for authored annotations.
 
 use super::layout::Finite;
-use crate::{coordinates::DataAreaCorner, Result};
+use crate::coordinates::DataAreaCorner;
+use crate::data::{Date, Duration, RawKey, Timestamp};
+use crate::Result;
 pub(crate) mod resolve;
 
-/// A typed scientific point, independent of drawing instructions.
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for f64 {}
+    impl Sealed for crate::data::Date {}
+    impl Sealed for crate::data::Timestamp {}
+    impl Sealed for &crate::data::Timestamp {}
+    impl Sealed for crate::data::Duration {}
+    impl Sealed for crate::data::RawKey {}
+    impl Sealed for &crate::data::RawKey {}
+    impl Sealed for &str {}
+    impl Sealed for String {}
+    impl Sealed for super::DataCoordinate {}
+    impl Sealed for &super::DataCoordinate {}
+    impl Sealed for super::DataPosition {}
+    impl Sealed for &super::DataPosition {}
+    impl<X: super::IntoDataCoordinate, Y: super::IntoDataCoordinate> Sealed for (X, Y) {}
+}
+
+/// Values convertible into a typed 2D scientific [`DataCoordinate`].
+pub trait IntoDataCoordinate: sealed::Sealed {
+    /// Convert into an exact typed [`DataCoordinate`].
+    fn into_data_coordinate(self) -> Result<DataCoordinate>;
+}
+
+impl IntoDataCoordinate for f64 {
+    fn into_data_coordinate(self) -> Result<DataCoordinate> {
+        DataCoordinate::numeric(self)
+    }
+}
+
+impl IntoDataCoordinate for Date {
+    fn into_data_coordinate(self) -> Result<DataCoordinate> {
+        Ok(DataCoordinate::date(self))
+    }
+}
+
+impl IntoDataCoordinate for Timestamp {
+    fn into_data_coordinate(self) -> Result<DataCoordinate> {
+        Ok(DataCoordinate::instant(self))
+    }
+}
+
+impl IntoDataCoordinate for &Timestamp {
+    fn into_data_coordinate(self) -> Result<DataCoordinate> {
+        Ok(DataCoordinate::instant(self.clone()))
+    }
+}
+
+impl IntoDataCoordinate for Duration {
+    fn into_data_coordinate(self) -> Result<DataCoordinate> {
+        Ok(DataCoordinate::duration(self))
+    }
+}
+
+impl IntoDataCoordinate for RawKey {
+    fn into_data_coordinate(self) -> Result<DataCoordinate> {
+        Ok(DataCoordinate::key(self))
+    }
+}
+
+impl IntoDataCoordinate for &RawKey {
+    fn into_data_coordinate(self) -> Result<DataCoordinate> {
+        Ok(DataCoordinate::key(self.clone()))
+    }
+}
+
+impl IntoDataCoordinate for &str {
+    fn into_data_coordinate(self) -> Result<DataCoordinate> {
+        Ok(DataCoordinate::category(self))
+    }
+}
+
+impl IntoDataCoordinate for String {
+    fn into_data_coordinate(self) -> Result<DataCoordinate> {
+        Ok(DataCoordinate::category(self))
+    }
+}
+
+impl IntoDataCoordinate for DataCoordinate {
+    fn into_data_coordinate(self) -> Result<DataCoordinate> {
+        Ok(self)
+    }
+}
+
+impl IntoDataCoordinate for &DataCoordinate {
+    fn into_data_coordinate(self) -> Result<DataCoordinate> {
+        Ok(self.clone())
+    }
+}
+
+/// Values convertible into a typed 2D scientific [`DataPosition`].
+pub trait IntoDataPosition: sealed::Sealed {
+    /// Convert into an exact typed [`DataPosition`].
+    fn into_data_position(self) -> Result<DataPosition>;
+}
+
+impl IntoDataPosition for DataPosition {
+    fn into_data_position(self) -> Result<DataPosition> {
+        Ok(self)
+    }
+}
+
+impl IntoDataPosition for &DataPosition {
+    fn into_data_position(self) -> Result<DataPosition> {
+        Ok(self.clone())
+    }
+}
+
+impl<X: IntoDataCoordinate, Y: IntoDataCoordinate> IntoDataPosition for (X, Y) {
+    fn into_data_position(self) -> Result<DataPosition> {
+        Ok(DataPosition::new(
+            self.0.into_data_coordinate()?,
+            self.1.into_data_coordinate()?,
+        ))
+    }
+}
+
+/// A typed 2D scientific point, independent of drawing instructions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataPosition {
     pub(crate) x: DataCoordinate,
@@ -27,55 +146,151 @@ impl DataPosition {
     pub const fn get_y(&self) -> &DataCoordinate {
         &self.y
     }
+
+    /// Return `[x, y]` when both coordinates are finite numeric values.
+    #[must_use]
+    pub const fn as_numeric(&self) -> Option<[f64; 2]> {
+        match (self.x.get_numeric_value(), self.y.get_numeric_value()) {
+            (Some(x), Some(y)) => Some([x, y]),
+            _ => None,
+        }
+    }
 }
 
-/// A raw scientific coordinate. Category and series names are never aliases.
+/// A raw scientific coordinate. Category, group, and temporal values retain exact original types
+/// and are never aliases or relative display floats.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataCoordinate(pub(crate) DataValue);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DataValue {
     Numeric(Finite),
-    Category(String),
-    Series(String, String),
+    Category(Box<RawKey>),
+    Series(Box<(RawKey, RawKey)>),
+    Date(Date),
+    Instant(Box<Timestamp>),
+    Duration(Duration),
 }
 impl DataCoordinate {
     /// A finite numeric data value, transformed by the actual scientific scale.
     pub fn numeric(value: f64) -> Result<Self> {
         Ok(Self(DataValue::Numeric(Finite::new(value)?)))
     }
-    /// An exact raw category identity, resolved against the actual local domain.
+    /// An exact raw string category identity, resolved against the actual local domain.
     pub fn category(raw: impl Into<String>) -> Self {
-        Self(DataValue::Category(raw.into()))
+        Self(DataValue::Category(Box::new(RawKey::String(raw.into()))))
     }
-    /// An exact raw category and positioned-series identity.
+    /// An exact original raw categorical or group key identity.
+    #[must_use]
+    pub fn key(raw: RawKey) -> Self {
+        Self(DataValue::Category(Box::new(raw)))
+    }
+    /// An exact raw string category and positioned-series identity.
     pub fn category_series(category: impl Into<String>, series: impl Into<String>) -> Self {
-        Self(DataValue::Series(category.into(), series.into()))
+        Self(DataValue::Series(Box::new((
+            RawKey::String(category.into()),
+            RawKey::String(series.into()),
+        ))))
+    }
+    /// An exact original raw category key and positioned-series key identity.
+    #[must_use]
+    pub fn key_series(category: RawKey, series: RawKey) -> Self {
+        Self(DataValue::Series(Box::new((category, series))))
+    }
+    /// An exact proleptic Gregorian calendar day on a date axis.
+    #[must_use]
+    pub const fn date(value: Date) -> Self {
+        Self(DataValue::Date(value))
+    }
+    /// An exact UTC instant (retaining original timezone metadata) on an instant axis.
+    #[must_use]
+    pub fn instant(value: Timestamp) -> Self {
+        Self(DataValue::Instant(Box::new(value)))
+    }
+    /// An exact signed elapsed duration on a duration axis.
+    #[must_use]
+    pub const fn duration(value: Duration) -> Self {
+        Self(DataValue::Duration(value))
     }
 
-    /// Numeric payload, absent for category references.
+    /// Numeric payload, absent for non-numeric references.
     #[must_use]
     pub const fn get_numeric_value(&self) -> Option<f64> {
         match &self.0 {
             DataValue::Numeric(value) => Some(value.get()),
-            DataValue::Category(_) | DataValue::Series(..) => None,
+            DataValue::Category(_)
+            | DataValue::Series(_)
+            | DataValue::Date(_)
+            | DataValue::Instant(_)
+            | DataValue::Duration(_) => None,
         }
     }
 
-    /// Borrow the raw category of an unqualified category reference.
+    /// Borrow the raw string category of an unqualified string category reference.
     #[must_use]
     pub fn get_category_value(&self) -> Option<&str> {
         match &self.0 {
-            DataValue::Category(value) => Some(value),
-            DataValue::Numeric(_) | DataValue::Series(..) => None,
+            DataValue::Category(value) => match value.as_ref() {
+                RawKey::String(s) => Some(s),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
-    /// Borrow the exact raw category and positioned-series identities.
+    /// Borrow the exact original raw key of an unqualified categorical/group reference.
+    #[must_use]
+    pub fn get_key_value(&self) -> Option<&RawKey> {
+        match &self.0 {
+            DataValue::Category(value) => Some(value.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// Borrow the exact raw string category and positioned-series identities.
     #[must_use]
     pub fn get_category_series_value(&self) -> Option<(&str, &str)> {
         match &self.0 {
-            DataValue::Series(category, series) => Some((category, series)),
-            DataValue::Numeric(_) | DataValue::Category(_) => None,
+            DataValue::Series(pair) => match (&pair.0, &pair.1) {
+                (RawKey::String(category), RawKey::String(series)) => Some((category, series)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Borrow the exact original raw category and positioned-series keys.
+    #[must_use]
+    pub fn get_key_series_value(&self) -> Option<(&RawKey, &RawKey)> {
+        match &self.0 {
+            DataValue::Series(pair) => Some((&pair.0, &pair.1)),
+            _ => None,
+        }
+    }
+
+    /// Exact calendar date payload for date coordinates.
+    #[must_use]
+    pub const fn get_date_value(&self) -> Option<Date> {
+        match &self.0 {
+            DataValue::Date(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// Exact UTC instant payload for instant coordinates.
+    #[must_use]
+    pub fn get_instant_value(&self) -> Option<&Timestamp> {
+        match &self.0 {
+            DataValue::Instant(value) => Some(value.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// Exact elapsed duration payload for duration coordinates.
+    #[must_use]
+    pub const fn get_duration_value(&self) -> Option<Duration> {
+        match &self.0 {
+            DataValue::Duration(value) => Some(*value),
+            _ => None,
         }
     }
 }

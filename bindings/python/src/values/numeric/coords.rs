@@ -469,83 +469,179 @@ impl PyDomain2D {
     }
 }
 
+#[derive(Clone, PartialEq)]
+pub(crate) enum PyInversePayload {
+    Numeric(core::coordinates::Inverse2D),
+    Positioned(core::coordinates::Inverse2D<core::coordinates::DataPosition>),
+}
+
 /// Five-outcome 2D inverse projection result (`unique`, `multiple`, `continuous`, `none`, `unsupported`).
 #[pyclass(name = "Inverse2D", module = "lichtung_plot.coordinates", frozen)]
 pub(crate) struct PyInverse2D {
-    pub(crate) native: core::coordinates::Inverse2D,
+    pub(crate) native: PyInversePayload,
+}
+
+impl PyInverse2D {
+    pub(crate) const fn from_numeric(inv: core::coordinates::Inverse2D) -> Self {
+        Self {
+            native: PyInversePayload::Numeric(inv),
+        }
+    }
+
+    pub(crate) const fn from_positioned(
+        inv: core::coordinates::Inverse2D<core::coordinates::DataPosition>,
+    ) -> Self {
+        Self {
+            native: PyInversePayload::Positioned(inv),
+        }
+    }
+
+    pub(crate) fn to_numeric(&self) -> Option<core::coordinates::Inverse2D> {
+        match &self.native {
+            PyInversePayload::Numeric(inv) => Some(inv.clone()),
+            PyInversePayload::Positioned(inv) => inv.as_numeric(),
+        }
+    }
 }
 
 #[pymethods]
 impl PyInverse2D {
     #[staticmethod]
     fn unique(u: f64, v: f64) -> Self {
-        Self {
-            native: core::coordinates::Inverse2D::Unique([u, v]),
-        }
+        Self::from_numeric(core::coordinates::Inverse2D::Unique([u, v]))
     }
 
     #[staticmethod]
     fn multiple(points: Vec<[f64; 2]>) -> Self {
-        Self {
-            native: core::coordinates::Inverse2D::many(points),
-        }
+        Self::from_numeric(core::coordinates::Inverse2D::many(points))
     }
 
     #[staticmethod]
     fn continuous() -> Self {
-        Self {
-            native: core::coordinates::Inverse2D::Continuous,
-        }
+        Self::from_numeric(core::coordinates::Inverse2D::Continuous)
     }
 
     #[staticmethod]
     fn none() -> Self {
-        Self {
-            native: core::coordinates::Inverse2D::None,
-        }
+        Self::from_numeric(core::coordinates::Inverse2D::None)
     }
 
     #[staticmethod]
     fn unsupported() -> Self {
-        Self {
-            native: core::coordinates::Inverse2D::Unsupported,
-        }
+        Self::from_numeric(core::coordinates::Inverse2D::Unsupported)
     }
 
     #[getter]
     fn kind(&self) -> &'static str {
-        match self.native {
-            core::coordinates::Inverse2D::Unique(_) => "unique",
-            core::coordinates::Inverse2D::Multiple(_) => "multiple",
-            core::coordinates::Inverse2D::Continuous => "continuous",
-            core::coordinates::Inverse2D::None => "none",
-            core::coordinates::Inverse2D::Unsupported => "unsupported",
+        match &self.native {
+            PyInversePayload::Numeric(core::coordinates::Inverse2D::Unique(_))
+            | PyInversePayload::Positioned(core::coordinates::Inverse2D::Unique(_)) => "unique",
+            PyInversePayload::Numeric(core::coordinates::Inverse2D::Multiple(_))
+            | PyInversePayload::Positioned(core::coordinates::Inverse2D::Multiple(_)) => "multiple",
+            PyInversePayload::Numeric(core::coordinates::Inverse2D::Continuous)
+            | PyInversePayload::Positioned(core::coordinates::Inverse2D::Continuous) => {
+                "continuous"
+            }
+            PyInversePayload::Numeric(core::coordinates::Inverse2D::None)
+            | PyInversePayload::Positioned(core::coordinates::Inverse2D::None) => "none",
+            PyInversePayload::Numeric(core::coordinates::Inverse2D::Unsupported)
+            | PyInversePayload::Positioned(core::coordinates::Inverse2D::Unsupported) => {
+                "unsupported"
+            }
         }
     }
 
     #[getter]
-    fn point(&self) -> Option<(f64, f64)> {
-        match self.native {
-            core::coordinates::Inverse2D::Unique([u, v]) => Some((u, v)),
-            _ => None,
+    fn point(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        match &self.native {
+            PyInversePayload::Numeric(core::coordinates::Inverse2D::Unique([u, v])) => {
+                Ok(PyTuple::new(py, [*u, *v])?.into_any().unbind())
+            }
+            PyInversePayload::Positioned(core::coordinates::Inverse2D::Unique(pos)) => {
+                let x = crate::values::text::data_coord_value_to_py(py, pos.get_x())?;
+                let y = crate::values::text::data_coord_value_to_py(py, pos.get_y())?;
+                Ok(PyTuple::new(py, [x, y])?.into_any().unbind())
+            }
+            _ => Ok(py.None()),
         }
     }
 
     #[getter]
     fn points<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        let pts: Vec<(f64, f64)> = self
-            .native
-            .points()
-            .into_iter()
-            .map(|[u, v]| (u, v))
-            .collect();
-        PyTuple::new(py, pts)
+        match &self.native {
+            PyInversePayload::Numeric(inv) => {
+                let pts: Vec<(f64, f64)> = inv.points().into_iter().map(|[u, v]| (u, v)).collect();
+                PyTuple::new(py, pts)
+            }
+            PyInversePayload::Positioned(inv) => {
+                let mut out = Vec::new();
+                for pos in inv.points() {
+                    let x = crate::values::text::data_coord_value_to_py(py, pos.get_x())?;
+                    let y = crate::values::text::data_coord_value_to_py(py, pos.get_y())?;
+                    out.push(PyTuple::new(py, [x, y])?.into_any().unbind());
+                }
+                PyTuple::new(py, out)
+            }
+        }
+    }
+
+    #[getter]
+    fn position(&self) -> PyResult<Option<crate::values::text::PyDataPosition>> {
+        match &self.native {
+            PyInversePayload::Positioned(core::coordinates::Inverse2D::Unique(pos)) => {
+                Ok(Some(crate::values::text::PyDataPosition {
+                    native: pos.clone(),
+                }))
+            }
+            PyInversePayload::Numeric(core::coordinates::Inverse2D::Unique([u, v])) => {
+                let x = core::coordinates::DataCoordinate::numeric(*u).map_err(native_error)?;
+                let y = core::coordinates::DataCoordinate::numeric(*v).map_err(native_error)?;
+                Ok(Some(crate::values::text::PyDataPosition {
+                    native: core::coordinates::DataPosition::new(x, y),
+                }))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    #[getter]
+    fn positions<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        match &self.native {
+            PyInversePayload::Positioned(inv) => {
+                let items: Vec<crate::values::text::PyDataPosition> = inv
+                    .points()
+                    .into_iter()
+                    .map(|native| crate::values::text::PyDataPosition { native })
+                    .collect();
+                PyTuple::new(py, items)
+            }
+            PyInversePayload::Numeric(inv) => {
+                let mut items = Vec::new();
+                for [u, v] in inv.points() {
+                    let x = core::coordinates::DataCoordinate::numeric(u).map_err(native_error)?;
+                    let y = core::coordinates::DataCoordinate::numeric(v).map_err(native_error)?;
+                    items.push(crate::values::text::PyDataPosition {
+                        native: core::coordinates::DataPosition::new(x, y),
+                    });
+                }
+                PyTuple::new(py, items)
+            }
+        }
     }
 
     fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
         other
             .extract::<PyRef<'_, Self>>()
-            .is_ok_and(|rhs| self.native == rhs.native)
+            .is_ok_and(|rhs| match (&self.native, &rhs.native) {
+                (PyInversePayload::Numeric(a), PyInversePayload::Numeric(b)) => a == b,
+                (PyInversePayload::Positioned(a), PyInversePayload::Positioned(b)) => a == b,
+                (PyInversePayload::Numeric(a), PyInversePayload::Positioned(b)) => {
+                    b.as_numeric().is_some_and(|bn| bn == *a)
+                }
+                (PyInversePayload::Positioned(a), PyInversePayload::Numeric(b)) => {
+                    a.as_numeric().is_some_and(|an| an == *b)
+                }
+            })
     }
 }
 
@@ -653,7 +749,7 @@ impl PyCoordinates {
             core::operation::OperationOptions::default(),
             move |_| native.inverse([x, y]),
         )?;
-        Ok(PyInverse2D { native: res })
+        Ok(PyInverse2D::from_numeric(res))
     }
 
     #[getter]

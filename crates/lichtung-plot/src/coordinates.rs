@@ -11,7 +11,9 @@ pub use crate::spec::{
     CategoryLabelSelection, CategoryOrder, DataAreaCorner, TickContext, TickGeneration,
     TickPositions, TickRequirement, TickSingleton, TickSpace, ValueSort,
 };
-pub use crate::text::position::{DataCoordinate, DataPosition};
+pub use crate::text::position::{
+    DataCoordinate, DataPosition, IntoDataCoordinate, IntoDataPosition,
+};
 pub use scale::{Aspect, AxisInterval, AxisScale, MinorTicks, ScaleFunction};
 pub use secondary::{
     AxisOptions, AxisSide, SecondaryAxis, SecondaryAxisKind, TransformFunction, UnitTransform,

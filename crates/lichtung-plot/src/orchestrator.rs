@@ -287,12 +287,52 @@ fn finish_selected_interior(
             ref_ctx.0.clone(),
         );
     }
+    let mut host_cat_vecs: [Option<Vec<(crate::data::RawKey, f64)>>; 2] = [None, None];
+    let mut host_temporal: [Option<&crate::coordinates::time::PreparedTemporalAxis>; 2] =
+        [None, None];
+    if let Some(axes_owner) = context.registered.axes.coordinate() {
+        let srcs = axes_owner.sources();
+        for side in 0..2 {
+            host_temporal[side] = srcs[side].temporal.as_ref();
+            if let Some(cats) = &srcs[side].categories {
+                let measured_ticks = if side == 0 {
+                    &result.layout.x_axis.ticks
+                } else {
+                    &result.layout.y_axis.ticks
+                };
+                let tick_source = if measured_ticks.len() == cats.raw.len() {
+                    measured_ticks.as_slice()
+                } else {
+                    cats.ticks.as_slice()
+                };
+                let mut pairs: Vec<(crate::data::RawKey, f64)> = Vec::with_capacity(cats.raw.len());
+                let orig_col = source.automatic_axis_category_values(source.kind(), side == 0);
+                for (raw_str, tick) in cats.raw.iter().zip(tick_source) {
+                    let matched_key = orig_col.and_then(|col| {
+                        let kv = col.key_values();
+                        (0..col.len()).find_map(|i| {
+                            (col.get(i).flatten() == Some(raw_str.as_str()))
+                                .then(|| kv.key_at(i))
+                                .flatten()
+                        })
+                    });
+                    pairs.push((
+                        matched_key.unwrap_or_else(|| crate::data::RawKey::String(raw_str.clone())),
+                        tick.position,
+                    ));
+                }
+                host_cat_vecs[side] = Some(pairs);
+            }
+        }
+    }
     if let Some(pick_arc) = &context.operation.pick_collector {
         if let Ok(mut guard) = pick_arc.lock() {
             guard.ensure_panel_projection(
                 &panel_path,
                 result.layout.projection.clone(),
                 root_h,
+                [host_temporal[0].cloned(), host_temporal[1].cloned()],
+                host_cat_vecs.clone(),
                 source.layer_draw_order_spec().to_vec(),
             );
         }
@@ -318,34 +358,6 @@ fn finish_selected_interior(
         layer_axis: None,
         clip_override: None,
     });
-    let mut host_cat_vecs: [Option<Vec<(crate::data::RawKey, f64)>>; 2] = [None, None];
-    let mut host_temporal: [Option<&crate::coordinates::time::PreparedTemporalAxis>; 2] =
-        [None, None];
-    if let Some(axes_owner) = context.registered.axes.coordinate() {
-        let srcs = axes_owner.sources();
-        for side in 0..2 {
-            host_temporal[side] = srcs[side].temporal.as_ref();
-            if let Some(cats) = &srcs[side].categories {
-                let mut pairs: Vec<(crate::data::RawKey, f64)> = Vec::with_capacity(cats.raw.len());
-                let orig_col = source.automatic_axis_category_values(source.kind(), side == 0);
-                for (raw_str, tick) in cats.raw.iter().zip(&cats.ticks) {
-                    let matched_key = orig_col.and_then(|col| {
-                        let kv = col.key_values();
-                        (0..col.len()).find_map(|i| {
-                            (col.get(i).flatten() == Some(raw_str.as_str()))
-                                .then(|| kv.key_at(i))
-                                .flatten()
-                        })
-                    });
-                    pairs.push((
-                        matched_key.unwrap_or_else(|| crate::data::RawKey::String(raw_str.clone())),
-                        tick.position,
-                    ));
-                }
-                host_cat_vecs[side] = Some(pairs);
-            }
-        }
-    }
     let host_categories = [host_cat_vecs[0].as_deref(), host_cat_vecs[1].as_deref()];
     let authored = if !source.added_layers_spec().is_empty()
         && matches!(source.kind(), PlotKind::Marginal | PlotKind::Matrix)

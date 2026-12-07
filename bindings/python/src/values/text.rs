@@ -216,8 +216,9 @@ mod position;
 use fit::PyTextFit;
 use layout::{PyTextAnchor, PyTextEllipsis, PyTextOverflow, PyTextVisibility};
 use orientation::{PyTextOrientation, PyTextRotation};
+pub(super) use position::data_coord_value_to_py;
 pub(super) use position::PyDataCoordinate;
-use position::PyDataPosition;
+pub(super) use position::PyDataPosition;
 
 fn optional_choice<T>(
     value: &Bound<'_, PyAny>,
