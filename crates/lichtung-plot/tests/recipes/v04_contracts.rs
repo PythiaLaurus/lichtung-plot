@@ -2667,3 +2667,868 @@ point_color = { kind = "components", binding = "obs", values = { c0 = "u", c1 = 
         .iter()
         .any(|bi| bi.name() == "overlay_obs"));
 }
+
+#[test]
+#[expect(
+    clippy::similar_names,
+    clippy::too_many_lines,
+    reason = "end-to-end authored layer, overlay split, and temporal recipe contract test"
+)]
+fn authored_layer_and_overlay_split_portable_rebind_and_temporal_contracts() {
+    use lichtung_plot::data::{
+        BindingSelector, CapturedValue, DataSourceInfo, DataSourceRef, Date, DateValues, RawKey,
+        TimeValues, TimeZone, Timestamp,
+    };
+    use lichtung_plot::elements::{AngleUnit, Overlay};
+    use lichtung_plot::layout::FacetCell;
+    use lichtung_plot::recipe::{BindingInfo, PlotRecipeScope};
+    use lichtung_plot::scales::{ColorChannel, ColorLut, ComponentColorScale, WidthScale};
+    use lichtung_plot::CategoryValues;
+
+    let sel_info = |sref: &DataSourceRef, key: &str, col_idx: usize, rows: usize, cols: usize| {
+        DataSourceInfo::selected(
+            sref.clone(),
+            BindingSelector::Key(RawKey::from(key)),
+            Some(vec![RawKey::from(key)]),
+            vec![col_idx],
+            vec![rows, cols],
+            vec![rows],
+        )
+        .with_selected_names(vec![key.to_owned()])
+        .expect("selected names")
+    };
+
+    // 1. Authored Layer bound to one table with points, channels, row IDs, endpoints, bounds, text,
+    //    split, and markers nested inside a Group -> single `layer_0_data` binding with exact keys.
+    let sref = DataSourceRef::capture();
+    let cols = 16;
+    let rows = 2;
+    let mk_num = |k: &str, idx: usize, v: [f64; 2]| {
+        NumericValues::new(k, v)
+            .retain(
+                sel_info(&sref, k, idx, rows, cols),
+                1,
+                Some((RawKey::from(k), k.to_owned())),
+            )
+            .expect("retain num")
+    };
+    let mk_cat = |k: &str, idx: usize, v: [&str; 2]| {
+        CategoryValues::new(k, v)
+            .expect("cat")
+            .retain(
+                sel_info(&sref, k, idx, rows, cols),
+                1,
+                Some((RawKey::from(k), k.to_owned())),
+            )
+            .expect("retain cat")
+    };
+    let sr = SourceRows::new([17_usize, 42])
+        .expect("sr")
+        .retain(
+            sel_info(&sref, "id", 2, rows, cols),
+            1,
+            Some((RawKey::from("id"), "id".to_owned())),
+        )
+        .expect("retain sr");
+    let bi_scale = ComponentColorScale::table(
+        ColorLut::new(
+            2,
+            2,
+            vec![
+                Color::rgb(20, 20, 20),
+                Color::rgb(220, 20, 20),
+                Color::rgb(20, 200, 20),
+                Color::rgb(240, 220, 20),
+            ],
+        )
+        .expect("lut"),
+    )
+    .expect("table");
+    let markers_el = Element::markers(
+        mk_num("u", 0, [1.0, 2.0]),
+        mk_num("v", 1, [10.0, 20.0]),
+        Element::rect(-1.0, -1.0, 2.0, 2.0).expect("sym rect"),
+    )
+    .expect("markers")
+    .marker_source_rows(sr.clone())
+    .expect("marker sr");
+    let authored = Layer::new([
+        Element::point(),
+        Element::segment_template(),
+        Element::ribbon_template(),
+        Element::group([markers_el]),
+    ])
+    .name("obs")
+    .expect("name")
+    .x(mk_num("u", 0, [1.0, 2.0]))
+    .expect("x")
+    .y(mk_num("v", 1, [10.0, 20.0]))
+    .expect("y")
+    .source_rows(sr)
+    .expect("sr")
+    .hue(mk_cat("h", 3, ["g1", "g2"]))
+    .expect("hue")
+    .group(mk_cat("grp", 4, ["p", "p"]))
+    .expect("grp")
+    .endpoints(
+        mk_num("x0", 5, [0.0, 1.0]),
+        mk_num("y0", 6, [5.0, 15.0]),
+        mk_num("x1", 7, [1.0, 2.0]),
+        mk_num("y1", 8, [10.0, 20.0]),
+    )
+    .expect("endpoints")
+    .lower(mk_num("lo", 9, [8.0, 18.0]))
+    .expect("lower")
+    .upper(mk_num("hi", 10, [12.0, 22.0]))
+    .expect("upper")
+    .text(mk_cat("lbl", 11, ["first", "second"]))
+    .expect("text")
+    .point_color(
+        ColorChannel::components(
+            [mk_num("c0", 12, [0.0, 1.0]), mk_num("c1", 13, [1.0, 0.0])],
+            bi_scale.clone(),
+        )
+        .expect("components"),
+    )
+    .expect("point_color")
+    .point_size(
+        mk_num("sz", 14, [1.0, 4.0]),
+        SizeScale::area(3.0, 9.0).expect("ss"),
+    )
+    .expect("ps")
+    .line_width(
+        mk_num("lw", 15, [1.0, 2.0]),
+        WidthScale::linear(1.0, 4.0).expect("ws"),
+    )
+    .expect("lw");
+
+    let drawing = Plot::drawing()
+        .axes([
+            lichtung_plot::coordinates::AxisRef::X,
+            lichtung_plot::coordinates::AxisRef::Y,
+        ])
+        .expect("axes")
+        .size(640, 420)
+        .add(authored)
+        .expect("add authored");
+    let added_ref = drawing.element_ref(LayerSlot::Added(0)).expect("added 0");
+    let pt_ref = drawing
+        .element_ref(
+            ElementQuery::default()
+                .parent(added_ref)
+                .role(ElementRole::Point),
+        )
+        .expect("point ref")
+        .row_id(42);
+    let drawing = drawing
+        .edit_elements([pt_ref], [ElementEdit::point_size(11.0).unwrap()])
+        .expect("edit row 42");
+    let rec = drawing.get_recipe().expect("drawing recipe");
+    assert_eq!(rec.bindings().len(), 1);
+    assert_eq!(rec.bindings()[0].name(), "layer_0_data");
+    let keys: std::collections::BTreeSet<String> = rec.bindings()[0]
+        .requirements()
+        .iter()
+        .filter_map(|req| match req.selector() {
+            BindingSelector::Key(RawKey::String(s)) => Some(s.clone()),
+            _ => None,
+        })
+        .collect();
+    for expected_key in [
+        "u", "v", "id", "h", "grp", "x0", "y0", "x1", "y1", "lo", "hi", "lbl", "c0", "c1", "sz",
+        "lw",
+    ] {
+        assert!(keys.contains(expected_key), "missing key {expected_key}");
+    }
+
+    // Rebind with reversed rows (row_id 42 now at slot 0, row_id 17 at slot 1) + new coordinates.
+    let new_tbl = Bindings::new()
+        .bind("u", NumericValues::new("u", [9.0, 3.0]))
+        .unwrap()
+        .bind("v", NumericValues::new("v", [90.0, 30.0]))
+        .unwrap()
+        .bind("id", SourceRows::new([42_usize, 17]).unwrap())
+        .unwrap()
+        .bind("h", CategoryValues::new("h", ["g2", "g1"]).unwrap())
+        .unwrap()
+        .bind("grp", CategoryValues::new("grp", ["p", "p"]).unwrap())
+        .unwrap()
+        .bind("x0", NumericValues::new("x0", [8.0, 2.0]))
+        .unwrap()
+        .bind("y0", NumericValues::new("y0", [80.0, 20.0]))
+        .unwrap()
+        .bind("x1", NumericValues::new("x1", [9.0, 3.0]))
+        .unwrap()
+        .bind("y1", NumericValues::new("y1", [90.0, 30.0]))
+        .unwrap()
+        .bind("lo", NumericValues::new("lo", [88.0, 28.0]))
+        .unwrap()
+        .bind("hi", NumericValues::new("hi", [92.0, 32.0]))
+        .unwrap()
+        .bind(
+            "lbl",
+            CategoryValues::new("lbl", ["second", "first"]).unwrap(),
+        )
+        .unwrap()
+        .bind("c0", NumericValues::new("c0", [1.0, 0.0]))
+        .unwrap()
+        .bind("c1", NumericValues::new("c1", [0.0, 1.0]))
+        .unwrap()
+        .bind("sz", NumericValues::new("sz", [4.0, 1.0]))
+        .unwrap()
+        .bind("lw", NumericValues::new("lw", [2.0, 1.0]))
+        .unwrap();
+    let rec_text = recipe_toml(&rec);
+    let reparsed = read_toml(&rec_text).expect("reparse");
+    let RecipeFigure::Drawing(rebuilt) = reparsed
+        .build_with(&Bindings::new().bind("layer_0_data", &new_tbl).unwrap())
+        .expect("rebind authored drawing")
+    else {
+        panic!("expected drawing");
+    };
+    let fresh_markers = Element::markers(
+        NumericValues::new("u", [9.0, 3.0]),
+        NumericValues::new("v", [90.0, 30.0]),
+        Element::rect(-1.0, -1.0, 2.0, 2.0).unwrap(),
+    )
+    .unwrap()
+    .marker_source_rows(SourceRows::new([42_usize, 17]).unwrap())
+    .unwrap();
+    let fresh_layer = Layer::new([
+        Element::point(),
+        Element::segment_template(),
+        Element::ribbon_template(),
+        Element::group([fresh_markers]),
+    ])
+    .name("obs")
+    .unwrap()
+    .x(NumericValues::new("u", [9.0, 3.0]))
+    .unwrap()
+    .y(NumericValues::new("v", [90.0, 30.0]))
+    .unwrap()
+    .source_rows(SourceRows::new([42_usize, 17]).unwrap())
+    .unwrap()
+    .hue(CategoryValues::new("h", ["g2", "g1"]).unwrap())
+    .unwrap()
+    .group(CategoryValues::new("grp", ["p", "p"]).unwrap())
+    .unwrap()
+    .endpoints(
+        NumericValues::new("x0", [8.0, 2.0]),
+        NumericValues::new("y0", [80.0, 20.0]),
+        NumericValues::new("x1", [9.0, 3.0]),
+        NumericValues::new("y1", [90.0, 30.0]),
+    )
+    .unwrap()
+    .lower(NumericValues::new("lo", [88.0, 28.0]))
+    .unwrap()
+    .upper(NumericValues::new("hi", [92.0, 32.0]))
+    .unwrap()
+    .text(CategoryValues::new("lbl", ["second", "first"]).unwrap())
+    .unwrap()
+    .point_color(
+        ColorChannel::components(
+            [
+                NumericValues::new("c0", [1.0, 0.0]),
+                NumericValues::new("c1", [0.0, 1.0]),
+            ],
+            bi_scale,
+        )
+        .unwrap(),
+    )
+    .unwrap()
+    .point_size(
+        NumericValues::new("sz", [4.0, 1.0]),
+        SizeScale::area(3.0, 9.0).unwrap(),
+    )
+    .unwrap()
+    .line_width(
+        NumericValues::new("lw", [2.0, 1.0]),
+        WidthScale::linear(1.0, 4.0).unwrap(),
+    )
+    .unwrap();
+    let fresh = Plot::drawing()
+        .axes([
+            lichtung_plot::coordinates::AxisRef::X,
+            lichtung_plot::coordinates::AxisRef::Y,
+        ])
+        .unwrap()
+        .size(640, 420)
+        .add(fresh_layer)
+        .unwrap();
+    let fresh_added = fresh.element_ref(LayerSlot::Added(0)).unwrap();
+    let fresh_r42 = fresh
+        .element_ref(
+            ElementQuery::default()
+                .parent(fresh_added)
+                .role(ElementRole::Point),
+        )
+        .unwrap()
+        .row_id(42);
+    let fresh = fresh
+        .edit_elements([fresh_r42], [ElementEdit::point_size(11.0).unwrap()])
+        .unwrap();
+    assert_eq!(
+        rebuilt.encode(Format::svg()).unwrap().as_ref(),
+        fresh.encode(Format::svg()).unwrap().as_ref()
+    );
+    // Repeat export keeps the exact same binding name & requirement count.
+    let rec2 = rebuilt.get_recipe().expect("repeat export");
+    assert_eq!(rec2.bindings().len(), 1);
+    assert_eq!(rec2.bindings()[0].name(), "layer_0_data");
+    assert_eq!(
+        rec2.bindings()[0].requirements().len(),
+        rec.bindings()[0].requirements().len()
+    );
+
+    // Removing edited row_id 42 rejects rebind cleanly.
+    let missing_id_tbl = Bindings::new()
+        .bind("u", NumericValues::new("u", [9.0, 3.0]))
+        .unwrap()
+        .bind("v", NumericValues::new("v", [90.0, 30.0]))
+        .unwrap()
+        .bind("id", SourceRows::new([99_usize, 17]).unwrap())
+        .unwrap()
+        .bind("h", CategoryValues::new("h", ["g2", "g1"]).unwrap())
+        .unwrap()
+        .bind("grp", CategoryValues::new("grp", ["p", "p"]).unwrap())
+        .unwrap()
+        .bind("x0", NumericValues::new("x0", [8.0, 2.0]))
+        .unwrap()
+        .bind("y0", NumericValues::new("y0", [80.0, 20.0]))
+        .unwrap()
+        .bind("x1", NumericValues::new("x1", [9.0, 3.0]))
+        .unwrap()
+        .bind("y1", NumericValues::new("y1", [90.0, 30.0]))
+        .unwrap()
+        .bind("lo", NumericValues::new("lo", [88.0, 28.0]))
+        .unwrap()
+        .bind("hi", NumericValues::new("hi", [92.0, 32.0]))
+        .unwrap()
+        .bind(
+            "lbl",
+            CategoryValues::new("lbl", ["second", "first"]).unwrap(),
+        )
+        .unwrap()
+        .bind("c0", NumericValues::new("c0", [1.0, 0.0]))
+        .unwrap()
+        .bind("c1", NumericValues::new("c1", [0.0, 1.0]))
+        .unwrap()
+        .bind("sz", NumericValues::new("sz", [4.0, 1.0]))
+        .unwrap()
+        .bind("lw", NumericValues::new("lw", [2.0, 1.0]))
+        .unwrap();
+    assert!(reparsed
+        .build_with(
+            &Bindings::new()
+                .bind("layer_0_data", &missing_id_tbl)
+                .unwrap()
+        )
+        .is_err());
+
+    // 2. Arc sweep columns + AngleUnit::Radian rebind cleanly.
+    let arc_ref = DataSourceRef::capture();
+    let arc_layer = Layer::new([Element::arc()])
+        .arc_sweep(
+            NumericValues::new("cx", [0.0, 1.0])
+                .retain(sel_info(&arc_ref, "cx", 0, 2, 5), 1, None)
+                .unwrap(),
+            NumericValues::new("cy", [0.0, 1.0])
+                .retain(sel_info(&arc_ref, "cy", 1, 2, 5), 1, None)
+                .unwrap(),
+            NumericValues::new("r", [1.0, 2.0])
+                .retain(sel_info(&arc_ref, "r", 2, 2, 5), 1, None)
+                .unwrap(),
+            NumericValues::new("st", [0.0, 0.5])
+                .retain(sel_info(&arc_ref, "st", 3, 2, 5), 1, None)
+                .unwrap(),
+            NumericValues::new("sw", [1.0, 1.5])
+                .retain(sel_info(&arc_ref, "sw", 4, 2, 5), 1, None)
+                .unwrap(),
+            AngleUnit::Radian,
+        )
+        .unwrap();
+    let arc_plot = Plot::drawing()
+        .axes([
+            lichtung_plot::coordinates::AxisRef::X,
+            lichtung_plot::coordinates::AxisRef::Y,
+        ])
+        .unwrap()
+        .add(arc_layer)
+        .unwrap();
+    let arc_rec = arc_plot.get_recipe().unwrap();
+    assert_eq!(arc_rec.bindings().len(), 1);
+    let arc_tbl = Bindings::new()
+        .bind("cx", NumericValues::new("cx", [2.0, 3.0]))
+        .unwrap()
+        .bind("cy", NumericValues::new("cy", [4.0, 5.0]))
+        .unwrap()
+        .bind("r", NumericValues::new("r", [0.5, 1.5]))
+        .unwrap()
+        .bind("st", NumericValues::new("st", [0.2, 0.4]))
+        .unwrap()
+        .bind("sw", NumericValues::new("sw", [1.2, 2.0]))
+        .unwrap();
+    let RecipeFigure::Drawing(arc_rebuilt) = arc_rec
+        .build_with(&Bindings::new().bind("layer_0_data", &arc_tbl).unwrap())
+        .unwrap()
+    else {
+        panic!("expected drawing");
+    };
+    assert!(!arc_rebuilt.encode(Format::svg()).unwrap().is_empty());
+
+    // 3. Fixed literal author geometry keeps zero recipe bindings.
+    let fixed = Plot::drawing()
+        .axes([
+            lichtung_plot::coordinates::AxisRef::X,
+            lichtung_plot::coordinates::AxisRef::Y,
+        ])
+        .unwrap()
+        .add(Layer::new([
+            Element::rect(0.0, 0.0, 4.0, 3.0).unwrap(),
+            Element::point_at(1.0, 2.0).unwrap(),
+            Element::text("note"),
+        ]))
+        .unwrap();
+    let fixed_rec = fixed.get_recipe().unwrap();
+    assert!(fixed_rec.bindings().is_empty());
+    let RecipeFigure::Drawing(fixed_rebuilt) = fixed_rec.build().unwrap() else {
+        panic!("expected drawing");
+    };
+    assert_eq!(
+        fixed_rebuilt.encode(Format::svg()).unwrap().as_ref(),
+        fixed.encode(Format::svg()).unwrap().as_ref()
+    );
+
+    // 4. Exact temporal Date, Instant (1ns delta), and Duration (non-ns unit) — direct AND table.
+    let utc = TimeZone::iana("UTC").unwrap();
+    let t0 = Timestamp::from_unix_ns(1_800_000_000_000_000_000)
+        .unwrap()
+        .with_zone(Some(utc.clone()))
+        .unwrap();
+    let t1 = Timestamp::from_unix_ns(1_800_000_000_000_000_001)
+        .unwrap()
+        .with_zone(Some(utc.clone()))
+        .unwrap();
+    let tv = TimeValues::new("t", [t0, t1]).unwrap();
+    let dv = DurationValues::new(
+        "d",
+        DurationUnit::Millisecond,
+        [
+            Duration::from_nanos(5_000_000),
+            Duration::from_nanos(12_000_000),
+        ],
+    )
+    .unwrap();
+    let direct_temp = Plot::drawing()
+        .axes([
+            lichtung_plot::coordinates::AxisRef::X,
+            lichtung_plot::coordinates::AxisRef::Y,
+        ])
+        .unwrap()
+        .size(640, 400)
+        .add(Layer::new([Element::point()]).x(tv).unwrap().y(dv).unwrap())
+        .unwrap();
+    let direct_rec = direct_temp.get_recipe().unwrap();
+    let direct_names: Vec<&str> = direct_rec
+        .bindings()
+        .iter()
+        .map(BindingInfo::name)
+        .collect();
+    assert_eq!(direct_names, vec!["layer_0_x", "layer_0_y"]);
+    assert!(direct_rec
+        .bindings()
+        .iter()
+        .all(|b| b.requirements()[0].selector() == &BindingSelector::Whole));
+    let t2 = Timestamp::from_unix_ns(1_800_000_000_000_005_000)
+        .unwrap()
+        .with_zone(Some(utc.clone()))
+        .unwrap();
+    let t3 = Timestamp::from_unix_ns(1_800_000_000_000_005_001)
+        .unwrap()
+        .with_zone(Some(utc))
+        .unwrap();
+    let new_tv = TimeValues::new("t", [t2.clone(), t3.clone()]).unwrap();
+    let new_dv = DurationValues::new(
+        "d",
+        DurationUnit::Millisecond,
+        [
+            Duration::from_nanos(20_000_000),
+            Duration::from_nanos(30_000_000),
+        ],
+    )
+    .unwrap();
+    let RecipeFigure::Drawing(rebuilt_dt) = direct_rec
+        .build_with(
+            &Bindings::new()
+                .bind("layer_0_x", &new_tv)
+                .unwrap()
+                .bind("layer_0_y", &new_dv)
+                .unwrap(),
+        )
+        .unwrap()
+    else {
+        panic!("expected drawing");
+    };
+    let read_dt = rebuilt_dt
+        .read_element(
+            &rebuilt_dt
+                .element_ref(ElementQuery::default().slot(LayerSlot::Added(0)))
+                .unwrap(),
+        )
+        .unwrap();
+    let lichtung_plot::elements::ElementSnapshot::Layer(read_dt_layer) = read_dt else {
+        panic!("expected layer snapshot");
+    };
+    let got_inst = read_dt_layer
+        .axis(lichtung_plot::data::DataRole::X)
+        .unwrap()
+        .get_instant()
+        .unwrap()
+        .clone();
+    assert_eq!(got_inst.get(0).flatten().unwrap().unix_ns(), t2.unix_ns());
+    assert_eq!(got_inst.get(1).flatten().unwrap().unix_ns(), t3.unix_ns());
+    let got_dur = read_dt_layer
+        .axis(lichtung_plot::data::DataRole::Y)
+        .unwrap()
+        .get_duration()
+        .unwrap()
+        .clone();
+    assert_eq!(got_dur.unit(), DurationUnit::Millisecond);
+
+    // Table-bound Date axis also groups into one binding.
+    let dref = DataSourceRef::capture();
+    let dates = lichtung_plot::data::AxisValues::Date(
+        DateValues::new(
+            "day",
+            [
+                Date::new(2025, 1, 1).unwrap(),
+                Date::new(2025, 1, 2).unwrap(),
+            ],
+        )
+        .unwrap(),
+    )
+    .retain(sel_info(&dref, "day", 0, 2, 2), 1, None)
+    .unwrap();
+    let yvals = NumericValues::new("y", [1.0, 2.0])
+        .retain(sel_info(&dref, "y", 1, 2, 2), 1, None)
+        .unwrap();
+    let date_plot = Plot::drawing()
+        .axes([
+            lichtung_plot::coordinates::AxisRef::X,
+            lichtung_plot::coordinates::AxisRef::Y,
+        ])
+        .unwrap()
+        .add(
+            Layer::new([Element::point()])
+                .x(dates)
+                .unwrap()
+                .y(yvals)
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(date_plot.get_recipe().unwrap().bindings().len(), 1);
+
+    // 5. Scientific overlay `split` shares overlay's own binding (never host's), routes new keys,
+    //    rejects unknown split keys, and validates `source_view` on rebind.
+    let href = DataSourceRef::capture();
+    let oref = DataSourceRef::capture();
+    let host = Plot::scatter(
+        NumericValues::new("x", [1.0, 2.0])
+            .retain(sel_info(&href, "x", 0, 2, 3), 1, None)
+            .unwrap(),
+        NumericValues::new("y", [1.0, 2.0])
+            .retain(sel_info(&href, "y", 1, 2, 3), 1, None)
+            .unwrap(),
+    )
+    .facet(lichtung_plot::layout::FacetSpec::column(
+        CategoryValues::new("site", ["A", "B"])
+            .unwrap()
+            .retain(sel_info(&href, "site", 2, 2, 3), 1, None)
+            .unwrap(),
+    ))
+    .size(800, 400);
+    let ov = Plot::scatter(
+        NumericValues::new("x", [1.5, 2.5])
+            .retain(sel_info(&oref, "x", 0, 2, 4), 1, None)
+            .unwrap(),
+        NumericValues::new("y", [1.5, 2.5])
+            .retain(sel_info(&oref, "y", 1, 2, 4), 1, None)
+            .unwrap(),
+    )
+    .source_rows(
+        SourceRows::new([17_usize, 42])
+            .unwrap()
+            .retain(sel_info(&oref, "row", 2, 2, 4), 1, None)
+            .unwrap(),
+    );
+    let ov_split = CategoryValues::new("site", ["A", "B"])
+        .unwrap()
+        .retain(sel_info(&oref, "site", 3, 2, 4), 1, None)
+        .unwrap();
+    let combined = host.overlay_with(ov, Overlay::split(ov_split)).unwrap();
+    let comb_rec = combined.get_recipe().unwrap();
+    let comb_names: Vec<&str> = comb_rec.bindings().iter().map(BindingInfo::name).collect();
+    assert_eq!(comb_names, vec!["data", "layer_0_data"]);
+    let host_tbl = Bindings::new()
+        .bind("x", NumericValues::new("x", [1.0, 2.0]))
+        .unwrap()
+        .bind("y", NumericValues::new("y", [1.0, 2.0]))
+        .unwrap()
+        .bind("site", CategoryValues::new("site", ["A", "B"]).unwrap())
+        .unwrap();
+    let swapped_ov = Bindings::new()
+        .bind("x", NumericValues::new("x", [1.5, 2.5]))
+        .unwrap()
+        .bind("y", NumericValues::new("y", [1.5, 2.5]))
+        .unwrap()
+        .bind("row", SourceRows::new([17_usize, 42]).unwrap())
+        .unwrap()
+        .bind("site", CategoryValues::new("site", ["B", "A"]).unwrap())
+        .unwrap();
+    let RecipeFigure::Scatter(rebuilt_comb) = comb_rec
+        .build_with(
+            &Bindings::new()
+                .bind("data", &host_tbl)
+                .unwrap()
+                .bind("layer_0_data", &swapped_ov)
+                .unwrap(),
+        )
+        .unwrap()
+    else {
+        panic!("expected scatter");
+    };
+    let expected_comb = Plot::scatter(
+        NumericValues::new("x", [1.0, 2.0]),
+        NumericValues::new("y", [1.0, 2.0]),
+    )
+    .facet(lichtung_plot::layout::FacetSpec::column(
+        CategoryValues::new("site", ["A", "B"]).unwrap(),
+    ))
+    .size(800, 400)
+    .overlay_with(
+        Plot::scatter(
+            NumericValues::new("x", [1.5, 2.5]),
+            NumericValues::new("y", [1.5, 2.5]),
+        )
+        .source_rows(SourceRows::new([17_usize, 42]).unwrap()),
+        Overlay::split(CategoryValues::new("site", ["B", "A"]).unwrap()),
+    )
+    .unwrap();
+    assert_eq!(
+        rebuilt_comb.encode(Format::svg()).unwrap().as_ref(),
+        expected_comb.encode(Format::svg()).unwrap().as_ref()
+    );
+    // Unknown new split key `"Z"` must fail validation on rebind.
+    let bad_ov = Bindings::new()
+        .bind("x", NumericValues::new("x", [1.5, 2.5]))
+        .unwrap()
+        .bind("y", NumericValues::new("y", [1.5, 2.5]))
+        .unwrap()
+        .bind("row", SourceRows::new([17_usize, 42]).unwrap())
+        .unwrap()
+        .bind("site", CategoryValues::new("site", ["Z", "A"]).unwrap())
+        .unwrap();
+    assert!(comb_rec
+        .build_with(
+            &Bindings::new()
+                .bind("data", &host_tbl)
+                .unwrap()
+                .bind("layer_0_data", &bad_ov)
+                .unwrap(),
+        )
+        .is_err());
+
+    // Faceted overlay `source_view` re-validates on rebind when source cell disappears.
+    let f_src = Plot::scatter(
+        NumericValues::new("x", [1.0, 2.0]),
+        NumericValues::new("y", [3.0, 4.0]),
+    )
+    .facet(lichtung_plot::layout::FacetSpec::column(
+        CategoryValues::new("grp", ["K1", "K2"]).unwrap(),
+    ));
+    let f_host = Plot::scatter(
+        NumericValues::new("x", [0.0, 3.0]),
+        NumericValues::new("y", [0.0, 5.0]),
+    )
+    .overlay_with(
+        f_src,
+        Overlay::default().source_view(FacetCell::single("K2")),
+    )
+    .unwrap();
+    let f_rec = f_host.get_recipe().unwrap();
+    let bad_sv = Bindings::new()
+        .bind("x", NumericValues::new("x", [0.0, 3.0]))
+        .unwrap()
+        .bind("y", NumericValues::new("y", [0.0, 5.0]))
+        .unwrap()
+        .bind("layer_0_x", NumericValues::new("x", [1.0, 2.0]))
+        .unwrap()
+        .bind("layer_0_y", NumericValues::new("y", [3.0, 4.0]))
+        .unwrap()
+        .bind(
+            "layer_0_facet_column",
+            CategoryValues::new("grp", ["K1", "K3"]).unwrap(),
+        )
+        .unwrap();
+    assert!(f_rec.build_with(&bad_sv).is_err());
+
+    // 6. Style recipe preserves target's added_layers data; Canvas panel direct Layer rebinds;
+    //    read_element reuse preserves isolation; definitions + DAG [sources.*] remap layer roles.
+    let style_rec = combined
+        .get_recipe_with_scope(PlotRecipeScope::Style)
+        .unwrap();
+    let styled_target = expected_comb
+        .clone()
+        .apply_style(&style_rec)
+        .expect("apply style");
+    assert_eq!(
+        styled_target.encode(Format::svg()).unwrap().as_ref(),
+        expected_comb.encode(Format::svg()).unwrap().as_ref()
+    );
+
+    let cref = DataSourceRef::capture();
+    let c_layer = Layer::new([Element::point()])
+        .x(NumericValues::new("u", [1.0, 2.0])
+            .retain(sel_info(&cref, "u", 0, 2, 2), 1, None)
+            .unwrap())
+        .unwrap()
+        .y(NumericValues::new("v", [3.0, 4.0])
+            .retain(sel_info(&cref, "v", 1, 2, 2), 1, None)
+            .unwrap())
+        .unwrap();
+    let canvas = Canvas::grid(1, 1).unwrap().panel(0, 0, c_layer).unwrap();
+    let canvas_rec = canvas.get_recipe().unwrap();
+    assert_eq!(canvas_rec.bindings().len(), 1);
+    let c_bname = canvas_rec.bindings()[0].name().to_owned();
+    let c_tbl = Bindings::new()
+        .bind("u", NumericValues::new("u", [10.0, 20.0]))
+        .unwrap()
+        .bind("v", NumericValues::new("v", [30.0, 40.0]))
+        .unwrap();
+    assert!(canvas_rec
+        .build_with(&Bindings::new().bind(&c_bname, &c_tbl).unwrap())
+        .is_ok());
+
+    let reused_snap = rebuilt
+        .read_element(
+            &rebuilt
+                .element_ref(ElementQuery::default().slot(LayerSlot::Added(0)))
+                .unwrap(),
+        )
+        .unwrap();
+    let with_reused = rebuilt
+        .add_with(reused_snap, Overlay::default().name("obs_copy"))
+        .unwrap();
+    let reused_rec = with_reused.get_recipe().unwrap();
+    assert!(recipe_toml(&reused_rec).contains("from_read_element = true"));
+
+    // Definition reuse + binding_map + binding reference + DAG [composition.sources.*]
+    let dag_toml = r#"
+recipe_version = "0.4.0"
+[bindings.layer_0_data]
+[bindings.raw_a]
+[bindings.derived_a]
+binding = "raw_a"
+[definitions.layer_tpl.plot]
+kind = "drawing"
+input.blank = {}
+drawing_axes = ["x", "y"]
+primary_present = false
+[[definitions.layer_tpl.plot.added_layers]]
+slot = 0
+elements = [{ kind = "point" }]
+x = { binding = "layer_0_data", key = "u" }
+y = { binding = "layer_0_data", key = "v" }
+[canvas]
+rows = 1
+columns = 1
+panels = [{ row = 0, column = 0, use = "layer_tpl", binding_map = { layer_0_data = "derived_a" } }]
+"#;
+    let dag_rec = read_toml(dag_toml).expect("dag definition recipe");
+    assert!(dag_rec
+        .build_with(&Bindings::new().bind("raw_a", &c_tbl).unwrap())
+        .is_ok());
+
+    let comp_dag_toml = r#"
+recipe_version = "0.4.0"
+[bindings.raw_a]
+[sources.layer_src.plot]
+kind = "drawing"
+input.blank = {}
+drawing_axes = ["x", "y"]
+primary_present = false
+size = { width = 320, height = 240 }
+[[sources.layer_src.plot.added_layers]]
+slot = 0
+name = "obs"
+elements = [{ kind = "point" }]
+x = { binding = "raw_a", key = "u" }
+y = { binding = "raw_a", key = "v" }
+[base.plot]
+kind = "drawing"
+input.blank = {}
+size = { width = 320, height = 240 }
+[[placements]]
+drawn = { source = "layer_src", selector = { name = "obs" } }
+box = [0, 0, 320, 240]
+"#;
+    let comp_dag_rec = read_toml(comp_dag_toml).expect("composition dag recipe");
+    assert!(comp_dag_rec
+        .composition_with(&Bindings::new().bind("raw_a", &c_tbl).unwrap())
+        .is_ok());
+
+    // Inline non-fixed ColorChannel in element_overrides is rejected.
+    let bad_override_toml = r#"
+recipe_version = "0.4.0"
+[bindings.data]
+[plot]
+kind = "scatter"
+input.xy = { binding = "data", x = "u", y = "v" }
+[[plot.element_overrides]]
+selector = { layer = "primary", role = "point" }
+properties = { point_color = { kind = "numeric", values = { name = "u", values = [1.0, 2.0] } } }
+"#;
+    assert!(read_toml(bad_override_toml).is_err());
+
+    // Duplicate slot, duplicate sibling name, and misaligned layer columns fail on rebuild.
+    let dup_slot_toml = r#"
+recipe_version = "0.4.0"
+[plot]
+kind = "drawing"
+input.blank = {}
+primary_present = false
+[[plot.added_layers]]
+slot = 0
+elements = [{ kind = "rect", x = 0.0, y = 0.0, width = 1.0, height = 1.0 }]
+[[plot.added_layers]]
+slot = 0
+elements = [{ kind = "rect", x = 1.0, y = 1.0, width = 1.0, height = 1.0 }]
+"#;
+    assert!(read_toml(dup_slot_toml).unwrap().build().is_err());
+
+    let misalign_toml = r#"
+recipe_version = "0.4.0"
+[bindings.bx]
+[bindings.by]
+[plot]
+kind = "drawing"
+input.blank = {}
+drawing_axes = ["x", "y"]
+primary_present = false
+[[plot.added_layers]]
+slot = 0
+elements = [{ kind = "point" }]
+x = { binding = "bx" }
+y = { binding = "by" }
+"#;
+    let misalign = read_toml(misalign_toml).unwrap();
+    assert!(misalign
+        .build_with(
+            &Bindings::new()
+                .bind("bx", NumericValues::new("x", [1.0, 2.0]))
+                .unwrap()
+                .bind("by", NumericValues::new("y", [1.0, 2.0, 3.0]))
+                .unwrap(),
+        )
+        .is_err());
+}

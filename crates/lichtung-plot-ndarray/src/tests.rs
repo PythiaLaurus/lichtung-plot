@@ -504,3 +504,119 @@ fn ndarray_component_color_wide_and_layer_adapter_preserve_logical_indices_and_r
         values[1].get_source().reference()
     );
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end strided ndarray layer recipe rebind test"
+)]
+fn ndarray_authored_layer_positional_and_strided_recipe_rebind() {
+    use lichtung_plot::coordinates::AxisRef;
+    use lichtung_plot::data::{BindingSelector, SourceRows};
+    use lichtung_plot::elements::{Element, Layer};
+    use lichtung_plot::output::Format;
+    use lichtung_plot::recipe::{Bindings, Recipe, RecipeFigure};
+    use lichtung_plot::scales::{ColorLut, ComponentColorScale, SizeScale};
+    use lichtung_plot::{Color, Plot};
+    use ndarray::{array, s};
+
+    let full = array![
+        [1.0_f64, 10.0, 0.0, 1.0, 2.0],
+        [99.0, 99.0, 99.0, 99.0, 99.0],
+        [2.0, 20.0, 1.0, 0.0, 6.0],
+        [88.0, 88.0, 88.0, 88.0, 88.0],
+    ];
+    let strided = full.slice(s![..;2, ..]);
+    let scale = ComponentColorScale::table(
+        ColorLut::new(
+            2,
+            2,
+            vec![
+                Color::rgb(0, 0, 0),
+                Color::rgb(255, 0, 0),
+                Color::rgb(0, 255, 0),
+                Color::rgb(255, 255, 0),
+            ],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let layer = crate::elements::LayerAdapter::from_data(strided, Layer::new([Element::point()]))
+        .unwrap()
+        .x(0)
+        .unwrap()
+        .y(1)
+        .unwrap()
+        .point_color_components([2, 3], scale.clone())
+        .unwrap()
+        .point_size(4, SizeScale::area(3.0, 9.0).unwrap())
+        .unwrap()
+        .source_rows(SourceRows::new([101_usize, 202]).unwrap())
+        .unwrap();
+    let plot = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])
+        .unwrap()
+        .size(640, 400)
+        .add(layer)
+        .unwrap();
+    let rec = plot.get_recipe().unwrap();
+    let names: Vec<&str> = rec
+        .bindings()
+        .iter()
+        .map(lichtung_plot::recipe::BindingInfo::name)
+        .collect();
+    assert_eq!(names, vec!["layer_0_data", "layer_0_source_rows"]);
+    assert!(rec.bindings()[0]
+        .requirements()
+        .iter()
+        .all(|r| matches!(r.selector(), BindingSelector::Index(_))));
+
+    let next = array![
+        [5.0_f64, 15.0, 0.2, 0.8, 3.0],
+        [7.0, 25.0, 0.5, 0.5, 5.0],
+        [9.0, 35.0, 0.9, 0.1, 7.0],
+    ];
+    let next_sr = SourceRows::new([301_usize, 302, 303]).unwrap();
+    let rec_path = std::env::temp_dir().join(format!(
+        "lichtung_ndarray_layer_{}.toml",
+        std::process::id()
+    ));
+    rec.write(&rec_path).unwrap();
+    let reparsed = Recipe::read(&rec_path).unwrap();
+    let _ = std::fs::remove_file(&rec_path);
+    let RecipeFigure::Drawing(rebuilt) = reparsed
+        .build_with(
+            &Bindings::new()
+                .bind("layer_0_data", next.view())
+                .unwrap()
+                .bind("layer_0_source_rows", &next_sr)
+                .unwrap(),
+        )
+        .unwrap()
+    else {
+        panic!("expected drawing");
+    };
+    let fresh = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])
+        .unwrap()
+        .size(640, 400)
+        .add(
+            crate::elements::LayerAdapter::from_data(next.view(), Layer::new([Element::point()]))
+                .unwrap()
+                .x(0)
+                .unwrap()
+                .y(1)
+                .unwrap()
+                .point_color_components([2, 3], scale)
+                .unwrap()
+                .point_size(4, SizeScale::area(3.0, 9.0).unwrap())
+                .unwrap()
+                .source_rows(next_sr)
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        rebuilt.encode(Format::svg()).unwrap().as_ref(),
+        fresh.encode(Format::svg()).unwrap().as_ref()
+    );
+}

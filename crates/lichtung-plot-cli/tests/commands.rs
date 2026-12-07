@@ -550,3 +550,229 @@ fn run_component_color_recipe_rebinds_single_reordered_csv_table() {
     std::fs::write(&jan_csv, "v,x,y\n0,1,1\n2,2,2\n3,3,1\n").unwrap();
     failure(&["check", path(&recipe_path)], "plot.point_color.values.c0");
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end CLI CSV rebind test for authored layer and overlay split"
+)]
+fn cli_rebinds_authored_layer_and_overlay_split_from_csv() {
+    use lichtung_plot::coordinates::AxisRef;
+    use lichtung_plot::data::{
+        BindingSelector, CapturedValue, DataSourceInfo, DataSourceRef, RawKey, SourceRows,
+    };
+    use lichtung_plot::elements::{
+        Element, ElementEdit, ElementQuery, ElementRole, Layer, LayerSlot, Overlay,
+    };
+    use lichtung_plot::output::Format;
+    use lichtung_plot::{CategoryValues, NumericValues, Plot};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let sel = |sref: &DataSourceRef, key: &str, idx: usize, rows: usize, cols: usize| {
+        DataSourceInfo::selected(
+            sref.clone(),
+            BindingSelector::Key(RawKey::from(key)),
+            Some(vec![RawKey::from(key)]),
+            vec![idx],
+            vec![rows, cols],
+            vec![rows],
+        )
+        .with_selected_names(vec![key.to_owned()])
+        .unwrap()
+    };
+
+    // 1. Authored Layer + row_id override rebound from reordered CSV via CLI.
+    let lref = DataSourceRef::capture();
+    let drawing = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])
+        .unwrap()
+        .size(640, 420)
+        .add(
+            Layer::new([Element::point()])
+                .name("obs")
+                .unwrap()
+                .x(NumericValues::new("u", [1.0, 2.0])
+                    .retain(sel(&lref, "u", 0, 2, 3), 1, None)
+                    .unwrap())
+                .unwrap()
+                .y(NumericValues::new("v", [10.0, 20.0])
+                    .retain(sel(&lref, "v", 1, 2, 3), 1, None)
+                    .unwrap())
+                .unwrap()
+                .source_rows(
+                    SourceRows::new([17_usize, 42])
+                        .unwrap()
+                        .retain(sel(&lref, "id", 2, 2, 3), 1, None)
+                        .unwrap(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+    let added_ref = drawing.element_ref(LayerSlot::Added(0)).unwrap();
+    let r42 = drawing
+        .element_ref(
+            ElementQuery::default()
+                .parent(added_ref)
+                .role(ElementRole::Point),
+        )
+        .unwrap()
+        .row_id(42);
+    let drawing = drawing
+        .edit_elements([r42], [ElementEdit::point_size(12.0).unwrap()])
+        .unwrap();
+    let obs_csv = root.join("obs.csv");
+    std::fs::write(&obs_csv, "u,v,id\n1,10,17\n2,20,42\n").unwrap();
+    let mut rec = drawing.get_recipe().unwrap();
+    assert_eq!(rec.bindings().len(), 1);
+    rec.set_binding_source("layer_0_data", &obs_csv).unwrap();
+    let rec_path = root.join("authored.toml");
+    rec.write(&rec_path).unwrap();
+    let out_svg = root.join("authored.svg");
+    assert!(success(&["check", path(&rec_path)]).is_empty());
+    assert!(success(&[
+        "run",
+        path(&rec_path),
+        "--action",
+        "image",
+        "-o",
+        path(&out_svg),
+    ])
+    .is_empty());
+    assert_eq!(
+        std::fs::read(&out_svg).unwrap(),
+        drawing.encode(Format::svg()).unwrap().as_ref()
+    );
+
+    // Swap column order & row order with new coordinates.
+    std::fs::write(&obs_csv, "id,v,u\n42,90,9\n17,30,3\n").unwrap();
+    let expected = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])
+        .unwrap()
+        .size(640, 420)
+        .add(
+            Layer::new([Element::point()])
+                .name("obs")
+                .unwrap()
+                .x(NumericValues::new("u", [9.0, 3.0]))
+                .unwrap()
+                .y(NumericValues::new("v", [90.0, 30.0]))
+                .unwrap()
+                .source_rows(SourceRows::new([42_usize, 17]).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+    let exp_added = expected.element_ref(LayerSlot::Added(0)).unwrap();
+    let exp_r42 = expected
+        .element_ref(
+            ElementQuery::default()
+                .parent(exp_added)
+                .role(ElementRole::Point),
+        )
+        .unwrap()
+        .row_id(42);
+    let expected = expected
+        .edit_elements([exp_r42], [ElementEdit::point_size(12.0).unwrap()])
+        .unwrap();
+    let rebound_svg = root.join("authored2.svg");
+    assert!(success(&[
+        "run",
+        path(&rec_path),
+        "--action",
+        "image",
+        "-o",
+        path(&rebound_svg),
+    ])
+    .is_empty());
+    assert_eq!(
+        std::fs::read(&rebound_svg).unwrap(),
+        expected.encode(Format::svg()).unwrap().as_ref()
+    );
+
+    // Dropping `u` reports `plot.added_layers[0].x`.
+    std::fs::write(&obs_csv, "id,v\n42,90\n17,30\n").unwrap();
+    failure(&["check", path(&rec_path)], "plot.added_layers[0].x");
+
+    // 2. Scientific overlay `split` rebound from CSV with reversed site routing.
+    let href = DataSourceRef::capture();
+    let oref = DataSourceRef::capture();
+    let host = Plot::scatter(
+        NumericValues::new("x", [1.0, 2.0])
+            .retain(sel(&href, "x", 0, 2, 3), 1, None)
+            .unwrap(),
+        NumericValues::new("y", [1.0, 2.0])
+            .retain(sel(&href, "y", 1, 2, 3), 1, None)
+            .unwrap(),
+    )
+    .facet(lichtung_plot::layout::FacetSpec::column(
+        CategoryValues::new("site", ["A", "B"])
+            .unwrap()
+            .retain(sel(&href, "site", 2, 2, 3), 1, None)
+            .unwrap(),
+    ))
+    .size(800, 420);
+    let ov = Plot::scatter(
+        NumericValues::new("x", [1.5, 2.5])
+            .retain(sel(&oref, "x", 0, 2, 4), 1, None)
+            .unwrap(),
+        NumericValues::new("y", [1.5, 2.5])
+            .retain(sel(&oref, "y", 1, 2, 4), 1, None)
+            .unwrap(),
+    )
+    .source_rows(
+        SourceRows::new([17_usize, 42])
+            .unwrap()
+            .retain(sel(&oref, "row", 2, 2, 4), 1, None)
+            .unwrap(),
+    );
+    let sp = CategoryValues::new("site", ["A", "B"])
+        .unwrap()
+        .retain(sel(&oref, "site", 3, 2, 4), 1, None)
+        .unwrap();
+    let combined = host.overlay_with(ov, Overlay::split(sp)).unwrap();
+    let host_csv = root.join("host.csv");
+    let ov_csv = root.join("ov.csv");
+    std::fs::write(&host_csv, "x,y,site\n1,1,A\n2,2,B\n").unwrap();
+    std::fs::write(&ov_csv, "x,y,row,site\n1.5,1.5,17,B\n2.5,2.5,42,A\n").unwrap();
+    let mut ov_rec = combined.get_recipe().unwrap();
+    ov_rec.set_binding_source("data", &host_csv).unwrap();
+    ov_rec.set_binding_source("layer_0_data", &ov_csv).unwrap();
+    let ov_toml = root.join("split.toml");
+    ov_rec.write(&ov_toml).unwrap();
+    let ov_svg = root.join("split.svg");
+    assert!(success(&[
+        "run",
+        path(&ov_toml),
+        "--action",
+        "image",
+        "-o",
+        path(&ov_svg),
+    ])
+    .is_empty());
+    let expected_ov = Plot::scatter(
+        NumericValues::new("x", [1.0, 2.0]),
+        NumericValues::new("y", [1.0, 2.0]),
+    )
+    .facet(lichtung_plot::layout::FacetSpec::column(
+        CategoryValues::new("site", ["A", "B"]).unwrap(),
+    ))
+    .size(800, 420)
+    .overlay_with(
+        Plot::scatter(
+            NumericValues::new("x", [1.5, 2.5]),
+            NumericValues::new("y", [1.5, 2.5]),
+        )
+        .source_rows(SourceRows::new([17_usize, 42]).unwrap()),
+        Overlay::split(CategoryValues::new("site", ["B", "A"]).unwrap()),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read(&ov_svg).unwrap(),
+        expected_ov.encode(Format::svg()).unwrap().as_ref()
+    );
+
+    // Unknown split key in new CSV fails `check`.
+    std::fs::write(&ov_csv, "x,y,row,site\n1.5,1.5,17,Z\n2.5,2.5,42,A\n").unwrap();
+    failure(&["check", path(&ov_toml)], "unknown original facet key");
+}

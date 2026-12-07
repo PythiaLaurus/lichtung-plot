@@ -410,6 +410,171 @@ use="second"
          NAMED + '\n[plot]\nkind = "line"\ninput.xy = {binding="data", x="day", y="rain_mm"}\n'
          + '[[plot.guides]]\nhorizontal = 3.0\npattern = { dashes = [4.0, 2.0, 1.0], offset = -1.0, unit = "line_width" }\n',
          True, True, True),
+        ("authored-layer-table-bound", '''
+[bindings.layer_0_data]
+path="measurements.csv"
+[plot]
+kind="drawing"
+input.blank={}
+drawing_axes=["x","y"]
+primary_present=false
+[[plot.added_layers]]
+slot=0
+name="obs"
+elements=[{kind="point"}]
+x={binding="layer_0_data",key="day"}
+y={binding="layer_0_data",key="rain_mm"}
+source_rows={binding="layer_0_data",key="id"}
+hue={binding="layer_0_data",key="site"}
+point_color={kind="numeric",values={binding="layer_0_data",key="rain_mm"}}
+point_size={values={binding="layer_0_data",key="day"},scale={mode="area",range=[2.0,8.0]}}
+line_width={values={binding="layer_0_data",key="rain_mm"},scale={range=[1.0,4.0]}}
+''', True, True, True),
+        ("authored-layer-fixed-geometry", '''
+[plot]
+kind="drawing"
+input.blank={}
+drawing_axes=["x","y"]
+primary_present=false
+[[plot.added_layers]]
+slot=0
+elements=[
+  {kind="rect",x=0.0,y=0.0,width=10.0,height=5.0},
+  {kind="point",x=[1.0,2.0],y=[3.0,4.0]},
+]
+''', True, True, True),
+        ("authored-layer-markers-bound", '''
+[bindings.layer_0_data]
+path="measurements.csv"
+[plot]
+kind="drawing"
+input.blank={}
+drawing_axes=["x","y"]
+primary_present=false
+[[plot.added_layers]]
+slot=0
+elements=[{kind="markers",x={binding="layer_0_data",key="day"},y={binding="layer_0_data",key="rain_mm"},source_rows={binding="layer_0_data",key="id"},symbol={kind="rect",x=-2.0,y=-2.0,width=4.0,height=4.0}}]
+''', True, True, True),
+        ("authored-layer-temporal-declared", '''
+[bindings.layer_0_data]
+[plot]
+kind="drawing"
+input.blank={}
+drawing_axes=["x","y"]
+primary_present=false
+[[plot.added_layers]]
+slot=0
+elements=[{kind="point"}]
+x={binding="layer_0_data",key="t"}
+x_type="instant"
+y={binding="layer_0_data",key="d"}
+y_type="duration"
+y_duration_unit="ms"
+''', True, True, False),
+        ("authored-layer-legacy-inline-rejected", '''
+[plot]
+kind="drawing"
+input.blank={}
+drawing_axes=["x","y"]
+primary_present=false
+[[plot.added_layers]]
+slot=0
+elements=[{kind="point"}]
+x={kind="numeric",data={name="day",values=[1.0,2.0]}}
+y={kind="numeric",data={name="rain_mm",values=[3.0,4.0]}}
+''', False, False, False),
+        ("authored-layer-markers-legacy-inline-rejected", '''
+[plot]
+kind="drawing"
+input.blank={}
+drawing_axes=["x","y"]
+primary_present=false
+[[plot.added_layers]]
+slot=0
+elements=[{kind="markers",x={kind="numeric",data={name="x",values=[1.0]}},y={kind="numeric",data={name="y",values=[2.0]}},symbol={kind="point"}}]
+''', False, False, False),
+        ("scientific-overlay-bound-split", '''
+[bindings.data]
+path="measurements.csv"
+[bindings.layer_0_data]
+path="measurements.csv"
+[plot]
+kind="scatter"
+input.xy={binding="data",x="day",y="rain_mm"}
+facet.column={binding="data",key="site"}
+[[plot.added_layers]]
+kind="scientific"
+slot=0
+split={binding="layer_0_data",key="site"}
+plot={kind="scatter",input={xy={binding="layer_0_data",x="day",y="rain_mm"}}}
+''', True, True, True),
+        ("scientific-overlay-legacy-inline-split-rejected", '''
+[bindings.data]
+path="measurements.csv"
+[bindings.layer_0_data]
+path="measurements.csv"
+[plot]
+kind="scatter"
+input.xy={binding="data",x="day",y="rain_mm"}
+facet.column={binding="data",key="site"}
+[[plot.added_layers]]
+kind="scientific"
+slot=0
+split={name="site",keys=["A","A"]}
+plot={kind="scatter",input={xy={binding="layer_0_data",x="day",y="rain_mm"}}}
+''', False, False, False),
+        ("authored-layer-unknown-kind-rejected", '''
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+[[plot.added_layers]]
+kind="bogus"
+slot=0
+elements=[{kind="point"}]
+''', False, False, False),
+        ("authored-layer-target-split-conflict", '''
+[bindings.data]
+path="measurements.csv"
+[plot]
+kind="scatter"
+input.xy={binding="data",x="day",y="rain_mm"}
+facet.column={binding="data",key="site"}
+[[plot.added_layers]]
+slot=0
+elements=[{kind="point"}]
+x={binding="data",key="day"}
+y={binding="data",key="rain_mm"}
+facet_target={kind="each"}
+split={binding="data",key="site"}
+''', True, False, False),
+        ("authored-layer-partial-endpoints-rejected", '''
+[bindings.data]
+path="measurements.csv"
+[plot]
+kind="drawing"
+input.blank={}
+drawing_axes=["x","y"]
+primary_present=false
+[[plot.added_layers]]
+slot=0
+elements=[{kind="segment"}]
+x0={binding="data",key="day"}
+''', True, False, False),
+        ("authored-layer-duration-unit-without-duration-rejected", '''
+[bindings.data]
+[plot]
+kind="drawing"
+input.blank={}
+drawing_axes=["x","y"]
+primary_present=false
+[[plot.added_layers]]
+slot=0
+elements=[{kind="point"}]
+x={binding="data",key="day"}
+x_type="numeric"
+x_duration_unit="s"
+''', True, False, False),
     ]
 
 

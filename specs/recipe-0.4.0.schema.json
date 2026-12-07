@@ -3342,6 +3342,133 @@
         }
       ]
     },
+    "ColorChannel": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "kind": {
+              "const": "fixed"
+            }
+          },
+          "required": [
+            "kind",
+            "color"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "colors": {
+              "items": {
+                "$ref": "#/$defs/Color"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "literal"
+            }
+          },
+          "required": [
+            "kind",
+            "colors"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "binding": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "numeric"
+            },
+            "unit": {
+              "type": "string"
+            },
+            "values": {
+              "$ref": "#/$defs/DataReference"
+            }
+          },
+          "required": [
+            "kind",
+            "values"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "binding": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "categorical"
+            },
+            "values": {
+              "$ref": "#/$defs/DataReference"
+            }
+          },
+          "required": [
+            "kind",
+            "values"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "binding": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "components"
+            },
+            "scale": {
+              "type": "object"
+            },
+            "units": {
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "const": false
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "values": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^c[0-9]+$": {
+                  "$ref": "#/$defs/DataReference"
+                }
+              },
+              "properties": {
+                "binding": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "kind",
+            "values",
+            "scale"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ColorDomain": {
       "items": {
         "$ref": "#/$defs/f64"
@@ -4202,6 +4329,1340 @@
         "selector"
       ],
       "type": "object"
+    },
+    "Element": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "arrow": {
+              "type": "object"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "clip": {},
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "point"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShape"
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "stroke": {},
+            "transform": {},
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            },
+            "x": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "y": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "arrow": {
+              "type": "object"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "clip": {},
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "line"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShape"
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "stroke": {},
+            "transform": {},
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            },
+            "x": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "y": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "arrow": {
+              "type": "object"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "clip": {},
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "segment"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShape"
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "stroke": {},
+            "transform": {},
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            },
+            "x0": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "x1": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "y0": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "y1": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "arrow": {
+              "type": "object"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "clip": {},
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "path"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "path": {
+              "type": "object"
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShape"
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "stroke": {},
+            "transform": {},
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "arrow": {
+              "type": "object"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "clip": {},
+            "cx": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "cy": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "end": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "is_sweep": {
+              "type": "boolean"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "arc"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShape"
+            },
+            "radius": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "start": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "stroke": {},
+            "transform": {},
+            "unit": {
+              "enum": [
+                "degree",
+                "radian"
+              ]
+            },
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "angle": {
+              "$ref": "#/$defs/f64"
+            },
+            "arrow": {
+              "type": "object"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "clip": {},
+            "control_points": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "curvature": {
+              "$ref": "#/$defs/f64"
+            },
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "inflect": {
+              "type": "boolean"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "curve"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShape"
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "space": {
+              "enum": [
+                "projected",
+                "data"
+              ]
+            },
+            "square": {
+              "type": "boolean"
+            },
+            "stroke": {},
+            "transform": {},
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            },
+            "x0": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "x1": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "y0": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "y1": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "arrow": {
+              "type": "object"
+            },
+            "asset": {
+              "type": "string"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "clip": {},
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "height": {
+              "$ref": "#/$defs/f64"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "image_asset"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShape"
+            },
+            "rendering": {
+              "enum": [
+                "auto",
+                "smooth",
+                "crisp-edges",
+                "pixelated"
+              ]
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "stroke": {},
+            "transform": {},
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            },
+            "width": {
+              "$ref": "#/$defs/f64"
+            }
+          },
+          "required": [
+            "kind",
+            "asset"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "arrow": {
+              "type": "object"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "clip": {},
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "height": {
+              "$ref": "#/$defs/f64"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "rect"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShape"
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "stroke": {},
+            "transform": {},
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            },
+            "width": {
+              "$ref": "#/$defs/f64"
+            },
+            "x": {
+              "$ref": "#/$defs/f64"
+            },
+            "y": {
+              "$ref": "#/$defs/f64"
+            }
+          },
+          "required": [
+            "kind",
+            "x",
+            "y",
+            "width",
+            "height"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "arrow": {
+              "type": "object"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "clip": {},
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "polygon"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "path": {
+              "type": "object"
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShape"
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "stroke": {},
+            "transform": {},
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "arrow": {
+              "type": "object"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "clip": {},
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "ribbon"
+            },
+            "lower": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShape"
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "stroke": {},
+            "transform": {},
+            "upper": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            },
+            "x": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "arrow": {
+              "type": "object"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "clip": {},
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "text"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShape"
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "stroke": {},
+            "text": {
+              "$ref": "#/$defs/Text"
+            },
+            "transform": {},
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "arrow": {
+              "type": "object"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "children": {
+              "items": {
+                "$ref": "#/$defs/Element"
+              },
+              "type": "array"
+            },
+            "clip": {},
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "group"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShape"
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "stroke": {},
+            "transform": {},
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "children"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "arrow": {
+              "type": "object"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
+            "binding": {
+              "type": "string"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "clip": {},
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "markers"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShape"
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "source_rows": {
+              "$ref": "#/$defs/VectorReference"
+            },
+            "stroke": {},
+            "symbol": {
+              "$ref": "#/$defs/Element"
+            },
+            "transform": {},
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            },
+            "x": {
+              "$ref": "#/$defs/VectorReference"
+            },
+            "x_duration_unit": {
+              "enum": [
+                "ns",
+                "us",
+                "ms",
+                "s",
+                "min",
+                "h",
+                "d",
+                "w"
+              ]
+            },
+            "x_type": {
+              "enum": [
+                "numeric",
+                "category",
+                "date",
+                "instant",
+                "duration"
+              ]
+            },
+            "y": {
+              "$ref": "#/$defs/VectorReference"
+            },
+            "y_duration_unit": {
+              "enum": [
+                "ns",
+                "us",
+                "ms",
+                "s",
+                "min",
+                "h",
+                "d",
+                "w"
+              ]
+            },
+            "y_type": {
+              "enum": [
+                "numeric",
+                "category",
+                "date",
+                "instant",
+                "duration"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "x",
+            "y",
+            "symbol"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Encoding": {
       "enum": [
@@ -6801,6 +8262,133 @@
       },
       "required": [],
       "type": "object"
+    },
+    "LayerColorChannel": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "kind": {
+              "const": "fixed"
+            }
+          },
+          "required": [
+            "kind",
+            "color"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "colors": {
+              "items": {
+                "$ref": "#/$defs/Color"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "literal"
+            }
+          },
+          "required": [
+            "kind",
+            "colors"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "binding": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "numeric"
+            },
+            "unit": {
+              "type": "string"
+            },
+            "values": {
+              "$ref": "#/$defs/VectorReference"
+            }
+          },
+          "required": [
+            "kind",
+            "values"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "binding": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "categorical"
+            },
+            "values": {
+              "$ref": "#/$defs/VectorReference"
+            }
+          },
+          "required": [
+            "kind",
+            "values"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "binding": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "components"
+            },
+            "scale": {
+              "type": "object"
+            },
+            "units": {
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "const": false
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "values": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^c[0-9]+$": {
+                  "$ref": "#/$defs/VectorReference"
+                }
+              },
+              "properties": {
+                "binding": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "kind",
+            "values",
+            "scale"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "LayerSlot": {
       "anyOf": [
@@ -25639,6 +27227,592 @@
       ],
       "properties": {
         "added_layers": {
+          "items": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "binding": {
+                    "type": "string"
+                  },
+                  "clip": {},
+                  "color_offset": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "domain_use": {
+                    "enum": [
+                      "include",
+                      "ignore",
+                      "x_only",
+                      "y_only"
+                    ]
+                  },
+                  "facet_target": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "each"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "cell": {
+                            "type": "object"
+                          },
+                          "kind": {
+                            "const": "facet"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "cell"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "members"
+                          },
+                          "panels": {
+                            "items": {
+                              "$ref": "#/$defs/PanelPath"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "panels"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "from_read_element": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "const": "scientific"
+                  },
+                  "layer_key": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "auto"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "hidden"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "label"
+                          },
+                          "text": {
+                            "$ref": "#/$defs/Text"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "text"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "plot": {
+                    "$ref": "#/$defs/Plot"
+                  },
+                  "slot": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "source_region": {
+                    "$ref": "#/$defs/PanelPath"
+                  },
+                  "source_view": {
+                    "type": "object"
+                  },
+                  "split": {
+                    "$ref": "#/$defs/DataReference"
+                  },
+                  "split_col": {
+                    "$ref": "#/$defs/DataReference"
+                  },
+                  "visible": {
+                    "type": "boolean"
+                  },
+                  "x_axis": {
+                    "$ref": "#/$defs/AxisRef"
+                  },
+                  "y_axis": {
+                    "$ref": "#/$defs/AxisRef"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "slot",
+                  "plot"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "arc_end": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "arc_is_sweep": {
+                    "type": "boolean"
+                  },
+                  "arc_radius": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "arc_start": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "arc_unit": {
+                    "enum": [
+                      "degree",
+                      "radian"
+                    ]
+                  },
+                  "binding": {
+                    "type": "string"
+                  },
+                  "categorical_color_scale": {
+                    "$ref": "#/$defs/CategoricalColorScale"
+                  },
+                  "clip": {},
+                  "continuous_color_scale": {
+                    "$ref": "#/$defs/ContinuousColorScale"
+                  },
+                  "domain_use": {
+                    "enum": [
+                      "include",
+                      "ignore",
+                      "x_only",
+                      "y_only"
+                    ]
+                  },
+                  "elements": {
+                    "items": {
+                      "$ref": "#/$defs/Element"
+                    },
+                    "type": "array"
+                  },
+                  "facet_target": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "each"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "cell": {
+                            "type": "object"
+                          },
+                          "kind": {
+                            "const": "facet"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "cell"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "members"
+                          },
+                          "panels": {
+                            "items": {
+                              "$ref": "#/$defs/PanelPath"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "panels"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "from_read_element": {
+                    "type": "boolean"
+                  },
+                  "group": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "hue": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "kind": {
+                    "const": "authored"
+                  },
+                  "layer_key": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "auto"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "hidden"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "label"
+                          },
+                          "text": {
+                            "$ref": "#/$defs/Text"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "text"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "line_width": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "binding": {
+                        "type": "string"
+                      },
+                      "scale": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "domain": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "range": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "values": {
+                        "$ref": "#/$defs/VectorReference"
+                      }
+                    },
+                    "required": [
+                      "values"
+                    ],
+                    "type": "object"
+                  },
+                  "lower": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "point_color": {
+                    "$ref": "#/$defs/LayerColorChannel"
+                  },
+                  "point_size": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "binding": {
+                        "type": "string"
+                      },
+                      "scale": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "domain": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "mode": {
+                            "enum": [
+                              "area",
+                              "radius"
+                            ]
+                          },
+                          "range": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "values": {
+                        "$ref": "#/$defs/VectorReference"
+                      }
+                    },
+                    "required": [
+                      "values"
+                    ],
+                    "type": "object"
+                  },
+                  "slot": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "source_rows": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "split": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "split_col": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "text": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "transform": {},
+                  "upper": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "visible": {
+                    "type": "boolean"
+                  },
+                  "x": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "x0": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "x0_duration_unit": {
+                    "enum": [
+                      "ns",
+                      "us",
+                      "ms",
+                      "s",
+                      "min",
+                      "h",
+                      "d",
+                      "w"
+                    ]
+                  },
+                  "x0_type": {
+                    "enum": [
+                      "numeric",
+                      "category",
+                      "date",
+                      "instant",
+                      "duration"
+                    ]
+                  },
+                  "x1": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "x1_duration_unit": {
+                    "enum": [
+                      "ns",
+                      "us",
+                      "ms",
+                      "s",
+                      "min",
+                      "h",
+                      "d",
+                      "w"
+                    ]
+                  },
+                  "x1_type": {
+                    "enum": [
+                      "numeric",
+                      "category",
+                      "date",
+                      "instant",
+                      "duration"
+                    ]
+                  },
+                  "x_axis": {
+                    "$ref": "#/$defs/AxisRef"
+                  },
+                  "x_duration_unit": {
+                    "enum": [
+                      "ns",
+                      "us",
+                      "ms",
+                      "s",
+                      "min",
+                      "h",
+                      "d",
+                      "w"
+                    ]
+                  },
+                  "x_type": {
+                    "enum": [
+                      "numeric",
+                      "category",
+                      "date",
+                      "instant",
+                      "duration"
+                    ]
+                  },
+                  "y": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "y0": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "y0_duration_unit": {
+                    "enum": [
+                      "ns",
+                      "us",
+                      "ms",
+                      "s",
+                      "min",
+                      "h",
+                      "d",
+                      "w"
+                    ]
+                  },
+                  "y0_type": {
+                    "enum": [
+                      "numeric",
+                      "category",
+                      "date",
+                      "instant",
+                      "duration"
+                    ]
+                  },
+                  "y1": {
+                    "$ref": "#/$defs/VectorReference"
+                  },
+                  "y1_duration_unit": {
+                    "enum": [
+                      "ns",
+                      "us",
+                      "ms",
+                      "s",
+                      "min",
+                      "h",
+                      "d",
+                      "w"
+                    ]
+                  },
+                  "y1_type": {
+                    "enum": [
+                      "numeric",
+                      "category",
+                      "date",
+                      "instant",
+                      "duration"
+                    ]
+                  },
+                  "y_axis": {
+                    "$ref": "#/$defs/AxisRef"
+                  },
+                  "y_duration_unit": {
+                    "enum": [
+                      "ns",
+                      "us",
+                      "ms",
+                      "s",
+                      "min",
+                      "h",
+                      "d",
+                      "w"
+                    ]
+                  },
+                  "y_type": {
+                    "enum": [
+                      "numeric",
+                      "category",
+                      "date",
+                      "instant",
+                      "duration"
+                    ]
+                  }
+                },
+                "required": [
+                  "slot",
+                  "elements"
+                ],
+                "type": "object"
+              }
+            ]
+          },
           "type": "array"
         },
         "aspect": {
@@ -27594,7 +29768,58 @@
           "$ref": "#/$defs/LinePathStyle"
         },
         "line_width": {
-          "type": "object"
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "fixed": {
+                  "minimum": 0.0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "fixed"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "binding": {
+                  "type": "string"
+                },
+                "scale": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "domain": {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    "range": {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "values": {
+                  "$ref": "#/$defs/DataReference"
+                }
+              },
+              "required": [
+                "values"
+              ],
+              "type": "object"
+            }
+          ]
         },
         "line_width_label": {
           "$ref": "#/$defs/Text"
@@ -28000,7 +30225,7 @@
           "$ref": "#/$defs/NumericFormat"
         },
         "point_color": {
-          "type": "object"
+          "$ref": "#/$defs/ColorChannel"
         },
         "point_layers": {
           "$ref": "#/$defs/PointLayerDeclarations"
@@ -28013,7 +30238,64 @@
           "$ref": "#/$defs/PointShape"
         },
         "point_size": {
-          "type": "object"
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "fixed": {
+                  "minimum": 0.0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "fixed"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "binding": {
+                  "type": "string"
+                },
+                "scale": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "domain": {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    "mode": {
+                      "enum": [
+                        "area",
+                        "radius"
+                      ]
+                    },
+                    "range": {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "values": {
+                  "$ref": "#/$defs/DataReference"
+                }
+              },
+              "required": [
+                "values"
+              ],
+              "type": "object"
+            }
+          ]
         },
         "point_size_label": {
           "$ref": "#/$defs/Text"

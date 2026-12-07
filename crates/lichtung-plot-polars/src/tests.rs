@@ -411,3 +411,177 @@ fn polars_component_color_wide_and_layer_adapter_preserve_table_selectors_and_re
         values[1].get_source().reference()
     );
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end Polars authored layer temporal and channels recipe rebind test"
+)]
+fn polars_authored_layer_temporal_and_channels_recipe_rebind() {
+    use lichtung_plot::coordinates::AxisRef;
+    use lichtung_plot::data::DataRole;
+    use lichtung_plot::elements::{Element, ElementQuery, ElementSnapshot, Layer, LayerSlot};
+    use lichtung_plot::output::Format;
+    use lichtung_plot::recipe::{Bindings, Recipe, RecipeFigure};
+    use lichtung_plot::scales::{SizeScale, WidthScale};
+    use lichtung_plot::Plot;
+    use polars_core::prelude::{DataFrame, DataType, IntoColumn, Series, TimeUnit, TimeZone};
+
+    let t0 = 1_800_000_000_000_000_000_i64;
+    let t_col = Series::new("t".into(), &[t0, t0 + 1])
+        .cast(&DataType::Datetime(
+            TimeUnit::Nanoseconds,
+            Some(TimeZone::UTC),
+        ))
+        .unwrap()
+        .into_column();
+    let d_col = Series::new("day".into(), &[20_089_i32, 20_090])
+        .cast(&DataType::Date)
+        .unwrap()
+        .into_column();
+    let dur_col = Series::new("dur".into(), &[500_i64, 1_500])
+        .cast(&DataType::Duration(TimeUnit::Microseconds))
+        .unwrap()
+        .into_column();
+    let df1 = DataFrame::new_infer_height(vec![
+        t_col,
+        d_col,
+        dur_col,
+        Series::new("y".into(), &[1.0_f64, 4.0]).into_column(),
+        Series::new("id".into(), &[10_u64, 20]).into_column(),
+        Series::new("site".into(), &["A", "B"]).into_column(),
+        Series::new("sz".into(), &[2.0_f64, 6.0]).into_column(),
+        Series::new("lw".into(), &[1.0_f64, 3.0]).into_column(),
+    ])
+    .unwrap();
+
+    let layer = crate::elements::LayerAdapter::from_data(&df1, Layer::new([Element::point()]))
+        .unwrap()
+        .x("t")
+        .unwrap()
+        .y("y")
+        .unwrap()
+        .source_rows("id")
+        .unwrap()
+        .hue("site")
+        .unwrap()
+        .point_size("sz", SizeScale::area(3.0, 9.0).unwrap())
+        .unwrap()
+        .line_width("lw", WidthScale::linear(1.0, 4.0).unwrap())
+        .unwrap();
+    let plot1 = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])
+        .unwrap()
+        .size(640, 400)
+        .add(layer)
+        .unwrap();
+    let rec = plot1.get_recipe().unwrap();
+    assert_eq!(rec.bindings().len(), 1);
+    assert_eq!(rec.bindings()[0].name(), "layer_0_data");
+
+    // Rebind against a reordered Polars DataFrame with shifted exact 1ns timestamps.
+    let df2 = DataFrame::new_infer_height(vec![
+        Series::new("lw".into(), &[3.0_f64, 1.0]).into_column(),
+        Series::new("site".into(), &["B", "A"]).into_column(),
+        Series::new("id".into(), &[20_u64, 10]).into_column(),
+        Series::new("y".into(), &[9.0_f64, 2.0]).into_column(),
+        Series::new("sz".into(), &[8.0_f64, 3.0]).into_column(),
+        Series::new("t".into(), &[t0 + 10_000, t0 + 10_001])
+            .cast(&DataType::Datetime(
+                TimeUnit::Nanoseconds,
+                Some(TimeZone::UTC),
+            ))
+            .unwrap()
+            .into_column(),
+        Series::new("day".into(), &[20_100_i32, 20_105])
+            .cast(&DataType::Date)
+            .unwrap()
+            .into_column(),
+        Series::new("dur".into(), &[2_500_i64, 4_500])
+            .cast(&DataType::Duration(TimeUnit::Microseconds))
+            .unwrap()
+            .into_column(),
+    ])
+    .unwrap();
+    let rec_path =
+        std::env::temp_dir().join(format!("lichtung_polars_layer_{}.toml", std::process::id()));
+    rec.write(&rec_path).unwrap();
+    let reparsed = Recipe::read(&rec_path).unwrap();
+    let _ = std::fs::remove_file(&rec_path);
+    let RecipeFigure::Drawing(rebuilt) = reparsed
+        .build_with(&Bindings::new().bind("layer_0_data", &df2).unwrap())
+        .unwrap()
+    else {
+        panic!("expected drawing");
+    };
+    let fresh = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])
+        .unwrap()
+        .size(640, 400)
+        .add(
+            crate::elements::LayerAdapter::from_data(&df2, Layer::new([Element::point()]))
+                .unwrap()
+                .x("t")
+                .unwrap()
+                .y("y")
+                .unwrap()
+                .source_rows("id")
+                .unwrap()
+                .hue("site")
+                .unwrap()
+                .point_size("sz", SizeScale::area(3.0, 9.0).unwrap())
+                .unwrap()
+                .line_width("lw", WidthScale::linear(1.0, 4.0).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        rebuilt.encode(Format::svg()).unwrap().as_ref(),
+        fresh.encode(Format::svg()).unwrap().as_ref()
+    );
+    let ElementSnapshot::Layer(read_layer) = rebuilt
+        .read_element(
+            &rebuilt
+                .element_ref(ElementQuery::default().slot(LayerSlot::Added(0)))
+                .unwrap(),
+        )
+        .unwrap()
+    else {
+        panic!("expected layer");
+    };
+    let x_axis = read_layer.axis(DataRole::X).unwrap();
+    let inst = x_axis.get_instant().unwrap();
+    assert_eq!(
+        inst.get(0).flatten().unwrap().unix_ns(),
+        i128::from(t0 + 10_000)
+    );
+    assert_eq!(
+        inst.get(1).flatten().unwrap().unix_ns(),
+        i128::from(t0 + 10_001)
+    );
+
+    // Date and Duration columns also rebind via Polars recipe_column; naive Datetime fails.
+    let dd_plot = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])
+        .unwrap()
+        .add(
+            crate::elements::LayerAdapter::from_data(&df1, Layer::new([Element::point()]))
+                .unwrap()
+                .x("day")
+                .unwrap()
+                .y("dur")
+                .unwrap(),
+        )
+        .unwrap();
+    assert!(dd_plot
+        .get_recipe()
+        .unwrap()
+        .build_with(&Bindings::new().bind("layer_0_data", &df2).unwrap())
+        .is_ok());
+
+    let naive = Series::new("t".into(), &[t0, t0 + 1])
+        .cast(&DataType::Datetime(TimeUnit::Nanoseconds, None))
+        .unwrap()
+        .into_column();
+    assert!(crate::recipe_column(&naive).is_err());
+}
