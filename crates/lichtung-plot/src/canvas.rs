@@ -1886,6 +1886,9 @@ impl Canvas {
                     crate::orchestrator::registration::ContinuousMaterialization::Local
                 }
             };
+            crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
+                panel, &resources,
+            )?;
             let family = match plot.kind() {
                 PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
                     plot.configured_source_rows()?;
@@ -1934,6 +1937,9 @@ impl Canvas {
             panel.family = Some(family);
             slots.push(Some(crate::orchestrator::root::CanvasAnchor::Plot(id)));
         }
+        crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(
+            &mut registry.panels,
+        );
         let producers = crate::data::source::collect_source(
             slots
                 .iter()
@@ -1993,6 +1999,7 @@ impl Canvas {
                 panel
                     .scope
                     .set_render_name(crate::data::source::copy_source_string(&scope)?)?;
+                crate::orchestrator::scientific_overlay::sync_overlay_render_name(panel)?;
                 let shared_x_window = shared_x.get(index).copied().flatten();
                 if plot.kind() == PlotKind::Scatter {
                     crate::plots::shared_x::prepare_scatter_plot(plot, panel, shared_x_window)?;
@@ -2008,6 +2015,7 @@ impl Canvas {
                 std::fmt::Write::write_fmt(&mut scope, format_args!("panel-{index}"))
                     .map_err(|error| Error::Render(format!("Canvas scope: {error}").into()))?;
                 panel.scope.set_render_name(scope)?;
+                crate::orchestrator::scientific_overlay::sync_overlay_render_name(panel)?;
                 crate::plots::shared_x::prepare_reference_plot(
                     plot,
                     panel,
@@ -2277,10 +2285,18 @@ impl Canvas {
                                         auto_union
                                             .map_or(w, |acc| (acc.0.min(w.0), acc.1.max(w.1))),
                                     );
-                                } else if let Some(b) =
-                                    crate::elements::overlay::independent_secondary_auto_bounds(
-                                        plot, *sec_side, *sec_idx, horiz, None, None,
-                                    )
+                                } else if let Some(b) = registry.panels[id.slot]
+                                    .secondary_auto_ranges
+                                    .get(axis)
+                                    .copied()
+                                    .or_else(|| {
+                                        let slices = [registry.panels[id.slot]
+                                            .scientific_overlays
+                                            .as_slice()];
+                                        crate::elements::overlay::independent_secondary_auto_bounds(
+                                            plot, *sec_side, *sec_idx, horiz, None, None, &slices,
+                                        )
+                                    })
                                     .or(base_pair)
                                 {
                                     auto_union = Some(

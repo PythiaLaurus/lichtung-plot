@@ -170,6 +170,15 @@ impl AuthoredElementsSnapshot {
                         .or_else(|| source.shared_secondary_range(axis).map(|(sr, _)| sr))
                         .or(opts.window)
                         .or_else(|| {
+                            host_context
+                                .and_then(|ctx| ctx.registered.secondary_auto_ranges.get(axis))
+                                .copied()
+                        })
+                        .or_else(|| {
+                            let overlay_slice = host_context.map_or(&[][..], |ctx| {
+                                ctx.registered.scientific_overlays.as_slice()
+                            });
+                            let slices = [overlay_slice];
                             crate::elements::overlay::independent_secondary_auto_bounds(
                                 source,
                                 *side,
@@ -177,6 +186,7 @@ impl AuthoredElementsSnapshot {
                                 horiz,
                                 facet_cell,
                                 Some(active_panel_path),
+                                &slices,
                             )
                         })
                         .unwrap_or_else(|| {
@@ -267,7 +277,6 @@ impl AuthoredElementsSnapshot {
                             sci,
                             projection,
                             root_size,
-                            theme,
                             facet_cell,
                             pick_ref,
                             shared_secondary,

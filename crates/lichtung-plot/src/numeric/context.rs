@@ -133,6 +133,7 @@ pub enum NumericIdentity<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OwnerInfo {
     pub(crate) kind: Option<PlotKind>,
+    pub(crate) layer_slot: crate::elements::LayerSlot,
     pub(crate) canvas: Option<(usize, usize)>,
     // The selection program consumes renderer levels; public occurrence
     // identities and callbacks expose the actual bound keys.

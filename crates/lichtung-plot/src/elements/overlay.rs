@@ -1350,6 +1350,7 @@ pub(crate) fn independent_secondary_auto_bounds(
     horizontal: bool,
     facet_cell: Option<&FacetCell>,
     panel_path: Option<&PanelPath>,
+    scientific_overlay_sets: &[&[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>]],
 ) -> Option<(f64, f64)> {
     let target = AxisRef::Secondary { side, index };
     let mut acc: Option<(f64, f64)> = None;
@@ -1405,13 +1406,16 @@ pub(crate) fn independent_secondary_auto_bounds(
             AddedLayerContent::Authored(layer) => {
                 layer.axis_numeric_bounds_masked(horizontal, row_mask.as_deref(), &mut acc);
             }
-            AddedLayerContent::Scientific(sci) => {
-                crate::orchestrator::scientific_overlay::scientific_layer_axis_bounds(
-                    sci,
-                    horizontal,
-                    row_mask.as_deref(),
-                    &mut acc,
-                );
+            AddedLayerContent::Scientific(_) => {
+                for overlays in scientific_overlay_sets {
+                    if let Some(ov) = crate::orchestrator::scientific_overlay::find_prepared_overlay(
+                        overlays, entry.slot,
+                    ) {
+                        crate::orchestrator::scientific_overlay::overlay_axis_bounds(
+                            ov, horizontal, &mut acc,
+                        );
+                    }
+                }
             }
         }
     }

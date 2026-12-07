@@ -477,6 +477,7 @@ pub(crate) fn prepare_guide_contribution(
     categorical: Option<&CategoricalBinding>,
     parent_orders: &ParentOrders,
     appearance: &crate::theme::ResolvedTheme,
+    scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
     operation: &crate::font::canonical::OperationContext,
 ) -> Result<GuideContribution, Error> {
     let alpha = alpha_sources(source, scope, family, axes, appearance)?;
@@ -509,7 +510,14 @@ pub(crate) fn prepare_guide_contribution(
                 operation,
             )?
         };
-        append_added_layer_guide_keys(source, scope, appearance, operation, &mut keys)?;
+        append_added_layer_guide_keys(
+            source,
+            scope,
+            appearance,
+            scientific_overlays,
+            operation,
+            &mut keys,
+        )?;
         let continuous = continuous_source(source, scope, family, appearance)?;
         PreparedGuide::prepare(
             source,
@@ -544,17 +552,21 @@ fn append_added_layer_guide_keys(
     host: &crate::builder::PlotDescription,
     scope: &Scope,
     host_appearance: &crate::theme::ResolvedTheme,
+    scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
     operation: &crate::font::canonical::OperationContext,
     keys: &mut Vec<GuideSourceKey>,
 ) -> Result<(), Error> {
     use crate::builder::AddedLayerContent;
     use crate::decorations::legend::source::{LayerLabelContext, LineRole, PointRole};
     use crate::elements::{LayerKey, LayerSlot};
+    use crate::orchestrator::scientific_overlay::{find_overlay_slot, ScientificOverlaySlot};
     let added = host.added_layers_spec();
     if added.is_empty() {
         return Ok(());
     }
     let facet_cell = scope.numeric_owner.original_facet.as_ref();
+    let panel_path = scope.panel_path();
+    let is_composite_host = matches!(host.kind(), PlotKind::Marginal | PlotKind::Matrix);
     let label_ctx = LayerLabelContext::for_plot(host);
     for entry in added {
         if !entry.visible() {
@@ -568,12 +580,23 @@ fn append_added_layer_guide_keys(
                 }
                 let rgb = match &entry.content {
                     AddedLayerContent::Scientific(sci) => {
-                        let app =
-                            crate::orchestrator::scientific_overlay::resolve_overlay_appearance(
-                                sci,
-                                host_appearance,
-                            )?;
-                        crate::theme::AccentColors::resolve(app.marks.get_accents(), 1)?.color(0)?
+                        if let Some(ov) = find_overlay_slot(scientific_overlays, entry.slot)
+                            .and_then(ScientificOverlaySlot::prepared)
+                        {
+                            crate::theme::AccentColors::resolve(
+                                ov.registration.appearance.marks.get_accents(),
+                                1,
+                            )?
+                            .color(0)?
+                        } else {
+                            let app =
+                                crate::orchestrator::scientific_overlay::resolve_overlay_appearance(
+                                    sci,
+                                    host_appearance,
+                                )?;
+                            crate::theme::AccentColors::resolve(app.marks.get_accents(), 1)?
+                                .color(0)?
+                        }
                     }
                     AddedLayerContent::Authored(layer) => layer
                         .elements
@@ -640,6 +663,13 @@ fn append_added_layer_guide_keys(
                 let AddedLayerContent::Scientific(sci) = &entry.content else {
                     continue;
                 };
+                if !is_composite_host {
+                    if let Some(target) = &sci.facet_target {
+                        if !target.matches_panel(facet_cell, &panel_path) {
+                            continue;
+                        }
+                    }
+                }
                 let has_explicit_mapping = sci.source.hue_col().is_some()
                     || sci.source.payload.series.is_some()
                     || sci.source.input_ref().required_series().is_some()
@@ -647,21 +677,19 @@ fn append_added_layer_guide_keys(
                 if !has_explicit_mapping {
                     continue;
                 }
-                let Ok(Some(rows)) = crate::orchestrator::scientific_overlay::build_row_selection(
-                    sci, facet_cell, None,
-                ) else {
-                    continue;
+                let reg = match find_overlay_slot(scientific_overlays, entry.slot) {
+                    Some(ScientificOverlaySlot::Prepared(ov)) => &ov.registration,
+                    Some(ScientificOverlaySlot::Empty { .. }) => continue,
+                    None => {
+                        return Err(Error::Render(
+                            format!(
+                                "prepared scientific overlay registration missing for guide slot {}",
+                                entry.slot
+                            )
+                            .into(),
+                        ));
+                    }
                 };
-                let app = crate::orchestrator::scientific_overlay::resolve_overlay_appearance(
-                    sci,
-                    host_appearance,
-                )?;
-                let reg = crate::orchestrator::scientific_overlay::prepare_scientific_registration(
-                    &sci.source,
-                    app,
-                    rows,
-                    operation,
-                )?;
                 let extra = guide_sources(
                     &sci.source,
                     &reg.scope,
@@ -705,6 +733,7 @@ pub(crate) fn prepare_discrete_guides(
             panel.categorical.as_ref(),
             &panel.parent_orders,
             &panel.appearance,
+            &panel.scientific_overlays,
             resources,
         )?);
     }

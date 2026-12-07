@@ -539,6 +539,7 @@ impl CoordinateExtrasSnapshot {
     )]
     pub(crate) fn measure(
         source: &PlotDescription,
+        registered: &crate::orchestrator::registration::PlotRegistration<'_>,
         projection: &Projection,
         root_box: PixelRect,
         theme: &ResolvedTheme,
@@ -648,6 +649,7 @@ impl CoordinateExtrasSnapshot {
             }
             emit_secondary_axis(
                 source,
+                registered,
                 &eff_sec,
                 axis_index,
                 vis_slot,
@@ -1644,6 +1646,7 @@ fn emit_floating_axis(
 )]
 fn emit_secondary_axis(
     source: &PlotDescription,
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
     sec: &SecondaryAxis,
     axis_index: usize,
     visible_slot: usize,
@@ -1717,15 +1720,23 @@ fn emit_secondary_axis(
             } else if let Some(w) = opts.window {
                 (w, RangeProvenance::Configured)
             } else {
-                let auto = crate::elements::overlay::independent_secondary_auto_bounds(
-                    source,
-                    sec.side(),
-                    axis_index,
-                    horiz,
-                    original_facet,
-                    Some(panel_path),
-                )
-                .unwrap_or(base_range);
+                let auto = registered
+                    .secondary_auto_ranges
+                    .get(&sec_axis_ref)
+                    .copied()
+                    .or_else(|| {
+                        let slices = [registered.scientific_overlays.as_slice()];
+                        crate::elements::overlay::independent_secondary_auto_bounds(
+                            source,
+                            sec.side(),
+                            axis_index,
+                            horiz,
+                            original_facet,
+                            Some(panel_path),
+                            &slices,
+                        )
+                    })
+                    .unwrap_or(base_range);
                 (auto, RangeProvenance::Automatic)
             };
             let _ = opts.scale.validate_range(r, "secondary axis")?;

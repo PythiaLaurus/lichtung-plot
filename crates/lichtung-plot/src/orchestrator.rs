@@ -254,6 +254,7 @@ fn finish_selected_interior(
     let shared_secondary = &context.assignment.local.shared_secondary_ranges;
     let extras = coordinates_extras::CoordinateExtrasSnapshot::measure(
         source,
+        context.registered,
         &result.layout.projection,
         crate::layout::PixelRect::new(0.0, root_w, 0.0, root_h),
         &context.registered.appearance,

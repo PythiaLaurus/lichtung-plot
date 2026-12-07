@@ -124,6 +124,7 @@ impl OwnerInfo {
     pub(crate) fn try_copy(&self) -> Result<Self> {
         Ok(Self {
             kind: self.kind,
+            layer_slot: self.layer_slot,
             canvas: self.canvas,
             facet: self
                 .facet
@@ -151,6 +152,7 @@ impl OwnerInfo {
     ) -> Result<Self> {
         Ok(Self {
             kind: Some(source.kind()),
+            layer_slot: crate::elements::LayerSlot::Primary,
             canvas: None,
             facet: facet.map(crate::layout::FacetCell::try_copy).transpose()?,
             original_facet: facet

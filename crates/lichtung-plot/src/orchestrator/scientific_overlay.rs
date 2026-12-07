@@ -24,16 +24,16 @@ use crate::font::canonical::OperationContext;
 use crate::layout::fit::PlanError;
 use crate::layout::interior::{measure_selected_interior, SelectedMarkPlan};
 use crate::layout::{
-    AddressRole, Axis, AxisTick, ComponentAddress, FacetCell, Layout, PanelPath, Projection,
-    RangeProvenance, TickSource,
+    AddressRole, Axis, AxisTick, FacetCell, Layout, PanelPath, Projection, RangeProvenance,
+    TickSource,
 };
 use crate::orchestrator::assignment::{
     AxisDomainAssignment, AxisDomainAssignments, RootPlotAssignmentRef,
 };
 use crate::orchestrator::elements_draw::PickRefContext;
 use crate::orchestrator::registration::{
-    select_rows, DisplayExtent, PlotRegistration, PlotRegistrationBuild, PlotRegistryBuilder,
-    PlotScopePolicy, PreparedFamily, RowSelection, Scope,
+    select_rows, CategoricalBinding, DisplayExtent, ParentOrders, PlotOccurrenceId,
+    PlotRegistration, PlotRegistrationBuild, PlotScopePolicy, PreparedFamily, RowSelection, Scope,
 };
 use crate::orchestrator::root::RootSource;
 use crate::plots::shared_x::prepared::{
@@ -46,8 +46,71 @@ use crate::spec::{PlotKind, PlotMeasureContext};
 use crate::stats::ScientificResultEntry;
 use crate::style::{BlendMode, Isolation};
 use crate::text::TextRequestContext;
-use crate::theme::{AccentColors, AccentPalette, MarkTheme, OpaqueColor, ResolvedTheme, Theme};
+use crate::theme::{AccentColors, AccentPalette, MarkTheme, OpaqueColor, ResolvedTheme};
 use crate::{Error, Result};
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SCIENTIFIC_OVERLAY_PREPARATIONS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// One prepared native scientific overlay occurrence owned by its host [`PlotRegistration`].
+///
+/// Prepared once during `Root::prepare` under the host operation context and reused across
+/// automatic domain/category extraction, secondary axis bounds, guide preparation,
+/// mark measurement, and [`ScientificResultEntry`] collection.
+pub(crate) struct PreparedScientificOverlay<'src> {
+    pub(crate) slot: usize,
+    pub(crate) target_panels: Vec<PanelPath>,
+    pub(crate) registration: PlotRegistration<'src>,
+    pub(crate) raw_bounds: [Option<(f64, f64)>; 2],
+}
+
+/// Authoritative root-owned preparation outcome for one visible, panel-matching scientific overlay.
+pub(crate) enum ScientificOverlaySlot<'src> {
+    /// Matched zero source rows after `source_view`/`split` filtering in this occurrence.
+    Empty { slot: usize },
+    /// Prepared once under the host operation and ready for all downstream consumers.
+    Prepared(Box<PreparedScientificOverlay<'src>>),
+}
+
+impl<'src> ScientificOverlaySlot<'src> {
+    pub(crate) const fn slot(&self) -> usize {
+        match self {
+            Self::Empty { slot } => *slot,
+            Self::Prepared(ov) => ov.slot,
+        }
+    }
+
+    pub(crate) fn prepared(&self) -> Option<&PreparedScientificOverlay<'src>> {
+        match self {
+            Self::Empty { .. } => None,
+            Self::Prepared(ov) => Some(ov),
+        }
+    }
+
+    pub(crate) fn prepared_mut(&mut self) -> Option<&mut PreparedScientificOverlay<'src>> {
+        match self {
+            Self::Empty { .. } => None,
+            Self::Prepared(ov) => Some(ov),
+        }
+    }
+}
+
+pub(crate) fn find_overlay_slot<'a, 'src>(
+    overlays: &'a [ScientificOverlaySlot<'src>],
+    slot: usize,
+) -> Option<&'a ScientificOverlaySlot<'src>> {
+    overlays.iter().find(|entry| entry.slot() == slot)
+}
+
+pub(crate) fn find_prepared_overlay<'a, 'src>(
+    overlays: &'a [ScientificOverlaySlot<'src>],
+    slot: usize,
+) -> Option<&'a PreparedScientificOverlay<'src>> {
+    find_overlay_slot(overlays, slot).and_then(ScientificOverlaySlot::prepared)
+}
 
 /// Frozen native scientific mark plan ready for replay inside `AuthoredElementsSnapshot`
 /// in exact interleaved `layer_draw_order`.
@@ -184,71 +247,156 @@ pub(crate) fn build_row_selection(
     Ok(Some(select_rows(&sci.source, input_slots)?))
 }
 
-fn build_raw_registration<'src>(
-    source: &'src PlotDescription,
+fn build_overlay_scope(
+    host_scope: &Scope,
+    entry_slot: usize,
+    source: &PlotDescription,
+    rows: RowSelection,
+) -> Result<Scope> {
+    let mut numeric_owner = host_scope.numeric_owner.try_copy()?;
+    numeric_owner.kind = Some(source.kind());
+    numeric_owner.layer_slot = LayerSlot::Added(entry_slot);
+    numeric_owner.alpha_guide = None;
+    numeric_owner.matrix_variable = None;
+    let mut axis_numeric_owner = host_scope.axis_numeric_owner.try_copy()?;
+    axis_numeric_owner.kind = Some(source.kind());
+    axis_numeric_owner.layer_slot = LayerSlot::Added(entry_slot);
+    axis_numeric_owner.alpha_guide = None;
+    axis_numeric_owner.matrix_variable = None;
+    let slot_u32 = u32::try_from(entry_slot)
+        .map_err(|_| Error::Render(format!("added layer slot {entry_slot} exceeds u32").into()))?;
+    Ok(Scope {
+        id: PlotOccurrenceId {
+            root: host_scope.id.root.clone(),
+            slot: host_scope.id.slot,
+            layer_slot: Some(entry_slot),
+        },
+        address: host_scope.address.child(AddressRole::MarkLayer, slot_u32)?,
+        numeric_owner,
+        axis_numeric_owner,
+        rows,
+        render_name: host_scope.render_name.clone(),
+    })
+}
+
+fn extract_raw_bounds(
+    source: &PlotDescription,
+    panel: &PlotRegistrationBuild<'_>,
+) -> [Option<(f64, f64)>; 2] {
+    let kinds = plot_axis_domain_kinds(source);
+    let mut out = [None, None];
+    for (side, slot) in out.iter_mut().enumerate() {
+        if kinds[side].is_categorical() {
+            continue;
+        }
+        let pair: Option<(f64, f64)> = match panel.family.as_ref() {
+            Some(PreparedFamily::Density(marks)) => marks.ranges(source).ok().map(|r| r[side]),
+            Some(PreparedFamily::Qq(marks)) => marks.ranges(source).ok().map(|r| r[side]),
+            _ => panel
+                .axes
+                .as_ref()
+                .and_then(crate::orchestrator::registration::PreparedAxesOwner::coordinate)
+                .and_then(|c| c.sources()[side].base_seed)
+                .map(DisplayExtent::pair),
+        };
+        if let Some((lo, hi)) = pair {
+            include_bound(slot, lo);
+            include_bound(slot, hi);
+        }
+    }
+    if let Some(band) = source.payload.line_band.as_ref() {
+        let selected = panel.scope.rows.selected().map(|(slots, _)| slots);
+        let push_row = |acc: &mut Option<(f64, f64)>, row: usize| {
+            if let Some(lo) = band.lower().get(row).flatten() {
+                include_bound(acc, lo);
+            }
+            if let Some(hi) = band.upper().get(row).flatten() {
+                include_bound(acc, hi);
+            }
+        };
+        if let Some(slots) = selected {
+            for &row in slots {
+                push_row(&mut out[1], row);
+            }
+        } else {
+            let len = band.lower().len().min(band.upper().len());
+            for row in 0..len {
+                push_row(&mut out[1], row);
+            }
+        }
+    }
+    out
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "single-pass native scientific overlay registration covering Stage 1 family prep, unpadded bounds, Stage 2 axis prep, and guide prep"
+)]
+fn prepare_overlay_registration<'src>(
+    entry_slot: usize,
+    host_scope: &Scope,
+    sci: &'src ScientificLayer,
+    target_panels: Vec<PanelPath>,
     appearance: ResolvedTheme,
     rows: RowSelection,
     operation: &OperationContext,
-) -> Result<PlotRegistryBuilder<'src>> {
+) -> Result<PreparedScientificOverlay<'src>> {
+    #[cfg(test)]
+    SCIENTIFIC_OVERLAY_PREPARATIONS.with(|count| count.set(count.get() + 1));
+
+    let source = &sci.source;
     source.validate_value_alignment()?;
     source.validate_channel_configuration(source.kind())?;
-    let mut registry = PlotRegistryBuilder::new(operation.root_identity());
-    let scope = Scope::new(
-        source,
-        operation,
-        0,
-        ComponentAddress::root().child(AddressRole::PlotBody, 0)?,
-        rows,
-        None,
-        None,
-    )?;
+    source.configured_source_rows()?;
+    let scope = build_overlay_scope(host_scope, entry_slot, source, rows)?;
+    let row_source = crate::data::source::RowSourceContext::new(source, &scope, operation);
+    row_source.check(source, &scope, operation)?;
     let mut policy = PlotScopePolicy::for_source(source, None);
     policy.discrete_guide_use = crate::decorations::legend::discrete::scoped::GuideUse::Hidden;
-    let id = registry.reserve(
+    let mut panel = PlotRegistrationBuild {
         source,
-        scope.address,
-        scope.numeric_owner,
-        scope.axis_numeric_owner,
-        scope.rows,
-        scope.render_name,
+        scope,
+        row_source,
         policy,
         appearance,
-        operation,
-    )?;
+        parent_orders: ParentOrders::default(),
+        categorical: CategoricalBinding::for_source(source),
+        family: None,
+        axes: None,
+        guide: None,
+        scientific_overlays: Vec::new(),
+        secondary_auto_ranges: std::collections::HashMap::new(),
+    };
     match source.kind() {
         PlotKind::Scatter => {
-            let data = registry.data(&id, operation)?;
+            let data = panel.data(operation)?;
             let (marks, ranges) = crate::plots::scatter::PreparedScatter::new(source, data)?;
-            registry.panels[0].axes = Some(prepare_pair_axes(
-                &registry.panels[0],
-                ranges.map(Some),
-                [None, None],
-            )?);
-            registry.panels[0].family = Some(PreparedFamily::Scatter(marks));
+            panel.axes = Some(prepare_pair_axes(&panel, ranges.map(Some), [None, None])?);
+            panel.family = Some(PreparedFamily::Scatter(marks));
         }
         PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
-            let data = registry.data(&id, operation)?;
+            let data = panel.data(operation)?;
             let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
                 source,
                 data,
                 None,
-                registry.panels[0]
+                panel
                     .parent_orders
                     .collectives
                     .as_deref()
                     .map(Vec::as_slice),
             )?;
-            registry.panels[0]
+            panel
                 .categorical
                 .as_mut()
                 .expect("prepared color binding")
                 .set_local_keys(hues)?;
-            registry.panels[0].axes = Some(prepare_pair_axes(
-                &registry.panels[0],
+            panel.axes = Some(prepare_pair_axes(
+                &panel,
                 ranges.map(Some),
                 [conditions, None],
             )?);
-            registry.panels[0].family = Some(PreparedFamily::Line {
+            panel.family = Some(PreparedFamily::Line {
                 kind: source.kind(),
                 marks,
             });
@@ -263,32 +411,21 @@ fn build_raw_registration<'src>(
             ));
         }
         _ => {
-            prepare_plot_registration(&mut registry.panels[0], operation)?;
+            prepare_plot_registration(&mut panel, operation)?;
         }
     }
-    Ok(registry)
-}
-
-/// Complete a full single-panel [`PlotRegistration`] reusing the exact native family pipeline.
-pub(crate) fn prepare_scientific_registration<'src>(
-    source: &'src PlotDescription,
-    appearance: ResolvedTheme,
-    rows: RowSelection,
-    operation: &OperationContext,
-) -> Result<PlotRegistration<'src>> {
-    let mut registry = build_raw_registration(source, appearance, rows, operation)?;
+    let raw_bounds = extract_raw_bounds(source, &panel);
     match source.kind() {
         PlotKind::Scatter => {
-            prepare_scatter_plot(source, &mut registry.panels[0], None)?;
+            prepare_scatter_plot(source, &mut panel, None)?;
         }
         PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
-            prepare_line_plot(source, &mut registry.panels[0], None)?;
+            prepare_line_plot(source, &mut panel, None)?;
         }
         _ => {
-            prepare_reference_plot(source, &mut registry.panels[0], None, false, operation)?;
+            prepare_reference_plot(source, &mut panel, None, false, operation)?;
         }
     }
-    let panel: &mut PlotRegistrationBuild<'src> = &mut registry.panels[0];
     let guide = crate::layout::interior::guide::prepare_guide_contribution(
         source,
         &panel.scope,
@@ -298,120 +435,209 @@ pub(crate) fn prepare_scientific_registration<'src>(
         panel.categorical.as_ref(),
         &panel.parent_orders,
         &panel.appearance,
+        &[],
         operation,
     )?;
-    panel.guide = Some(guide);
-    let mut finished = registry.finish()?;
-    Ok(finished.remove(0))
+    let family = panel
+        .family
+        .ok_or_else(|| Error::Render("prepared overlay family is missing".into()))?;
+    let registration = PlotRegistration {
+        source: panel.source,
+        scope: panel.scope,
+        row_source: panel.row_source,
+        policy: panel.policy,
+        appearance: panel.appearance,
+        parent_orders: panel.parent_orders,
+        categorical: panel.categorical,
+        axes: panel.axes.expect("completed overlay axes"),
+        family,
+        guide,
+        scientific_overlays: Vec::new(),
+        secondary_auto_ranges: std::collections::HashMap::new(),
+    };
+    Ok(PreparedScientificOverlay {
+        slot: entry_slot,
+        target_panels,
+        registration,
+        raw_bounds,
+    })
 }
 
-/// Extract unpadded automatic numeric `(min, max)` bounds contributed by `sci` on `horizontal`
-/// axis by executing its actual native scientific preparation (including `Line.band`,
-/// `Regression` fit+CI band, `Histogram` bins+counts, `Density` KDE, aggregated `Bar`+CI,
-/// `Boxplot`/`Violin`/`Raincloud`, `Estimate` bounds, `Dumbbell`, `Waterfall`, `Beeswarm`,
-/// `Qq`, and temporal epoch coordinates).
-pub(crate) fn scientific_layer_axis_bounds(
-    sci: &ScientificLayer,
+/// Prepare every visible, panel-matching native [`ScientificLayer`] attached to `panel`
+/// exactly once under the host operation context, propagating all validation errors.
+pub(crate) fn prepare_panel_scientific_overlays(
+    panel: &mut PlotRegistrationBuild<'_>,
+    operation: &OperationContext,
+) -> Result<()> {
+    let added = panel.source.added_layers_spec();
+    if added.is_empty() {
+        return Ok(());
+    }
+    let host_panel = panel.scope.panel_path();
+    let facet_cell = panel.scope.numeric_owner.original_facet.as_ref();
+    let is_composite_host = matches!(panel.source.kind(), PlotKind::Marginal | PlotKind::Matrix);
+    let mut overlays = Vec::new();
+    for entry in added {
+        let AddedLayerContent::Scientific(sci) = &entry.content else {
+            continue;
+        };
+        if !sci.visible {
+            continue;
+        }
+        let target_panels = if is_composite_host {
+            match &sci.facet_target {
+                Some(crate::elements::ViewTarget::Members(paths)) => paths
+                    .iter()
+                    .map(|p| {
+                        let mut steps = host_panel.steps().to_vec();
+                        steps.extend_from_slice(p.steps());
+                        PanelPath::from_steps(&steps)
+                    })
+                    .collect(),
+                _ => vec![host_panel.clone()],
+            }
+        } else {
+            if let Some(target) = &sci.facet_target {
+                if !target.matches_panel(facet_cell, &host_panel) {
+                    continue;
+                }
+            }
+            vec![host_panel.clone()]
+        };
+        let Some(rows) = build_row_selection(sci, facet_cell, None)? else {
+            overlays.push(ScientificOverlaySlot::Empty { slot: entry.slot });
+            continue;
+        };
+        let appearance = resolve_overlay_appearance(sci, &panel.appearance)?;
+        let prepared = prepare_overlay_registration(
+            entry.slot,
+            &panel.scope,
+            sci,
+            target_panels,
+            appearance,
+            rows,
+            operation,
+        )?;
+        overlays.push(ScientificOverlaySlot::Prepared(Box::new(prepared)));
+    }
+    panel.scientific_overlays = overlays;
+    Ok(())
+}
+
+/// Propagate a host panel's resolved `render_name` (`axis_numeric_owner.scope`) onto its owned
+/// scientific overlays without re-preparing them.
+pub(crate) fn sync_overlay_render_name(panel: &mut PlotRegistrationBuild<'_>) -> Result<()> {
+    let Some(name) = panel.scope.render_name.as_deref() else {
+        return Ok(());
+    };
+    for slot in &mut panel.scientific_overlays {
+        if let Some(ov) = slot.prepared_mut() {
+            ov.registration
+                .scope
+                .set_render_name(crate::data::source::copy_source_string(name)?)?;
+        }
+    }
+    Ok(())
+}
+
+/// Precompute and store automatic bounds for every `Independent` secondary axis on `panels`
+/// directly from their already-prepared scientific overlays (pooling sibling facet panels when
+/// `FacetScales` fixes that axis).
+pub(crate) fn populate_secondary_auto_ranges(panels: &mut [PlotRegistrationBuild<'_>]) {
+    if panels
+        .iter()
+        .all(|p| p.source.secondary_axes_spec().is_empty())
+    {
+        return;
+    }
+    let computed: Vec<std::collections::HashMap<AxisRef, (f64, f64)>> = panels
+        .iter()
+        .map(|panel| {
+            let mut map = std::collections::HashMap::new();
+            let source = panel.source;
+            if source.secondary_axes_spec().is_empty() {
+                return map;
+            }
+            let facet_cell = panel.scope.numeric_owner.original_facet.as_ref();
+            let panel_path = panel.scope.panel_path();
+            let mut decl_counts = [0_usize; 4];
+            for sec in source.secondary_axes_spec() {
+                let side = sec.side();
+                let bucket = match side {
+                    crate::coordinates::AxisSide::Top => 0,
+                    crate::coordinates::AxisSide::Right => 1,
+                    crate::coordinates::AxisSide::Bottom => 2,
+                    crate::coordinates::AxisSide::Left => 3,
+                };
+                let index = decl_counts[bucket];
+                decl_counts[bucket] += 1;
+                if !matches!(sec.kind(), SecondaryAxisKind::Independent) {
+                    continue;
+                }
+                let horizontal = side.is_horizontal();
+                let filter_by_facet = facet_cell.is_some()
+                    && source.facet_spec().is_some_and(|spec| {
+                        use crate::spec::FacetScales;
+                        match spec.scale_policy() {
+                            FacetScales::Fixed => false,
+                            FacetScales::Free => true,
+                            FacetScales::FreeX => horizontal,
+                            FacetScales::FreeY => !horizontal,
+                        }
+                    });
+                let overlay_slices: Vec<&[ScientificOverlaySlot<'_>]> =
+                    if facet_cell.is_some() && !filter_by_facet {
+                        panels
+                            .iter()
+                            .filter(|other| std::ptr::eq(other.source, source))
+                            .map(|other| other.scientific_overlays.as_slice())
+                            .collect()
+                    } else {
+                        vec![panel.scientific_overlays.as_slice()]
+                    };
+                if let Some(bounds) = independent_secondary_auto_bounds(
+                    source,
+                    side,
+                    index,
+                    horizontal,
+                    facet_cell,
+                    Some(&panel_path),
+                    &overlay_slices,
+                ) {
+                    map.insert(AxisRef::Secondary { side, index }, bounds);
+                }
+            }
+            map
+        })
+        .collect();
+    for (panel, map) in panels.iter_mut().zip(computed) {
+        panel.secondary_auto_ranges = map;
+    }
+}
+
+/// Include the already-prepared unpadded numeric `(min, max)` bounds contributed by `ov`.
+pub(crate) fn overlay_axis_bounds(
+    ov: &PreparedScientificOverlay<'_>,
     horizontal: bool,
-    row_mask: Option<&[bool]>,
     acc: &mut Option<(f64, f64)>,
 ) {
-    if matches!(
-        sci.source.kind(),
-        PlotKind::Drawing | PlotKind::Marginal | PlotKind::Matrix
-    ) {
-        return;
-    }
     let side = usize::from(!horizontal);
-    if plot_axis_domain_kinds(&sci.source)[side].is_categorical() {
-        return;
-    }
-    let Ok(Some(rows)) = build_row_selection(sci, None, row_mask) else {
-        return;
-    };
-    let op = OperationContext::with_results(false);
-    let appearance = match sci.source.theme_spec() {
-        Some(t) => match t.resolve() {
-            Ok(r) => r,
-            Err(_) => return,
-        },
-        None => match Theme::publication().resolve() {
-            Ok(r) => r,
-            Err(_) => return,
-        },
-    };
-    let Ok(registry) = build_raw_registration(&sci.source, appearance, rows, &op) else {
-        return;
-    };
-    let panel = &registry.panels[0];
-    let pair: Option<(f64, f64)> = match panel.family.as_ref() {
-        Some(PreparedFamily::Density(marks)) => marks.ranges(&sci.source).ok().map(|r| r[side]),
-        Some(PreparedFamily::Qq(marks)) => marks.ranges(&sci.source).ok().map(|r| r[side]),
-        _ => panel
-            .axes
-            .as_ref()
-            .and_then(crate::orchestrator::registration::PreparedAxesOwner::coordinate)
-            .and_then(|c| c.sources()[side].base_seed)
-            .map(DisplayExtent::pair),
-    };
-    if let Some((lo, hi)) = pair {
+    if let Some((lo, hi)) = ov.raw_bounds[side] {
         include_bound(acc, lo);
         include_bound(acc, hi);
     }
-    // Also ensure Line band lower/upper bounds are covered on Y.
-    if !horizontal {
-        if let Some(band) = sci.source.payload.line_band.as_ref() {
-            let source_mask = match (sci.source.facet_spec(), sci.source_view.as_ref()) {
-                (Some(spec), Some(cell)) => Some(facet_mask_for_spec(spec, cell)),
-                _ => None,
-            };
-            for (i, (lo, hi)) in band.lower().iter().zip(band.upper().iter()).enumerate() {
-                let keep_src = source_mask
-                    .as_deref()
-                    .is_none_or(|m| m.get(i).copied().unwrap_or(false));
-                let keep_split = row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false));
-                if keep_src && keep_split {
-                    if let Some(v) = lo {
-                        include_bound(acc, v);
-                    }
-                    if let Some(v) = hi {
-                        include_bound(acc, v);
-                    }
-                }
-            }
-        }
-    }
 }
 
-/// Extract ordered category levels contributed by `sci` on `horizontal` axis when that axis
-/// is categorical (respecting `source_view`, `row_mask`, and `sci.source`'s own category order).
-pub(crate) fn scientific_layer_categories(
-    sci: &ScientificLayer,
+/// Borrow the already-prepared ordered category levels contributed by `ov` on `horizontal`.
+pub(crate) fn overlay_categories<'a>(
+    ov: &'a PreparedScientificOverlay<'_>,
     horizontal: bool,
-    row_mask: Option<&[bool]>,
-) -> Option<Vec<String>> {
-    if matches!(
-        sci.source.kind(),
-        PlotKind::Drawing | PlotKind::Marginal | PlotKind::Matrix
-    ) {
-        return None;
-    }
+) -> Option<&'a [String]> {
     let side = usize::from(!horizontal);
-    if !plot_axis_domain_kinds(&sci.source)[side].is_categorical() {
-        return None;
-    }
-    let rows = build_row_selection(sci, None, row_mask).ok()??;
-    let op = OperationContext::with_results(false);
-    let appearance = match sci.source.theme_spec() {
-        Some(t) => t.resolve().ok()?,
-        None => Theme::publication().resolve().ok()?,
-    };
-    let registry = build_raw_registration(&sci.source, appearance, rows, &op).ok()?;
-    registry.panels[0]
+    ov.registration
         .axes
-        .as_ref()?
         .categories(side)
-        .map(|c| c.raw.clone())
+        .map(|c| c.raw.as_slice())
 }
 
 fn include_bound(acc: &mut Option<(f64, f64)>, value: f64) {
@@ -430,6 +656,7 @@ fn include_bound(acc: &mut Option<(f64, f64)>, value: f64) {
     reason = "maps host projection, optional independent secondary axes, and categorical slot remapping"
 )]
 fn build_overlay_projection(
+    host_registered: &PlotRegistration<'_>,
     host_source: &PlotDescription,
     host_proj: &Projection,
     host_categories: [Option<&HostCategoryMap>; 2],
@@ -493,7 +720,9 @@ fn build_overlay_projection(
             .map(|(sr, _)| *sr)
             .or_else(|| host_source.shared_secondary_range(axis).map(|(sr, _)| sr))
             .or(opts.window)
+            .or_else(|| host_registered.secondary_auto_ranges.get(axis).copied())
             .or_else(|| {
+                let slices = [host_registered.scientific_overlays.as_slice()];
                 independent_secondary_auto_bounds(
                     host_source,
                     *side,
@@ -501,6 +730,7 @@ fn build_overlay_projection(
                     horizontal,
                     facet_cell,
                     Some(active_panel),
+                    &slices,
                 )
             })
             .or(src_fallback)
@@ -671,7 +901,6 @@ pub(crate) fn measure_scientific_layer(
     sci: &ScientificLayer,
     host_proj: &Projection,
     root_size: (f64, f64),
-    host_theme: &ResolvedTheme,
     facet_cell: Option<&FacetCell>,
     pick_ref: Option<PickRefContext<'_>>,
     shared_secondary: &std::collections::HashMap<AxisRef, ((f64, f64), Option<f64>)>,
@@ -683,7 +912,9 @@ pub(crate) fn measure_scientific_layer(
     }
     let default_panel = PanelPath::root();
     let active_panel = pick_ref.map_or(&default_panel, |(_, _, _, p)| p);
-    let occ = facet_cell.is_some().then_some(active_panel);
+    let occ = (facet_cell.is_some()
+        || matches!(host_source.kind(), PlotKind::Marginal | PlotKind::Matrix))
+    .then_some(active_panel);
     let (ov_visible, layer_group) =
         host_layer_group_override(host_source, &sci.source.identity, occ);
     if !ov_visible {
@@ -694,13 +925,21 @@ pub(crate) fn measure_scientific_layer(
             return Ok(None);
         }
     }
-    let Some(rows) = build_row_selection(sci, facet_cell, None)? else {
-        return Ok(None);
-    };
-    let appearance = resolve_overlay_appearance(sci, host_theme)?;
     let registered =
-        prepare_scientific_registration(&sci.source, appearance, rows, host_context.operation)?;
+        match find_overlay_slot(&host_context.registered.scientific_overlays, entry_slot) {
+            Some(ScientificOverlaySlot::Prepared(ov)) => &ov.registration,
+            Some(ScientificOverlaySlot::Empty { .. }) => return Ok(None),
+            None => {
+                return Err(Error::Render(
+                    format!(
+                        "prepared scientific overlay registration missing for slot {entry_slot}"
+                    )
+                    .into(),
+                ));
+            }
+        };
     let overlay_proj = build_overlay_projection(
+        host_context.registered,
         host_source,
         host_proj,
         host_categories,
@@ -708,14 +947,14 @@ pub(crate) fn measure_scientific_layer(
         facet_cell,
         active_panel,
         sci,
-        &registered,
+        registered,
     )?;
     let ov_request = TextRequestContext::new(&registered.appearance, host_context.text);
     let panel_box = overlay_proj.panel_box();
     let ov_layout = Layout {
         projection: overlay_proj.clone(),
-        x_axis: minimal_axis(&sci.source, &registered, 0),
-        y_axis: minimal_axis(&sci.source, &registered, 1),
+        x_axis: minimal_axis(&sci.source, registered, 0),
+        y_axis: minimal_axis(&sci.source, registered, 1),
     };
     let mut local_assign = host_context.assignment.local.clone();
     local_assign.plot_id = registered.scope.id.clone();
@@ -742,7 +981,7 @@ pub(crate) fn measure_scientific_layer(
         },
     ]);
     let ov_ctx = PlotMeasureContext {
-        registered: &registered,
+        registered,
         assignment: RootPlotAssignmentRef {
             root: host_context.assignment.root,
             local: &local_assign,
@@ -866,59 +1105,18 @@ pub(crate) fn collect_scientific_overlay_results(
     results: &mut Vec<ScientificResultEntry>,
 ) -> Result<()> {
     for registered in plots {
-        let added = registered.source.added_layers_spec();
-        if added.is_empty() {
-            continue;
-        }
-        let mut panel = PanelPath::root();
-        if let Some((row, column)) = registered.scope.numeric_owner.canvas {
-            panel = panel.panel(row, column);
-        }
-        let facet = registered.scope.numeric_owner.original_facet.as_ref();
-        if let Some(cell) = facet {
-            panel = panel.facet(cell.clone());
-        }
-        for entry in added {
-            let AddedLayerContent::Scientific(sci) = &entry.content else {
+        for slot in &registered.scientific_overlays {
+            let Some(ov) = slot.prepared() else {
                 continue;
             };
-            if !sci.visible {
-                continue;
-            }
-            // Composite host sub-panel targets retain their full target panel path.
-            let target_panels: Vec<PanelPath> = if matches!(
-                registered.source.kind(),
-                PlotKind::Marginal | PlotKind::Matrix
-            ) {
-                match &sci.facet_target {
-                    Some(crate::elements::ViewTarget::Members(paths)) => paths
-                        .iter()
-                        .map(|p| {
-                            let mut full = panel.clone();
-                            let mut steps = full.steps().to_vec();
-                            steps.extend_from_slice(p.steps());
-                            full = PanelPath::from_steps(&steps);
-                            full
-                        })
-                        .collect(),
-                    _ => vec![panel.clone()],
-                }
-            } else {
-                if let Some(ft) = &sci.facet_target {
-                    if !ft.matches_panel(facet, &panel) {
-                        continue;
-                    }
-                }
-                vec![panel.clone()]
-            };
-            let Some(rows) = build_row_selection(sci, facet, None)? else {
-                continue;
-            };
-            let appearance = resolve_overlay_appearance(sci, &registered.appearance)?;
-            let ov_reg = prepare_scientific_registration(&sci.source, appearance, rows, operation)?;
-            for target_panel in &target_panels {
-                let layer_ref = added_layer_ref(source, target_panel, entry.slot)?;
-                super::science::collect_family_results(&ov_reg, &layer_ref, operation, results)?;
+            for target_panel in &ov.target_panels {
+                let layer_ref = added_layer_ref(source, target_panel, ov.slot)?;
+                super::science::collect_family_results(
+                    &ov.registration,
+                    &layer_ref,
+                    operation,
+                    results,
+                )?;
             }
         }
     }
@@ -2212,6 +2410,142 @@ mod tests {
         assert!(
             wf_invalid.render().is_err(),
             "waterfall bar_width > 1.0 should fail explicitly rather than clamp"
+        );
+    }
+
+    #[test]
+    fn scientific_overlay_prepares_once_per_occurrence_and_propagates_errors() {
+        use super::SCIENTIFIC_OVERLAY_PREPARATIONS;
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        let host = Plot::scatter(
+            NumericValues::new("x", [0.0, 1.0, 2.0]),
+            NumericValues::new("y", [1.0, 2.0, 3.0]),
+        )
+        .size(400, 300);
+        let reg = Plot::regression(
+            NumericValues::new("x", [0.0, 1.0, 2.0, 3.0]),
+            NumericValues::new("y", [1.0, 3.5, 4.0, 8.0]),
+        );
+        let expected_fit = reg.stat_result().expect("standalone fit");
+        let hued_line = Plot::line(
+            NumericValues::new("x", [0.0, 1.0, 0.0, 1.0]),
+            NumericValues::new("y", [2.0, 4.0, 1.5, 3.0]),
+        )
+        .hue(CategoryValues::new("g", ["a", "a", "b", "b"]).expect("g"));
+        let combined = host
+            .clone()
+            .overlay(reg)
+            .expect("attach regression")
+            .overlay(hued_line)
+            .expect("attach hued line");
+
+        // 1. render_with_results prepares each overlay occurrence strictly ONCE
+        //    (covering bounds, auto legend keys, measure, and result collection).
+        SCIENTIFIC_OVERLAY_PREPARATIONS.with(|c| c.set(0));
+        let with_res = combined.render_with_results().expect("render_with_results");
+        assert_eq!(
+            SCIENTIFIC_OVERLAY_PREPARATIONS.with(std::cell::Cell::get),
+            2,
+            "render_with_results must prepare each of the 2 scientific overlay occurrences exactly once"
+        );
+        // Frozen output replay invokes zero additional preparations.
+        let svg_a = svg_str(with_res.output());
+        let svg_b = svg_str(with_res.output());
+        assert_eq!(svg_a, svg_b);
+        assert_eq!(
+            SCIENTIFIC_OVERLAY_PREPARATIONS.with(std::cell::Cell::get),
+            2,
+            "output replay must not re-prepare scientific overlays"
+        );
+        let overlay_fit = with_res
+            .results()
+            .iter()
+            .find(|e| {
+                e.layers()
+                    .first()
+                    .is_some_and(|l| l.layer_slot() == LayerSlot::Added(0))
+            })
+            .expect("overlay fit result");
+        let ScientificResult::Fit(actual_fit) = overlay_fit.value() else {
+            panic!("expected Fit result");
+        };
+        assert_eq!(
+            fit_slope_intercept(actual_fit),
+            fit_slope_intercept(&expected_fit)
+        );
+
+        // 2. render_for_picking prepares strictly once per overlay and hit_test prepares zero times.
+        SCIENTIFIC_OVERLAY_PREPARATIONS.with(|c| c.set(0));
+        let frame = combined.render_for_picking().expect("render_for_picking");
+        assert_eq!(
+            SCIENTIFIC_OVERLAY_PREPARATIONS.with(std::cell::Cell::get),
+            2
+        );
+        let _ = frame.hit_test((200.0, 150.0)).expect("hit_test");
+        assert_eq!(
+            SCIENTIFIC_OVERLAY_PREPARATIONS.with(std::cell::Cell::get),
+            2
+        );
+
+        // 3. Invalid overlay preparation (e.g. constant regression X) fails immediately
+        //    during Root::prepare rather than being silently ignored in bounds extraction.
+        let bad_reg = Plot::regression(
+            NumericValues::new("x", [2.0, 2.0, 2.0]),
+            NumericValues::new("y", [1.0, 2.0, 3.0]),
+        );
+        let with_bad = host
+            .clone()
+            .overlay(bad_reg)
+            .expect("attach bad regression");
+        assert!(
+            with_bad.render().is_err(),
+            "degenerate regression overlay must return an error, not silently drop"
+        );
+
+        // 4. Independent secondary axis + formatter callback count remains bounded & zero on replay.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_cb = Arc::clone(&calls);
+        let sec_fmt = crate::NumericFormat::default().set_function(move |ctx| {
+            calls_cb.fetch_add(1, Ordering::Relaxed);
+            Ok(crate::formatting::NumericLabels::new(
+                ctx.values()
+                    .iter()
+                    .map(|v| {
+                        let x = match v.operand() {
+                            crate::formatting::NumericOperand::Binary64(x) => x,
+                            _ => 0.0,
+                        };
+                        format!("S:{x:.1}")
+                    })
+                    .collect::<Vec<_>>(),
+            ))
+        });
+        let sec_src = Plot::line(
+            NumericValues::new("x", [0.0, 1.0, 2.0]),
+            NumericValues::new("y", [100.0, 150.0, 200.0]),
+        )
+        .y_tick_format(sec_fmt);
+        let sec_host = host
+            .overlay_with(sec_src, Overlay::default().y_axis(AxisSide::Right))
+            .expect("secondary overlay");
+        SCIENTIFIC_OVERLAY_PREPARATIONS.with(|c| c.set(0));
+        let sec_out = sec_host.render().expect("secondary render");
+        assert_eq!(
+            SCIENTIFIC_OVERLAY_PREPARATIONS.with(std::cell::Cell::get),
+            1,
+            "secondary-axis overlay must also prepare strictly once"
+        );
+        let after_render = calls.load(Ordering::Relaxed);
+        assert!(after_render >= 1);
+        let _ = svg_str(&sec_out);
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            after_render,
+            "replay must invoke zero formatter callbacks"
         );
     }
 }

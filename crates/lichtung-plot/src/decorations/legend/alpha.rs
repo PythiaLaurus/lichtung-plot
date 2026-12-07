@@ -246,6 +246,7 @@ impl PreparedAlphaSection {
                 .iter()
                 .all(|source| source.producer == kind)
                 .then_some(kind),
+            layer_slot: crate::elements::LayerSlot::Primary,
             canvas: None,
             facet: None,
             original_facet: None,

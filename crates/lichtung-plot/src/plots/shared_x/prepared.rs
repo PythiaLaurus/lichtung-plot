@@ -142,7 +142,7 @@ pub(crate) fn prepare_plot_registration(
         .numeric_binding(panel.source, &panel.row_source, operation)?;
     let family = match source.kind() {
         PlotKind::Drawing => {
-            let marks = crate::plots::drawing::prepare(source)?;
+            let marks = crate::plots::drawing::prepare(source, &panel.scientific_overlays)?;
             Ok(PreparedFamily::Drawing(marks))
         }
         PlotKind::Waterfall => {
@@ -466,12 +466,15 @@ impl PreparedFamily {
 }
 
 #[derive(Default)]
-struct ReferenceAxisConfig<'a> {
+struct ReferenceAxisConfig<'a, 'src> {
     estimate_fallback: Option<(f64, f64)>,
     x_limits: Option<(f64, f64)>,
     // Scatter/Line install the parent's window before their original range helper.
     shared_x_window: Option<(f64, f64)>,
     labels: Option<&'a crate::formatting::Labels>,
+    scientific_overlays:
+        &'a [crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'src>],
+    facet_cell: Option<&'a crate::layout::FacetCell>,
 }
 
 pub(crate) fn prepare_reference_plot(
@@ -508,6 +511,8 @@ pub(crate) fn prepare_reference_plot(
     let config = ReferenceAxisConfig {
         x_limits,
         labels: Some(&panel.policy.labels),
+        scientific_overlays: &panel.scientific_overlays,
+        facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
         ..ReferenceAxisConfig::default()
     };
     let axes = prepare(
@@ -589,6 +594,12 @@ pub(crate) fn prepare_plot<'src>(
             resources,
         )?)
     };
+    for panel in &mut registry.panels {
+        crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
+            panel, resources,
+        )?;
+    }
+    crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(&mut registry.panels);
     if matches!(
         source.kind(),
         PlotKind::Histogram
@@ -807,9 +818,10 @@ pub(crate) fn prepare_plot<'src>(
                 conditions: conditions.as_deref(),
             };
             let family = match source.kind() {
-                PlotKind::Drawing => {
-                    PreparedFamily::Drawing(crate::plots::drawing::prepare(source)?)
-                }
+                PlotKind::Drawing => PreparedFamily::Drawing(crate::plots::drawing::prepare(
+                    source,
+                    &panel.scientific_overlays,
+                )?),
                 PlotKind::Scatter => {
                     let (marks, ranges) =
                         crate::plots::scatter::PreparedScatter::new(source, data)?;
@@ -1042,6 +1054,8 @@ pub(crate) fn prepare_plot<'src>(
                         None,
                         Some(ReferenceAxisConfig {
                             estimate_fallback,
+                            scientific_overlays: &panel.scientific_overlays,
+                            facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
                             ..ReferenceAxisConfig::default()
                         }),
                         panel.axes.take(),
@@ -1056,6 +1070,8 @@ pub(crate) fn prepare_plot<'src>(
                 Some(&family),
                 Some(ReferenceAxisConfig {
                     estimate_fallback,
+                    scientific_overlays: &panel.scientific_overlays,
+                    facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
                     ..ReferenceAxisConfig::default()
                 }),
                 panel.axes.take(),
@@ -1138,7 +1154,22 @@ pub(crate) fn prepare_plot<'src>(
             .expect("prepared color binding")
             .set_local_hues(hues)?;
     } else {
-        let axes = prepare(source, &registry.panels[0].scope.id, None, None, None, None)?;
+        let axes = prepare(
+            source,
+            &registry.panels[0].scope.id,
+            None,
+            None,
+            Some(ReferenceAxisConfig {
+                scientific_overlays: &registry.panels[0].scientific_overlays,
+                facet_cell: registry.panels[0]
+                    .scope
+                    .numeric_owner
+                    .original_facet
+                    .as_ref(),
+                ..ReferenceAxisConfig::default()
+            }),
+            None,
+        )?;
         registry.panels[0].axes = Some(axes);
     }
     Ok((registry, composition))
@@ -1180,6 +1211,8 @@ pub(crate) fn prepare_scatter_plot(
         Some(ReferenceAxisConfig {
             shared_x_window,
             labels: Some(&panel.policy.labels),
+            scientific_overlays: &panel.scientific_overlays,
+            facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
             ..ReferenceAxisConfig::default()
         }),
         panel.axes.take(),
@@ -1203,6 +1236,8 @@ pub(crate) fn prepare_line_plot(
         Some(ReferenceAxisConfig {
             shared_x_window,
             labels: Some(&panel.policy.labels),
+            scientific_overlays: &panel.scientific_overlays,
+            facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
             ..ReferenceAxisConfig::default()
         }),
         panel.axes.take(),
@@ -1511,7 +1546,7 @@ fn prepare(
 
     facet: Option<crate::data::FacetAxisSources<'_>>,
     family: Option<&PreparedFamily>,
-    reference_config: Option<ReferenceAxisConfig<'_>>,
+    reference_config: Option<ReferenceAxisConfig<'_, '_>>,
     mut prepared_axes: Option<PreparedAxesOwner>,
 ) -> Result<PreparedAxesOwner, Error> {
     #[cfg(test)]
@@ -1524,6 +1559,12 @@ fn prepare(
             $marks
         }};
     }
+    let scientific_overlays = reference_config
+        .as_ref()
+        .map_or(&[][..], |config| config.scientific_overlays);
+    let active_facet = reference_config
+        .as_ref()
+        .and_then(|config| config.facet_cell);
     let reference = reference_config.as_ref().and(family);
     let shared_x_window = reference_config
         .as_ref()
@@ -1541,7 +1582,7 @@ fn prepare(
             let marks = if let Some(PreparedFamily::Drawing(marks)) = family {
                 marks
             } else {
-                owned = crate::plots::drawing::prepare(chart)?;
+                owned = crate::plots::drawing::prepare(chart, scientific_overlays)?;
                 &owned
             };
             categories = [marks.x_categories.clone(), marks.y_categories.clone()];
@@ -1572,10 +1613,22 @@ fn prepare(
             let temporal_x = axes.sources()[0].temporal.is_some();
             let temporal_y = axes.sources()[1].temporal.is_some();
             if !temporal_x {
-                extend_range_with_guides(chart, true, &mut ranges[0]);
+                extend_range_with_guides(
+                    chart,
+                    true,
+                    active_facet,
+                    scientific_overlays,
+                    &mut ranges[0],
+                );
             }
             if !temporal_y {
-                extend_range_with_guides(chart, false, &mut ranges[1]);
+                extend_range_with_guides(
+                    chart,
+                    false,
+                    active_facet,
+                    scientific_overlays,
+                    &mut ranges[1],
+                );
             }
             let x_scale = &chart.x_axis_spec().scale;
             let y_scale = &chart.y_axis_spec().scale;
@@ -1625,10 +1678,22 @@ fn prepare(
             let temporal_x = axes.sources()[0].temporal.is_some();
             let temporal_y = axes.sources()[1].temporal.is_some();
             if categories[0].is_none() && !temporal_x {
-                extend_range_with_guides(chart, true, &mut ranges[0]);
+                extend_range_with_guides(
+                    chart,
+                    true,
+                    active_facet,
+                    scientific_overlays,
+                    &mut ranges[0],
+                );
             }
             if !temporal_y {
-                extend_range_with_guides(chart, false, &mut ranges[1]);
+                extend_range_with_guides(
+                    chart,
+                    false,
+                    active_facet,
+                    scientific_overlays,
+                    &mut ranges[1],
+                );
             }
             [
                 if let Some(win) = x_window {
@@ -1815,7 +1880,13 @@ fn prepare(
             let is_x = side == 0;
             if let Some(levels) = categories[side].as_mut() {
                 let before = levels.len();
-                collect_added_layer_categories(chart, is_x, None, levels);
+                collect_added_layer_categories(
+                    chart,
+                    is_x,
+                    active_facet,
+                    scientific_overlays,
+                    levels,
+                );
                 if levels.len() > before {
                     #[expect(
                         clippy::cast_precision_loss,
@@ -1834,7 +1905,13 @@ fn prepare(
                     continue;
                 }
                 let mut acc = None;
-                collect_added_layer_numeric_bounds(chart, is_x, None, &mut acc);
+                collect_added_layer_numeric_bounds(
+                    chart,
+                    is_x,
+                    active_facet,
+                    scientific_overlays,
+                    &mut acc,
+                );
                 if let Some((lo, hi)) = acc {
                     let prev = ranges[side];
                     let new_lo = prev.0.min(lo);
@@ -2030,6 +2107,8 @@ fn prepare(
 pub(crate) fn extend_range_with_guides(
     chart: &PlotDescription,
     is_x: bool,
+    facet_cell: Option<&crate::layout::FacetCell>,
+    scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
     range: &mut (f64, f64),
 ) {
     use crate::elements::{GuideGeometry, GuideRangeEffect, InfiniteLineSpec};
@@ -2077,7 +2156,7 @@ pub(crate) fn extend_range_with_guides(
     // Also include finite numeric coordinates contributed by overlaid/added authored and
     // native scientific layers assigned to the primary axis (`DomainUse::Include` / `XOnly` / `YOnly`, `B04`).
     let mut acc = None;
-    collect_added_layer_numeric_bounds(chart, is_x, None, &mut acc);
+    collect_added_layer_numeric_bounds(chart, is_x, facet_cell, scientific_overlays, &mut acc);
     if let Some((lo, hi)) = acc {
         include(lo);
         include(hi);
@@ -2088,6 +2167,7 @@ fn collect_added_layer_numeric_bounds(
     chart: &PlotDescription,
     is_x: bool,
     facet_cell: Option<&crate::layout::FacetCell>,
+    scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
     acc: &mut Option<(f64, f64)>,
 ) {
     let default_path = crate::layout::PanelPath::root();
@@ -2135,13 +2215,13 @@ fn collect_added_layer_numeric_bounds(
             crate::builder::AddedLayerContent::Authored(layer) => {
                 layer.axis_numeric_bounds_masked(is_x, row_mask.as_deref(), acc);
             }
-            crate::builder::AddedLayerContent::Scientific(sci) => {
-                crate::orchestrator::scientific_overlay::scientific_layer_axis_bounds(
-                    sci,
-                    is_x,
-                    row_mask.as_deref(),
-                    acc,
-                );
+            crate::builder::AddedLayerContent::Scientific(_) => {
+                if let Some(ov) = crate::orchestrator::scientific_overlay::find_prepared_overlay(
+                    scientific_overlays,
+                    entry.slot,
+                ) {
+                    crate::orchestrator::scientific_overlay::overlay_axis_bounds(ov, is_x, acc);
+                }
             }
         }
     }
@@ -2151,6 +2231,7 @@ fn collect_added_layer_categories(
     chart: &PlotDescription,
     is_x: bool,
     facet_cell: Option<&crate::layout::FacetCell>,
+    scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
     out: &mut Vec<String>,
 ) {
     let default_path = crate::layout::PanelPath::root();
@@ -2217,17 +2298,19 @@ fn collect_added_layer_categories(
                     }
                 }
             }
-            crate::builder::AddedLayerContent::Scientific(sci) => {
+            crate::builder::AddedLayerContent::Scientific(_) => {
                 if let Some(levels) =
-                    crate::orchestrator::scientific_overlay::scientific_layer_categories(
-                        sci,
-                        is_x,
-                        row_mask.as_deref(),
+                    crate::orchestrator::scientific_overlay::find_prepared_overlay(
+                        scientific_overlays,
+                        entry.slot,
                     )
+                    .and_then(|ov| {
+                        crate::orchestrator::scientific_overlay::overlay_categories(ov, is_x)
+                    })
                 {
                     for s in levels {
-                        if !out.iter().any(|existing| existing == &s) {
-                            out.push(s);
+                        if !out.iter().any(|existing| existing == s) {
+                            out.push(s.clone());
                         }
                     }
                 }

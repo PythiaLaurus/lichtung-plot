@@ -34,6 +34,7 @@ pub(crate) struct CandidateId {
 pub(crate) struct PlotOccurrenceId {
     pub(crate) root: RootIdentity,
     pub(crate) slot: usize,
+    pub(crate) layer_slot: Option<usize>,
 }
 
 pub(crate) struct Scope {
@@ -82,6 +83,7 @@ impl Scope {
             id: PlotOccurrenceId {
                 root: operation.root_identity(),
                 slot,
+                layer_slot: None,
             },
             address,
             numeric_owner,
@@ -137,6 +139,10 @@ pub(crate) struct PlotRegistration<'src> {
     pub(crate) axes: PreparedAxesOwner,
     pub(crate) family: PreparedFamily,
     pub(crate) guide: GuideContribution,
+    pub(crate) scientific_overlays:
+        Vec<crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'src>>,
+    pub(crate) secondary_auto_ranges:
+        std::collections::HashMap<crate::coordinates::AxisRef, (f64, f64)>,
 }
 
 #[derive(Debug)]
@@ -400,6 +406,10 @@ pub(crate) struct PlotRegistrationBuild<'src> {
     pub(crate) family: Option<PreparedFamily>,
     pub(crate) axes: Option<PreparedAxesOwner>,
     pub(crate) guide: Option<GuideContribution>,
+    pub(crate) scientific_overlays:
+        Vec<crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'src>>,
+    pub(crate) secondary_auto_ranges:
+        std::collections::HashMap<crate::coordinates::AxisRef, (f64, f64)>,
 }
 
 impl<'src> PlotRegistrationBuild<'src> {
@@ -468,6 +478,7 @@ impl<'src> PlotRegistryBuilder<'src> {
             id: PlotOccurrenceId {
                 root: self.identity.clone(),
                 slot: self.panels.len(),
+                layer_slot: None,
             },
             address,
             numeric_owner,
@@ -490,6 +501,8 @@ impl<'src> PlotRegistryBuilder<'src> {
             family: None,
             axes: None,
             guide: None,
+            scientific_overlays: Vec::new(),
+            secondary_auto_ranges: std::collections::HashMap::new(),
         });
         Ok(id)
     }
@@ -527,6 +540,8 @@ impl<'src> PlotRegistryBuilder<'src> {
                 guide: panel
                     .guide
                     .expect("completed occurrence guide contribution"),
+                scientific_overlays: panel.scientific_overlays,
+                secondary_auto_ranges: panel.secondary_auto_ranges,
             })
         }))
     }

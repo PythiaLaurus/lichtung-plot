@@ -44,7 +44,10 @@ impl DrawingPayload {
     clippy::too_many_lines,
     reason = "axis validation across x/y numeric and categorical modes"
 )]
-pub(crate) fn prepare(source: &PlotDescription) -> Result<PreparedDrawing> {
+pub(crate) fn prepare(
+    source: &PlotDescription,
+    scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
+) -> Result<PreparedDrawing> {
     let mut x_acc: Option<(f64, f64)> = None;
     let mut y_acc: Option<(f64, f64)> = None;
     let mut x_cats: Option<Vec<String>> = None;
@@ -89,36 +92,38 @@ pub(crate) fn prepare(source: &PlotDescription) -> Result<PreparedDrawing> {
                 }
                 let on_primary_x = !matches!(sci.x_axis, Some(AxisRef::Secondary { .. }));
                 let on_primary_y = !matches!(sci.y_axis, Some(AxisRef::Secondary { .. }));
+                let Some(ov) = crate::orchestrator::scientific_overlay::find_prepared_overlay(
+                    scientific_overlays,
+                    entry.slot,
+                ) else {
+                    continue;
+                };
                 if on_primary_x && sci.domain_use.includes_x() {
-                    crate::orchestrator::scientific_overlay::scientific_layer_axis_bounds(
-                        sci, true, None, &mut x_acc,
+                    crate::orchestrator::scientific_overlay::overlay_axis_bounds(
+                        ov, true, &mut x_acc,
                     );
                     if let Some(levels) =
-                        crate::orchestrator::scientific_overlay::scientific_layer_categories(
-                            sci, true, None,
-                        )
+                        crate::orchestrator::scientific_overlay::overlay_categories(ov, true)
                     {
                         let target = x_cats.get_or_insert_with(Vec::new);
                         for s in levels {
-                            if !target.iter().any(|e| e == &s) {
-                                target.push(s);
+                            if !target.iter().any(|e| e == s) {
+                                target.push(s.clone());
                             }
                         }
                     }
                 }
                 if on_primary_y && sci.domain_use.includes_y() {
-                    crate::orchestrator::scientific_overlay::scientific_layer_axis_bounds(
-                        sci, false, None, &mut y_acc,
+                    crate::orchestrator::scientific_overlay::overlay_axis_bounds(
+                        ov, false, &mut y_acc,
                     );
                     if let Some(levels) =
-                        crate::orchestrator::scientific_overlay::scientific_layer_categories(
-                            sci, false, None,
-                        )
+                        crate::orchestrator::scientific_overlay::overlay_categories(ov, false)
                     {
                         let target = y_cats.get_or_insert_with(Vec::new);
                         for s in levels {
-                            if !target.iter().any(|e| e == &s) {
-                                target.push(s);
+                            if !target.iter().any(|e| e == s) {
+                                target.push(s.clone());
                             }
                         }
                     }
@@ -159,10 +164,22 @@ pub(crate) fn prepare(source: &PlotDescription) -> Result<PreparedDrawing> {
 
     // Extend with explicit `Include` guides if present.
     if let Some(r) = x_range.as_mut() {
-        crate::plots::shared_x::prepared::extend_range_with_guides(source, true, r);
+        crate::plots::shared_x::prepared::extend_range_with_guides(
+            source,
+            true,
+            None,
+            scientific_overlays,
+            r,
+        );
     }
     if let Some(r) = y_range.as_mut() {
-        crate::plots::shared_x::prepared::extend_range_with_guides(source, false, r);
+        crate::plots::shared_x::prepared::extend_range_with_guides(
+            source,
+            false,
+            None,
+            scientific_overlays,
+            r,
+        );
     }
 
     // Verify every requested visible axis has an actual scientific domain or trainable data.
