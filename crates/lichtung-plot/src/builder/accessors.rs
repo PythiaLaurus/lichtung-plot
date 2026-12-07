@@ -1055,7 +1055,32 @@ impl PlotDescription {
             }
             Target::ColorLabel => &payload.color_label_format,
             Target::ColorLabelFor(scale_ref) => {
-                return payload.scale_color_formats.get(scale_ref).map(Arc::as_ref);
+                let norm = self.normalize_color_scale_ref(scale_ref);
+                if let Some(fmt) = payload
+                    .scale_color_formats
+                    .get(scale_ref)
+                    .or_else(|| payload.scale_color_formats.get(&norm))
+                {
+                    return Some(fmt.as_ref());
+                }
+                for (k, v) in &payload.scale_color_formats {
+                    if self.normalize_color_scale_ref(k) == norm {
+                        return Some(v.as_ref());
+                    }
+                }
+                let primary_ch = if self.kind() == PlotKind::Heatmap {
+                    crate::scales::ScaleChannel::FillColor
+                } else {
+                    crate::scales::ScaleChannel::PointColor
+                };
+                if norm.panel().steps().is_empty()
+                    && norm.slot() == crate::elements::LayerSlot::Primary
+                    && norm.channel() == primary_ch
+                    && norm.component_index().is_none()
+                {
+                    return payload.color_label_format.as_deref();
+                }
+                return None;
             }
             Target::PointSizeLabel => &payload.point_size_label_format,
             Target::LineWidthLabel => &payload.line_width_label_format,
@@ -1462,7 +1487,19 @@ impl PlotDescription {
                     crate::scales::resolve::resolve_plot_scale(self, sref, true).map(|r| (0, r))
                 })
             {
-                if let Some(&dom) = reconciled.numeric_domains.get(&(0, resolved.key)) {
+                if let Some(&dom) = reconciled
+                    .numeric_domains
+                    .get(&(0, resolved.scoped_key.clone()))
+                    .or_else(|| {
+                        let root_key = (
+                            crate::layout::PanelPath::root(),
+                            resolved.key.0,
+                            resolved.key.1,
+                            resolved.key.2,
+                        );
+                        reconciled.numeric_domains.get(&(0, root_key))
+                    })
+                {
                     return Some(dom);
                 }
             }
@@ -2124,36 +2161,127 @@ impl PlotDescription {
         self.payload.color_label_format.as_ref()
     }
 
+    pub(crate) fn normalize_color_scale_ref(
+        &self,
+        scale_ref: &crate::scales::ScaleRef,
+    ) -> crate::scales::ScaleRef {
+        use crate::scales::ScaleChannel;
+        let concrete = match scale_ref.channel() {
+            ScaleChannel::Color => {
+                let kind = match scale_ref.slot() {
+                    crate::elements::LayerSlot::Primary => Some(self.kind()),
+                    crate::elements::LayerSlot::Added(slot_id) => {
+                        self.payload.added_layers.iter().find_map(|e| {
+                            if e.slot != slot_id {
+                                return None;
+                            }
+                            match &e.content {
+                                crate::builder::AddedLayerContent::Scientific(s) => {
+                                    Some(s.source.kind())
+                                }
+                                crate::builder::AddedLayerContent::Authored(_) => None,
+                            }
+                        })
+                    }
+                };
+                if kind == Some(PlotKind::Heatmap) {
+                    ScaleChannel::FillColor
+                } else {
+                    ScaleChannel::PointColor
+                }
+            }
+            ScaleChannel::Size => ScaleChannel::PointSize,
+            ScaleChannel::Width => ScaleChannel::LineWidth,
+            other => other,
+        };
+        let mut out =
+            crate::scales::ScaleRef::at(scale_ref.panel().clone(), scale_ref.slot(), concrete);
+        if let Some(c) = scale_ref.component_index() {
+            out = out.component(c);
+        }
+        out
+    }
+
+    pub(crate) fn collect_normalized_color_formats_for_panel(
+        &self,
+        panel: &crate::layout::PanelPath,
+        out: &mut std::collections::HashMap<
+            crate::scales::resolve::SharedScaleKey,
+            Arc<crate::numeric::format::NumericFormat>,
+        >,
+    ) {
+        if panel.steps().is_empty() {
+            if let Some(fmt) = &self.payload.color_label_format {
+                let primary_ch = if self.kind() == PlotKind::Heatmap {
+                    crate::scales::ScaleChannel::FillColor
+                } else {
+                    crate::scales::ScaleChannel::PointColor
+                };
+                out.insert(
+                    (crate::elements::LayerSlot::Primary, primary_ch, None),
+                    Arc::clone(fmt),
+                );
+            }
+        }
+        for (raw_ref, fmt) in &self.payload.scale_color_formats {
+            let norm = self.normalize_color_scale_ref(raw_ref);
+            if norm.panel() == panel {
+                out.insert(
+                    (norm.slot(), norm.channel(), norm.component_index()),
+                    Arc::clone(fmt),
+                );
+            }
+        }
+    }
+
+    pub(crate) fn effective_color_format_for(
+        &self,
+        panel: &crate::layout::PanelPath,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> Option<&crate::numeric::format::NumericFormat> {
+        let lookup = |p: &crate::layout::PanelPath, comp: Option<usize>| {
+            for (raw_ref, fmt) in &self.payload.scale_color_formats {
+                let norm = self.normalize_color_scale_ref(raw_ref);
+                if norm.panel() == p
+                    && norm.slot() == slot
+                    && norm.channel() == channel
+                    && norm.component_index() == comp
+                {
+                    return Some(fmt.as_ref());
+                }
+            }
+            None
+        };
+        let root = crate::layout::PanelPath::root();
+        lookup(panel, component)
+            .or_else(|| (panel != &root).then(|| lookup(&root, component)).flatten())
+            .or_else(|| component.and_then(|_| lookup(panel, None)))
+            .or_else(|| {
+                (component.is_some() && panel != &root)
+                    .then(|| lookup(&root, None))
+                    .flatten()
+            })
+            .or_else(|| {
+                (slot == crate::elements::LayerSlot::Primary)
+                    .then(|| self.payload.color_label_format.as_deref())
+                    .flatten()
+            })
+    }
+
     /// Resolve an explicit numeric formatter targeted at component `index` of a multi-component
     /// color guide (`owner=ScaleRef::component(index)`), falling back to the general `color_label` formatter.
     pub(crate) fn component_color_format_spec(
         &self,
         index: usize,
     ) -> Option<&crate::numeric::format::NumericFormat> {
-        let mut exact_primary: Option<&crate::numeric::format::NumericFormat> = None;
-        let mut fallback: Option<(String, &crate::numeric::format::NumericFormat)> = None;
-        for (sref, fmt) in &self.payload.scale_color_formats {
-            if sref.component_index() != Some(index) {
-                continue;
-            }
-            if sref.slot() == crate::elements::LayerSlot::Primary
-                && sref.panel().steps().is_empty()
-                && sref.channel() == crate::scales::ScaleChannel::PointColor
-            {
-                exact_primary = Some(fmt.as_ref());
-                break;
-            }
-            if sref.slot() == crate::elements::LayerSlot::Primary && sref.panel().steps().is_empty()
-            {
-                let key = format!("{:?}", sref.channel());
-                if fallback.as_ref().is_none_or(|(k, _)| key < *k) {
-                    fallback = Some((key, fmt.as_ref()));
-                }
-            }
-        }
-        exact_primary
-            .or_else(|| fallback.map(|(_, f)| f))
-            .or_else(|| self.payload.color_label_format.as_deref())
+        self.effective_color_format_for(
+            &crate::layout::PanelPath::root(),
+            crate::elements::LayerSlot::Primary,
+            crate::scales::ScaleChannel::PointColor,
+            Some(index),
+        )
     }
 
     pub(crate) const fn kind(&self) -> PlotKind {

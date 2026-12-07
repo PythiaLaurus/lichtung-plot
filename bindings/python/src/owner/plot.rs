@@ -467,6 +467,63 @@ impl PyPlotOwner {
         result
     }
 
+    fn active_layer_slots(native: &NativePlot) -> Vec<usize> {
+        macro_rules! slots_all {
+            ([$($kind:ident),+] $val:expr) => {
+                match $val {
+                    $(NativePlot::$kind(config) => config.native.active_added_layer_slots(),)+
+                }
+            };
+        }
+        all_families!(slots_all, native)
+    }
+
+    fn update_added_layer_callback(
+        slf: &Bound<'_, Self>,
+        roots: CallbackRoots,
+        edit: impl FnOnce(NativePlot) -> PyResult<NativePlot>,
+    ) -> PyResult<()> {
+        let expected = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let before = Self::active_layer_slots(expected.as_ref());
+        let incoming = Arc::new(edit(expected.as_ref().clone())?);
+        let after = Self::active_layer_slots(incoming.as_ref());
+        let slot = after
+            .into_iter()
+            .rev()
+            .find(|id| !before.contains(id))
+            .map_or(CallbackSlot::AppendExtra, CallbackSlot::LayerExtra);
+        let mut incoming_roots = Some(roots);
+        let mut retired = None;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "plot changed during configuration preparation; the stale edit was not committed",
+                ));
+            }
+            owner.roots.prepare_slot(
+                &slot,
+                incoming_roots.as_ref().expect("prepared callback roots"),
+            )?;
+            let native = owner.native.replace(incoming);
+            let old_roots = owner.roots.replace(
+                slot,
+                incoming_roots
+                    .take()
+                    .expect("prepared callback roots are committed once"),
+            );
+            retired = Some((native, old_roots));
+            Ok(())
+        })();
+        drop(retired);
+        drop(incoming_roots);
+        result
+    }
+
     pub(super) fn snapshot_split(
         &self,
         py: Python<'_>,
@@ -1460,7 +1517,7 @@ owner_api! {
         } else {
             None
         };
-        Self::update_callback(slf, CallbackSlot::AppendExtra, roots, |native| {
+        Self::update_added_layer_callback(slf, roots, |native| {
             macro_rules! add_all {
                 ([$($kind:ident),+] $val:expr) => {
                     match $val {
@@ -1530,7 +1587,7 @@ owner_api! {
             clip,
             name,
         )?;
-        Self::update_callback(slf, CallbackSlot::AppendExtra, other_roots, |native| {
+        Self::update_added_layer_callback(slf, other_roots, |native| {
             macro_rules! overlay_inner {
                 ([$($ok:ident),+] $host:expr, $ov:expr, $opts:expr) => {
                     match $ov {
@@ -1887,7 +1944,7 @@ owner_api! {
         let py = slf.py();
         let target = reference.native.clone();
         let (snap, roots) = values::object_model::extract_replacement_snapshot(py, replacement)?;
-        Self::update_callback(slf, CallbackSlot::AppendExtra, roots, |native| {
+        Self::update_added_layer_callback(slf, roots, |native| {
             macro_rules! replace_all {
                 ([$($kind:ident),+] $val:expr) => {
                     match $val {
@@ -1941,7 +1998,18 @@ owner_api! {
                 };
             }
             all_families!(remove_all, native)
-        })
+        })?;
+        let retired = {
+            let mut owner = slf.try_borrow_mut()?;
+            if let Some(native) = owner.native.as_ref() {
+                let remaining = Self::active_layer_slots(native.as_ref());
+                owner.roots.retain_layers(&remaining)
+            } else {
+                Vec::new()
+            }
+        };
+        drop(retired);
+        Ok(())
     }
 
     #[pyo3(signature=(*, cancel=None))]
@@ -2764,7 +2832,7 @@ owner_api! {
             width,
             visible,
         )?;
-        Self::update_callback(slf, CallbackSlot::AppendExtra, roots, |native| {
+        Self::update_added_layer_callback(slf, roots, |native| {
             Ok(all_families!(map_configs, native, config => {
                 let mut config = config;
                 config.native = config.native.coordinate_grid(grid).map_err(crate::native_error)?;
@@ -2830,7 +2898,7 @@ owner_api! {
             tick_side,
             label_side,
         )?;
-        Self::update_callback(slf, CallbackSlot::AppendExtra, roots, |native| {
+        Self::update_added_layer_callback(slf, roots, |native| {
             Ok(all_families!(map_configs, native, config => {
                 let mut config = config;
                 config.native = config.native.floating_axis(axis).map_err(crate::native_error)?;

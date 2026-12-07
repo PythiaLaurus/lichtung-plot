@@ -99,6 +99,7 @@ pub(crate) struct PreparedAlpha {
     encoding: AlphaEncoding,
     unit: AlphaUnitKind,
     original_len: usize,
+    target: Option<super::AlphaTarget>,
 }
 
 /// Retain the selected declaration member, if any, independently of its coefficient.
@@ -428,6 +429,7 @@ impl AlphaEncoding {
             encoding: self.clone(),
             unit,
             original_len,
+            target: None,
         })
     }
 }
@@ -603,6 +605,83 @@ impl PreparedAlpha {
             Binding::Fixed(_) | Binding::Single(_) => Some(self.resolved(0)),
             _ => None,
         }
+    }
+
+    pub(crate) const fn with_target(mut self, target: super::AlphaTarget) -> Self {
+        self.target = Some(target);
+        self
+    }
+
+    pub(crate) const fn target(&self) -> Option<super::AlphaTarget> {
+        self.target
+    }
+
+    pub(crate) fn observation_with_domain(
+        &self,
+        index: usize,
+        source_row: usize,
+        shared_domain: Option<(f64, f64)>,
+    ) -> Result<Option<ResolvedAlpha>> {
+        if self.unit != AlphaUnitKind::Observation {
+            return Err(Error::Data(
+                "alpha source requires an observation unit".into(),
+            ));
+        }
+        if index >= self.original_len {
+            return Err(Error::Data(format!(
+                "alpha original slot {index} is outside length {} at diagnostic source row {source_row}",
+                self.original_len,
+            ).into()));
+        }
+        if let Some(constant) = self.constant() {
+            return constant.map_err(|error| {
+                Error::Data(format!("{error} at diagnostic source row {source_row}").into())
+            });
+        }
+        if let Some((lo, hi)) = shared_domain {
+            if lo.is_finite() && hi.is_finite() && lo <= hi {
+                if let Some(values) = self.encoding.values() {
+                    if let Some(source) = values.get_numeric_source() {
+                        let mapped = match values.get_mapping() {
+                            super::AlphaMapping::Linear { range, .. } => Some((range, false)),
+                            super::AlphaMapping::Log10 { range, .. } => Some((range, true)),
+                            _ => None,
+                        };
+                        if let Some((range, logarithmic)) = mapped {
+                            if let Some(raw) = source.get(index).flatten() {
+                                if raw.is_finite() {
+                                    let frac = if raw <= lo || (hi - lo).abs() == 0.0 {
+                                        0.0
+                                    } else if raw >= hi {
+                                        1.0
+                                    } else if logarithmic {
+                                        let c0 = crate::numeric::log10(lo)?;
+                                        let c1 = crate::numeric::log10(hi)?;
+                                        let cv = crate::numeric::log10(raw)?;
+                                        if (c1 - c0).abs() == 0.0 {
+                                            0.0
+                                        } else {
+                                            ((cv - c0) / (c1 - c0)).clamp(0.0, 1.0)
+                                        }
+                                    } else {
+                                        ((raw - lo) / (hi - lo)).clamp(0.0, 1.0)
+                                    };
+                                    let alpha =
+                                        validated_alpha(range[0] + frac * (range[1] - range[0]))?;
+                                    return Ok(Some(ResolvedAlpha {
+                                        index: Some(index),
+                                        alpha,
+                                    }));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.resolved(index).map_err(|error| {
+            Error::Data(format!("{error} at diagnostic source row {source_row}").into())
+        })
     }
 
     pub(crate) fn observation(

@@ -1707,7 +1707,14 @@ pub(crate) fn prepare(
     crate::data::source::reserve_source(&mut finite, fills.len())?;
 
     finite.extend(fills.iter().flatten().copied());
-    let shared_domain = chart.shared_channel_domain(crate::scales::ScaleChannel::FillColor);
+    let shared_domain = data
+        .scales()
+        .numeric_domain(
+            crate::elements::LayerSlot::Primary,
+            crate::scales::ScaleChannel::FillColor,
+            None,
+        )
+        .or_else(|| chart.shared_channel_domain(crate::scales::ScaleChannel::FillColor));
     if finite.is_empty() && selection.get_domain().is_none() && shared_domain.is_none() {
         return Err(Error::Data(
             "heatmap: color column must contain at least one finite value unless explicit color limits are set"
@@ -1800,7 +1807,15 @@ pub(crate) fn prepare(
             Ok(Some(owner))
         },
     ))?;
-    let color_format = chart.color_label_format_spec().cloned();
+    let color_format = data
+        .scales()
+        .color_format(
+            crate::elements::LayerSlot::Primary,
+            crate::scales::ScaleChannel::FillColor,
+            None,
+        )
+        .cloned()
+        .or_else(|| chart.color_label_format_spec().cloned());
     numeric.check_data(data)?;
     let colorbar_values =
         if materialization == crate::orchestrator::registration::ContinuousMaterialization::Local {

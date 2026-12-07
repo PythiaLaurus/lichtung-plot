@@ -245,14 +245,28 @@ pub(crate) fn prepare(
     })?;
     let mapped = if let Some(colors) = colors {
         let selection = chart.continuous_selection_in(appearance.color_scales())?;
-        let color_range = if let Some(shared) =
-            chart.shared_channel_domain(crate::scales::ScaleChannel::PointColor)
+        let color_range = if let Some(shared) = data
+            .scales()
+            .numeric_domain(
+                crate::elements::LayerSlot::Primary,
+                crate::scales::ScaleChannel::PointColor,
+                None,
+            )
+            .or_else(|| chart.shared_channel_domain(crate::scales::ScaleChannel::PointColor))
         {
             shared
         } else {
             selection.prepared_domain(&colors, "beeswarm")?.as_pair()
         };
-        let format = chart.color_label_format_spec().cloned();
+        let format = data
+            .scales()
+            .color_format(
+                crate::elements::LayerSlot::Primary,
+                crate::scales::ScaleChannel::PointColor,
+                None,
+            )
+            .cloned()
+            .or_else(|| chart.color_label_format_spec().cloned());
         numeric.check_data(data)?;
         let values = if materialization
             == crate::orchestrator::registration::ContinuousMaterialization::Local

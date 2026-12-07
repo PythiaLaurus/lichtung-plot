@@ -1047,6 +1047,20 @@ fn push_deferred_plot_requirements(
             )
         })?;
     }
+    crate::orchestrator::coordinates_extras::collect_channel_guide_census_texts(
+        plot,
+        |text, alphabet| {
+            push_deferred_body(
+                requirements,
+                &body_address,
+                &mut body_index,
+                text,
+                alphabet,
+                &theme.typography.axes.tick_label,
+                prepared_stage.as_deref_mut(),
+            )
+        },
+    )?;
     for layer in plot.point_layers() {
         if layer
             .label_layout

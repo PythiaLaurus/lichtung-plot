@@ -65,28 +65,418 @@ pub(crate) fn extra_gutters_for_panel(
             AxisSide::Left => left += SECONDARY_AXIS_STRIDE_PX,
         }
     }
-    if has_visible_channel_guide(source) {
+    let heights = estimate_channel_guide_heights(source, original_facet, eff_path);
+    if !heights.is_empty() {
         right += CHANNEL_GUIDE_WIDTH_PX;
     }
     (left, right, bottom, top)
 }
 
-#[must_use]
-pub(crate) fn has_visible_channel_guide(source: &PlotDescription) -> bool {
-    if source.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
-        return false;
+fn layer_matches_panel(
+    facet_target: Option<&crate::elements::ViewTarget>,
+    original_facet: Option<&FacetCell>,
+    panel_path: &PanelPath,
+) -> bool {
+    if let (Some(cell), Some(target)) = (original_facet, facet_target) {
+        return target.matches_panel(Some(cell), panel_path);
     }
-    let has_size = source.point_size_spec().is_some() && source.point_size_legend_spec();
-    let has_width = source.line_width_spec().is_some() && source.line_width_legend_spec();
-    let has_color = matches!(
-        source.point_color_spec(),
-        Some(
-            ColorChannel::Numeric { .. }
-                | ColorChannel::Categorical(_)
-                | ColorChannel::Components { .. }
+    true
+}
+
+fn estimate_color_channel_height(ch: &ColorChannel) -> Option<f64> {
+    match ch {
+        ColorChannel::Numeric { .. } => Some(116.0),
+        ColorChannel::Categorical(cats) => {
+            #[expect(clippy::cast_precision_loss, reason = "bounded categorical count")]
+            let n = cats.levels().len().max(1) as f64;
+            Some(24.0 + n * 13.0)
+        }
+        ColorChannel::Components { scale, .. } => {
+            if scale.arity() == 2 {
+                Some(104.0)
+            } else {
+                #[expect(clippy::cast_precision_loss, reason = "small arity")]
+                let a = scale.arity() as f64;
+                Some(20.0 + a * 34.0)
+            }
+        }
+        ColorChannel::Fixed(_) | ColorChannel::Literal(_) => None,
+    }
+}
+
+fn estimate_channel_guide_heights(
+    source: &PlotDescription,
+    original_facet: Option<&FacetCell>,
+    panel_path: &PanelPath,
+) -> Vec<f64> {
+    let mut heights = Vec::new();
+    if source.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
+        return heights;
+    }
+    if source.payload.primary_present {
+        if source.point_size_spec().is_some() && source.point_size_legend_spec() {
+            heights.push(86.0);
+        }
+        if source.line_width_spec().is_some() && source.line_width_legend_spec() {
+            heights.push(74.0);
+        }
+        if let Some(ch) = source.point_color_spec() {
+            if let Some(h) = estimate_color_channel_height(ch) {
+                heights.push(h);
+            }
+        }
+    }
+    for entry in source.added_layers_spec() {
+        let content = &entry.content;
+        if !content.visible()
+            || matches!(content.layer_key(), crate::elements::LayerKey::Hidden)
+            || !layer_matches_panel(content.facet_target(), original_facet, panel_path)
+        {
+            continue;
+        }
+        match content {
+            crate::builder::AddedLayerContent::Scientific(sci) => {
+                let child = &sci.source;
+                if child.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
+                    continue;
+                }
+                if child.point_size_spec().is_some() && child.point_size_legend_spec() {
+                    heights.push(86.0);
+                }
+                if child.line_width_spec().is_some() && child.line_width_legend_spec() {
+                    heights.push(74.0);
+                }
+                if let Some(ch) = child.point_color_spec() {
+                    if let Some(h) = estimate_color_channel_height(ch) {
+                        heights.push(h);
+                    }
+                } else if matches!(
+                    child.kind(),
+                    crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
+                ) && child
+                    .color_col()
+                    .and_then(|c| child.data_column(c))
+                    .is_some_and(|col| matches!(col, crate::data::DataColumn::Numeric(_)))
+                {
+                    heights.push(116.0);
+                }
+            }
+            crate::builder::AddedLayerContent::Authored(layer) => {
+                if layer.point_size.is_some() {
+                    heights.push(86.0);
+                }
+                if layer.line_width.is_some() {
+                    heights.push(74.0);
+                }
+                if let Some(ch) = layer.point_color.as_ref() {
+                    if let Some(h) = estimate_color_channel_height(ch) {
+                        heights.push(h);
+                    }
+                }
+            }
+        }
+    }
+    heights
+}
+
+fn channel_guide_column_count(heights: &[f64], panel_height: f64) -> usize {
+    if heights.is_empty() {
+        return 0;
+    }
+    if heights.len() == 1 {
+        return 1;
+    }
+    let avail = (panel_height - 10.0).max(1.0);
+    let mut cols = 1_usize;
+    let mut used = 0.0_f64;
+    for &h in heights {
+        if used > 0.0 && used + h > avail {
+            cols += 1;
+            used = h;
+        } else {
+            used += h;
+        }
+    }
+    cols
+}
+
+#[must_use]
+pub(crate) fn has_visible_channel_guide_for_panel(
+    source: &PlotDescription,
+    original_facet: Option<&FacetCell>,
+    panel_path: &PanelPath,
+) -> bool {
+    !estimate_channel_guide_heights(source, original_facet, panel_path).is_empty()
+}
+
+const GUIDE_NUMERIC_ALPHABET: &[char] = &[
+    ' ', '%', '(', ')', '+', ',', '-', '.', '/', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+    ':', 'E', 'e', '·', '×', '−',
+];
+
+fn push_guide_format_census(
+    push: &mut impl FnMut(&str, &[char]) -> Result<()>,
+    fmt: Option<&crate::numeric::format::NumericFormat>,
+) -> Result<()> {
+    if let Some(f) = fmt {
+        if let Some(p) = f.get_prefix() {
+            if !p.is_empty() {
+                push(p, GUIDE_NUMERIC_ALPHABET)?;
+            }
+        }
+        if let Some(s) = f.get_suffix() {
+            if !s.is_empty() {
+                push(s, GUIDE_NUMERIC_ALPHABET)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "registers static guide titles, labels, and format affixes for one plot source"
+)]
+fn push_plot_source_guide_census(
+    host: &PlotDescription,
+    desc: &PlotDescription,
+    include_native_color: bool,
+    slot: crate::elements::LayerSlot,
+    push: &mut impl FnMut(&str, &[char]) -> Result<()>,
+) -> Result<()> {
+    let root = PanelPath::root();
+    if let Some((vals, _)) = desc.point_size_spec() {
+        if desc.point_size_legend_spec() {
+            let raw = desc.point_size_label_spec().as_str();
+            let title = if raw.is_empty() { vals.name() } else { raw };
+            push(title, GUIDE_NUMERIC_ALPHABET)?;
+            push_guide_format_census(push, desc.point_size_label_format_spec())?;
+        }
+    }
+    if let Some((vals, _)) = desc.line_width_spec() {
+        if desc.line_width_legend_spec() {
+            let raw = desc.line_width_label_spec().as_str();
+            let title = if raw.is_empty() { vals.name() } else { raw };
+            push(title, GUIDE_NUMERIC_ALPHABET)?;
+            push_guide_format_census(push, desc.line_width_label_format_spec())?;
+        }
+    }
+    if let Some(ch) = desc.point_color_spec() {
+        match ch {
+            ColorChannel::Numeric { values, unit } => {
+                let default_title = match unit {
+                    Some(u) => format!("{} ({u})", values.name()),
+                    None => values.name().to_owned(),
+                };
+                let title = desc
+                    .color_label_text()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&default_title);
+                push(title, GUIDE_NUMERIC_ALPHABET)?;
+                push_guide_format_census(
+                    push,
+                    host.effective_color_format_for(&root, slot, ScaleChannel::PointColor, None)
+                        .or_else(|| desc.color_label_format_spec().map(std::sync::Arc::as_ref)),
+                )?;
+            }
+            ColorChannel::Categorical(cats) => {
+                let title = desc
+                    .color_label_text()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| cats.original_name());
+                if !title.is_empty() {
+                    push(title, &[])?;
+                }
+                for raw in cats.levels() {
+                    let key = desc.resolve_level_key(Some(cats), raw);
+                    let text = desc
+                        .get_labels()
+                        .source_explicit_display(raw, &key)
+                        .map_or_else(
+                            || crate::labels::format_raw_key_display(&key),
+                            str::to_owned,
+                        );
+                    if !text.is_empty() {
+                        push(&text, &[])?;
+                    }
+                }
+            }
+            ColorChannel::Components {
+                values,
+                scale,
+                units,
+            } => {
+                for (idx, val_col) in values.iter().enumerate().take(scale.arity()) {
+                    let base = scale
+                        .get_labels()
+                        .get(idx)
+                        .and_then(|o| o.as_deref())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| val_col.name());
+                    let title = match units.get(idx).and_then(|u| u.as_deref()) {
+                        Some(u) if !u.is_empty() => format!("{base} ({u})"),
+                        _ => base.to_owned(),
+                    };
+                    push(&title, GUIDE_NUMERIC_ALPHABET)?;
+                    push_guide_format_census(
+                        push,
+                        host.effective_color_format_for(
+                            &root,
+                            slot,
+                            ScaleChannel::PointColor,
+                            Some(idx),
+                        )
+                        .or_else(|| desc.component_color_format_spec(idx)),
+                    )?;
+                }
+            }
+            ColorChannel::Fixed(_) | ColorChannel::Literal(_) => {}
+        }
+    } else if include_native_color
+        && matches!(
+            desc.kind(),
+            crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
         )
-    );
-    has_size || has_width || has_color
+    {
+        if let Some(col) = desc.color_col() {
+            if let Some(crate::data::DataColumn::Numeric(nv)) = desc.data_column(col) {
+                let title = desc
+                    .color_label_text()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| nv.name());
+                push(title, GUIDE_NUMERIC_ALPHABET)?;
+                let concrete = if desc.kind() == crate::spec::PlotKind::Heatmap {
+                    ScaleChannel::FillColor
+                } else {
+                    ScaleChannel::PointColor
+                };
+                push_guide_format_census(
+                    push,
+                    host.effective_color_format_for(&root, slot, concrete, None)
+                        .or_else(|| desc.color_label_format_spec().map(std::sync::Arc::as_ref)),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Register all visible channel guide titles, categorical labels, and static numeric format
+/// affixes in the plot's foundational font census before sealing the font environment.
+#[expect(
+    clippy::too_many_lines,
+    reason = "traverses host primary and visible overlay layer channel guides for font census"
+)]
+pub(crate) fn collect_channel_guide_census_texts(
+    source: &PlotDescription,
+    mut push: impl FnMut(&str, &[char]) -> Result<()>,
+) -> Result<()> {
+    if source.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
+        return Ok(());
+    }
+    if source.payload.primary_present {
+        push_plot_source_guide_census(
+            source,
+            source,
+            false,
+            crate::elements::LayerSlot::Primary,
+            &mut push,
+        )?;
+    }
+    for entry in source.added_layers_spec() {
+        let content = &entry.content;
+        if !content.visible() || matches!(content.layer_key(), crate::elements::LayerKey::Hidden) {
+            continue;
+        }
+        let slot = crate::elements::LayerSlot::Added(entry.slot);
+        match content {
+            crate::builder::AddedLayerContent::Scientific(sci) => {
+                if sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden {
+                    push_plot_source_guide_census(source, &sci.source, true, slot, &mut push)?;
+                }
+            }
+            crate::builder::AddedLayerContent::Authored(layer) => {
+                let root = PanelPath::root();
+                if let Some((vals, _)) = layer.point_size.as_ref() {
+                    push(vals.name(), GUIDE_NUMERIC_ALPHABET)?;
+                }
+                if let Some((vals, _)) = layer.line_width.as_ref() {
+                    push(vals.name(), GUIDE_NUMERIC_ALPHABET)?;
+                }
+                if let Some(ch) = layer.point_color.as_ref() {
+                    match ch {
+                        ColorChannel::Numeric { values, unit } => {
+                            let title = match unit {
+                                Some(u) => format!("{} ({u})", values.name()),
+                                None => values.name().to_owned(),
+                            };
+                            push(&title, GUIDE_NUMERIC_ALPHABET)?;
+                            push_guide_format_census(
+                                &mut push,
+                                source.effective_color_format_for(
+                                    &root,
+                                    slot,
+                                    ScaleChannel::PointColor,
+                                    None,
+                                ),
+                            )?;
+                        }
+                        ColorChannel::Categorical(cats) => {
+                            if !cats.original_name().is_empty() {
+                                push(cats.original_name(), &[])?;
+                            }
+                            for raw in cats.levels() {
+                                let key = source.resolve_level_key(Some(cats), raw);
+                                let text = source
+                                    .get_labels()
+                                    .source_explicit_display(raw, &key)
+                                    .map_or_else(
+                                        || crate::labels::format_raw_key_display(&key),
+                                        str::to_owned,
+                                    );
+                                if !text.is_empty() {
+                                    push(&text, &[])?;
+                                }
+                            }
+                        }
+                        ColorChannel::Components {
+                            values,
+                            scale,
+                            units,
+                        } => {
+                            for (idx, val_col) in values.iter().enumerate().take(scale.arity()) {
+                                let base = scale
+                                    .get_labels()
+                                    .get(idx)
+                                    .and_then(|o| o.as_deref())
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or_else(|| val_col.name());
+                                let title = match units.get(idx).and_then(|u| u.as_deref()) {
+                                    Some(u) if !u.is_empty() => format!("{base} ({u})"),
+                                    _ => base.to_owned(),
+                                };
+                                push(&title, GUIDE_NUMERIC_ALPHABET)?;
+                                push_guide_format_census(
+                                    &mut push,
+                                    source.effective_color_format_for(
+                                        &root,
+                                        slot,
+                                        ScaleChannel::PointColor,
+                                        Some(idx),
+                                    ),
+                                )?;
+                            }
+                        }
+                        ColorChannel::Fixed(_) | ColorChannel::Literal(_) => {}
+                    }
+                }
+            }
+        }
+    }
+    for fmt in source.payload.scale_color_formats.values() {
+        push_guide_format_census(&mut push, Some(fmt.as_ref()))?;
+    }
+    Ok(())
 }
 
 /// Apply secondary-axis / channel-guide insets while ensuring the remaining panel box stays positive.
@@ -97,7 +487,19 @@ pub(crate) fn inset_panel_box_for_panel(
     original_facet: Option<&FacetCell>,
     panel_path: Option<&PanelPath>,
 ) -> (f64, f64, f64, f64) {
-    let (dl, dr, db, dt) = extra_gutters_for_panel(source, original_facet, panel_path);
+    let (dl, mut dr, db, dt) = extra_gutters_for_panel(source, original_facet, panel_path);
+    let default_path = PanelPath::root();
+    let eff_path = panel_path.unwrap_or(&default_path);
+    let heights = estimate_channel_guide_heights(source, original_facet, eff_path);
+    if heights.len() > 1 {
+        let avail_h = (panel.3 - panel.2 - db - dt).max(1.0);
+        let cols = channel_guide_column_count(&heights, avail_h);
+        if cols > 1 {
+            #[expect(clippy::cast_precision_loss, reason = "small guide column count")]
+            let extra_cols = (cols - 1) as f64;
+            dr += extra_cols * CHANNEL_GUIDE_WIDTH_PX;
+        }
+    }
     if dl == 0.0 && dr == 0.0 && db == 0.0 && dt == 0.0 {
         return panel;
     }
@@ -432,7 +834,7 @@ impl CoordinateExtrasSnapshot {
         let has_grids = !source.coordinate_grids_spec().is_empty();
         let has_floating = !source.floating_axes_spec().is_empty();
         let has_secondary = !source.secondary_axes_spec().is_empty();
-        let has_guides = has_visible_channel_guide(source);
+        let has_guides = has_visible_channel_guide_for_panel(source, original_facet, panel_path);
         if !has_coords && !has_grids && !has_floating && !has_secondary && !has_guides {
             return Ok(None);
         }
@@ -542,10 +944,14 @@ impl CoordinateExtrasSnapshot {
             )?;
         }
 
-        // 5. Channel guides (point_size, line_width, Scatter point_color), offset only by *visible* right axes.
+        // 5. Channel guides (host Primary + visible matching Scientific & Authored overlays),
+        // offset only by *visible* right axes and wrapped across columns when vertical space is tight.
         if has_guides {
             emit_channel_guides(
                 source,
+                registered,
+                original_facet,
+                panel_path,
                 visible_counts[1],
                 projection,
                 root_height,
@@ -1996,32 +2402,280 @@ fn emit_secondary_axis(
     Ok(())
 }
 
+struct GuideColumnCursor {
+    origin_x: f64,
+    panel_y0: f64,
+    panel_y1: f64,
+    col_width: f64,
+    col_index: usize,
+    cursor_y: f64,
+    placed_in_col: bool,
+}
+
+impl GuideColumnCursor {
+    fn new(origin_x: f64, panel_y0: f64, panel_y1: f64) -> Self {
+        Self {
+            origin_x,
+            panel_y0,
+            panel_y1,
+            col_width: CHANNEL_GUIDE_WIDTH_PX,
+            col_index: 0,
+            cursor_y: panel_y1 - 8.0,
+            placed_in_col: false,
+        }
+    }
+
+    fn reserve(&mut self, height: f64) -> f64 {
+        if self.placed_in_col && self.cursor_y - height < self.panel_y0 + 2.0 {
+            self.col_index += 1;
+            self.cursor_y = self.panel_y1 - 8.0;
+        }
+        self.placed_in_col = true;
+        #[expect(clippy::cast_precision_loss, reason = "small guide column index")]
+        let x = self.origin_x + (self.col_index as f64) * self.col_width;
+        x
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct EmittedFullGuide {
+    group_id: usize,
+    kind: &'static str,
+    mapping_sig: String,
+    domains: Vec<(f64, f64)>,
+    titles: Vec<String>,
+    formats: Vec<Option<std::sync::Arc<crate::numeric::format::NumericFormat>>>,
+}
+
+fn should_dedup_full(
+    seen: &mut Vec<EmittedFullGuide>,
+    group_id: Option<usize>,
+    kind: &'static str,
+    mapping_sig: String,
+    domains: Vec<(f64, f64)>,
+    titles: Vec<String>,
+    formats: Vec<Option<std::sync::Arc<crate::numeric::format::NumericFormat>>>,
+) -> bool {
+    let Some(gid) = group_id else {
+        return false;
+    };
+    let candidate = EmittedFullGuide {
+        group_id: gid,
+        kind,
+        mapping_sig,
+        domains,
+        titles,
+        formats,
+    };
+    if seen.iter().any(|existing| {
+        existing.group_id == candidate.group_id
+            && existing.kind == candidate.kind
+            && existing.mapping_sig == candidate.mapping_sig
+            && existing.domains.len() == candidate.domains.len()
+            && existing
+                .domains
+                .iter()
+                .zip(&candidate.domains)
+                .all(|(a, b)| (a.0 - b.0).abs() == 0.0 && (a.1 - b.1).abs() == 0.0)
+            && existing.titles == candidate.titles
+            && existing.formats == candidate.formats
+    }) {
+        return true;
+    }
+    seen.push(candidate);
+    false
+}
+
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "draws real proportional size, stroke width, and scatter color guides in right margin"
+    reason = "emits scoped channel guides for host primary and all visible matching Scientific & Authored overlay layers with Full-share deduplication and multi-column wrapping"
 )]
 fn emit_channel_guides(
-    source: &PlotDescription,
+    host: &PlotDescription,
+    host_registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    original_facet: Option<&FacetCell>,
+    panel_path: &PanelPath,
     right_secondary_count: usize,
     projection: &Projection,
     root_height: f64,
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
+    host_binding: NumericBinding<'_>,
+    snap: &mut CoordinateExtrasSnapshot,
+) -> Result<()> {
+    if host.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
+        return Ok(());
+    }
+    let (_x0, x1, y0, y1) = projection.pixel_box();
+    #[expect(clippy::cast_precision_loss, reason = "small axis count")]
+    let origin_x = x1 + right_secondary_count as f64 * SECONDARY_AXIS_STRIDE_PX + 14.0;
+    let mut layout_cursor = GuideColumnCursor::new(origin_x, y0, y1);
+    let mut seen_full: Vec<EmittedFullGuide> = Vec::new();
+
+    if host.payload.primary_present
+        && matches!(
+            host.kind(),
+            crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
+        )
+    {
+        if let Some(col) = host.color_col() {
+            if let Some(crate::data::DataColumn::Numeric(nv)) = host.data_column(col) {
+                let concrete = if host.kind() == crate::spec::PlotKind::Heatmap {
+                    ScaleChannel::FillColor
+                } else {
+                    ScaleChannel::PointColor
+                };
+                if let Some(gid) = host_registered.scope.scales.full_group(
+                    crate::elements::LayerSlot::Primary,
+                    concrete,
+                    None,
+                ) {
+                    let selection = host.continuous_selection_in(theme.color_scales())?;
+                    if let Ok(dom) = resolve_numeric_color_domain(
+                        host,
+                        Some(&host_registered.scope.scales),
+                        crate::elements::LayerSlot::Primary,
+                        concrete,
+                        nv,
+                        &selection,
+                    ) {
+                        let title = host
+                            .color_label_text()
+                            .filter(|s| !s.is_empty())
+                            .map_or_else(
+                                || {
+                                    host.get_labels()
+                                        .resolve(nv.name())
+                                        .unwrap_or_else(|_| nv.name().to_owned())
+                                },
+                                str::to_owned,
+                            );
+                        let fmt = host_registered
+                            .scope
+                            .scales
+                            .color_format(crate::elements::LayerSlot::Primary, concrete, None)
+                            .cloned()
+                            .or_else(|| host.color_label_format_spec().cloned());
+                        let _ = should_dedup_full(
+                            &mut seen_full,
+                            Some(gid),
+                            "color_num",
+                            format!("{selection:?}"),
+                            vec![dom],
+                            vec![title],
+                            vec![fmt],
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    if host.payload.primary_present {
+        emit_plot_source_channel_guides(
+            host,
+            &host_registered.scope.scales,
+            false,
+            root_height,
+            &mut layout_cursor,
+            &mut seen_full,
+            theme,
+            request,
+            scope,
+            host_binding,
+            snap,
+        )?;
+    }
+
+    for entry in host.added_layers_spec() {
+        let content = &entry.content;
+        if !content.visible()
+            || matches!(content.layer_key(), crate::elements::LayerKey::Hidden)
+            || !layer_matches_panel(content.facet_target(), original_facet, panel_path)
+        {
+            continue;
+        }
+        match content {
+            crate::builder::AddedLayerContent::Scientific(sci) => {
+                if sci.source.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
+                    continue;
+                }
+                let Some(ov) = crate::orchestrator::scientific_overlay::find_prepared_overlay(
+                    &host_registered.scientific_overlays,
+                    entry.slot,
+                ) else {
+                    continue;
+                };
+                let child_binding = ov.registration.numeric_binding(host_binding.operation)?;
+                emit_plot_source_channel_guides(
+                    &sci.source,
+                    &ov.registration.scope.scales,
+                    true,
+                    root_height,
+                    &mut layout_cursor,
+                    &mut seen_full,
+                    theme,
+                    request,
+                    scope,
+                    child_binding,
+                    snap,
+                )?;
+            }
+            crate::builder::AddedLayerContent::Authored(layer) => {
+                let mut child_owner = host_binding.owner.try_copy()?;
+                child_owner.layer_slot = crate::elements::LayerSlot::Added(entry.slot);
+                let child_binding = NumericBinding {
+                    operation: host_binding.operation,
+                    owner: &child_owner,
+                    plot_id: host_binding.plot_id,
+                };
+                emit_authored_layer_channel_guides(
+                    host,
+                    &host_registered.scope.scales,
+                    crate::elements::LayerSlot::Added(entry.slot),
+                    layer,
+                    root_height,
+                    &mut layout_cursor,
+                    &mut seen_full,
+                    theme,
+                    request,
+                    scope,
+                    child_binding,
+                    snap,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "emits bubble size, line width, numeric/categorical/component color guides for one PlotDescription owner"
+)]
+fn emit_plot_source_channel_guides(
+    source: &PlotDescription,
+    scales: &crate::orchestrator::registration::EffectiveScaleOverrides,
+    include_native_color: bool,
+    root_height: f64,
+    layout_cursor: &mut GuideColumnCursor,
+    seen_full: &mut Vec<EmittedFullGuide>,
+    theme: &ResolvedTheme,
+    request: &TextRequestContext<'_, '_>,
+    scope: &fit::FitScope,
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> Result<()> {
-    let (_x0, x1, _y0, y1) = projection.pixel_box();
-    #[expect(clippy::cast_precision_loss, reason = "small axis count")]
-    let base_x = x1 + right_secondary_count as f64 * SECONDARY_AXIS_STRIDE_PX + 14.0;
-    let mut cursor_y = y1 - 8.0;
+    let primary = crate::elements::LayerSlot::Primary;
 
-    // 1. Point size bubble guide.
     if let Some((values, size_scale)) = source.point_size_spec() {
         if source.point_size_legend_spec() {
-            let domain = source
-                .shared_channel_domain(ScaleChannel::PointSize)
+            let domain = scales
+                .numeric_domain(primary, ScaleChannel::PointSize, None)
+                .or_else(|| source.shared_channel_domain(ScaleChannel::PointSize))
                 .or_else(|| size_scale.get_domain())
                 .or_else(|| finite_numeric_domain(values))
                 .unwrap_or((0.0, 1.0));
@@ -2031,68 +2685,39 @@ fn emit_channel_guides(
             } else {
                 raw_title
             };
-            if let Some(placed) = plan_label(
-                request,
-                theme,
-                scope,
-                title,
-                0.9,
-                Point2D::new(base_x, cursor_y),
-                TextAnchor::Start,
-                0.0,
+            let fmt = source
+                .point_size_label_format_spec()
+                .map(|f| std::sync::Arc::new(f.try_copy().unwrap_or_default()));
+            if !should_dedup_full(
+                seen_full,
+                scales.full_group(primary, ScaleChannel::PointSize, None),
+                "size",
+                format!("{size_scale:?}"),
+                vec![domain],
+                vec![title.to_owned()],
+                vec![fmt],
             ) {
-                snap.texts.push(placed);
-                cursor_y -= 16.0;
-            }
-            let reps = crate::scales::channels::representative_values(domain);
-            let labs = format_guide_values(
-                binding,
-                NumericRole::PointSizeLabels,
-                domain,
-                source.point_size_label_format_spec(),
-                &reps,
-            )?;
-            let max_r = size_scale.radius_range().1.max(4.0);
-            for (&val, label) in reps.iter().zip(&labs) {
-                let r = size_scale.map(val, domain);
-                let step = (r * 2.0 + 4.0).max(14.0);
-                let cy = cursor_y - step * 0.5;
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "clamped positive CSS pixel radius"
-                )]
-                let p_style = PointStyle {
-                    color: Color::rgb(70, 110, 150),
-                    radius: r.round().max(1.0) as u32,
-                    outline: None,
-                    shape: crate::style::PointShape::Circle,
-                };
-                snap.unclipped_points
-                    .push((Point2D::new(base_x + max_r, cy), p_style));
-                if let Some(placed) = plan_label(
-                    request,
+                emit_size_guide_block(
+                    title,
+                    size_scale,
+                    domain,
+                    source.point_size_label_format_spec(),
+                    layout_cursor,
                     theme,
+                    request,
                     scope,
-                    label,
-                    0.82,
-                    Point2D::new(base_x + max_r * 2.0 + 6.0, cy),
-                    TextAnchor::Start,
-                    0.0,
-                ) {
-                    snap.texts.push(placed);
-                }
-                cursor_y -= step;
+                    binding,
+                    snap,
+                )?;
             }
-            cursor_y -= 10.0;
         }
     }
 
-    // 2. Line width guide.
     if let Some((values, width_scale)) = source.line_width_spec() {
         if source.line_width_legend_spec() {
-            let domain = source
-                .shared_channel_domain(ScaleChannel::LineWidth)
+            let domain = scales
+                .numeric_domain(primary, ScaleChannel::LineWidth, None)
+                .or_else(|| source.shared_channel_domain(ScaleChannel::LineWidth))
                 .or_else(|| width_scale.get_domain())
                 .or_else(|| finite_numeric_domain(values))
                 .unwrap_or((0.0, 1.0));
@@ -2102,58 +2727,44 @@ fn emit_channel_guides(
             } else {
                 raw_title
             };
-            if let Some(placed) = plan_label(
-                request,
-                theme,
-                scope,
-                title,
-                0.9,
-                Point2D::new(base_x, cursor_y),
-                TextAnchor::Start,
-                0.0,
+            let fmt = source
+                .line_width_label_format_spec()
+                .map(|f| std::sync::Arc::new(f.try_copy().unwrap_or_default()));
+            if !should_dedup_full(
+                seen_full,
+                scales.full_group(primary, ScaleChannel::LineWidth, None),
+                "width",
+                format!("{width_scale:?}"),
+                vec![domain],
+                vec![title.to_owned()],
+                vec![fmt],
             ) {
-                snap.texts.push(placed);
-                cursor_y -= 16.0;
-            }
-            let reps = crate::scales::channels::representative_values(domain);
-            let labs = format_guide_values(
-                binding,
-                NumericRole::LineWidthLabels,
-                domain,
-                source.line_width_label_format_spec(),
-                &reps,
-            )?;
-            for (&val, label) in reps.iter().zip(&labs) {
-                let w = width_scale.map(val, domain);
-                let cy = cursor_y - 7.0;
-                #[expect(clippy::cast_possible_truncation, reason = "CSS pixel stroke width")]
-                let l_style = solid_line(Color::rgb(60, 90, 130), w as f32);
-                snap.unclipped_lines.push((
-                    vec![Point2D::new(base_x, cy), Point2D::new(base_x + 22.0, cy)],
-                    l_style,
-                ));
-                if let Some(placed) = plan_label(
-                    request,
+                emit_width_guide_block(
+                    title,
+                    width_scale,
+                    domain,
+                    source.line_width_label_format_spec(),
+                    layout_cursor,
                     theme,
+                    request,
                     scope,
-                    label,
-                    0.82,
-                    Point2D::new(base_x + 28.0, cy),
-                    TextAnchor::Start,
-                    0.0,
-                ) {
-                    snap.texts.push(placed);
-                }
-                cursor_y -= 14.0;
+                    binding,
+                    snap,
+                )?;
             }
-            cursor_y -= 10.0;
         }
     }
 
-    // 3. Scatter ColorChannel::Numeric colorbar guide.
     if let Some(ColorChannel::Numeric { values, unit }) = source.point_color_spec() {
         let selection = source.continuous_selection_in(theme.color_scales())?;
-        let domain = resolve_scatter_color_domain(source, values, &selection)?;
+        let domain = resolve_numeric_color_domain(
+            source,
+            Some(scales),
+            primary,
+            ScaleChannel::PointColor,
+            values,
+            &selection,
+        )?;
         let default_title = match unit {
             Some(u) => format!("{} ({u})", values.name()),
             None => values.name().to_owned(),
@@ -2162,237 +2773,123 @@ fn emit_channel_guides(
             .color_label_text()
             .filter(|s| !s.is_empty())
             .unwrap_or(&default_title);
-        if let Some(placed) = plan_label(
-            request,
-            theme,
-            scope,
-            title,
-            0.9,
-            Point2D::new(base_x, cursor_y),
-            TextAnchor::Start,
-            0.0,
+        let fmt_arc = scales
+            .color_format(primary, ScaleChannel::PointColor, None)
+            .cloned()
+            .or_else(|| source.color_label_format_spec().cloned());
+        if !should_dedup_full(
+            seen_full,
+            scales.full_group(primary, ScaleChannel::PointColor, None),
+            "color_num",
+            format!("{selection:?}"),
+            vec![domain],
+            vec![title.to_owned()],
+            vec![fmt_arc.clone()],
         ) {
-            snap.texts.push(placed);
-            cursor_y -= 14.0;
-        }
-        let resolved_color = crate::theme::ContinuousColors::selected(domain, &selection)?;
-        let bar_h = 84.0_f64;
-        let bar_w = 12.0_f64;
-        let bar_bot = cursor_y - bar_h;
-        if let Some(blocks) = resolved_color.binned_blocks()? {
-            for (f0, f1, rgb) in blocks {
-                let col = Color::rgb(rgb.0, rgb.1, rgb.2);
-                let sy0 = bar_bot + f0 * bar_h;
-                let sy1 = bar_bot + f1 * bar_h;
-                snap.unclipped_polygons.push((
-                    vec![
-                        Point2D::new(base_x, sy0),
-                        Point2D::new(base_x + bar_w, sy0),
-                        Point2D::new(base_x + bar_w, sy1),
-                        Point2D::new(base_x, sy1),
-                    ],
-                    FillStyle::new(col, col, 0.0),
-                ));
-            }
-        } else if !selection.has_transparency() && (domain.1 - domain.0).abs() > 0.0 {
-            let stops = resolved_color.guide_stops(&[])?;
-            let rect = PixelRect::new(base_x, base_x + bar_w, bar_bot, cursor_y);
-            let start = Point2D::new(base_x + 0.5 * bar_w, bar_bot);
-            let end = Point2D::new(base_x + 0.5 * bar_w, cursor_y);
-            snap.unclipped_gradients.push((rect, start, end, stops));
-        } else {
-            let slices = 24_usize;
-            for i in 0..slices {
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "small fixed colorbar slice count"
-                )]
-                let t0 = i as f64 / slices as f64;
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "small fixed colorbar slice count"
-                )]
-                let t1 = (i + 1) as f64 / slices as f64;
-                let tm = f64::midpoint(t0, t1);
-                let data_v = resolved_color.invert_or_linear(tm)?;
-                let rgb = resolved_color.color_rgba(Some(data_v))?;
-                let sy0 = bar_bot + t0 * bar_h;
-                let sy1 = bar_bot + t1 * bar_h;
-                snap.unclipped_polygons.push((
-                    vec![
-                        Point2D::new(base_x, sy0),
-                        Point2D::new(base_x + bar_w, sy0),
-                        Point2D::new(base_x + bar_w, sy1),
-                        Point2D::new(base_x, sy1),
-                    ],
-                    FillStyle::new(rgb, rgb, 0.0),
-                ));
-            }
-        }
-        let extremes = selection.get_extremes();
-        if let Some(under) = extremes.under {
-            let cap_h = 6.0_f64;
-            let bot = bar_bot;
-            snap.unclipped_polygons.push((
-                vec![
-                    Point2D::new(base_x, bot - 1.0),
-                    Point2D::new(base_x + bar_w, bot - 1.0),
-                    Point2D::new(base_x + 0.5 * bar_w, bot - 1.0 - cap_h),
-                ],
-                FillStyle::new(under, under, 0.0),
-            ));
-        }
-        if let Some(over) = extremes.over {
-            let cap_h = 6.0_f64;
-            let top = cursor_y;
-            snap.unclipped_polygons.push((
-                vec![
-                    Point2D::new(base_x, top + 1.0),
-                    Point2D::new(base_x + bar_w, top + 1.0),
-                    Point2D::new(base_x + 0.5 * bar_w, top + 1.0 + cap_h),
-                ],
-                FillStyle::new(over, over, 0.0),
-            ));
-        }
-        let (reps, fracs) =
-            crate::decorations::legend::descriptor::domain_tick_values_and_fractions(
+            emit_numeric_colorbar_block(
+                title,
+                &selection,
                 domain,
-                selection.get_center(),
-                Some(&selection),
-            )?;
-        let labs = format_guide_values(
-            binding,
-            NumericRole::ContinuousColor,
-            domain,
-            source.color_label_format_spec().map(std::sync::Arc::as_ref),
-            &reps,
-        )?;
-        for (label, f) in labs.iter().zip(fracs.iter().copied()) {
-            let ty = bar_bot + f * bar_h;
-            if let Some(placed) = plan_label(
-                request,
+                fmt_arc.as_deref(),
+                layout_cursor,
                 theme,
+                request,
                 scope,
-                label,
-                0.8,
-                Point2D::new(base_x + bar_w + 5.0, ty),
-                TextAnchor::Start,
-                0.0,
-            ) {
-                snap.texts.push(placed);
-            }
+                binding,
+                snap,
+            )?;
         }
-        cursor_y -= bar_h + 18.0;
-    }
-
-    // 3b. Categorical point_color guide matching first-seen AccentColors / palette order.
-    if let Some(ColorChannel::Categorical(cats)) = source.point_color_spec() {
-        let mut order: Vec<String> = Vec::new();
-        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-        for label in cats.iter().flatten() {
-            if seen.insert(label.to_owned()) {
-                order.push(label.to_owned());
-            }
-        }
-        if !order.is_empty() {
-            let title_text = source
-                .color_label_text()
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| cats.original_name());
-            if !title_text.is_empty() {
-                if let Some(placed) = plan_label(
-                    request,
-                    theme,
-                    scope,
-                    title_text,
-                    0.85,
-                    Point2D::new(base_x, cursor_y),
-                    TextAnchor::Start,
-                    0.0,
-                ) {
-                    snap.texts.push(placed);
-                }
-                cursor_y -= 14.0;
-            }
-            let explicit_cat = source.categorical_color_scale_spec();
-            let palette = explicit_cat
-                .and_then(crate::theme::CategoricalColorScale::palette)
-                .map(crate::theme::QualitativePalette::colors);
-            let mapping = explicit_cat.and_then(crate::theme::CategoricalColorScale::map);
-            let acc =
-                crate::theme::AccentColors::resolve(theme.marks.get_accents(), order.len().max(1))?;
-            let swatch = 8.0_f64;
-            let row_step = 13.0_f64;
-            let cat_key_entries: Vec<(String, crate::data::RawKey, Option<String>)> = order
-                .iter()
-                .map(|raw| {
-                    let key = source.resolve_level_key(Some(cats), raw);
-                    let disp = source
-                        .get_labels()
-                        .source_explicit_display(raw, &key)
-                        .map(str::to_owned);
-                    (raw.clone(), key, disp)
-                })
-                .collect();
-            let cat_entry_refs: Vec<(&str, &crate::data::RawKey, Option<&str>, bool)> =
-                cat_key_entries
-                    .iter()
-                    .map(|(r, k, d)| (r.as_str(), k, d.as_deref(), true))
-                    .collect();
-            let resolved_cat_labels = source
-                .get_labels()
-                .resolve_key_domain("point color legend", &cat_entry_refs)?;
-            for (idx, (label, display_label)) in order.iter().zip(&resolved_cat_labels).enumerate()
-            {
-                let col = if let Some((_, c)) =
-                    mapping.and_then(|m| m.entries().find(|&(k, _)| k == label.as_str()))
-                {
-                    Color::from(c)
-                } else if let Some(seeds) = palette.filter(|s| !s.is_empty()) {
-                    Color::from(seeds[idx % seeds.len()])
+    } else if include_native_color
+        && matches!(
+            source.kind(),
+            crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
+        )
+    {
+        if let Some(col) = source.color_col() {
+            if let Some(crate::data::DataColumn::Numeric(values)) = source.data_column(col) {
+                let concrete = if source.kind() == crate::spec::PlotKind::Heatmap {
+                    ScaleChannel::FillColor
                 } else {
-                    let (r, g, b) = acc.color(idx)?;
-                    Color::rgb(r, g, b)
+                    ScaleChannel::PointColor
                 };
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "bounded categorical legend index"
-                )]
-                let cy = cursor_y - (idx as f64) * row_step;
-                let half = 0.5 * swatch;
-                snap.unclipped_polygons.push((
-                    vec![
-                        Point2D::new(base_x, cy - half),
-                        Point2D::new(base_x + swatch, cy - half),
-                        Point2D::new(base_x + swatch, cy + half),
-                        Point2D::new(base_x, cy + half),
-                    ],
-                    FillStyle::new(col, col, 0.0),
-                ));
-                if let Some(placed) = plan_label(
-                    request,
-                    theme,
-                    scope,
-                    display_label,
-                    0.8,
-                    Point2D::new(base_x + swatch + 5.0, cy),
-                    TextAnchor::Start,
-                    0.0,
+                let selection = source.continuous_selection_in(theme.color_scales())?;
+                let domain = resolve_numeric_color_domain(
+                    source,
+                    Some(scales),
+                    primary,
+                    concrete,
+                    values,
+                    &selection,
+                )?;
+                let default_title = source
+                    .get_labels()
+                    .resolve(values.name())
+                    .unwrap_or_else(|_| values.name().to_owned());
+                let title = source
+                    .color_label_text()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&default_title);
+                let fmt_arc = scales
+                    .color_format(primary, concrete, None)
+                    .cloned()
+                    .or_else(|| source.color_label_format_spec().cloned());
+                if !should_dedup_full(
+                    seen_full,
+                    scales.full_group(primary, concrete, None),
+                    "color_num",
+                    format!("{selection:?}"),
+                    vec![domain],
+                    vec![title.to_owned()],
+                    vec![fmt_arc.clone()],
                 ) {
-                    snap.texts.push(placed);
+                    emit_numeric_colorbar_block(
+                        title,
+                        &selection,
+                        domain,
+                        fmt_arc.as_deref(),
+                        layout_cursor,
+                        theme,
+                        request,
+                        scope,
+                        binding,
+                        snap,
+                    )?;
                 }
-            }
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "bounded categorical legend count"
-            )]
-            {
-                cursor_y -= (order.len() as f64) * row_step + 10.0;
             }
         }
     }
 
-    // 4. Multi-component 2D bivariate square/circle key or 3+ component multi-bar + formula key (`22a`).
+    if let Some(ColorChannel::Categorical(cats)) = source.point_color_spec() {
+        let title_text = source
+            .color_label_text()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| cats.original_name());
+        let shared_order = scales.categorical_order(primary, ScaleChannel::PointColor, None);
+        let explicit_cat = source.categorical_color_scale_spec();
+        if !should_dedup_full(
+            seen_full,
+            scales.full_group(primary, ScaleChannel::PointColor, None),
+            "color_cat",
+            format!("{explicit_cat:?}|{shared_order:?}"),
+            Vec::new(),
+            vec![title_text.to_owned()],
+            Vec::new(),
+        ) {
+            emit_categorical_color_block(
+                source,
+                cats,
+                title_text,
+                explicit_cat,
+                shared_order,
+                layout_cursor,
+                theme,
+                request,
+                scope,
+                snap,
+            )?;
+        }
+    }
+
     if let Some(ColorChannel::Components {
         values,
         scale,
@@ -2406,162 +2903,995 @@ fn emit_channel_guides(
         let slices: Vec<&[Option<f64>]> = raw_cols.iter().map(Vec::as_slice).collect();
         let mut domains = scale.train_domains(&slices)?;
         for (idx, dom) in domains.iter_mut().enumerate() {
-            if let Some(shared) = source.shared_channel_domain_for(
-                crate::elements::LayerSlot::Primary,
-                ScaleChannel::PointColor,
-                Some(idx),
-            ) {
+            if let Some(shared) = scales
+                .numeric_domain(primary, ScaleChannel::PointColor, Some(idx))
+                .or_else(|| {
+                    source.shared_channel_domain_for(primary, ScaleChannel::PointColor, Some(idx))
+                })
+            {
                 *dom = shared;
             }
         }
-        let resolved = scale.prepare(&domains, Some(theme.color_scales()))?;
-        let comp_title = |idx: usize| -> String {
-            let base = scale
-                .get_labels()
-                .get(idx)
-                .and_then(|o| o.as_deref())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| values[idx].name());
-            match units.get(idx).and_then(|u| u.as_deref()) {
-                Some(u) if !u.is_empty() => format!("{base} ({u})"),
-                _ => base.to_owned(),
+        let titles: Vec<String> = (0..scale.arity())
+            .map(|idx| {
+                let base = scale
+                    .get_labels()
+                    .get(idx)
+                    .and_then(|o| o.as_deref())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| values[idx].name());
+                match units.get(idx).and_then(|u| u.as_deref()) {
+                    Some(u) if !u.is_empty() => format!("{base} ({u})"),
+                    _ => base.to_owned(),
+                }
+            })
+            .collect();
+        let formats: Vec<Option<std::sync::Arc<crate::numeric::format::NumericFormat>>> = (0
+            ..scale.arity())
+            .map(|idx| {
+                scales
+                    .color_format(primary, ScaleChannel::PointColor, Some(idx))
+                    .cloned()
+                    .or_else(|| {
+                        source
+                            .component_color_format_spec(idx)
+                            .and_then(|f| f.try_copy().ok())
+                            .map(std::sync::Arc::new)
+                    })
+            })
+            .collect();
+        if !should_dedup_full(
+            seen_full,
+            scales.full_group(primary, ScaleChannel::PointColor, None),
+            "color_comp",
+            format!("{scale:?}"),
+            domains.clone(),
+            titles.clone(),
+            formats.clone(),
+        ) {
+            emit_component_color_block(
+                scale,
+                &domains,
+                &titles,
+                &formats,
+                root_height,
+                layout_cursor,
+                theme,
+                request,
+                scope,
+                binding,
+                snap,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "emits scoped channel guides for an AuthoredLayer overlay using host EffectiveScaleOverrides"
+)]
+fn emit_authored_layer_channel_guides(
+    host: &PlotDescription,
+    host_scales: &crate::orchestrator::registration::EffectiveScaleOverrides,
+    slot: crate::elements::LayerSlot,
+    layer: &crate::elements::scene::AuthoredLayer,
+    root_height: f64,
+    layout_cursor: &mut GuideColumnCursor,
+    seen_full: &mut Vec<EmittedFullGuide>,
+    theme: &ResolvedTheme,
+    request: &TextRequestContext<'_, '_>,
+    scope: &fit::FitScope,
+    binding: NumericBinding<'_>,
+    snap: &mut CoordinateExtrasSnapshot,
+) -> Result<()> {
+    if let Some((values, size_scale)) = layer.point_size.as_ref() {
+        let domain = host_scales
+            .numeric_domain(slot, ScaleChannel::PointSize, None)
+            .or_else(|| size_scale.get_domain())
+            .or_else(|| finite_numeric_domain(values))
+            .unwrap_or((0.0, 1.0));
+        let title = values.name();
+        if !should_dedup_full(
+            seen_full,
+            host_scales.full_group(slot, ScaleChannel::PointSize, None),
+            "size",
+            format!("{size_scale:?}"),
+            vec![domain],
+            vec![title.to_owned()],
+            vec![None],
+        ) {
+            emit_size_guide_block(
+                title,
+                size_scale,
+                domain,
+                None,
+                layout_cursor,
+                theme,
+                request,
+                scope,
+                binding,
+                snap,
+            )?;
+        }
+    }
+    if let Some((values, width_scale)) = layer.line_width.as_ref() {
+        let domain = host_scales
+            .numeric_domain(slot, ScaleChannel::LineWidth, None)
+            .or_else(|| width_scale.get_domain())
+            .or_else(|| finite_numeric_domain(values))
+            .unwrap_or((0.0, 1.0));
+        let title = values.name();
+        if !should_dedup_full(
+            seen_full,
+            host_scales.full_group(slot, ScaleChannel::LineWidth, None),
+            "width",
+            format!("{width_scale:?}"),
+            vec![domain],
+            vec![title.to_owned()],
+            vec![None],
+        ) {
+            emit_width_guide_block(
+                title,
+                width_scale,
+                domain,
+                None,
+                layout_cursor,
+                theme,
+                request,
+                scope,
+                binding,
+                snap,
+            )?;
+        }
+    }
+    if let Some(ch) = layer.point_color.as_ref() {
+        match ch {
+            ColorChannel::Numeric { values, unit } => {
+                let selection = match layer
+                    .continuous_color_scale
+                    .as_ref()
+                    .or_else(|| host.continuous_color_scale_spec())
+                {
+                    Some(s) => s.resolved_in(theme.color_scales())?,
+                    None => crate::theme::ContinuousColorScale::sequential(
+                        Some(theme.color_scales().get_sequential().clone()),
+                        None,
+                    )?,
+                };
+                let domain = resolve_numeric_color_domain(
+                    host,
+                    Some(host_scales),
+                    slot,
+                    ScaleChannel::PointColor,
+                    values,
+                    &selection,
+                )?;
+                let title = match unit {
+                    Some(u) => format!("{} ({u})", values.name()),
+                    None => values.name().to_owned(),
+                };
+                let fmt_arc = host_scales
+                    .color_format(slot, ScaleChannel::PointColor, None)
+                    .cloned();
+                if !should_dedup_full(
+                    seen_full,
+                    host_scales.full_group(slot, ScaleChannel::PointColor, None),
+                    "color_num",
+                    format!("{selection:?}"),
+                    vec![domain],
+                    vec![title.clone()],
+                    vec![fmt_arc.clone()],
+                ) {
+                    emit_numeric_colorbar_block(
+                        &title,
+                        &selection,
+                        domain,
+                        fmt_arc.as_deref(),
+                        layout_cursor,
+                        theme,
+                        request,
+                        scope,
+                        binding,
+                        snap,
+                    )?;
+                }
             }
+            ColorChannel::Categorical(cats) => {
+                let title = cats.original_name();
+                let explicit_cat = layer
+                    .categorical_color_scale
+                    .as_ref()
+                    .or_else(|| host.categorical_color_scale_spec());
+                let shared_order =
+                    host_scales.categorical_order(slot, ScaleChannel::PointColor, None);
+                if !should_dedup_full(
+                    seen_full,
+                    host_scales.full_group(slot, ScaleChannel::PointColor, None),
+                    "color_cat",
+                    format!("{explicit_cat:?}|{shared_order:?}"),
+                    Vec::new(),
+                    vec![title.to_owned()],
+                    Vec::new(),
+                ) {
+                    emit_categorical_color_block(
+                        host,
+                        cats,
+                        title,
+                        explicit_cat,
+                        shared_order,
+                        layout_cursor,
+                        theme,
+                        request,
+                        scope,
+                        snap,
+                    )?;
+                }
+            }
+            ColorChannel::Components {
+                values,
+                scale,
+                units,
+            } => {
+                let raw_cols: Vec<Vec<Option<f64>>> = values
+                    .iter()
+                    .map(|col| (0..col.len()).map(|i| col.get(i).flatten()).collect())
+                    .collect();
+                let slices: Vec<&[Option<f64>]> = raw_cols.iter().map(Vec::as_slice).collect();
+                let mut domains = scale.train_domains(&slices)?;
+                for (idx, dom) in domains.iter_mut().enumerate() {
+                    if let Some(shared) =
+                        host_scales.numeric_domain(slot, ScaleChannel::PointColor, Some(idx))
+                    {
+                        *dom = shared;
+                    }
+                }
+                let titles: Vec<String> = (0..scale.arity())
+                    .map(|idx| {
+                        let base = scale
+                            .get_labels()
+                            .get(idx)
+                            .and_then(|o| o.as_deref())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| values[idx].name());
+                        match units.get(idx).and_then(|u| u.as_deref()) {
+                            Some(u) if !u.is_empty() => format!("{base} ({u})"),
+                            _ => base.to_owned(),
+                        }
+                    })
+                    .collect();
+                let formats: Vec<Option<std::sync::Arc<crate::numeric::format::NumericFormat>>> =
+                    (0..scale.arity())
+                        .map(|idx| {
+                            host_scales
+                                .color_format(slot, ScaleChannel::PointColor, Some(idx))
+                                .cloned()
+                        })
+                        .collect();
+                if !should_dedup_full(
+                    seen_full,
+                    host_scales.full_group(slot, ScaleChannel::PointColor, None),
+                    "color_comp",
+                    format!("{scale:?}"),
+                    domains.clone(),
+                    titles.clone(),
+                    formats.clone(),
+                ) {
+                    emit_component_color_block(
+                        scale,
+                        &domains,
+                        &titles,
+                        &formats,
+                        root_height,
+                        layout_cursor,
+                        theme,
+                        request,
+                        scope,
+                        binding,
+                        snap,
+                    )?;
+                }
+            }
+            ColorChannel::Fixed(_) | ColorChannel::Literal(_) => {}
+        }
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "renders one bubble size guide block"
+)]
+fn emit_size_guide_block(
+    title: &str,
+    size_scale: &crate::scales::SizeScale,
+    domain: (f64, f64),
+    format: Option<&crate::numeric::format::NumericFormat>,
+    layout_cursor: &mut GuideColumnCursor,
+    theme: &ResolvedTheme,
+    request: &TextRequestContext<'_, '_>,
+    scope: &fit::FitScope,
+    binding: NumericBinding<'_>,
+    snap: &mut CoordinateExtrasSnapshot,
+) -> Result<()> {
+    let base_x = layout_cursor.reserve(86.0);
+    let cursor_y = &mut layout_cursor.cursor_y;
+    if let Some(placed) = plan_label(
+        request,
+        theme,
+        scope,
+        title,
+        0.9,
+        Point2D::new(base_x, *cursor_y),
+        TextAnchor::Start,
+        0.0,
+    ) {
+        snap.texts.push(placed);
+        *cursor_y -= 16.0;
+    }
+    let reps = crate::scales::channels::representative_values(domain);
+    let labs = format_guide_values(binding, NumericRole::PointSizeLabels, domain, format, &reps)?;
+    let max_r = size_scale.radius_range().1.max(4.0);
+    for (&val, label) in reps.iter().zip(&labs) {
+        let r = size_scale.map(val, domain);
+        let step = (r * 2.0 + 4.0).max(14.0);
+        let cy = *cursor_y - step * 0.5;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "clamped positive CSS pixel radius"
+        )]
+        let p_style = PointStyle {
+            color: Color::rgb(70, 110, 150),
+            radius: r.round().max(1.0) as u32,
+            outline: None,
+            shape: crate::style::PointShape::Circle,
         };
-        if scale.arity() == 2 {
-            let is_circle = scale.get_shape() == Some(crate::scales::TableShape::Circle);
-            let (nx, ny) = match (scale.get_lut(), scale.get_sampling()) {
-                (Some(lut), Some(crate::scales::TableSampling::Cells)) => (lut.cols(), lut.rows()),
-                _ => (16, 16),
+        snap.unclipped_points
+            .push((Point2D::new(base_x + max_r, cy), p_style));
+        if let Some(placed) = plan_label(
+            request,
+            theme,
+            scope,
+            label,
+            0.82,
+            Point2D::new(base_x + max_r * 2.0 + 6.0, cy),
+            TextAnchor::Start,
+            0.0,
+        ) {
+            snap.texts.push(placed);
+        }
+        *cursor_y -= step;
+    }
+    *cursor_y -= 10.0;
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "renders one line width guide block"
+)]
+fn emit_width_guide_block(
+    title: &str,
+    width_scale: &crate::scales::WidthScale,
+    domain: (f64, f64),
+    format: Option<&crate::numeric::format::NumericFormat>,
+    layout_cursor: &mut GuideColumnCursor,
+    theme: &ResolvedTheme,
+    request: &TextRequestContext<'_, '_>,
+    scope: &fit::FitScope,
+    binding: NumericBinding<'_>,
+    snap: &mut CoordinateExtrasSnapshot,
+) -> Result<()> {
+    let base_x = layout_cursor.reserve(74.0);
+    let cursor_y = &mut layout_cursor.cursor_y;
+    if let Some(placed) = plan_label(
+        request,
+        theme,
+        scope,
+        title,
+        0.9,
+        Point2D::new(base_x, *cursor_y),
+        TextAnchor::Start,
+        0.0,
+    ) {
+        snap.texts.push(placed);
+        *cursor_y -= 16.0;
+    }
+    let reps = crate::scales::channels::representative_values(domain);
+    let labs = format_guide_values(binding, NumericRole::LineWidthLabels, domain, format, &reps)?;
+    for (&val, label) in reps.iter().zip(&labs) {
+        let w = width_scale.map(val, domain);
+        let cy = *cursor_y - 7.0;
+        #[expect(clippy::cast_possible_truncation, reason = "CSS pixel stroke width")]
+        let l_style = solid_line(Color::rgb(60, 90, 130), w as f32);
+        snap.unclipped_lines.push((
+            vec![Point2D::new(base_x, cy), Point2D::new(base_x + 22.0, cy)],
+            l_style,
+        ));
+        if let Some(placed) = plan_label(
+            request,
+            theme,
+            scope,
+            label,
+            0.82,
+            Point2D::new(base_x + 28.0, cy),
+            TextAnchor::Start,
+            0.0,
+        ) {
+            snap.texts.push(placed);
+        }
+        *cursor_y -= 14.0;
+    }
+    *cursor_y -= 10.0;
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "renders one continuous colorbar block with extremes and ticks"
+)]
+fn emit_numeric_colorbar_block(
+    title: &str,
+    selection: &crate::theme::ContinuousColorScale,
+    domain: (f64, f64),
+    format: Option<&crate::numeric::format::NumericFormat>,
+    layout_cursor: &mut GuideColumnCursor,
+    theme: &ResolvedTheme,
+    request: &TextRequestContext<'_, '_>,
+    scope: &fit::FitScope,
+    binding: NumericBinding<'_>,
+    snap: &mut CoordinateExtrasSnapshot,
+) -> Result<()> {
+    let base_x = layout_cursor.reserve(116.0);
+    let cursor_y = &mut layout_cursor.cursor_y;
+    if let Some(placed) = plan_label(
+        request,
+        theme,
+        scope,
+        title,
+        0.9,
+        Point2D::new(base_x, *cursor_y),
+        TextAnchor::Start,
+        0.0,
+    ) {
+        snap.texts.push(placed);
+        *cursor_y -= 14.0;
+    }
+    let resolved_color = crate::theme::ContinuousColors::selected(domain, selection)?;
+    let bar_h = 84.0_f64;
+    let bar_w = 12.0_f64;
+    let bar_bot = *cursor_y - bar_h;
+    if let Some(blocks) = resolved_color.binned_blocks()? {
+        for (f0, f1, rgb) in blocks {
+            let col = Color::rgb(rgb.0, rgb.1, rgb.2);
+            let sy0 = bar_bot + f0 * bar_h;
+            let sy1 = bar_bot + f1 * bar_h;
+            snap.unclipped_polygons.push((
+                vec![
+                    Point2D::new(base_x, sy0),
+                    Point2D::new(base_x + bar_w, sy0),
+                    Point2D::new(base_x + bar_w, sy1),
+                    Point2D::new(base_x, sy1),
+                ],
+                FillStyle::new(col, col, 0.0),
+            ));
+        }
+    } else if !selection.has_transparency() && (domain.1 - domain.0).abs() > 0.0 {
+        let stops = resolved_color.guide_stops(&[])?;
+        let rect = PixelRect::new(base_x, base_x + bar_w, bar_bot, *cursor_y);
+        let start = Point2D::new(base_x + 0.5 * bar_w, bar_bot);
+        let end = Point2D::new(base_x + 0.5 * bar_w, *cursor_y);
+        snap.unclipped_gradients.push((rect, start, end, stops));
+    } else {
+        let slices = 24_usize;
+        for i in 0..slices {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "small fixed colorbar slice count"
+            )]
+            let t0 = i as f64 / slices as f64;
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "small fixed colorbar slice count"
+            )]
+            let t1 = (i + 1) as f64 / slices as f64;
+            let tm = f64::midpoint(t0, t1);
+            let data_v = resolved_color.invert_or_linear(tm)?;
+            let rgb = resolved_color.color_rgba(Some(data_v))?;
+            let sy0 = bar_bot + t0 * bar_h;
+            let sy1 = bar_bot + t1 * bar_h;
+            snap.unclipped_polygons.push((
+                vec![
+                    Point2D::new(base_x, sy0),
+                    Point2D::new(base_x + bar_w, sy0),
+                    Point2D::new(base_x + bar_w, sy1),
+                    Point2D::new(base_x, sy1),
+                ],
+                FillStyle::new(rgb, rgb, 0.0),
+            ));
+        }
+    }
+    let extremes = selection.get_extremes();
+    if let Some(under) = extremes.under {
+        let cap_h = 6.0_f64;
+        let bot = bar_bot;
+        snap.unclipped_polygons.push((
+            vec![
+                Point2D::new(base_x, bot - 1.0),
+                Point2D::new(base_x + bar_w, bot - 1.0),
+                Point2D::new(base_x + 0.5 * bar_w, bot - 1.0 - cap_h),
+            ],
+            FillStyle::new(under, under, 0.0),
+        ));
+    }
+    if let Some(over) = extremes.over {
+        let cap_h = 6.0_f64;
+        let top = *cursor_y;
+        snap.unclipped_polygons.push((
+            vec![
+                Point2D::new(base_x, top + 1.0),
+                Point2D::new(base_x + bar_w, top + 1.0),
+                Point2D::new(base_x + 0.5 * bar_w, top + 1.0 + cap_h),
+            ],
+            FillStyle::new(over, over, 0.0),
+        ));
+    }
+    let (reps, fracs) = crate::decorations::legend::descriptor::domain_tick_values_and_fractions(
+        domain,
+        selection.get_center(),
+        Some(selection),
+    )?;
+    let labs = format_guide_values(binding, NumericRole::ContinuousColor, domain, format, &reps)?;
+    for (label, f) in labs.iter().zip(fracs.iter().copied()) {
+        let ty = bar_bot + f * bar_h;
+        if let Some(placed) = plan_label(
+            request,
+            theme,
+            scope,
+            label,
+            0.8,
+            Point2D::new(base_x + bar_w + 5.0, ty),
+            TextAnchor::Start,
+            0.0,
+        ) {
+            snap.texts.push(placed);
+        }
+    }
+    *cursor_y -= bar_h + 18.0;
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "renders one categorical point_color legend block with RawKey order and zero token leaks"
+)]
+fn emit_categorical_color_block(
+    source: &PlotDescription,
+    cats: &crate::CategoryValues,
+    title_text: &str,
+    explicit_cat: Option<&crate::theme::CategoricalColorScale>,
+    shared_order: Option<&[crate::data::RawKey]>,
+    layout_cursor: &mut GuideColumnCursor,
+    theme: &ResolvedTheme,
+    request: &TextRequestContext<'_, '_>,
+    scope: &fit::FitScope,
+    snap: &mut CoordinateExtrasSnapshot,
+) -> Result<()> {
+    let mut order: Vec<(String, crate::data::RawKey, Option<String>)> = Vec::new();
+    let labels_policy = source.get_labels();
+    if let Some(shared) = shared_order {
+        for key in shared {
+            if order.iter().any(|(_, k, _)| k == key) {
+                continue;
+            }
+            let local_raw = (0..cats.len()).find_map(|i| {
+                (cats.key_at(i).as_ref() == Some(key))
+                    .then(|| cats.get(i).flatten())
+                    .flatten()
+                    .map(str::to_owned)
+            });
+            let raw = local_raw.unwrap_or_else(|| crate::labels::format_raw_key_display(key));
+            let disp = labels_policy
+                .source_explicit_display(&raw, key)
+                .map(str::to_owned);
+            order.push((raw, key.clone(), disp));
+        }
+    }
+    for i in 0..cats.len() {
+        if let Some(raw) = cats.get(i).flatten() {
+            let key = cats
+                .key_at(i)
+                .unwrap_or_else(|| source.resolve_level_key(Some(cats), raw));
+            if order.iter().any(|(_, k, _)| k == &key) {
+                continue;
+            }
+            let disp = labels_policy
+                .source_explicit_display(raw, &key)
+                .map(str::to_owned);
+            order.push((raw.to_owned(), key, disp));
+        }
+    }
+    if order.is_empty() {
+        return Ok(());
+    }
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "bounded categorical legend count"
+    )]
+    let est_h = 24.0 + (order.len() as f64) * 13.0;
+    let base_x = layout_cursor.reserve(est_h);
+    let cursor_y = &mut layout_cursor.cursor_y;
+    if !title_text.is_empty() {
+        if let Some(placed) = plan_label(
+            request,
+            theme,
+            scope,
+            title_text,
+            0.85,
+            Point2D::new(base_x, *cursor_y),
+            TextAnchor::Start,
+            0.0,
+        ) {
+            snap.texts.push(placed);
+        }
+        *cursor_y -= 14.0;
+    }
+    let entry_refs: Vec<(&str, &crate::data::RawKey, Option<&str>, bool)> = order
+        .iter()
+        .map(|(r, k, d)| (r.as_str(), k, d.as_deref(), true))
+        .collect();
+    let resolved_cat_labels =
+        labels_policy.resolve_key_domain("point color legend", &entry_refs)?;
+    let palette = explicit_cat
+        .and_then(crate::theme::CategoricalColorScale::palette)
+        .map(crate::theme::QualitativePalette::colors);
+    let mapping = explicit_cat.and_then(crate::theme::CategoricalColorScale::map);
+    let acc = crate::theme::AccentColors::resolve(theme.marks.get_accents(), order.len().max(1))?;
+    let swatch = 8.0_f64;
+    let row_step = 13.0_f64;
+    for (idx, ((_, key, _), display_label)) in order.iter().zip(&resolved_cat_labels).enumerate() {
+        let mapped = mapping.and_then(|m| {
+            let key_str = match key {
+                crate::data::RawKey::String(s) => Some(s.as_str()),
+                _ => None,
             };
-            let key_size = 56.0_f64;
-            let kx0 = base_x + 4.0;
-            let ky0 = cursor_y - key_size - 14.0;
+            key_str.and_then(|ks| m.entries().find(|&(k, _)| k == ks).map(|(_, c)| c))
+        });
+        let col = if let Some(c) = mapped {
+            Color::from(c)
+        } else if let Some(seeds) = palette.filter(|s| !s.is_empty()) {
+            Color::from(seeds[idx % seeds.len()])
+        } else {
+            let (r, g, b) = acc.color(idx)?;
+            Color::rgb(r, g, b)
+        };
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "bounded categorical legend index"
+        )]
+        let cy = *cursor_y - (idx as f64) * row_step;
+        let half = 0.5 * swatch;
+        snap.unclipped_polygons.push((
+            vec![
+                Point2D::new(base_x, cy - half),
+                Point2D::new(base_x + swatch, cy - half),
+                Point2D::new(base_x + swatch, cy + half),
+                Point2D::new(base_x, cy + half),
+            ],
+            FillStyle::new(col, col, 0.0),
+        ));
+        if let Some(placed) = plan_label(
+            request,
+            theme,
+            scope,
+            display_label,
+            0.8,
+            Point2D::new(base_x + swatch + 5.0, cy),
+            TextAnchor::Start,
+            0.0,
+        ) {
+            snap.texts.push(placed);
+        }
+    }
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "bounded categorical legend count"
+    )]
+    {
+        *cursor_y -= (order.len() as f64) * row_step + 10.0;
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "renders bivariate 2D or multi-bar 3+ component color key block"
+)]
+fn emit_component_color_block(
+    scale: &crate::scales::ComponentColorScale,
+    domains: &[(f64, f64)],
+    titles: &[String],
+    formats: &[Option<std::sync::Arc<crate::numeric::format::NumericFormat>>],
+    root_height: f64,
+    layout_cursor: &mut GuideColumnCursor,
+    theme: &ResolvedTheme,
+    request: &TextRequestContext<'_, '_>,
+    scope: &fit::FitScope,
+    binding: NumericBinding<'_>,
+    snap: &mut CoordinateExtrasSnapshot,
+) -> Result<()> {
+    let est_h = if scale.arity() == 2 {
+        104.0
+    } else {
+        #[expect(clippy::cast_precision_loss, reason = "small arity")]
+        let a = scale.arity() as f64;
+        20.0 + a * 34.0
+    };
+    let base_x = layout_cursor.reserve(est_h);
+    let cursor_y = layout_cursor.cursor_y;
+    let resolved = scale.prepare(domains, Some(theme.color_scales()))?;
+    let comp_title = |idx: usize| -> String { titles.get(idx).cloned().unwrap_or_default() };
+    let comp_fmt = |idx: usize| -> Option<&crate::numeric::format::NumericFormat> {
+        formats.get(idx).and_then(Option::as_deref)
+    };
+    if scale.arity() == 2 {
+        let is_circle = scale.get_shape() == Some(crate::scales::TableShape::Circle);
+        let (nx, ny) = match (scale.get_lut(), scale.get_sampling()) {
+            (Some(lut), Some(crate::scales::TableSampling::Cells)) => (lut.cols(), lut.rows()),
+            _ => (16, 16),
+        };
+        let key_size = 56.0_f64;
+        let kx0 = base_x + 4.0;
+        let ky0 = cursor_y - key_size - 14.0;
+        if let Some(placed) = plan_label(
+            request,
+            theme,
+            scope,
+            &comp_title(1),
+            0.78,
+            Point2D::new(kx0, ky0 + key_size + 7.0),
+            TextAnchor::Start,
+            0.0,
+        ) {
+            snap.texts.push(placed);
+        }
+        #[expect(clippy::cast_precision_loss, reason = "bounded guide grid")]
+        let (nxf, nyf) = (nx as f64, ny as f64);
+        let mut circle_polys = Vec::new();
+        for j in 0..ny {
+            for i in 0..nx {
+                #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
+                let u0 = i as f64 / nxf;
+                #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
+                let u1 = (i + 1) as f64 / nxf;
+                #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
+                let v0 = j as f64 / nyf;
+                #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
+                let v1 = (j + 1) as f64 / nyf;
+                let mut u = f64::midpoint(u0, u1);
+                let mut v = f64::midpoint(v0, v1);
+                if is_circle {
+                    let nearest_u = 0.5_f64.clamp(u0, u1);
+                    let nearest_v = 0.5_f64.clamp(v0, v1);
+                    if (nearest_u - 0.5).hypot(nearest_v - 0.5) > 0.5 {
+                        continue;
+                    }
+                    let dist = (u - 0.5).hypot(v - 0.5);
+                    if dist > 0.5 {
+                        let s = 0.499_999 / dist;
+                        u = 0.5 + (u - 0.5) * s;
+                        v = 0.5 + (v - 0.5) * s;
+                    }
+                }
+                let Some(c) = resolved.sample_unit_2d(u, v)? else {
+                    continue;
+                };
+                let x0 = kx0 + u0 * key_size;
+                let x1 = kx0 + u1 * key_size;
+                let y0 = ky0 + v0 * key_size;
+                let y1 = ky0 + v1 * key_size;
+                let poly = (
+                    vec![
+                        Point2D::new(x0, y0),
+                        Point2D::new(x1, y0),
+                        Point2D::new(x1, y1),
+                        Point2D::new(x0, y1),
+                    ],
+                    FillStyle::new(c, c, 0.0),
+                );
+                if is_circle {
+                    circle_polys.push(poly);
+                } else {
+                    snap.unclipped_polygons.push(poly);
+                }
+            }
+        }
+        if is_circle && !circle_polys.is_empty() {
+            let cx = kx0 + key_size * 0.5;
+            let cy_svg = root_height - (ky0 + key_size * 0.5);
+            let r = key_size * 0.5;
+            let circle_d = format!(
+                "M {:.6} {:.6} A {:.6} {:.6} 0 1 0 {:.6} {:.6} A {:.6} {:.6} 0 1 0 {:.6} {:.6} Z",
+                cx - r,
+                cy_svg,
+                r,
+                r,
+                cx + r,
+                cy_svg,
+                r,
+                r,
+                cx - r,
+                cy_svg
+            );
+            snap.clipped_guide_polygons.push((circle_d, circle_polys));
+        }
+        let frame_style = solid_line(Color::rgb(60, 60, 60), 0.9);
+        if is_circle {
+            let cx = kx0 + key_size * 0.5;
+            let cy = ky0 + key_size * 0.5;
+            let r = key_size * 0.5;
+            let ring: Vec<Point2D> = (0..=48)
+                .map(|k| {
+                    let a = std::f64::consts::TAU * (f64::from(k) / 48.0);
+                    Point2D::new(cx + r * a.cos(), cy + r * a.sin())
+                })
+                .collect();
+            snap.unclipped_lines.push((ring, frame_style));
+        } else {
+            snap.unclipped_lines.push((
+                vec![
+                    Point2D::new(kx0, ky0),
+                    Point2D::new(kx0 + key_size, ky0),
+                    Point2D::new(kx0 + key_size, ky0 + key_size),
+                    Point2D::new(kx0, ky0 + key_size),
+                    Point2D::new(kx0, ky0),
+                ],
+                frame_style,
+            ));
+        }
+        // Independent axis 0 (horizontal) & axis 1 (vertical) formatting!
+        let x_vals = [domains[0].0, domains[0].1];
+        let x_labs = format_guide_values(
+            binding,
+            NumericRole::ContinuousColor,
+            domains[0],
+            comp_fmt(0),
+            &x_vals,
+        )?;
+        let y_vals = [domains[1].0, domains[1].1];
+        let y_labs = format_guide_values(
+            binding,
+            NumericRole::ContinuousColor,
+            domains[1],
+            comp_fmt(1),
+            &y_vals,
+        )?;
+        for (idx, lab) in x_labs.iter().enumerate() {
+            let tx = if idx == 0 { kx0 } else { kx0 + key_size };
+            let anchor = if idx == 0 {
+                TextAnchor::Start
+            } else {
+                TextAnchor::End
+            };
             if let Some(placed) = plan_label(
                 request,
                 theme,
                 scope,
-                &comp_title(1),
-                0.78,
-                Point2D::new(kx0, ky0 + key_size + 7.0),
+                lab,
+                0.72,
+                Point2D::new(tx, ky0 - 8.0),
+                anchor,
+                0.0,
+            ) {
+                snap.texts.push(placed);
+            }
+        }
+        if let Some(placed) = plan_label(
+            request,
+            theme,
+            scope,
+            &comp_title(0),
+            0.76,
+            Point2D::new(kx0 + key_size * 0.5, ky0 - 18.0),
+            TextAnchor::Middle,
+            0.0,
+        ) {
+            snap.texts.push(placed);
+        }
+        for (idx, lab) in y_labs.iter().enumerate() {
+            let ty = if idx == 0 { ky0 } else { ky0 + key_size };
+            if let Some(placed) = plan_label(
+                request,
+                theme,
+                scope,
+                lab,
+                0.72,
+                Point2D::new(kx0 + key_size + 4.0, ty),
                 TextAnchor::Start,
                 0.0,
             ) {
                 snap.texts.push(placed);
             }
-            #[expect(clippy::cast_precision_loss, reason = "bounded guide grid")]
-            let (nxf, nyf) = (nx as f64, ny as f64);
-            let mut circle_polys = Vec::new();
-            for j in 0..ny {
-                for i in 0..nx {
-                    #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
-                    let u0 = i as f64 / nxf;
-                    #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
-                    let u1 = (i + 1) as f64 / nxf;
-                    #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
-                    let v0 = j as f64 / nyf;
-                    #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
-                    let v1 = (j + 1) as f64 / nyf;
-                    let mut u = f64::midpoint(u0, u1);
-                    let mut v = f64::midpoint(v0, v1);
-                    if is_circle {
-                        let nearest_u = 0.5_f64.clamp(u0, u1);
-                        let nearest_v = 0.5_f64.clamp(v0, v1);
-                        if (nearest_u - 0.5).hypot(nearest_v - 0.5) > 0.5 {
-                            continue;
-                        }
-                        let dist = (u - 0.5).hypot(v - 0.5);
-                        if dist > 0.5 {
-                            let s = 0.499_999 / dist;
-                            u = 0.5 + (u - 0.5) * s;
-                            v = 0.5 + (v - 0.5) * s;
-                        }
-                    }
-                    let Some(c) = resolved.sample_unit_2d(u, v)? else {
-                        continue;
-                    };
-                    let x0 = kx0 + u0 * key_size;
-                    let x1 = kx0 + u1 * key_size;
-                    let y0 = ky0 + v0 * key_size;
-                    let y1 = ky0 + v1 * key_size;
-                    let poly = (
-                        vec![
-                            Point2D::new(x0, y0),
-                            Point2D::new(x1, y0),
-                            Point2D::new(x1, y1),
-                            Point2D::new(x0, y1),
-                        ],
-                        FillStyle::new(c, c, 0.0),
-                    );
-                    if is_circle {
-                        circle_polys.push(poly);
-                    } else {
-                        snap.unclipped_polygons.push(poly);
-                    }
-                }
+        }
+        if let Some(mode) = scale.get_combination() {
+            if let Some(placed) = plan_label(
+                request,
+                theme,
+                scope,
+                &format!("mode: {}", mode.as_str()),
+                0.70,
+                Point2D::new(kx0, ky0 - 29.0),
+                TextAnchor::Start,
+                0.0,
+            ) {
+                snap.texts.push(placed);
             }
-            if is_circle && !circle_polys.is_empty() {
-                let cx = kx0 + key_size * 0.5;
-                let cy_svg = root_height - (ky0 + key_size * 0.5);
-                let r = key_size * 0.5;
-                let circle_d = format!(
-                    "M {:.6} {:.6} A {:.6} {:.6} 0 1 0 {:.6} {:.6} A {:.6} {:.6} 0 1 0 {:.6} {:.6} Z",
-                    cx - r,
-                    cy_svg,
-                    r,
-                    r,
-                    cx + r,
-                    cy_svg,
-                    r,
-                    r,
-                    cx - r,
-                    cy_svg
-                );
-                snap.clipped_guide_polygons.push((circle_d, circle_polys));
+        }
+        layout_cursor.cursor_y = ky0 - 40.0;
+    } else if let (Some(comp_scales), Some(mode)) = (scale.get_scales(), scale.get_combination()) {
+        // 3+ component combination: explicit per-component ramps + formula label (never 1 scalar bar!).
+        let mut cy = cursor_y;
+        if let Some(placed) = plan_label(
+            request,
+            theme,
+            scope,
+            &format!("combine: {}", mode.as_str()),
+            0.80,
+            Point2D::new(base_x, cy),
+            TextAnchor::Start,
+            0.0,
+        ) {
+            snap.texts.push(placed);
+            cy -= 13.0;
+        }
+        let bar_w = 56.0_f64;
+        let bar_h = 8.0_f64;
+        for (k, cs) in comp_scales.iter().enumerate() {
+            let dom = domains[k];
+            let sel = cs.resolved_in(theme.color_scales())?;
+            let rc = crate::theme::ContinuousColors::selected(dom, &sel)?;
+            if let Some(placed) = plan_label(
+                request,
+                theme,
+                scope,
+                &comp_title(k),
+                0.74,
+                Point2D::new(base_x, cy),
+                TextAnchor::Start,
+                0.0,
+            ) {
+                snap.texts.push(placed);
+                cy -= 10.0;
             }
-            let frame_style = solid_line(Color::rgb(60, 60, 60), 0.9);
-            if is_circle {
-                let cx = kx0 + key_size * 0.5;
-                let cy = ky0 + key_size * 0.5;
-                let r = key_size * 0.5;
-                let ring: Vec<Point2D> = (0..=48)
-                    .map(|k| {
-                        let a = std::f64::consts::TAU * (f64::from(k) / 48.0);
-                        Point2D::new(cx + r * a.cos(), cy + r * a.sin())
-                    })
-                    .collect();
-                snap.unclipped_lines.push((ring, frame_style));
-            } else {
-                snap.unclipped_lines.push((
+            for s in 0..12_u8 {
+                let t0 = f64::from(s) / 12.0;
+                let t1 = f64::from(s + 1) / 12.0;
+                let c = rc.color_rgba(Some(rc.invert_or_linear(f64::midpoint(t0, t1))?))?;
+                snap.unclipped_polygons.push((
                     vec![
-                        Point2D::new(kx0, ky0),
-                        Point2D::new(kx0 + key_size, ky0),
-                        Point2D::new(kx0 + key_size, ky0 + key_size),
-                        Point2D::new(kx0, ky0 + key_size),
-                        Point2D::new(kx0, ky0),
+                        Point2D::new(base_x + t0 * bar_w, cy - bar_h),
+                        Point2D::new(base_x + t1 * bar_w, cy - bar_h),
+                        Point2D::new(base_x + t1 * bar_w, cy),
+                        Point2D::new(base_x + t0 * bar_w, cy),
                     ],
-                    frame_style,
+                    FillStyle::new(c, c, 0.0),
                 ));
             }
-            // Independent axis 0 (horizontal) & axis 1 (vertical) formatting!
-            let x_vals = [domains[0].0, domains[0].1];
-            let x_labs = format_guide_values(
+            let labs = format_guide_values(
                 binding,
                 NumericRole::ContinuousColor,
-                domains[0],
-                source.component_color_format_spec(0),
-                &x_vals,
+                dom,
+                comp_fmt(k),
+                &[dom.0, dom.1],
             )?;
-            let y_vals = [domains[1].0, domains[1].1];
-            let y_labs = format_guide_values(
-                binding,
-                NumericRole::ContinuousColor,
-                domains[1],
-                source.component_color_format_spec(1),
-                &y_vals,
-            )?;
-            for (idx, lab) in x_labs.iter().enumerate() {
-                let tx = if idx == 0 { kx0 } else { kx0 + key_size };
-                let anchor = if idx == 0 {
+            for (li, lab) in labs.iter().enumerate() {
+                let lx = if li == 0 { base_x } else { base_x + bar_w };
+                let anchor = if li == 0 {
                     TextAnchor::Start
                 } else {
                     TextAnchor::End
@@ -2571,136 +3901,17 @@ fn emit_channel_guides(
                     theme,
                     scope,
                     lab,
-                    0.72,
-                    Point2D::new(tx, ky0 - 8.0),
+                    0.68,
+                    Point2D::new(lx, cy - bar_h - 7.0),
                     anchor,
                     0.0,
                 ) {
                     snap.texts.push(placed);
                 }
             }
-            if let Some(placed) = plan_label(
-                request,
-                theme,
-                scope,
-                &comp_title(0),
-                0.76,
-                Point2D::new(kx0 + key_size * 0.5, ky0 - 18.0),
-                TextAnchor::Middle,
-                0.0,
-            ) {
-                snap.texts.push(placed);
-            }
-            for (idx, lab) in y_labs.iter().enumerate() {
-                let ty = if idx == 0 { ky0 } else { ky0 + key_size };
-                if let Some(placed) = plan_label(
-                    request,
-                    theme,
-                    scope,
-                    lab,
-                    0.72,
-                    Point2D::new(kx0 + key_size + 4.0, ty),
-                    TextAnchor::Start,
-                    0.0,
-                ) {
-                    snap.texts.push(placed);
-                }
-            }
-            if let Some(mode) = scale.get_combination() {
-                if let Some(placed) = plan_label(
-                    request,
-                    theme,
-                    scope,
-                    &format!("mode: {}", mode.as_str()),
-                    0.70,
-                    Point2D::new(kx0, ky0 - 29.0),
-                    TextAnchor::Start,
-                    0.0,
-                ) {
-                    snap.texts.push(placed);
-                }
-            }
-        } else if let (Some(comp_scales), Some(mode)) =
-            (scale.get_scales(), scale.get_combination())
-        {
-            // 3+ component combination: explicit per-component ramps + formula label (never 1 scalar bar!).
-            let mut cy = cursor_y;
-            if let Some(placed) = plan_label(
-                request,
-                theme,
-                scope,
-                &format!("combine: {}", mode.as_str()),
-                0.80,
-                Point2D::new(base_x, cy),
-                TextAnchor::Start,
-                0.0,
-            ) {
-                snap.texts.push(placed);
-                cy -= 13.0;
-            }
-            let bar_w = 56.0_f64;
-            let bar_h = 8.0_f64;
-            for (k, cs) in comp_scales.iter().enumerate() {
-                let dom = domains[k];
-                let sel = cs.resolved_in(theme.color_scales())?;
-                let rc = crate::theme::ContinuousColors::selected(dom, &sel)?;
-                if let Some(placed) = plan_label(
-                    request,
-                    theme,
-                    scope,
-                    &comp_title(k),
-                    0.74,
-                    Point2D::new(base_x, cy),
-                    TextAnchor::Start,
-                    0.0,
-                ) {
-                    snap.texts.push(placed);
-                    cy -= 10.0;
-                }
-                for s in 0..12_u8 {
-                    let t0 = f64::from(s) / 12.0;
-                    let t1 = f64::from(s + 1) / 12.0;
-                    let c = rc.color_rgba(Some(rc.invert_or_linear(f64::midpoint(t0, t1))?))?;
-                    snap.unclipped_polygons.push((
-                        vec![
-                            Point2D::new(base_x + t0 * bar_w, cy - bar_h),
-                            Point2D::new(base_x + t1 * bar_w, cy - bar_h),
-                            Point2D::new(base_x + t1 * bar_w, cy),
-                            Point2D::new(base_x + t0 * bar_w, cy),
-                        ],
-                        FillStyle::new(c, c, 0.0),
-                    ));
-                }
-                let labs = format_guide_values(
-                    binding,
-                    NumericRole::ContinuousColor,
-                    dom,
-                    source.component_color_format_spec(k),
-                    &[dom.0, dom.1],
-                )?;
-                for (li, lab) in labs.iter().enumerate() {
-                    let lx = if li == 0 { base_x } else { base_x + bar_w };
-                    let anchor = if li == 0 {
-                        TextAnchor::Start
-                    } else {
-                        TextAnchor::End
-                    };
-                    if let Some(placed) = plan_label(
-                        request,
-                        theme,
-                        scope,
-                        lab,
-                        0.68,
-                        Point2D::new(lx, cy - bar_h - 7.0),
-                        anchor,
-                        0.0,
-                    ) {
-                        snap.texts.push(placed);
-                    }
-                }
-                cy -= bar_h + 18.0;
-            }
+            cy -= bar_h + 18.0;
         }
+        layout_cursor.cursor_y = cy;
     }
     Ok(())
 }
@@ -2719,12 +3930,18 @@ pub(crate) fn finite_numeric_domain(values: &crate::NumericValues) -> Option<(f6
     (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
 }
 
-pub(crate) fn resolve_scatter_color_domain(
+fn resolve_numeric_color_domain(
     source: &PlotDescription,
+    scales: Option<&crate::orchestrator::registration::EffectiveScaleOverrides>,
+    slot: crate::elements::LayerSlot,
+    channel: ScaleChannel,
     values: &crate::NumericValues,
     selection: &crate::theme::ContinuousColorScale,
 ) -> Result<(f64, f64)> {
-    if let Some(shared) = source.shared_channel_domain(ScaleChannel::PointColor) {
+    if let Some(shared) = scales
+        .and_then(|s| s.numeric_domain(slot, channel, None))
+        .or_else(|| source.shared_channel_domain_for(slot, channel, None))
+    {
         return Ok(shared);
     }
     if let Some(dom) = selection.get_domain() {
@@ -2733,13 +3950,29 @@ pub(crate) fn resolve_scatter_color_domain(
     let finite: Vec<f64> = values.iter().flatten().filter(|v| v.is_finite()).collect();
     if finite.is_empty() {
         return Err(Error::Data(
-            "scatter point_color must contain at least one finite value unless an explicit color domain is set"
+            "continuous color channel must contain at least one finite value unless an explicit color domain is set"
                 .into(),
         ));
     }
     Ok(selection
-        .prepared_domain(&finite, "scatter point_color")?
+        .prepared_domain(&finite, "continuous color channel")?
         .as_pair())
+}
+
+pub(crate) fn resolve_scatter_color_domain_in(
+    source: &PlotDescription,
+    scales: Option<&crate::orchestrator::registration::EffectiveScaleOverrides>,
+    values: &crate::NumericValues,
+    selection: &crate::theme::ContinuousColorScale,
+) -> Result<(f64, f64)> {
+    resolve_numeric_color_domain(
+        source,
+        scales,
+        crate::elements::LayerSlot::Primary,
+        ScaleChannel::PointColor,
+        values,
+        selection,
+    )
 }
 
 fn format_guide_values(

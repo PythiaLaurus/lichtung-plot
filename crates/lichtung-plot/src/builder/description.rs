@@ -335,7 +335,7 @@ pub(crate) struct SharedPayload {
     pub(super) line_width_legend: bool,
     pub(super) line_width_label: crate::Text,
     pub(super) line_width_label_format: Option<Arc<NumericFormat>>,
-    pub(super) scale_color_formats:
+    pub(crate) scale_color_formats:
         std::collections::HashMap<crate::scales::ScaleRef, Arc<NumericFormat>>,
     pub(crate) scale_groups: Vec<crate::scales::ScaleGroup>,
     pub(crate) shared_channel_domains:

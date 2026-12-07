@@ -215,9 +215,12 @@ fn read_prose(fields: &dyn TableLike) -> Result<StyleEdit> {
     let color_label = text_field(fields, "color_label")?;
     let raincloud_hue_label = text_field(fields, "raincloud_hue_label")?;
     Ok(Box::new(move |description| {
-        if color_label != Text::UNSET && description.color_col().is_none() {
+        if color_label != Text::UNSET
+            && description.color_col().is_none()
+            && description.point_color_spec().is_none()
+        {
             return Err(invalid(
-                "color label style requires an actual numeric color role",
+                "color label style requires an actual color channel role",
             ));
         }
         description.title.apply_appearance(title);

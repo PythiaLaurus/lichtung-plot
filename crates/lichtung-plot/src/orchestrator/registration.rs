@@ -37,6 +37,139 @@ pub(crate) struct PlotOccurrenceId {
     pub(crate) layer_slot: Option<usize>,
 }
 
+/// Operation-local resolved scale overrides installed once during root registration.
+/// On a [`PreparedScientificOverlay`](crate::orchestrator::scientific_overlay::PreparedScientificOverlay),
+/// entries for the host's `LayerSlot::Added(slot)` are remapped to `LayerSlot::Primary`.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct EffectiveScaleOverrides {
+    pub(crate) numeric_domains:
+        std::collections::HashMap<crate::scales::resolve::SharedScaleKey, (f64, f64)>,
+    pub(crate) categorical_orders:
+        std::collections::HashMap<crate::scales::resolve::SharedScaleKey, Vec<crate::data::RawKey>>,
+    pub(crate) full_groups:
+        std::collections::HashMap<crate::scales::resolve::SharedScaleKey, usize>,
+    pub(crate) color_formats: std::collections::HashMap<
+        crate::scales::resolve::SharedScaleKey,
+        std::sync::Arc<crate::numeric::format::NumericFormat>,
+    >,
+}
+
+impl EffectiveScaleOverrides {
+    #[must_use]
+    pub(crate) fn numeric_domain(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> Option<(f64, f64)> {
+        self.numeric_domains
+            .get(&(slot, channel, component))
+            .copied()
+    }
+
+    #[must_use]
+    pub(crate) fn categorical_order(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> Option<&[crate::data::RawKey]> {
+        self.categorical_orders
+            .get(&(slot, channel, component))
+            .map(Vec::as_slice)
+    }
+
+    #[must_use]
+    pub(crate) fn full_group(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> Option<usize> {
+        self.full_groups.get(&(slot, channel, component)).copied()
+    }
+
+    #[must_use]
+    pub(crate) fn color_format(
+        &self,
+        slot: crate::elements::LayerSlot,
+        channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> Option<&std::sync::Arc<crate::numeric::format::NumericFormat>> {
+        self.color_formats
+            .get(&(slot, channel, component))
+            .or_else(|| component.and_then(|_| self.color_formats.get(&(slot, channel, None))))
+    }
+
+    pub(crate) fn from_reconciled(
+        reconciled: &crate::scales::resolve::ReconciledScales,
+        panel_idx: usize,
+        local_panel: &crate::layout::PanelPath,
+        host_source: &PlotDescription,
+    ) -> Self {
+        let mut out = Self::default();
+        let root = crate::layout::PanelPath::root();
+        let mut apply_panel = |target: &crate::layout::PanelPath| {
+            for ((idx, (panel, slot, ch, comp)), &dom) in &reconciled.numeric_domains {
+                if *idx == panel_idx && panel == target {
+                    out.numeric_domains.insert((*slot, *ch, *comp), dom);
+                }
+            }
+            for ((idx, (panel, slot, ch, comp)), order) in &reconciled.categorical_orders {
+                if *idx == panel_idx && panel == target {
+                    out.categorical_orders
+                        .insert((*slot, *ch, *comp), order.clone());
+                }
+            }
+            for ((idx, (panel, slot, ch, comp)), &gid) in &reconciled.full_groups {
+                if *idx == panel_idx && panel == target {
+                    out.full_groups.insert((*slot, *ch, *comp), gid);
+                }
+            }
+            host_source.collect_normalized_color_formats_for_panel(target, &mut out.color_formats);
+        };
+        apply_panel(&root);
+        if local_panel != &root {
+            apply_panel(local_panel);
+        }
+        out
+    }
+
+    #[must_use]
+    pub(crate) fn for_added_slot(&self, slot_id: usize, child_source: &PlotDescription) -> Self {
+        let target = crate::elements::LayerSlot::Added(slot_id);
+        let primary = crate::elements::LayerSlot::Primary;
+        let mut out = Self::default();
+        for (&(slot, ch, comp), &dom) in &self.numeric_domains {
+            if slot == target {
+                out.numeric_domains.insert((primary, ch, comp), dom);
+            }
+        }
+        for ((slot, ch, comp), order) in &self.categorical_orders {
+            if *slot == target {
+                out.categorical_orders
+                    .insert((primary, *ch, *comp), order.clone());
+            }
+        }
+        for (&(slot, ch, comp), &gid) in &self.full_groups {
+            if slot == target {
+                out.full_groups.insert((primary, ch, comp), gid);
+            }
+        }
+        child_source.collect_normalized_color_formats_for_panel(
+            &crate::layout::PanelPath::root(),
+            &mut out.color_formats,
+        );
+        for ((slot, ch, comp), fmt) in &self.color_formats {
+            if *slot == target {
+                out.color_formats
+                    .insert((primary, *ch, *comp), std::sync::Arc::clone(fmt));
+            }
+        }
+        out
+    }
+}
+
 pub(crate) struct Scope {
     pub(crate) id: PlotOccurrenceId,
     pub(crate) address: crate::layout::ComponentAddress,
@@ -45,9 +178,17 @@ pub(crate) struct Scope {
     pub(crate) rows: RowSelection,
     pub(crate) render_name: Option<String>,
     pub(crate) temporal_axes: [Option<crate::coordinates::time::PreparedTemporalAxis>; 2],
+    pub(crate) scales: EffectiveScaleOverrides,
 }
 
 impl Scope {
+    pub(crate) fn local_panel_path(&self) -> crate::layout::PanelPath {
+        let mut panel = crate::layout::PanelPath::root();
+        if let Some(facet) = &self.numeric_owner.original_facet {
+            panel = panel.facet(facet.clone());
+        }
+        panel
+    }
     pub(crate) fn panel_path(&self) -> crate::layout::PanelPath {
         let mut panel = crate::layout::PanelPath::root();
         if let Some((row, column)) = self.numeric_owner.canvas {
@@ -92,6 +233,7 @@ impl Scope {
             rows,
             render_name,
             temporal_axes: [None, None],
+            scales: EffectiveScaleOverrides::default(),
         })
     }
 
@@ -385,13 +527,6 @@ impl<'src> PlotRegistration<'src> {
             .axis_numeric_binding(self.source, &self.row_source, operation)
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "non-axis materialization occurs during registry construction; canonical registrations retain this checked accessor"
-        )
-    )]
     pub(crate) fn numeric_binding<'v>(
         &'v self,
         operation: &'v crate::font::canonical::OperationContext,
@@ -496,6 +631,7 @@ impl<'src> PlotRegistryBuilder<'src> {
             rows,
             render_name,
             temporal_axes: [None, None],
+            scales: EffectiveScaleOverrides::default(),
         };
         let row_source = crate::data::source::RowSourceContext::new(source, &scope, operation);
         row_source.check(source, &scope, operation)?;

@@ -43,7 +43,19 @@ impl NumericInputs {
                 source.x_axis_spec().minor_ticks.format.clone(),
                 source.y_axis_spec().minor_ticks.format.clone(),
             ],
-            color: source.color_label_format_spec().cloned(),
+            color: {
+                let primary_ch = if source.kind() == crate::spec::PlotKind::Heatmap {
+                    crate::scales::ScaleChannel::FillColor
+                } else {
+                    crate::scales::ScaleChannel::PointColor
+                };
+                registered
+                    .scope
+                    .scales
+                    .color_format(crate::elements::LayerSlot::Primary, primary_ch, None)
+                    .cloned()
+                    .or_else(|| source.color_label_format_spec().cloned())
+            },
             cells: (
                 source.heatmap_annotations_spec(),
                 source.cell_value_format_spec().cloned(),
@@ -69,7 +81,18 @@ impl NumericInputs {
             && self.owner == Self::owner(registered, canvas)
             && self.axes[0] == source.x_axis_spec().format
             && self.axes[1] == source.y_axis_spec().format
-            && self.color.as_ref() == source.color_label_format_spec()
+            && self.color.as_ref() == {
+                let primary_ch = if source.kind() == crate::spec::PlotKind::Heatmap {
+                    crate::scales::ScaleChannel::FillColor
+                } else {
+                    crate::scales::ScaleChannel::PointColor
+                };
+                registered
+                    .scope
+                    .scales
+                    .color_format(crate::elements::LayerSlot::Primary, primary_ch, None)
+                    .or_else(|| source.color_label_format_spec())
+            }
             && self.cells.0 == source.heatmap_annotations_spec()
             && self.cells.1.as_ref() == source.cell_value_format_spec()
             && self.estimates.0 == source.estimate_labels_spec()

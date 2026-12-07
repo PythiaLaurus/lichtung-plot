@@ -265,6 +265,7 @@ impl PlotDescription {
             .alpha
             .get(target)
             .prepare(unit, original_len, required_fields, &facets)
+            .map(|p| p.with_target(target))
     }
 
     pub(crate) fn prepare_scoped_alpha(

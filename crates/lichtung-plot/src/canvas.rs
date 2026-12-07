@@ -921,22 +921,64 @@ impl Canvas {
         Ok((idx, resolved))
     }
 
+    fn reconcile_all_scale_groups(
+        &self,
+        canvas_groups: &[crate::scales::ScaleGroup],
+    ) -> Result<crate::scales::resolve::ReconciledScales, Error> {
+        let mut combined = Vec::new();
+        for (idx, plot) in self.placements.plots().enumerate() {
+            let Some(plot) = plot else {
+                continue;
+            };
+            for group in plot.scale_groups_spec() {
+                if group.members.len() < 2 {
+                    return Err(Error::Data(
+                        "scale_group requires at least two ScaleRef members".into(),
+                    ));
+                }
+                let mut members = Vec::with_capacity(group.members.len());
+                for m in &group.members {
+                    let res = crate::scales::resolve::resolve_plot_scale(plot, m, true)?;
+                    members.push((m.clone(), (idx, res)));
+                }
+                combined.push((group.share, members));
+            }
+        }
+        for group in canvas_groups {
+            if group.members.len() < 2 {
+                return Err(Error::Data(
+                    "scale_group requires at least two ScaleRef members".into(),
+                ));
+            }
+            let mut members = Vec::with_capacity(group.members.len());
+            for m in &group.members {
+                let res = self.resolve_canvas_scale_ref(m)?;
+                members.push((m.clone(), res));
+            }
+            combined.push((group.share, members));
+        }
+        if combined.is_empty() {
+            return Ok(crate::scales::resolve::ReconciledScales::default());
+        }
+        crate::scales::resolve::reconcile_resolved_groups(combined)
+    }
+
     fn install_reconciled_scales(
         placements: &mut crate::canvas::placement::Placements,
         reconciled: &crate::scales::resolve::ReconciledScales,
-    ) -> Result<(), Error> {
+    ) {
         for idx in 0..placements.len() {
             if let Some(plot) = placements.plot_mut(idx) {
                 plot.clear_shared_channel_domains();
-                crate::scales::resolve::refresh_plot_scale_groups(plot)?;
             }
         }
-        for (&(idx, key), &dom) in &reconciled.numeric_domains {
-            if let Some(plot) = placements.plot_mut(idx) {
-                plot.set_shared_channel_domain_for(key, dom);
+        for ((idx, (panel, slot, ch, comp)), &dom) in &reconciled.numeric_domains {
+            if panel.steps().is_empty() {
+                if let Some(plot) = placements.plot_mut(*idx) {
+                    plot.set_shared_channel_domain_for((*slot, *ch, *comp), dom);
+                }
             }
         }
-        Ok(())
     }
 
     /// Share complete scales (`Full`) or only numeric training domains (`Domain`) across `members`.
@@ -957,11 +999,9 @@ impl Canvas {
             share,
             members: list,
         });
-        let reconciled = crate::scales::resolve::reconcile_scale_groups(&staged, |sref| {
-            self.resolve_canvas_scale_ref(sref)
-        })?;
+        let reconciled = self.reconcile_all_scale_groups(&staged)?;
         let placements = Arc::make_mut(&mut self.placements);
-        Self::install_reconciled_scales(placements, &reconciled)?;
+        Self::install_reconciled_scales(placements, &reconciled);
         self.scale_groups = staged;
         Ok(self)
     }
@@ -971,15 +1011,21 @@ impl Canvas {
     #[must_use]
     pub fn get_scale(&self, reference: &crate::scales::ScaleRef) -> Option<(f64, f64)> {
         let (idx, resolved) = self.resolve_canvas_scale_ref(reference).ok()?;
-        if !self.scale_groups.is_empty() {
-            if let Ok(reconciled) =
-                crate::scales::resolve::reconcile_scale_groups(&self.scale_groups, |sref| {
-                    self.resolve_canvas_scale_ref(sref)
+        if let Ok(reconciled) = self.reconcile_all_scale_groups(&self.scale_groups) {
+            if let Some(&dom) = reconciled
+                .numeric_domains
+                .get(&(idx, resolved.scoped_key.clone()))
+                .or_else(|| {
+                    let root_key = (
+                        PanelPath::root(),
+                        resolved.key.0,
+                        resolved.key.1,
+                        resolved.key.2,
+                    );
+                    reconciled.numeric_domains.get(&(idx, root_key))
                 })
             {
-                if let Some(&dom) = reconciled.numeric_domains.get(&(idx, resolved.key)) {
-                    return Some(dom);
-                }
+                return Some(dom);
             }
         }
         self.placements
@@ -1001,9 +1047,9 @@ impl Canvas {
     #[must_use]
     pub fn clear_scale_groups(mut self) -> Self {
         self.scale_groups.clear();
+        let reconciled = self.reconcile_all_scale_groups(&[]).unwrap_or_default();
         let placements = Arc::make_mut(&mut self.placements);
-        let empty = crate::scales::resolve::ReconciledScales::default();
-        let _ = Self::install_reconciled_scales(placements, &empty);
+        Self::install_reconciled_scales(placements, &reconciled);
         self
     }
 
@@ -1020,11 +1066,9 @@ impl Canvas {
         }
         let mut staged = self.scale_groups.clone();
         staged.remove(index);
-        let reconciled = crate::scales::resolve::reconcile_scale_groups(&staged, |sref| {
-            self.resolve_canvas_scale_ref(sref)
-        })?;
+        let reconciled = self.reconcile_all_scale_groups(&staged)?;
         let placements = Arc::make_mut(&mut self.placements);
-        Self::install_reconciled_scales(placements, &reconciled)?;
+        Self::install_reconciled_scales(placements, &reconciled);
         self.scale_groups = staged;
         Ok(self)
     }
@@ -1492,11 +1536,7 @@ impl Canvas {
                 }
             }
         }
-        if !self.scale_groups.is_empty() {
-            let _ = crate::scales::resolve::reconcile_scale_groups(&self.scale_groups, |sref| {
-                self.resolve_canvas_scale_ref(sref)
-            })?;
-        }
+        let _ = self.reconcile_all_scale_groups(&self.scale_groups)?;
         self.validate_row_titles()?;
         Ok(bands)
     }
@@ -1895,12 +1935,21 @@ impl Canvas {
             &self.x_range_shares,
             &self.extra_range_groups,
         )?;
+        let reconciled_scales = self.reconcile_all_scale_groups(&self.scale_groups)?;
         for (index, plot) in self.placements.plots().enumerate() {
             let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
                 continue;
             };
             let plot = plot.expect("configured Canvas source");
             let panel = &mut registry.panels[id.slot];
+            let local_panel = panel.scope.local_panel_path();
+            panel.scope.scales =
+                crate::orchestrator::registration::EffectiveScaleOverrides::from_reconciled(
+                    &reconciled_scales,
+                    index,
+                    &local_panel,
+                    plot,
+                );
             crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
                 panel, &resources,
             )?;

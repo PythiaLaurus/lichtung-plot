@@ -396,6 +396,7 @@ impl AuthoredElementsSnapshot {
             let occ_for_members = facet_cell.is_some().then_some(active_panel);
             let layer_scales = AuthoredLayerScaleContext::for_layer(
                 source,
+                host_context.map(|ctx| &ctx.registered.scope.scales),
                 entry.slot,
                 effective_layer,
                 occ_for_members,
@@ -5148,6 +5149,7 @@ struct AuthoredLayerScaleContext {
     shared_color_domain: Option<(f64, f64)>,
     shared_line_width_domain: Option<(f64, f64)>,
     shared_component_domains: Vec<Option<(f64, f64)>>,
+    shared_categorical_order: Option<Vec<RawKey>>,
     continuous_color_scale: Option<crate::theme::ContinuousColorScale>,
     categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
     member_overrides: Vec<(
@@ -5160,39 +5162,73 @@ struct AuthoredLayerScaleContext {
 impl AuthoredLayerScaleContext {
     fn for_layer(
         source: &PlotDescription,
+        scope_scales: Option<&crate::orchestrator::registration::EffectiveScaleOverrides>,
         slot: usize,
         layer: &AuthoredLayer,
         occurrence: Option<&crate::layout::PanelPath>,
     ) -> Self {
         let layer_slot = crate::elements::LayerSlot::Added(slot);
-        let shared_size_domain = source.shared_channel_domain_for(
-            layer_slot,
-            crate::scales::ScaleChannel::PointSize,
-            None,
-        );
-        let shared_color_domain = source.shared_channel_domain_for(
-            layer_slot,
-            crate::scales::ScaleChannel::PointColor,
-            None,
-        );
-        let shared_line_width_domain = source.shared_channel_domain_for(
-            layer_slot,
-            crate::scales::ScaleChannel::LineWidth,
-            None,
-        );
+        let shared_size_domain = scope_scales
+            .and_then(|s| {
+                s.numeric_domain(layer_slot, crate::scales::ScaleChannel::PointSize, None)
+            })
+            .or_else(|| {
+                source.shared_channel_domain_for(
+                    layer_slot,
+                    crate::scales::ScaleChannel::PointSize,
+                    None,
+                )
+            });
+        let shared_color_domain = scope_scales
+            .and_then(|s| {
+                s.numeric_domain(layer_slot, crate::scales::ScaleChannel::PointColor, None)
+            })
+            .or_else(|| {
+                source.shared_channel_domain_for(
+                    layer_slot,
+                    crate::scales::ScaleChannel::PointColor,
+                    None,
+                )
+            });
+        let shared_line_width_domain = scope_scales
+            .and_then(|s| {
+                s.numeric_domain(layer_slot, crate::scales::ScaleChannel::LineWidth, None)
+            })
+            .or_else(|| {
+                source.shared_channel_domain_for(
+                    layer_slot,
+                    crate::scales::ScaleChannel::LineWidth,
+                    None,
+                )
+            });
         let arity = match &layer.point_color {
             Some(ColorChannel::Components { values, .. }) => values.len(),
             _ => 0,
         };
         let shared_component_domains = (0..arity)
             .map(|c| {
-                source.shared_channel_domain_for(
-                    layer_slot,
-                    crate::scales::ScaleChannel::PointColor,
-                    Some(c),
-                )
+                scope_scales
+                    .and_then(|s| {
+                        s.numeric_domain(
+                            layer_slot,
+                            crate::scales::ScaleChannel::PointColor,
+                            Some(c),
+                        )
+                    })
+                    .or_else(|| {
+                        source.shared_channel_domain_for(
+                            layer_slot,
+                            crate::scales::ScaleChannel::PointColor,
+                            Some(c),
+                        )
+                    })
             })
             .collect();
+        let shared_categorical_order = scope_scales
+            .and_then(|s| {
+                s.categorical_order(layer_slot, crate::scales::ScaleChannel::PointColor, None)
+            })
+            .map(<[RawKey]>::to_vec);
         let member_overrides: Vec<_> = source
             .payload
             .element_overrides
@@ -5208,6 +5244,7 @@ impl AuthoredLayerScaleContext {
             shared_color_domain,
             shared_line_width_domain,
             shared_component_domains,
+            shared_categorical_order,
             continuous_color_scale: layer
                 .continuous_color_scale
                 .clone()
@@ -5344,6 +5381,7 @@ impl PreparedRowColors {
                     return Ok(Self::PerRow(categorical_colors(
                         cats,
                         scales.and_then(|s| s.categorical_color_scale.as_ref()),
+                        scales.and_then(|s| s.shared_categorical_order.as_deref()),
                         theme,
                     )));
                 }
@@ -5411,6 +5449,7 @@ impl PreparedRowColors {
             return Ok(Self::PerRow(categorical_colors(
                 hue,
                 scales.and_then(|s| s.categorical_color_scale.as_ref()),
+                scales.and_then(|s| s.shared_categorical_order.as_deref()),
                 theme,
             )));
         }
@@ -5429,9 +5468,21 @@ impl PreparedRowColors {
 fn categorical_colors(
     cats: &crate::CategoryValues,
     explicit: Option<&crate::theme::CategoricalColorScale>,
+    shared_order: Option<&[RawKey]>,
     theme: &ResolvedTheme,
 ) -> Vec<Option<Color>> {
     let mut seen: Vec<(RawKey, Option<String>)> = Vec::new();
+    if let Some(order) = shared_order {
+        for k in order {
+            if !seen.iter().any(|(existing, _)| existing == k) {
+                let label = match k {
+                    RawKey::String(s) => Some(s.clone()),
+                    _ => None,
+                };
+                seen.push((k.clone(), label));
+            }
+        }
+    }
     for i in 0..cats.len() {
         if let Some(k) = cats.key_values().key_at(i) {
             if !seen.iter().any(|(existing, _)| existing == &k) {

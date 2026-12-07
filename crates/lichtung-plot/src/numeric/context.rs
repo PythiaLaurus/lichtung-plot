@@ -165,6 +165,11 @@ impl<'a> NumericOwner<'a> {
     pub const fn is_shared(&self) -> bool {
         self.0.shared
     }
+    /// Layer slot owning this numeric presentation (`Primary` or `Added(slot)`).
+    #[must_use]
+    pub const fn layer_slot(&self) -> crate::elements::LayerSlot {
+        self.0.layer_slot
+    }
     /// The original Matrix variable owning these generated ticks.
     pub fn matrix_variable(&self) -> Option<&'a crate::data::RawKey> {
         self.0.matrix_variable.as_ref()

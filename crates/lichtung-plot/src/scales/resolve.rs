@@ -23,9 +23,17 @@ use crate::spec::PlotKind;
 use crate::theme::normalization::Normalization;
 use crate::{Error, Result};
 
-/// Concrete normalized key used to store trained shared domains on a [`PlotDescription`].
+/// Concrete normalized panel-local key used to store trained shared domains per `Scope`.
 /// `ScaleChannel` here is NEVER a convenience alias (`Color`/`Size`/`Width`).
 pub(crate) type SharedScaleKey = (LayerSlot, ScaleChannel, Option<usize>);
+
+/// Full panel-path-scoped scale identity so distinct facet/composite sub-panels never collide.
+pub(crate) type ScopedScaleKey = (
+    crate::layout::PanelPath,
+    LayerSlot,
+    ScaleChannel,
+    Option<usize>,
+);
 
 /// Resolved actual aesthetic scale metadata for one `ScaleRef` on one `PlotDescription`.
 #[derive(Debug, Clone)]
@@ -37,7 +45,7 @@ pub(crate) enum ScaleDescriptor {
         unit: Option<String>,
     },
     CategoricalColor {
-        categories: Vec<String>,
+        categories: Vec<crate::data::RawKey>,
         scale: Option<CategoricalColorScale>,
     },
     ComponentColorFull {
@@ -129,6 +137,7 @@ impl ScaleDescriptor {
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedPlotScale {
     pub(crate) key: SharedScaleKey,
+    pub(crate) scoped_key: ScopedScaleKey,
     pub(crate) descriptor: ScaleDescriptor,
 }
 
@@ -141,15 +150,72 @@ fn pair_numeric_eq(a: (f64, f64), b: (f64, f64)) -> bool {
     (a.0 - b.0) == 0.0 && (a.1 - b.1) == 0.0
 }
 
-fn first_seen_categories<'a>(iter: impl Iterator<Item = Option<&'a str>>) -> Vec<String> {
+fn first_seen_keys(
+    cv: &crate::CategoryValues,
+    rows: Option<&[usize]>,
+    labels: &crate::formatting::Labels,
+) -> Vec<crate::data::RawKey> {
     let mut order = Vec::new();
-    let mut seen = HashSet::new();
-    for item in iter.flatten() {
-        if seen.insert(item) {
-            order.push(item.to_owned());
+    let mut push = |i: usize| {
+        if let Some(key) = cv.key_at(i).or_else(|| {
+            cv.get(i)
+                .flatten()
+                .and_then(|raw| labels.captured_identity(raw).map(|(k, _)| k.clone()))
+        }) {
+            if !order.contains(&key) {
+                order.push(key);
+            }
+        }
+    };
+    if let Some(selected) = rows {
+        for &i in selected {
+            push(i);
+        }
+    } else {
+        for i in 0..cv.len() {
+            push(i);
         }
     }
     order
+}
+
+fn finite_numeric_values(nv: &crate::NumericValues, rows: Option<&[usize]>) -> Vec<f64> {
+    if let Some(selected) = rows {
+        selected
+            .iter()
+            .filter_map(|&i| nv.get(i).flatten())
+            .filter(|v| v.is_finite())
+            .collect()
+    } else {
+        nv.iter().flatten().filter(|v| v.is_finite()).collect()
+    }
+}
+
+fn finite_numeric_domain_rows(
+    nv: &crate::NumericValues,
+    rows: Option<&[usize]>,
+) -> Option<(f64, f64)> {
+    let Some(selected) = rows else {
+        return finite_numeric_domain(nv);
+    };
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    for &i in selected {
+        if let Some(v) = nv.get(i).flatten() {
+            if v.is_finite() {
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+        }
+    }
+    (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
+}
+
+fn facet_cell_from_panel(panel: &crate::layout::PanelPath) -> Option<&crate::layout::FacetCell> {
+    panel.steps().iter().find_map(|step| match step {
+        crate::layout::PanelStep::Facet(cell) => Some(cell),
+        _ => None,
+    })
 }
 
 fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
@@ -176,6 +242,8 @@ fn color_channel_to_descriptor(
     component: Option<usize>,
     cont_scale: Option<&ContinuousColorScale>,
     cat_scale: Option<&CategoricalColorScale>,
+    rows: Option<&[usize]>,
+    labels: &crate::formatting::Labels,
 ) -> Result<Option<ScaleDescriptor>> {
     match ch {
         ColorChannel::Fixed(_) | ColorChannel::Literal(_) => Ok(None),
@@ -192,7 +260,7 @@ fn color_channel_to_descriptor(
             let (domain, explicit) = if let Some(dom) = scale.get_domain() {
                 (Some(dom.as_pair()), true)
             } else {
-                let finite: Vec<f64> = values.iter().flatten().filter(|v| v.is_finite()).collect();
+                let finite = finite_numeric_values(values, rows);
                 let dom = if finite.is_empty() {
                     None
                 } else {
@@ -220,7 +288,7 @@ fn color_channel_to_descriptor(
                     .into(),
                 ));
             }
-            let categories = first_seen_categories((0..cats.len()).map(|i| cats.get(i).flatten()));
+            let categories = first_seen_keys(cats, rows, labels);
             Ok(Some(ScaleDescriptor::CategoricalColor {
                 categories,
                 scale: cat_scale.cloned(),
@@ -236,7 +304,7 @@ fn color_channel_to_descriptor(
                 let n = values.first().map_or(0, crate::NumericValues::len);
                 let mut lo = f64::INFINITY;
                 let mut hi = f64::NEG_INFINITY;
-                for row in 0..n {
+                let mut visit = |row: usize| {
                     if values
                         .iter()
                         .all(|col| col.get(row).flatten().is_some_and(f64::is_finite))
@@ -244,6 +312,17 @@ fn color_channel_to_descriptor(
                         let v = values[idx].get(row).flatten().expect("jointly valid");
                         lo = lo.min(v);
                         hi = hi.max(v);
+                    }
+                };
+                if let Some(selected) = rows {
+                    for &row in selected {
+                        if row < n {
+                            visit(row);
+                        }
+                    }
+                } else {
+                    for row in 0..n {
+                        visit(row);
                     }
                 }
                 (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
@@ -318,6 +397,7 @@ fn alpha_descriptor(
     desc: &PlotDescription,
     target: AlphaTarget,
     component: Option<usize>,
+    rows: Option<&[usize]>,
 ) -> Result<Option<ScaleDescriptor>> {
     let enc = desc.payload.alpha.get(target);
     let Some(values) = enc.mapped_values() else {
@@ -332,7 +412,9 @@ fn alpha_descriptor(
     if semantics == AlphaSemantics::Undeclared {
         return Ok(None);
     }
-    let domain = values.get_numeric_source().and_then(finite_numeric_domain);
+    let domain = values
+        .get_numeric_source()
+        .and_then(|nv| finite_numeric_domain_rows(nv, rows));
     Ok(Some(ScaleDescriptor::Alpha {
         domain,
         explicit: false,
@@ -345,6 +427,8 @@ fn collect_slot_candidates(
     desc: &PlotDescription,
     slot: LayerSlot,
     component: Option<usize>,
+    facet_cell: Option<&crate::layout::FacetCell>,
+    rows: Option<&[usize]>,
 ) -> Result<Vec<(ScaleChannel, ScaleDescriptor)>> {
     let mut out = Vec::new();
     match slot {
@@ -360,6 +444,8 @@ fn collect_slot_candidates(
                     component,
                     desc.continuous_color_scale_spec(),
                     desc.categorical_color_scale_spec(),
+                    rows,
+                    desc.get_labels(),
                 )? {
                     out.push((ScaleChannel::PointColor, d));
                 }
@@ -385,7 +471,17 @@ fn collect_slot_candidates(
                     let (domain, explicit) = if let Some(dom) = scale.get_domain() {
                         (Some(dom.as_pair()), true)
                     } else {
-                        (finite_numeric_domain(nv), false)
+                        let finite = finite_numeric_values(nv, rows);
+                        let dom = if finite.is_empty() {
+                            None
+                        } else {
+                            Some(
+                                scale
+                                    .prepared_domain(&finite, "continuous color channel")?
+                                    .as_pair(),
+                            )
+                        };
+                        (dom, false)
                     };
                     out.push((
                         concrete,
@@ -400,8 +496,7 @@ fn collect_slot_candidates(
             } else if let Some(col) = desc.hue_col().or_else(|| desc.group_col()) {
                 if let Some(DataColumn::Category(cv)) = desc.data_column(col) {
                     if component.is_none() {
-                        let categories =
-                            first_seen_categories((0..cv.len()).map(|i| cv.get(i).flatten()));
+                        let categories = first_seen_keys(cv, rows, desc.get_labels());
                         out.push((
                             default_hue_channel(desc.kind()),
                             ScaleDescriptor::CategoricalColor {
@@ -418,7 +513,7 @@ fn collect_slot_candidates(
                     let (domain, explicit) = if let Some(explicit_dom) = scale.get_domain() {
                         (Some(explicit_dom), true)
                     } else {
-                        (finite_numeric_domain(vals), false)
+                        (finite_numeric_domain_rows(vals, rows), false)
                     };
                     out.push((
                         ScaleChannel::PointSize,
@@ -436,7 +531,7 @@ fn collect_slot_candidates(
                     let (domain, explicit) = if let Some(explicit_dom) = scale.get_domain() {
                         (Some(explicit_dom), true)
                     } else {
-                        (finite_numeric_domain(vals), false)
+                        (finite_numeric_domain_rows(vals, rows), false)
                     };
                     out.push((
                         ScaleChannel::LineWidth,
@@ -454,7 +549,7 @@ fn collect_slot_candidates(
                 (ScaleChannel::LineAlpha, AlphaTarget::Line),
                 (ScaleChannel::FillAlpha, AlphaTarget::Fill),
             ] {
-                if let Some(d) = alpha_descriptor(desc, target, None)? {
+                if let Some(d) = alpha_descriptor(desc, target, None, rows)? {
                     out.push((ch, d));
                 }
             }
@@ -463,9 +558,37 @@ fn collect_slot_candidates(
             if let Some(entry) = desc.payload.added_layers.iter().find(|e| e.slot == slot_id) {
                 match &entry.content {
                     crate::builder::AddedLayerContent::Scientific(sci) => {
-                        return collect_slot_candidates(&sci.source, LayerSlot::Primary, component);
+                        let sel = crate::orchestrator::scientific_overlay::build_row_selection(
+                            sci, facet_cell, None,
+                        )?;
+                        let empty: [usize; 0] = [];
+                        let child_rows = match &sel {
+                            Some(rs) => rs.selected().map(|(slots, _)| slots),
+                            None => Some(empty.as_slice()),
+                        };
+                        return collect_slot_candidates(
+                            &sci.source,
+                            LayerSlot::Primary,
+                            component,
+                            None,
+                            child_rows,
+                        );
                     }
                     crate::builder::AddedLayerContent::Authored(layer) => {
+                        let row_mask = facet_cell.and_then(|cell| {
+                            crate::elements::overlay::split_mask_for_cols(
+                                layer.split.as_ref(),
+                                layer.split_col.as_ref(),
+                                cell,
+                            )
+                        });
+                        let mask_indices: Option<Vec<usize>> = row_mask.as_deref().map(|m| {
+                            m.iter()
+                                .enumerate()
+                                .filter_map(|(i, &keep)| keep.then_some(i))
+                                .collect()
+                        });
+                        let child_rows = mask_indices.as_deref();
                         let cont_scale = layer
                             .continuous_color_scale
                             .as_ref()
@@ -475,16 +598,20 @@ fn collect_slot_candidates(
                             .as_ref()
                             .or_else(|| desc.categorical_color_scale_spec());
                         if let Some(ch) = layer.point_color.as_ref() {
-                            if let Some(d) =
-                                color_channel_to_descriptor(ch, component, cont_scale, cat_scale)?
-                            {
+                            if let Some(d) = color_channel_to_descriptor(
+                                ch,
+                                component,
+                                cont_scale,
+                                cat_scale,
+                                child_rows,
+                                desc.get_labels(),
+                            )? {
                                 out.push((ScaleChannel::PointColor, d));
                             }
                         } else if let Some(hue) = layer.hue.as_ref() {
                             if component.is_none() {
-                                let categories = first_seen_categories(
-                                    (0..hue.len()).map(|i| hue.get(i).flatten()),
-                                );
+                                let categories =
+                                    first_seen_keys(hue, child_rows, desc.get_labels());
                                 out.push((
                                     ScaleChannel::PointColor,
                                     ScaleDescriptor::CategoricalColor {
@@ -500,7 +627,7 @@ fn collect_slot_candidates(
                                     if let Some(explicit_dom) = scale.get_domain() {
                                         (Some(explicit_dom), true)
                                     } else {
-                                        (finite_numeric_domain(vals), false)
+                                        (finite_numeric_domain_rows(vals, child_rows), false)
                                     };
                                 out.push((
                                     ScaleChannel::PointSize,
@@ -518,7 +645,7 @@ fn collect_slot_candidates(
                                     if let Some(explicit_dom) = scale.get_domain() {
                                         (Some(explicit_dom), true)
                                     } else {
-                                        (finite_numeric_domain(vals), false)
+                                        (finite_numeric_domain_rows(vals, child_rows), false)
                                     };
                                 out.push((
                                     ScaleChannel::LineWidth,
@@ -548,9 +675,7 @@ fn collect_slot_candidates(
             {
                 if let Some(series) = desc.payload.bar_point_layers[pos].series_values() {
                     if component.is_none() {
-                        let categories = first_seen_categories(
-                            (0..series.len()).map(|i| series.get(i).flatten()),
-                        );
+                        let categories = first_seen_keys(series, None, desc.get_labels());
                         out.push((
                             ScaleChannel::PointColor,
                             ScaleDescriptor::CategoricalColor {
@@ -585,6 +710,12 @@ pub(crate) fn resolve_plot_scale(
     let req_ch = reference.channel();
     let comp = reference.component_index();
 
+    let local_panel = if check_panel {
+        reference.panel().clone()
+    } else {
+        crate::layout::PanelPath::from_steps(reference.panel().steps().get(1..).unwrap_or(&[]))
+    };
+    let facet_cell = facet_cell_from_panel(&local_panel);
     // First ensure component index is checked even when an explicit non-color channel is requested.
     let candidates = match req_ch {
         ScaleChannel::PointSize
@@ -602,9 +733,9 @@ pub(crate) fn resolve_plot_scale(
                     .into(),
                 ));
             }
-            collect_slot_candidates(desc, slot, None)?
+            collect_slot_candidates(desc, slot, None, facet_cell, None)?
         }
-        _ => collect_slot_candidates(desc, slot, comp)?,
+        _ => collect_slot_candidates(desc, slot, comp, facet_cell, None)?,
     };
 
     let matched: Vec<(ScaleChannel, ScaleDescriptor)> = match req_ch {
@@ -660,6 +791,7 @@ pub(crate) fn resolve_plot_scale(
             }
             Ok(ResolvedPlotScale {
                 key: (slot, concrete, comp),
+                scoped_key: (local_panel, slot, concrete, comp),
                 descriptor,
             })
         }
@@ -940,8 +1072,9 @@ impl DisjointSet {
 /// Trained outputs across one or more plots (indexed by `panel_idx`, `0` for standalone `Plot`).
 #[derive(Debug, Default)]
 pub(crate) struct ReconciledScales {
-    pub(crate) numeric_domains: HashMap<(usize, SharedScaleKey), (f64, f64)>,
-    pub(crate) categorical_orders: HashMap<(usize, SharedScaleKey), Vec<String>>,
+    pub(crate) numeric_domains: HashMap<(usize, ScopedScaleKey), (f64, f64)>,
+    pub(crate) categorical_orders: HashMap<(usize, ScopedScaleKey), Vec<crate::data::RawKey>>,
+    pub(crate) full_groups: HashMap<(usize, ScopedScaleKey), usize>,
 }
 
 /// Validate all declared [`ScaleGroup`]s and train final shared numeric domains / categorical
@@ -953,28 +1086,60 @@ pub(crate) fn reconcile_scale_groups<F>(
 where
     F: FnMut(&ScaleRef) -> Result<(usize, ResolvedPlotScale)>,
 {
-    type GlobalKey = (usize, SharedScaleKey);
+    let mut pre = Vec::with_capacity(groups.len());
+    for group in groups {
+        if group.members.len() < 2 {
+            return Err(Error::Data(
+                "scale_group requires at least two ScaleRef members".into(),
+            ));
+        }
+        let mut members = Vec::with_capacity(group.members.len());
+        for m in &group.members {
+            members.push((m.clone(), resolve(m)?));
+        }
+        pre.push((group.share, members));
+    }
+    reconcile_resolved_groups(pre)
+}
+
+pub(crate) type ResolvedScaleGroup = (ScaleShare, Vec<(ScaleRef, (usize, ResolvedPlotScale))>);
+
+pub(crate) fn reconcile_resolved_groups(
+    groups: Vec<ResolvedScaleGroup>,
+) -> Result<ReconciledScales> {
+    type GlobalKey = (usize, ScopedScaleKey);
     let mut node_index: HashMap<GlobalKey, usize> = HashMap::new();
     let mut node_keys: Vec<GlobalKey> = Vec::new();
     let mut node_descs: Vec<ScaleDescriptor> = Vec::new();
     let mut scalar_edges: Vec<(usize, usize)> = Vec::new();
     let mut cat_edges: Vec<(usize, usize)> = Vec::new();
+    let mut full_key_index: HashMap<GlobalKey, usize> = HashMap::new();
+    let mut full_keys: Vec<GlobalKey> = Vec::new();
+    let mut full_edges: Vec<(usize, usize)> = Vec::new();
+
+    let mut intern_full = |gkey: GlobalKey| -> usize {
+        if let Some(&idx) = full_key_index.get(&gkey) {
+            idx
+        } else {
+            let idx = full_keys.len();
+            full_key_index.insert(gkey.clone(), idx);
+            full_keys.push(gkey);
+            idx
+        }
+    };
 
     let mut intern = |gkey: GlobalKey, desc: ScaleDescriptor| -> usize {
         if let Some(&idx) = node_index.get(&gkey) {
             idx
         } else {
             let idx = node_keys.len();
-            node_index.insert(gkey, idx);
+            node_index.insert(gkey.clone(), idx);
             node_keys.push(gkey);
             node_descs.push(desc);
             idx
         }
     };
 
-    // Track per-component numeric domain edges separately so ComponentColorFull expands to
-    // its individual component indices `(slot, channel, Some(i))` and shares seamlessly with
-    // ComponentColorSlice references!
     let mut scalar_key_index: HashMap<GlobalKey, usize> = HashMap::new();
     let mut scalar_keys: Vec<GlobalKey> = Vec::new();
     let mut scalar_vals: Vec<Option<((f64, f64), bool)>> = Vec::new();
@@ -983,26 +1148,25 @@ where
             idx
         } else {
             let idx = scalar_keys.len();
-            scalar_key_index.insert(gkey, idx);
+            scalar_key_index.insert(gkey.clone(), idx);
             scalar_keys.push(gkey);
             scalar_vals.push(dom);
             idx
         }
     };
 
-    for group in groups {
-        if group.members.len() < 2 {
+    for (share, raw_members) in groups {
+        if raw_members.len() < 2 {
             return Err(Error::Data(
                 "scale_group requires at least two ScaleRef members".into(),
             ));
         }
         let mut resolved_members: Vec<(GlobalKey, ScaleDescriptor)> =
-            Vec::with_capacity(group.members.len());
-        let mut seen_in_group: HashSet<GlobalKey> = HashSet::with_capacity(group.members.len());
-        for m in &group.members {
-            let (panel_idx, res) = resolve(m)?;
-            let gkey = (panel_idx, res.key);
-            if !seen_in_group.insert(gkey) {
+            Vec::with_capacity(raw_members.len());
+        let mut seen_in_group: HashSet<GlobalKey> = HashSet::with_capacity(raw_members.len());
+        for (m, (panel_idx, res)) in raw_members {
+            let gkey = (panel_idx, res.scoped_key);
+            if !seen_in_group.insert(gkey.clone()) {
                 return Err(Error::Data(
                     format!("scale_group repeats resolved member {m:?}").into(),
                 ));
@@ -1013,13 +1177,20 @@ where
             for j in (i + 1)..resolved_members.len() {
                 let (_, da) = &resolved_members[i];
                 let (_, db) = &resolved_members[j];
-                match group.share {
+                match share {
                     ScaleShare::Full => check_full_pair_compat(da, db)?,
                     ScaleShare::Domain => check_domain_pair_compat(da, db)?,
                 }
             }
         }
-        let first_key = resolved_members[0].0;
+        if share == ScaleShare::Full {
+            let fa = intern_full(resolved_members[0].0.clone());
+            for (gk, _) in resolved_members.iter().skip(1) {
+                let fb = intern_full(gk.clone());
+                full_edges.push((fa, fb));
+            }
+        }
+        let first_key = resolved_members[0].0.clone();
         let first_desc = resolved_members[0].1.clone();
         match &first_desc {
             ScaleDescriptor::CategoricalColor { .. } => {
@@ -1037,7 +1208,15 @@ where
                 let arity = d0.len();
                 let mut first_nodes = Vec::with_capacity(arity);
                 for i in 0..arity {
-                    let ck = (first_key.0, (first_key.1 .0, first_key.1 .1, Some(i)));
+                    let ck = (
+                        first_key.0,
+                        (
+                            first_key.1 .0.clone(),
+                            first_key.1 .1,
+                            first_key.1 .2,
+                            Some(i),
+                        ),
+                    );
                     first_nodes.push(intern_scalar(ck, d0[i].map(|d| (d, e0[i]))));
                 }
                 for (gk, d) in resolved_members.into_iter().skip(1) {
@@ -1046,9 +1225,25 @@ where
                     } = d
                     {
                         for i in 0..arity {
-                            let ck = (gk.0, (gk.1 .0, gk.1 .1, Some(i)));
+                            let ck = (gk.0, (gk.1 .0.clone(), gk.1 .1, gk.1 .2, Some(i)));
                             let bn = intern_scalar(ck, domains[i].map(|dom| (dom, explicits[i])));
                             scalar_edges.push((first_nodes[i], bn));
+                            if share == ScaleShare::Full {
+                                let fc0 = intern_full((
+                                    first_key.0,
+                                    (
+                                        first_key.1 .0.clone(),
+                                        first_key.1 .1,
+                                        first_key.1 .2,
+                                        Some(i),
+                                    ),
+                                ));
+                                let fcb = intern_full((
+                                    gk.0,
+                                    (gk.1 .0.clone(), gk.1 .1, gk.1 .2, Some(i)),
+                                ));
+                                full_edges.push((fc0, fcb));
+                            }
                         }
                     }
                 }
@@ -1064,6 +1259,16 @@ where
     }
 
     let mut out = ReconciledScales::default();
+
+    if !full_keys.is_empty() {
+        let mut dsu = DisjointSet::new(full_keys.len());
+        for &(a, b) in &full_edges {
+            dsu.union(a, b);
+        }
+        for (i, gkey) in full_keys.into_iter().enumerate() {
+            out.full_groups.insert(gkey, dsu.find(i));
+        }
+    }
 
     // Train scalar connected components.
     if !scalar_keys.is_empty() {
@@ -1100,13 +1305,14 @@ where
             }
             if let Some(resolved) = explicit_dom.or(auto_union) {
                 for &idx in members {
-                    out.numeric_domains.insert(scalar_keys[idx], resolved);
+                    out.numeric_domains
+                        .insert(scalar_keys[idx].clone(), resolved);
                 }
             }
         }
     }
 
-    // Train categorical connected components (stable declaration/first-seen union).
+    // Train categorical connected components (stable declaration/first-seen RawKey union).
     if !node_keys.is_empty() {
         let mut dsu = DisjointSet::new(node_keys.len());
         for &(a, b) in &cat_edges {
@@ -1117,12 +1323,11 @@ where
             buckets.entry(dsu.find(i)).or_default().push(i);
         }
         for members in buckets.values() {
-            let mut union_order: Vec<String> = Vec::new();
-            let mut seen: HashSet<String> = HashSet::new();
+            let mut union_order: Vec<crate::data::RawKey> = Vec::new();
             for &idx in members {
                 if let ScaleDescriptor::CategoricalColor { categories, .. } = &node_descs[idx] {
                     for cat in categories {
-                        if seen.insert(cat.clone()) {
+                        if !union_order.contains(cat) {
                             union_order.push(cat.clone());
                         }
                     }
@@ -1130,7 +1335,7 @@ where
             }
             for &idx in members {
                 out.categorical_orders
-                    .insert(node_keys[idx], union_order.clone());
+                    .insert(node_keys[idx].clone(), union_order.clone());
             }
         }
     }
@@ -1151,8 +1356,10 @@ pub(crate) fn refresh_plot_scale_groups(desc: &mut PlotDescription) -> Result<()
     })?;
     let payload = desc.payload_mut();
     payload.shared_channel_domains.clear();
-    for ((_, key), dom) in reconciled.numeric_domains {
-        payload.shared_channel_domains.insert(key, dom);
+    for ((_, (panel, slot, ch, comp)), dom) in reconciled.numeric_domains {
+        if panel.steps().is_empty() {
+            payload.shared_channel_domains.insert((slot, ch, comp), dom);
+        }
     }
     Ok(())
 }

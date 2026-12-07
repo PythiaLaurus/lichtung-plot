@@ -1126,8 +1126,16 @@ fn project(
                 },
             );
             let line_width_spec = chart.line_width_spec().map(|(vals, scale)| {
-                let dom = chart
-                    .shared_channel_domain(crate::scales::ScaleChannel::LineWidth)
+                let dom = context
+                    .registered
+                    .scope
+                    .scales
+                    .numeric_domain(
+                        crate::elements::LayerSlot::Primary,
+                        crate::scales::ScaleChannel::LineWidth,
+                        None,
+                    )
+                    .or_else(|| chart.shared_channel_domain(crate::scales::ScaleChannel::LineWidth))
                     .or_else(|| scale.get_domain())
                     .or_else(|| {
                         crate::orchestrator::coordinates_extras::finite_numeric_domain(vals)
@@ -1287,8 +1295,16 @@ fn project(
             },
         );
         let line_width_spec = chart.line_width_spec().map(|(vals, scale)| {
-            let dom = chart
-                .shared_channel_domain(crate::scales::ScaleChannel::LineWidth)
+            let dom = context
+                .registered
+                .scope
+                .scales
+                .numeric_domain(
+                    crate::elements::LayerSlot::Primary,
+                    crate::scales::ScaleChannel::LineWidth,
+                    None,
+                )
+                .or_else(|| chart.shared_channel_domain(crate::scales::ScaleChannel::LineWidth))
                 .or_else(|| scale.get_domain())
                 .or_else(|| crate::orchestrator::coordinates_extras::finite_numeric_domain(vals))
                 .unwrap_or((0.0, 1.0));

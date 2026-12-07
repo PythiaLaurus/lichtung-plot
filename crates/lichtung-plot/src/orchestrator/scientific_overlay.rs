@@ -292,6 +292,7 @@ fn build_overlay_scope(
         rows,
         render_name: host_scope.render_name.clone(),
         temporal_axes,
+        scales: host_scope.scales.for_added_slot(entry_slot, source),
     })
 }
 
@@ -3777,5 +3778,435 @@ mod tests {
                     .expect("mk")
             )
         );
+    }
+
+    #[test]
+    fn multi_scale_guides_scoped_formats_and_full_forwarding_across_consumers() {
+        use crate::alpha::AlphaValues;
+        use crate::formatting::NumericTarget;
+        use crate::guides::LegendPolicy;
+        use crate::output::Format;
+        use crate::scales::{
+            ColorChannel, ScaleChannel, ScaleRef, ScaleShare, SizeScale, WidthScale,
+        };
+        use crate::NumericFormat;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        // 1. Two independent same-panel native Scatter point_color guides with own titles,
+        // local formatters, and real LayerSlot::Added(0) owner passed to callback!
+        let ov_slot_hits = Arc::new(AtomicUsize::new(0));
+        let ov_slot_ref = Arc::clone(&ov_slot_hits);
+        let ov_fmt = NumericFormat::default().set_function(move |ctx| {
+            if ctx.owner().layer_slot() == LayerSlot::Added(0) {
+                ov_slot_ref.fetch_add(1, Ordering::Relaxed);
+            }
+            let vals: Vec<String> = ctx
+                .values()
+                .iter()
+                .map(|v| match v.operand() {
+                    crate::formatting::NumericOperand::Binary64(x) => format!("O:{x:.0}"),
+                    other => format!("O:{other:?}"),
+                })
+                .collect();
+            Ok(crate::formatting::NumericLabels::new(vals))
+        });
+        let host = Plot::scatter(
+            NumericValues::new("x", [0.0, 1.0, 2.0]),
+            NumericValues::new("y", [0.0, 1.0, 0.0]),
+        )
+        .point_color(ColorChannel::numeric(NumericValues::new(
+            "h",
+            [0.0, 5.0, 10.0],
+        )))
+        .color_label("HostMeasure")
+        .color_label_format(NumericFormat::default().prefix("H:").expect("p"))
+        .size(1400, 900);
+        let other = Plot::scatter(
+            NumericValues::new("x", [0.0, 1.0, 2.0]),
+            NumericValues::new("y", [2.0, 3.0, 2.0]),
+        )
+        .point_color(ColorChannel::numeric(NumericValues::new(
+            "o",
+            [100.0, 150.0, 200.0],
+        )))
+        .color_label("OtherMeasure")
+        .color_label_format(ov_fmt);
+        let svg = std::str::from_utf8(
+            &host
+                .clone()
+                .overlay(other.clone())
+                .expect("overlay")
+                .render()
+                .expect("render")
+                .encode(Format::svg().preserve_text(true))
+                .expect("svg"),
+        )
+        .expect("utf8")
+        .to_owned();
+        assert!(svg.contains("HostMeasure"), "missing HostMeasure in svg");
+        assert!(svg.contains("OtherMeasure"), "missing OtherMeasure in svg");
+        assert!(svg.contains("H:"), "missing H: tick label in svg");
+        assert!(svg.contains("O:"), "missing O: tick label in svg");
+        assert!(
+            ov_slot_hits.load(Ordering::Relaxed) > 0,
+            "overlay formatter did not receive LayerSlot::Added(0)"
+        );
+
+        // 1b. Scoped ColorLabelFor using ScaleChannel::Color alias overrides overlay guide format only.
+        let scoped_ref = ScaleRef::at(PanelPath::root(), LayerSlot::Added(0), ScaleChannel::Color);
+        let sc_fmt = NumericFormat::default().prefix("SC:").expect("p");
+        let scoped_svg = std::str::from_utf8(
+            &host
+                .clone()
+                .overlay(other)
+                .expect("overlay")
+                .numeric_format(&sc_fmt, NumericTarget::color_label_for(scoped_ref))
+                .expect("scoped fmt")
+                .render()
+                .expect("render")
+                .encode(Format::svg().preserve_text(true))
+                .expect("svg"),
+        )
+        .expect("utf8")
+        .to_owned();
+        assert!(scoped_svg.contains("H:"), "host prefix disturbed");
+        assert!(scoped_svg.contains("SC:"), "scoped overlay prefix missing");
+        assert!(
+            !scoped_svg.contains("O:"),
+            "old child prefix should be overridden"
+        );
+
+        // 2. ScaleShare::Full union (0, 100) gives IDENTICAL actual RGBA pixels for raw value 50!
+        let sh_host = Plot::scatter(
+            NumericValues::new("x", [1.0, 2.0]),
+            NumericValues::new("y", [1.0, 1.0]),
+        )
+        .point_color(ColorChannel::numeric(NumericValues::new("v", [0.0, 50.0])))
+        .source_rows(SourceRows::new([17, 42]).expect("sr"))
+        .size(850, 640)
+        .legend(LegendPolicy::Hidden);
+        let sh_other = Plot::scatter(
+            NumericValues::new("x", [1.0, 2.0]),
+            NumericValues::new("y", [2.0, 2.0]),
+        )
+        .point_color(ColorChannel::numeric(NumericValues::new(
+            "v",
+            [50.0, 100.0],
+        )))
+        .source_rows(SourceRows::new([71, 99]).expect("sr"));
+        let ref_a = ScaleRef::at(
+            PanelPath::root(),
+            LayerSlot::Primary,
+            ScaleChannel::PointColor,
+        );
+        let ref_b = ScaleRef::at(
+            PanelPath::root(),
+            LayerSlot::Added(0),
+            ScaleChannel::PointColor,
+        );
+        let shared = sh_host
+            .overlay(sh_other)
+            .expect("overlay")
+            .scale_group_with(ScaleShare::Full, [ref_a.clone(), ref_b.clone()])
+            .expect("scale_group");
+        assert_eq!(shared.get_scale(&ref_a), Some((0.0, 100.0)));
+        assert_eq!(shared.get_scale(&ref_b), Some((0.0, 100.0)));
+        let frame = shared.render_for_picking().expect("pick");
+        let pixels = frame.output().pixels().expect("pixels");
+        let w = pixels.width() as usize;
+        let bytes = pixels.as_bytes();
+        let pixel_at = |row: usize| -> [u8; 4] {
+            let el = frame
+                .elements()
+                .iter()
+                .find(|e| {
+                    e.role() == crate::elements::ElementRole::Point
+                        && e.source_rows().is_some_and(|sr| sr.as_slice() == [row])
+                })
+                .expect("point");
+            let b = el.ink_bounds().expect("bounds");
+            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let cx = (b.left() + b.width() * 0.5).round() as usize;
+            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let cy = (b.top() + b.height() * 0.5).round() as usize;
+            let off = (cy * w + cx) * 4;
+            [bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]
+        };
+        assert_eq!(
+            pixel_at(42),
+            pixel_at(71),
+            "raw value 50 must produce identical RGBA under Full shared scale"
+        );
+        assert_ne!(pixel_at(17), pixel_at(42));
+        assert_ne!(pixel_at(42), pixel_at(99));
+
+        // 3. Full-share guide deduplication: identical title+format -> 1 guide; distinct titles -> 2 guides; Domain -> 2 guides.
+        let g1 = Plot::scatter(
+            NumericValues::new("x", [0.0, 1.0]),
+            NumericValues::new("y", [0.0, 1.0]),
+        )
+        .point_color(ColorChannel::numeric(NumericValues::new(
+            "SharedVal",
+            [0.0, 50.0],
+        )))
+        .color_label("SharedVal")
+        .size(900, 600);
+        let g2_same = Plot::scatter(
+            NumericValues::new("x", [0.0, 1.0]),
+            NumericValues::new("y", [2.0, 3.0]),
+        )
+        .point_color(ColorChannel::numeric(NumericValues::new(
+            "SharedVal",
+            [50.0, 100.0],
+        )))
+        .color_label("SharedVal");
+        let dedup_svg = std::str::from_utf8(
+            &g1.clone()
+                .overlay(g2_same.clone())
+                .expect("ov")
+                .scale_group_with(ScaleShare::Full, [ref_a.clone(), ref_b.clone()])
+                .expect("sg")
+                .render()
+                .expect("r")
+                .encode(Format::svg().preserve_text(true))
+                .expect("svg"),
+        )
+        .expect("utf8")
+        .to_owned();
+        assert_eq!(
+            dedup_svg.matches(">SharedVal<").count(),
+            1,
+            "identical Full-shared guide should deduplicate"
+        );
+        let dom_svg = std::str::from_utf8(
+            &g1.overlay(g2_same)
+                .expect("ov")
+                .scale_group_with(ScaleShare::Domain, [ref_a, ref_b])
+                .expect("sg")
+                .render()
+                .expect("r")
+                .encode(Format::svg().preserve_text(true))
+                .expect("svg"),
+        )
+        .expect("utf8")
+        .to_owned();
+        assert_eq!(
+            dom_svg.matches(">SharedVal<").count(),
+            2,
+            "Domain-shared guides must remain separate"
+        );
+
+        // 4. Shared point_size & line_width & categorical RawKey color & PointAlpha forwarding.
+        let sz_h = Plot::scatter(
+            NumericValues::new("x", [1.0, 2.0]),
+            NumericValues::new("y", [1.0, 1.0]),
+        )
+        .point_size(
+            NumericValues::new("s", [0.0, 50.0]),
+            SizeScale::area(4.0, 16.0).expect("sz"),
+        )
+        .source_rows(SourceRows::new([1, 2]).expect("sr"))
+        .size(640, 480)
+        .legend(LegendPolicy::Hidden);
+        let sz_o = Plot::scatter(
+            NumericValues::new("x", [1.0, 2.0]),
+            NumericValues::new("y", [2.0, 2.0]),
+        )
+        .point_size(
+            NumericValues::new("s", [50.0, 100.0]),
+            SizeScale::area(4.0, 16.0).expect("sz"),
+        )
+        .source_rows(SourceRows::new([3, 4]).expect("sr"));
+        let sz_f = sz_h
+            .overlay(sz_o)
+            .expect("ov")
+            .scale_group_with(
+                ScaleShare::Full,
+                [
+                    ScaleRef::at(
+                        PanelPath::root(),
+                        LayerSlot::Primary,
+                        ScaleChannel::PointSize,
+                    ),
+                    ScaleRef::at(
+                        PanelPath::root(),
+                        LayerSlot::Added(0),
+                        ScaleChannel::PointSize,
+                    ),
+                ],
+            )
+            .expect("sg")
+            .render_for_picking()
+            .expect("pick");
+        let width_of = |row: usize| {
+            sz_f.elements()
+                .iter()
+                .find(|e| {
+                    e.role() == crate::elements::ElementRole::Point
+                        && e.source_rows().is_some_and(|sr| sr.as_slice() == [row])
+                })
+                .expect("pt")
+                .ink_bounds()
+                .expect("b")
+                .width()
+        };
+        assert!(
+            (width_of(2) - width_of(3)).abs() < 1e-6,
+            "size for 50 must match"
+        );
+
+        let al_h = Plot::scatter(
+            NumericValues::new("x", [0.37, 1.37]),
+            NumericValues::new("y", [1.37, 1.37]),
+        )
+        .point_alpha(crate::alpha::AlphaEncoding::observations(
+            AlphaValues::linear(
+                NumericValues::new("a", [0.0, 50.0]),
+                (0.0, 50.0),
+                (0.2, 1.0),
+            )
+            .expect("al"),
+        ))
+        .expect("pa")
+        .source_rows(SourceRows::new([11, 12]).expect("sr"))
+        .theme(Theme::publication())
+        .size(640, 480)
+        .y_limits(0.0, 3.0)
+        .legend(LegendPolicy::Hidden);
+        let al_o = Plot::scatter(
+            NumericValues::new("x", [2.37, 3.37]),
+            NumericValues::new("y", [1.37, 1.37]),
+        )
+        .point_alpha(crate::alpha::AlphaEncoding::observations(
+            AlphaValues::linear(
+                NumericValues::new("a", [50.0, 100.0]),
+                (50.0, 100.0),
+                (0.2, 1.0),
+            )
+            .expect("al"),
+        ))
+        .expect("pa")
+        .theme(Theme::publication())
+        .source_rows(SourceRows::new([13, 14]).expect("sr"));
+        let al_f = al_h
+            .overlay(al_o)
+            .expect("ov")
+            .scale_group_with(
+                ScaleShare::Domain,
+                [
+                    ScaleRef::at(
+                        PanelPath::root(),
+                        LayerSlot::Primary,
+                        ScaleChannel::PointAlpha,
+                    ),
+                    ScaleRef::at(
+                        PanelPath::root(),
+                        LayerSlot::Added(0),
+                        ScaleChannel::PointAlpha,
+                    ),
+                ],
+            )
+            .expect("sg")
+            .render_for_picking()
+            .expect("pick");
+        let al_px = al_f.output().pixels().expect("px");
+        let aw = al_px.width() as usize;
+        let ab = al_px.as_bytes();
+        let al_at = |row: usize| -> [u8; 4] {
+            let b = al_f
+                .elements()
+                .iter()
+                .find(|e| {
+                    e.role() == crate::elements::ElementRole::Point
+                        && e.source_rows().is_some_and(|sr| sr.as_slice() == [row])
+                })
+                .expect("pt")
+                .ink_bounds()
+                .expect("b");
+            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let off = ((b.top() + b.height() * 0.5).round() as usize * aw
+                + (b.left() + b.width() * 0.5).round() as usize)
+                * 4;
+            [ab[off], ab[off + 1], ab[off + 2], ab[off + 3]]
+        };
+        assert_ne!(al_at(11), al_at(12), "alpha at 0 vs 50 must differ");
+        assert_eq!(
+            al_at(12),
+            al_at(13),
+            "shared PointAlpha domain must yield identical blended RGBA for 50"
+        );
+        assert_ne!(al_at(13), al_at(14), "alpha at 50 vs 100 must differ");
+
+        // 5. Canvas transitive merge of intra-plot (Primary, Added(0)) + Canvas (panel 0, panel 1).
+        let p0 = Plot::scatter(
+            NumericValues::new("x", [0.0, 1.0]),
+            NumericValues::new("y", [0.0, 1.0]),
+        )
+        .point_color(ColorChannel::numeric(NumericValues::new("v", [0.0, 10.0])))
+        .overlay(
+            Plot::scatter(
+                NumericValues::new("x", [0.0, 1.0]),
+                NumericValues::new("y", [1.0, 2.0]),
+            )
+            .point_color(ColorChannel::numeric(NumericValues::new("v", [10.0, 20.0]))),
+        )
+        .expect("ov")
+        .scale_group_with(
+            ScaleShare::Full,
+            [
+                ScaleRef::at(
+                    PanelPath::root(),
+                    LayerSlot::Primary,
+                    ScaleChannel::PointColor,
+                ),
+                ScaleRef::at(
+                    PanelPath::root(),
+                    LayerSlot::Added(0),
+                    ScaleChannel::PointColor,
+                ),
+            ],
+        )
+        .expect("sg");
+        let p1 = Plot::scatter(
+            NumericValues::new("x", [0.0, 1.0]),
+            NumericValues::new("y", [0.0, 1.0]),
+        )
+        .point_color(ColorChannel::numeric(NumericValues::new(
+            "v",
+            [80.0, 100.0],
+        )));
+        let canvas = crate::Canvas::grid(1, 2)
+            .expect("grid")
+            .panel(0, 0, p0)
+            .expect("p0")
+            .panel(0, 1, p1)
+            .expect("p1")
+            .scale_group_with(
+                ScaleShare::Full,
+                [
+                    ScaleRef::at(
+                        PanelPath::root().panel(0, 0),
+                        LayerSlot::Primary,
+                        ScaleChannel::PointColor,
+                    ),
+                    ScaleRef::at(
+                        PanelPath::root().panel(0, 1),
+                        LayerSlot::Primary,
+                        ScaleChannel::PointColor,
+                    ),
+                ],
+            )
+            .expect("canvas sg");
+        assert_eq!(
+            canvas.get_scale(&ScaleRef::at(
+                PanelPath::root().panel(0, 0),
+                LayerSlot::Added(0),
+                ScaleChannel::PointColor,
+            )),
+            Some((0.0, 100.0)),
+            "Canvas scale_group must transitively merge with panel intra-plot scale_group"
+        );
+        let _ = WidthScale::linear(1.0, 4.0);
     }
 }

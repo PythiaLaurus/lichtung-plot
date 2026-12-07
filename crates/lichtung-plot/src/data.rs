@@ -484,6 +484,12 @@ impl<'src, 'op> PlotData<'src, 'op> {
             .unwrap_or(local_row)
     }
 
+    pub(crate) const fn scales(
+        self,
+    ) -> &'op crate::orchestrator::registration::EffectiveScaleOverrides {
+        &self.scope.scales
+    }
+
     /// Alpha arrays align with complete original input slots, not public row IDs.
     pub(crate) fn observation_alpha(
         self,
@@ -495,7 +501,22 @@ impl<'src, 'op> PlotData<'src, 'op> {
                 format!("alpha local row {local_row} is outside the selected input").into(),
             ));
         }
-        alpha.observation(self.row_index(local_row), self.source_row(local_row))
+        let shared = alpha.target().and_then(|target| {
+            let ch = match target {
+                crate::alpha::AlphaTarget::Point => crate::scales::ScaleChannel::PointAlpha,
+                crate::alpha::AlphaTarget::Line => crate::scales::ScaleChannel::LineAlpha,
+                crate::alpha::AlphaTarget::Fill => crate::scales::ScaleChannel::FillAlpha,
+            };
+            self.scope
+                .scales
+                .numeric_domain(crate::elements::LayerSlot::Primary, ch, None)
+                .or_else(|| self.source.shared_channel_domain(ch))
+        });
+        alpha.observation_with_domain(
+            self.row_index(local_row),
+            self.source_row(local_row),
+            shared,
+        )
     }
 }
 

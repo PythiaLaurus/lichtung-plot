@@ -367,9 +367,15 @@ impl PreparedScatter {
         let order = self.group_order(binding)?;
         let map = self.resolved_colors(binding, theme, data.source_resources())?;
 
+        let scope_scales = data.scales();
         let size_channel = chart.point_size_spec().map(|(vals, scale)| {
-            let dom = chart
-                .shared_channel_domain(crate::scales::ScaleChannel::PointSize)
+            let dom = scope_scales
+                .numeric_domain(
+                    crate::elements::LayerSlot::Primary,
+                    crate::scales::ScaleChannel::PointSize,
+                    None,
+                )
+                .or_else(|| chart.shared_channel_domain(crate::scales::ScaleChannel::PointSize))
                 .or_else(|| scale.get_domain())
                 .or_else(|| crate::orchestrator::coordinates_extras::finite_numeric_domain(vals))
                 .unwrap_or((0.0, 1.0));
@@ -445,8 +451,11 @@ impl PreparedScatter {
                 for v in values.iter().flatten() {
                     selection.get_normalization().validate_input(v)?;
                 }
-                let dom = crate::orchestrator::coordinates_extras::resolve_scatter_color_domain(
-                    chart, values, &selection,
+                let dom = crate::orchestrator::coordinates_extras::resolve_scatter_color_domain_in(
+                    chart,
+                    Some(scope_scales),
+                    values,
+                    &selection,
                 )?;
                 Some(crate::theme::ContinuousColors::selected(dom, &selection)?)
             }
@@ -461,11 +470,20 @@ impl PreparedScatter {
                 let slices: Vec<&[Option<f64>]> = raw_cols.iter().map(Vec::as_slice).collect();
                 let mut domains = scale.train_domains(&slices)?;
                 for (idx, dom) in domains.iter_mut().enumerate() {
-                    if let Some(shared) = chart.shared_channel_domain_for(
-                        crate::elements::LayerSlot::Primary,
-                        crate::scales::ScaleChannel::PointColor,
-                        Some(idx),
-                    ) {
+                    if let Some(shared) = scope_scales
+                        .numeric_domain(
+                            crate::elements::LayerSlot::Primary,
+                            crate::scales::ScaleChannel::PointColor,
+                            Some(idx),
+                        )
+                        .or_else(|| {
+                            chart.shared_channel_domain_for(
+                                crate::elements::LayerSlot::Primary,
+                                crate::scales::ScaleChannel::PointColor,
+                                Some(idx),
+                            )
+                        })
+                    {
                         *dom = shared;
                     }
                 }
@@ -473,42 +491,63 @@ impl PreparedScatter {
             }
             _ => None,
         };
-        let resolved_categorical_color: Option<std::collections::HashMap<String, crate::Color>> =
-            match color_channel {
-                Some(crate::scales::ColorChannel::Categorical(cats)) => {
-                    let mut order: Vec<String> = Vec::new();
-                    let mut seen: std::collections::HashSet<String> =
-                        std::collections::HashSet::new();
-                    for label in cats.iter().flatten() {
-                        if seen.insert(label.to_string()) {
-                            order.push(label.to_string());
+        let resolved_categorical_color: Option<
+            std::collections::HashMap<crate::data::RawKey, crate::Color>,
+        > = match color_channel {
+            Some(crate::scales::ColorChannel::Categorical(cats)) => {
+                let mut order: Vec<crate::data::RawKey> = Vec::new();
+                if let Some(shared_order) = scope_scales.categorical_order(
+                    crate::elements::LayerSlot::Primary,
+                    crate::scales::ScaleChannel::PointColor,
+                    None,
+                ) {
+                    for k in shared_order {
+                        if !order.contains(k) {
+                            order.push(k.clone());
                         }
                     }
-                    let explicit_cat = chart.categorical_color_scale_spec();
-                    let palette = explicit_cat
-                        .and_then(crate::theme::CategoricalColorScale::palette)
-                        .map(crate::theme::QualitativePalette::colors);
-                    let mapping = explicit_cat.and_then(crate::theme::CategoricalColorScale::map);
-                    let count = order.len().max(1);
-                    let acc = AccentColors::resolve(theme.marks.get_accents(), count)?;
-                    let mut table = std::collections::HashMap::with_capacity(order.len());
-                    for (idx, label) in order.into_iter().enumerate() {
-                        let col = if let Some((_, c)) =
-                            mapping.and_then(|m| m.entries().find(|&(k, _)| k == label.as_str()))
-                        {
-                            crate::Color::from(c)
-                        } else if let Some(seeds) = palette.filter(|s| !s.is_empty()) {
-                            crate::Color::from(seeds[idx % seeds.len()])
-                        } else {
-                            let (r, g, b) = acc.color(idx)?;
-                            crate::Color::rgb(r, g, b)
-                        };
-                        table.insert(label, col);
-                    }
-                    Some(table)
                 }
-                _ => None,
-            };
+                for i in 0..cats.len() {
+                    if let Some(key) = cats.key_at(i).or_else(|| {
+                        cats.get(i)
+                            .flatten()
+                            .map(|raw| chart.resolve_level_key(Some(cats), raw))
+                    }) {
+                        if !order.contains(&key) {
+                            order.push(key);
+                        }
+                    }
+                }
+                let explicit_cat = chart.categorical_color_scale_spec();
+                let palette = explicit_cat
+                    .and_then(crate::theme::CategoricalColorScale::palette)
+                    .map(crate::theme::QualitativePalette::colors);
+                let mapping = explicit_cat.and_then(crate::theme::CategoricalColorScale::map);
+                let count = order.len().max(1);
+                let acc = AccentColors::resolve(theme.marks.get_accents(), count)?;
+                let mut table = std::collections::HashMap::with_capacity(order.len());
+                for (idx, key) in order.into_iter().enumerate() {
+                    let mapped = mapping.and_then(|m| {
+                        let key_str = match &key {
+                            crate::data::RawKey::String(s) => Some(s.as_str()),
+                            _ => None,
+                        };
+                        key_str.and_then(|ks| m.entries().find(|&(k, _)| k == ks).map(|(_, c)| c))
+                    });
+                    let col = if let Some(c) = mapped {
+                        crate::Color::from(c)
+                    } else if let Some(seeds) = palette.filter(|s| !s.is_empty()) {
+                        crate::Color::from(seeds[idx % seeds.len()])
+                    } else {
+                        let (r, g, b) = acc.color(idx)?;
+                        crate::Color::rgb(r, g, b)
+                    };
+                    table.insert(key, col);
+                }
+                Some(table)
+            }
+            _ => None,
+        };
         let accent = self
             .groups
             .iter()
@@ -611,10 +650,15 @@ impl PreparedScatter {
                             }
                         }
                         crate::scales::ColorChannel::Categorical(cats) => {
-                            if let Some(Some(label)) = cats.get(point.row) {
+                            let key = cats.key_at(point.row).or_else(|| {
+                                cats.get(point.row)
+                                    .flatten()
+                                    .map(|raw| chart.resolve_level_key(Some(cats), raw))
+                            });
+                            if let Some(key) = key {
                                 if let Some(col) = resolved_categorical_color
                                     .as_ref()
-                                    .and_then(|t| t.get(label))
+                                    .and_then(|t| t.get(&key))
                                 {
                                     pt_style.color = *col;
                                 }

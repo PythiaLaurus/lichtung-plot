@@ -16,6 +16,18 @@ use crate::{
 };
 
 impl<K: crate::kind::Marker> Plot<K> {
+    /// Active numeric layer slot IDs owned by attached authored and scientific layers.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn active_added_layer_slots(&self) -> Vec<usize> {
+        self.description
+            .payload
+            .added_layers
+            .iter()
+            .map(|e| e.slot)
+            .collect()
+    }
+
     /// Replace the complete format of one actual numeric consumer.
     ///
     /// Unlike the exact-family convenience methods, a dynamically selected
@@ -54,8 +66,42 @@ impl<K: crate::kind::Marker> Plot<K> {
         Ok(self.description.numeric_format_spec(target))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single exhaustive NumericTarget dispatch normalizing primary and scoped color format slots"
+    )]
     fn with_numeric_format(mut self, target: NumericTarget, format: Option<NumericFormat>) -> Self {
         use crate::numeric::target::Target;
+        let kind = self.description.kind();
+        let primary_color_ch = if kind == crate::spec::PlotKind::Heatmap {
+            crate::scales::ScaleChannel::FillColor
+        } else {
+            crate::scales::ScaleChannel::PointColor
+        };
+        if let Target::ColorLabelFor(scale_ref) = target.0 {
+            let norm = self.description.normalize_color_scale_ref(&scale_ref);
+            let is_root_primary_scalar = norm.panel().steps().is_empty()
+                && norm.slot() == crate::elements::LayerSlot::Primary
+                && norm.channel() == primary_color_ch
+                && norm.component_index().is_none();
+            let payload = self.description.payload_mut();
+            payload.scale_color_formats.remove(&scale_ref);
+            payload.scale_color_formats.remove(&norm);
+            if is_root_primary_scalar {
+                let alias_primary = crate::scales::ScaleRef::at(
+                    crate::layout::PanelPath::root(),
+                    crate::elements::LayerSlot::Primary,
+                    crate::scales::ScaleChannel::Color,
+                );
+                payload.scale_color_formats.remove(&alias_primary);
+                payload.color_label_format = format.map(std::sync::Arc::new);
+            } else if let Some(format) = format {
+                payload
+                    .scale_color_formats
+                    .insert(norm, std::sync::Arc::new(format));
+            }
+            return self;
+        }
         let payload = self.description.payload_mut();
         let slot = match target.0 {
             Target::XTick => &mut payload.axes[0].format,
@@ -99,17 +145,22 @@ impl<K: crate::kind::Marker> Plot<K> {
                 }
                 return self;
             }
-            Target::ColorLabel => &mut payload.color_label_format,
-            Target::ColorLabelFor(scale_ref) => {
-                if let Some(format) = format {
-                    payload
-                        .scale_color_formats
-                        .insert(scale_ref, std::sync::Arc::new(format));
-                } else {
-                    payload.scale_color_formats.remove(&scale_ref);
-                }
-                return self;
+            Target::ColorLabel => {
+                let root_primary = crate::scales::ScaleRef::at(
+                    crate::layout::PanelPath::root(),
+                    crate::elements::LayerSlot::Primary,
+                    primary_color_ch,
+                );
+                let alias_primary = crate::scales::ScaleRef::at(
+                    crate::layout::PanelPath::root(),
+                    crate::elements::LayerSlot::Primary,
+                    crate::scales::ScaleChannel::Color,
+                );
+                payload.scale_color_formats.remove(&root_primary);
+                payload.scale_color_formats.remove(&alias_primary);
+                &mut payload.color_label_format
             }
+            Target::ColorLabelFor(_) => unreachable!("handled above"),
             Target::PointSizeLabel => &mut payload.point_size_label_format,
             Target::LineWidthLabel => &mut payload.line_width_label_format,
             Target::CellValue => &mut payload.cell_value_format,
@@ -1453,8 +1504,10 @@ impl<K: crate::kind::Marker> Plot<K> {
         let payload = self.description.payload_mut();
         payload.scale_groups = staged;
         payload.shared_channel_domains.clear();
-        for ((_, key), dom) in reconciled.numeric_domains {
-            payload.shared_channel_domains.insert(key, dom);
+        for ((_, (panel, slot, ch, comp)), dom) in reconciled.numeric_domains {
+            if panel.steps().is_empty() {
+                payload.shared_channel_domains.insert((slot, ch, comp), dom);
+            }
         }
         Ok(self)
     }

@@ -755,7 +755,22 @@ pub(crate) fn prepare_plot<'src>(
         &mut registry.panels,
         &composition,
     )?;
+    let reconciled_scales = if source.scale_groups_spec().is_empty() {
+        crate::scales::resolve::ReconciledScales::default()
+    } else {
+        crate::scales::resolve::reconcile_scale_groups(source.scale_groups_spec(), |sref| {
+            crate::scales::resolve::resolve_plot_scale(source, sref, true).map(|r| (0, r))
+        })?
+    };
     for panel in &mut registry.panels {
+        let local_panel = panel.scope.local_panel_path();
+        panel.scope.scales =
+            crate::orchestrator::registration::EffectiveScaleOverrides::from_reconciled(
+                &reconciled_scales,
+                0,
+                &local_panel,
+                source,
+            );
         crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
             panel, resources,
         )?;
