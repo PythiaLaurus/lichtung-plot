@@ -11,10 +11,10 @@ from __future__ import annotations
 import pandas as pd
 import polars as pl
 
-from lichtung_plot import Canvas, Color, NumericFormat, bar, beeswarm, col, cols, heatmap, line_path, matrix, scatter
+from lichtung_plot import Canvas, Color, NumericFormat, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter
 from lichtung_plot.plots import Beeswarm, Heatmap, LinePath, Matrix
 from lichtung_plot.data import Wide
-from lichtung_plot.scales import Alpha, AlphaValues
+from lichtung_plot.scales import Alpha, AlphaValues, ColorChannel, ComponentColorScale
 
 
 def role_boundaries(
@@ -100,3 +100,22 @@ def role_boundaries(
         left_value="A", right_value="B", marks=["significant"],  # type: ignore[arg-type]
     )
     result_plot.significance_attached(target=["A"], mark="*", target_value="A")  # type: ignore[call-overload]
+    bi = ComponentColorScale.table([[(0, 0, 0), (255, 0, 0)], [(0, 255, 0), (255, 255, 0)]])
+    plot.point_color(components=("u", "v"), scale=bi)
+    plot.point_color(components=(col[7], col["met", 2]), scale=bi)
+    plot.point_color(components=(2, 3), scale=bi)
+    plot.point_color(components=([0.0, 1.0], series), scale=bi)
+    plot.point_color(numeric=col["u"])
+    plot.point_color(categories=col["g"])
+    plot.point_size(col["w"])
+    line(frame, x="x", y="y").line_width(col["w"])
+    ColorChannel.components(([0.0, 1.0], polars_series), bi)
+    plot.point_color(components=(unrelated,), scale=bi)  # type: ignore[arg-type]
+    plot.point_color(components=(frame,), scale=bi)  # type: ignore[arg-type]
+    plot.point_color(components=(cols["u", "v"],), scale=bi)  # type: ignore[arg-type]
+    plot.point_color(components=(expression,), scale=bi)  # type: ignore[arg-type]
+    plot.point_color(numeric=frame)  # type: ignore[arg-type]
+    plot.point_color(categories=cols["g"])  # type: ignore[arg-type]
+    plot.point_size(frame)  # type: ignore[arg-type]
+    line(frame, x="x", y="y").line_width(expression)  # type: ignore[arg-type]
+    ColorChannel.components((col["u"],), bi)  # type: ignore[arg-type]

@@ -2449,3 +2449,221 @@ fn unified_whole_owner_declarations_alpha_channels_and_recipes() {
         Some((0.0, 50.0))
     );
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies component color recipe domains, overlay ownership, and slot addressing end to end"
+)]
+fn component_color_recipe_domains_overlay_ownership_and_slot_addressing() {
+    use lichtung_plot::{
+        data::{BindingSelector, DataSourceInfo, DataSourceRef, RawKey},
+        elements::{ElementQuery, LayerSlot},
+        output::Format,
+        recipe::{Bindings, RecipeFigure},
+        scales::{
+            ColorChannel, ColorLut, ColorSpace, ComponentColorScale, SizeScale, TableSampling,
+            WidthScale,
+        },
+        style::OpaqueColor,
+        CategoryValues, NumericValues, Plot,
+    };
+
+    let lut = ColorLut::from_opaque(
+        2,
+        2,
+        [
+            OpaqueColor::rgb(0, 0, 0),
+            OpaqueColor::rgb(255, 0, 0),
+            OpaqueColor::rgb(0, 255, 0),
+            OpaqueColor::rgb(255, 255, 0),
+        ],
+    )
+    .expect("lut");
+    let scale = ComponentColorScale::table(lut)
+        .expect("table")
+        .sampling(TableSampling::Bilinear)
+        .expect("bilinear")
+        .space(ColorSpace::Srgb)
+        .expect("srgb");
+
+    let src = DataSourceRef::capture();
+    let sel_num = |name: &str, idx: usize, vals: [f64; 3], r: &DataSourceRef| {
+        let info = DataSourceInfo::selected(
+            r.clone(),
+            BindingSelector::Key(RawKey::from(name)),
+            Some(vec![RawKey::from(name)]),
+            vec![idx],
+            vec![3, 5],
+            vec![3],
+        );
+        NumericValues::new(name, vals)
+            .with_source(info)
+            .expect("source")
+    };
+    let batch2 = src.recapture();
+    let p = Plot::scatter(
+        sel_num("x", 0, [1.0, 2.0, 3.0], &src),
+        sel_num("y", 1, [1.0, 2.0, 1.0], &src),
+    )
+    .point_color(
+        ColorChannel::components(
+            [
+                sel_num("u", 2, [0.0, 50.0, 100.0], &batch2),
+                sel_num("v", 3, [100.0, 50.0, 0.0], &batch2),
+            ],
+            scale.clone(),
+        )
+        .expect("components"),
+    )
+    .point_size(
+        sel_num("w", 4, [2.0, 4.0, 6.0], &batch2),
+        SizeScale::default(),
+    )
+    .size(480, 320);
+
+    let recipe = p.get_recipe().expect("recipe");
+    assert_eq!(recipe.bindings().len(), 1);
+    assert_eq!(recipe.bindings()[0].name(), "data");
+    for req in recipe.bindings()[0].requirements() {
+        assert_eq!(
+            req.shape(),
+            &["plot.rows"],
+            "role {} should share plot.rows",
+            req.role()
+        );
+    }
+    let reqs: Vec<(&str, &BindingSelector)> = recipe.bindings()[0]
+        .requirements()
+        .iter()
+        .map(|r| (r.role(), r.selector()))
+        .collect();
+    assert!(reqs.contains(&(
+        "plot.point_color.values.c0",
+        &BindingSelector::Key(RawKey::from("u"))
+    )));
+    assert!(reqs.contains(&(
+        "plot.point_color.values.c1",
+        &BindingSelector::Key(RawKey::from("v"))
+    )));
+    assert!(reqs.contains(&(
+        "plot.point_size.values",
+        &BindingSelector::Key(RawKey::from("w"))
+    )));
+
+    // Style projection strips mapped point_color / point_size bindings cleanly.
+    let style = recipe.style().expect("style");
+    assert!(style.bindings().is_empty());
+
+    // Line width also shares plot.rows on a single table binding.
+    let ln = Plot::line(
+        sel_num("x", 0, [1.0, 2.0, 3.0], &src),
+        sel_num("y", 1, [2.0, 3.0, 4.0], &src),
+    )
+    .line_width(
+        sel_num("w", 4, [1.0, 2.0, 3.0], &batch2),
+        WidthScale::default(),
+    );
+    let ln_recipe = ln.get_recipe().expect("line recipe");
+    assert_eq!(ln_recipe.bindings().len(), 1);
+    for req in ln_recipe.bindings()[0].requirements() {
+        assert_eq!(req.shape(), &["plot.rows"]);
+    }
+
+    // Categorical point_color shares plot.rows too.
+    let cat_info = DataSourceInfo::selected(
+        batch2,
+        BindingSelector::Key(RawKey::from("g")),
+        Some(vec![RawKey::from("g")]),
+        vec![4],
+        vec![3, 5],
+        vec![3],
+    );
+    let sc_cat = Plot::scatter(
+        sel_num("x", 0, [1.0, 2.0, 3.0], &src),
+        sel_num("y", 1, [1.0, 2.0, 1.0], &src),
+    )
+    .point_color(ColorChannel::categorical(
+        CategoryValues::new("g", ["a", "b", "a"])
+            .expect("cat")
+            .with_source(cat_info)
+            .expect("src"),
+    ));
+    let cat_recipe = sc_cat.get_recipe().expect("cat recipe");
+    assert_eq!(cat_recipe.bindings().len(), 1);
+    for req in cat_recipe.bindings()[0].requirements() {
+        assert_eq!(req.shape(), &["plot.rows"]);
+    }
+
+    // Channel-level `binding = "obs"` is honored on components color channel.
+    let ch_binding_toml = r##"
+recipe_version = "0.4.0"
+[bindings.obs]
+[plot]
+kind = "scatter"
+input.xy = { binding = "obs", x = "x", y = "y" }
+point_color = { kind = "components", binding = "obs", values = { c0 = "u", c1 = "v" }, scale = { kind = "table", rows = 2, cols = 2, entries = ["#000000", "#FF0000", "#00FF00", "#FFFF00"], sampling = "bilinear", space = "srgb" } }
+"##;
+    let parsed_cb = read_toml(ch_binding_toml).expect("parse channel binding");
+    assert_eq!(parsed_cb.bindings().len(), 1);
+    assert_eq!(parsed_cb.bindings()[0].name(), "obs");
+    let tbl = Bindings::new()
+        .bind("v", NumericValues::new("v", [10.0, 20.0]))
+        .expect("v")
+        .bind("x", NumericValues::new("x", [1.0, 2.0]))
+        .expect("x")
+        .bind("u", NumericValues::new("u", [0.0, 10.0]))
+        .expect("u")
+        .bind("y", NumericValues::new("y", [3.0, 4.0]))
+        .expect("y");
+    let b = Bindings::new().bind("obs", &tbl).expect("bind obs");
+    let RecipeFigure::Scatter(built_cb) = parsed_cb.build_with(&b).expect("build") else {
+        panic!("expected scatter");
+    };
+    assert!(!built_cb.encode(Format::svg()).expect("svg").is_empty());
+
+    // Scientific overlay of p.clone() MUST NOT accidentally merge with host `data`,
+    // and removing slot 0 keeps array-index addressing valid for rename_binding / set_selector.
+    let mut with_overlays = p
+        .clone()
+        .overlay(p.clone())
+        .expect("ov0")
+        .overlay(p.clone())
+        .expect("ov1");
+    let r_both = with_overlays.get_recipe().expect("both overlays");
+    let names_both: Vec<&str> = r_both
+        .bindings()
+        .iter()
+        .map(lichtung_plot::recipe::BindingInfo::name)
+        .collect();
+    assert_eq!(names_both, vec!["data", "layer_0_data", "layer_1_data"]);
+
+    let slot0_ref = with_overlays
+        .element_ref(ElementQuery::default().slot(LayerSlot::Added(0)))
+        .expect("slot 0 ref");
+    with_overlays = with_overlays
+        .remove_elements([slot0_ref])
+        .expect("remove slot 0");
+    let mut r_after = with_overlays.get_recipe().expect("after remove");
+    assert_eq!(
+        r_after
+            .bindings()
+            .iter()
+            .map(lichtung_plot::recipe::BindingInfo::name)
+            .collect::<Vec<_>>(),
+        vec!["data", "layer_0_data"]
+    );
+    r_after
+        .rename_binding("layer_0_data", "overlay_obs")
+        .expect("rename surviving overlay binding");
+    r_after
+        .set_selector(
+            "plot.added_layers[0].plot.point_color.values.c0",
+            BindingSelector::Key(RawKey::from("v")),
+        )
+        .expect("set_selector on surviving overlay after slot 0 removal");
+    assert!(r_after
+        .bindings()
+        .iter()
+        .any(|bi| bi.name() == "overlay_obs"));
+}

@@ -300,3 +300,207 @@ fn ndarray_unified_edit_elements_and_native_setters() {
         )
         .is_err());
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies logical-index rebind, direct view independence, wide row scope, and LayerAdapter selectors"
+)]
+fn ndarray_component_color_wide_and_layer_adapter_preserve_logical_indices_and_rebind() {
+    use crate::data::{BindingSelector, DataRole};
+    use crate::elements::{Element, Layer, LayerAdapter};
+    use crate::output::Format;
+    use crate::scales::{
+        ColorChannel, ColorLut, ColorSpace, ComponentColorScale, SizeScale, TableSampling,
+        WidthScale,
+    };
+    use crate::style::OpaqueColor;
+    use ndarray::array;
+
+    let lut = ColorLut::from_opaque(
+        2,
+        2,
+        [
+            OpaqueColor::rgb(0, 0, 0),
+            OpaqueColor::rgb(255, 0, 0),
+            OpaqueColor::rgb(0, 255, 0),
+            OpaqueColor::rgb(255, 255, 0),
+        ],
+    )
+    .unwrap();
+    let scale = ComponentColorScale::table(lut)
+        .unwrap()
+        .sampling(TableSampling::Bilinear)
+        .unwrap()
+        .space(ColorSpace::Srgb)
+        .unwrap();
+
+    let mat = array![
+        [1.0_f64, 1.0, 2.0, 0.0, 100.0, 2.0],
+        [2.0_f64, 2.0, 1.0, 50.0, 50.0, 5.0],
+        [3.0_f64, 1.0, 3.0, 100.0, 0.0, 8.0],
+    ];
+    let p = crate::Scatter::from_data(mat.view(), 0usize, 1usize)
+        .unwrap()
+        .point_color_components([3usize, 4usize], scale.clone())
+        .unwrap()
+        .point_size(5usize, SizeScale::default())
+        .unwrap()
+        .size(640, 420);
+    let recipe = p.get_recipe().unwrap();
+    assert_eq!(recipe.bindings().len(), 1);
+    assert_eq!(recipe.bindings()[0].name(), "data");
+    let reqs: Vec<(&str, &BindingSelector)> = recipe.bindings()[0]
+        .requirements()
+        .iter()
+        .map(|r| (r.role(), r.selector()))
+        .collect();
+    assert!(reqs.contains(&("plot.point_color.values.c0", &BindingSelector::Index(3))));
+    assert!(reqs.contains(&("plot.point_color.values.c1", &BindingSelector::Index(4))));
+    assert!(reqs.contains(&("plot.point_size.values", &BindingSelector::Index(5))));
+
+    let mat_t = mat.t().to_owned();
+    let non_contig = mat_t.t();
+    let crate::recipe::RecipeFigure::Scatter(same) = recipe
+        .build_with(
+            &crate::recipe::Bindings::new()
+                .bind("data", non_contig)
+                .unwrap(),
+        )
+        .unwrap()
+    else {
+        panic!("expected scatter");
+    };
+    assert_eq!(
+        same.encode(Format::svg()).unwrap().as_ref(),
+        p.encode(Format::svg()).unwrap().as_ref()
+    );
+
+    let newer = array![
+        [1.0_f64, 1.0, 2.0, 10.0, 90.0, 8.0],
+        [2.0_f64, 2.0, 1.0, 80.0, 20.0, 3.0],
+        [3.0_f64, 1.0, 3.0, 40.0, 60.0, 6.0],
+    ];
+    let expected = crate::Scatter::from_data(newer.view(), 0usize, 1usize)
+        .unwrap()
+        .point_color_components([3usize, 4usize], scale.clone())
+        .unwrap()
+        .point_size(5usize, SizeScale::default())
+        .unwrap()
+        .size(640, 420);
+    let crate::recipe::RecipeFigure::Scatter(rebuilt) = recipe
+        .build_with(
+            &crate::recipe::Bindings::new()
+                .bind("data", newer.view())
+                .unwrap(),
+        )
+        .unwrap()
+    else {
+        panic!("expected scatter");
+    };
+    assert_eq!(
+        rebuilt.encode(Format::svg()).unwrap().as_ref(),
+        expected.encode(Format::svg()).unwrap().as_ref()
+    );
+
+    // Direct 1D ArrayView1 inputs remain independent WHOLE bindings.
+    let u_vec = array![0.0_f64, 50.0, 100.0];
+    let v_vec = array![100.0_f64, 50.0, 0.0];
+    let direct_p = crate::Scatter::from_data(mat.view(), 0usize, 1usize)
+        .unwrap()
+        .point_color_components([u_vec.view(), v_vec.view()], scale.clone())
+        .unwrap();
+    let direct_names: Vec<String> = direct_p
+        .get_recipe()
+        .unwrap()
+        .bindings()
+        .iter()
+        .map(|b| b.name().to_owned())
+        .collect();
+    assert_eq!(direct_names, vec!["data", "point_color_0", "point_color_1"]);
+
+    // Wide scatter & wide line bind row-scoped channels and rebind byte-identically.
+    let wide_sc = crate::Scatter::from_data(mat.view(), 0usize, [1usize, 2usize])
+        .unwrap()
+        .point_color_components([3usize, 4usize], scale.clone())
+        .unwrap()
+        .size(640, 420);
+    let wide_recipe = wide_sc.get_recipe().unwrap();
+    assert_eq!(wide_recipe.bindings().len(), 1);
+    let crate::recipe::RecipeFigure::Scatter(wide_rebuilt) = wide_recipe
+        .build_with(
+            &crate::recipe::Bindings::new()
+                .bind("data", mat.view())
+                .unwrap(),
+        )
+        .unwrap()
+    else {
+        panic!("expected scatter");
+    };
+    assert_eq!(
+        wide_rebuilt.encode(Format::svg()).unwrap().as_ref(),
+        wide_sc.encode(Format::svg()).unwrap().as_ref()
+    );
+
+    let wide_ln = crate::Line::from_data(mat.view(), 0usize, [1usize, 2usize])
+        .unwrap()
+        .line_width(5usize, WidthScale::default())
+        .unwrap()
+        .size(640, 420);
+    assert_eq!(wide_ln.get_recipe().unwrap().bindings().len(), 1);
+
+    // Re-attaching a view via from_parts_with_data never merges into original `data`.
+    let (native, meta) = crate::Scatter::from_data(mat.view(), 0usize, 1usize)
+        .unwrap()
+        .into_parts();
+    let separate = crate::PlotAdapter::from_parts_with_data(native, meta, mat.view())
+        .unwrap()
+        .point_color_components([3usize, 4usize], scale.clone())
+        .unwrap();
+    let sep_names: Vec<String> = separate
+        .get_recipe()
+        .unwrap()
+        .bindings()
+        .iter()
+        .map(|b| b.name().to_owned())
+        .collect();
+    assert_eq!(sep_names, vec!["data", "data_2"]);
+
+    // LayerAdapter::point_color_components preserves same logical source, batch, and logical indices.
+    let la = LayerAdapter::from_data(mat.view(), Layer::new([Element::point()]))
+        .unwrap()
+        .x(0usize)
+        .unwrap()
+        .y(1usize)
+        .unwrap()
+        .point_color_components([3usize, 4usize], scale)
+        .unwrap();
+    let x_src = la
+        .axis(DataRole::X)
+        .unwrap()
+        .get_numeric()
+        .unwrap()
+        .get_source()
+        .clone();
+    let Some(ColorChannel::Components { values, .. }) = la.properties().point_color().unwrap()
+    else {
+        panic!("expected component color channel on LayerAdapter");
+    };
+    assert_eq!(values.len(), 2);
+    assert_eq!(
+        values[0].get_source().selector(),
+        Some(&BindingSelector::Index(3))
+    );
+    assert_eq!(
+        values[1].get_source().selector(),
+        Some(&BindingSelector::Index(4))
+    );
+    assert!(values[0]
+        .get_source()
+        .reference()
+        .same_source(x_src.reference()));
+    assert_eq!(
+        values[0].get_source().reference(),
+        values[1].get_source().reference()
+    );
+}

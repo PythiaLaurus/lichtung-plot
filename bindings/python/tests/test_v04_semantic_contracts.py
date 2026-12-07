@@ -1965,3 +1965,320 @@ def test_unified_whole_owner_declarations_alpha_gc_and_stubs(tmp_path: Path) -> 
     assert _recipe_toml(ps_src.get_recipe(scope="style"), tmp_path, "s1.toml") == _recipe_toml(
         ps_src.get_recipe().style(), tmp_path, "s2.toml"
     )
+
+
+def test_channel_and_component_color_source_identity_rebind_and_cli(tmp_path: Path) -> None:
+    """22a / A10 / 36 real source selection, raw keys, conflicting snapshots, GC/CAS, Layer, and CLI."""
+    import gc
+    import math
+    import weakref
+
+    import polars as pl
+    from lichtung_plot import _native
+    from lichtung_plot.data import BindingSelectorKind, DataRole, NumericValues
+    from lichtung_plot.recipe import Recipe
+    from lichtung_plot.scales import (
+        ComponentColorScale,
+        Normalization,
+        SizeScale,
+        WidthScale,
+    )
+
+    def bi_scale() -> ComponentColorScale:
+        return ComponentColorScale.table(
+            [[(0, 0, 0), (255, 0, 0)], [(0, 255, 0), (255, 255, 0)]],
+            sampling="bilinear",
+            space="srgb",
+        )
+
+    # 1. Pandas single table: preserves raw keys, plot.rows shape, rebinds reordered columns,
+    #    and supports rename_binding / set_selector / Style stripping.
+    df = pd.DataFrame(
+        {
+            "x": [1.0, 2.0, 3.0],
+            "y": [1.0, 2.0, 1.0],
+            "u": [0.0, 50.0, 100.0],
+            "v": [100.0, 50.0, 0.0],
+            "w": [2.0, 5.0, 8.0],
+            "g": ["a", "b", "a"],
+        }
+    )
+    p = (
+        lp.scatter(df, x="x", y="y")
+        .point_color(components=("u", "v"), scale=bi_scale())
+        .point_size("w", SizeScale.area(3.0, 9.0))
+        .size(640, 420)
+    )
+    rec = p.get_recipe()
+    bindings = rec.bindings()
+    assert [b.name for b in bindings] == ["data"]
+    req_map = {r.role: r for r in bindings[0].requirements}
+    assert req_map["plot.point_color.values.c0"].selector.key == "u"
+    assert req_map["plot.point_color.values.c1"].selector.key == "v"
+    assert req_map["plot.point_size.values"].selector.key == "w"
+    assert all(list(r.shape) == ["plot.rows"] for r in bindings[0].requirements)
+    assert rec.build({"data": df}).encode("svg") == p.encode("svg")
+
+    reordered = df.assign(u=[2.0, 3.0, 1.0], v=[0.0, 2.0, 3.0], w=[9.0, 4.0, 1.0])[
+        ["v", "w", "x", "u", "y", "g"]
+    ]
+    expected = (
+        lp.scatter(reordered, x="x", y="y")
+        .point_color(components=("u", "v"), scale=bi_scale())
+        .point_size("w", SizeScale.area(3.0, 9.0))
+        .size(640, 420)
+    )
+    assert rec.build({"data": reordered}).encode("svg") == expected.encode("svg")
+    assert p.get_recipe(scope="style").bindings() == []
+    assert rec.style().bindings() == []
+
+    # rename_binding + set_selector swap c0/c1 cleanly.
+    rec_edit = p.get_recipe()
+    rec_edit.rename_binding("data", "obs")
+    rec_edit.set_selector("plot.point_color.values.c0", key="v")
+    rec_edit.set_selector("plot.point_color.values.c1", key="u")
+    swapped = (
+        lp.scatter(reordered, x="x", y="y")
+        .point_color(components=("v", "u"), scale=bi_scale())
+        .point_size("w", SizeScale.area(3.0, 9.0))
+        .size(640, 420)
+    )
+    assert rec_edit.build({"obs": reordered}).encode("svg") == swapped.encode("svg")
+
+    # 2. Arbitrary portable pandas keys (int, tuple, Timestamp, Interval) without string coercion.
+    ts_key = pd.Timestamp("2026-01-02T03:04:05Z")
+    iv_key = pd.Interval(0, 10, closed="right")
+    df_keys = pd.DataFrame(
+        {
+            "x": [1.0, 2.0],
+            "y": [2.0, 3.0],
+            7: [0.0, 50.0],
+            ("met", 2): [50.0, 0.0],
+            "7": [99.0, 99.0],
+            ts_key: [10.0, 40.0],
+            iv_key: [40.0, 10.0],
+        }
+    )
+    pk = (
+        lp.scatter(df_keys, x="x", y="y")
+        .point_color(components=(lp.col[7], lp.col["met", 2]), scale=bi_scale())
+        .size(560, 380)
+    )
+    pk_svg = pk.encode("svg", preserve_text=True)
+    assert b"__lichtung_python_key_" not in pk_svg
+    pk_rec = pk.get_recipe()
+    assert len(pk_rec.bindings()) == 1
+    pk_keys = {r.role: r.selector.key for r in pk_rec.bindings()[0].requirements}
+    assert pk_keys["plot.point_color.values.c0"] == 7
+    assert type(pk_keys["plot.point_color.values.c0"]) is int
+    assert pk_keys["plot.point_color.values.c1"] == ("met", 2)
+    assert pk_rec.build({"data": df_keys}).encode("svg") == pk.encode("svg")
+    # Bare int key on pandas also selects integer key 7, not string "7" or position 7.
+    pk_bare = lp.scatter(df_keys, x="x", y="y").point_color(
+        components=(7, lp.col["met", 2]), scale=bi_scale()
+    ).size(560, 380)
+    assert pk_bare.encode("svg") == pk.encode("svg")
+    # Timestamp & Interval raw column keys round-trip through recipe.
+    pk_ti = lp.scatter(df_keys, x="x", y="y").point_color(
+        components=(lp.col[ts_key], lp.col[iv_key]), scale=bi_scale()
+    ).size(560, 380)
+    assert b"__lichtung_python_key_" not in pk_ti.encode("svg", preserve_text=True)
+    assert pk_ti.get_recipe().build({"data": df_keys}).encode("svg") == pk_ti.encode("svg")
+
+    # Non-portable custom pandas key emits RecipeWarning without leaking internal token.
+    class _OpaqueKey:
+        def __str__(self) -> str:
+            return "opaque_u"
+
+    ok = _OpaqueKey()
+    ok_ref = weakref.ref(ok)
+    df_np = pd.DataFrame({"x": [1.0, 2.0], "y": [2.0, 3.0], ok: [0.0, 10.0], "v": [10.0, 0.0]})
+    p_np = lp.scatter(df_np, x="x", y="y").point_color(
+        components=(lp.col[ok], "v"), scale=bi_scale()
+    )
+    assert b"__lichtung_python_key_" not in p_np.encode("svg", preserve_text=True)
+    assert any(w.field == "plot.point_color.values.c0" for w in p_np.get_recipe().warnings())
+    del ok, df_np, p_np
+    gc.collect()
+    assert ok_ref() is None
+
+    # 3. Polars DataFrame & NumPy 2D logical indices (positive, bare int, negative).
+    pl_df = pl.DataFrame(
+        {"x": [1.0, 2.0, 3.0], "y": [2.0, 1.0, 3.0], "u": [0.0, 50.0, 100.0], "v": [100.0, 50.0, 0.0]}
+    )
+    p_pl = lp.scatter(pl_df, x="x", y="y").point_color(components=("u", "v"), scale=bi_scale())
+    pl_rec = p_pl.get_recipe()
+    assert [b.name for b in pl_rec.bindings()] == ["data"]
+    pl_reord = pl_df.select(["v", "x", "u", "y"])
+    assert pl_rec.build({"data": pl_reord}).encode("svg") == p_pl.encode("svg")
+
+    arr = np.array([[1.0, 2.0, 0.0, 50.0], [2.0, 3.0, 50.0, 0.0]])
+    p_np2 = lp.scatter(arr, x=0, y=1).point_color(
+        components=(lp.col[2], lp.col[-1]), scale=bi_scale()
+    )
+    np_rec = p_np2.get_recipe()
+    assert [b.name for b in np_rec.bindings()] == ["data"]
+    np_idx = {r.role: r.selector.index for r in np_rec.bindings()[0].requirements}
+    assert np_idx["plot.point_color.values.c0"] == 2
+    assert np_idx["plot.point_color.values.c1"] == -1
+    assert np_rec.build({"data": arr}).encode("svg") == p_np2.encode("svg")
+
+    # 4. Direct values stay independent WHOLE bindings (even when Series.name matches table column!).
+    s_u = pd.Series([0.0, 50.0, 100.0], name="u")
+    p_mix = lp.scatter(df, x="x", y="y").point_color(
+        components=(s_u, "v"), scale=bi_scale()
+    )
+    mix_rec = p_mix.get_recipe()
+    assert [b.name for b in mix_rec.bindings()] == ["data", "point_color_0"]
+    mix_reqs = {r.role: (b.name, r.selector.kind) for b in mix_rec.bindings() for r in b.requirements}
+    assert mix_reqs["plot.point_color.values.c0"] == ("point_color_0", BindingSelectorKind.WHOLE)
+    assert mix_reqs["plot.point_color.values.c1"] == ("data", BindingSelectorKind.KEY)
+
+    pl_s = pl.Series("u", [0.0, 50.0, 100.0])
+    nv_v = NumericValues("v", [100.0, 50.0, 0.0])
+    masked = np.ma.array([0.0, 50.0, 999.0], mask=[False, False, True])
+    assert lp.scatter(df, x="x", y="y").point_color(
+        components=(pl_s, nv_v), scale=bi_scale()
+    ).get_recipe().bindings()[1].name == "point_color_0"
+    p_ma = lp.scatter(df, x="x", y="y").point_color(
+        components=(masked, [0.0, 100.0, 500.0]), scale=bi_scale()
+    )
+    assert len(p_ma.encode("svg")) > 100
+
+    # 5. Strict validation, NaN vs null, atomic failure & owner reuse.
+    df_nan = pd.DataFrame(
+        {"x": [1.0, 2.0], "y": [1.0, 2.0], "u": [0.0, math.nan], "v": [0.0, 1.0]}
+    )
+    with pytest.raises(lp.DataError, match="finite"):
+        lp.scatter(df_nan, x="x", y="y").point_color(
+            components=("u", "v"), scale=bi_scale()
+        ).render()
+    reusable = lp.scatter(df, x="x", y="y").point_color(lp.Color(10, 20, 30)).size(400, 300)
+    before_svg = reusable.encode("svg")
+    for bad_comps in (
+        "uv",
+        b"uv",
+        (lp.cols["u", "v"], "v"),
+        (df, "v"),
+        ([True, False, True], [0.0, 1.0, 2.0]),
+        (None, "v"),
+        ([0.0, 1.0], [0.0, 1.0]),  # length 2 != 3
+    ):
+        with pytest.raises((TypeError, lp.DataError)):
+            reusable.point_color(components=bad_comps, scale=bi_scale())  # type: ignore[arg-type]
+    assert reusable.encode("svg") == before_svg
+    reusable.point_color(components=("u", "v"), scale=bi_scale())
+    assert reusable.encode("svg") != before_svg
+
+    # 6. Conflicting snapshot mutation splits into data + data_2, keeping same-call batch together.
+    mut = pd.DataFrame(
+        {"x": [1.0, 2.0, 3.0], "y": [1.0, 2.0, 1.0], "v": [10.0, 20.0, 30.0]}
+    )
+    old_mut = mut.copy()
+    p_mut = lp.scatter(mut, x="x", y="y").size(480, 320)
+    mut["x"] = [9.0, 8.0, 7.0]
+    p_mut.point_color(components=("x", "v"), scale=bi_scale())
+    mut_rec = p_mut.get_recipe()
+    assert [b.name for b in mut_rec.bindings()] == ["data", "data_2"]
+    assert {r.role for r in mut_rec.bindings()[1].requirements} == {
+        "plot.point_color.values.c0",
+        "plot.point_color.values.c1",
+    }
+    assert mut_rec.build({"data": old_mut, "data_2": mut}).encode("svg") == p_mut.encode("svg")
+
+    # 7. Scalar channels (numeric, categories, point_size, line_width) & wide row-scoped channels.
+    p_num = lp.scatter(df_keys, x="x", y="y").point_color(numeric=lp.col[7])
+    assert [b.name for b in p_num.get_recipe().bindings()] == ["data"]
+    assert p_num.get_recipe().build({"data": df_keys}).encode("svg") == p_num.encode("svg")
+
+    df_cat = pd.DataFrame({"x": [1.0, 2.0], "y": [2.0, 3.0], 7: ["A", "B"]})
+    p_cat = lp.scatter(df_cat, x="x", y="y").point_color(categories=lp.col[7])
+    assert [b.name for b in p_cat.get_recipe().bindings()] == ["data"]
+    assert p_cat.get_recipe().build({"data": df_cat}).encode("svg") == p_cat.encode("svg")
+
+    ln = lp.line(df_keys, x="x", y="y").line_width(lp.col["met", 2], WidthScale.linear(1.0, 5.0))
+    assert [b.name for b in ln.get_recipe().bindings()] == ["data"]
+    assert ln.get_recipe().build({"data": df_keys}).encode("svg") == ln.encode("svg")
+
+    df_wide = df.assign(y2=[2.0, 1.0, 3.0])
+    p_wide = (
+        lp.scatter(df_wide, x="x", y=lp.cols["y", "y2"])
+        .point_color(components=("u", "v"), scale=bi_scale())
+        .size(480, 320)
+    )
+    assert [b.name for b in p_wide.get_recipe().bindings()] == ["data"]
+    assert p_wide.get_recipe().build({"data": df_wide}).encode("svg") == p_wide.encode("svg")
+
+    # 8. Independent scientific overlay copy does NOT merge with host, and split=lp.col[7] works.
+    ov_host = lp.scatter(df, x="x", y="y").point_color(components=("u", "v"), scale=bi_scale())
+    ov_host.overlay(ov_host.copy())
+    assert [b.name for b in ov_host.get_recipe().bindings()] == ["data", "layer_0_data"]
+
+    f_host = lp.scatter(df, x="x", y="y").facet_column("g")
+    f_ov_df = pd.DataFrame({"x": [1.5, 2.5], "y": [1.5, 2.0], 7: ["a", "b"]})
+    f_host.overlay(lp.scatter(f_ov_df, x="x", y="y"), split=lp.col[7])
+    assert len(f_host.encode("svg")) > 100
+
+    # 9. Custom callback GC retention/release & CAS stale-mutation rejection.
+    def _fwd(x: float) -> float:
+        return x
+
+    def _inv(y: float) -> float:
+        return y
+
+    fwd_ref = weakref.ref(_fwd)
+    cb_scale = ComponentColorScale.table(
+        [[(0, 0, 0), (255, 0, 0)], [(0, 255, 0), (255, 255, 0)]],
+        normalizations=(Normalization.function(_fwd, _inv), Normalization.linear()),
+    )
+    p_cb = lp.scatter(df, x="x", y="y").point_color(components=("u", "v"), scale=cb_scale)
+    del _fwd, _inv, cb_scale
+    gc.collect()
+    assert fwd_ref() is not None
+    assert len(p_cb.encode("svg")) > 100
+    p_cb.point_color(lp.Color(1, 2, 3))
+    gc.collect()
+    assert fwd_ref() is None
+
+    p_cas = lp.scatter(arr, x=0, y=1).size(320, 240)
+
+    class _ReentrantIdx:
+        def __index__(self) -> int:
+            p_cas.title("mutated mid-prepare")
+            return 2
+
+    with pytest.raises(RuntimeError, match="plot changed during input preparation"):
+        p_cas.point_color(components=(_ReentrantIdx(), 3), scale=bi_scale())
+    assert p_cas.element_properties(_pt_ref(p_cas)).point_color is None
+
+    # 10. Python Layer with real pandas/NumPy selectors preserves nullable pd.NA and raw key lookup.
+    df_layer = pd.DataFrame(
+        {
+            "x": [1.0, 2.0],
+            7: pd.Series([10.0, None], dtype="Float64"),
+            ("met", 2): [3.0, 6.0],
+        }
+    )
+    lay = lp.Layer(
+        [lp.Element.point()],
+        data=df_layer,
+        x="x",
+        y=lp.col[7],
+        point_size=(lp.col["met", 2], SizeScale.area(3.0, 8.0)),
+    )
+    y_num = lay.axis(DataRole.Y).get_numeric()
+    assert y_num is not None and list(y_num) == [10.0, None]
+    assert list(lay.numeric(DataRole.POINT_SIZE)) == [3.0, 6.0]
+    assert lay.numeric(DataRole.POINT_SIZE).name == "('met', 2)"
+
+    # 11. End-to-end CLI rebind of a Python-exported Full Recipe against a reordered CSV table.
+    csv_path = tmp_path / "feb.csv"
+    reordered[["v", "w", "x", "u", "y"]].to_csv(csv_path, index=False)
+    toml_path = tmp_path / "py_bivariate.toml"
+    cli_rec = p.get_recipe()
+    cli_rec.set_binding_source("data", csv_path)
+    cli_rec.write(toml_path)
+    cli_svg = tmp_path / "cli_out.svg"
+    assert _native._cli_main(["check", str(toml_path)]) == 0
+    assert _native._cli_main(["run", str(toml_path), "--action", "image", "-o", str(cli_svg)]) == 0
+    assert cli_svg.read_bytes() == expected.encode("svg")

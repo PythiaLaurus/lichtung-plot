@@ -202,3 +202,212 @@ fn polars_unified_edit_elements_and_native_setters() {
         )
         .is_err());
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies single-table rebind, direct Series independence, wide row scope, and LayerAdapter selectors"
+)]
+fn polars_component_color_wide_and_layer_adapter_preserve_table_selectors_and_rebind() {
+    use crate::data::{BindingSelector, DataRole, RawKey};
+    use crate::elements::{Element, Layer, LayerAdapter};
+    use crate::output::Format;
+    use crate::scales::{
+        ColorChannel, ColorLut, ColorSpace, ComponentColorScale, SizeScale, TableSampling,
+        WidthScale,
+    };
+    use crate::style::OpaqueColor;
+    use polars_core::prelude::*;
+
+    let lut = ColorLut::from_opaque(
+        2,
+        2,
+        [
+            OpaqueColor::rgb(0, 0, 0),
+            OpaqueColor::rgb(255, 0, 0),
+            OpaqueColor::rgb(0, 255, 0),
+            OpaqueColor::rgb(255, 255, 0),
+        ],
+    )
+    .unwrap();
+    let scale = ComponentColorScale::table(lut)
+        .unwrap()
+        .sampling(TableSampling::Bilinear)
+        .unwrap()
+        .space(ColorSpace::Srgb)
+        .unwrap();
+
+    let df = df!(
+        "x" => [1.0_f64, 2.0, 3.0],
+        "y" => [1.0_f64, 2.0, 1.0],
+        "y2" => [2.0_f64, 1.0, 3.0],
+        "u" => [0.0_f64, 50.0, 100.0],
+        "v" => [100.0_f64, 50.0, 0.0],
+        "w" => [2.0_f64, 5.0, 8.0],
+        "grp" => ["a", "b", "a"],
+    )
+    .unwrap();
+    let p = crate::Scatter::from_data(&df, "x", "y")
+        .unwrap()
+        .point_color_components(["u", "v"], scale.clone())
+        .unwrap()
+        .point_size("w", SizeScale::default())
+        .unwrap()
+        .size(640, 420);
+    let recipe = p.get_recipe().unwrap();
+    assert_eq!(recipe.bindings().len(), 1);
+    assert_eq!(recipe.bindings()[0].name(), "data");
+    let reqs: Vec<(&str, &BindingSelector)> = recipe.bindings()[0]
+        .requirements()
+        .iter()
+        .map(|r| (r.role(), r.selector()))
+        .collect();
+    assert!(reqs.contains(&(
+        "plot.point_color.values.c0",
+        &BindingSelector::Key(RawKey::from("u"))
+    )));
+    assert!(reqs.contains(&(
+        "plot.point_color.values.c1",
+        &BindingSelector::Key(RawKey::from("v"))
+    )));
+    assert!(reqs.contains(&(
+        "plot.point_size.values",
+        &BindingSelector::Key(RawKey::from("w"))
+    )));
+    let same = recipe
+        .build_with(&crate::recipe::Bindings::new().bind("data", &df).unwrap())
+        .unwrap();
+    let crate::recipe::RecipeFigure::Scatter(same) = same else {
+        panic!("expected scatter");
+    };
+    assert_eq!(
+        same.encode(Format::svg()).unwrap().as_ref(),
+        p.encode(Format::svg()).unwrap().as_ref()
+    );
+
+    let reordered = df!(
+        "v" => [0.0_f64, 2.0, 3.0],
+        "w" => [9.0_f64, 4.0, 1.0],
+        "x" => [1.0_f64, 2.0, 3.0],
+        "u" => [2.0_f64, 3.0, 1.0],
+        "y" => [1.0_f64, 2.0, 1.0],
+    )
+    .unwrap();
+    let expected = crate::Scatter::from_data(&reordered, "x", "y")
+        .unwrap()
+        .point_color_components(["u", "v"], scale.clone())
+        .unwrap()
+        .point_size("w", SizeScale::default())
+        .unwrap()
+        .size(640, 420);
+    let rebuilt = recipe
+        .build_with(
+            &crate::recipe::Bindings::new()
+                .bind("data", &reordered)
+                .unwrap(),
+        )
+        .unwrap();
+    let crate::recipe::RecipeFigure::Scatter(rebuilt) = rebuilt else {
+        panic!("expected scatter");
+    };
+    assert_eq!(
+        rebuilt.encode(Format::svg()).unwrap().as_ref(),
+        expected.encode(Format::svg()).unwrap().as_ref()
+    );
+
+    // Direct Series stay independent WHOLE bindings even when named like table columns.
+    let s_u = Series::new("u".into(), [0.0_f64, 50.0, 100.0]);
+    let s_v = Series::new("v".into(), [100.0_f64, 50.0, 0.0]);
+    let direct_p = crate::Scatter::from_data(&df, "x", "y")
+        .unwrap()
+        .point_color_components([&s_u, &s_v], scale.clone())
+        .unwrap();
+    let direct_names: Vec<String> = direct_p
+        .get_recipe()
+        .unwrap()
+        .bindings()
+        .iter()
+        .map(|b| b.name().to_owned())
+        .collect();
+    assert_eq!(direct_names, vec!["data", "point_color_0", "point_color_1"]);
+
+    // Wide scatter & wide line bind row-scoped channels cleanly and rebind byte-identically.
+    let wide_sc = crate::Scatter::from_data(&df, "x", ["y", "y2"])
+        .unwrap()
+        .point_color_components(["u", "v"], scale.clone())
+        .unwrap()
+        .size(640, 420);
+    let wide_recipe = wide_sc.get_recipe().unwrap();
+    assert_eq!(wide_recipe.bindings().len(), 1);
+    let crate::recipe::RecipeFigure::Scatter(wide_rebuilt) = wide_recipe
+        .build_with(&crate::recipe::Bindings::new().bind("data", &df).unwrap())
+        .unwrap()
+    else {
+        panic!("expected scatter");
+    };
+    assert_eq!(
+        wide_rebuilt.encode(Format::svg()).unwrap().as_ref(),
+        wide_sc.encode(Format::svg()).unwrap().as_ref()
+    );
+
+    let wide_ln = crate::Line::from_data(&df, "x", ["y", "y2"])
+        .unwrap()
+        .line_width("w", WidthScale::default())
+        .unwrap()
+        .size(640, 420);
+    assert_eq!(wide_ln.get_recipe().unwrap().bindings().len(), 1);
+
+    // Re-attaching a second DataFrame via from_parts_with_data never merges into original `data`.
+    let (native, meta) = crate::Scatter::from_data(&df, "x", "y")
+        .unwrap()
+        .into_parts();
+    let separate = crate::PlotAdapter::from_parts_with_data(native, meta, &df)
+        .point_color_components(["u", "v"], scale.clone())
+        .unwrap();
+    let sep_names: Vec<String> = separate
+        .get_recipe()
+        .unwrap()
+        .bindings()
+        .iter()
+        .map(|b| b.name().to_owned())
+        .collect();
+    assert_eq!(sep_names, vec!["data", "data_2"]);
+
+    // LayerAdapter::point_color_components preserves same logical source, shared batch, and raw keys.
+    let la = LayerAdapter::from_data(&df, Layer::new([Element::point()]))
+        .unwrap()
+        .x("x")
+        .unwrap()
+        .y("y")
+        .unwrap()
+        .point_color_components(["u", "v"], scale)
+        .unwrap();
+    let x_src = la
+        .axis(DataRole::X)
+        .unwrap()
+        .get_numeric()
+        .unwrap()
+        .get_source()
+        .clone();
+    let Some(ColorChannel::Components { values, .. }) = la.properties().point_color().unwrap()
+    else {
+        panic!("expected component color channel on LayerAdapter");
+    };
+    assert_eq!(values.len(), 2);
+    assert_eq!(
+        values[0].get_source().selector(),
+        Some(&BindingSelector::Key(RawKey::from("u")))
+    );
+    assert_eq!(
+        values[1].get_source().selector(),
+        Some(&BindingSelector::Key(RawKey::from("v")))
+    );
+    assert!(values[0]
+        .get_source()
+        .reference()
+        .same_source(x_src.reference()));
+    assert_eq!(
+        values[0].get_source().reference(),
+        values[1].get_source().reference()
+    );
+}

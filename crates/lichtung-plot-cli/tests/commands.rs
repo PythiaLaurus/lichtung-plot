@@ -428,3 +428,125 @@ fn a_failed_output_stream_is_a_command_failure() {
     assert_ne!(status, 0);
     assert!(String::from_utf8(errors).unwrap().contains("pipe"));
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies end-to-end CLI check/run on original, reordered, and missing-column CSV inputs"
+)]
+fn run_component_color_recipe_rebinds_single_reordered_csv_table() {
+    use lichtung_plot::{
+        data::{BindingSelector, DataSourceInfo, DataSourceRef, RawKey},
+        scales::{ColorChannel, ColorLut, ColorSpace, ComponentColorScale, TableSampling},
+        style::OpaqueColor,
+        NumericValues, Plot,
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let lut = ColorLut::from_opaque(
+        2,
+        2,
+        [
+            OpaqueColor::rgb(0, 0, 0),
+            OpaqueColor::rgb(255, 0, 0),
+            OpaqueColor::rgb(0, 255, 0),
+            OpaqueColor::rgb(255, 255, 0),
+        ],
+    )
+    .unwrap();
+    let scale = ComponentColorScale::table(lut)
+        .unwrap()
+        .sampling(TableSampling::Bilinear)
+        .unwrap()
+        .space(ColorSpace::Srgb)
+        .unwrap();
+    let src = DataSourceRef::capture();
+    let col = |name: &str, idx: usize, vals: [f64; 3]| {
+        NumericValues::new(name, vals)
+            .with_source(DataSourceInfo::selected(
+                src.clone(),
+                BindingSelector::Key(RawKey::from(name)),
+                Some(vec![RawKey::from(name)]),
+                vec![idx],
+                vec![3, 4],
+                vec![3],
+            ))
+            .unwrap()
+    };
+    let jan_plot = Plot::scatter(col("x", 0, [1.0, 2.0, 3.0]), col("y", 1, [1.0, 2.0, 1.0]))
+        .point_color(
+            ColorChannel::components(
+                [
+                    col("u", 2, [0.0, 50.0, 100.0]),
+                    col("v", 3, [100.0, 50.0, 0.0]),
+                ],
+                scale.clone(),
+            )
+            .unwrap(),
+        )
+        .size(640, 420);
+
+    let jan_csv = fixture(
+        root,
+        "obs.csv",
+        "x,y,u,v\n1,1,0,100\n2,2,50,50\n3,1,100,0\n",
+    );
+    let mut recipe = jan_plot.get_recipe().unwrap();
+    assert_eq!(recipe.bindings().len(), 1);
+    recipe.set_binding_source("data", &jan_csv).unwrap();
+    let recipe_path = root.join("bivariate.toml");
+    recipe.write(&recipe_path).unwrap();
+
+    assert!(success(&["check", path(&recipe_path)]).is_empty());
+    let jan_svg = root.join("jan.svg");
+    assert!(success(&[
+        "run",
+        path(&recipe_path),
+        "--action",
+        "image",
+        "-o",
+        path(&jan_svg),
+    ])
+    .is_empty());
+    assert_eq!(
+        std::fs::read(&jan_svg).unwrap(),
+        jan_plot.encode(Format::svg()).unwrap().as_ref()
+    );
+
+    // Replace CSV with reordered columns (`v,x,u,y`) and new values -> CLI reads exact original keys.
+    std::fs::write(&jan_csv, "v,x,u,y\n0,1,2,1\n2,2,3,2\n3,3,1,1\n").unwrap();
+    let feb_plot = Plot::scatter(
+        NumericValues::new("x", [1.0, 2.0, 3.0]),
+        NumericValues::new("y", [1.0, 2.0, 1.0]),
+    )
+    .point_color(
+        ColorChannel::components(
+            [
+                NumericValues::new("u", [2.0, 3.0, 1.0]),
+                NumericValues::new("v", [0.0, 2.0, 3.0]),
+            ],
+            scale,
+        )
+        .unwrap(),
+    )
+    .size(640, 420);
+    let feb_svg = root.join("feb.svg");
+    assert!(success(&[
+        "run",
+        path(&recipe_path),
+        "--action",
+        "image",
+        "-o",
+        path(&feb_svg),
+    ])
+    .is_empty());
+    assert_eq!(
+        std::fs::read(&feb_svg).unwrap(),
+        feb_plot.encode(Format::svg()).unwrap().as_ref()
+    );
+
+    // Dropping selected column `u` reports the exact component role path.
+    std::fs::write(&jan_csv, "v,x,y\n0,1,1\n2,2,2\n3,3,1\n").unwrap();
+    failure(&["check", path(&recipe_path)], "plot.point_color.values.c0");
+}
