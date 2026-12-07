@@ -854,10 +854,31 @@ impl BeeswarmPayload {
                             |b| b.draw_line(line, style),
                         )?;
                     }
+                    let mut run_pts: Vec<Point2D> = Vec::new();
+                    let mut run_meta: Vec<crate::elements::drawn_store::ScatterPointMeta> =
+                        Vec::new();
+                    let mut run_style: Option<&crate::render::backend::PointStyle> = None;
+                    let base = PrimaryMarkTag::role(ElementRole::Point);
                     for (idx, (point, style)) in self.points.iter().enumerate() {
-                        let tag = PrimaryMarkTag::role(ElementRole::Point)
-                            .with_row(idx, sr.and_then(|r| r.get(idx)));
-                        with_mark_tag(backend, &tag, |b| b.draw_scatter(&[*point], style))?;
+                        if run_style.is_some_and(|prev| prev != style) {
+                            let st = run_style.expect("checked style");
+                            with_mark_tag(backend, &base, |b| {
+                                b.draw_scatter_tagged(&run_pts, st, &run_meta)
+                            })?;
+                            run_pts.clear();
+                            run_meta.clear();
+                        }
+                        run_style = Some(style);
+                        run_pts.push(*point);
+                        run_meta.push(crate::elements::drawn_store::ScatterPointMeta::row(
+                            idx,
+                            sr.and_then(|r| r.get(idx)),
+                        ));
+                    }
+                    if let Some(st) = run_style {
+                        with_mark_tag(backend, &base, |b| {
+                            b.draw_scatter_tagged(&run_pts, st, &run_meta)
+                        })?;
                     }
                     Ok(())
                 })

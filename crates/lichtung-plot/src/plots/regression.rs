@@ -331,6 +331,7 @@ impl PreparedRegression {
 pub(crate) struct RegressionPayload {
     clip: crate::layout::PixelRect,
     pub(crate) point_batches: Vec<(Vec<Point2D>, PointStyle)>,
+    point_metas: Vec<Vec<crate::elements::drawn_store::ScatterPointMeta>>,
     pub(crate) fit_line: [Point2D; 2],
     pub(crate) band: Option<Vec<Point2D>>,
     line_style: LineStyle,
@@ -349,8 +350,8 @@ impl RegressionPayload {
                 })?;
             }
             with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::Point), |b| {
-                for (points, style) in &self.point_batches {
-                    b.draw_scatter(points, style)?;
+                for ((points, style), metas) in self.point_batches.iter().zip(&self.point_metas) {
+                    b.draw_scatter_tagged(points, style, metas)?;
                 }
                 Ok(())
             })?;
@@ -435,6 +436,10 @@ pub(crate) fn measure_marks(
     Ok(result)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "projects regression points with source-row metadata, fitted curve, confidence band, and annotation"
+)]
 pub(crate) fn project(
     chart: &PlotDescription,
     prepared: &PreparedRegression,
@@ -449,13 +454,27 @@ pub(crate) fn project(
     let point_style = chart.point_style(theme, color, point_radius);
     crate::alpha::marks::require_aligned_points(prepared.points.len(), prepared.alphas.len())?;
     let mut point_batches = Vec::new();
+    let mut point_metas: Vec<Vec<crate::elements::drawn_store::ScatterPointMeta>> = Vec::new();
+    let source_rows = chart.payload.source_rows.as_ref();
     for ((x_value, y_value), alpha) in prepared.points.iter().zip(&prepared.alphas) {
         let (x, y) = projection.project(*x_value, *y_value);
+        let prev = point_batches.len();
         push_point(
             &mut point_batches,
             Point2D::new(x, y),
             alpha.point(point_style.clone()),
         )?;
+        let meta = crate::elements::drawn_store::ScatterPointMeta::row(
+            alpha.slot,
+            source_rows
+                .and_then(|sr| sr.get(alpha.slot))
+                .or_else(|| (alpha.source_row != alpha.slot).then_some(alpha.source_row)),
+        );
+        if point_batches.len() > prev {
+            point_metas.push(vec![meta]);
+        } else if let Some(last) = point_metas.last_mut() {
+            last.push(meta);
+        }
     }
     let line_style = line_style(
         prepared.line_alpha,
@@ -521,6 +540,7 @@ pub(crate) fn project(
     let payload = RegressionPayload {
         clip: projection.panel_box(),
         point_batches,
+        point_metas,
         fit_line,
         band: band_polygon,
         line_style,

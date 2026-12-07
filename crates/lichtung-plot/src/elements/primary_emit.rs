@@ -25,9 +25,13 @@ use std::sync::{Arc, Mutex};
 use crate::builder::PlotDescription;
 use crate::coordinates::{DataClip, DataPosition};
 use crate::data::{DomainSlot, GroupKey, InstanceId, SourceRows};
-use crate::elements::drawn::{compute_clipped_ink_bounds, DrawnCollector, DrawnEntry};
+use crate::elements::drawn::{DrawnCollector, DrawnEntry};
+use crate::elements::drawn_store::{
+    CompactScatterBatch, IndexedDrawnOps, MemberSpan, PaletteInterner, ScatterPointMeta, ScopeTable,
+};
 use crate::elements::model::{
-    ElementRole, ElementSide, GeometryKind, LocalEditRecord, MemberKey, OverrideKey,
+    ElementRole, ElementSelection, ElementSide, GeometryKind, LocalEditRecord, MemberKey,
+    OverrideKey,
 };
 use crate::elements::path::Path2D;
 use crate::elements::picking::{FrameId, PickClip, PickCollector, PickHitShape, PickedElement};
@@ -295,12 +299,83 @@ impl std::fmt::Debug for PrimaryRenderContext {
     }
 }
 
-type MemberOpsKey = (
-    ElementRole,
-    Option<ElementSide>,
-    PanelPath,
-    crate::elements::ElementSelection,
-);
+/// Compact per-declaration slice references into `PrimaryOverrideBackend`'s shared arena.
+#[derive(Default)]
+struct ChildCapture {
+    op_ranges: Vec<std::ops::Range<u32>>,
+    scatter_batches: Vec<CompactScatterBatch>,
+    member_spans: Vec<MemberSpan>,
+    hidden_members: Vec<ElementSelection>,
+}
+
+impl ChildCapture {
+    fn push_op_index(&mut self, idx: u32) {
+        if let Some(last) = self.op_ranges.last_mut() {
+            if last.end == idx {
+                last.end = idx + 1;
+                return;
+            }
+        }
+        self.op_ranges.push(idx..(idx + 1));
+    }
+
+    fn push_member_index(
+        &mut self,
+        idx: u32,
+        tag: &PrimaryMarkTag,
+        groups: &mut PaletteInterner<GroupKey>,
+        members: &mut PaletteInterner<MemberKey>,
+    ) {
+        let row_slot = tag.row_slot.and_then(|s| u32::try_from(s).ok());
+        let row_id = tag.row_id;
+        let group_id = tag.group_key.as_ref().and_then(|g| groups.intern(g).ok());
+        let member_id = tag.member_key.as_ref().and_then(|m| members.intern(m).ok());
+        if row_slot.is_none() && row_id.is_none() && group_id.is_none() && member_id.is_none() {
+            return;
+        }
+        if let Some(last) = self.member_spans.last_mut() {
+            if last.end == idx
+                && last.row_slot == row_slot
+                && last.row_id == row_id
+                && last.group_id == group_id
+                && last.member_id == member_id
+            {
+                last.end = idx + 1;
+                return;
+            }
+        }
+        self.member_spans.push(MemberSpan {
+            start: idx,
+            end: idx + 1,
+            row_slot,
+            row_id,
+            group_id,
+            member_id,
+        });
+    }
+
+    fn push_hidden(&mut self, tag: &PrimaryMarkTag) {
+        if let Some(s) = tag.row_slot {
+            self.hidden_members.push(ElementSelection::RowSlot(s));
+        }
+        if let Some(id) = tag.row_id {
+            self.hidden_members.push(ElementSelection::RowId(id));
+        }
+        if let Some(g) = &tag.group_key {
+            self.hidden_members.push(ElementSelection::Group(g.clone()));
+        }
+        if let Some(m) = &tag.member_key {
+            self.hidden_members
+                .push(ElementSelection::Member(m.clone()));
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.op_ranges.is_empty()
+            && self.scatter_batches.is_empty()
+            && self.hidden_members.is_empty()
+    }
+}
 
 /// Wrapping [`Backend`] used during `PlotRenderResult::draw_body`.
 pub(crate) struct PrimaryOverrideBackend<'a> {
@@ -313,10 +388,14 @@ pub(crate) struct PrimaryOverrideBackend<'a> {
     capture_picks: bool,
     tag_stack: Vec<PrimaryMarkTag>,
     clip_stack: Vec<PixelRect>,
-    primary_root_ops: Vec<DrawOp>,
-    child_ops: HashMap<(ElementRole, Option<ElementSide>, PanelPath), Vec<DrawOp>>,
-    member_ops: HashMap<MemberOpsKey, Vec<DrawOp>>,
-    aux_ops: HashMap<(LayerSlot, InstanceId), Vec<DrawOp>>,
+    scope_table: ScopeTable,
+    ops: Vec<DrawOp>,
+    op_scopes: Vec<Option<u32>>,
+    group_interner: PaletteInterner<GroupKey>,
+    member_interner: PaletteInterner<MemberKey>,
+    primary_root_capture: ChildCapture,
+    child_captures: HashMap<(ElementRole, Option<ElementSide>, PanelPath), ChildCapture>,
+    aux_captures: HashMap<(LayerSlot, InstanceId), ChildCapture>,
     pending_picks: Vec<(PanelPath, PickedElement, Vec<PickHitShape>)>,
     domain_clip_d: Option<String>,
     paint_batch_depth: usize,
@@ -346,10 +425,14 @@ impl<'a> PrimaryOverrideBackend<'a> {
             capture_picks,
             tag_stack: Vec::new(),
             clip_stack: Vec::new(),
-            primary_root_ops: Vec::new(),
-            child_ops: HashMap::new(),
-            member_ops: HashMap::new(),
-            aux_ops: HashMap::new(),
+            scope_table: ScopeTable::default(),
+            ops: Vec::new(),
+            op_scopes: Vec::new(),
+            group_interner: PaletteInterner::default(),
+            member_interner: PaletteInterner::default(),
+            primary_root_capture: ChildCapture::default(),
+            child_captures: HashMap::new(),
+            aux_captures: HashMap::new(),
             pending_picks: Vec::new(),
             domain_clip_d: None,
             paint_batch_depth: 0,
@@ -372,6 +455,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         if let Some(clip) = &rec.clip {
             if let Some((svg_d, rule)) = self.clip_to_svg_path(clip) {
                 self.inner.begin_path_clip(&svg_d, rule)?;
+                self.scope_table.push_path_clip(&svg_d, rule);
                 self.root_clip_open = true;
             }
         }
@@ -379,11 +463,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
             || rec.blend.is_some_and(|b| b != BlendMode::Normal)
             || rec.isolation == Some(Isolation::Isolate);
         if needs_group {
-            self.inner.begin_composite_group(
-                rec.opacity.unwrap_or(1.0),
-                rec.blend.unwrap_or(BlendMode::Normal),
-                rec.isolation.unwrap_or(Isolation::Auto),
-            )?;
+            let opacity = rec.opacity.unwrap_or(1.0);
+            let blend = rec.blend.unwrap_or(BlendMode::Normal);
+            let isolation = rec.isolation.unwrap_or(Isolation::Auto);
+            self.inner
+                .begin_composite_group(opacity, blend, isolation)?;
+            self.scope_table.push_group(opacity, blend, isolation);
             self.root_composite_open = true;
         }
         Ok(())
@@ -391,10 +476,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
 
     pub(crate) fn finish(mut self) -> Result<()> {
         if self.root_composite_open {
+            self.scope_table.pop();
             self.inner.end_composite_group()?;
             self.root_composite_open = false;
         }
         if self.root_clip_open {
+            self.scope_table.pop();
             self.inner.end_clip()?;
             self.root_clip_open = false;
         }
@@ -406,10 +493,32 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .cloned()
             .unwrap_or_else(|| self.ctx.placement_id.clone());
         let root_h = self.ctx.root_size.1;
+        let scopes = self.scope_table.into_arc();
+        let ops: Arc<[DrawOp]> = self.ops.into();
+        let op_scopes: Arc<[Option<u32>]> = self.op_scopes.into();
+        let group_palette = self.group_interner.into_arc();
+        let member_palette = self.member_interner.into_arc();
+        let build_indexed =
+            |cap: ChildCapture| -> (Arc<IndexedDrawnOps>, Option<Arc<[ElementSelection]>>) {
+                let hidden = (!cap.hidden_members.is_empty()).then(|| cap.hidden_members.into());
+                let idx = Arc::new(IndexedDrawnOps::new(
+                    Arc::clone(&scopes),
+                    None,
+                    Arc::clone(&ops),
+                    Arc::clone(&op_scopes),
+                    cap.op_ranges.into_boxed_slice(),
+                    cap.scatter_batches.into_boxed_slice(),
+                    cap.member_spans.into_boxed_slice(),
+                    Arc::clone(&group_palette),
+                    Arc::clone(&member_palette),
+                    root_h,
+                ));
+                (idx, hidden)
+            };
 
         if let Ok(mut guard) = self.ctx.drawn_collector.lock() {
             guard.reset_panel_primary(&self.ctx.panel_path);
-            if !self.primary_root_ops.is_empty() {
+            if !self.primary_root_capture.is_empty() {
                 let root_ref = ElementRef::layer(
                     &self.ctx.root_id,
                     &self.ctx.placement_id,
@@ -419,21 +528,23 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     &self.ctx.declaring_panel,
                 )
                 .with_domain_revision(Some(obs_rev.clone()));
-                let ink = compute_clipped_ink_bounds(&self.primary_root_ops, &[], root_h);
-                guard.push(DrawnEntry {
-                    reference: root_ref,
-                    name: None,
-                    panel: self.ctx.panel_path.clone(),
-                    axis: None,
-                    element_path: Vec::new(),
-                    ops: self.primary_root_ops,
-                    ink_bounds: ink,
-                    source_root_height: root_h,
-                    blocked_by_group: None,
-                });
+                let (indexed, hidden) = build_indexed(self.primary_root_capture);
+                if !indexed.is_unpopulated() || hidden.is_some() {
+                    guard.push(DrawnEntry::indexed(
+                        root_ref,
+                        None,
+                        self.ctx.panel_path.clone(),
+                        None,
+                        Vec::new(),
+                        indexed,
+                        root_h,
+                        None,
+                        hidden,
+                    ));
+                }
             }
-            for ((role, side, panel), ops) in self.child_ops {
-                if ops.is_empty() {
+            for ((role, side, panel), cap) in self.child_captures {
+                if cap.is_empty() {
                     continue;
                 }
                 let Some(cid) = self.source.payload.primary_child_ids.get(role, side, 0) else {
@@ -451,54 +562,21 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     &self.ctx.declaring_panel,
                     Some(obs_rev.clone()),
                 );
-                let ink = compute_clipped_ink_bounds(&ops, &[], root_h);
-                guard.push(DrawnEntry {
-                    reference: child_ref,
-                    name: None,
+                let (indexed, hidden) = build_indexed(cap);
+                guard.push(DrawnEntry::indexed(
+                    child_ref,
+                    None,
                     panel,
-                    axis: None,
-                    element_path: Vec::new(),
-                    ops,
-                    ink_bounds: ink,
-                    source_root_height: root_h,
-                    blocked_by_group: None,
-                });
+                    None,
+                    Vec::new(),
+                    indexed,
+                    root_h,
+                    None,
+                    hidden,
+                ));
             }
-            for ((role, side, panel, selection), ops) in self.member_ops {
-                if ops.is_empty() {
-                    continue;
-                }
-                let Some(cid) = self.source.payload.primary_child_ids.get(role, side, 0) else {
-                    continue;
-                };
-                let member_ref = ElementRef::child(
-                    &self.ctx.root_id,
-                    &self.ctx.placement_id,
-                    &self.ctx.placement_id,
-                    cid,
-                    LayerSlot::Primary,
-                    role,
-                    side,
-                    &panel,
-                    &self.ctx.declaring_panel,
-                    Some(obs_rev.clone()),
-                )
-                .with_selection(selection);
-                let ink = compute_clipped_ink_bounds(&ops, &[], root_h);
-                guard.push(DrawnEntry {
-                    reference: member_ref,
-                    name: None,
-                    panel,
-                    axis: None,
-                    element_path: Vec::new(),
-                    ops,
-                    ink_bounds: ink,
-                    source_root_height: root_h,
-                    blocked_by_group: None,
-                });
-            }
-            for ((slot, id), ops) in self.aux_ops {
-                if ops.is_empty() {
+            for ((slot, id), cap) in self.aux_captures {
+                if cap.is_empty() {
                     continue;
                 }
                 let aux_ref = ElementRef::layer(
@@ -510,18 +588,18 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     &self.ctx.declaring_panel,
                 )
                 .with_domain_revision(Some(id.clone()));
-                let ink = compute_clipped_ink_bounds(&ops, &[], root_h);
-                guard.push(DrawnEntry {
-                    reference: aux_ref,
-                    name: None,
-                    panel: self.ctx.panel_path.clone(),
-                    axis: None,
-                    element_path: Vec::new(),
-                    ops,
-                    ink_bounds: ink,
-                    source_root_height: root_h,
-                    blocked_by_group: None,
-                });
+                let (indexed, hidden) = build_indexed(cap);
+                guard.push(DrawnEntry::indexed(
+                    aux_ref,
+                    None,
+                    self.ctx.panel_path.clone(),
+                    None,
+                    Vec::new(),
+                    indexed,
+                    root_h,
+                    None,
+                    hidden,
+                ));
             }
         }
 
@@ -685,82 +763,91 @@ impl<'a> PrimaryOverrideBackend<'a> {
         if tag.is_chrome {
             return;
         }
-        let wrap_clip = self.clip_stack.last().copied();
-        let push_with_clip = |vec: &mut Vec<DrawOp>, op: DrawOp| {
-            if let Some(r) = wrap_clip {
-                vec.push(DrawOp::BeginRectClip(r));
-                vec.push(op);
-                vec.push(DrawOp::EndClip);
-            } else {
-                vec.push(op);
-            }
+        let Ok(idx) = u32::try_from(self.ops.len()) else {
+            return;
         };
+        let scope = self.scope_table.current();
+        self.ops.push(op);
+        self.op_scopes.push(scope);
+        if let Some((slot, id)) = tag.auxiliary_layer.clone() {
+            let cap = self.aux_captures.entry((slot, id)).or_default();
+            cap.push_op_index(idx);
+            cap.push_member_index(
+                idx,
+                &tag,
+                &mut self.group_interner,
+                &mut self.member_interner,
+            );
+            return;
+        }
+        let panel = tag
+            .panel_override
+            .clone()
+            .unwrap_or_else(|| self.ctx.panel_path.clone());
+        self.primary_root_capture.push_op_index(idx);
+        let cap = self
+            .child_captures
+            .entry((tag.role, tag.side, panel))
+            .or_default();
+        cap.push_op_index(idx);
+        cap.push_member_index(
+            idx,
+            &tag,
+            &mut self.group_interner,
+            &mut self.member_interner,
+        );
+    }
+
+    fn record_hidden_tag(&mut self) {
+        let Some(tag) = self.tag_stack.last().cloned() else {
+            return;
+        };
+        if tag.is_chrome {
+            return;
+        }
+        if let Some((slot, id)) = tag.auxiliary_layer.clone() {
+            self.aux_captures
+                .entry((slot, id))
+                .or_default()
+                .push_hidden(&tag);
+            return;
+        }
+        let panel = tag
+            .panel_override
+            .clone()
+            .unwrap_or_else(|| self.ctx.panel_path.clone());
+        self.child_captures
+            .entry((tag.role, tag.side, panel))
+            .or_default()
+            .push_hidden(&tag);
+    }
+
+    fn record_scatter_batch(&mut self, batch: CompactScatterBatch) {
+        let Some(tag) = self.tag_stack.last().cloned() else {
+            return;
+        };
+        if tag.is_chrome || batch.points.is_empty() {
+            return;
+        }
         if let Some((slot, id)) = tag.auxiliary_layer {
-            push_with_clip(self.aux_ops.entry((slot, id)).or_default(), op);
+            self.aux_captures
+                .entry((slot, id))
+                .or_default()
+                .scatter_batches
+                .push(batch);
             return;
         }
         let panel = tag
             .panel_override
             .unwrap_or_else(|| self.ctx.panel_path.clone());
-        push_with_clip(&mut self.primary_root_ops, op.clone());
-        if let Some(row_slot) = tag.row_slot {
-            push_with_clip(
-                self.member_ops
-                    .entry((
-                        tag.role,
-                        tag.side,
-                        panel.clone(),
-                        crate::elements::ElementSelection::RowSlot(row_slot),
-                    ))
-                    .or_default(),
-                op.clone(),
-            );
-        }
-        if let Some(row_id) = tag.row_id {
-            push_with_clip(
-                self.member_ops
-                    .entry((
-                        tag.role,
-                        tag.side,
-                        panel.clone(),
-                        crate::elements::ElementSelection::RowId(row_id),
-                    ))
-                    .or_default(),
-                op.clone(),
-            );
-        }
-        if let Some(group_key) = tag.group_key {
-            push_with_clip(
-                self.member_ops
-                    .entry((
-                        tag.role,
-                        tag.side,
-                        panel.clone(),
-                        crate::elements::ElementSelection::Group(group_key),
-                    ))
-                    .or_default(),
-                op.clone(),
-            );
-        }
-        if let Some(member_key) = tag.member_key {
-            push_with_clip(
-                self.member_ops
-                    .entry((
-                        tag.role,
-                        tag.side,
-                        panel.clone(),
-                        crate::elements::ElementSelection::Member(member_key),
-                    ))
-                    .or_default(),
-                op.clone(),
-            );
-        }
-        push_with_clip(
-            self.child_ops
-                .entry((tag.role, tag.side, panel))
-                .or_default(),
-            op,
-        );
+        self.primary_root_capture
+            .scatter_batches
+            .push(batch.clone());
+        self.child_captures
+            .entry((tag.role, tag.side, panel))
+            .or_default()
+            .scatter_batches
+            .push(batch);
     }
 
     fn record_pick_shape(
@@ -925,16 +1012,18 @@ impl<'a> PrimaryOverrideBackend<'a> {
         let clip_svg = rec.clip.as_ref().and_then(|c| self.clip_to_svg_path(c));
         if let Some((ref d, rule)) = clip_svg {
             self.inner.begin_path_clip(d, rule)?;
+            self.scope_table.push_path_clip(d, rule);
         }
         let needs_group = rec.opacity.is_some()
             || rec.blend.is_some_and(|b| b != BlendMode::Normal)
             || rec.isolation == Some(Isolation::Isolate);
         if needs_group {
-            self.inner.begin_composite_group(
-                rec.opacity.unwrap_or(1.0),
-                rec.blend.unwrap_or(BlendMode::Normal),
-                rec.isolation.unwrap_or(Isolation::Auto),
-            )?;
+            let opacity = rec.opacity.unwrap_or(1.0);
+            let blend = rec.blend.unwrap_or(BlendMode::Normal);
+            let isolation = rec.isolation.unwrap_or(Isolation::Auto);
+            self.inner
+                .begin_composite_group(opacity, blend, isolation)?;
+            self.scope_table.push_group(opacity, blend, isolation);
         }
 
         let effects = rec.path_effects.as_deref().unwrap_or(&[]);
@@ -1016,6 +1105,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
                                     BlendMode::Normal,
                                     Isolation::Isolate,
                                 )?;
+                                self.scope_table.push_group(
+                                    shadow_alpha,
+                                    BlendMode::Normal,
+                                    Isolation::Isolate,
+                                );
                             }
                             let vp = CanonicalVectorPath {
                                 svg_d: shifted.to_svg_d(),
@@ -1026,6 +1120,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                             self.inner.draw_vector_path(&vp)?;
                             self.record_drawn_op(DrawOp::Path(vp));
                             if isolate {
+                                self.scope_table.pop();
                                 self.inner.end_composite_group()?;
                             }
                             pick_shapes.push((shifted, sf.is_some(), ss.as_ref().map(|s| s.width)));
@@ -1100,9 +1195,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
         }
 
         if needs_group {
+            self.scope_table.pop();
             self.inner.end_composite_group()?;
         }
         if clip_svg.is_some() {
+            self.scope_table.pop();
             self.inner.end_clip()?;
         }
         Ok(())
@@ -1360,7 +1457,7 @@ fn needs_vector_wrapper(rec: &LocalEditRecord) -> bool {
         || matches!(rec.clip, Some(DataClip::Path { .. }))
 }
 
-fn build_marker_css(
+pub(crate) fn build_marker_css(
     shape: &PointShape,
     cx: f64,
     cy: f64,
@@ -1415,23 +1512,28 @@ impl Backend for PrimaryOverrideBackend<'_> {
         blend: BlendMode,
         isolation: Isolation,
     ) -> Result<()> {
+        self.scope_table.push_group(opacity, blend, isolation);
         self.inner.begin_composite_group(opacity, blend, isolation)
     }
 
     fn end_composite_group(&mut self) -> Result<()> {
+        self.scope_table.pop();
         self.inner.end_composite_group()
     }
 
     fn begin_path_clip(&mut self, svg_d: &str, fill_rule: FillRule) -> Result<()> {
+        self.scope_table.push_path_clip(svg_d, fill_rule);
         self.inner.begin_path_clip(svg_d, fill_rule)
     }
 
     fn draw_vector_path(&mut self, path: &CanonicalVectorPath) -> Result<()> {
         if self.is_suppressed_by_visibility() {
+            self.record_hidden_tag();
             return Ok(());
         }
         if let Some(rec) = self.resolve_override() {
             if rec.visible == Some(false) {
+                self.record_hidden_tag();
                 return Ok(());
             }
         }
@@ -1441,6 +1543,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
 
     fn draw_inline_image(&mut self, image: &CanonicalInlineImage) -> Result<()> {
         if self.is_suppressed_by_visibility() {
+            self.record_hidden_tag();
             return Ok(());
         }
         self.record_drawn_op(DrawOp::Image(image.clone()));
@@ -1452,6 +1555,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
         if self.paint_batch_depth == 0 {
             if let Some(svg_d) = &self.domain_clip_d {
                 self.inner.begin_path_clip(svg_d, FillRule::EvenOdd)?;
+                self.scope_table.push_path_clip(svg_d, FillRule::EvenOdd);
             }
         }
         self.paint_batch_depth += 1;
@@ -1461,6 +1565,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
     fn end_paint_batch(&mut self) -> Result<()> {
         self.paint_batch_depth = self.paint_batch_depth.saturating_sub(1);
         let clip_res = if self.paint_batch_depth == 0 && self.domain_clip_d.is_some() {
+            self.scope_table.pop();
             self.inner.end_clip()
         } else {
             Ok(())
@@ -1537,11 +1642,13 @@ impl Backend for PrimaryOverrideBackend<'_> {
 
     fn begin_clip(&mut self, region: PixelRect) -> Result<()> {
         self.clip_stack.push(region);
+        self.scope_table.push_rect_clip(region);
         self.inner.begin_clip(region)
     }
 
     fn end_clip(&mut self) -> Result<()> {
         let _ = self.clip_stack.pop();
+        self.scope_table.pop();
         self.inner.end_clip()
     }
 
@@ -2042,42 +2149,161 @@ impl Backend for PrimaryOverrideBackend<'_> {
         }
 
         if self.current_tag().is_some_and(|t| !t.is_chrome) {
-            let r_f = f64::from(style.radius);
-            let st = style.outline.as_ref().and_then(|o| {
-                let w = o.width_for_radius(style.radius).ok()?.value();
-                (w > 0.0).then_some(CanonicalSvgStroke {
-                    paint: CanonicalSvgPaint::Solid(o.color),
-                    width: w,
-                    dasharray: None,
-                    dashoffset: 0.0,
-                    gap_paint: None,
-                    cap: LineCap::Round,
-                    join: LineJoin::Round,
-                    miter_limit: 4.0,
-                })
-            });
-            let sw = st.as_ref().map(|s| s.width);
-            for pt in points {
-                let cx = pt.x;
-                let cy = self.y_css(pt.y);
-                if let Ok(marker) = build_marker_css(&style.shape, cx, cy, r_f, None) {
-                    self.record_drawn_op(DrawOp::Path(CanonicalVectorPath {
-                        svg_d: marker.to_svg_d(),
-                        fill: Some(CanonicalSvgPaint::Solid(style.color)),
-                        fill_rule: FillRule::NonZero,
-                        stroke: st.clone(),
-                    }));
-                    self.record_pick_shape(
-                        marker,
-                        true,
-                        FillRule::NonZero,
-                        sw,
-                        GeometryKind::Point,
-                    );
+            let scope = self.scope_table.current();
+            let batch = if let Some(tag) = self.tag_stack.last() {
+                if tag.row_slot.is_some()
+                    || tag.row_id.is_some()
+                    || tag.group_key.is_some()
+                    || tag.member_key.is_some()
+                {
+                    let m = ScatterPointMeta {
+                        row_slot: tag.row_slot,
+                        row_id: tag.row_id,
+                        group_key: tag.group_key.clone(),
+                        member_key: tag.member_key.clone(),
+                    };
+                    let metas = vec![m; points.len()];
+                    CompactScatterBatch::try_from_tagged(
+                        scope,
+                        style.clone(),
+                        points,
+                        &metas,
+                        &mut self.group_interner,
+                        &mut self.member_interner,
+                    )?
+                } else {
+                    CompactScatterBatch::from_untagged(scope, style.clone(), points)?
+                }
+            } else {
+                CompactScatterBatch::from_untagged(scope, style.clone(), points)?
+            };
+            self.record_scatter_batch(batch);
+            if self.capture_picks {
+                let r_f = f64::from(style.radius);
+                let sw = style.outline.as_ref().and_then(|o| {
+                    let w = o.width_for_radius(style.radius).ok()?.value();
+                    (w > 0.0).then_some(w)
+                });
+                for pt in points {
+                    let cx = pt.x;
+                    let cy = self.y_css(pt.y);
+                    if let Ok(marker) = build_marker_css(&style.shape, cx, cy, r_f, None) {
+                        self.record_pick_shape(
+                            marker,
+                            style.color.get_alpha() > 0.0,
+                            FillRule::NonZero,
+                            sw,
+                            GeometryKind::Point,
+                        );
+                    }
                 }
             }
         }
         self.inner.draw_scatter(points, style)
+    }
+
+    fn draw_scatter_tagged(
+        &mut self,
+        points: &[Point2D],
+        style: &PointStyle,
+        meta: &[ScatterPointMeta],
+    ) -> Result<()> {
+        if points.is_empty() {
+            return Ok(());
+        }
+        if self.is_suppressed_by_visibility() {
+            if let Some(base) = self.tag_stack.last().cloned() {
+                for m in meta {
+                    let mut t = base.clone();
+                    if let Some(s) = m.row_slot {
+                        t = t.with_row(s, m.row_id);
+                    }
+                    if m.group_key.is_some() {
+                        t = t.with_group(m.group_key.clone());
+                    }
+                    if let Some(mk) = &m.member_key {
+                        t = t.with_member(mk.clone());
+                    }
+                    self.tag_stack.push(t);
+                    self.record_hidden_tag();
+                    let _ = self.tag_stack.pop();
+                }
+            }
+            return Ok(());
+        }
+        if !self.has_overrides {
+            if self.current_tag().is_some_and(|t| !t.is_chrome) {
+                let scope = self.scope_table.current();
+                let batch = CompactScatterBatch::try_from_tagged(
+                    scope,
+                    style.clone(),
+                    points,
+                    meta,
+                    &mut self.group_interner,
+                    &mut self.member_interner,
+                )?;
+                self.record_scatter_batch(batch);
+                if self.capture_picks {
+                    let base = self.tag_stack.last().cloned().expect("active tag");
+                    let r_f = f64::from(style.radius);
+                    let sw = style.outline.as_ref().and_then(|o| {
+                        let w = o.width_for_radius(style.radius).ok()?.value();
+                        (w > 0.0).then_some(w)
+                    });
+                    for (idx, pt) in points.iter().enumerate() {
+                        let mut t = base.clone();
+                        if let Some(m) = meta.get(idx) {
+                            if let Some(s) = m.row_slot {
+                                t = t.with_row(s, m.row_id);
+                            }
+                            if m.group_key.is_some() {
+                                t = t.with_group(m.group_key.clone());
+                            }
+                            if let Some(mk) = &m.member_key {
+                                t = t.with_member(mk.clone());
+                            }
+                        }
+                        self.tag_stack.push(t);
+                        let cx = pt.x;
+                        let cy = self.y_css(pt.y);
+                        if let Ok(marker) = build_marker_css(&style.shape, cx, cy, r_f, None) {
+                            self.record_pick_shape(
+                                marker,
+                                style.color.get_alpha() > 0.0,
+                                FillRule::NonZero,
+                                sw,
+                                GeometryKind::Point,
+                            );
+                        }
+                        let _ = self.tag_stack.pop();
+                    }
+                }
+            }
+            return self.inner.draw_scatter(points, style);
+        }
+        let base = self.tag_stack.last().cloned();
+        for (idx, pt) in points.iter().enumerate() {
+            if let Some(mut t) = base.clone() {
+                if let Some(m) = meta.get(idx) {
+                    if let Some(s) = m.row_slot {
+                        t = t.with_row(s, m.row_id);
+                    }
+                    if m.group_key.is_some() {
+                        t = t.with_group(m.group_key.clone());
+                    }
+                    if let Some(mk) = &m.member_key {
+                        t = t.with_member(mk.clone());
+                    }
+                }
+                self.tag_stack.push(t);
+                let res = self.draw_scatter(std::slice::from_ref(pt), style);
+                let _ = self.tag_stack.pop();
+                res?;
+            } else {
+                self.draw_scatter(std::slice::from_ref(pt), style)?;
+            }
+        }
+        Ok(())
     }
 
     fn draw_linear_gradient(
@@ -2090,26 +2316,66 @@ impl Backend for PrimaryOverrideBackend<'_> {
         if self.is_suppressed_by_visibility() {
             return Ok(());
         }
+        let record_grad = |this: &mut Self| {
+            if this.current_tag().is_none_or(|t| t.is_chrome) {
+                return;
+            }
+            let top = this.y_css(bounds.y1);
+            let w = (bounds.x1 - bounds.x0).max(0.0);
+            let h = (bounds.y1 - bounds.y0).max(0.0);
+            if w <= 0.0 || h <= 0.0 {
+                return;
+            }
+            let Ok(rect) = Path2D::rect(bounds.x0, top, w, h) else {
+                return;
+            };
+            let canonical_stops: Vec<crate::style::ColorStop> = stops
+                .iter()
+                .filter_map(|s| {
+                    let (r, g, b) = s.color;
+                    crate::style::ColorStop::new(s.offset, Color::rgb(r, g, b)).ok()
+                })
+                .collect();
+            this.record_drawn_op(DrawOp::Path(CanonicalVectorPath {
+                svg_d: rect.to_svg_d(),
+                fill: Some(CanonicalSvgPaint::Linear {
+                    x1: start.x,
+                    y1: this.y_css(start.y),
+                    x2: end.x,
+                    y2: this.y_css(end.y),
+                    user_space: true,
+                    spread: crate::style::SpreadMode::Pad,
+                    stops: canonical_stops,
+                    transform: None,
+                }),
+                fill_rule: FillRule::NonZero,
+                stroke: None,
+            }));
+        };
         if let Some(r) = self.resolve_override() {
             if r.visible == Some(false) {
+                self.record_hidden_tag();
                 return Ok(());
             }
             let needs_group = r.opacity.is_some()
                 || r.blend.is_some_and(|b| b != BlendMode::Normal)
                 || r.isolation == Some(Isolation::Isolate);
             if needs_group {
-                self.inner.begin_composite_group(
-                    r.opacity.unwrap_or(1.0),
-                    r.blend.unwrap_or(BlendMode::Normal),
-                    r.isolation.unwrap_or(Isolation::Auto),
-                )?;
+                let op = r.opacity.unwrap_or(1.0);
+                let bl = r.blend.unwrap_or(BlendMode::Normal);
+                let iso = r.isolation.unwrap_or(Isolation::Auto);
+                self.inner.begin_composite_group(op, bl, iso)?;
+                self.scope_table.push_group(op, bl, iso);
             }
+            record_grad(self);
             let res = self.inner.draw_linear_gradient(bounds, start, end, stops);
             if needs_group {
+                self.scope_table.pop();
                 self.inner.end_composite_group()?;
             }
             return res;
         }
+        record_grad(self);
         self.inner.draw_linear_gradient(bounds, start, end, stops)
     }
 
@@ -2290,8 +2556,36 @@ impl Backend for PrimaryOverrideBackend<'_> {
         if self.is_suppressed_by_visibility() {
             return Ok(());
         }
+        let record_rrect = |this: &mut Self, st: &FillStyle| {
+            if this.current_tag().is_none_or(|t| t.is_chrome) || w <= 0.0 || h <= 0.0 {
+                return;
+            }
+            let top = this.y_css(y + h);
+            let Ok(path) = Path2D::rect(x, top, w, h) else {
+                return;
+            };
+            let stroke = (st.stroke_width > 0.0 && st.stroke.get_alpha() > 0.0).then_some(
+                CanonicalSvgStroke {
+                    paint: CanonicalSvgPaint::Solid(st.stroke),
+                    width: f64::from(st.stroke_width),
+                    dasharray: None,
+                    dashoffset: 0.0,
+                    gap_paint: None,
+                    cap: LineCap::Round,
+                    join: LineJoin::Round,
+                    miter_limit: 4.0,
+                },
+            );
+            this.record_drawn_op(DrawOp::Path(CanonicalVectorPath {
+                svg_d: path.to_svg_d(),
+                fill: (st.color.get_alpha() > 0.0).then_some(CanonicalSvgPaint::Solid(st.color)),
+                fill_rule: FillRule::NonZero,
+                stroke,
+            }));
+        };
         if let Some(rec) = self.resolve_override() {
             if rec.visible == Some(false) {
+                self.record_hidden_tag();
                 return Ok(());
             }
             let mut modified = style.clone();
@@ -2328,18 +2622,21 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 || rec.blend.is_some_and(|b| b != BlendMode::Normal)
                 || rec.isolation == Some(Isolation::Isolate);
             if needs_group {
-                self.inner.begin_composite_group(
-                    rec.opacity.unwrap_or(1.0),
-                    rec.blend.unwrap_or(BlendMode::Normal),
-                    rec.isolation.unwrap_or(Isolation::Auto),
-                )?;
+                let op = rec.opacity.unwrap_or(1.0);
+                let bl = rec.blend.unwrap_or(BlendMode::Normal);
+                let iso = rec.isolation.unwrap_or(Isolation::Auto);
+                self.inner.begin_composite_group(op, bl, iso)?;
+                self.scope_table.push_group(op, bl, iso);
             }
+            record_rrect(self, &modified);
             let res = self.inner.draw_rounded_rect(x, y, w, h, r, &modified);
             if needs_group {
+                self.scope_table.pop();
                 self.inner.end_composite_group()?;
             }
             return res;
         }
+        record_rrect(self, style);
         self.inner.draw_rounded_rect(x, y, w, h, r, style)
     }
 

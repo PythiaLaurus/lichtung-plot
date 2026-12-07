@@ -53,14 +53,14 @@ struct ScatterPoint {
     alpha: ObservationAlpha,
 }
 
-type ScatterPointMeta = (usize, Option<usize>, Option<crate::data::GroupKey>);
+use crate::elements::drawn_store::{ScatterPointMeta, TaggedDrawOps};
 
 #[derive(Debug)]
 pub(crate) struct ScatterPayload {
     clip: crate::layout::PixelRect,
     pub(crate) groups: Vec<(Vec<Point2D>, PointStyle)>,
     pub(crate) point_meta: Vec<Vec<ScatterPointMeta>>,
-    pub(crate) vector_override: Option<Vec<crate::orchestrator::elements_draw::DrawOp>>,
+    pub(crate) vector_override: Option<TaggedDrawOps>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
 }
 
@@ -759,9 +759,11 @@ impl PreparedScatter {
                     let area_scaled = size_channel
                         .is_some_and(|(_, sc, _)| sc.mode() == crate::scales::SizeMode::Area);
                     let (off_x, off_y) = row_override.placement_offset.unwrap_or((0.0, 0.0));
+                    let row_gk = crate::elements::ops::primary_row_group_key(chart, point.row);
                     point_records.push(crate::orchestrator::elements_draw::ScatterPointRecord {
                         row_slot: point.row,
                         row_id,
+                        group_key: row_gk,
                         data_x: point.x,
                         data_y: point.y,
                         px: x + off_x,
@@ -780,12 +782,13 @@ impl PreparedScatter {
                     });
                 }
                 let row_gk = crate::elements::ops::primary_row_group_key(chart, point.row);
+                let meta = ScatterPointMeta::row(point.row, row_id).with_group(row_gk);
                 let prev_len = groups.len();
                 push_point(&mut groups, Point2D::new(x, y), resolved_style)?;
                 if groups.len() > prev_len {
-                    point_meta.push(vec![(point.row, row_id, row_gk)]);
+                    point_meta.push(vec![meta]);
                 } else if let Some(last) = point_meta.last_mut() {
-                    last.push((point.row, row_id, row_gk));
+                    last.push(meta);
                 }
             }
         }
@@ -817,29 +820,19 @@ impl ScatterPayload {
                     crate::elements::ElementRole::Point,
                 ),
                 |backend| {
-                    if let Some(ops) = &self.vector_override {
-                        crate::orchestrator::elements_draw::replay_draw_ops(ops, backend)?;
+                    if let Some(tagged) = &self.vector_override {
+                        crate::orchestrator::elements_draw::replay_tagged_draw_ops(
+                            tagged,
+                            crate::elements::ElementRole::Point,
+                            backend,
+                        )?;
                         return Ok(());
                     }
-                    let total_pts: usize = self.groups.iter().map(|(pts, _)| pts.len()).sum();
-                    if total_pts <= 4096 && self.point_meta.len() == self.groups.len() {
+                    if self.point_meta.len() == self.groups.len() {
                         for ((points, style), metas) in
                             self.groups.iter().zip(self.point_meta.iter())
                         {
-                            for (pt, (row_slot, row_id, group_key)) in
-                                points.iter().zip(metas.iter())
-                            {
-                                let tag = crate::elements::primary_emit::PrimaryMarkTag::role(
-                                    crate::elements::ElementRole::Point,
-                                )
-                                .with_row(*row_slot, *row_id)
-                                .with_group(group_key.clone());
-                                crate::elements::primary_emit::with_mark_tag(
-                                    backend,
-                                    &tag,
-                                    |backend| backend.draw_scatter(&[*pt], style),
-                                )?;
-                            }
+                            backend.draw_scatter_tagged(points, style, metas)?;
                         }
                     } else {
                         for (points, style) in &self.groups {

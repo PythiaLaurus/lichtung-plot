@@ -199,6 +199,7 @@ pub(crate) struct QqPayload {
     clip: crate::layout::PixelRect,
     line: Option<[Point2D; 2]>,
     pub(crate) point_batches: Vec<(Vec<Point2D>, PointStyle)>,
+    point_metas: Vec<Vec<crate::elements::drawn_store::ScatterPointMeta>>,
     line_style: LineStyle,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
 }
@@ -216,8 +217,8 @@ impl QqPayload {
                 )?;
             }
             with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::Point), |b| {
-                for (points, style) in &self.point_batches {
-                    b.draw_scatter(points, style)?;
+                for ((points, style), metas) in self.point_batches.iter().zip(&self.point_metas) {
+                    b.draw_scatter_tagged(points, style, metas)?;
                 }
                 Ok(())
             })
@@ -285,6 +286,7 @@ pub(crate) fn project(
         clip: layout.projection.panel_box(),
         line: None,
         point_batches: Vec::new(),
+        point_metas: Vec::new(),
         line_style: line_style(
             prepared.line_alpha,
             theme
@@ -314,6 +316,7 @@ pub(crate) fn project(
         }
     }
     crate::alpha::marks::require_aligned_points(prepared.theoretical.len(), prepared.alphas.len())?;
+    let source_rows = chart.payload.source_rows.as_ref();
     for ((theoretical, observed), alpha) in prepared
         .theoretical
         .iter()
@@ -330,11 +333,23 @@ pub(crate) fn project(
         }
         let (x, y) = layout.projection.project(*theoretical, *observed);
         if x.is_finite() && y.is_finite() {
+            let prev = payload.point_batches.len();
             push_point(
                 &mut payload.point_batches,
                 Point2D::new(x, y),
                 alpha.point(point_style.clone()),
             )?;
+            let meta = crate::elements::drawn_store::ScatterPointMeta::row(
+                alpha.slot,
+                source_rows
+                    .and_then(|sr| sr.get(alpha.slot))
+                    .or_else(|| (alpha.source_row != alpha.slot).then_some(alpha.source_row)),
+            );
+            if payload.point_batches.len() > prev {
+                payload.point_metas.push(vec![meta]);
+            } else if let Some(last) = payload.point_metas.last_mut() {
+                last.push(meta);
+            }
         }
     }
     let mut geometry = crate::render::geometry::GeometrySnapshot::new();

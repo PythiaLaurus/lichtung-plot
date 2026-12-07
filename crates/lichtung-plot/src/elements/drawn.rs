@@ -326,7 +326,7 @@ impl DrawnElement {
                 .ops
                 .iter()
                 .zip(other.ops.iter())
-                .all(|(a, b)| format!("{a:?}") == format!("{b:?}"))
+                .all(|(a, b)| super::drawn_store::draw_op_eq(a, b))
     }
 
     /// Materialize this frozen fragment into a standalone transparent [`Output`]
@@ -417,6 +417,18 @@ pub(crate) fn render_ops_to_output(
     Ok(Output::new(scene))
 }
 
+/// Captured frozen operation payload inside one [`DrawnEntry`].
+#[derive(Debug, Clone)]
+pub(crate) enum DrawnPayload {
+    /// Small standalone owned `DrawOp` stream with precomputed ink bounds.
+    Owned {
+        ops: Vec<DrawOp>,
+        ink_bounds: Option<Rect>,
+    },
+    /// Shared immutable compact arena with lazy declaration and sub-member extraction.
+    Indexed(Arc<super::drawn_store::IndexedDrawnOps>),
+}
+
 /// One captured drawable entry retained by a rendered scene's [`DrawnRegistry`].
 #[derive(Debug, Clone)]
 pub(crate) struct DrawnEntry {
@@ -425,13 +437,178 @@ pub(crate) struct DrawnEntry {
     pub(crate) panel: PanelPath,
     pub(crate) axis: Option<AxisRef>,
     pub(crate) element_path: Vec<usize>,
-    pub(crate) ops: Vec<DrawOp>,
-    pub(crate) ink_bounds: Option<Rect>,
+    pub(crate) payload: DrawnPayload,
     pub(crate) source_root_height: f64,
     /// When `Some`, extracting this individual child cannot faithfully reproduce
     /// joint compositing (isolated opacity `< 1.0` or non-normal blend across
     /// overlapping siblings) and must direct the caller to the enclosing group.
     pub(crate) blocked_by_group: Option<(ElementRef, Option<Arc<str>>)>,
+    /// Optional member selections explicitly suppressed by `visible = false` overrides.
+    pub(crate) hidden_members: Option<Arc<[ElementSelection]>>,
+}
+
+impl DrawnEntry {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "constructs an owned DrawnEntry directly from captured declaration fields"
+    )]
+    pub(crate) fn owned(
+        reference: ElementRef,
+        name: Option<Arc<str>>,
+        panel: PanelPath,
+        axis: Option<AxisRef>,
+        element_path: Vec<usize>,
+        ops: Vec<DrawOp>,
+        ink_bounds: Option<Rect>,
+        source_root_height: f64,
+        blocked_by_group: Option<(ElementRef, Option<Arc<str>>)>,
+    ) -> Self {
+        Self {
+            reference,
+            name,
+            panel,
+            axis,
+            element_path,
+            payload: DrawnPayload::Owned { ops, ink_bounds },
+            source_root_height,
+            blocked_by_group,
+            hidden_members: None,
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "constructs an indexed DrawnEntry sharing a compact DrawnStore arena"
+    )]
+    pub(crate) fn indexed(
+        reference: ElementRef,
+        name: Option<Arc<str>>,
+        panel: PanelPath,
+        axis: Option<AxisRef>,
+        element_path: Vec<usize>,
+        indexed: Arc<super::drawn_store::IndexedDrawnOps>,
+        source_root_height: f64,
+        blocked_by_group: Option<(ElementRef, Option<Arc<str>>)>,
+        hidden_members: Option<Arc<[ElementSelection]>>,
+    ) -> Self {
+        Self {
+            reference,
+            name,
+            panel,
+            axis,
+            element_path,
+            payload: DrawnPayload::Indexed(indexed),
+            source_root_height,
+            blocked_by_group,
+            hidden_members,
+        }
+    }
+
+    fn is_member_hidden(&self, sel: &ElementSelection) -> bool {
+        self.hidden_members
+            .as_ref()
+            .is_some_and(|list| list.contains(sel))
+    }
+
+    /// Wrap this entry's captured operations inside an outer compositing group scope without
+    /// duplicating shared `Arc<[DrawOp]>` buffers.
+    pub(crate) fn prepend_group_scope(
+        &mut self,
+        opacity: f64,
+        blend: crate::style::BlendMode,
+        isolation: crate::style::Isolation,
+    ) {
+        match &mut self.payload {
+            DrawnPayload::Owned { ops, .. } => {
+                let mut wrapped = Vec::with_capacity(ops.len() + 2);
+                wrapped.push(DrawOp::BeginGroup {
+                    opacity,
+                    blend,
+                    isolation,
+                });
+                wrapped.extend(ops.iter().cloned());
+                wrapped.push(DrawOp::EndGroup);
+                *ops = wrapped;
+            }
+            DrawnPayload::Indexed(arc) => {
+                let mut new_scopes = Vec::with_capacity(arc.scopes.len() + 1);
+                new_scopes.push(super::drawn_store::ScopeNode {
+                    parent: None,
+                    kind: super::drawn_store::ScopeKind::Group {
+                        opacity,
+                        blend,
+                        isolation,
+                    },
+                });
+                for node in arc.scopes.iter() {
+                    new_scopes.push(super::drawn_store::ScopeNode {
+                        parent: Some(node.parent.map_or(0, |p| p + 1)),
+                        kind: node.kind.clone(),
+                    });
+                }
+                let new_ancestor = Some(arc.ancestor_scope.map_or(0, |id| id + 1));
+                let new_op_scopes: Arc<[Option<u32>]> = if arc.op_scopes.is_empty() {
+                    Arc::clone(&arc.op_scopes)
+                } else {
+                    arc.op_scopes
+                        .iter()
+                        .map(|s| Some(s.map_or(0, |id| id + 1)))
+                        .collect::<Vec<_>>()
+                        .into()
+                };
+                let new_batches: Box<[_]> = arc
+                    .scatter_batches
+                    .iter()
+                    .map(|b| {
+                        let mut nb = b.clone();
+                        nb.scope = Some(b.scope.map_or(0, |id| id + 1));
+                        nb
+                    })
+                    .collect();
+                *arc = Arc::new(super::drawn_store::IndexedDrawnOps::new(
+                    new_scopes.into(),
+                    new_ancestor,
+                    Arc::clone(&arc.ops),
+                    new_op_scopes,
+                    arc.op_ranges.clone(),
+                    new_batches,
+                    arc.member_spans.clone(),
+                    Arc::clone(&arc.group_palette),
+                    Arc::clone(&arc.member_palette),
+                    arc.root_height,
+                ));
+            }
+        }
+    }
+
+    fn matches_member(&self, sel: &ElementSelection) -> bool {
+        if self.reference.selection() == Some(sel) {
+            return true;
+        }
+        if self.reference.selection().is_some() {
+            return false;
+        }
+        match &self.payload {
+            DrawnPayload::Owned { .. } => false,
+            DrawnPayload::Indexed(idx) => idx.has_member(sel),
+        }
+    }
+
+    fn extract_member_ops(&self, sel: &ElementSelection) -> Option<Vec<DrawOp>> {
+        if self.reference.selection() == Some(sel) {
+            return Some(match &self.payload {
+                DrawnPayload::Owned { ops, .. } => ops.clone(),
+                DrawnPayload::Indexed(idx) => idx.materialize_all(),
+            });
+        }
+        if self.reference.selection().is_some() {
+            return None;
+        }
+        match &self.payload {
+            DrawnPayload::Owned { .. } => None,
+            DrawnPayload::Indexed(idx) => idx.extract_member(sel),
+        }
+    }
 }
 
 /// Recorded winning-pass projection metadata for one rendered native panel.
@@ -553,7 +730,8 @@ impl DrawnRegistry {
     }
 
     /// Resolve a frozen [`DrawnElement`] strictly by birth identity (`ElementRef`),
-    /// supporting both declaration references and sub-member selections (`row_id`/`row_slot`/`group`/`member`),
+    /// supporting both declaration references, compact sub-member selections
+    /// (`row_id`/`row_slot`/`group`/`member`), and single-domain layer-root member selections,
     /// never matching by sibling name across foreign outputs.
     pub(crate) fn get(
         &self,
@@ -571,12 +749,43 @@ impl DrawnRegistry {
             .iter()
             .filter(|entry| {
                 entry.reference.same_declaration(reference)
-                    && entry.reference.selection() == target_sel
                     && target_panel.is_none_or(|tp| &entry.panel == tp)
+                    && match target_sel {
+                        None => entry.reference.selection().is_none(),
+                        Some(sel) => entry.matches_member(sel),
+                    }
             })
             .collect();
         match matches.as_slice() {
             [] => {
+                // Layer-root K-selection (`DF16_ELEMENT_ACCESS` §7): address a layer's per-member
+                // drawable parts when all matching child declarations share one compatible domain.
+                if let Some(sel) = target_sel {
+                    if reference.role() == ElementRole::Layer {
+                        if let Some(res) = self.resolve_layer_member(reference, sel, target_panel) {
+                            return res;
+                        }
+                    }
+                    let explicitly_hidden = self.entries.iter().any(|entry| {
+                        target_panel.is_none_or(|tp| &entry.panel == tp)
+                            && (entry.reference.same_declaration(reference)
+                                || (reference.role() == ElementRole::Layer
+                                    && entry.reference.root_id() == reference.root_id()
+                                    && entry.reference.placement_id() == reference.placement_id()
+                                    && entry.reference.layer_slot() == reference.layer_slot()))
+                            && entry.is_member_hidden(sel)
+                    });
+                    if explicitly_hidden {
+                        return Err(Error::Data(
+                            format!(
+                                "element member ({:?}, {:?}, {sel:?}) is hidden and has no drawn capture in this Output",
+                                reference.layer_slot(),
+                                reference.role()
+                            )
+                            .into(),
+                        ));
+                    }
+                }
                 let foreign_root = !self.panels.is_empty()
                     && self
                         .panels
@@ -611,7 +820,7 @@ impl DrawnRegistry {
                     ))
                 }
             }
-            [entry] => self.materialize_entry(entry),
+            [entry] => self.materialize_entry(entry, target_sel),
             many => {
                 let paths: Vec<_> = many.iter().map(|e| format!("{:?}", e.panel)).collect();
                 Err(Error::Data(
@@ -628,7 +837,125 @@ impl DrawnRegistry {
         }
     }
 
+    fn resolve_layer_member(
+        &self,
+        layer_ref: &ElementRef,
+        sel: &ElementSelection,
+        target_panel: Option<&PanelPath>,
+    ) -> Option<Result<DrawnElement>> {
+        let mut by_panel: Vec<(&PanelPath, Vec<&DrawnEntry>)> = Vec::new();
+        for entry in &self.entries {
+            if entry.reference.root_id() != layer_ref.root_id()
+                || entry.reference.placement_id() != layer_ref.placement_id()
+                || entry.reference.layer_slot() != layer_ref.layer_slot()
+                || entry.reference.role() == ElementRole::Layer
+            {
+                continue;
+            }
+            if target_panel.is_some_and(|tp| &entry.panel != tp) {
+                continue;
+            }
+            if !entry.matches_member(sel) {
+                continue;
+            }
+            if let Some((_, list)) = by_panel.iter_mut().find(|(p, _)| *p == &entry.panel) {
+                list.push(entry);
+            } else {
+                by_panel.push((&entry.panel, vec![entry]));
+            }
+        }
+        match by_panel.as_slice() {
+            [] => None,
+            [(panel, children)] => Some(self.merge_layer_member_children(
+                (*panel).clone(),
+                layer_ref.layer_slot(),
+                None,
+                children,
+                sel,
+            )),
+            many => {
+                let paths: Vec<_> = many.iter().map(|(p, _)| format!("{p:?}")).collect();
+                Some(Err(Error::Data(
+                    format!(
+                        "layer member reference ({:?}, {sel:?}) matches {} panel occurrences ({}); pass an explicit panel PanelPath",
+                        layer_ref.layer_slot(),
+                        many.len(),
+                        paths.join(", ")
+                    )
+                    .into(),
+                )))
+            }
+        }
+    }
+
+    fn merge_layer_member_children(
+        &self,
+        panel: PanelPath,
+        slot: LayerSlot,
+        layer_name: Option<Arc<str>>,
+        children: &[&DrawnEntry],
+        sel: &ElementSelection,
+    ) -> Result<DrawnElement> {
+        let mut domain_rev: Option<&InstanceId> = None;
+        for entry in children {
+            if let Some((grp_ref, grp_name)) = &entry.blocked_by_group {
+                let label = grp_name.as_deref().map_or_else(
+                    || format!("{:?} ({:?})", grp_ref.role(), grp_ref.layer_slot()),
+                    |n| format!("group {n:?} ({:?})", grp_ref.layer_slot()),
+                );
+                return Err(Error::Data(
+                    format!(
+                        "cannot extract individual child ({:?}) inside isolated blended {label} without altering joint compositing; extract the complete enclosing group instead",
+                        entry.reference.role()
+                    )
+                    .into(),
+                ));
+            }
+            if let Some(rev) = entry.reference.domain_revision() {
+                if let Some(prev) = domain_rev {
+                    if prev != rev {
+                        let roles: Vec<_> = children
+                            .iter()
+                            .map(|c| format!("{:?}", c.reference.role()))
+                            .collect();
+                        return Err(Error::Data(
+                            format!(
+                                "layer-level selection {sel:?} on {slot:?} is ambiguous across multiple incompatible child domains ({}); narrow the query to a specific child ElementRef",
+                                roles.join(", ")
+                            )
+                            .into(),
+                        ));
+                    }
+                } else {
+                    domain_rev = Some(rev);
+                }
+            }
+        }
+        let root_h = children[0].source_root_height;
+        let mut combined = Vec::new();
+        for entry in children {
+            if let Some(ops) = entry.extract_member_ops(sel) {
+                combined.extend(ops);
+            }
+        }
+        let ink = compute_clipped_ink_bounds(&combined, &[], root_h);
+        Ok(DrawnElement::from_captured(
+            panel,
+            slot,
+            ElementRole::Layer,
+            layer_name,
+            ink,
+            combined,
+            root_h,
+            self.fonts.clone(),
+        ))
+    }
+
     /// Resolve a frozen [`DrawnElement`] by a stable `36a` recipe selector.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "supports lazy compact sub-member extraction, layer-root K-selection, and explicit ambiguity diagnostics"
+    )]
     pub(crate) fn select(&self, selector: &DrawnSelector) -> Result<DrawnElement> {
         if !selector.is_non_empty() {
             return Err(Error::Data(
@@ -640,8 +967,7 @@ impl DrawnRegistry {
             .entries
             .iter()
             .filter(|entry| {
-                entry.reference.selection() == target_sel
-                    && selector.panel.as_ref().is_none_or(|p| &entry.panel == p)
+                selector.panel.as_ref().is_none_or(|p| &entry.panel == p)
                     && selector
                         .slot
                         .is_none_or(|s| entry.reference.layer_slot() == s)
@@ -659,13 +985,84 @@ impl DrawnRegistry {
                         .is_none_or(|a| entry.axis.as_ref() == Some(a))
                     && (selector.element_path.is_empty()
                         || entry.element_path == selector.element_path)
+                    && match target_sel {
+                        None => entry.reference.selection().is_none(),
+                        Some(sel) => entry.matches_member(sel),
+                    }
             })
             .collect();
         match matches.as_slice() {
-            [] => Err(Error::Data(
-                format!("drawn selector {selector:?} matched no element in source Output (missing or deleted)").into(),
-            )),
-            [entry] => self.materialize_entry(entry),
+            [] => {
+                if let (Some(sel), Some(ElementRole::Layer)) = (target_sel, selector.role) {
+                    let layer_roots: Vec<&DrawnEntry> = self
+                        .entries
+                        .iter()
+                        .filter(|entry| {
+                            entry.reference.role() == ElementRole::Layer
+                                && entry.reference.selection().is_none()
+                                && selector.panel.as_ref().is_none_or(|p| &entry.panel == p)
+                                && selector
+                                    .slot
+                                    .is_none_or(|s| entry.reference.layer_slot() == s)
+                                && selector
+                                    .name
+                                    .as_deref()
+                                    .is_none_or(|n| entry.name.as_deref() == Some(n))
+                                && selector
+                                    .axis
+                                    .as_ref()
+                                    .is_none_or(|a| entry.axis.as_ref() == Some(a))
+                        })
+                        .collect();
+                    if let [root_entry] = layer_roots.as_slice() {
+                        let children: Vec<&DrawnEntry> = self
+                            .entries
+                            .iter()
+                            .filter(|e| {
+                                e.panel == root_entry.panel
+                                    && e.reference.root_id() == root_entry.reference.root_id()
+                                    && e.reference.placement_id()
+                                        == root_entry.reference.placement_id()
+                                    && e.reference.layer_slot() == root_entry.reference.layer_slot()
+                                    && e.reference.role() != ElementRole::Layer
+                                    && e.matches_member(sel)
+                            })
+                            .collect();
+                        if !children.is_empty() {
+                            return self.merge_layer_member_children(
+                                root_entry.panel.clone(),
+                                root_entry.reference.layer_slot(),
+                                root_entry.name.clone(),
+                                &children,
+                                sel,
+                            );
+                        }
+                    }
+                }
+                if let Some(sel) = target_sel {
+                    let hidden = self.entries.iter().any(|entry| {
+                        selector.panel.as_ref().is_none_or(|p| &entry.panel == p)
+                            && selector
+                                .slot
+                                .is_none_or(|s| entry.reference.layer_slot() == s)
+                            && selector
+                                .name
+                                .as_deref()
+                                .is_none_or(|n| entry.name.as_deref() == Some(n))
+                            && selector.role.is_none_or(|r| entry.reference.role() == r)
+                            && entry.is_member_hidden(sel)
+                    });
+                    if hidden {
+                        return Err(Error::Data(
+                            format!("drawn selector {selector:?} matched an explicitly hidden member with no drawn capture").into(),
+                        ));
+                    }
+                }
+                Err(Error::Data(
+                    format!("drawn selector {selector:?} matched no element in source Output (missing or deleted)").into(),
+                ))
+            }
+            [entry] => self.materialize_entry(entry, target_sel),
             many => Err(Error::Data(
                 format!(
                     "drawn selector {selector:?} is ambiguous: matched {} drawn elements; narrow panel, slot, name, or role",
@@ -676,7 +1073,11 @@ impl DrawnRegistry {
         }
     }
 
-    fn materialize_entry(&self, entry: &DrawnEntry) -> Result<DrawnElement> {
+    fn materialize_entry(
+        &self,
+        entry: &DrawnEntry,
+        selection: Option<&ElementSelection>,
+    ) -> Result<DrawnElement> {
         if let Some((grp_ref, grp_name)) = &entry.blocked_by_group {
             let label = grp_name.as_deref().map_or_else(
                 || format!("{:?} ({:?})", grp_ref.role(), grp_ref.layer_slot()),
@@ -690,13 +1091,28 @@ impl DrawnRegistry {
                 .into(),
             ));
         }
+        let (ops, ink_bounds) = match selection {
+            Some(sel) => {
+                let ops = entry.extract_member_ops(sel).unwrap_or_default();
+                let ink = compute_clipped_ink_bounds(&ops, &[], entry.source_root_height);
+                (ops, ink)
+            }
+            None => match &entry.payload {
+                DrawnPayload::Owned { ops, ink_bounds } => (ops.clone(), *ink_bounds),
+                DrawnPayload::Indexed(idx) => {
+                    let ops = idx.materialize_all();
+                    let ink = compute_clipped_ink_bounds(&ops, &[], entry.source_root_height);
+                    (ops, ink)
+                }
+            },
+        };
         Ok(DrawnElement::from_captured(
             entry.panel.clone(),
             entry.reference.layer_slot(),
             entry.reference.role(),
             entry.name.clone(),
-            entry.ink_bounds,
-            entry.ops.clone(),
+            ink_bounds,
+            ops,
             entry.source_root_height,
             self.fonts.clone(),
         ))
@@ -858,11 +1274,50 @@ pub(crate) fn compute_clipped_ink_bounds(
                 }
             }
             DrawOp::Text(placed) => {
-                let x = placed.placement.position.x;
-                let y_css = source_root_height - placed.placement.position.y;
-                let w = placed.plan.width().max(1.0);
-                let h = placed.plan.height().max(1.0);
-                include_box(x, y_css - h, x + w, y_css, &clip_stack);
+                if placed.plan.source.trim().is_empty() {
+                    continue;
+                }
+                let w = placed.plan.width();
+                let h = placed.plan.height();
+                if w <= 0.0 || h <= 0.0 {
+                    continue;
+                }
+                let ax = placed.placement.position.x;
+                let ay = source_root_height - placed.placement.position.y;
+                let lx0 = match placed.placement.anchor {
+                    crate::render::backend::TextAnchor::Start => 0.0,
+                    crate::render::backend::TextAnchor::Middle => -0.5 * w,
+                    crate::render::backend::TextAnchor::End => -w,
+                };
+                let ly0 = match placed.placement.origin {
+                    crate::render::backend::PlannedTextOrigin::Middle => -0.5 * h,
+                    crate::render::backend::PlannedTextOrigin::Baseline => -h,
+                };
+                let corners = [
+                    (lx0, ly0),
+                    (lx0 + w, ly0),
+                    (lx0 + w, ly0 + h),
+                    (lx0, ly0 + h),
+                ];
+                let rot = placed.placement.rotation;
+                if rot.abs() > 1e-12 {
+                    let (s, c) = rot.to_radians().sin_cos();
+                    let mut x0 = f64::INFINITY;
+                    let mut y0 = f64::INFINITY;
+                    let mut x1 = f64::NEG_INFINITY;
+                    let mut y1 = f64::NEG_INFINITY;
+                    for (dx, dy) in corners {
+                        let rx = ax + dx * c - dy * s;
+                        let ry = ay + dx * s + dy * c;
+                        x0 = x0.min(rx);
+                        y0 = y0.min(ry);
+                        x1 = x1.max(rx);
+                        y1 = y1.max(ry);
+                    }
+                    include_box(x0, y0, x1, y1, &clip_stack);
+                } else {
+                    include_box(ax + lx0, ay + ly0, ax + lx0 + w, ay + ly0 + h, &clip_stack);
+                }
             }
             DrawOp::BeginGroup { .. } | DrawOp::EndGroup | DrawOp::Image(_) => {}
         }

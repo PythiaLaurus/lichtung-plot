@@ -12,6 +12,7 @@ pub use crate::significance::{
 pub use crate::spec::{PlotTextAnnotation, SignificanceMarkStyle};
 
 pub(crate) mod drawn;
+pub(crate) mod drawn_store;
 pub(crate) mod model;
 pub(crate) mod ops;
 pub(crate) mod overlay;

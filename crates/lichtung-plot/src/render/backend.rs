@@ -477,6 +477,23 @@ pub trait Backend {
     #[doc(hidden)]
     fn end_mark_tag(&mut self) {}
 
+    /// Emit a single batched scatter call paired with per-point identity metadata so
+    /// capture wrappers can index arbitrary point counts in one pass while ordinary
+    /// backends emit a single byte-identical scatter batch without extra `<g>` groups.
+    #[doc(hidden)]
+    #[allow(
+        private_interfaces,
+        reason = "scatter point metadata is crate-private renderer capture state"
+    )]
+    fn draw_scatter_tagged(
+        &mut self,
+        points: &[Point2D],
+        style: &PointStyle,
+        _meta: &[crate::elements::drawn_store::ScatterPointMeta],
+    ) -> Result<(), Error> {
+        self.draw_scatter(points, style)
+    }
+
     /// Begin a semantic batch in the actual native capture.
     #[doc(hidden)]
     fn begin_paint_batch(

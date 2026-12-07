@@ -268,6 +268,7 @@ pub(crate) struct DistributionPayload {
     clip: crate::layout::PixelRect,
     pub(crate) marks: Vec<Mark>,
     mark_tags: Vec<Option<crate::elements::primary_emit::PrimaryMarkTag>>,
+    scatter_metas: Vec<Option<Vec<crate::elements::drawn_store::ScatterPointMeta>>>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
 }
 
@@ -277,6 +278,7 @@ impl DistributionPayload {
             clip,
             marks: Vec::new(),
             mark_tags: Vec::new(),
+            scatter_metas: Vec::new(),
             domain_expansions: [None; 2],
         }
     }
@@ -290,6 +292,7 @@ impl DistributionPayload {
         crate::data::source::reserve_source(&mut self.marks, 1)?;
         self.marks.push(Mark::Polygon(points, style));
         self.mark_tags.push(Some(tag));
+        self.scatter_metas.push(None);
         Ok(())
     }
 
@@ -303,6 +306,7 @@ impl DistributionPayload {
         crate::data::source::reserve_source(&mut self.marks, 1)?;
         self.marks.push(Mark::Line(points, style.clone()));
         self.mark_tags.push(Some(tag));
+        self.scatter_metas.push(None);
         Ok(())
     }
 
@@ -317,29 +321,32 @@ impl DistributionPayload {
         alphas: impl ExactSizeIterator<Item = crate::alpha::marks::ObservationAlpha>,
         base_tag: crate::elements::primary_emit::PrimaryMarkTag,
         source_rows: Option<&crate::values::SourceRows>,
-        per_point: bool,
+        _per_point: bool,
     ) -> Result<(), Error> {
         crate::alpha::marks::require_aligned_points(points.len(), alphas.len())?;
-        if per_point {
-            crate::data::source::reserve_source(&mut self.marks, points.len())?;
-            for (point, alpha) in points.into_iter().zip(alphas) {
-                let row = alpha.source_row;
-                let rid = source_rows.and_then(|sr| sr.get(row));
-                let tag = base_tag.clone().with_row(row, rid);
-                self.marks
-                    .push(Mark::Scatter(vec![point], alpha.point(style.clone())));
-                self.mark_tags.push(Some(tag));
-            }
-            return Ok(());
-        }
-        let mut batches = Vec::new();
+        let mut batches: Vec<(Vec<Point2D>, PointStyle)> = Vec::new();
+        let mut metas: Vec<Vec<crate::elements::drawn_store::ScatterPointMeta>> = Vec::new();
         for (point, alpha) in points.into_iter().zip(alphas) {
+            let row = alpha.slot;
+            let rid = source_rows
+                .and_then(|sr| sr.get(alpha.slot))
+                .or_else(|| (alpha.source_row != alpha.slot).then_some(alpha.source_row));
+            let m = crate::elements::drawn_store::ScatterPointMeta::row(row, rid)
+                .with_group(base_tag.group_key.clone())
+                .with_member(base_tag.member_key.clone());
+            let prev = batches.len();
             crate::alpha::marks::push_point(&mut batches, point, alpha.point(style.clone()))?;
+            if batches.len() > prev {
+                metas.push(vec![m]);
+            } else if let Some(last) = metas.last_mut() {
+                last.push(m);
+            }
         }
         crate::data::source::reserve_source(&mut self.marks, batches.len())?;
-        for (pts, st) in batches {
+        for ((pts, st), meta) in batches.into_iter().zip(metas) {
             self.marks.push(Mark::Scatter(pts, st));
             self.mark_tags.push(Some(base_tag.clone()));
+            self.scatter_metas.push(Some(meta));
         }
         Ok(())
     }
@@ -352,6 +359,7 @@ impl DistributionPayload {
         crate::data::source::reserve_source(&mut self.marks, 1)?;
         self.marks.push(Mark::Polygon(points, style));
         self.mark_tags.push(None);
+        self.scatter_metas.push(None);
         Ok(())
     }
 
@@ -364,6 +372,7 @@ impl DistributionPayload {
         crate::data::source::reserve_source(&mut self.marks, 1)?;
         self.marks.push(Mark::Line(points, style.clone()));
         self.mark_tags.push(None);
+        self.scatter_metas.push(None);
         Ok(())
     }
 
@@ -386,6 +395,7 @@ impl DistributionPayload {
         for (points, style) in batches {
             self.marks.push(Mark::Scatter(points, style));
             self.mark_tags.push(None);
+            self.scatter_metas.push(None);
         }
         Ok(())
     }
@@ -394,13 +404,20 @@ impl DistributionPayload {
         crate::render::backend::with_clip(backend, self.clip, |backend| {
             for (idx, mark) in self.marks.iter().enumerate() {
                 let tag = self.mark_tags.get(idx).and_then(Option::as_ref);
+                let meta = self.scatter_metas.get(idx).and_then(Option::as_ref);
                 if let Some(t) = tag {
                     backend.begin_mark_tag(t);
                 }
                 let res = match mark {
                     Mark::Polygon(points, style) => backend.draw_polygon(points, style),
                     Mark::Line(points, style) => backend.draw_line(points, style),
-                    Mark::Scatter(points, style) => backend.draw_scatter(points, style),
+                    Mark::Scatter(points, style) => {
+                        if let Some(m) = meta {
+                            backend.draw_scatter_tagged(points, style, m)
+                        } else {
+                            backend.draw_scatter(points, style)
+                        }
+                    }
                 };
                 if tag.is_some() {
                     backend.end_mark_tag();
