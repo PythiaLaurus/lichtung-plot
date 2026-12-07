@@ -141,7 +141,8 @@ pub(crate) fn materialize_alpha_binding(
     let keys_any = binding.getattr("keys")?;
     let keys = keys_any.cast::<pyo3::types::PyTuple>()?;
     let source_obj = binding.getattr("source")?;
-    let is_unset = source_obj.get_type().name().is_ok_and(|n| n == "_Unset");
+    let unset = py.import("lichtung_plot.data")?.getattr("_UNSET")?;
+    let is_unset = source_obj.is(&unset);
     let source = if is_unset || source_obj.is_none() {
         AlphaSourceArgs::Independent(None)
     } else {

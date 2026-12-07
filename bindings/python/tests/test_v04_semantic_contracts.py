@@ -1792,7 +1792,8 @@ def test_unified_whole_owner_declarations_alpha_gc_and_stubs(tmp_path: Path) -> 
 
     # 5. Member row_id(42) alpha persists across native binding changes and clear reveals new binding.
     pm = (
-        lp.scatter(x=[0.0, 1.0, 2.0], y=[1.0, 2.0, 3.0], source_rows=[10, 42, 99])
+        lp.scatter(x=[0.0, 1.0, 2.0], y=[1.0, 2.0, 3.0])
+        .source_rows([10, 42, 99])
         .point_alpha(Alpha.observations([0.1, 0.5, 0.9]))
         .size(320, 220)
     )
@@ -1810,17 +1811,19 @@ def test_unified_whole_owner_declarations_alpha_gc_and_stubs(tmp_path: Path) -> 
     bp_root = bp.element_ref()
     bp_box = bp.element_ref(parent=bp_root, role=ElementRole.BOX_BODY)
     bp_med = bp.element_ref(parent=bp_root, role=ElementRole.MEDIAN)
-    bp.edit_elements(bp_box, fill_alpha=Alpha.keyed([0.3, 0.9], keys={"category": ["A", "B"]}))
+    bp.edit_elements(bp_box, fill_alpha=Alpha.keyed([0.3, 0.9], keys=[("category", ["A", "B"])]))
     assert bp.get_fill_alpha().get_keyed() is not None
     # Joint-root line_alpha on Boxplot: child rejects mapped, root accepts mapped.
     with pytest.raises(lp.DataError):
-        bp.edit_elements(bp_med, line_alpha=Alpha.keyed([0.4, 0.8], keys={"category": ["A", "B"]}))
-    bp.edit_elements(bp_root, line_alpha=Alpha.keyed([0.4, 0.8], keys={"category": ["A", "B"]}))
+        bp.edit_elements(bp_med, line_alpha=Alpha.keyed([0.4, 0.8], keys=[("category", ["A", "B"])]))
+    bp.edit_elements(bp_root, line_alpha=Alpha.keyed([0.4, 0.8], keys=[("category", ["A", "B"])]))
     assert bp.get_line_alpha().get_keyed() is not None
     with pytest.raises(lp.DataError):
-        bp.edit_elements(bp_box, fill_alpha=Alpha.keyed([0.3], keys={"category": ["MISSING"]}))
+        bp.edit_elements(bp_box, fill_alpha=Alpha.keyed([0.3], keys=[("category", ["MISSING"])]))
 
-    hist = lp.histogram(bin_lower=[0.0, 1.0], bin_upper=[1.0, 2.0], bin_height=[3.0, 5.0]).size(320, 220)
+    hist = lp.histogram(
+        bin_lower=[0.0, 1.0], bin_upper=[1.0, 2.0], bin_height=[3.0, 5.0], bin_stat="count"
+    ).size(320, 220)
     h_bin = hist.element_ref(parent=hist.element_ref(), role=ElementRole.BIN)
     hist.edit_elements(h_bin, fill_alpha=Alpha.bins([0.25, 0.75], lower=[0.0, 1.0], upper=[1.0, 2.0]))
     assert hist.get_fill_alpha().get_bins() is not None
@@ -1909,30 +1912,41 @@ def test_unified_whole_owner_declarations_alpha_gc_and_stubs(tmp_path: Path) -> 
     ch_l = ColorChannel.components([[0.0, 1.0], [0.0, 1.0]], cs_l)
     del cs_l
     pr = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).size(240, 180)
-    pr.add(lp.Layer([lp.Element.point()]).x([0.0, 1.0]).y([0.5, 1.5]).point_color(ch_l))
+    pr.add(lp.Layer([lp.Element.point()], x=[0.0, 1.0], y=[0.5, 1.5], point_color=ch_l))
     del ch_l, cb_l
     gc.collect()
     assert wrl() is not None
     layer_ref = pr.elements()[1]
-    pr.replace_element(layer_ref, lp.Layer([lp.Element.point()]).x([0.0, 1.0]).y([0.5, 1.5]))
+    pr.replace_element(layer_ref, lp.Layer([lp.Element.point()], x=[0.0, 1.0], y=[0.5, 1.5]))
     gc.collect()
     assert wrl() is None
 
     # 9. Anchor.local round-trips cleanly, NumericValues.name preserved, str path_effects rejected, invalid literals raise DataError.
-    dr = lp.drawing().size(240, 180)
+    dr = lp.Drawing().size(240, 180)
     dr.add(lp.Layer([lp.Element.text("hi").anchor(Anchor.local(0.25, 0.75))]))
     t_ref = dr.element_ref(parent=dr.element_ref(), role=ElementRole.TEXT)
     assert dr.element_properties(t_ref).placement_anchor == Anchor.local(0.25, 0.75)
 
+    p_src_nv = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).point_size(
+        [2.0, 6.0], SizeScale.area(3.0, 10.0), name="mass_mg"
+    )
+    src_sz = p_src_nv.element_properties(_pt_ref(p_src_nv)).point_size
+    assert isinstance(src_sz, tuple) and src_sz[0].name == "mass_mg"
     p_nv = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).size(240, 180)
-    nv = lp.NumericValues("mass_mg", [2.0, 6.0])
-    p_nv.edit_elements(_pt_ref(p_nv), point_size=(nv, SizeScale()))
+    p_nv.edit_elements(_pt_ref(p_nv), point_size=src_sz)
     got_sz = p_nv.element_properties(_pt_ref(p_nv)).point_size
     assert isinstance(got_sz, tuple) and got_sz[0].name == "mass_mg"
 
+    ln_src_nv = lp.line(x=[0.0, 1.0], y=[1.0, 2.0]).line_width(
+        [1.0, 4.0], WidthScale.linear(1.0, 6.0), name="flux"
+    )
+    src_lw = ln_src_nv.element_properties(
+        ln_src_nv.element_ref(parent=ln_src_nv.element_ref(), role=ElementRole.LINE)
+    ).line_width
+    assert isinstance(src_lw, tuple) and src_lw[0].name == "flux"
     ln_nv = lp.line(x=[0.0, 1.0], y=[1.0, 2.0]).size(240, 180)
     ln_ref = ln_nv.element_ref(parent=ln_nv.element_ref(), role=ElementRole.LINE)
-    ln_nv.edit_elements(ln_ref, line_width=(lp.NumericValues("flux", [1.0, 4.0]), WidthScale()))
+    ln_nv.edit_elements(ln_ref, line_width=src_lw)
     got_lw = ln_nv.element_properties(ln_ref).line_width
     assert isinstance(got_lw, tuple) and got_lw[0].name == "flux"
 
