@@ -207,11 +207,16 @@ pub(crate) fn line(
     let mut aliases = Vec::new();
     if !args.by_row_position && !args.numeric_only {
         if let Some(y_temporal) =
-            columns::try_temporal_axis(source.as_ref(), args.y, "y", 1, &roots)?
+            columns::try_temporal_axis(source.as_ref(), args.y, "y", 1, &mut roots, &mut aliases)?
         {
-            let x_val = if let Some(temporal) =
-                columns::try_temporal_axis(source.as_ref(), args.x, "x", 1, &roots)?
-            {
+            let x_val = if let Some(temporal) = columns::try_temporal_axis(
+                source.as_ref(),
+                args.x,
+                "x",
+                1,
+                &mut roots,
+                &mut aliases,
+            )? {
                 temporal
             } else {
                 let scalar = Scalar::prepare(
@@ -265,9 +270,14 @@ pub(crate) fn line(
     let copies = y.copies_for("y")?;
     let x = if args.by_row_position {
         None
-    } else if let Some(temporal) =
-        columns::try_temporal_axis(source.as_ref(), args.x, "x", copies, &roots)?
-    {
+    } else if let Some(temporal) = columns::try_temporal_axis(
+        source.as_ref(),
+        args.x,
+        "x",
+        copies,
+        &mut roots,
+        &mut aliases,
+    )? {
         Some(temporal)
     } else {
         let scalar = Scalar::prepare(

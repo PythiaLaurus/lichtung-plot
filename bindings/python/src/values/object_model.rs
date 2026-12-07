@@ -1671,6 +1671,8 @@ pub(crate) fn build_overlay_options(
     split_row: Option<&Bound<'_, PyAny>>,
     split_column: Option<&Bound<'_, PyAny>>,
     split_source: Option<&crate::input::InputRoots>,
+    split_copies: usize,
+    split_row_scoped: bool,
     frozen_layer: Option<&core::elements::Layer>,
     source_view: Option<&Bound<'_, PyAny>>,
     x_axis: Option<&Bound<'_, PyAny>>,
@@ -1694,7 +1696,7 @@ pub(crate) fn build_overlay_options(
                        role: &'static str|
      -> PyResult<core::CategoryValues> {
         if let Some(roots) = split_source {
-            match roots.resolve_category_strict(v, role) {
+            match roots.resolve_category_strict(v, role, split_copies, split_row_scoped) {
                 Ok(cv) => Ok(cv),
                 Err(err) => {
                     if let (Ok(col), Some(layer)) = (v.extract::<&str>(), frozen_layer) {
@@ -1713,16 +1715,42 @@ pub(crate) fn build_overlay_options(
                 "{role}: column name {col:?} requires a bound data source on the overlaid object (pass an explicit sequence/Series or bind data on Layer/Plot)"
             )))
         } else {
-            crate::input::InputRoots::default().resolve_category_strict(v, role)
+            crate::input::InputRoots::default().resolve_category_strict(v, role, 1, false)
         }
     };
     let mut overlay = match (view_target, split, split_row.zip(split_column)) {
         (Some(vt), None, None) => Overlay::target(vt),
         (None, Some(sp), None) => Overlay::split(resolve_cat(sp, "overlay split")?),
-        (None, None, Some((sr, sc))) => Overlay::split_grid(
-            resolve_cat(sr, "overlay split_row")?,
-            resolve_cat(sc, "overlay split_column")?,
-        ),
+        (None, None, Some((sr, sc))) => {
+            let (row_vals, col_vals) = if let Some(roots) = split_source {
+                match roots.resolve_category_pair_strict(
+                    sr,
+                    "overlay split_row",
+                    sc,
+                    "overlay split_column",
+                    split_copies,
+                    split_row_scoped,
+                ) {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        if frozen_layer.is_some() {
+                            (
+                                resolve_cat(sr, "overlay split_row")?,
+                                resolve_cat(sc, "overlay split_column")?,
+                            )
+                        } else {
+                            return Err(err);
+                        }
+                    }
+                }
+            } else {
+                (
+                    resolve_cat(sr, "overlay split_row")?,
+                    resolve_cat(sc, "overlay split_column")?,
+                )
+            };
+            Overlay::split_grid(row_vals, col_vals)
+        }
         (None, None, None) => Overlay::default(),
         _ => {
             return Err(PyValueError::new_err(

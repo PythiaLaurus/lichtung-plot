@@ -1546,6 +1546,8 @@ owner_api! {
                 split_row,
                 split_column,
                 layer_inputs.as_ref(),
+                1,
+                false,
                 frozen_layer,
                 source_view,
                 x_axis,
@@ -1612,6 +1614,16 @@ owner_api! {
             let (arc, pins) = borrowed.snapshot(py)?;
             (arc, pins, borrowed.inputs.clone_ref(py))
         };
+        let (other_copies, other_cell_domain) = {
+            macro_rules! meta_all {
+                ([$($ok:ident),+] $ov:expr) => {
+                    match $ov {
+                        $(NativePlot::$ok(o) => (o.row_copies(), o.has_cell_domain())),+
+                    }
+                };
+            }
+            all_families!(meta_all, other_native.as_ref())
+        };
         let overlay = values::object_model::build_overlay_options(
             facet,
             target,
@@ -1619,6 +1631,8 @@ owner_api! {
             split_row,
             split_column,
             Some(&other_inputs),
+            other_copies,
+            other_cell_domain,
             None,
             source_view,
             x_axis,

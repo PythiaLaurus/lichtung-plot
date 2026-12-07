@@ -260,7 +260,7 @@ macro_rules! bind_role {
         .category(stringify!($role))
     };
     ($source:expr, $value:expr, $roots:expr, $aliases:expr, $role:ident, axis) => {
-        columns::axis($source, $value, $roots, $aliases)
+        columns::axis($source, $value, stringify!($role), $roots, $aliases)
     };
 }
 
@@ -313,7 +313,14 @@ pub(crate) fn line_path(
     let (source, mut roots) = context(data)?;
     let polars = columns::polars_route(source.as_ref(), &inputs)?;
     let mut aliases = Vec::new();
-    let x = match columns::try_temporal_axis(source.as_ref(), args.x, "x", 1, &roots)? {
+    let x = match columns::try_temporal_axis(
+        source.as_ref(),
+        args.x,
+        "x",
+        1,
+        &mut roots,
+        &mut aliases,
+    )? {
         Some(temporal) => temporal,
         None => core::data::AxisValues::Numeric(bind_role!(
             source.as_ref(),
@@ -324,7 +331,14 @@ pub(crate) fn line_path(
             numeric
         )?),
     };
-    let y = match columns::try_temporal_axis(source.as_ref(), args.y, "y", 1, &roots)? {
+    let y = match columns::try_temporal_axis(
+        source.as_ref(),
+        args.y,
+        "y",
+        1,
+        &mut roots,
+        &mut aliases,
+    )? {
         Some(temporal) => temporal,
         None => core::data::AxisValues::Numeric(bind_role!(
             source.as_ref(),

@@ -154,15 +154,6 @@ pub(crate) struct InputRoots {
 }
 
 impl InputRoots {
-    pub(crate) fn from_source_opt(data: Option<&Bound<'_, PyAny>>) -> Self {
-        Self {
-            source: data.map(|d| d.clone().unbind()),
-            keys: None,
-            source_ref: None,
-            field_keys: std::collections::BTreeMap::new(),
-        }
-    }
-
     fn retain_field_label(&mut self, raw: &str, key: Option<&RawKey>, display: &str) {
         if raw != display {
             if let Some(key) = key {
@@ -183,6 +174,18 @@ impl InputRoots {
         }
     }
 
+    pub(crate) fn from_source_with_ref(
+        data: Option<&Bound<'_, PyAny>>,
+        source_ref: Option<DataSourceRef>,
+    ) -> Self {
+        Self {
+            source: data.map(|d| d.clone().unbind()),
+            keys: None,
+            source_ref,
+            field_keys: std::collections::BTreeMap::new(),
+        }
+    }
+
     /// Resolve a categorical `split` argument strictly against `self.source` (never
     /// consulting another plot's data source!), using the shared selector protocol for
     /// 2D NumPy / pandas / Polars tables, or snapshot an explicit direct vector verbatim.
@@ -190,9 +193,13 @@ impl InputRoots {
         &self,
         value: &Bound<'_, PyAny>,
         role: &'static str,
+        copies: usize,
+        row_scoped: bool,
     ) -> PyResult<CategoryValues> {
         let py = value.py();
-        if binding::direct_container(value)? {
+        let is_direct = binding::direct_container(value)?
+            || value.is_instance_of::<crate::values::data::PyCategoryValues>();
+        if is_direct {
             let mut staged = self.stage(py)?;
             let mut aliases = Vec::new();
             let scalar = columns::Scalar::prepare(
@@ -224,62 +231,78 @@ impl InputRoots {
             return scalar.category(role);
         };
         let src_bound = src.bind(py);
-        let is_table = instance(src_bound, "pandas", "DataFrame")?
-            || instance(src_bound, "polars", "DataFrame")?
-            || (instance(src_bound, "numpy", "ndarray")?
-                && src_bound
-                    .getattr("ndim")
-                    .and_then(|n| n.extract::<usize>())
-                    .ok()
-                    == Some(2));
-        if is_table {
+        if is_table_source(src_bound)? {
             let mut staged = self.stage(py)?;
             let mut aliases = Vec::new();
             let table = binding::Source::new(src_bound)?;
-            let polars = matches!(&table, binding::Source::Polars { .. });
-            let scalar = columns::Scalar::prepare(
-                Some(&table),
+            let result = resolve_table_category(
+                &table,
                 value,
-                array::Role::Category,
                 role,
+                copies,
+                row_scoped,
                 &mut staged,
                 &mut aliases,
-            )
-            .map_err(|err| {
-                if err.is_instance_of::<pyo3::exceptions::PyKeyError>(py) {
-                    if let Ok(col_name) = value.extract::<&str>() {
-                        return crate::data_error(format!(
-                            "{role}: column {col_name:?} was not found in the overlaid plot's own data source (never resolved from the host plot)"
-                        ));
-                    }
-                }
-                err
-            })?;
-            let result = scalar.category_on_route(role, 1, polars)?;
+            )?;
             table.verify()?;
             return Ok(result);
         }
-        // Fallback for authored Layer(data=dict_or_sequence).
-        let target = if let Ok(col_name) = value.extract::<&str>() {
-            src_bound.get_item(col_name).map_err(|_| {
-                crate::data_error(format!(
-                    "{role}: column {col_name:?} was not found in the overlaid plot's own data source (never resolved from the host plot)"
-                ))
-            })?
-        } else {
-            value.clone()
-        };
         let mut staged = self.stage(py)?;
-        let mut aliases = Vec::new();
-        let scalar = columns::Scalar::prepare(
-            None,
-            &target,
-            array::Role::Category,
-            role,
-            &mut staged,
-            &mut aliases,
-        )?;
-        scalar.category(role)
+        resolve_mapping_category(src_bound, value, role, &mut staged)
+    }
+
+    /// Resolve a crossed `(split_row, split_column)` pair against one staged batch of `self.source`.
+    pub(crate) fn resolve_category_pair_strict(
+        &self,
+        first: &Bound<'_, PyAny>,
+        first_role: &'static str,
+        second: &Bound<'_, PyAny>,
+        second_role: &'static str,
+        copies: usize,
+        row_scoped: bool,
+    ) -> PyResult<(CategoryValues, CategoryValues)> {
+        let py = first.py();
+        let first_direct = binding::direct_container(first)?
+            || first.is_instance_of::<crate::values::data::PyCategoryValues>();
+        let second_direct = binding::direct_container(second)?
+            || second.is_instance_of::<crate::values::data::PyCategoryValues>();
+        if !first_direct && !second_direct {
+            if let Some(src) = self.source.as_ref() {
+                let src_bound = src.bind(py);
+                if is_table_source(src_bound)? {
+                    let mut staged = self.stage(py)?;
+                    let mut aliases = Vec::new();
+                    let table = binding::Source::new(src_bound)?;
+                    let a = resolve_table_category(
+                        &table,
+                        first,
+                        first_role,
+                        copies,
+                        row_scoped,
+                        &mut staged,
+                        &mut aliases,
+                    )?;
+                    let b = resolve_table_category(
+                        &table,
+                        second,
+                        second_role,
+                        copies,
+                        row_scoped,
+                        &mut staged,
+                        &mut aliases,
+                    )?;
+                    table.verify()?;
+                    return Ok((a, b));
+                }
+                let mut staged = self.stage(py)?;
+                let a = resolve_mapping_category(src_bound, first, first_role, &mut staged)?;
+                let b = resolve_mapping_category(src_bound, second, second_role, &mut staged)?;
+                return Ok((a, b));
+            }
+        }
+        let a = self.resolve_category_strict(first, first_role, copies, row_scoped)?;
+        let b = self.resolve_category_strict(second, second_role, copies, row_scoped)?;
+        Ok((a, b))
     }
 
     fn capture_source(&mut self) -> DataSourceRef {
@@ -320,6 +343,146 @@ impl InputRoots {
             field_keys: self.field_keys.clone(),
         })
     }
+}
+
+fn is_table_source(src_bound: &Bound<'_, PyAny>) -> PyResult<bool> {
+    Ok(instance(src_bound, "pandas", "DataFrame")?
+        || instance(src_bound, "polars", "DataFrame")?
+        || (instance(src_bound, "numpy", "ndarray")?
+            && src_bound
+                .getattr("ndim")
+                .and_then(|n| n.extract::<usize>())
+                .ok()
+                == Some(2)))
+}
+
+fn resolve_table_category(
+    table: &binding::Source<'_>,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    copies: usize,
+    row_scoped: bool,
+    staged: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<CategoryValues> {
+    let py = value.py();
+    let polars = matches!(table, binding::Source::Polars { .. });
+    let scalar = columns::Scalar::prepare(
+        Some(table),
+        value,
+        array::Role::Category,
+        role,
+        staged,
+        aliases,
+    )
+    .map_err(|err| {
+        if err.is_instance_of::<pyo3::exceptions::PyKeyError>(py) {
+            if let Ok(col_name) = value.extract::<&str>() {
+                return crate::data_error(format!(
+                    "{role}: column {col_name:?} was not found in the overlaid plot's own data source (never resolved from the host plot)"
+                ));
+            }
+        }
+        err
+    })?;
+    Ok(scalar.adopt_rows(scalar.category_on_route(role, copies, polars)?, row_scoped))
+}
+
+fn resolve_mapping_category(
+    src_bound: &Bound<'_, PyAny>,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    staged: &mut InputRoots,
+) -> PyResult<CategoryValues> {
+    let py = value.py();
+    let mapping = PyModule::import(py, "collections.abc")?.getattr("Mapping")?;
+    let is_mapping = src_bound.is_instance(&mapping)?;
+    let (target, selection) = if let Ok(col_name) = value.extract::<&str>() {
+        let col = src_bound.get_item(col_name).map_err(|_| {
+            crate::data_error(format!(
+                "{role}: column {col_name:?} was not found in the overlaid plot's own data source (never resolved from the host plot)"
+            ))
+        })?;
+        let sel = if is_mapping {
+            mapping_key_slot(src_bound, value, col_name)?
+        } else {
+            None
+        };
+        (col, sel)
+    } else if is_mapping
+        && !value.is_instance_of::<pyo3::types::PyList>()
+        && src_bound.contains(value).unwrap_or(false)
+    {
+        let col = src_bound.get_item(value)?;
+        let label = value.str()?.to_string();
+        let sel = mapping_key_slot(src_bound, value, &label)?;
+        (col, sel)
+    } else {
+        (value.clone(), None)
+    };
+    let mut aliases = Vec::new();
+    let scalar = columns::Scalar::prepare(
+        None,
+        &target,
+        array::Role::Category,
+        role,
+        staged,
+        &mut aliases,
+    )?;
+    let values = scalar.category(role)?;
+    if let Some((key, label, slot, width)) = selection {
+        let len = values.len();
+        let origin = lichtung_plot::data::DataSourceInfo::selected(
+            staged.capture_source(),
+            lichtung_plot::data::BindingSelector::Key(key.clone()),
+            Some(vec![key.clone()]),
+            vec![slot],
+            vec![len, width],
+            vec![len],
+        )
+        .with_selected_names(vec![label.clone()])
+        .map_err(crate::native_error)?;
+        return lichtung_plot::data::CapturedValue::retain(values, origin, 1, Some((key, label)))
+            .map_err(crate::native_error);
+    }
+    Ok(values)
+}
+
+fn mapping_key_slot(
+    table: &Bound<'_, PyAny>,
+    key_obj: &Bound<'_, PyAny>,
+    label: &str,
+) -> PyResult<Option<(RawKey, String, usize, usize)>> {
+    let raw_key = crate::values::data::capture_key(key_obj)?;
+    let keys_iter = table.call_method0("keys")?.try_iter()?;
+    let mut slot = None;
+    let mut total = 0_usize;
+    for entry in keys_iter {
+        let entry = entry?;
+        if slot.is_none() && entry.eq(key_obj).unwrap_or(false) {
+            slot = Some(total);
+        }
+        total += 1;
+    }
+    Ok(slot.map(|idx| (raw_key, label.to_owned(), idx, total)))
+}
+
+pub(crate) fn mapping_source_ref(data: &Bound<'_, PyAny>) -> PyResult<Option<DataSourceRef>> {
+    let mapping = PyModule::import(data.py(), "collections.abc")?.getattr("Mapping")?;
+    if data.is_instance(&mapping)? {
+        Ok(Some(DataSourceRef::capture()))
+    } else {
+        Ok(None)
+    }
+}
+
+pub(crate) fn try_direct_temporal_axis(
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+) -> PyResult<Option<lichtung_plot::data::AxisValues>> {
+    let mut roots = InputRoots::default();
+    let mut aliases = Vec::new();
+    columns::try_temporal_axis(None, value, role, 1, &mut roots, &mut aliases)
 }
 
 pub(crate) struct Prepared<K: kind::Marker> {

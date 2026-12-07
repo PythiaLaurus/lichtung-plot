@@ -818,11 +818,18 @@ impl PyLayer {
             .map(crate::input::LayerBinder::try_new)
             .transpose()?
             .flatten();
+        let mapping_ref = if table_binder.is_none() {
+            data.map(crate::input::mapping_source_ref)
+                .transpose()?
+                .flatten()
+        } else {
+            None
+        };
         macro_rules! l_axis {
             ($spec:expr, $role:expr) => {
                 match &mut table_binder {
-                    Some(binder) => binder.axis($spec)?,
-                    None => bind_layer_axis(data, $spec, $role)?,
+                    Some(binder) => binder.axis($spec, $role)?,
+                    None => bind_layer_axis(data, mapping_ref.as_ref(), $spec, $role)?,
                 }
             };
         }
@@ -830,7 +837,7 @@ impl PyLayer {
             ($spec:expr, $role:expr) => {
                 match &mut table_binder {
                     Some(binder) => binder.numeric($spec, $role)?,
-                    None => bind_layer_numeric(data, $spec, $role)?,
+                    None => bind_layer_numeric(data, mapping_ref.as_ref(), $spec, $role)?,
                 }
             };
         }
@@ -838,7 +845,7 @@ impl PyLayer {
             ($spec:expr, $role:expr) => {
                 match &mut table_binder {
                     Some(binder) => binder.category($spec, $role)?,
-                    None => bind_layer_category(data, $spec, $role)?,
+                    None => bind_layer_category(data, mapping_ref.as_ref(), $spec, $role)?,
                 }
             };
         }
@@ -862,7 +869,7 @@ impl PyLayer {
         if let Some(v) = source_rows {
             let sr = match &mut table_binder {
                 Some(binder) => binder.source_rows(v)?,
-                None => bind_layer_source_rows(data, v, "source_rows")?,
+                None => bind_layer_source_rows(data, mapping_ref.as_ref(), v, "source_rows")?,
             };
             layer = layer.source_rows(sr).map_err(crate::native_error)?;
         }
@@ -1008,7 +1015,7 @@ impl PyLayer {
         }
         let inputs = match table_binder {
             Some(binder) => binder.finish()?,
-            None => crate::input::InputRoots::from_source_opt(data),
+            None => crate::input::InputRoots::from_source_with_ref(data, mapping_ref),
         };
         Ok(Self {
             native: Some(layer),

@@ -241,15 +241,37 @@ fn extract_text(value: &Bound<'_, PyAny>) -> PyResult<core::Text> {
     Err(PyTypeError::new_err("text must be str or Text"))
 }
 
+type MappingSelection = (core::data::RawKey, String, usize, usize);
+
 fn resolve_column<'py>(
     data: Option<&Bound<'py, PyAny>>,
+    mapping_ref: Option<&core::data::DataSourceRef>,
     spec: &Bound<'py, PyAny>,
     role: &str,
-) -> PyResult<(String, Bound<'py, PyAny>)> {
+) -> PyResult<(String, Bound<'py, PyAny>, Option<MappingSelection>)> {
     if let Some(table) = data {
+        let mapping_info =
+            |key_obj: &Bound<'_, PyAny>, label: &str| -> PyResult<Option<MappingSelection>> {
+                if mapping_ref.is_none() {
+                    return Ok(None);
+                }
+                let raw_key = super::data::capture_key(key_obj)?;
+                let keys_iter = table.call_method0("keys")?.try_iter()?;
+                let mut slot = None;
+                let mut total = 0_usize;
+                for entry in keys_iter {
+                    let entry = entry?;
+                    if slot.is_none() && entry.eq(key_obj).unwrap_or(false) {
+                        slot = Some(total);
+                    }
+                    total += 1;
+                }
+                Ok(slot.map(|idx| (raw_key, label.to_owned(), idx, total)))
+            };
         if let Ok(col_name) = spec.extract::<String>() {
             let column = table.get_item(&col_name)?;
-            return Ok((col_name, column));
+            let sel = mapping_info(spec, &col_name)?;
+            return Ok((col_name, column, sel));
         }
         // Support positional integer column selectors (e.g. 2D numpy arrays or sequences of columns)
         // and arbitrary hashable mapping keys (e.g. int/tuple keys on dict or pandas DataFrame).
@@ -260,11 +282,13 @@ fn resolve_column<'py>(
                     let py = table.py();
                     let full = pyo3::types::PySlice::full(py);
                     let col = table.get_item((full, idx))?;
-                    return Ok((format!("column_{idx}"), col));
+                    return Ok((format!("column_{idx}"), col, None));
                 }
             }
             let column = table.get_item(spec)?;
-            return Ok((idx.to_string(), column));
+            let label = idx.to_string();
+            let sel = mapping_info(spec, &label)?;
+            return Ok((label, column, sel));
         }
         let mapping = PyModule::import(table.py(), "collections.abc")?.getattr("Mapping")?;
         let is_df = table.hasattr("columns")?;
@@ -274,10 +298,35 @@ fn resolve_column<'py>(
         {
             let column = table.get_item(spec)?;
             let label = spec.str()?.to_string();
-            return Ok((label, column));
+            let sel = mapping_info(spec, &label)?;
+            return Ok((label, column, sel));
         }
     }
-    Ok((role.to_owned(), spec.clone()))
+    Ok((role.to_owned(), spec.clone(), None))
+}
+
+fn retain_mapping_selection<V: core::data::CapturedValue>(
+    values: V,
+    len: usize,
+    mapping_ref: Option<&core::data::DataSourceRef>,
+    selection: Option<MappingSelection>,
+) -> PyResult<V> {
+    let (Some(sref), Some((key, label, slot, width))) = (mapping_ref, selection) else {
+        return Ok(values);
+    };
+    let origin = core::data::DataSourceInfo::selected(
+        sref.clone(),
+        core::data::BindingSelector::Key(key.clone()),
+        Some(vec![key.clone()]),
+        vec![slot],
+        vec![len, width],
+        vec![len],
+    )
+    .with_selected_names(vec![label.clone()])
+    .map_err(native_error)?;
+    values
+        .retain(origin, 1, Some((key, label)))
+        .map_err(native_error)
 }
 
 fn iter_items<'py>(value: &Bound<'py, PyAny>, role: &str) -> PyResult<Vec<Bound<'py, PyAny>>> {
@@ -302,15 +351,17 @@ fn iter_items<'py>(value: &Bound<'py, PyAny>, role: &str) -> PyResult<Vec<Bound<
 
 pub(crate) fn bind_layer_numeric(
     data: Option<&Bound<'_, PyAny>>,
+    mapping_ref: Option<&core::data::DataSourceRef>,
     spec: &Bound<'_, PyAny>,
     role: &str,
 ) -> PyResult<NumericValues> {
     if let Ok(v) = spec.extract::<PyRef<'_, PyNumericValues>>() {
         return Ok(v.native.clone());
     }
-    let (name, col) = resolve_column(data, spec, role)?;
+    let (name, col, selection) = resolve_column(data, mapping_ref, spec, role)?;
     if let Ok(v) = col.extract::<PyRef<'_, PyNumericValues>>() {
-        return Ok(v.native.clone());
+        let len = v.native.len();
+        return retain_mapping_selection(v.native.clone(), len, mapping_ref, selection);
     }
     let items = iter_items(&col, role)?;
     let mut vals = Vec::with_capacity(items.len());
@@ -329,20 +380,28 @@ pub(crate) fn bind_layer_numeric(
         let f: f64 = it.extract()?;
         vals.push(Some(f));
     }
-    Ok(NumericValues::nullable(name, vals))
+    let len = vals.len();
+    retain_mapping_selection(
+        NumericValues::nullable(name, vals),
+        len,
+        mapping_ref,
+        selection,
+    )
 }
 
 pub(crate) fn bind_layer_category(
     data: Option<&Bound<'_, PyAny>>,
+    mapping_ref: Option<&core::data::DataSourceRef>,
     spec: &Bound<'_, PyAny>,
     role: &str,
 ) -> PyResult<CategoryValues> {
     if let Ok(v) = spec.extract::<PyRef<'_, PyCategoryValues>>() {
         return Ok(v.native.clone());
     }
-    let (name, col) = resolve_column(data, spec, role)?;
+    let (name, col, selection) = resolve_column(data, mapping_ref, spec, role)?;
     if let Ok(v) = col.extract::<PyRef<'_, PyCategoryValues>>() {
-        return Ok(v.native.clone());
+        let len = v.native.len();
+        return retain_mapping_selection(v.native.clone(), len, mapping_ref, selection);
     }
     let items = iter_items(&col, role)?;
     let mut vals = Vec::with_capacity(items.len());
@@ -355,7 +414,9 @@ pub(crate) fn bind_layer_category(
             })?));
         }
     }
-    CategoryValues::nullable(name, vals).map_err(native_error)
+    let built = CategoryValues::nullable(name, vals).map_err(native_error)?;
+    let len = built.len();
+    retain_mapping_selection(built, len, mapping_ref, selection)
 }
 
 #[expect(
@@ -364,8 +425,9 @@ pub(crate) fn bind_layer_category(
 )]
 pub(crate) fn bind_layer_axis(
     data: Option<&Bound<'_, PyAny>>,
+    mapping_ref: Option<&core::data::DataSourceRef>,
     spec: &Bound<'_, PyAny>,
-    role: &str,
+    role: &'static str,
 ) -> PyResult<AxisValues> {
     if let Ok(v) = spec.extract::<PyRef<'_, PyAxisValues>>() {
         return Ok(v.native.clone());
@@ -385,24 +447,64 @@ pub(crate) fn bind_layer_axis(
     if let Ok(v) = spec.extract::<PyRef<'_, PyDurationValues>>() {
         return Ok(AxisValues::Duration(v.native.clone()));
     }
-    let (name, col) = resolve_column(data, spec, role)?;
+    let (name, col, selection) = resolve_column(data, mapping_ref, spec, role)?;
+    if crate::input::instance(&col, "polars", "Series")?
+        || crate::input::instance(&col, "pandas", "Series")?
+        || crate::input::instance(&col, "numpy", "ndarray")?
+    {
+        if let Some(temporal) = crate::input::try_direct_temporal_axis(&col, role)? {
+            let len = temporal.len();
+            return retain_mapping_selection(temporal, len, mapping_ref, selection);
+        }
+    }
     if let Ok(v) = col.extract::<PyRef<'_, PyAxisValues>>() {
-        return Ok(v.native.clone());
+        let len = v.native.len();
+        return retain_mapping_selection(v.native.clone(), len, mapping_ref, selection);
     }
     if let Ok(v) = col.extract::<PyRef<'_, PyNumericValues>>() {
-        return Ok(AxisValues::Numeric(v.native.clone()));
+        let len = v.native.len();
+        return retain_mapping_selection(
+            AxisValues::Numeric(v.native.clone()),
+            len,
+            mapping_ref,
+            selection,
+        );
     }
     if let Ok(v) = col.extract::<PyRef<'_, PyCategoryValues>>() {
-        return Ok(AxisValues::Category(v.native.clone()));
+        let len = v.native.len();
+        return retain_mapping_selection(
+            AxisValues::Category(v.native.clone()),
+            len,
+            mapping_ref,
+            selection,
+        );
     }
     if let Ok(v) = col.extract::<PyRef<'_, PyDateValues>>() {
-        return Ok(AxisValues::Date(v.native.clone()));
+        let len = v.native.len();
+        return retain_mapping_selection(
+            AxisValues::Date(v.native.clone()),
+            len,
+            mapping_ref,
+            selection,
+        );
     }
     if let Ok(v) = col.extract::<PyRef<'_, PyTimeValues>>() {
-        return Ok(AxisValues::Instant(v.native.clone()));
+        let len = v.native.len();
+        return retain_mapping_selection(
+            AxisValues::Instant(v.native.clone()),
+            len,
+            mapping_ref,
+            selection,
+        );
     }
     if let Ok(v) = col.extract::<PyRef<'_, PyDurationValues>>() {
-        return Ok(AxisValues::Duration(v.native.clone()));
+        let len = v.native.len();
+        return retain_mapping_selection(
+            AxisValues::Duration(v.native.clone()),
+            len,
+            mapping_ref,
+            selection,
+        );
     }
     let items = iter_items(&col, role)?;
     let first_non_none = items.iter().find(|it| !it.is_none());
@@ -421,9 +523,11 @@ pub(crate) fn bind_layer_axis(
                     vals.push(Some(super::data::temporal_instant(it)?));
                 }
             }
-            return core::data::TimeValues::nullable(name, vals)
+            let built = core::data::TimeValues::nullable(name, vals)
                 .map(AxisValues::Instant)
-                .map_err(native_error);
+                .map_err(native_error)?;
+            let len = built.len();
+            return retain_mapping_selection(built, len, mapping_ref, selection);
         }
         if sample.is_instance(&py_date)? {
             let mut vals = Vec::with_capacity(items.len());
@@ -434,9 +538,11 @@ pub(crate) fn bind_layer_axis(
                     vals.push(Some(super::data::temporal_date(it)?));
                 }
             }
-            return core::data::DateValues::nullable(name, vals)
+            let built = core::data::DateValues::nullable(name, vals)
                 .map(AxisValues::Date)
-                .map_err(native_error);
+                .map_err(native_error)?;
+            let len = built.len();
+            return retain_mapping_selection(built, len, mapping_ref, selection);
         }
         if sample.is_instance(&py_timedelta)? {
             let mut vals = Vec::with_capacity(items.len());
@@ -447,13 +553,15 @@ pub(crate) fn bind_layer_axis(
                     vals.push(Some(super::data::temporal_duration(it)?));
                 }
             }
-            return core::data::DurationValues::nullable(
+            let built = core::data::DurationValues::nullable(
                 name,
                 core::data::DurationUnit::Nanosecond,
                 vals,
             )
             .map(AxisValues::Duration)
-            .map_err(native_error);
+            .map_err(native_error)?;
+            let len = built.len();
+            return retain_mapping_selection(built, len, mapping_ref, selection);
         }
         if sample.is_instance_of::<PyString>() {
             let mut vals = Vec::with_capacity(items.len());
@@ -466,9 +574,11 @@ pub(crate) fn bind_layer_axis(
                     })?));
                 }
             }
-            return CategoryValues::nullable(name, vals)
+            let built = CategoryValues::nullable(name, vals)
                 .map(AxisValues::Category)
-                .map_err(native_error);
+                .map_err(native_error)?;
+            let len = built.len();
+            return retain_mapping_selection(built, len, mapping_ref, selection);
         }
     }
     let mut vals = Vec::with_capacity(items.len());
@@ -487,15 +597,22 @@ pub(crate) fn bind_layer_axis(
         let f: f64 = it.extract()?;
         vals.push(Some(f));
     }
-    Ok(AxisValues::Numeric(NumericValues::nullable(name, vals)))
+    let len = vals.len();
+    retain_mapping_selection(
+        AxisValues::Numeric(NumericValues::nullable(name, vals)),
+        len,
+        mapping_ref,
+        selection,
+    )
 }
 
 pub(crate) fn bind_layer_source_rows(
     data: Option<&Bound<'_, PyAny>>,
+    mapping_ref: Option<&core::data::DataSourceRef>,
     spec: &Bound<'_, PyAny>,
     role: &str,
 ) -> PyResult<SourceRows> {
-    let (_name, col) = resolve_column(data, spec, role)?;
+    let (_name, col, selection) = resolve_column(data, mapping_ref, spec, role)?;
     let items = iter_items(&col, role)?;
     let mut rows = Vec::with_capacity(items.len());
     for (idx, it) in items.iter().enumerate() {
@@ -518,7 +635,9 @@ pub(crate) fn bind_layer_source_rows(
         })?;
         rows.push(row_id);
     }
-    SourceRows::new(rows).map_err(native_error)
+    let built = SourceRows::new(rows).map_err(native_error)?;
+    let len = built.len();
+    retain_mapping_selection(built, len, mapping_ref, selection)
 }
 
 // ============================================================================
@@ -2555,12 +2674,17 @@ impl PyElement {
         source_rows: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let (sym_native, sym_roots) = symbol.snapshot(py)?;
-        let xv = bind_layer_axis(None, x, "markers x")?;
-        let yv = bind_layer_axis(None, y, "markers y")?;
+        let xv = bind_layer_axis(None, None, x, "markers x")?;
+        let yv = bind_layer_axis(None, None, y, "markers y")?;
         let mut el = Element::markers(xv, yv, sym_native).map_err(native_error)?;
         if let Some(sr) = source_rows {
             el = el
-                .marker_source_rows(bind_layer_source_rows(None, sr, "marker source_rows")?)
+                .marker_source_rows(bind_layer_source_rows(
+                    None,
+                    None,
+                    sr,
+                    "marker source_rows",
+                )?)
                 .map_err(native_error)?;
         }
         Ok(Self::from_parts(el, sym_roots))

@@ -521,14 +521,16 @@ pub(super) fn try_temporal_axis(
     value: &Bound<'_, PyAny>,
     role: &'static str,
     copies: usize,
-    roots: &InputRoots,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
 ) -> PyResult<Option<AxisValues>> {
     use crate::values::data::{
         access::PyAxisValues, capture_key, temporal_date, temporal_duration, temporal_instant,
         PyDateValues, PyDurationValues, PyTimeValues,
     };
     use lichtung_plot::data::{
-        Date, DateValues, Duration, DurationUnit, DurationValues, TimeValues, TimeZone, Timestamp,
+        CapturedValue, Date, DateValues, Duration, DurationUnit, DurationValues, TimeValues,
+        TimeZone, Timestamp,
     };
 
     let finish = |axis: AxisValues| -> PyResult<Option<AxisValues>> {
@@ -564,15 +566,15 @@ pub(super) fn try_temporal_axis(
                 return Ok(None);
             }
             let py = value.py();
-            match source {
+            let extracted = match source {
                 Source::Polars { .. } => {
                     if let Some(frame) = roots.source.as_ref() {
                         let series = frame
                             .bind(py)
                             .call_method1("to_series", (selected.indices[0],))?;
-                        if let Some(axis) = try_polars_temporal_series(&series, role)? {
-                            return finish(axis);
-                        }
+                        try_polars_temporal_series(&series, role)?
+                    } else {
+                        None
                     }
                 }
                 Source::Pandas(_) => {
@@ -582,12 +584,26 @@ pub(super) fn try_temporal_axis(
                             .bind(py)
                             .getattr("iloc")?
                             .get_item((slice_all, selected.indices[0]))?;
-                        if let Some(axis) = try_pandas_temporal_series(&series, role)? {
-                            return finish(axis);
-                        }
+                        try_pandas_temporal_series(&series, role)?
+                    } else {
+                        None
                     }
                 }
                 Source::Numpy { .. } => unreachable!("filtered out above"),
+            };
+            if let Some(axis) = extracted {
+                if axis.len() != source.shape().0 {
+                    return Err(crate::data_error(
+                        "selected temporal column changed length during preparation",
+                    ));
+                }
+                let (_, origin) = source.capture_selection(&selected, roots, aliases)?;
+                let field = origin.field(0);
+                let repeated = axis.repeat_rows(copies).map_err(crate::native_error)?;
+                let retained = repeated
+                    .retain(origin, copies, field)
+                    .map_err(crate::native_error)?;
+                return Ok(Some(retained));
             }
             return Ok(None);
         }
@@ -777,7 +793,7 @@ fn parse_tz_name(raw: &str) -> PyResult<lichtung_plot::data::TimeZone> {
     clippy::too_many_lines,
     reason = "converts Polars Date, timezone-aware Datetime and Duration series in one place"
 )]
-fn try_polars_temporal_series(
+pub(super) fn try_polars_temporal_series(
     series: &Bound<'_, PyAny>,
     role: &'static str,
 ) -> PyResult<Option<AxisValues>> {
@@ -886,7 +902,7 @@ fn try_polars_temporal_series(
     Ok(None)
 }
 
-fn try_pandas_temporal_series(
+pub(super) fn try_pandas_temporal_series(
     series: &Bound<'_, PyAny>,
     role: &'static str,
 ) -> PyResult<Option<AxisValues>> {
@@ -950,10 +966,11 @@ fn try_pandas_temporal_series(
 pub(super) fn axis(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
+    role: &'static str,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<AxisValues> {
-    if let Some(temporal) = try_temporal_axis(source, value, "x", 1, roots)? {
+    if let Some(temporal) = try_temporal_axis(source, value, role, 1, roots, aliases)? {
         return Ok(temporal);
     }
     let selected = source

@@ -1283,7 +1283,9 @@ fn prepare_x(
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<AxisValues> {
-    if let Some(temporal) = super::columns::try_temporal_axis(source, value, "x", copies, roots)? {
+    if let Some(temporal) =
+        super::columns::try_temporal_axis(source, value, "x", copies, roots, aliases)?
+    {
         return Ok(temporal);
     }
     let scalar =
@@ -1376,11 +1378,13 @@ pub(crate) fn scatter(
         // P1's exact extraction order and delayed alignment remain unchanged.
         let mut roots = InputRoots::default();
         let mut aliases = Vec::new();
-        let x = match super::columns::try_temporal_axis(None, x, "x", 1, &roots)? {
+        let x = match super::columns::try_temporal_axis(None, x, "x", 1, &mut roots, &mut aliases)?
+        {
             Some(axis) => axis,
             None => AxisValues::Numeric(core_numeric(x, "x", &mut roots, &mut aliases)?),
         };
-        let y = match super::columns::try_temporal_axis(None, y, "y", 1, &roots)? {
+        let y = match super::columns::try_temporal_axis(None, y, "y", 1, &mut roots, &mut aliases)?
+        {
             Some(axis) => axis,
             None => AxisValues::Numeric(core_numeric(y, "y", &mut roots, &mut aliases)?),
         };
@@ -1420,7 +1424,7 @@ pub(crate) fn scatter(
     let mut aliases = Vec::new();
     if !by_row_position && !numeric_only {
         if let Some(y_temporal) =
-            super::columns::try_temporal_axis(source.as_ref(), y, "y", 1, &roots)?
+            super::columns::try_temporal_axis(source.as_ref(), y, "y", 1, &mut roots, &mut aliases)?
         {
             let x_val = prepare_x(
                 source.as_ref(),

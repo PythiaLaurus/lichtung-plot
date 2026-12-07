@@ -1050,11 +1050,16 @@ impl<'py> LayerBinder<'py> {
         scalar.category_on_route(role, 1, self.polars)
     }
 
-    pub(crate) fn axis(&mut self, value: &Bound<'py, PyAny>) -> PyResult<core::data::AxisValues> {
-        reject_dataframe(value, "axis")?;
+    pub(crate) fn axis(
+        &mut self,
+        value: &Bound<'py, PyAny>,
+        role: &'static str,
+    ) -> PyResult<core::data::AxisValues> {
+        reject_dataframe(value, role)?;
         super::columns::axis(
             Some(&self.source),
             value,
+            role,
             &mut self.roots,
             &mut self.aliases,
         )

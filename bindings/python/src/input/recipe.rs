@@ -66,24 +66,101 @@ impl BindingInput for PythonBinding {
     }
 }
 
+fn axis_binding_object<'a>(
+    py: Python<'_>,
+    axis: lichtung_plot::data::AxisValues,
+) -> PyResult<BindingObject<'a>> {
+    match axis {
+        lichtung_plot::data::AxisValues::Numeric(values) => Ok(BindingObject::numeric(values)),
+        lichtung_plot::data::AxisValues::Category(values) => {
+            if let lichtung_plot::data::KeyValues::Raw(keys) = values.key_values() {
+                return host_keys(py, keys, BindingColumnType::Keys);
+            }
+            Ok(BindingObject::category(values))
+        }
+        lichtung_plot::data::AxisValues::Keys(keys) => host_keys(py, keys, BindingColumnType::Keys),
+        lichtung_plot::data::AxisValues::Date(values) => {
+            let raw = RawKeyValues::nullable(
+                values.name(),
+                values.iter().map(|value| value.map(RawKey::Date)),
+            )
+            .map_err(crate::native_error)?;
+            Ok(BindingObject::keys(raw, false))
+        }
+        lichtung_plot::data::AxisValues::Instant(values) => {
+            let raw = RawKeyValues::nullable(
+                values.name(),
+                values
+                    .iter()
+                    .map(|value| value.cloned().map(RawKey::Instant)),
+            )
+            .map_err(crate::native_error)?;
+            Ok(BindingObject::keys(raw, false))
+        }
+        lichtung_plot::data::AxisValues::Duration(values) => {
+            let raw = RawKeyValues::nullable(
+                values.name(),
+                values.iter().map(|value| value.map(RawKey::Duration)),
+            )
+            .map_err(crate::native_error)?;
+            Ok(BindingObject::keys(raw, false))
+        }
+        _ => Err(PyTypeError::new_err(
+            "unsupported axis value variant for recipe binding",
+        )),
+    }
+}
+
+fn native_value_object<'a>(value: &Bound<'_, PyAny>) -> PyResult<Option<BindingObject<'a>>> {
+    use crate::values::data::{access::PyAxisValues, PyDateValues, PyDurationValues, PyTimeValues};
+    if let Ok(value) = value.extract::<PyRef<'_, PyNumericValues>>() {
+        return Ok(Some(BindingObject::numeric(value.native.clone())));
+    }
+    if let Ok(captured) = value.extract::<PyRef<'_, PyCategoryValues>>() {
+        if let lichtung_plot::data::KeyValues::Raw(keys) = captured.native.key_values() {
+            return host_keys(value.py(), keys, BindingColumnType::Keys).map(Some);
+        }
+        return Ok(Some(BindingObject::category(captured.native.clone())));
+    }
+    if let Ok(value) = value.extract::<PyRef<'_, PyBooleanValues>>() {
+        return Ok(Some(BindingObject::boolean(value.native.clone())));
+    }
+    if let Ok(captured) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
+        return host_keys(value.py(), captured.native.clone(), BindingColumnType::Keys).map(Some);
+    }
+    if let Ok(captured) = value.extract::<PyRef<'_, PyDateValues>>() {
+        return axis_binding_object(
+            value.py(),
+            lichtung_plot::data::AxisValues::Date(captured.native.clone()),
+        )
+        .map(Some);
+    }
+    if let Ok(captured) = value.extract::<PyRef<'_, PyTimeValues>>() {
+        return axis_binding_object(
+            value.py(),
+            lichtung_plot::data::AxisValues::Instant(captured.native.clone()),
+        )
+        .map(Some);
+    }
+    if let Ok(captured) = value.extract::<PyRef<'_, PyDurationValues>>() {
+        return axis_binding_object(
+            value.py(),
+            lichtung_plot::data::AxisValues::Duration(captured.native.clone()),
+        )
+        .map(Some);
+    }
+    if let Ok(captured) = value.extract::<PyRef<'_, PyAxisValues>>() {
+        return axis_binding_object(value.py(), captured.native.clone()).map(Some);
+    }
+    Ok(None)
+}
+
 fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<BindingObject<'a>> {
     if let Some(content) = crate::owner::composition::recipe_binding_content(value)? {
         return Ok(BindingObject::content(content));
     }
-    if let Ok(value) = value.extract::<PyRef<'_, PyNumericValues>>() {
-        return Ok(BindingObject::numeric(value.native.clone()));
-    }
-    if let Ok(captured) = value.extract::<PyRef<'_, PyCategoryValues>>() {
-        if let lichtung_plot::data::KeyValues::Raw(keys) = captured.native.key_values() {
-            return host_keys(value.py(), keys, BindingColumnType::Keys);
-        }
-        return Ok(BindingObject::category(captured.native.clone()));
-    }
-    if let Ok(value) = value.extract::<PyRef<'_, PyBooleanValues>>() {
-        return Ok(BindingObject::boolean(value.native.clone()));
-    }
-    if let Ok(captured) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
-        return host_keys(value.py(), captured.native.clone(), BindingColumnType::Keys);
+    if let Some(native) = native_value_object(value)? {
+        return Ok(native);
     }
     if let Ok(value) = value.extract::<PyRef<'_, PyEstimateStatusBinding>>() {
         let values = lichtung_plot::CategoryValues::new(
@@ -113,6 +190,24 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
     if super::instance(value, "numpy", "ndarray")? {
         let (rows, columns, rank) = array::shape(value)?;
         if rank == 1 {
+            let kind = value
+                .getattr("dtype")?
+                .getattr("kind")?
+                .extract::<String>()?;
+            if kind == "m" || kind == "M" {
+                let mut roots = super::InputRoots::default();
+                let mut aliases = Vec::new();
+                if let Some(axis) = super::columns::try_temporal_axis(
+                    None,
+                    value,
+                    "value",
+                    1,
+                    &mut roots,
+                    &mut aliases,
+                )? {
+                    return axis_binding_object(value.py(), axis);
+                }
+            }
             let (scratch, _) = array::numpy(value)?;
             return scratch.recipe_vector("value");
         }
@@ -138,6 +233,9 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
         return raw_vector(&name, pandas::series_keys(value)?);
     }
     if super::instance(value, "polars", "Series")? {
+        if let Some(axis) = super::columns::try_polars_temporal_series(value, "recipe values")? {
+            return axis_binding_object(value.py(), axis);
+        }
         let column = super::polars::import_series(value, "recipe values")?;
         return lichtung_plot_polars::recipe_column(&column).map_err(crate::native_error);
     }
@@ -356,9 +454,17 @@ fn table<'a>(
                             }
                             field
                                 .verify_dtype(&object.getattr("schema")?.get_item(&field.name)?)?;
-                            let column = source.polars_column(index, Role::Numeric)?;
-                            lichtung_plot_polars::recipe_column(&column)
-                                .map_err(crate::native_error)?
+                            let series = object.call_method1("to_series", (index,))?;
+                            if let Some(axis) = super::columns::try_polars_temporal_series(
+                                &series,
+                                "recipe values",
+                            )? {
+                                axis_binding_object(py, axis)?
+                            } else {
+                                let column = source.polars_column(index, Role::Numeric)?;
+                                lichtung_plot_polars::recipe_column(&column)
+                                    .map_err(crate::native_error)?
+                            }
                         }
                         Source::Pandas(table) => {
                             let prior = field.host_key.as_ref().expect("pandas field");
