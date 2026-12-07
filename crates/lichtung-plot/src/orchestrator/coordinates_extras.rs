@@ -366,130 +366,6 @@ pub(crate) fn sample_curve_split(
 }
 
 /// Choose a finite value in `range` outside any open break interval for perpendicular reference.
-#[expect(
-    clippy::too_many_lines,
-    reason = "scans attached authored and scientific layers across Date, Instant, and Duration"
-)]
-fn resolve_independent_secondary_temporal(
-    source: &PlotDescription,
-    sec_axis_ref: &AxisRef,
-    horiz: bool,
-    opts: &crate::coordinates::AxisOptions,
-    sec_range: (f64, f64),
-) -> Option<crate::coordinates::time::PreparedTemporalAxis> {
-    use crate::builder::AddedLayerContent;
-    use crate::coordinates::time::{PreparedTemporalAxis, TemporalKind};
-    use crate::input::PlotInput;
-    let mut detected_kind: Option<TemporalKind> = opts
-        .temporal_window
-        .as_ref()
-        .map(crate::coordinates::time::TemporalWindow::kind);
-    let mut default_zone = None;
-    let mut duration_unit = None;
-    let mut exact_bounds: Option<(i128, i128)> = None;
-    let mut inspect_axis_values = |vals: &crate::data::AxisValues| match vals {
-        crate::data::AxisValues::Date(d) => {
-            detected_kind.get_or_insert(TemporalKind::Date);
-            for i in 0..d.len() {
-                if let Some(day) = d.get(i).flatten() {
-                    let v = i128::from(day.days_since_epoch());
-                    exact_bounds = Some(match exact_bounds {
-                        Some((lo, hi)) => (lo.min(v), hi.max(v)),
-                        None => (v, v),
-                    });
-                }
-            }
-        }
-        crate::data::AxisValues::Instant(t) => {
-            detected_kind.get_or_insert(TemporalKind::Instant);
-            if default_zone.is_none() {
-                default_zone = Some(t.default_display_zone());
-            }
-            for i in 0..t.len() {
-                if let Some(inst) = t.get(i).flatten() {
-                    let v = inst.unix_ns();
-                    exact_bounds = Some(match exact_bounds {
-                        Some((lo, hi)) => (lo.min(v), hi.max(v)),
-                        None => (v, v),
-                    });
-                }
-            }
-        }
-        crate::data::AxisValues::Duration(dur) => {
-            detected_kind.get_or_insert(TemporalKind::Duration);
-            duration_unit.get_or_insert(dur.unit());
-            for i in 0..dur.len() {
-                if let Some(val) = dur.get(i).flatten() {
-                    let v = val.nanoseconds();
-                    exact_bounds = Some(match exact_bounds {
-                        Some((lo, hi)) => (lo.min(v), hi.max(v)),
-                        None => (v, v),
-                    });
-                }
-            }
-        }
-        _ => {}
-    };
-    for entry in source.added_layers_spec() {
-        if !entry.visible() {
-            continue;
-        }
-        let assigned = if horiz {
-            entry.content.x_axis()
-        } else {
-            entry.content.y_axis()
-        };
-        if assigned != Some(sec_axis_ref) {
-            continue;
-        }
-        match &entry.content {
-            AddedLayerContent::Authored(layer) => {
-                if let Some(v) = if horiz {
-                    layer.x.as_ref()
-                } else {
-                    layer.y.as_ref()
-                } {
-                    inspect_axis_values(v);
-                }
-            }
-            AddedLayerContent::Scientific(sci) => match sci.source.input_ref() {
-                PlotInput::Scatter { x, y }
-                | PlotInput::Line { x, y }
-                | PlotInput::Trajectory { x, y, .. }
-                | PlotInput::LinePath { x, y, .. } => {
-                    inspect_axis_values(if horiz { x } else { y });
-                }
-                _ => {}
-            },
-        }
-    }
-    let kind = detected_kind?;
-    let explicit_window = opts
-        .temporal_window
-        .as_ref()
-        .map(crate::coordinates::time::TemporalWindow::exact_pair);
-    if exact_bounds.is_none()
-        && explicit_window.is_none()
-        && sec_range.0.is_finite()
-        && sec_range.1.is_finite()
-    {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "finite fallback temporal bounds"
-        )]
-        let fallback = (sec_range.0.round() as i128, sec_range.1.round() as i128);
-        exact_bounds = Some(fallback);
-    }
-    PreparedTemporalAxis::new(
-        kind,
-        exact_bounds,
-        explicit_window,
-        default_zone,
-        duration_unit,
-    )
-    .ok()
-}
-
 pub(crate) fn safe_axis_reference(
     range: (f64, f64),
     breaks: &[crate::coordinates::AxisInterval],
@@ -1715,32 +1591,44 @@ fn emit_secondary_axis(
             (pair, scale_choice, prov)
         }
         SecondaryAxisKind::Independent => {
-            let (r, prov) = if let Some((sr, _)) = shared_sec {
-                (sr, RangeProvenance::Shared)
-            } else if let Some(w) = opts.window {
-                (w, RangeProvenance::Configured)
+            if let Some(temp) = registered.secondary_temporal.get(&sec_axis_ref) {
+                let ext = temp.display_extent()?;
+                let prov = if shared_sec.is_some() {
+                    RangeProvenance::Shared
+                } else if opts.temporal_window.is_some() {
+                    RangeProvenance::Configured
+                } else {
+                    RangeProvenance::Automatic
+                };
+                (ext, AxisScale::Linear, prov)
             } else {
-                let auto = registered
-                    .secondary_auto_ranges
-                    .get(&sec_axis_ref)
-                    .copied()
-                    .or_else(|| {
-                        let slices = [registered.scientific_overlays.as_slice()];
-                        crate::elements::overlay::independent_secondary_auto_bounds(
-                            source,
-                            sec.side(),
-                            axis_index,
-                            horiz,
-                            original_facet,
-                            Some(panel_path),
-                            &slices,
-                        )
-                    })
-                    .unwrap_or(base_range);
-                (auto, RangeProvenance::Automatic)
-            };
-            let _ = opts.scale.validate_range(r, "secondary axis")?;
-            (r, opts.scale.clone(), prov)
+                let (r, prov) = if let Some((sr, _)) = shared_sec {
+                    (sr, RangeProvenance::Shared)
+                } else if let Some(w) = opts.window {
+                    (w, RangeProvenance::Configured)
+                } else {
+                    let auto = registered
+                        .secondary_auto_ranges
+                        .get(&sec_axis_ref)
+                        .copied()
+                        .or_else(|| {
+                            let slices = [registered.scientific_overlays.as_slice()];
+                            crate::elements::overlay::independent_secondary_auto_bounds(
+                                source,
+                                sec.side(),
+                                axis_index,
+                                horiz,
+                                original_facet,
+                                Some(panel_path),
+                                &slices,
+                            )
+                        })
+                        .unwrap_or(base_range);
+                    (auto, RangeProvenance::Automatic)
+                };
+                let _ = opts.scale.validate_range(r, "secondary axis")?;
+                (r, opts.scale.clone(), prov)
+            }
         }
     };
 
@@ -1886,9 +1774,9 @@ fn emit_secondary_axis(
             (y1 - y0).abs()
         }
     });
-    let temporal_axis: Option<crate::coordinates::time::PreparedTemporalAxis> =
+    let temporal_axis: Option<&crate::coordinates::time::PreparedTemporalAxis> =
         if matches!(sec.kind(), SecondaryAxisKind::Independent) {
-            resolve_independent_secondary_temporal(source, &sec_axis_ref, horiz, opts, sec_range)
+            registered.secondary_temporal.get(&sec_axis_ref)
         } else {
             None
         };

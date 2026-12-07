@@ -262,8 +262,14 @@ pub(crate) fn prepare_axis_source(
         _ => None,
     };
     let temporal = match slot {
-        AxisSlot::Pair(AxisSide::Bottom) => build.source.prepared_temporal_axis(0)?,
-        AxisSlot::Pair(AxisSide::Left) => build.source.prepared_temporal_axis(1)?,
+        AxisSlot::Pair(AxisSide::Bottom) => match &build.scope.temporal_axes[0] {
+            Some(t) => Some(t.clone()),
+            None => build.source.prepared_temporal_axis(0)?,
+        },
+        AxisSlot::Pair(AxisSide::Left) => match &build.scope.temporal_axes[1] {
+            Some(t) => Some(t.clone()),
+            None => build.source.prepared_temporal_axis(1)?,
+        },
         _ => None,
     };
     let provenance =

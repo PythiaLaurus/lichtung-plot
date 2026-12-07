@@ -44,6 +44,7 @@ pub(crate) struct Scope {
     pub(crate) axis_numeric_owner: crate::numeric::context::OwnerInfo,
     pub(crate) rows: RowSelection,
     pub(crate) render_name: Option<String>,
+    pub(crate) temporal_axes: [Option<crate::coordinates::time::PreparedTemporalAxis>; 2],
 }
 
 impl Scope {
@@ -90,6 +91,7 @@ impl Scope {
             axis_numeric_owner,
             rows,
             render_name,
+            temporal_axes: [None, None],
         })
     }
 
@@ -143,6 +145,10 @@ pub(crate) struct PlotRegistration<'src> {
         Vec<crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'src>>,
     pub(crate) secondary_auto_ranges:
         std::collections::HashMap<crate::coordinates::AxisRef, (f64, f64)>,
+    pub(crate) secondary_temporal: std::collections::HashMap<
+        crate::coordinates::AxisRef,
+        crate::coordinates::time::PreparedTemporalAxis,
+    >,
 }
 
 #[derive(Debug)]
@@ -410,6 +416,10 @@ pub(crate) struct PlotRegistrationBuild<'src> {
         Vec<crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'src>>,
     pub(crate) secondary_auto_ranges:
         std::collections::HashMap<crate::coordinates::AxisRef, (f64, f64)>,
+    pub(crate) secondary_temporal: std::collections::HashMap<
+        crate::coordinates::AxisRef,
+        crate::coordinates::time::PreparedTemporalAxis,
+    >,
 }
 
 impl<'src> PlotRegistrationBuild<'src> {
@@ -485,6 +495,7 @@ impl<'src> PlotRegistryBuilder<'src> {
             axis_numeric_owner,
             rows,
             render_name,
+            temporal_axes: [None, None],
         };
         let row_source = crate::data::source::RowSourceContext::new(source, &scope, operation);
         row_source.check(source, &scope, operation)?;
@@ -503,6 +514,7 @@ impl<'src> PlotRegistryBuilder<'src> {
             guide: None,
             scientific_overlays: Vec::new(),
             secondary_auto_ranges: std::collections::HashMap::new(),
+            secondary_temporal: std::collections::HashMap::new(),
         });
         Ok(id)
     }
@@ -542,6 +554,7 @@ impl<'src> PlotRegistryBuilder<'src> {
                     .expect("completed occurrence guide contribution"),
                 scientific_overlays: panel.scientific_overlays,
                 secondary_auto_ranges: panel.secondary_auto_ranges,
+                secondary_temporal: panel.secondary_temporal,
             })
         }))
     }

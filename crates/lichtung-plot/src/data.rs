@@ -365,6 +365,13 @@ impl<'src, 'op> PlotData<'src, 'op> {
         self.numeric_facet
     }
 
+    pub(crate) fn temporal_axis(
+        self,
+        side: usize,
+    ) -> Option<&'op crate::coordinates::time::PreparedTemporalAxis> {
+        self.scope.temporal_axes.get(side)?.as_ref()
+    }
+
     pub(crate) fn facet_selector(
         self,
     ) -> Result<Option<crate::orchestrator::registration::FacetSelector<'src, 'op>>, Error> {
@@ -550,9 +557,15 @@ pub(crate) fn strict_finite_f64(
                 ));
             }
         };
-        let temporal = data.source.prepared_temporal_axis(side)?.ok_or_else(|| {
-            Error::Data(format!("{plot}: missing temporal axis {column:?}").into())
-        })?;
+        let owned;
+        let temporal = if let Some(t) = data.temporal_axis(side) {
+            t
+        } else {
+            owned = data.source.prepared_temporal_axis(side)?;
+            owned.as_ref().ok_or_else(|| {
+                Error::Data(format!("{plot}: missing temporal axis {column:?}").into())
+            })?
+        };
         return crate::data::source::collect_source((0..data.height()).map(|row| {
             match raw.exact_temporal_at(data.row_index(row)) {
                 Some(Some(value)) => temporal.to_display(value),
@@ -742,9 +755,15 @@ pub(crate) fn nullable_finite_f64(
                 ));
             }
         };
-        let temporal = data.source.prepared_temporal_axis(side)?.ok_or_else(|| {
-            Error::Data(format!("{plot}: missing temporal axis {column:?}").into())
-        })?;
+        let owned;
+        let temporal = if let Some(t) = data.temporal_axis(side) {
+            t
+        } else {
+            owned = data.source.prepared_temporal_axis(side)?;
+            owned.as_ref().ok_or_else(|| {
+                Error::Data(format!("{plot}: missing temporal axis {column:?}").into())
+            })?
+        };
         return crate::data::source::collect_source((0..data.height()).map(|row| {
             match raw.exact_temporal_at(data.row_index(row)) {
                 Some(Some(value)) => temporal.to_display(value).map(Some),
@@ -855,9 +874,15 @@ fn optional_finite_f64(
                 ));
             }
         };
-        let temporal = data.source.prepared_temporal_axis(side)?.ok_or_else(|| {
-            Error::Data(format!("{plot}: missing temporal axis {column:?}").into())
-        })?;
+        let owned;
+        let temporal = if let Some(t) = data.temporal_axis(side) {
+            t
+        } else {
+            owned = data.source.prepared_temporal_axis(side)?;
+            owned.as_ref().ok_or_else(|| {
+                Error::Data(format!("{plot}: missing temporal axis {column:?}").into())
+            })?
+        };
         return crate::data::source::collect_source((0..data.height()).map(|row| {
             match raw.exact_temporal_at(data.row_index(row)) {
                 Some(Some(value)) => temporal.to_display(value).map(Some),

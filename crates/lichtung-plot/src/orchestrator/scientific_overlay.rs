@@ -249,6 +249,11 @@ pub(crate) fn build_row_selection(
 
 fn build_overlay_scope(
     host_scope: &Scope,
+    host_secondary_temporal: &std::collections::HashMap<
+        AxisRef,
+        crate::coordinates::time::PreparedTemporalAxis,
+    >,
+    sci: &ScientificLayer,
     entry_slot: usize,
     source: &PlotDescription,
     rows: RowSelection,
@@ -265,6 +270,17 @@ fn build_overlay_scope(
     axis_numeric_owner.matrix_variable = None;
     let slot_u32 = u32::try_from(entry_slot)
         .map_err(|_| Error::Render(format!("added layer slot {entry_slot} exceeds u32").into()))?;
+    let resolve_temporal = |assigned: Option<&AxisRef>, side: usize| {
+        if let Some(sec @ AxisRef::Secondary { .. }) = assigned {
+            host_secondary_temporal.get(sec).cloned()
+        } else {
+            host_scope.temporal_axes[side].clone()
+        }
+    };
+    let temporal_axes = [
+        resolve_temporal(sci.x_axis.as_ref(), 0),
+        resolve_temporal(sci.y_axis.as_ref(), 1),
+    ];
     Ok(Scope {
         id: PlotOccurrenceId {
             root: host_scope.id.root.clone(),
@@ -276,7 +292,617 @@ fn build_overlay_scope(
         axis_numeric_owner,
         rows,
         render_name: host_scope.render_name.clone(),
+        temporal_axes,
     })
+}
+
+/// Collect exact `i128` temporal domain, display zone, and effective explicit window for one
+/// primary axis (`side`: `0 = X`, `1 = Y`) across `source` and all eligible attached
+/// `Authored` and `Scientific` layers before any floating conversion.
+#[expect(
+    clippy::too_many_lines,
+    reason = "collects host, panel-local axis_in overrides, authored columns, and scientific overlays cohesively"
+)]
+pub(crate) fn collect_primary_temporal_domain(
+    source: &PlotDescription,
+    side: usize,
+    host_rows: Option<&RowSelection>,
+    facet_cell: Option<&FacetCell>,
+    panel_path: Option<&PanelPath>,
+) -> Result<(
+    crate::coordinates::time::TemporalDomainCollector,
+    Option<(i128, i128)>,
+)> {
+    use crate::coordinates::time::TemporalDomainCollector;
+    let is_x = side == 0;
+    let axis_name = if is_x { "x-axis" } else { "y-axis" };
+    let spec = if is_x {
+        source.x_axis_spec()
+    } else {
+        source.y_axis_spec()
+    };
+    let mut collector = TemporalDomainCollector::default();
+    if let Some(values) = source.temporal_axis_values(is_x) {
+        let selected = host_rows.and_then(RowSelection::selected).map(|(s, _)| s);
+        let _ = collector.observe_axis_values(values, selected, None, true, axis_name)?;
+    } else if source.kind() == PlotKind::Drawing {
+        if let Some(win) = &spec.temporal_window {
+            collector.observe_kind(win.kind(), axis_name)?;
+        }
+        if let Some(ticks) = &spec.temporal_exact_ticks {
+            if let Some(k) = ticks.first().and_then(|t| t.position.temporal_kind()) {
+                collector.observe_kind(k, axis_name)?;
+            }
+        }
+    }
+    let default_path = PanelPath::root();
+    let active_path = panel_path.unwrap_or(&default_path);
+    let is_composite_host = matches!(source.kind(), PlotKind::Marginal | PlotKind::Matrix);
+    if collector.kind.is_some() || source.kind() == PlotKind::Drawing {
+        for entry in source.added_layers_spec() {
+            if !entry.visible() {
+                continue;
+            }
+            if !is_composite_host && (facet_cell.is_some() || panel_path.is_some()) {
+                if let Some(target) = entry.content.facet_target() {
+                    if !target.matches_panel(facet_cell, active_path) {
+                        continue;
+                    }
+                }
+            }
+            let assigned = if is_x {
+                entry.content.x_axis()
+            } else {
+                entry.content.y_axis()
+            };
+            if matches!(assigned, Some(AxisRef::Secondary { .. })) {
+                continue;
+            }
+            let include_bounds = if is_x {
+                entry.content.domain_use().includes_x()
+            } else {
+                entry.content.domain_use().includes_y()
+            };
+            match &entry.content {
+                AddedLayerContent::Authored(layer) => {
+                    let row_mask = facet_cell.and_then(|cell| {
+                        split_mask_for_cols(layer.split.as_ref(), layer.split_col.as_ref(), cell)
+                    });
+                    let cols = if is_x {
+                        [layer.x.as_ref(), layer.x0.as_ref(), layer.x1.as_ref()]
+                    } else {
+                        [layer.y.as_ref(), layer.y0.as_ref(), layer.y1.as_ref()]
+                    };
+                    for col in cols.into_iter().flatten() {
+                        let _ = collector.observe_axis_values(
+                            col,
+                            None,
+                            row_mask.as_deref(),
+                            include_bounds,
+                            axis_name,
+                        )?;
+                    }
+                }
+                AddedLayerContent::Scientific(sci) => {
+                    if let Some(values) = sci.source.temporal_axis_values(is_x) {
+                        if let Some(ov_rows) = build_row_selection(sci, facet_cell, None)? {
+                            let selected = ov_rows.selected().map(|(s, _)| s);
+                            let _ = collector.observe_axis_values(
+                                values,
+                                selected,
+                                None,
+                                include_bounds,
+                                axis_name,
+                            )?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut explicit_window = source.validate_primary_temporal_spec(side, collector.kind)?;
+    if let Some(kind) = collector.kind {
+        let target_axis = if is_x { AxisRef::X } else { AxisRef::Y };
+        if panel_path.is_some() || facet_cell.is_some() {
+            for (target, axis, edit) in source.local_axis_overrides_spec() {
+                if *axis != target_axis || !target.matches_panel(facet_cell, active_path) {
+                    continue;
+                }
+                if edit.patch.window_auto {
+                    explicit_window = None;
+                } else if let Some(tw) = &edit.temporal_window {
+                    if tw.kind() != kind {
+                        return Err(Error::Data(
+                            format!(
+                                "axis_in temporal window kind {} does not match axis kind {}",
+                                tw.kind().label(),
+                                kind.label()
+                            )
+                            .into(),
+                        ));
+                    }
+                    tw.validate(axis_name)?;
+                    explicit_window = Some(tw.exact_pair());
+                }
+            }
+        }
+    }
+    Ok((collector, explicit_window))
+}
+
+type CollectedTemporal = (
+    crate::coordinates::time::TemporalDomainCollector,
+    Option<(i128, i128)>,
+);
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "collects secondary axis window, authored columns, and scientific overlays cohesively"
+)]
+fn collect_secondary_temporal_domain(
+    source: &PlotDescription,
+    sec: &crate::coordinates::SecondaryAxis,
+    index: usize,
+    facet_cell: Option<&FacetCell>,
+    panel_path: &PanelPath,
+) -> Result<(
+    crate::coordinates::time::TemporalDomainCollector,
+    Option<(i128, i128)>,
+)> {
+    use crate::coordinates::time::TemporalDomainCollector;
+    let mut collector = TemporalDomainCollector::default();
+    let eff = source.effective_secondary_axis(sec, index, facet_cell, panel_path)?;
+    if !matches!(eff.kind(), SecondaryAxisKind::Independent) {
+        return Ok((collector, None));
+    }
+    let side = eff.side();
+    let horiz = side.is_horizontal();
+    let axis_ref = AxisRef::Secondary { side, index };
+    let axis_name = format!("secondary axis {side:?}[{index}]");
+    let opts = eff.get_options();
+    if let Some(win) = &opts.temporal_window {
+        collector.observe_kind(win.kind(), &axis_name)?;
+    }
+    if let Some(ticks) = &opts.temporal_exact_ticks {
+        if let Some(k) = ticks.first().and_then(|t| t.position.temporal_kind()) {
+            collector.observe_kind(k, &axis_name)?;
+        }
+    }
+    let is_composite_host = matches!(source.kind(), PlotKind::Marginal | PlotKind::Matrix);
+    for entry in source.added_layers_spec() {
+        if !entry.visible() {
+            continue;
+        }
+        if !is_composite_host && facet_cell.is_some() {
+            if let Some(target) = entry.content.facet_target() {
+                if !target.matches_panel(facet_cell, panel_path) {
+                    continue;
+                }
+            }
+        }
+        let assigned = if horiz {
+            entry.content.x_axis()
+        } else {
+            entry.content.y_axis()
+        };
+        if assigned != Some(&axis_ref) {
+            continue;
+        }
+        let include_bounds = if horiz {
+            entry.content.domain_use().includes_x()
+        } else {
+            entry.content.domain_use().includes_y()
+        };
+        match &entry.content {
+            AddedLayerContent::Authored(layer) => {
+                let row_mask = facet_cell.and_then(|cell| {
+                    split_mask_for_cols(layer.split.as_ref(), layer.split_col.as_ref(), cell)
+                });
+                let cols = if horiz {
+                    [layer.x.as_ref(), layer.x0.as_ref(), layer.x1.as_ref()]
+                } else {
+                    [layer.y.as_ref(), layer.y0.as_ref(), layer.y1.as_ref()]
+                };
+                for col in cols.into_iter().flatten() {
+                    let _ = collector.observe_axis_values(
+                        col,
+                        None,
+                        row_mask.as_deref(),
+                        include_bounds,
+                        &axis_name,
+                    )?;
+                }
+            }
+            AddedLayerContent::Scientific(sci) => {
+                if let Some(values) = sci.source.temporal_axis_values(horiz) {
+                    if let Some(ov_rows) = build_row_selection(sci, facet_cell, None)? {
+                        let selected = ov_rows.selected().map(|(s, _)| s);
+                        let _ = collector.observe_axis_values(
+                            values,
+                            selected,
+                            None,
+                            include_bounds,
+                            &axis_name,
+                        )?;
+                    }
+                }
+            }
+        }
+    }
+    let explicit_window = match (&collector.kind, &opts.temporal_window) {
+        (Some(kind), Some(win)) => {
+            if win.kind() != *kind {
+                return Err(Error::Data(
+                    format!(
+                        "{axis_name}: {} limits do not match {} axis",
+                        win.kind().label(),
+                        kind.label()
+                    )
+                    .into(),
+                ));
+            }
+            win.validate(&axis_name)?;
+            Some(win.exact_pair())
+        }
+        _ => None,
+    };
+    if let (Some(kind), Some(policy)) = (collector.kind, &opts.time_generation) {
+        policy.validate_for(kind, &axis_name)?;
+    }
+    Ok((collector, explicit_window))
+}
+
+fn populate_panel_secondary_temporal(panels: &mut [PlotRegistrationBuild<'_>]) -> Result<()> {
+    if panels
+        .iter()
+        .all(|p| p.source.secondary_axes_spec().is_empty())
+    {
+        return Ok(());
+    }
+    let mut per_panel: Vec<std::collections::HashMap<AxisRef, CollectedTemporal>> =
+        Vec::with_capacity(panels.len());
+    for panel in panels.iter() {
+        let mut map = std::collections::HashMap::new();
+        let source = panel.source;
+        let facet_cell = panel.scope.numeric_owner.original_facet.as_ref();
+        let panel_path = panel.scope.panel_path();
+        let mut decl_counts = [0_usize; 4];
+        for sec in source.secondary_axes_spec() {
+            let side = sec.side();
+            let bucket = match side {
+                crate::coordinates::AxisSide::Top => 0,
+                crate::coordinates::AxisSide::Right => 1,
+                crate::coordinates::AxisSide::Bottom => 2,
+                crate::coordinates::AxisSide::Left => 3,
+            };
+            let index = decl_counts[bucket];
+            decl_counts[bucket] += 1;
+            let (col, win) =
+                collect_secondary_temporal_domain(source, sec, index, facet_cell, &panel_path)?;
+            if col.kind.is_some() {
+                map.insert(AxisRef::Secondary { side, index }, (col, win));
+            }
+        }
+        per_panel.push(map);
+    }
+    let mut resolved = Vec::with_capacity(panels.len());
+    for (idx, panel) in panels.iter().enumerate() {
+        let mut out = std::collections::HashMap::new();
+        let source = panel.source;
+        let is_faceted = panel.scope.numeric_owner.original_facet.is_some();
+        for (axis_ref, (local_col, local_win)) in &per_panel[idx] {
+            let AxisRef::Secondary { side, .. } = axis_ref else {
+                continue;
+            };
+            let horiz = side.is_horizontal();
+            let is_fixed_facet = is_faceted
+                && source.facet_spec().is_some_and(|spec| {
+                    use crate::spec::FacetScales;
+                    match spec.scale_policy() {
+                        FacetScales::Fixed => true,
+                        FacetScales::Free => false,
+                        FacetScales::FreeX => !horiz,
+                        FacetScales::FreeY => horiz,
+                    }
+                });
+            let mut merged = local_col.clone();
+            if is_fixed_facet || (merged.bounds.is_none() && local_win.is_none()) {
+                let axis_name = format!("secondary axis {axis_ref:?}");
+                for (other_idx, other_panel) in panels.iter().enumerate() {
+                    if other_idx == idx || !std::ptr::eq(other_panel.source, source) {
+                        continue;
+                    }
+                    if let Some((other_col, _)) = per_panel[other_idx].get(axis_ref) {
+                        merged.merge_from(other_col, true, &axis_name)?;
+                    }
+                }
+            }
+            if let Some(prepared) = merged.build(*local_win)? {
+                out.insert(axis_ref.clone(), prepared);
+            }
+        }
+        resolved.push(out);
+    }
+    for (panel, map) in panels.iter_mut().zip(resolved) {
+        panel.secondary_temporal = map;
+    }
+    Ok(())
+}
+
+/// Unify exact `i128` temporal domains, origins, divisors, and default display timezones for
+/// single or faceted `Plot` registrations BEFORE converting any observation to relative `f64`.
+pub(crate) fn unify_plot_temporal_axes(
+    panels: &mut [PlotRegistrationBuild<'_>],
+    composition: &crate::orchestrator::root::PreparedComposition,
+) -> Result<()> {
+    use crate::coordinates::time::TemporalDomainCollector;
+    if panels.is_empty() {
+        return Ok(());
+    }
+    let shared_sides = match composition {
+        crate::orchestrator::root::PreparedComposition::Facets(topo) => [
+            !topo.shared_axis_members[0].is_empty(),
+            !topo.shared_axis_members[1].is_empty(),
+        ],
+        _ => [false, false],
+    };
+    let mut per_panel: Vec<[CollectedTemporal; 2]> = Vec::with_capacity(panels.len());
+    for panel in panels.iter() {
+        let facet_cell = panel.scope.numeric_owner.original_facet.as_ref();
+        let panel_path = panel.scope.panel_path();
+        let x = collect_primary_temporal_domain(
+            panel.source,
+            0,
+            Some(&panel.scope.rows),
+            facet_cell,
+            Some(&panel_path),
+        )?;
+        let y = collect_primary_temporal_domain(
+            panel.source,
+            1,
+            Some(&panel.scope.rows),
+            facet_cell,
+            Some(&panel_path),
+        )?;
+        per_panel.push([x, y]);
+    }
+    for side in 0..2 {
+        let axis_name = if side == 0 { "x-axis" } else { "y-axis" };
+        let mut pooled = TemporalDomainCollector::default();
+        for entry in &per_panel {
+            pooled.merge_from(&entry[side].0, true, axis_name)?;
+        }
+        if pooled.kind.is_none() {
+            continue;
+        }
+        for (idx, panel) in panels.iter_mut().enumerate() {
+            let (local_col, local_win) = &per_panel[idx][side];
+            let effective_col = if shared_sides[side] || local_col.bounds.is_none() {
+                &pooled
+            } else {
+                local_col
+            };
+            let prepared = effective_col.build(*local_win)?;
+            if let Some(ref temp) = prepared {
+                let spec = if side == 0 {
+                    panel.source.x_axis_spec()
+                } else {
+                    panel.source.y_axis_spec()
+                };
+                if let Some(exact) = &spec.temporal_exact_ticks {
+                    temp.validate_exact_ticks(exact, (temp.lower, temp.upper), axis_name)?;
+                }
+            }
+            panel.scope.temporal_axes[side] = prepared;
+        }
+    }
+    populate_panel_secondary_temporal(panels)?;
+    Ok(())
+}
+
+/// Unify exact `i128` temporal domains, origins, and divisors across placed `Canvas` panels
+/// (including `x_range_groups`, Y `extra_range_groups`, and independent secondary `extra_range_groups`)
+/// BEFORE preparing scientific overlays or converting observations to relative `f64`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "coordinates primary X/Y and independent secondary Canvas range groups in exact integer precision"
+)]
+pub(crate) fn unify_canvas_temporal_axes(
+    panels: &mut [PlotRegistrationBuild<'_>],
+    slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
+    x_range_groups: &[Vec<usize>],
+    x_range_shares: &[crate::scales::RangeShare],
+    extra_range_groups: &[(AxisRef, crate::scales::RangeShare, Vec<usize>)],
+) -> Result<()> {
+    use crate::coordinates::time::TemporalDomainCollector;
+    use crate::orchestrator::root::CanvasAnchor;
+    let mut primary: Vec<[CollectedTemporal; 2]> = Vec::with_capacity(panels.len());
+    for panel in panels.iter() {
+        let panel_path = panel.scope.panel_path();
+        let x = collect_primary_temporal_domain(
+            panel.source,
+            0,
+            Some(&panel.scope.rows),
+            None,
+            Some(&panel_path),
+        )?;
+        let y = collect_primary_temporal_domain(
+            panel.source,
+            1,
+            Some(&panel.scope.rows),
+            None,
+            Some(&panel_path),
+        )?;
+        primary.push([x, y]);
+    }
+    let panel_slot_of = |grid_idx: usize| -> Option<usize> {
+        match slots.get(grid_idx)?.as_ref()? {
+            CanvasAnchor::Plot(id) => Some(id.slot),
+            CanvasAnchor::Text | CanvasAnchor::Fixed => None,
+        }
+    };
+
+    let mut unified_primary: Vec<[Option<crate::coordinates::time::PreparedTemporalAxis>; 2]> =
+        vec![[None, None]; panels.len()];
+    for (g_idx, group) in x_range_groups.iter().enumerate() {
+        let is_ticks = x_range_shares
+            .get(g_idx)
+            .is_some_and(|s| *s == crate::scales::RangeShare::Ticks);
+        let member_slots: Vec<usize> = group.iter().copied().filter_map(panel_slot_of).collect();
+        if member_slots.is_empty() {
+            continue;
+        }
+        let any_temp = member_slots.iter().any(|&s| primary[s][0].0.kind.is_some());
+        let any_non = member_slots.iter().any(|&s| primary[s][0].0.kind.is_none());
+        if any_temp && any_non {
+            return Err(Error::Data(
+                "canvas x-range group cannot mix numeric and temporal x axes".into(),
+            ));
+        }
+        if !any_temp {
+            continue;
+        }
+        let mut pooled = TemporalDomainCollector::default();
+        for &s in &member_slots {
+            let local_kind = primary[s][0].0.kind;
+            if let (Some(prev), Some(curr)) = (pooled.kind, local_kind) {
+                if prev != curr {
+                    return Err(Error::Data(
+                        "canvas x-range group cannot mix incompatible temporal axis kinds".into(),
+                    ));
+                }
+            }
+            pooled.merge_from(&primary[s][0].0, !is_ticks, "x-axis")?;
+        }
+        for &s in &member_slots {
+            let mut per_member = pooled.clone();
+            if is_ticks {
+                per_member.zone_state = primary[s][0].0.zone_state.clone();
+            }
+            unified_primary[s][0] = per_member.build(primary[s][0].1)?;
+        }
+    }
+    for (axis, share, group) in extra_range_groups {
+        if *axis != AxisRef::Y {
+            continue;
+        }
+        let is_ticks = *share == crate::scales::RangeShare::Ticks;
+        let member_slots: Vec<usize> = group.iter().copied().filter_map(panel_slot_of).collect();
+        if member_slots.is_empty() {
+            continue;
+        }
+        let any_temp = member_slots.iter().any(|&s| primary[s][1].0.kind.is_some());
+        let any_non = member_slots.iter().any(|&s| primary[s][1].0.kind.is_none());
+        if any_temp && any_non {
+            return Err(Error::Data(
+                "canvas y-range group cannot mix numeric and temporal y axes".into(),
+            ));
+        }
+        if !any_temp {
+            continue;
+        }
+        let mut pooled = TemporalDomainCollector::default();
+        for &s in &member_slots {
+            let local_kind = primary[s][1].0.kind;
+            if let (Some(prev), Some(curr)) = (pooled.kind, local_kind) {
+                if prev != curr {
+                    return Err(Error::Data(
+                        "canvas y-range group cannot mix incompatible temporal axis kinds".into(),
+                    ));
+                }
+            }
+            pooled.merge_from(&primary[s][1].0, !is_ticks, "y-axis")?;
+        }
+        for &s in &member_slots {
+            let mut per_member = pooled.clone();
+            if is_ticks {
+                per_member.zone_state = primary[s][1].0.zone_state.clone();
+            }
+            unified_primary[s][1] = per_member.build(primary[s][1].1)?;
+        }
+    }
+    for (s, panel) in panels.iter_mut().enumerate() {
+        for side in 0..2 {
+            let axis = match unified_primary[s][side].take() {
+                Some(t) => Some(t),
+                None => primary[s][side].0.build(primary[s][side].1)?,
+            };
+            panel.scope.temporal_axes[side] = axis;
+        }
+    }
+
+    populate_panel_secondary_temporal(panels)?;
+    for (axis, share, group) in extra_range_groups {
+        let AxisRef::Secondary { side, index } = axis else {
+            continue;
+        };
+        let is_ticks = *share == crate::scales::RangeShare::Ticks;
+        let member_slots: Vec<usize> = group.iter().copied().filter_map(panel_slot_of).collect();
+        if member_slots.is_empty() {
+            continue;
+        }
+        let any_temp = member_slots
+            .iter()
+            .any(|&s| panels[s].secondary_temporal.contains_key(axis));
+        if !any_temp {
+            continue;
+        }
+        let any_non = member_slots
+            .iter()
+            .any(|&s| !panels[s].secondary_temporal.contains_key(axis));
+        if any_non {
+            return Err(Error::Data(
+                format!(
+                    "canvas secondary range group for {axis:?} cannot mix numeric and temporal axes"
+                )
+                .into(),
+            ));
+        }
+        let mut pooled = TemporalDomainCollector::default();
+        let mut explicit_win: Option<(i128, i128)> = None;
+        let axis_name = format!("secondary axis {side:?}[{index}]");
+        for &s in &member_slots {
+            let source = panels[s].source;
+            let Some(sec) = source.get_secondary_axis_spec(axis) else {
+                continue;
+            };
+            let panel_path = panels[s].scope.panel_path();
+            let (col, win) =
+                collect_secondary_temporal_domain(source, sec, *index, None, &panel_path)?;
+            pooled.merge_from(&col, !is_ticks, &axis_name)?;
+            if let Some(w) = win {
+                if let Some(prev) = explicit_win {
+                    if prev != w {
+                        return Err(Error::Data(
+                            format!(
+                                "canvas secondary range group for {axis:?} has conflicting explicit temporal limits"
+                            )
+                            .into(),
+                        ));
+                    }
+                } else {
+                    explicit_win = Some(w);
+                }
+            }
+        }
+        for &s in &member_slots {
+            let mut per_member = pooled.clone();
+            if is_ticks {
+                if let Some(existing) = panels[s].secondary_temporal.get(axis) {
+                    per_member.zone_state = existing
+                        .default_zone
+                        .as_ref()
+                        .map_or(crate::coordinates::time::ZoneMergeState::UtcFallback, |z| {
+                            crate::coordinates::time::ZoneMergeState::Unique(z.clone())
+                        });
+                }
+            }
+            if let Some(prep) = per_member.build(explicit_win)? {
+                panels[s].secondary_temporal.insert(axis.clone(), prep);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn extract_raw_bounds(
@@ -329,12 +955,17 @@ fn extract_raw_bounds(
 }
 
 #[expect(
+    clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "single-pass native scientific overlay registration covering Stage 1 family prep, unpadded bounds, Stage 2 axis prep, and guide prep"
 )]
 fn prepare_overlay_registration<'src>(
     entry_slot: usize,
     host_scope: &Scope,
+    host_secondary_temporal: &std::collections::HashMap<
+        AxisRef,
+        crate::coordinates::time::PreparedTemporalAxis,
+    >,
     sci: &'src ScientificLayer,
     target_panels: Vec<PanelPath>,
     appearance: ResolvedTheme,
@@ -348,7 +979,14 @@ fn prepare_overlay_registration<'src>(
     source.validate_value_alignment()?;
     source.validate_channel_configuration(source.kind())?;
     source.configured_source_rows()?;
-    let scope = build_overlay_scope(host_scope, entry_slot, source, rows)?;
+    let scope = build_overlay_scope(
+        host_scope,
+        host_secondary_temporal,
+        sci,
+        entry_slot,
+        source,
+        rows,
+    )?;
     let row_source = crate::data::source::RowSourceContext::new(source, &scope, operation);
     row_source.check(source, &scope, operation)?;
     let mut policy = PlotScopePolicy::for_source(source, None);
@@ -366,6 +1004,7 @@ fn prepare_overlay_registration<'src>(
         guide: None,
         scientific_overlays: Vec::new(),
         secondary_auto_ranges: std::collections::HashMap::new(),
+        secondary_temporal: std::collections::HashMap::new(),
     };
     match source.kind() {
         PlotKind::Scatter => {
@@ -454,6 +1093,7 @@ fn prepare_overlay_registration<'src>(
         guide,
         scientific_overlays: Vec::new(),
         secondary_auto_ranges: std::collections::HashMap::new(),
+        secondary_temporal: std::collections::HashMap::new(),
     };
     Ok(PreparedScientificOverlay {
         slot: entry_slot,
@@ -512,6 +1152,7 @@ pub(crate) fn prepare_panel_scientific_overlays(
         let prepared = prepare_overlay_registration(
             entry.slot,
             &panel.scope,
+            &panel.secondary_temporal,
             sci,
             target_panels,
             appearance,
@@ -715,9 +1356,11 @@ fn build_overlay_projection(
             .coordinate()
             .and_then(|c| c.sources()[side_idx].base_seed)
             .map(DisplayExtent::pair);
-        let range = shared_secondary
+        let range = host_registered
+            .secondary_temporal
             .get(axis)
-            .map(|(sr, _)| *sr)
+            .and_then(|t| t.display_extent().ok())
+            .or_else(|| shared_secondary.get(axis).map(|(sr, _)| *sr))
             .or_else(|| host_source.shared_secondary_range(axis).map(|(sr, _)| sr))
             .or(opts.window)
             .or_else(|| host_registered.secondary_auto_ranges.get(axis).copied())
@@ -2547,5 +3190,233 @@ mod tests {
             after_render,
             "replay must invoke zero formatter callbacks"
         );
+    }
+
+    #[test]
+    fn exact_temporal_overlay_unifies_origin_and_automatic_domain_across_scopes() {
+        use crate::coordinates::{TimeTickPositions, TimeTicks};
+        use crate::data::{Duration, DurationUnit, DurationValues};
+        use crate::elements::DomainUse;
+        use std::sync::{Arc, Mutex};
+
+        const T: i128 = 1_800_000_000_000_000_000;
+        let tv = |offsets: &[i128]| {
+            let ns: Vec<Option<i128>> = offsets.iter().map(|d| Some(T + d)).collect();
+            TimeValues::unix_ns("t", ns).expect("time values")
+        };
+        let point_center_x = |frame: &crate::elements::PickFrame, row_id: usize| -> f64 {
+            let rec = frame
+                .elements()
+                .iter()
+                .find(|e| {
+                    e.role() == ElementRole::Point
+                        && e.source_rows().is_some_and(|sr| sr.as_slice() == [row_id])
+                        && e.ink_bounds().is_some()
+                })
+                .expect("point record");
+            let b = rec.ink_bounds().expect("bounds");
+            b.left() + b.width() * 0.5
+        };
+
+        // 1. Explicit window [T, T+100 ns] with distinct-origin overlay [T+50, T+75 ns].
+        let host = Plot::scatter(tv(&[0, 100]), NumericValues::new("y", [1.0, 2.0]))
+            .source_rows(SourceRows::new([1, 2]).expect("sr"))
+            .x_limits(
+                Timestamp::from_unix_ns(T).expect("lo"),
+                Timestamp::from_unix_ns(T + 100).expect("hi"),
+            )
+            .y_limits(0.0, 5.0)
+            .size(850, 640);
+        let ov_tv = tv(&[50, 75]);
+        let src = Plot::scatter(ov_tv.clone(), NumericValues::new("y", [3.0, 4.0]))
+            .source_rows(SourceRows::new([17, 42]).expect("sr"));
+        let frame = host
+            .overlay(src)
+            .expect("overlay")
+            .render_for_picking()
+            .expect("pick");
+        let x0 = point_center_x(&frame, 1);
+        let x1 = point_center_x(&frame, 2);
+        assert!(x1 - x0 > 100.0);
+        assert!((point_center_x(&frame, 17) - (x0 + 0.5 * (x1 - x0))).abs() < 0.002);
+        assert!((point_center_x(&frame, 42) - (x0 + 0.75 * (x1 - x0))).abs() < 0.002);
+        // Input temporal values remain unmutated.
+        assert_eq!(ov_tv.get(0).flatten().expect("t0").unix_ns(), T + 50);
+        assert_eq!(ov_tv.get(1).flatten().expect("t1").unix_ns(), T + 75);
+
+        // 2. Automatic host [T, T+2 ns] + overlay [T+100, T+102 ns]: TimeTicks::function sees exact union.
+        let seen = Arc::new(Mutex::new(Vec::<(i128, i128)>::new()));
+        let seen_cb = Arc::clone(&seen);
+        let locator = TimeTicks::function(move |ctx| {
+            let (lo, hi) = ctx.instant_domain().expect("instant domain");
+            seen_cb
+                .lock()
+                .expect("lock")
+                .push((lo.unix_ns(), hi.unix_ns()));
+            Ok(TimeTickPositions::Instants(vec![lo.clone(), hi.clone()]))
+        });
+        let auto_host = Plot::scatter(tv(&[0, 2]), NumericValues::new("y", [1.0, 2.0]))
+            .x_tick_generation(locator)
+            .size(640, 420);
+        let _ = auto_host
+            .overlay(Plot::scatter(
+                tv(&[100, 102]),
+                NumericValues::new("y", [3.0, 4.0]),
+            ))
+            .expect("overlay")
+            .render()
+            .expect("render");
+        let domains = seen.lock().expect("lock").clone();
+        assert!(!domains.is_empty());
+        assert!(domains.iter().all(|&(lo, hi)| lo <= T && hi >= T + 102));
+
+        // 3. DomainUse::Ignore does NOT expand automatic host temporal domain.
+        let seen_ign = Arc::new(Mutex::new(Vec::<(i128, i128)>::new()));
+        let seen_ign_cb = Arc::clone(&seen_ign);
+        let ign_host = Plot::scatter(tv(&[0, 2]), NumericValues::new("y", [1.0, 2.0]))
+            .x_tick_generation(TimeTicks::function(move |ctx| {
+                let (lo, hi) = ctx.instant_domain().expect("instant domain");
+                seen_ign_cb
+                    .lock()
+                    .expect("lock")
+                    .push((lo.unix_ns(), hi.unix_ns()));
+                Ok(TimeTickPositions::Instants(vec![lo.clone(), hi.clone()]))
+            }))
+            .size(640, 420);
+        let _ = ign_host
+            .overlay_with(
+                Plot::scatter(tv(&[100, 102]), NumericValues::new("y", [3.0, 4.0])),
+                Overlay::default().domain(DomainUse::Ignore),
+            )
+            .expect("overlay ignore")
+            .render()
+            .expect("render ignore");
+        assert!(seen_ign
+            .lock()
+            .expect("lock")
+            .iter()
+            .all(|&(lo, hi)| lo == T && hi == T + 2));
+
+        // 4. Date and Duration distinct-origin exact rebase.
+        let d_host = Plot::scatter(
+            DateValues::ymd("d", [(2025, 1, 1), (2025, 1, 11)]).expect("dv"),
+            NumericValues::new("y", [1.0, 2.0]),
+        )
+        .source_rows(SourceRows::new([1, 2]).expect("sr"))
+        .x_limits(
+            Date::new(2025, 1, 1).expect("d0"),
+            Date::new(2025, 1, 11).expect("d1"),
+        )
+        .y_limits(0.0, 4.0)
+        .size(600, 400);
+        let d_ov = Plot::scatter(
+            DateValues::ymd("d", [(2025, 1, 6)]).expect("dv"),
+            NumericValues::new("y", [3.0]),
+        )
+        .source_rows(SourceRows::new([9]).expect("sr"));
+        let d_frame = d_host
+            .overlay(d_ov)
+            .expect("date ov")
+            .render_for_picking()
+            .expect("date pick");
+        let dx0 = point_center_x(&d_frame, 1);
+        let dx1 = point_center_x(&d_frame, 2);
+        assert!((point_center_x(&d_frame, 9) - 0.5 * (dx0 + dx1)).abs() < 0.002);
+
+        let dur_host = Plot::scatter(
+            DurationValues::from_units("dt", [Some(0_i128), Some(100)], DurationUnit::Nanosecond)
+                .expect("dur"),
+            NumericValues::new("y", [1.0, 2.0]),
+        )
+        .source_rows(SourceRows::new([1, 2]).expect("sr"))
+        .x_limits(Duration::from_nanos(0), Duration::from_nanos(100))
+        .y_limits(0.0, 4.0)
+        .size(600, 400);
+        let dur_ov = Plot::scatter(
+            DurationValues::from_units("dt", [Some(25_i128)], DurationUnit::Nanosecond)
+                .expect("dur"),
+            NumericValues::new("y", [3.0]),
+        )
+        .source_rows(SourceRows::new([7]).expect("sr"));
+        let dur_frame = dur_host
+            .overlay(dur_ov)
+            .expect("dur ov")
+            .render_for_picking()
+            .expect("dur pick");
+        let ux0 = point_center_x(&dur_frame, 1);
+        let ux1 = point_center_x(&dur_frame, 2);
+        assert!((point_center_x(&dur_frame, 7) - (ux0 + 0.25 * (ux1 - ux0))).abs() < 0.002);
+
+        // 5. Two distinct-origin temporal overlays sharing one independent secondary top axis.
+        let num_host = Plot::scatter(
+            NumericValues::new("x", [0.0, 10.0]),
+            NumericValues::new("y", [0.0, 5.0]),
+        )
+        .size(640, 420);
+        let s1 = Plot::scatter(tv(&[0, 100]), NumericValues::new("y", [1.0, 1.0]))
+            .source_rows(SourceRows::new([10, 20]).expect("sr"))
+            .x_limits(
+                Timestamp::from_unix_ns(T).expect("lo"),
+                Timestamp::from_unix_ns(T + 100).expect("hi"),
+            );
+        let s2 = Plot::scatter(tv(&[50]), NumericValues::new("y", [2.0]))
+            .source_rows(SourceRows::new([30]).expect("sr"));
+        let sec_frame = num_host
+            .overlay_with(s1, Overlay::default().x_axis(AxisSide::Top))
+            .expect("sec 1")
+            .overlay_with(s2, Overlay::default().x_axis(AxisSide::Top))
+            .expect("sec 2")
+            .render_for_picking()
+            .expect("sec pick");
+        let sx0 = point_center_x(&sec_frame, 10);
+        let sx1 = point_center_x(&sec_frame, 20);
+        assert!((point_center_x(&sec_frame, 30) - 0.5 * (sx0 + sx1)).abs() < 0.002);
+
+        // 6. Canvas shared X temporal range group across span > 2^53 ns unifies origin/divisor before f64.
+        let huge = 1_000_000_000_000_000_000_i128; // 1e18 ns (~31.7 years)
+        let p_left = Plot::scatter(tv(&[0, 10]), NumericValues::new("y", [1.0, 2.0]))
+            .source_rows(SourceRows::new([1, 2]).expect("sr"));
+        let p_right = Plot::scatter(tv(&[huge / 2, huge]), NumericValues::new("y", [1.0, 2.0]))
+            .source_rows(SourceRows::new([3, 4]).expect("sr"));
+        let canvas = Canvas::grid(1, 2)
+            .expect("grid")
+            .size(900, 400)
+            .panel(0, 0, p_left)
+            .expect("p0")
+            .panel(0, 1, p_right)
+            .expect("p1")
+            .range_group(
+                AxisRef::X,
+                [PanelPath::root().panel(0, 0), PanelPath::root().panel(0, 1)],
+            )
+            .expect("rg");
+        let _ = canvas.render().expect("canvas temporal range group");
+
+        // 7. Faceted FreeX temporal plot scopes each facet panel's exact domain independently.
+        let facet_seen = Arc::new(Mutex::new(Vec::<(i128, i128)>::new()));
+        let facet_cb = Arc::clone(&facet_seen);
+        let fplot = Plot::scatter(
+            tv(&[0, 10, 1000, 1010]),
+            NumericValues::new("y", [1.0, 2.0, 1.0, 2.0]),
+        )
+        .facet(
+            FacetSpec::column(CategoryValues::new("f", ["A", "A", "B", "B"]).expect("f"))
+                .scales(crate::spec::FacetScales::FreeX),
+        )
+        .x_tick_generation(TimeTicks::function(move |ctx| {
+            let (lo, hi) = ctx.instant_domain().expect("instant domain");
+            facet_cb
+                .lock()
+                .expect("lock")
+                .push((lo.unix_ns(), hi.unix_ns()));
+            Ok(TimeTickPositions::Instants(vec![lo.clone(), hi.clone()]))
+        }))
+        .size(1100, 360);
+        let _ = fplot.render().expect("free_x temporal facet");
+        let fdoms = facet_seen.lock().expect("lock").clone();
+        assert!(fdoms.iter().any(|&(lo, hi)| lo <= T && hi <= T + 20));
+        assert!(fdoms
+            .iter()
+            .any(|&(lo, hi)| lo >= T + 980 && hi >= T + 1010));
     }
 }

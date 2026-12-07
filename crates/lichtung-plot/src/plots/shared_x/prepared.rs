@@ -142,7 +142,14 @@ pub(crate) fn prepare_plot_registration(
         .numeric_binding(panel.source, &panel.row_source, operation)?;
     let family = match source.kind() {
         PlotKind::Drawing => {
-            let marks = crate::plots::drawing::prepare(source, &panel.scientific_overlays)?;
+            let marks = crate::plots::drawing::prepare(
+                source,
+                &panel.scientific_overlays,
+                [
+                    panel.scope.temporal_axes[0].as_ref(),
+                    panel.scope.temporal_axes[1].as_ref(),
+                ],
+            )?;
             Ok(PreparedFamily::Drawing(marks))
         }
         PlotKind::Waterfall => {
@@ -475,6 +482,7 @@ struct ReferenceAxisConfig<'a, 'src> {
     scientific_overlays:
         &'a [crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'src>],
     facet_cell: Option<&'a crate::layout::FacetCell>,
+    temporal_axes: [Option<&'a crate::coordinates::time::PreparedTemporalAxis>; 2],
 }
 
 pub(crate) fn prepare_reference_plot(
@@ -513,6 +521,10 @@ pub(crate) fn prepare_reference_plot(
         labels: Some(&panel.policy.labels),
         scientific_overlays: &panel.scientific_overlays,
         facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
+        temporal_axes: [
+            panel.scope.temporal_axes[0].as_ref(),
+            panel.scope.temporal_axes[1].as_ref(),
+        ],
         ..ReferenceAxisConfig::default()
     };
     let axes = prepare(
@@ -594,6 +606,10 @@ pub(crate) fn prepare_plot<'src>(
             resources,
         )?)
     };
+    crate::orchestrator::scientific_overlay::unify_plot_temporal_axes(
+        &mut registry.panels,
+        &composition,
+    )?;
     for panel in &mut registry.panels {
         crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
             panel, resources,
@@ -821,6 +837,10 @@ pub(crate) fn prepare_plot<'src>(
                 PlotKind::Drawing => PreparedFamily::Drawing(crate::plots::drawing::prepare(
                     source,
                     &panel.scientific_overlays,
+                    [
+                        panel.scope.temporal_axes[0].as_ref(),
+                        panel.scope.temporal_axes[1].as_ref(),
+                    ],
                 )?),
                 PlotKind::Scatter => {
                     let (marks, ranges) =
@@ -1056,6 +1076,10 @@ pub(crate) fn prepare_plot<'src>(
                             estimate_fallback,
                             scientific_overlays: &panel.scientific_overlays,
                             facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
+                            temporal_axes: [
+                                panel.scope.temporal_axes[0].as_ref(),
+                                panel.scope.temporal_axes[1].as_ref(),
+                            ],
                             ..ReferenceAxisConfig::default()
                         }),
                         panel.axes.take(),
@@ -1072,6 +1096,10 @@ pub(crate) fn prepare_plot<'src>(
                     estimate_fallback,
                     scientific_overlays: &panel.scientific_overlays,
                     facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
+                    temporal_axes: [
+                        panel.scope.temporal_axes[0].as_ref(),
+                        panel.scope.temporal_axes[1].as_ref(),
+                    ],
                     ..ReferenceAxisConfig::default()
                 }),
                 panel.axes.take(),
@@ -1213,6 +1241,10 @@ pub(crate) fn prepare_scatter_plot(
             labels: Some(&panel.policy.labels),
             scientific_overlays: &panel.scientific_overlays,
             facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
+            temporal_axes: [
+                panel.scope.temporal_axes[0].as_ref(),
+                panel.scope.temporal_axes[1].as_ref(),
+            ],
             ..ReferenceAxisConfig::default()
         }),
         panel.axes.take(),
@@ -1238,6 +1270,10 @@ pub(crate) fn prepare_line_plot(
             labels: Some(&panel.policy.labels),
             scientific_overlays: &panel.scientific_overlays,
             facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
+            temporal_axes: [
+                panel.scope.temporal_axes[0].as_ref(),
+                panel.scope.temporal_axes[1].as_ref(),
+            ],
             ..ReferenceAxisConfig::default()
         }),
         panel.axes.take(),
@@ -1496,6 +1532,19 @@ fn reconcile_facet_axis(
                 ));
             }
         }
+        if first.sources()[side].temporal.is_some() {
+            for id in members {
+                let panel = &mut retained[id.slot];
+                let axes = panel.axes.as_mut().expect("prepared facet axes");
+                if axes.sources()[side].base_provenance
+                    != crate::layout::RangeProvenance::Configured
+                {
+                    axes.sources_mut()[side].base_provenance =
+                        crate::layout::RangeProvenance::Shared;
+                }
+            }
+            return Ok(());
+        }
         let union = members
             .iter()
             .map(|id| {
@@ -1565,6 +1614,9 @@ fn prepare(
     let active_facet = reference_config
         .as_ref()
         .and_then(|config| config.facet_cell);
+    let temporal_axes = reference_config
+        .as_ref()
+        .map_or([None, None], |config| config.temporal_axes);
     let reference = reference_config.as_ref().and(family);
     let shared_x_window = reference_config
         .as_ref()
@@ -1582,7 +1634,7 @@ fn prepare(
             let marks = if let Some(PreparedFamily::Drawing(marks)) = family {
                 marks
             } else {
-                owned = crate::plots::drawing::prepare(chart, scientific_overlays)?;
+                owned = crate::plots::drawing::prepare(chart, scientific_overlays, temporal_axes)?;
                 &owned
             };
             categories = [marks.x_categories.clone(), marks.y_categories.clone()];
@@ -1897,11 +1949,12 @@ fn prepare(
                     }
                 }
             } else {
-                let is_temporal = prepared_axes
-                    .as_ref()
-                    .and_then(PreparedAxesOwner::coordinate)
-                    .is_some_and(|c| c.sources()[side].temporal.is_some());
-                if already_extended_numeric && !is_temporal {
+                let is_temporal = temporal_axes[side].is_some()
+                    || prepared_axes
+                        .as_ref()
+                        .and_then(PreparedAxesOwner::coordinate)
+                        .is_some_and(|c| c.sources()[side].temporal.is_some());
+                if already_extended_numeric || is_temporal {
                     continue;
                 }
                 let mut acc = None;
@@ -2067,7 +2120,7 @@ fn prepare(
                 base_provenance: provenance[side],
                 categories: None,
                 projected_exact_positions: None,
-                temporal: None,
+                temporal: temporal_axes[side].cloned(),
                 label: std::sync::OnceLock::new(),
             }),
         })

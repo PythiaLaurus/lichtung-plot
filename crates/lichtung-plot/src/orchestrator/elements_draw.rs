@@ -164,9 +164,10 @@ impl AuthoredElementsSnapshot {
                     if opts.breaks.iter().any(|b| b.contains_open(value)) {
                         return None;
                     }
-                    let range = shared_secondary
-                        .get(axis)
-                        .map(|(sr, _)| *sr)
+                    let range = host_context
+                        .and_then(|ctx| ctx.registered.secondary_temporal.get(axis))
+                        .and_then(|t| t.display_extent().ok())
+                        .or_else(|| shared_secondary.get(axis).map(|(sr, _)| *sr))
                         .or_else(|| source.shared_secondary_range(axis).map(|(sr, _)| sr))
                         .or(opts.window)
                         .or_else(|| {
@@ -324,6 +325,18 @@ impl AuthoredElementsSnapshot {
                 });
             }
             let mut layer_frame = frame;
+            if let Some(ctx) = host_context {
+                if let Some(sec @ AxisRef::Secondary { .. }) = layer.x_axis.as_ref() {
+                    if let Some(t) = ctx.registered.secondary_temporal.get(sec) {
+                        layer_frame.host_temporal[0] = Some(t);
+                    }
+                }
+                if let Some(sec @ AxisRef::Secondary { .. }) = layer.y_axis.as_ref() {
+                    if let Some(t) = ctx.registered.secondary_temporal.get(sec) {
+                        layer_frame.host_temporal[1] = Some(t);
+                    }
+                }
+            }
             let mut layer_viewport_clip = false;
             let is_axisless_local_drawing = source.kind() == crate::plots::PlotKind::Drawing
                 && source.drawing_axes_spec().is_empty()

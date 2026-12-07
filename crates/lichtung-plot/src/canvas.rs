@@ -1886,6 +1886,21 @@ impl Canvas {
                     crate::orchestrator::registration::ContinuousMaterialization::Local
                 }
             };
+            slots.push(Some(crate::orchestrator::root::CanvasAnchor::Plot(id)));
+        }
+        crate::orchestrator::scientific_overlay::unify_canvas_temporal_axes(
+            &mut registry.panels,
+            &slots,
+            &self.x_range_groups,
+            &self.x_range_shares,
+            &self.extra_range_groups,
+        )?;
+        for (index, plot) in self.placements.plots().enumerate() {
+            let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
+                continue;
+            };
+            let plot = plot.expect("configured Canvas source");
+            let panel = &mut registry.panels[id.slot];
             crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
                 panel, &resources,
             )?;
@@ -1935,7 +1950,6 @@ impl Canvas {
                 }
             };
             panel.family = Some(family);
-            slots.push(Some(crate::orchestrator::root::CanvasAnchor::Plot(id)));
         }
         crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(
             &mut registry.panels,
@@ -2279,7 +2293,13 @@ impl Canvas {
                             .map(crate::orchestrator::registration::DisplayExtent::pair);
                         match sec.kind() {
                             crate::coordinates::SecondaryAxisKind::Independent => {
-                                if let Some(w) = sec.get_options().window {
+                                if let Some(sec_temp) =
+                                    registry.panels[id.slot].secondary_temporal.get(axis)
+                                {
+                                    let ext = sec_temp.display_extent()?;
+                                    explicit_win = Some(ext);
+                                    auto_union = Some(ext);
+                                } else if let Some(w) = sec.get_options().window {
                                     explicit_win = Some(w);
                                     auto_union = Some(
                                         auto_union

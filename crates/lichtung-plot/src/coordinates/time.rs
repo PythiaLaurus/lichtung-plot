@@ -1181,21 +1181,17 @@ impl PreparedTemporalAxis {
 
     /// Reconstruct exact `(lower, upper)` domain matching an assigned display extent
     /// (supporting shared `range_group` shifts while keeping exact `i128` for unshifted axes).
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "inverse relative offset converts back to integer steps only when shifted"
-    )]
     pub(crate) fn effective_bounds(&self, assigned: (f64, f64)) -> (i128, i128) {
         let base = self.display_extent().unwrap_or((0.0, 1.0));
         if assigned.0.to_bits() == base.0.to_bits() && assigned.1.to_bits() == base.1.to_bits() {
             return (self.lower, self.upper);
         }
         let lo = self
-            .origin
-            .saturating_add((assigned.0 * self.divisor).round() as i128);
+            .display_to_nearest_exact(assigned.0)
+            .unwrap_or(self.lower);
         let hi = self
-            .origin
-            .saturating_add((assigned.1 * self.divisor).round() as i128);
+            .display_to_nearest_exact(assigned.1)
+            .unwrap_or(self.upper);
         if lo < hi {
             (lo, hi)
         } else {
@@ -1213,6 +1209,223 @@ impl PreparedTemporalAxis {
         Some(self.default_zone.clone().unwrap_or_else(TimeZone::utc))
     }
 
+    /// Invert a relative display `f64` coordinate back to the nearest exact `i128` temporal unit
+    /// (`days_since_epoch` for `Date`, `unix_ns` for `Instant`, `nanoseconds` for `Duration`).
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        reason = "rounds finite relative offset back to nearest exact integer step after origin rebase"
+    )]
+    pub(crate) fn display_to_nearest_exact(&self, display: f64) -> Option<i128> {
+        if !display.is_finite() {
+            return None;
+        }
+        if display == 0.0 {
+            return Some(self.origin);
+        }
+        if let Ok((lo_d, hi_d)) = self.display_extent() {
+            if display.to_bits() == lo_d.to_bits() {
+                return Some(self.lower);
+            }
+            if display.to_bits() == hi_d.to_bits() {
+                return Some(self.upper);
+            }
+        }
+        let scaled = if self.divisor.to_bits() == 1.0_f64.to_bits() {
+            display
+        } else {
+            display * self.divisor
+        };
+        if !scaled.is_finite() {
+            return None;
+        }
+        let rounded = scaled.round();
+        if rounded < (i128::MIN as f64) || rounded >= 1.701_411_834_604_692_3e38_f64 {
+            return None;
+        }
+        self.origin.checked_add(rounded as i128)
+    }
+}
+
+/// Deterministic merge state for default display timezone across contributing instant sources.
+///
+/// Mirrors `TimeValues::default_display_zone`: a single unique explicit `TimeZone` across all
+/// observed valid instants is inherited (winter/summer offsets of one IANA zone share the same
+/// `TimeZone`); any unzoned Unix instant or mixed distinct zones fall back to UTC.
+#[derive(Debug, Clone, Default)]
+pub(crate) enum ZoneMergeState {
+    #[default]
+    Empty,
+    Unique(TimeZone),
+    UtcFallback,
+}
+
+impl ZoneMergeState {
+    pub(crate) fn observe(&mut self, zone: Option<&TimeZone>) {
+        match (&*self, zone) {
+            (Self::UtcFallback, _) => {}
+            (Self::Empty, Some(z)) => *self = Self::Unique(z.clone()),
+            (Self::Unique(existing), Some(z)) if existing == z => {}
+            (_, None) | (Self::Unique(_), Some(_)) => *self = Self::UtcFallback,
+        }
+    }
+
+    pub(crate) fn merge_from(&mut self, other: &Self) {
+        match other {
+            Self::Empty => {}
+            Self::Unique(z) => self.observe(Some(z)),
+            Self::UtcFallback => *self = Self::UtcFallback,
+        }
+    }
+
+    pub(crate) fn finish(&self) -> TimeZone {
+        match self {
+            Self::Unique(z) => z.clone(),
+            Self::Empty | Self::UtcFallback => TimeZone::utc(),
+        }
+    }
+}
+
+/// Accumulates exact `i128` temporal bounds, kind compatibility, display zone, and duration unit
+/// across all participating sources sharing one axis before any `f64` conversion.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TemporalDomainCollector {
+    pub(crate) kind: Option<TemporalKind>,
+    pub(crate) bounds: Option<(i128, i128)>,
+    pub(crate) zone_state: ZoneMergeState,
+    pub(crate) duration_unit: Option<DurationUnit>,
+}
+
+impl TemporalDomainCollector {
+    pub(crate) fn observe_kind(&mut self, kind: TemporalKind, axis_name: &str) -> Result<()> {
+        match self.kind {
+            None => {
+                self.kind = Some(kind);
+                Ok(())
+            }
+            Some(existing) if existing == kind => Ok(()),
+            Some(existing) => Err(Error::Data(
+                format!(
+                    "{axis_name}: cannot mix {} and {} temporal sources on one axis",
+                    existing.label(),
+                    kind.label()
+                )
+                .into(),
+            )),
+        }
+    }
+
+    fn include(&mut self, value: i128) {
+        self.bounds = Some(match self.bounds {
+            None => (value, value),
+            Some((lo, hi)) => (lo.min(value), hi.max(value)),
+        });
+    }
+
+    pub(crate) fn observe_axis_values(
+        &mut self,
+        values: &crate::input::AxisValues,
+        selected_slots: Option<&[usize]>,
+        row_mask: Option<&[bool]>,
+        include_bounds: bool,
+        axis_name: &str,
+    ) -> Result<bool> {
+        let Some(kind) = values.temporal_kind() else {
+            return Ok(false);
+        };
+        self.observe_kind(kind, axis_name)?;
+        if let crate::input::AxisValues::Duration(durations) = values {
+            self.duration_unit.get_or_insert(durations.unit());
+        }
+        let len = values.len();
+        let mut visit = |idx: usize| {
+            if row_mask.is_some_and(|m| !m.get(idx).copied().unwrap_or(false)) {
+                return;
+            }
+            match values {
+                crate::input::AxisValues::Date(dates) => {
+                    if let Some(day) = dates.get(idx).flatten() {
+                        if include_bounds {
+                            self.include(i128::from(day.days_since_epoch()));
+                        }
+                    }
+                }
+                crate::input::AxisValues::Instant(times) => {
+                    if let Some(inst) = times.get(idx).flatten() {
+                        self.zone_state.observe(inst.zone());
+                        if include_bounds {
+                            self.include(inst.unix_ns());
+                        }
+                    }
+                }
+                crate::input::AxisValues::Duration(durations) => {
+                    if let Some(dur) = durations.get(idx).flatten() {
+                        if include_bounds {
+                            self.include(dur.nanoseconds());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        };
+        if let Some(slots) = selected_slots {
+            for &idx in slots {
+                if idx < len {
+                    visit(idx);
+                }
+            }
+        } else {
+            for idx in 0..len {
+                visit(idx);
+            }
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn merge_from(
+        &mut self,
+        other: &Self,
+        merge_zone: bool,
+        axis_name: &str,
+    ) -> Result<()> {
+        if let Some(kind) = other.kind {
+            self.observe_kind(kind, axis_name)?;
+        }
+        if let Some((lo, hi)) = other.bounds {
+            self.include(lo);
+            self.include(hi);
+        }
+        if merge_zone {
+            self.zone_state.merge_from(&other.zone_state);
+        }
+        if self.duration_unit.is_none() {
+            self.duration_unit = other.duration_unit;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn build(
+        &self,
+        explicit_window: Option<(i128, i128)>,
+    ) -> Result<Option<PreparedTemporalAxis>> {
+        let Some(kind) = self.kind else {
+            return Ok(None);
+        };
+        let default_zone = (kind == TemporalKind::Instant).then(|| self.zone_state.finish());
+        let duration_unit = (kind == TemporalKind::Duration)
+            .then(|| self.duration_unit.unwrap_or(DurationUnit::Nanosecond));
+        PreparedTemporalAxis::new(
+            kind,
+            self.bounds,
+            explicit_window,
+            default_zone,
+            duration_unit,
+        )
+        .map(Some)
+    }
+}
+
+impl PreparedTemporalAxis {
     /// Generate exact relative-positioned, formatted `AxisTick<f64>` entries.
     #[expect(
         clippy::too_many_lines,

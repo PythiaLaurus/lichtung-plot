@@ -47,6 +47,7 @@ impl DrawingPayload {
 pub(crate) fn prepare(
     source: &PlotDescription,
     scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
+    temporal_axes: [Option<&crate::coordinates::time::PreparedTemporalAxis>; 2],
 ) -> Result<PreparedDrawing> {
     let mut x_acc: Option<(f64, f64)> = None;
     let mut y_acc: Option<(f64, f64)> = None;
@@ -141,8 +142,16 @@ pub(crate) fn prepare(
         .window
         .map(crate::layout::RawWindow::pair);
 
-    let mut x_range = x_explicit.or_else(|| expand_singleton(x_acc, &source.x_axis_spec().scale));
-    let mut y_range = y_explicit.or_else(|| expand_singleton(y_acc, &source.y_axis_spec().scale));
+    let mut x_range = if let Some(temp) = temporal_axes[0] {
+        Some(temp.display_extent()?)
+    } else {
+        x_explicit.or_else(|| expand_singleton(x_acc, &source.x_axis_spec().scale))
+    };
+    let mut y_range = if let Some(temp) = temporal_axes[1] {
+        Some(temp.display_extent()?)
+    } else {
+        y_explicit.or_else(|| expand_singleton(y_acc, &source.y_axis_spec().scale))
+    };
     if x_range.is_none() {
         if let Some(cats) = &x_cats {
             if !cats.is_empty() {
@@ -163,23 +172,27 @@ pub(crate) fn prepare(
     }
 
     // Extend with explicit `Include` guides if present.
-    if let Some(r) = x_range.as_mut() {
-        crate::plots::shared_x::prepared::extend_range_with_guides(
-            source,
-            true,
-            None,
-            scientific_overlays,
-            r,
-        );
+    if temporal_axes[0].is_none() {
+        if let Some(r) = x_range.as_mut() {
+            crate::plots::shared_x::prepared::extend_range_with_guides(
+                source,
+                true,
+                None,
+                scientific_overlays,
+                r,
+            );
+        }
     }
-    if let Some(r) = y_range.as_mut() {
-        crate::plots::shared_x::prepared::extend_range_with_guides(
-            source,
-            false,
-            None,
-            scientific_overlays,
-            r,
-        );
+    if temporal_axes[1].is_none() {
+        if let Some(r) = y_range.as_mut() {
+            crate::plots::shared_x::prepared::extend_range_with_guides(
+                source,
+                false,
+                None,
+                scientific_overlays,
+                r,
+            );
+        }
     }
 
     // Verify every requested visible axis has an actual scientific domain or trainable data.
@@ -215,11 +228,15 @@ pub(crate) fn prepare(
         }
     }
 
-    if let Some(xr) = x_range {
-        let _ = source.x_axis_spec().scale.validate_range(xr, "drawing x")?;
+    if temporal_axes[0].is_none() {
+        if let Some(xr) = x_range {
+            let _ = source.x_axis_spec().scale.validate_range(xr, "drawing x")?;
+        }
     }
-    if let Some(yr) = y_range {
-        let _ = source.y_axis_spec().scale.validate_range(yr, "drawing y")?;
+    if temporal_axes[1].is_none() {
+        if let Some(yr) = y_range {
+            let _ = source.y_axis_spec().scale.validate_range(yr, "drawing y")?;
+        }
     }
 
     Ok(PreparedDrawing {

@@ -475,7 +475,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
             self.registered.source.y_axis_spec()
         };
         if preflight {
-            domain.provenance = if authored.window.is_some() {
+            domain.provenance = if authored.window.is_some() || authored.temporal_window.is_some() {
                 RangeProvenance::Configured
             } else {
                 RangeProvenance::Automatic

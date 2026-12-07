@@ -1378,14 +1378,6 @@ pub(crate) fn validate_axis_in_entry(
             }
         }
         crate::coordinates::AxisRef::Secondary { side, index } => {
-            if edit.has_temporal_fields() {
-                return Err(crate::Error::Data(
-                    format!(
-                        "axis_in on secondary axis {side:?}[{index}]: temporal overrides are not valid on numeric secondary axes"
-                    )
-                    .into(),
-                ));
-            }
             let found = description
                 .secondary_axes_spec()
                 .iter()
@@ -1397,6 +1389,106 @@ pub(crate) fn validate_axis_in_entry(
                             .into(),
                     )
                 })?;
+            let sec_temporal_kind = description.secondary_axis_temporal_kind(*side, *index);
+            if edit.has_temporal_fields() {
+                let Some(temp_kind) = sec_temporal_kind else {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "axis_in on secondary axis {side:?}[{index}]: temporal overrides are not valid on numeric secondary axes"
+                        )
+                        .into(),
+                    ));
+                };
+                let axis_name = format!("secondary axis {side:?}[{index}]");
+                if let Some(tw) = &edit.temporal_window {
+                    if tw.kind() != temp_kind {
+                        return Err(crate::Error::Data(
+                            format!(
+                                "axis_in on {axis_name}: {} limits do not match {} axis",
+                                tw.kind().label(),
+                                temp_kind.label()
+                            )
+                            .into(),
+                        ));
+                    }
+                    tw.validate(&axis_name)?;
+                }
+                if let Some(tg) = &edit.time_generation {
+                    tg.validate_for(temp_kind, &axis_name)?;
+                }
+                if let Some(tt) = &edit.temporal_exact_ticks {
+                    if tt.is_empty() {
+                        return Err(crate::Error::Data(
+                            format!(
+                                "axis_in on {axis_name}: explicit temporal ticks cannot be empty"
+                            )
+                            .into(),
+                        ));
+                    }
+                    let mut prev: Option<i128> = None;
+                    for (idx, t) in tt.iter().enumerate() {
+                        let got_kind = t.position.temporal_kind();
+                        if got_kind != Some(temp_kind) {
+                            return Err(crate::Error::Data(
+                                format!(
+                                    "axis_in on {axis_name}: exact tick {idx} kind {:?} does not match axis type {}",
+                                    got_kind.map(crate::coordinates::time::TemporalKind::label),
+                                    temp_kind.label()
+                                )
+                                .into(),
+                            ));
+                        }
+                        let raw = t.position.exact_temporal().ok_or_else(|| {
+                            crate::Error::Data(
+                                format!("axis_in on {axis_name}: tick {idx} is not temporal")
+                                    .into(),
+                            )
+                        })?;
+                        if let Some(p) = prev {
+                            if raw <= p {
+                                return Err(crate::Error::Data(
+                                    format!(
+                                        "axis_in on {axis_name}: explicit temporal ticks must be strictly ascending"
+                                    )
+                                    .into(),
+                                ));
+                            }
+                        }
+                        if let Some(tw) = &edit.temporal_window {
+                            let (lo, hi) = tw.exact_pair();
+                            if raw < lo || raw > hi {
+                                return Err(crate::Error::Data(
+                                    format!(
+                                        "axis_in on {axis_name}: explicit temporal tick {idx} lies outside window"
+                                    )
+                                    .into(),
+                                ));
+                            }
+                        }
+                        prev = Some(raw);
+                    }
+                }
+            } else if let Some(temp_kind) = sec_temporal_kind {
+                let axis_name = format!("secondary axis {side:?}[{index}]");
+                if edit.window.is_some() {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "axis_in on {axis_name}: numeric limits cannot be applied to a {} axis",
+                            temp_kind.label()
+                        )
+                        .into(),
+                    ));
+                }
+                if edit.exact_ticks.is_some() {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "axis_in on {axis_name}: numeric exact ticks cannot be applied to a {} axis",
+                            temp_kind.label()
+                        )
+                        .into(),
+                    ));
+                }
+            }
             if found.is_converted() {
                 if edit.window.is_some() || edit.patch.window_auto {
                     return Err(crate::Error::Data(

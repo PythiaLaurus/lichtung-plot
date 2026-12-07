@@ -119,19 +119,129 @@ impl PlotDescription {
         &self,
         x: bool,
     ) -> Option<crate::coordinates::time::TemporalKind> {
-        self.temporal_axis_values(x)
+        if let Some(kind) = self
+            .temporal_axis_values(x)
             .and_then(AxisValues::temporal_kind)
+        {
+            return Some(kind);
+        }
+        if self.kind() == PlotKind::Drawing {
+            let spec = if x {
+                self.x_axis_spec()
+            } else {
+                self.y_axis_spec()
+            };
+            if let Some(win) = &spec.temporal_window {
+                return Some(win.kind());
+            }
+            if let Some(ticks) = &spec.temporal_exact_ticks {
+                if let Some(kind) = ticks.first().and_then(|t| t.position.temporal_kind()) {
+                    return Some(kind);
+                }
+            }
+            for entry in self.added_layers_spec() {
+                if !entry.visible() {
+                    continue;
+                }
+                let assigned = if x {
+                    entry.content.x_axis()
+                } else {
+                    entry.content.y_axis()
+                };
+                if matches!(
+                    assigned,
+                    Some(crate::coordinates::AxisRef::Secondary { .. })
+                ) {
+                    continue;
+                }
+                match &entry.content {
+                    crate::builder::AddedLayerContent::Authored(layer) => {
+                        let cols = if x {
+                            [layer.x.as_ref(), layer.x0.as_ref(), layer.x1.as_ref()]
+                        } else {
+                            [layer.y.as_ref(), layer.y0.as_ref(), layer.y1.as_ref()]
+                        };
+                        for col in cols.into_iter().flatten() {
+                            if let Some(k) = col.temporal_kind() {
+                                return Some(k);
+                            }
+                        }
+                    }
+                    crate::builder::AddedLayerContent::Scientific(sci) => {
+                        if let Some(k) = sci.source.temporal_axis_kind(x) {
+                            return Some(k);
+                        }
+                    }
+                }
+            }
+        }
+        None
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "validates temporal axis window, exact ticks, policy and data span cohesively"
-    )]
-    pub(crate) fn prepared_temporal_axis(
+    pub(crate) fn secondary_axis_temporal_kind(
+        &self,
+        side: crate::coordinates::AxisSide,
+        index: usize,
+    ) -> Option<crate::coordinates::time::TemporalKind> {
+        let sec = self
+            .secondary_axes_spec()
+            .iter()
+            .filter(|s| s.side() == side)
+            .nth(index)?;
+        if sec.is_converted() {
+            return None;
+        }
+        let opts = sec.get_options();
+        if let Some(win) = &opts.temporal_window {
+            return Some(win.kind());
+        }
+        if let Some(ticks) = &opts.temporal_exact_ticks {
+            if let Some(k) = ticks.first().and_then(|t| t.position.temporal_kind()) {
+                return Some(k);
+            }
+        }
+        let target = crate::coordinates::AxisRef::Secondary { side, index };
+        let horiz = side.is_horizontal();
+        for entry in self.added_layers_spec() {
+            if !entry.visible() {
+                continue;
+            }
+            let assigned = if horiz {
+                entry.content.x_axis()
+            } else {
+                entry.content.y_axis()
+            };
+            if assigned != Some(&target) {
+                continue;
+            }
+            match &entry.content {
+                crate::builder::AddedLayerContent::Authored(layer) => {
+                    let cols = if horiz {
+                        [layer.x.as_ref(), layer.x0.as_ref(), layer.x1.as_ref()]
+                    } else {
+                        [layer.y.as_ref(), layer.y0.as_ref(), layer.y1.as_ref()]
+                    };
+                    for col in cols.into_iter().flatten() {
+                        if let Some(k) = col.temporal_kind() {
+                            return Some(k);
+                        }
+                    }
+                }
+                crate::builder::AddedLayerContent::Scientific(sci) => {
+                    if let Some(k) = sci.source.temporal_axis_kind(horiz) {
+                        return Some(k);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) fn validate_primary_temporal_spec(
         &self,
         side: usize,
-    ) -> Result<Option<crate::coordinates::time::PreparedTemporalAxis>, Error> {
-        use crate::coordinates::time::{PreparedTemporalAxis, TemporalKind};
+        kind: Option<crate::coordinates::time::TemporalKind>,
+    ) -> Result<Option<(i128, i128)>, Error> {
         let is_x = side == 0;
         let axis_name = if is_x { "x-axis" } else { "y-axis" };
         let spec = if is_x {
@@ -139,7 +249,7 @@ impl PlotDescription {
         } else {
             self.y_axis_spec()
         };
-        let Some(values) = self.temporal_axis_values(is_x) else {
+        let Some(kind) = kind else {
             if let Some(window) = &spec.temporal_window {
                 return Err(Error::Data(
                     format!(
@@ -150,12 +260,12 @@ impl PlotDescription {
                 ));
             }
             if let Some(ticks) = &spec.temporal_exact_ticks {
-                let kind = ticks
+                let tick_kind = ticks
                     .first()
                     .map_or("temporal", |tick| tick.position.type_name());
                 return Err(Error::Data(
                     format!(
-                        "{axis_name}: {kind} exact ticks cannot be applied to a non-temporal axis"
+                        "{axis_name}: {tick_kind} exact ticks cannot be applied to a non-temporal axis"
                     )
                     .into(),
                 ));
@@ -168,7 +278,6 @@ impl PlotDescription {
             }
             return Ok(None);
         };
-        let kind = values.temporal_kind().expect("temporal axis");
         if spec.format.is_some() {
             return Err(Error::Data(
                 format!(
@@ -225,45 +334,27 @@ impl PlotDescription {
             }
             None => None,
         };
-        let (bounds, default_zone, duration_unit) = match values {
-            AxisValues::Date(dates) => {
-                let mut bounds: Option<(i128, i128)> = None;
-                for value in dates.iter().flatten() {
-                    let v = i128::from(value.days_since_epoch());
-                    bounds = Some(match bounds {
-                        None => (v, v),
-                        Some((lo, hi)) => (lo.min(v), hi.max(v)),
-                    });
-                }
-                (bounds, None, None)
-            }
-            AxisValues::Instant(times) => {
-                let mut bounds: Option<(i128, i128)> = None;
-                for value in times.iter().flatten() {
-                    let v = value.unix_ns();
-                    bounds = Some(match bounds {
-                        None => (v, v),
-                        Some((lo, hi)) => (lo.min(v), hi.max(v)),
-                    });
-                }
-                (bounds, Some(times.default_display_zone()), None)
-            }
-            AxisValues::Duration(durations) => {
-                let mut bounds: Option<(i128, i128)> = None;
-                for value in durations.iter().flatten() {
-                    let v = value.nanoseconds();
-                    bounds = Some(match bounds {
-                        None => (v, v),
-                        Some((lo, hi)) => (lo.min(v), hi.max(v)),
-                    });
-                }
-                (bounds, None, Some(durations.unit()))
-            }
-            _ => unreachable!("checked temporal kind"),
+        Ok(explicit_window)
+    }
+
+    pub(crate) fn prepared_temporal_axis(
+        &self,
+        side: usize,
+    ) -> Result<Option<crate::coordinates::time::PreparedTemporalAxis>, Error> {
+        let is_x = side == 0;
+        let axis_name = if is_x { "x-axis" } else { "y-axis" };
+        let spec = if is_x {
+            self.x_axis_spec()
+        } else {
+            self.y_axis_spec()
         };
-        let _ = TemporalKind::Date;
-        let prepared =
-            PreparedTemporalAxis::new(kind, bounds, explicit_window, default_zone, duration_unit)?;
+        let (collector, explicit_window) =
+            crate::orchestrator::scientific_overlay::collect_primary_temporal_domain(
+                self, side, None, None, None,
+            )?;
+        let Some(prepared) = collector.build(explicit_window)? else {
+            return Ok(None);
+        };
         if let Some(ticks) = &spec.temporal_exact_ticks {
             prepared.validate_exact_ticks(ticks, (prepared.lower, prepared.upper), axis_name)?;
         }
