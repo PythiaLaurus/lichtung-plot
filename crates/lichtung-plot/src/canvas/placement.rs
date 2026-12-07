@@ -100,23 +100,6 @@ impl TryFrom<&crate::elements::DrawnElement> for PanelContent {
     }
 }
 
-fn element_uses_data_space(el: &crate::elements::Element) -> bool {
-    if el
-        .transform
-        .as_ref()
-        .is_some_and(|t| t.uses_data_x() || t.uses_data_y())
-    {
-        return true;
-    }
-    match &el.kind {
-        crate::elements::ElementKind::Markers { .. } => true,
-        crate::elements::ElementKind::Group { children } => {
-            children.iter().any(element_uses_data_space)
-        }
-        _ => false,
-    }
-}
-
 fn panel_content_from_snapshot(
     snapshot: crate::elements::ElementSnapshot,
 ) -> crate::Result<PanelContent> {
@@ -127,13 +110,7 @@ fn panel_content_from_snapshot(
     }
     let mut layer = snapshot.into_authored_layer()?;
     let has_data = layer.from_read_element
-        || layer.row_count().is_some()
-        || layer.has_custom_callback()
-        || layer
-            .transform
-            .as_ref()
-            .is_some_and(|t| t.uses_data_x() || t.uses_data_y())
-        || layer.elements.iter().any(element_uses_data_space);
+        || crate::orchestrator::elements_draw::layer_uses_data_bindings(&layer);
     if !has_data && layer.transform.is_none() {
         layer.transform = Some(crate::coordinates::Transform2D::local());
         if matches!(layer.clip, crate::coordinates::DataClip::Panel) {

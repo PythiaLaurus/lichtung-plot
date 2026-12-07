@@ -3071,7 +3071,11 @@ pub(crate) fn element_properties(
     ))
 }
 
-fn apply_local_record_to_snapshot_element(el: &mut Element, rec: &LocalEditRecord) {
+fn apply_local_record_to_snapshot_element(
+    el: &mut Element,
+    rec: &LocalEditRecord,
+    default_theme: Option<&crate::theme::ResolvedTheme>,
+) {
     if let Some(v) = rec.visible {
         el.visible = Some(v);
     }
@@ -3186,6 +3190,26 @@ fn apply_local_record_to_snapshot_element(el: &mut Element, rec: &LocalEditRecor
     }
     if let Some(ar) = rec.arrow {
         el.arrow = Some(ar);
+    }
+    crate::orchestrator::elements_draw::apply_text_record_to_element(el, rec, default_theme);
+}
+
+fn apply_snapshot_element_overrides(
+    el: &mut Element,
+    overrides: &std::collections::HashMap<OverrideKey, LocalEditRecord>,
+    default_theme: Option<&crate::theme::ResolvedTheme>,
+) {
+    if let Some(rec) = overrides.get(&OverrideKey {
+        instance: el.id.clone(),
+        occurrence: None,
+        selection: None,
+    }) {
+        apply_local_record_to_snapshot_element(el, rec, default_theme);
+    }
+    if let ElementKind::Group { children } = &mut el.kind {
+        for child in children {
+            apply_snapshot_element_overrides(child, overrides, default_theme);
+        }
     }
 }
 
@@ -3535,6 +3559,9 @@ pub(crate) fn read_element(
                 .as_authored()
                 .expect("authored layer entry")
                 .clone();
+            let resolved_theme = (!desc.payload.element_overrides.is_empty())
+                .then(|| desc.resolve_theme().ok())
+                .flatten();
             if let Some(rec) = desc.payload.element_overrides.get(&OverrideKey {
                 instance: cloned.id.clone(),
                 occurrence: None,
@@ -3550,17 +3577,15 @@ pub(crate) fn read_element(
                     cloned.clip = cl.clone();
                 }
                 for child in &mut cloned.elements {
-                    apply_local_record_to_snapshot_element(child, rec);
+                    apply_local_record_to_snapshot_element(child, rec, resolved_theme.as_ref());
                 }
             }
             for child in &mut cloned.elements {
-                if let Some(crec) = desc.payload.element_overrides.get(&OverrideKey {
-                    instance: child.id.clone(),
-                    occurrence: None,
-                    selection: None,
-                }) {
-                    apply_local_record_to_snapshot_element(child, crec);
-                }
+                apply_snapshot_element_overrides(
+                    child,
+                    &desc.payload.element_overrides,
+                    resolved_theme.as_ref(),
+                );
             }
             cloned.from_read_element = true;
             Ok(ElementSnapshot::Layer(Layer {
@@ -3610,7 +3635,10 @@ pub(crate) fn read_element(
                         (placeholder, None, Some(dep_msg))
                     }
                 };
-            apply_local_record_to_snapshot_element(&mut el, &rec);
+            let resolved_theme = (!desc.payload.element_overrides.is_empty())
+                .then(|| desc.resolve_theme().ok())
+                .flatten();
+            apply_local_record_to_snapshot_element(&mut el, &rec, resolved_theme.as_ref());
             el.closed_env = Some(Arc::new(ClosedElementEnv {
                 data_values,
                 properties: props,
@@ -3689,7 +3717,8 @@ pub(crate) fn read_element(
                         (placeholder, None, Some(dep_msg))
                     }
                 };
-            apply_local_record_to_snapshot_element(&mut el, &rec);
+            let resolved_theme = sci.source.resolve_theme().ok();
+            apply_local_record_to_snapshot_element(&mut el, &rec, resolved_theme.as_ref());
             el.closed_env = Some(Arc::new(ClosedElementEnv {
                 data_values,
                 properties: props,
@@ -3736,13 +3765,14 @@ pub(crate) fn read_element(
                     }
                 }
             }
-            if let Some(rec) = desc.payload.element_overrides.get(&OverrideKey {
-                instance: el.id.clone(),
-                occurrence: None,
-                selection: None,
-            }) {
-                apply_local_record_to_snapshot_element(&mut el, rec);
-            }
+            let resolved_theme = (!desc.payload.element_overrides.is_empty())
+                .then(|| desc.resolve_theme().ok())
+                .flatten();
+            apply_snapshot_element_overrides(
+                &mut el,
+                &desc.payload.element_overrides,
+                resolved_theme.as_ref(),
+            );
             let owner = ElementRef::layer(
                 root,
                 placement,

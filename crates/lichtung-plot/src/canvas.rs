@@ -2564,9 +2564,18 @@ impl Canvas {
                 crate::orchestrator::root::PlotIntrinsics::for_kind(plot.kind()),
             ))
         }))?;
-        let (mut census, presence) =
-            self.foundational_text_census(&request, &plots, slots, shared_guide.as_ref(), stage)?;
-        text.prepare_font_environment_from_census(&mut census, presence, stage)?;
+        let requirements = self.foundational_text_requirements(
+            &request,
+            &plots,
+            slots,
+            shared_guide.as_ref(),
+            stage,
+        )?;
+        let census = text.prepare_font_environment_from_requirements(
+            requirements,
+            stage,
+            "prepared canvas text census",
+        )?;
         let (root_text, text_panels, prose) =
             self.prepare_intrinsics(&request, &plots, slots, &plot_intrinsics, &operation)?;
         let headers = crate::data::source::collect_source(
@@ -2779,14 +2788,14 @@ impl Canvas {
         clippy::too_many_lines,
         reason = "the Canvas census keeps canonical root, composition, and panel preorder explicit"
     )]
-    fn foundational_text_census(
+    fn foundational_text_requirements(
         &self,
         request: &crate::text::TextRequestContext<'_, '_>,
         plots: &[crate::orchestrator::registration::PlotRegistration<'_>],
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
         shared_guide: Option<&Arc<PreparedGuide>>,
         prepared_stage: &mut crate::layout::kernel::PreparedStage<'_>,
-    ) -> Result<(crate::layout::PreparedTextCensus, Vec<u64>), Error> {
+    ) -> Result<Vec<crate::layout::PreparedTextRequirement>, Error> {
         let root = crate::layout::ComponentAddress::root();
         let mut requirements = Vec::new();
         for (source, role, address_role, appearance) in [
@@ -2983,23 +2992,7 @@ impl Canvas {
                 )?;
             }
         }
-        let text_topology =
-            crate::layout::PreparedTextCensus::structural_address_count(&requirements)
-                .map_err(|error| Error::from(error).with_prefix("prepared canvas text census"))?;
-        let mut scalar_presence = prepared_stage.reserve_scalar_presence_map()?;
-        let census = crate::layout::PreparedTextCensus::materialize(
-            requirements,
-            Some(prepared_stage),
-            Some(&mut scalar_presence),
-        )
-        .map_err(|error| Error::from(error).with_prefix("prepared canvas text census"))?;
-        if census.counts.structural_addresses != text_topology {
-            return Err(Error::Render(format!(
-                "prepared canvas text topology counted {text_topology} addresses but materialized {}",
-                census.counts.structural_addresses
-            ).into()));
-        }
-        Ok((census, scalar_presence))
+        Ok(requirements)
     }
 
     #[expect(

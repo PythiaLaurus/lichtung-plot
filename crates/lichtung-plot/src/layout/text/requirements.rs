@@ -1047,6 +1047,16 @@ fn push_deferred_plot_requirements(
             )
         })?;
     }
+    crate::orchestrator::elements_draw::collect_plot_authored_layer_text_requirements(
+        plots,
+        plot,
+        kind,
+        theme.theme,
+        requirements,
+        &body_address,
+        &mut body_index,
+        prepared_stage.as_deref_mut(),
+    )?;
     crate::orchestrator::coordinates_extras::collect_channel_guide_census_texts(
         plot,
         |text, alphabet| {
@@ -1328,7 +1338,7 @@ fn push_deferred_plot_requirements(
     Ok(())
 }
 
-fn push_deferred_body<'a, 'b>(
+pub(crate) fn push_deferred_body<'a, 'b>(
     requirements: &mut Vec<PreparedTextRequirement>,
     body_address: &ComponentAddress,
     body_index: &mut u32,

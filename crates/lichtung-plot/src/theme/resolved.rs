@@ -523,6 +523,35 @@ impl TextService {
         Ok(())
     }
 
+    pub(crate) fn prepare_font_environment_from_requirements(
+        &self,
+        requirements: Vec<crate::layout::PreparedTextRequirement>,
+        prepared_stage: &mut crate::layout::kernel::PreparedStage<'_>,
+        prefix: &str,
+    ) -> Result<crate::layout::PreparedTextCensus, Error> {
+        let text_topology =
+            crate::layout::PreparedTextCensus::structural_address_count(&requirements)
+                .map_err(|error| Error::from(error).with_prefix(prefix))?;
+        let mut scalar_presence = prepared_stage.reserve_scalar_presence_map()?;
+        let mut census = crate::layout::PreparedTextCensus::materialize(
+            requirements,
+            Some(prepared_stage),
+            Some(&mut scalar_presence),
+        )
+        .map_err(|error| Error::from(error).with_prefix(prefix))?;
+        if census.counts.structural_addresses != text_topology {
+            return Err(Error::Render(
+                format!(
+                    "{prefix} topology counted {text_topology} addresses but materialized {}",
+                    census.counts.structural_addresses
+                )
+                .into(),
+            ));
+        }
+        self.prepare_font_environment_from_census(&mut census, scalar_presence, prepared_stage)?;
+        Ok(census)
+    }
+
     /// Borrow this operation's prepared canonical font environment.
     pub(crate) fn prepared_font_environment(&self) -> Result<&PreparedFontEnvironment, Error> {
         #[cfg(test)]

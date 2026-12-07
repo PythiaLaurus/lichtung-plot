@@ -233,30 +233,7 @@ impl AuthoredElementsSnapshot {
             .with_secondary_temporal(host_context.map(|ctx| &ctx.registered.secondary_temporal));
         let panel_clip = projection.panel_box();
         let root_clip = PixelRect::new(0.0, root_size.0, 0.0, root_size.1);
-        let draw_order = source.layer_draw_order_spec();
-        let primary_pos = draw_order
-            .iter()
-            .position(|&s| s == crate::elements::LayerSlot::Primary);
-        let ordered_entries: Vec<(&crate::builder::AddedLayerEntry, bool)> =
-            if draw_order.is_empty() {
-                added.iter().map(|e| (e, false)).collect()
-            } else {
-                let mut list = Vec::with_capacity(added.len());
-                for (pos, &slot) in draw_order.iter().enumerate() {
-                    if let crate::elements::LayerSlot::Added(s) = slot {
-                        if let Some(entry) = added.iter().find(|e| e.slot == s) {
-                            let before = primary_pos.is_some_and(|pp| pos < pp);
-                            list.push((entry, before));
-                        }
-                    }
-                }
-                for entry in added {
-                    if !list.iter().any(|(e, _)| e.slot == entry.slot) {
-                        list.push((entry, false));
-                    }
-                }
-                list
-            };
+        let ordered_entries = ordered_added_layer_entries(source);
         let mut before_primary: Vec<MeasuredAddedOp> = Vec::new();
         let mut after_primary: Vec<MeasuredAddedOp> = Vec::new();
         let capturing_picks = operation.is_some_and(|o| o.pick_collector.is_some());
@@ -658,18 +635,7 @@ impl AuthoredElementsSnapshot {
         if !layer.visible {
             return Ok(FixedSource::Empty);
         }
-        let has_data_bindings = layer.row_count().is_some()
-            || layer.has_custom_callback()
-            || layer
-                .transform
-                .as_ref()
-                .is_some_and(|t| t.uses_data_x() || t.uses_data_y())
-            || layer.elements.iter().any(|e| {
-                e.transform
-                    .as_ref()
-                    .is_some_and(|t| t.uses_data_x() || t.uses_data_y())
-                    || matches!(e.kind, ElementKind::Markers { .. })
-            });
+        let has_data_bindings = layer_uses_data_bindings(&layer);
 
         // Resolve requested source projection if explicitly specified or inherited from unique base panel.
         let resolved_panel = if let Some(path) = projection_from {
@@ -719,11 +685,6 @@ impl AuthoredElementsSnapshot {
             Some(t) => t.resolve()?,
             None => crate::Theme::publication().resolve()?,
         };
-        let text_service = crate::text::TextService::default();
-        let request = TextRequestContext::new(&resolved_theme, &text_service);
-        let scope = fit::FitScope::root();
-        let fresh_op = crate::font::canonical::OperationContext::new();
-        let mut ops = Vec::new();
 
         if let Some(captured) = resolved_panel {
             let frame = FrameContext::from_projection(
@@ -732,36 +693,13 @@ impl AuthoredElementsSnapshot {
                 captured.root_size.1,
             );
             let panel_clip = captured.projection.0.panel_box();
-            emit_authored_layer(
+            return prepare_standalone_authored_layer(
                 &layer,
-                None,
                 &frame,
                 panel_clip,
                 &resolved_theme,
-                &request,
-                &scope,
-                None,
-                Some(&fresh_op),
-                &mut ops,
-            )?;
-            let Some(_ink) =
-                crate::elements::drawn::compute_clipped_ink_bounds(&ops, &[], captured.root_size.1)
-            else {
-                return Ok(FixedSource::Empty);
-            };
-            let panel_w = (panel_clip.x1 - panel_clip.x0).max(0.0);
-            let panel_h = (panel_clip.y1 - panel_clip.y0).max(0.0);
-            if panel_w <= 0.0 || panel_h <= 0.0 {
-                return Ok(FixedSource::Empty);
-            }
-            let out = crate::elements::drawn::render_ops_to_output(
-                &ops,
-                (panel_clip.x0, captured.root_size.1 - panel_clip.y1),
-                (panel_w, panel_h),
-                captured.root_size.1,
-                None,
-            )?;
-            return Ok(FixedSource::Frozen(out));
+                StandaloneViewport::BorrowedPanel(panel_clip),
+            );
         }
 
         // Case 2: Standalone local top-down CSS geometry (bare Path2D/Element/Group/viewport).
@@ -777,43 +715,9 @@ impl AuthoredElementsSnapshot {
         if matches!(layer.clip, DataClip::Panel) {
             layer.clip = DataClip::Visible;
         }
-        emit_authored_layer(
-            &layer,
-            None,
-            &frame,
-            panel_clip,
-            &resolved_theme,
-            &request,
-            &scope,
-            None,
-            Some(&fresh_op),
-            &mut ops,
-        )?;
-        if let Some(vp) = explicit_viewport {
-            if vp.width() <= 0.0 || vp.height() <= 0.0 {
-                return Ok(FixedSource::Empty);
-            }
-            let out = crate::elements::drawn::render_ops_to_output(
-                &ops,
-                (vp.left(), vp.top()),
-                (vp.width(), vp.height()),
-                frame_h,
-                None,
-            )?;
-            return Ok(FixedSource::Frozen(out));
-        }
-        let Some(bounds) = crate::elements::drawn::compute_clipped_ink_bounds(&ops, &[], frame_h)
-        else {
-            return Ok(FixedSource::Empty);
-        };
-        let out = crate::elements::drawn::render_ops_to_output(
-            &ops,
-            (bounds.left(), bounds.top()),
-            (bounds.width(), bounds.height()),
-            frame_h,
-            None,
-        )?;
-        Ok(FixedSource::Frozen(out))
+        let viewport =
+            explicit_viewport.map_or(StandaloneViewport::TightInk, StandaloneViewport::Explicit);
+        prepare_standalone_authored_layer(&layer, &frame, panel_clip, &resolved_theme, viewport)
     }
 
     /// Replay added layers ordered behind `LayerSlot::Primary`.
@@ -825,6 +729,820 @@ impl AuthoredElementsSnapshot {
     pub(crate) fn draw_after(&self, backend: &mut dyn Backend) -> Result<()> {
         replay_added_ops(&self.after_primary, backend)
     }
+}
+
+pub(crate) fn element_uses_data_space(el: &Element) -> bool {
+    if el
+        .transform
+        .as_ref()
+        .is_some_and(|t| t.uses_data_x() || t.uses_data_y())
+        || el
+            .at
+            .as_ref()
+            .is_some_and(|(_, t)| t.uses_data_x() || t.uses_data_y())
+        || matches!(
+            &el.clip,
+            Some(DataClip::Path {
+                transform: Some(t),
+                ..
+            }) if t.uses_data_x() || t.uses_data_y()
+        )
+    {
+        return true;
+    }
+    match &el.kind {
+        ElementKind::Markers { .. } => true,
+        ElementKind::Group { children } => children.iter().any(element_uses_data_space),
+        _ => false,
+    }
+}
+
+pub(crate) fn layer_uses_data_bindings(layer: &AuthoredLayer) -> bool {
+    layer.row_count().is_some()
+        || layer.has_custom_callback()
+        || layer
+            .transform
+            .as_ref()
+            .is_some_and(|t| t.uses_data_x() || t.uses_data_y())
+        || matches!(
+            &layer.clip,
+            DataClip::Path {
+                transform: Some(t),
+                ..
+            } if t.uses_data_x() || t.uses_data_y()
+        )
+        || layer.elements.iter().any(element_uses_data_space)
+}
+
+fn ordered_added_layer_entries(
+    source: &PlotDescription,
+) -> Vec<(&crate::builder::AddedLayerEntry, bool)> {
+    let added = source.added_layers_spec();
+    let draw_order = source.layer_draw_order_spec();
+    let primary_pos = draw_order
+        .iter()
+        .position(|&s| s == crate::elements::LayerSlot::Primary);
+    if draw_order.is_empty() {
+        return added.iter().map(|e| (e, false)).collect();
+    }
+    let mut list = Vec::with_capacity(added.len());
+    for (pos, &slot) in draw_order.iter().enumerate() {
+        if let crate::elements::LayerSlot::Added(s) = slot {
+            if let Some(entry) = added.iter().find(|e| e.slot == s) {
+                let before = primary_pos.is_some_and(|pp| pos < pp);
+                list.push((entry, before));
+            }
+        }
+    }
+    for entry in added {
+        if !list.iter().any(|(e, _)| e.slot == entry.slot) {
+            list.push((entry, false));
+        }
+    }
+    list
+}
+
+fn layer_base_transform(layer: &AuthoredLayer, has_projection: bool) -> Transform2D {
+    let mut base_tf = layer.transform.clone().unwrap_or_else(|| {
+        if has_projection {
+            Transform2D::data()
+        } else {
+            Transform2D::local()
+        }
+    });
+    if let Some(ax) = &layer.x_axis {
+        base_tf = base_tf.x_axis(ax.clone());
+    }
+    if let Some(ay) = &layer.y_axis {
+        base_tf = base_tf.y_axis(ay.clone());
+    }
+    base_tf
+}
+
+fn effective_element_transform(
+    el: &Element,
+    inherited_tf: &Transform2D,
+    in_local_symbol: bool,
+) -> Result<Transform2D> {
+    let mut eff_tf = if let Some(tf) = &el.transform {
+        tf.clone()
+    } else if in_local_symbol {
+        Transform2D::local()
+    } else {
+        inherited_tf.clone()
+    };
+    if let Some((dx, dy)) = el.offset {
+        if el.at.is_none() {
+            eff_tf = eff_tf.after(Affine2D::translate(dx, dy)?);
+        }
+    }
+    Ok(eff_tf)
+}
+
+fn frame_with_secondary_temporal<'a>(
+    frame: &FrameContext<'a>,
+    eff_tf: &Transform2D,
+) -> FrameContext<'a> {
+    let mut el_frame = *frame;
+    if let Some(sec_map) = frame.secondary_temporal {
+        if let Some(sec @ AxisRef::Secondary { .. }) = eff_tf.get_x_axis() {
+            if let Some(t) = sec_map.get(sec) {
+                el_frame.host_temporal[0] = Some(t);
+            }
+        }
+        if let Some(sec @ AxisRef::Secondary { .. }) = eff_tf.get_y_axis() {
+            if let Some(t) = sec_map.get(sec) {
+                el_frame.host_temporal[1] = Some(t);
+            }
+        }
+    }
+    el_frame
+}
+
+fn effective_text_style<'a>(
+    text: &'a crate::Text,
+    theme: &'a ResolvedTheme,
+) -> &'a crate::theme::TextTheme {
+    text.get_style()
+        .unwrap_or(&theme.typography.axes.tick_label)
+}
+
+fn has_text_template_or_custom(layer: &AuthoredLayer) -> bool {
+    layer.elements.iter().any(|e| match &e.kind {
+        ElementKind::Text { text } => text.as_str().is_empty(),
+        ElementKind::Custom { .. } => true,
+        _ => false,
+    })
+}
+
+pub(crate) fn apply_text_record_to_element(
+    el: &mut Element,
+    rec: &crate::elements::model::LocalEditRecord,
+    default_theme: Option<&ResolvedTheme>,
+) {
+    if let ElementKind::Text { ref mut text } = el.kind {
+        if let Some(t) = &rec.text {
+            let _ = text.replace_from(t.clone());
+        }
+        if let Some(ts) = &rec.text_style {
+            text.edit_style(ts.clone());
+        }
+        if rec.text_color.is_some()
+            || rec.text_alpha.is_some()
+            || rec.font_size.is_some()
+            || rec.family.is_some()
+            || rec.weight.is_some()
+            || rec.line_height.is_some()
+        {
+            let fallback;
+            let base = if let Some(existing) = text.get_style() {
+                Some(existing)
+            } else if let Some(theme) = default_theme {
+                Some(&theme.typography.axes.tick_label)
+            } else {
+                fallback = crate::Theme::publication().resolve().ok();
+                fallback.as_ref().map(|t| &t.typography.axes.tick_label)
+            };
+            if let Some(base) = base {
+                text.edit_style(crate::elements::primary_emit::apply_text_theme_override(
+                    base, rec,
+                ));
+            }
+        }
+        if let Some(tl) = &rec.text_layout {
+            text.edit_layout(tl.clone());
+        }
+        if let Some(rot) = rec.rotation {
+            if let Ok(tr) = crate::text::TextRotation::degrees(rot) {
+                let mut tl = text
+                    .get_layout()
+                    .cloned()
+                    .unwrap_or(crate::text::TextLayout::EMPTY);
+                tl.edit_instructions().orientation = Some(crate::text::TextOrientation::fixed(tr));
+                text.edit_layout(tl);
+            }
+        }
+        if let Some(ta) = rec.text_anchor {
+            el.anchor = Some(ta);
+        }
+        if let Some((dx, dy)) = rec.text_offset {
+            if let Ok(off) =
+                crate::text::TextOffset::new(dx, dy, crate::text::TextOffsetFrame::Screen)
+            {
+                let mut tl = text
+                    .get_layout()
+                    .cloned()
+                    .unwrap_or(crate::text::TextLayout::EMPTY);
+                tl.edit_instructions().offset = Some(off);
+                text.edit_layout(tl);
+            }
+        }
+    }
+}
+
+fn expand_custom_element(
+    layer: &AuthoredLayer,
+    custom_scope: CustomElementScope,
+    callback: &crate::elements::scene::CustomElementCallback,
+    row_mask: Option<&[bool]>,
+    facet_cell: Option<&crate::layout::FacetCell>,
+    operation: Option<&crate::font::canonical::OperationContext>,
+    custom_ordinal: &mut usize,
+) -> Result<Vec<crate::font::canonical::CachedCustomElementUnit>> {
+    let ord = *custom_ordinal;
+    *custom_ordinal += 1;
+    let facet_cache_key = facet_cell.map(|c| {
+        if let Some(s) = c.get_single() {
+            s.clone()
+        } else if let Some((r, col)) = c.get_grid() {
+            RawKey::Tuple(vec![r.clone(), col.clone()])
+        } else {
+            RawKey::from("")
+        }
+    });
+    let cache_key = (layer.id.clone(), ord, facet_cache_key);
+    if let Some(cached) = operation.and_then(|op| {
+        op.custom_elements
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&cache_key).cloned())
+    }) {
+        return Ok(cached);
+    }
+    let row_allowed = |i: usize| row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false));
+    let n = layer.row_count().unwrap_or(0);
+    let units = match custom_scope {
+        CustomElementScope::Row => (0..n)
+            .filter(|&i| row_allowed(i))
+            .map(|i| (vec![i], row_group_key(layer, i)))
+            .collect::<Vec<_>>(),
+        CustomElementScope::Group => group_indices_with_keys(n, layer, row_mask),
+    };
+    let mut all_built = Vec::new();
+    crate::data::source::reserve_source(&mut all_built, units.len())?;
+    for (slots, gkey) in units {
+        crate::operation::checkpoint()?;
+        let unit_slot = (custom_scope == CustomElementScope::Row)
+            .then(|| slots.first().copied())
+            .flatten();
+        let unit_rid = unit_slot.and_then(|s| layer.source_rows.as_ref().and_then(|sr| sr.get(s)));
+        let ctx = build_custom_context(custom_scope, layer, slots, gkey.clone());
+        let elems = callback.call(&ctx)?;
+        all_built.push(crate::font::canonical::CachedCustomElementUnit {
+            row_slot: unit_slot,
+            row_id: unit_rid,
+            group_key: unit_slot
+                .and_then(|s| authored_row_group_key(layer, s))
+                .or_else(|| gkey.map(crate::data::GroupKey::single)),
+            elements: elems,
+        });
+    }
+    if let Some(op) = operation {
+        if let Ok(mut map) = op.custom_elements.lock() {
+            map.insert(cache_key, all_built.clone());
+        }
+    }
+    Ok(all_built)
+}
+
+fn axis_value_present(values: &AxisValues, index: usize) -> bool {
+    match values {
+        AxisValues::Numeric(v) => v.get(index).flatten().is_some_and(f64::is_finite),
+        AxisValues::Category(v) => v.get(index).flatten().is_some(),
+        AxisValues::Keys(v) => v.get(index).flatten().is_some(),
+        AxisValues::Date(v) => v.get(index).flatten().is_some(),
+        AxisValues::Instant(v) => v.get(index).flatten().is_some(),
+        AxisValues::Duration(v) => v.get(index).flatten().is_some(),
+    }
+}
+
+struct AuthoredTextCensus<'a, 'st> {
+    theme: &'a ResolvedTheme,
+    facet_cell: Option<&'a crate::layout::FacetCell>,
+    operation: Option<&'a crate::font::canonical::OperationContext>,
+    requirements: &'a mut Vec<crate::layout::PreparedTextRequirement>,
+    body_address: &'a crate::layout::ComponentAddress,
+    body_index: &'a mut u32,
+    prepared_stage: Option<&'a mut crate::layout::kernel::PreparedStage<'st>>,
+}
+
+impl AuthoredTextCensus<'_, '_> {
+    fn push(&mut self, label: &str, style: &crate::theme::TextTheme) -> Result<()> {
+        if label.is_empty() {
+            return Ok(());
+        }
+        crate::layout::text::push_deferred_body(
+            self.requirements,
+            self.body_address,
+            self.body_index,
+            label,
+            &[],
+            style,
+            self.prepared_stage.as_deref_mut(),
+        )
+    }
+
+    fn push_layer_text_rows(
+        &mut self,
+        layer: &AuthoredLayer,
+        row_mask: Option<&[bool]>,
+        tf: &Transform2D,
+        frame: Option<&FrameContext<'_>>,
+        style: &crate::theme::TextTheme,
+    ) -> Result<()> {
+        let Some(text_col) = &layer.text else {
+            return Ok(());
+        };
+        let row_allowed = |i: usize| row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false));
+        if let Some(frame) = frame {
+            let coords = resolve_xy_pairs(None, None, Some(layer), frame);
+            let n = coords.len().min(text_col.len());
+            for (idx, pair) in coords.into_iter().take(n).enumerate() {
+                if !row_allowed(idx) {
+                    continue;
+                }
+                let Some((sx, sy)) = pair else { continue };
+                let Some(label) = text_col.get(idx).flatten() else {
+                    continue;
+                };
+                if !label.is_empty() && tf.resolve_css((sx, sy), frame).is_some() {
+                    self.push(label, style)?;
+                }
+            }
+        } else if let (Some(xv), Some(yv)) = (&layer.x, &layer.y) {
+            let n = xv.len().min(yv.len()).min(text_col.len());
+            for idx in 0..n {
+                if !row_allowed(idx) || !axis_value_present(xv, idx) || !axis_value_present(yv, idx)
+                {
+                    continue;
+                }
+                if let Some(label) = text_col.get(idx).flatten() {
+                    self.push(label, style)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Collect canonical text requirements for all visible attached authored layers on `source`,
+/// pre-expanding and caching `Element::custom` callbacks once per actual row/group in the active
+/// operation context so subsequent layout measurement and capture reuse those exact elements.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "receives prepared plot registrations, plot description, theme, census targets, and prepared stage"
+)]
+pub(crate) fn collect_plot_authored_layer_text_requirements(
+    plots: Option<&[crate::orchestrator::registration::PlotRegistration<'_>]>,
+    source: &PlotDescription,
+    kind: crate::plots::PlotKind,
+    fallback_theme: &ResolvedTheme,
+    requirements: &mut Vec<crate::layout::PreparedTextRequirement>,
+    body_address: &crate::layout::ComponentAddress,
+    body_index: &mut u32,
+    mut prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
+) -> Result<()> {
+    if source.added_layers_spec().is_empty() {
+        return Ok(());
+    }
+    let ordered = ordered_added_layer_entries(source);
+    let is_subpanel_family = matches!(
+        kind,
+        crate::plots::PlotKind::Marginal | crate::plots::PlotKind::Matrix
+    );
+    let operation = prepared_stage.as_ref().map(|stage| stage.operation());
+    let default_panel = crate::layout::PanelPath::root();
+    let panels: Vec<(
+        Option<&crate::layout::FacetCell>,
+        crate::layout::PanelPath,
+        &ResolvedTheme,
+    )> = if let Some(regs) = plots {
+        regs.iter()
+            .map(|reg| {
+                (
+                    reg.scope.numeric_owner.original_facet.as_ref(),
+                    reg.scope.panel_path(),
+                    &reg.appearance,
+                )
+            })
+            .collect()
+    } else {
+        vec![(None, default_panel, fallback_theme)]
+    };
+    for (facet_cell, active_panel, theme) in panels {
+        for &(entry, _) in &ordered {
+            let crate::builder::AddedLayerContent::Authored(raw_layer) = &entry.content else {
+                continue;
+            };
+            let owned_layer;
+            let layer = if source.payload.element_overrides.is_empty() {
+                raw_layer.as_ref()
+            } else {
+                let occ = facet_cell.is_some().then_some(&active_panel);
+                let (patched, _) = apply_authored_layer_overrides(
+                    raw_layer,
+                    &source.payload.element_overrides,
+                    occ,
+                    theme,
+                );
+                owned_layer = patched;
+                &owned_layer
+            };
+            if !layer.visible {
+                continue;
+            }
+            if let Some(target) = &layer.facet_target {
+                if is_subpanel_family || !target.matches_panel(facet_cell, &active_panel) {
+                    continue;
+                }
+            }
+            let mut census = AuthoredTextCensus {
+                theme,
+                facet_cell,
+                operation: operation.as_ref(),
+                requirements,
+                body_address,
+                body_index,
+                prepared_stage: prepared_stage.as_deref_mut(),
+            };
+            collect_authored_layer_text_requirements(layer, None, &mut census)?;
+        }
+    }
+    Ok(())
+}
+
+fn collect_authored_layer_text_requirements(
+    layer: &AuthoredLayer,
+    frame: Option<&FrameContext<'_>>,
+    census: &mut AuthoredTextCensus<'_, '_>,
+) -> Result<()> {
+    if !layer.visible {
+        return Ok(());
+    }
+    let has_projection = frame.is_none_or(|f| f.projection.is_some());
+    let base_tf = layer_base_transform(layer, has_projection);
+    let row_mask = build_split_mask(layer, census.facet_cell);
+    let mut custom_ordinal = 0_usize;
+    for element in &layer.elements {
+        collect_element_text_requirements(
+            element,
+            Some(layer),
+            row_mask.as_deref(),
+            &base_tf,
+            frame,
+            false,
+            &mut custom_ordinal,
+            census,
+        )?;
+    }
+    if !has_text_template_or_custom(layer) {
+        let style = &census.theme.typography.axes.tick_label;
+        census.push_layer_text_rows(layer, row_mask.as_deref(), &base_tf, frame, style)?;
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "mirrors emit_element traversal over element, optional layer, split mask, inherited transform, optional frame, and custom ordinal"
+)]
+fn collect_element_text_requirements(
+    el: &Element,
+    layer: Option<&AuthoredLayer>,
+    row_mask: Option<&[bool]>,
+    inherited_tf: &Transform2D,
+    frame: Option<&FrameContext<'_>>,
+    in_local_symbol: bool,
+    custom_ordinal: &mut usize,
+    census: &mut AuthoredTextCensus<'_, '_>,
+) -> Result<()> {
+    if el.visible == Some(false) {
+        return Ok(());
+    }
+    let eff_tf = effective_element_transform(el, inherited_tf, in_local_symbol)?;
+    let el_frame = frame.map(|f| frame_with_secondary_temporal(f, &eff_tf));
+    let active_frame = el_frame.as_ref();
+    let row_allowed = |i: usize| row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false));
+
+    match &el.kind {
+        ElementKind::Text { text } => {
+            let content = text.as_str();
+            let style = effective_text_style(text, census.theme);
+            if content.is_empty() {
+                if let Some(l) = layer {
+                    census.push_layer_text_rows(l, row_mask, &eff_tf, active_frame, style)?;
+                }
+            } else {
+                let anchor_visible = active_frame.is_none_or(|f| {
+                    if let Some((pt, at_tf)) = &el.at {
+                        at_tf.resolve_css(*pt, f).is_some()
+                    } else {
+                        eff_tf.resolve_css((0.0, 0.0), f).is_some()
+                    }
+                });
+                if anchor_visible {
+                    census.push(content, style)?;
+                }
+            }
+        }
+        ElementKind::Group { children } => {
+            let child_frame = active_frame.map(|f| {
+                if let Some((pt, at_tf)) = &el.at {
+                    if let Some((mut ax, mut ay)) = at_tf.resolve_css(*pt, f) {
+                        if let Some((dx, dy)) = el.offset {
+                            ax += dx;
+                            ay += dy;
+                        }
+                        f.with_local_origin((ax, ay))
+                    } else {
+                        *f
+                    }
+                } else {
+                    *f
+                }
+            });
+            let child_in_local = in_local_symbol || el.at.is_some();
+            for child in children {
+                collect_element_text_requirements(
+                    child,
+                    layer,
+                    row_mask,
+                    &eff_tf,
+                    child_frame.as_ref(),
+                    child_in_local,
+                    custom_ordinal,
+                    census,
+                )?;
+            }
+        }
+        ElementKind::Markers { x, y, symbol, .. } => {
+            let n = x.len().min(y.len());
+            let sym_tf = if let Some(deg) = el.rotation {
+                if deg.abs() > 1e-12 {
+                    Transform2D::local().before(Affine2D::rotate_degrees(deg)?)
+                } else {
+                    Transform2D::local()
+                }
+            } else {
+                Transform2D::local()
+            };
+            if let Some(f) = active_frame {
+                for i in 0..n {
+                    if !row_allowed(i) {
+                        continue;
+                    }
+                    let (Some(xv), Some(yv)) =
+                        (axis_coord(x, i, f, true), axis_coord(y, i, f, false))
+                    else {
+                        continue;
+                    };
+                    let Some(origin) = eff_tf.resolve_css((xv, yv), f) else {
+                        continue;
+                    };
+                    let sym_frame = f.with_local_origin(origin);
+                    collect_element_text_requirements(
+                        symbol,
+                        None,
+                        None,
+                        &sym_tf,
+                        Some(&sym_frame),
+                        true,
+                        custom_ordinal,
+                        census,
+                    )?;
+                    break;
+                }
+            } else if (0..n)
+                .any(|i| row_allowed(i) && axis_value_present(x, i) && axis_value_present(y, i))
+            {
+                collect_element_text_requirements(
+                    symbol,
+                    None,
+                    None,
+                    &sym_tf,
+                    None,
+                    true,
+                    custom_ordinal,
+                    census,
+                )?;
+            }
+        }
+        ElementKind::Custom {
+            scope: custom_scope,
+            callback,
+        } => {
+            if let Some(layer) = layer {
+                let expanded = expand_custom_element(
+                    layer,
+                    *custom_scope,
+                    callback,
+                    row_mask,
+                    census.facet_cell,
+                    census.operation,
+                    custom_ordinal,
+                )?;
+                for unit in &expanded {
+                    for child in &unit.elements {
+                        collect_element_text_requirements(
+                            child,
+                            Some(layer),
+                            None,
+                            &eff_tf,
+                            active_frame,
+                            in_local_symbol,
+                            custom_ordinal,
+                            census,
+                        )?;
+                    }
+                }
+            }
+        }
+        // Already frozen fragments carry their own sealed per-text `FrozenFontRegistry`
+        // and must never trigger source font discovery or re-admission.
+        ElementKind::Frozen { .. }
+        | ElementKind::Point { .. }
+        | ElementKind::Line { .. }
+        | ElementKind::Segment { .. }
+        | ElementKind::Rect { .. }
+        | ElementKind::Path { .. }
+        | ElementKind::Polygon { .. }
+        | ElementKind::Arc { .. }
+        | ElementKind::Curve { .. }
+        | ElementKind::Ribbon { .. }
+        | ElementKind::ImageAsset { .. }
+        | ElementKind::PixelImage { .. } => {}
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum StandaloneViewport {
+    BorrowedPanel(PixelRect),
+    Explicit(crate::layout::Rect),
+    TightInk,
+}
+
+struct PreparedStandaloneLayer {
+    operation: crate::font::canonical::OperationContext,
+    text: crate::text::TextService,
+    census: Option<crate::layout::PreparedTextCensus>,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "keeps standalone prepare, census, measure, seal verification, and freeze in one ordered plan_root call"
+)]
+fn prepare_standalone_authored_layer(
+    layer: &AuthoredLayer,
+    frame: &FrameContext<'_>,
+    panel_clip: PixelRect,
+    resolved_theme: &ResolvedTheme,
+    viewport: StandaloneViewport,
+) -> Result<crate::composition::FixedSource> {
+    use crate::composition::FixedSource;
+    match viewport {
+        StandaloneViewport::BorrowedPanel(clip) => {
+            if (clip.x1 - clip.x0) <= 0.0 || (clip.y1 - clip.y0) <= 0.0 {
+                return Ok(FixedSource::Empty);
+            }
+        }
+        StandaloneViewport::Explicit(vp) => {
+            if !vp.width().is_finite()
+                || !vp.height().is_finite()
+                || vp.width() <= 0.0
+                || vp.height() <= 0.0
+            {
+                return Ok(FixedSource::Empty);
+            }
+        }
+        StandaloneViewport::TightInk => {}
+    }
+
+    let root_size = crate::layout::RootSize::css(frame.figure_width, frame.figure_height);
+    let request_size = crate::layout::RootRequest::ExactSize(root_size);
+    let scope = fit::FitScope::root();
+    let (frozen, _, _) = crate::layout::kernel::plan_root_with_options(
+        request_size,
+        false,
+        false,
+        |prepared_stage| {
+            let text = crate::text::TextService::default();
+            let operation = prepared_stage.operation();
+            let mut requirements = Vec::new();
+            let body_address = crate::layout::ComponentAddress::root()
+                .child(crate::layout::AddressRole::SpecializedInterior, 0)?;
+            let mut body_index = 0_u32;
+            let mut collector = AuthoredTextCensus {
+                theme: resolved_theme,
+                facet_cell: None,
+                operation: Some(&operation),
+                requirements: &mut requirements,
+                body_address: &body_address,
+                body_index: &mut body_index,
+                prepared_stage: Some(prepared_stage),
+            };
+            collect_authored_layer_text_requirements(layer, Some(frame), &mut collector)?;
+            let census = if requirements.is_empty() {
+                None
+            } else {
+                Some(text.prepare_font_environment_from_requirements(
+                    requirements,
+                    prepared_stage,
+                    "prepared standalone text census",
+                )?)
+            };
+            Ok(PreparedStandaloneLayer {
+                operation,
+                text,
+                census,
+            })
+        },
+        |prepared, assigned, _round| {
+            let size = assigned.exact_size().unwrap_or(root_size);
+            size.dimensions()?;
+            let request = TextRequestContext::new(resolved_theme, &prepared.text);
+            let mut ops = Vec::new();
+            emit_authored_layer(
+                layer,
+                None,
+                frame,
+                panel_clip,
+                resolved_theme,
+                &request,
+                &scope,
+                None,
+                Some(&prepared.operation),
+                &mut ops,
+            )?;
+            Ok(crate::layout::MeasuredLayout::new(size, ops))
+        },
+        |prepared, size, ops, _final_stage| {
+            let _ = &prepared.census;
+            size.dimensions()?;
+            let sealed_fonts = if prepared.census.is_some() {
+                let verifier = crate::font::canonical::SealedTextVerifier::new(
+                    prepared.text.prepared_font_environment()?,
+                );
+                for op in &ops {
+                    if let DrawOp::Text {
+                        placed,
+                        fonts: None,
+                    } = op
+                    {
+                        verifier.validate_measured(&placed.plan).map_err(|error| {
+                            Error::from(error).with_prefix("frozen text capture")
+                        })?;
+                    }
+                }
+                Some(verifier.retain_fonts().map_err(Error::from)?)
+            } else {
+                None
+            };
+            let (origin_css, out_size) = match viewport {
+                StandaloneViewport::BorrowedPanel(clip) => {
+                    if crate::elements::drawn::compute_clipped_ink_bounds(
+                        &ops,
+                        &[],
+                        frame.figure_height,
+                    )
+                    .is_none()
+                    {
+                        return Ok(FixedSource::Empty);
+                    }
+                    (
+                        (clip.x0, frame.figure_height - clip.y1),
+                        (clip.x1 - clip.x0, clip.y1 - clip.y0),
+                    )
+                }
+                StandaloneViewport::Explicit(vp) => {
+                    ((vp.left(), vp.top()), (vp.width(), vp.height()))
+                }
+                StandaloneViewport::TightInk => {
+                    let Some(bounds) = crate::elements::drawn::compute_clipped_ink_bounds(
+                        &ops,
+                        &[],
+                        frame.figure_height,
+                    ) else {
+                        return Ok(FixedSource::Empty);
+                    };
+                    (
+                        (bounds.left(), bounds.top()),
+                        (bounds.width(), bounds.height()),
+                    )
+                }
+            };
+            let out = crate::elements::drawn::render_ops_to_output(
+                &ops,
+                origin_css,
+                out_size,
+                frame.figure_height,
+                sealed_fonts.as_ref(),
+            )?;
+            Ok(FixedSource::Frozen(out))
+        },
+    )?;
+    Ok(frozen.plan().clone())
 }
 
 fn replay_added_ops(items: &[MeasuredAddedOp], backend: &mut dyn Backend) -> Result<()> {
@@ -1144,58 +1862,7 @@ fn apply_authored_element_override(
                 }
             }
         }
-        if let ElementKind::Text { ref mut text } = el.kind {
-            if let Some(t) = &rec.text {
-                let _ = text.replace_from(t.clone());
-            }
-            if let Some(ts) = &rec.text_style {
-                text.edit_style(ts.clone());
-            }
-            if rec.text_color.is_some()
-                || rec.text_alpha.is_some()
-                || rec.font_size.is_some()
-                || rec.family.is_some()
-                || rec.weight.is_some()
-                || rec.line_height.is_some()
-            {
-                let base = text
-                    .get_style()
-                    .cloned()
-                    .unwrap_or_else(|| theme.typography.axes.tick_label.clone());
-                text.edit_style(crate::elements::primary_emit::apply_text_theme_override(
-                    &base, &rec,
-                ));
-            }
-            if let Some(tl) = &rec.text_layout {
-                text.edit_layout(tl.clone());
-            }
-            if let Some(rot) = rec.rotation {
-                if let Ok(tr) = crate::text::TextRotation::degrees(rot) {
-                    let mut tl = text
-                        .get_layout()
-                        .cloned()
-                        .unwrap_or(crate::text::TextLayout::EMPTY);
-                    tl.edit_instructions().orientation =
-                        Some(crate::text::TextOrientation::fixed(tr));
-                    text.edit_layout(tl);
-                }
-            }
-            if let Some(ta) = rec.text_anchor {
-                el.anchor = Some(ta);
-            }
-            if let Some((dx, dy)) = rec.text_offset {
-                if let Ok(off) =
-                    crate::text::TextOffset::new(dx, dy, crate::text::TextOffsetFrame::Screen)
-                {
-                    let mut tl = text
-                        .get_layout()
-                        .cloned()
-                        .unwrap_or(crate::text::TextLayout::EMPTY);
-                    tl.edit_instructions().offset = Some(off);
-                    text.edit_layout(tl);
-                }
-            }
-        }
+        apply_text_record_to_element(el, &rec, Some(theme));
     }
     if let ElementKind::Group { children } = &mut el.kind {
         for c in children {
@@ -1333,7 +2000,6 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "records lightweight DrawnEntry fragments (and exact picking shapes when enabled) alongside canonical DrawOp emission"
 )]
 fn emit_authored_layer_captured(
@@ -1352,19 +2018,7 @@ fn emit_authored_layer_captured(
     capturing_picks: bool,
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
-    let mut base_tf = layer.transform.clone().unwrap_or_else(|| {
-        if frame.projection.is_some() {
-            Transform2D::data()
-        } else {
-            Transform2D::local()
-        }
-    });
-    if let Some(ax) = &layer.x_axis {
-        base_tf = base_tf.x_axis(ax.clone());
-    }
-    if let Some(ay) = &layer.y_axis {
-        base_tf = base_tf.y_axis(ay.clone());
-    }
+    let base_tf = layer_base_transform(layer, frame.projection.is_some());
     let layer_start = ops.len();
     let clip_start = ops.len();
     let clipped = push_clip(&layer.clip, &base_tf, frame, panel_clip, ops);
@@ -1527,18 +2181,7 @@ fn emit_element_captured(
                 isolation,
             });
         }
-        let mut eff_tf = el.transform.clone().unwrap_or_else(|| {
-            if in_local_symbol {
-                Transform2D::local()
-            } else {
-                inherited_tf.clone()
-            }
-        });
-        if let Some((dx, dy)) = el.offset {
-            if el.at.is_none() {
-                eff_tf = eff_tf.after(Affine2D::translate(dx, dy)?);
-            }
-        }
+        let eff_tf = effective_element_transform(el, inherited_tf, in_local_symbol)?;
         let child_frame = if let Some((pt, at_tf)) = &el.at {
             if let Some((ax, ay)) = at_tf.resolve_css(*pt, frame) {
                 let (ox, oy) = el.offset.unwrap_or((0.0, 0.0));
@@ -2305,19 +2948,7 @@ fn emit_authored_layer(
     operation: Option<&crate::font::canonical::OperationContext>,
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
-    let mut base_tf = layer.transform.clone().unwrap_or_else(|| {
-        if frame.projection.is_some() {
-            Transform2D::data()
-        } else {
-            Transform2D::local()
-        }
-    });
-    if let Some(ax) = &layer.x_axis {
-        base_tf = base_tf.x_axis(ax.clone());
-    }
-    if let Some(ay) = &layer.y_axis {
-        base_tf = base_tf.y_axis(ay.clone());
-    }
+    let base_tf = layer_base_transform(layer, frame.projection.is_some());
     let clipped = push_clip(&layer.clip, &base_tf, frame, panel_clip, ops);
     let row_mask = build_split_mask(layer, facet_cell);
     let mut custom_ordinal = 0_usize;
@@ -2441,31 +3072,8 @@ fn emit_element(
         });
     }
 
-    let mut eff_tf = if let Some(tf) = &el.transform {
-        tf.clone()
-    } else if in_local_symbol {
-        Transform2D::local()
-    } else {
-        inherited_tf.clone()
-    };
-    if let Some((dx, dy)) = el.offset {
-        if el.at.is_none() {
-            eff_tf = eff_tf.after(Affine2D::translate(dx, dy)?);
-        }
-    }
-    let mut el_frame = *frame;
-    if let Some(sec_map) = frame.secondary_temporal {
-        if let Some(sec @ AxisRef::Secondary { .. }) = eff_tf.get_x_axis() {
-            if let Some(t) = sec_map.get(sec) {
-                el_frame.host_temporal[0] = Some(t);
-            }
-        }
-        if let Some(sec @ AxisRef::Secondary { .. }) = eff_tf.get_y_axis() {
-            if let Some(t) = sec_map.get(sec) {
-                el_frame.host_temporal[1] = Some(t);
-            }
-        }
-    }
+    let eff_tf = effective_element_transform(el, inherited_tf, in_local_symbol)?;
+    let el_frame = frame_with_secondary_temporal(frame, &eff_tf);
     let frame = &el_frame;
 
     // Apply element-level visual clip (in element's space unless clip has explicit transform).
@@ -3049,10 +3657,7 @@ fn emit_element(
         }
         ElementKind::Text { text } => {
             let content = text.as_str();
-            let mut style = theme.typography.axes.tick_label.clone();
-            if let Some(explicit) = text.get_style() {
-                style = explicit.clone();
-            }
+            let style = effective_text_style(text, theme).clone();
             let rotation = text
                 .get_layout()
                 .and_then(|tl| tl.instructions().orientation.as_ref())
@@ -3344,60 +3949,15 @@ fn emit_element(
             callback,
         } => {
             if let Some(layer) = layer {
-                let ord = *custom_ordinal;
-                *custom_ordinal += 1;
-                let facet_cache_key = facet_cell.map(|c| {
-                    if let Some(s) = c.get_single() {
-                        s.clone()
-                    } else if let Some((r, col)) = c.get_grid() {
-                        RawKey::Tuple(vec![r.clone(), col.clone()])
-                    } else {
-                        RawKey::from("")
-                    }
-                });
-                let cache_key = (layer.id.clone(), ord, facet_cache_key);
-                let cached = operation.and_then(|op| {
-                    op.custom_elements
-                        .lock()
-                        .ok()
-                        .and_then(|map| map.get(&cache_key).cloned())
-                });
-                let expanded = if let Some(list) = cached {
-                    list
-                } else {
-                    let n = layer.row_count().unwrap_or(0);
-                    let units = match custom_scope {
-                        CustomElementScope::Row => (0..n)
-                            .filter(|&i| row_allowed(i))
-                            .map(|i| (vec![i], row_group_key(layer, i)))
-                            .collect::<Vec<_>>(),
-                        CustomElementScope::Group => group_indices_with_keys(n, layer, row_mask),
-                    };
-                    let mut all_built = Vec::with_capacity(units.len());
-                    for (slots, gkey) in units {
-                        let unit_slot = (*custom_scope == CustomElementScope::Row)
-                            .then(|| slots.first().copied())
-                            .flatten();
-                        let unit_rid = unit_slot
-                            .and_then(|s| layer.source_rows.as_ref().and_then(|sr| sr.get(s)));
-                        let ctx = build_custom_context(*custom_scope, layer, slots, gkey.clone());
-                        let elems = callback.call(&ctx)?;
-                        all_built.push(crate::font::canonical::CachedCustomElementUnit {
-                            row_slot: unit_slot,
-                            row_id: unit_rid,
-                            group_key: unit_slot
-                                .and_then(|s| authored_row_group_key(layer, s))
-                                .or_else(|| gkey.map(crate::data::GroupKey::single)),
-                            elements: elems,
-                        });
-                    }
-                    if let Some(op) = operation {
-                        if let Ok(mut map) = op.custom_elements.lock() {
-                            map.insert(cache_key, all_built.clone());
-                        }
-                    }
-                    all_built
-                };
+                let expanded = expand_custom_element(
+                    layer,
+                    *custom_scope,
+                    callback,
+                    row_mask,
+                    facet_cell,
+                    operation,
+                    custom_ordinal,
+                )?;
                 for unit in &expanded {
                     let u_start = ops.len();
                     for child in &unit.elements {
@@ -4602,12 +5162,7 @@ fn emit_default_layer_text(
     let Some(text_col) = &layer.text else {
         return Ok(());
     };
-    let has_text_template_or_custom = layer.elements.iter().any(|e| match &e.kind {
-        ElementKind::Text { text } => text.as_str().is_empty(),
-        ElementKind::Custom { .. } => true,
-        _ => false,
-    });
-    if has_text_template_or_custom {
+    if has_text_template_or_custom(layer) {
         return Ok(());
     }
     let coords = resolve_xy_pairs(None, None, Some(layer), frame);

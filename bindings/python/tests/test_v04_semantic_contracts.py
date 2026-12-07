@@ -3005,3 +3005,222 @@ def test_round8_frozen_native_text_retains_source_fonts_and_semantics():
     assert vb is not None and vb.width > 5.0 and vb.height > 5.0
     hits = frame.hit_test(vb.left + vb.width * 0.5, vb.top + vb.height * 0.5, radius=6.0)
     assert any(h.element is not None and h.element.reference == frozen_refs[0] for h in hits)
+
+
+def test_round9_fresh_native_text_compose_plan_recipe_callbacks_and_readback() -> None:
+    import gc
+    from xml.etree import ElementTree as ET
+
+    from lichtung_plot.composition import CompositionPlan, Placement
+    from lichtung_plot.coordinates import DataClip
+    from lichtung_plot.elements import ElementRole, Path2D
+    from lichtung_plot.errors import CancelledError
+    from lichtung_plot.layout import PanelPath, Rect
+    from lichtung_plot.operation import CancelToken
+    from lichtung_plot.theme import TextTheme
+
+    def svg_texts(output):
+        root = ET.fromstring(output.encode("svg", preserve_text=True))
+        return [
+            (
+                "".join(node.itertext()),
+                node.attrib.get("font-family", ""),
+                node.attrib.get("font-size", ""),
+                node.attrib.get("fill", ""),
+            )
+            for node in root.iter("{http://www.w3.org/2000/svg}text")
+        ]
+
+    base = lp.Drawing().size(230, 140).render()
+    blank_png = base.encode("png", scale=1)
+
+    # 1. Fresh plain Element.text across add, Canvas.panel, reserved slot, compose (at/anchor/box/viewport).
+    e = Element.text("Fresh text").transform("figure_px")
+    assert any(t == "Fresh text" for t, *_ in svg_texts(lp.Drawing().size(230, 140).add(e).render()))
+    assert any(t == "Fresh text" for t, *_ in svg_texts(lp.Canvas.grid(1, 1).panel(0, 0, e).render()))
+    slot_canvas = (
+        lp.Canvas.grid(1, 1)
+        .size(230, 140)
+        .reserve(0, 0, min_width=120, min_height=60)
+        .panel(Placement(e, slot=(0, 0)))
+        .render()
+    )
+    assert any(t == "Fresh text" for t, *_ in svg_texts(slot_canvas))
+    comp = base.compose(e, at=(100, 70), anchor="center")
+    assert any(t == "Fresh text" for t, *_ in svg_texts(comp))
+    assert b"<text" not in comp.encode("svg", preserve_text=False)
+    assert comp.encode("png", scale=1) != blank_png
+
+    vp_group = Element.group(
+        [Element.text("Boxed label").at((40, 15), transform="local")]
+    ).viewport(Rect(0, 0, 80, 30))
+    comp_box = base.compose(vp_group, box=(20, 20, 160, 60))
+    assert any(t == "Boxed label" for t, *_ in svg_texts(comp_box))
+    assert comp_box.encode("png", scale=1) != blank_png
+
+    # 2. Detached read_element (explicit style & edit_elements override) after source GC.
+    serif_theme = TextTheme(
+        family="serif",
+        font_size=14.0,
+        color=lp.Color(20, 40, 60),
+        weight="normal",
+        line_height=1.2,
+    )
+    src = (
+        lp.Drawing()
+        .size(230, 140)
+        .add(Element.text(lp.Text("Read text", style=serif_theme)).transform("figure_px").offset(60, 40), name="t1")
+        .add(Element.text("Edited text").transform("figure_px").offset(60, 80), name="t2")
+    )
+    r1 = src.elements(parent=src.element_ref("t1"), role=ElementRole.TEXT)[0]
+    r2 = src.elements(parent=src.element_ref("t2"), role=ElementRole.TEXT)[0]
+    src.edit_elements(r2, family="monospace", font_size=16.0, text_color=lp.Color(180, 30, 20))
+    snap1 = src.read_element(r1)
+    snap2 = src.read_element(r2)
+    del src
+    gc.collect()
+
+    comp_read = base.compose([Placement(snap1, at=(10, 10)), Placement(snap2, at=(10, 10))])
+    info = {t: (fam, sz, fill) for t, fam, sz, fill in svg_texts(comp_read)}
+    assert info["Read text"] == ("serif", "14", "#14283C")
+    assert info["Edited text"] == ("monospace", "16", "#B41E14")
+    assert b"<text" not in comp_read.encode("svg", preserve_text=False)
+    assert comp_read.encode("png", scale=1) != blank_png
+
+    # 3. Element.custom (per="row" and per="group") producing native text: once per unit,
+    #    zero on subsequent encodes, exact exception propagation, and CancelToken support.
+    row_calls: list[tuple[int, ...]] = []
+
+    def row_label(ctx):
+        row_calls.append(ctx.row_slots)
+        return (
+            Element.text(lp.Text(f"Row {ctx.row_slots[0]}", style=serif_theme))
+            .transform("figure_px")
+            .offset(30, 25 + 30 * ctx.row_slots[0])
+        )
+
+    row_layer = Layer(Element.custom(per="row", build=row_label), x=[1.0, 2.0], y=[3.0, 4.0])
+    assert row_calls == []
+    comp_rows = base.compose(row_layer, at=(10, 10))
+    assert {t for t, *_ in svg_texts(comp_rows)} >= {"Row 0", "Row 1"}
+    assert row_calls == [(0,), (1,)]
+    assert comp_rows.encode("png", scale=1) != blank_png
+    assert b"<text" not in comp_rows.encode("svg", preserve_text=False)
+    _ = comp_rows.encode("svg", preserve_text=True)
+    assert row_calls == [(0,), (1,)]
+
+    grp_calls: list[object] = []
+
+    def grp_label(ctx):
+        grp_calls.append(ctx.group)
+        return Element.text(f"Group {ctx.group}").transform("figure_px").offset(50, 40)
+
+    grp_layer = Layer(
+        Element.custom(per="group", build=grp_label),
+        x=[1.0, 2.0, 3.0],
+        y=[4.0, 5.0, 6.0],
+        group=["male", "female", "female"],
+    )
+    comp_grp = base.compose(grp_layer, at=(0, 0))
+    assert grp_calls == ["male", "female"]
+    assert {t for t, *_ in svg_texts(comp_grp)} >= {"Group male", "Group female"}
+    _ = comp_grp.encode("png", scale=1)
+    assert grp_calls == ["male", "female"]
+
+    def boom(ctx):
+        raise RuntimeError("custom text boom")
+
+    with pytest.raises(RuntimeError, match="custom text boom"):
+        base.compose(Layer(Element.custom(per="row", build=boom), x=[1.0], y=[2.0]), at=(0, 0))
+
+    token = CancelToken()
+    mid_calls: list[tuple[int, ...]] = []
+
+    def cancel_after_first(ctx):
+        mid_calls.append(ctx.row_slots)
+        token.cancel()
+        return Element.text(f"Row {ctx.row_slots[0]}")
+
+    with pytest.raises(CancelledError):
+        base.compose(
+            Layer(Element.custom(per="row", build=cancel_after_first), x=[1.0, 2.0], y=[3.0, 4.0]),
+            at=(0, 0),
+            cancel=token,
+        )
+    assert mid_calls == [(0,)]
+
+    # 4. CompositionPlan and Recipe native binding round-trip + borrowed multi-panel projection.
+    plan = CompositionPlan(base, [Placement(e, at=(100, 70), anchor="center")])
+    assert any(t == "Fresh text" for t, *_ in svg_texts(plan.compose()))
+    rec = plan.get_recipe()
+    bind_map = {}
+    for b in rec.bindings():
+        if "native" in b.name:
+            bind_map[b.name] = Element.text(lp.Text("Recipe serif", style=serif_theme)).transform("local")
+        else:
+            bind_map[b.name] = base
+    rebuilt = rec.composition(bind_map).compose()
+    assert any(t == "Recipe serif" and fam == "serif" for t, fam, *_ in svg_texts(rebuilt))
+
+    grid_out = (
+        lp.Canvas.grid(1, 2)
+        .size(320, 150)
+        .panel(0, 0, lp.scatter(x=[0.0, 1.0], y=[0.0, 1.0]))
+        .panel(0, 1, lp.scatter(x=[0.0, 10.0], y=[0.0, 20.0]))
+        .render()
+    )
+    peak = Element.text("Peak").at((5.0, 10.0), transform="data")
+    assert any(
+        t == "Peak"
+        for t, *_ in svg_texts(
+            grid_out.compose(peak, at=(0, 0), projection_from=PanelPath.root().panel(0, 1))
+        )
+    )
+
+    # 5. Failed missing author font vs valid frozen fragment; clip/opacity & known-empty behavior.
+    frozen_src = lp.Drawing().size(200, 100).add(
+        Element.text(lp.Text("Kept frozen", style=serif_theme)).transform("figure_px").offset(60, 40),
+        name="kept",
+    )
+    kept_piece = frozen_src.render().drawn_element(frozen_src.element_ref("kept"))
+    bad_theme = TextTheme(
+        family="LichtungDefinitelyMissingFont999",
+        font_size=14.0,
+        color=lp.Color(0, 0, 0),
+        weight="normal",
+        line_height=1.2,
+    )
+    with pytest.raises(lp.RenderError):
+        base.compose(Element.text(lp.Text("Bad", style=bad_theme)).transform("local"), at=(20, 20))
+    mono_theme = TextTheme(
+        family="monospace",
+        font_size=13.0,
+        color=lp.Color(10, 80, 40),
+        weight="normal",
+        line_height=1.2,
+    )
+    mixed = base.compose(
+        Element.group(
+            [
+                Element.frozen(kept_piece),
+                Element.text(lp.Text("Fresh mono", style=mono_theme))
+                .transform("figure_px")
+                .offset(60, 80)
+                .opacity(0.7),
+            ]
+        ),
+        at=(10, 10),
+    )
+    mixed_entries = {t: fam for t, fam, *_ in svg_texts(mixed)}
+    assert mixed_entries["Kept frozen"] == "serif"
+    assert mixed_entries["Fresh mono"] == "monospace"
+    assert b'opacity="0.7"' in mixed.encode("svg", preserve_text=True)
+
+    clipped_out = (
+        Element.text("Gone")
+        .transform("local")
+        .clip(DataClip.path(Path2D.rect(500, 500, 5, 5)))
+    )
+    comp_empty = base.compose(clipped_out, at=(600, 600), expand_canvas=True)
+    assert comp_empty.width == pytest.approx(230.0)
+    assert comp_empty.height == pytest.approx(140.0)

@@ -386,25 +386,11 @@ pub(super) fn complete_plot_root<'src>(
         &crate::layout::ComponentAddress::root(),
         prepared_stage,
     )?;
-    let text_topology = crate::layout::PreparedTextCensus::structural_address_count(&requirements)
-        .map_err(|error| Error::from(error).with_prefix("prepared text census"))?;
-    let mut scalar_presence = prepared_stage.reserve_scalar_presence_map()?;
-    let mut census = crate::layout::PreparedTextCensus::materialize(
+    let census = text.prepare_font_environment_from_requirements(
         requirements,
-        Some(prepared_stage),
-        Some(&mut scalar_presence),
-    )
-    .map_err(|error| Error::from(error).with_prefix("prepared text census"))?;
-    if census.counts.structural_addresses != text_topology {
-        return Err(Error::Render(
-            format!(
-                "prepared text topology counted {text_topology} addresses but materialized {}",
-                census.counts.structural_addresses
-            )
-            .into(),
-        ));
-    }
-    text.prepare_font_environment_from_census(&mut census, scalar_presence, prepared_stage)?;
+        prepared_stage,
+        "prepared text census",
+    )?;
     // Scientific preparation and the font census are complete. No
     // parent width has been allocated when these summaries are retained.
     crate::layout::interior::InteriorRoute::classify(source.kind()).validate(source)?;

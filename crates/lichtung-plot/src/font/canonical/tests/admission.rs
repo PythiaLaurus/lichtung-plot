@@ -1189,3 +1189,333 @@ fn linux_frozen_drawn_text_survives_deleted_and_replaced_same_family_font_files(
         .unwrap();
     assert!(status.success());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    clippy::cast_precision_loss,
+    reason = "isolated subprocess verifies zero font discovery for frozen/geometry standalone compose, missing-font rejection, distinct family preparation, same-family V1/V2 byte isolation, and once-per-row custom callbacks"
+)]
+fn linux_standalone_compose_canonical_text_lifecycle_and_zero_discovery_for_frozen_or_geometry() {
+    use crate::composition::Placement;
+    use crate::coordinates::Transform2D;
+    use crate::elements::{CustomElementCallback, CustomElementScope, Element, Layer, Overlay};
+    use crate::layout::PlacePoint;
+    use crate::output::Format;
+    use crate::text::TextWeight;
+    use crate::theme::TextTheme;
+    use crate::Text;
+    use std::fs;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    const CHILD: &str = "LICHTUNG_TEST_STANDALONE_FONT_CHILD";
+    const HOST_FAMILY: &str = "LichtungHostSans";
+    const FAMILY: &str = "LichtungComposeEphemeral";
+    const ALT_FAMILY: &str = "LichtungComposeAltSerif";
+
+    if let Ok(dir) = std::env::var(CHILD) {
+        let dir = std::path::PathBuf::from(dir);
+        let fonts_dir = dir.join("fonts");
+        let font_path = fonts_dir.join("ephemeral.ttf");
+        let v1_bytes = fs::read(dir.join("v1.ttf")).unwrap();
+        let v2_bytes = fs::read(dir.join("v2.ttf")).unwrap();
+        let alt_bytes = fs::read(fonts_dir.join("alt_serif.ttf")).unwrap();
+        let host_bytes = fs::read(fonts_dir.join("host_sans.ttf")).unwrap();
+        let v1_sha: [u8; 32] = sha2::Sha256::digest(&v1_bytes).into();
+        let v2_sha: [u8; 32] = sha2::Sha256::digest(&v2_bytes).into();
+        let alt_sha: [u8; 32] = sha2::Sha256::digest(&alt_bytes).into();
+        let host_sha: [u8; 32] = sha2::Sha256::digest(&host_bytes).into();
+
+        let make_styled = |family: &str, label: &str, x: f64, y: f64| {
+            let style = TextTheme::new(
+                named_stack(&[family]),
+                crate::Color::rgb(20, 40, 60),
+                14.0,
+                TextWeight::Normal,
+                1.2,
+            )
+            .unwrap();
+            Element::text(Text::new(label).style(style))
+                .transform(Transform2D::figure_px())
+                .offset(x, y)
+                .unwrap()
+        };
+
+        // 1. Freeze both a base Output and a DrawnElement backed by ephemeral.ttf V1, then delete V1.
+        fs::write(&font_path, &v1_bytes).unwrap();
+        let (base_v1, piece_v1) = {
+            let src = crate::Drawing::new()
+                .size(240, 140)
+                .add_with(
+                    make_styled(FAMILY, "Frozen V1", 80.0, 35.0),
+                    Overlay::default().name("v1"),
+                )
+                .unwrap();
+            let eref = src.element_ref("v1").unwrap();
+            let out = src.render().unwrap();
+            let piece = out.drawn_element(&eref).unwrap();
+            (out, piece)
+        };
+        fs::remove_file(&font_path).unwrap();
+
+        // 2. Pure geometry, frozen fragments, hidden/empty text, and geometry-only custom layers
+        //    must perform ZERO font discovery and must never reopen ephemeral.ttf.
+        super::loading::reset_observations();
+        FONT_DISCOVERY_CALLS.with(|c| c.set(0));
+        let geom_calls = Arc::new(AtomicUsize::new(0));
+        let geom_calls_cb = Arc::clone(&geom_calls);
+        let piece_for_cb = piece_v1.clone();
+        let geom_custom = Layer::new([Element::custom(
+            CustomElementScope::Row,
+            CustomElementCallback::new(move |_ctx| {
+                geom_calls_cb.fetch_add(1, Ordering::SeqCst);
+                Ok(vec![
+                    Element::rect(0.0, 0.0, 12.0, 8.0)?,
+                    Element::frozen(piece_for_cb.clone()),
+                ])
+            }),
+        )])
+        .x(crate::NumericValues::new("x", [1.0, 2.0]))
+        .unwrap()
+        .y(crate::NumericValues::new("y", [3.0, 4.0]))
+        .unwrap();
+        let _ = base_v1
+            .compose([
+                Placement::at(
+                    Element::rect(0.0, 0.0, 20.0, 10.0).unwrap(),
+                    PlacePoint::xy(10.0, 10.0).unwrap(),
+                )
+                .unwrap(),
+                Placement::at(piece_v1.clone(), PlacePoint::xy(20.0, 40.0).unwrap()).unwrap(),
+                Placement::at(
+                    Element::group([Element::frozen(piece_v1.clone())]),
+                    PlacePoint::xy(20.0, 60.0).unwrap(),
+                )
+                .unwrap(),
+                Placement::at(
+                    make_styled(FAMILY, "Hidden V1", 50.0, 50.0).visible(false),
+                    PlacePoint::xy(10.0, 10.0).unwrap(),
+                )
+                .unwrap(),
+                Placement::at(Element::text(""), PlacePoint::xy(10.0, 10.0).unwrap()).unwrap(),
+                Placement::at(geom_custom, PlacePoint::xy(0.0, 0.0).unwrap()).unwrap(),
+            ])
+            .unwrap();
+        assert_eq!(geom_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            FONT_DISCOVERY_CALLS.with(std::cell::Cell::get),
+            0,
+            "purely frozen, hidden, empty, or geometry-only standalone compose must not discover fonts"
+        );
+        assert!(super::loading::observations()
+            .materialized
+            .iter()
+            .all(|(p, _)| p.file_name().and_then(|n| n.to_str()) != Some("ephemeral.ttf")));
+
+        // 3. Fresh authored text requesting deleted family must fail canonical font preflight,
+        //    even alongside a valid frozen fragment, without invalidating base_v1.
+        assert!(base_v1
+            .compose([Placement::at(
+                make_styled(FAMILY, "Missing V1", 80.0, 80.0),
+                PlacePoint::xy(10.0, 10.0).unwrap(),
+            )
+            .unwrap()])
+            .is_err());
+        assert!(base_v1
+            .compose([Placement::at(
+                Element::group([
+                    Element::frozen(piece_v1.clone()),
+                    make_styled(FAMILY, "Missing V1", 80.0, 80.0),
+                ]),
+                PlacePoint::xy(10.0, 10.0).unwrap(),
+            )
+            .unwrap()])
+            .is_err());
+
+        // 4. Fresh text with a distinct installed family prepares once independently of base_v1
+        //    and preserves both base V1 (500x700) and fresh alt_serif (250x550) glyph outlines.
+        super::loading::reset_observations();
+        FONT_DISCOVERY_CALLS.with(|c| c.set(0));
+        let comp_alt = base_v1
+            .compose([Placement::at(
+                make_styled(ALT_FAMILY, "Fresh alt", 0.0, 0.0),
+                PlacePoint::xy(100.0, 80.0).unwrap(),
+            )
+            .unwrap()])
+            .unwrap();
+        assert_eq!(FONT_DISCOVERY_CALLS.with(std::cell::Cell::get), 1);
+        assert!(super::loading::observations()
+            .materialized
+            .iter()
+            .all(|(p, _)| p.file_name().and_then(|n| n.to_str()) != Some("ephemeral.ttf")));
+        let preserved = String::from_utf8(
+            comp_alt
+                .output()
+                .encode(Format::svg().preserve_text(true))
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(preserved.contains("Frozen V1") && preserved.contains("Fresh alt"));
+        FONT_OUTLINE_GLYPHS.with(|g| g.borrow_mut().clear());
+        let outlined =
+            String::from_utf8(comp_alt.output().encode(Format::svg()).unwrap().to_vec()).unwrap();
+        assert!(!outlined.contains("<text"));
+        assert!(outlined.contains("M0 0L500 0L500 700L0 700L0 0Z"));
+        assert!(outlined.contains("M0 0L250 0L250 550L0 550L0 0Z"));
+        FONT_OUTLINE_GLYPHS.with(|glyphs| {
+            let glyphs = glyphs.borrow();
+            assert!(glyphs.iter().any(|(id, _)| id.sha256 == v1_sha));
+            assert!(glyphs.iter().any(|(id, _)| id.sha256 == alt_sha));
+            assert!(glyphs.iter().all(|(id, _)| id.sha256 != host_sha));
+        });
+        assert!(!comp_alt.output().encode(Format::png()).unwrap().is_empty());
+        assert_eq!(FONT_DISCOVERY_CALLS.with(std::cell::Cell::get), 1);
+
+        // 5. Custom callback returning native text runs once per actual row (cached from census
+        //    into measure/emission), discovers fonts once, and does zero work on subsequent encodes.
+        let cb_calls = Arc::new(AtomicUsize::new(0));
+        let cb_calls_inner = Arc::clone(&cb_calls);
+        let alt_layer = Layer::new([Element::custom(
+            CustomElementScope::Row,
+            CustomElementCallback::new(move |ctx| {
+                let slot = ctx.row_slots[0];
+                cb_calls_inner.fetch_add(1, Ordering::SeqCst);
+                let style = TextTheme::new(
+                    named_stack(&[ALT_FAMILY]),
+                    crate::Color::rgb(20, 40, 60),
+                    14.0,
+                    TextWeight::Normal,
+                    1.2,
+                )
+                .unwrap();
+                Ok(vec![Element::text(
+                    Text::new(format!("Row {slot}")).style(style),
+                )
+                .transform(Transform2D::figure_px())
+                .offset(40.0, 30.0 + 30.0 * slot as f64)?])
+            }),
+        )])
+        .x(crate::NumericValues::new("x", [1.0, 2.0]))
+        .unwrap()
+        .y(crate::NumericValues::new("y", [3.0, 4.0]))
+        .unwrap();
+        FONT_DISCOVERY_CALLS.with(|c| c.set(0));
+        let comp_cb = base_v1
+            .compose([Placement::at(alt_layer, PlacePoint::xy(10.0, 10.0).unwrap()).unwrap()])
+            .unwrap();
+        assert_eq!(cb_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(FONT_DISCOVERY_CALLS.with(std::cell::Cell::get), 1);
+        let cb_svg = String::from_utf8(
+            comp_cb
+                .output()
+                .encode(Format::svg().preserve_text(true))
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(cb_svg.contains("Row 0") && cb_svg.contains("Row 1"));
+        assert!(!comp_cb.output().encode(Format::svg()).unwrap().is_empty());
+        assert!(!comp_cb.output().encode(Format::png()).unwrap().is_empty());
+        assert_eq!(cb_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(FONT_DISCOVERY_CALLS.with(std::cell::Cell::get), 1);
+
+        // 6. Install V2 under the exact same family name as deleted V1; compose a mixed Group of
+        //    frozen V1 + fresh V2, delete V2 on disk, and verify both distinct glyph outlines survive.
+        fs::write(&font_path, &v2_bytes).unwrap();
+        let blank_base = crate::Drawing::new().size(240, 140).render().unwrap();
+        let comp_same_family = blank_base
+            .compose([Placement::at(
+                Element::group([
+                    Element::frozen(piece_v1),
+                    make_styled(FAMILY, "Fresh V2", 80.0, 90.0),
+                ]),
+                PlacePoint::xy(10.0, 10.0).unwrap(),
+            )
+            .unwrap()])
+            .unwrap();
+        fs::remove_file(&font_path).unwrap();
+        super::loading::reset_observations();
+        FONT_DISCOVERY_CALLS.with(|c| c.set(0));
+        FONT_OUTLINE_GLYPHS.with(|g| g.borrow_mut().clear());
+        let same_preserved = String::from_utf8(
+            comp_same_family
+                .output()
+                .encode(Format::svg().preserve_text(true))
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(same_preserved.contains("Frozen V1") && same_preserved.contains("Fresh V2"));
+        let same_outlined = String::from_utf8(
+            comp_same_family
+                .output()
+                .encode(Format::svg())
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(!same_outlined.contains("<text"));
+        assert!(same_outlined.contains("M0 0L500 0L500 700L0 700L0 0Z"));
+        assert!(same_outlined.contains("M0 0L300 0L300 450L0 450L0 0Z"));
+        assert!(!same_outlined.contains("M0 0L400 0L400 600L0 600L0 0Z"));
+        FONT_OUTLINE_GLYPHS.with(|glyphs| {
+            let glyphs = glyphs.borrow();
+            assert!(glyphs.iter().any(|(id, _)| id.sha256 == v1_sha));
+            assert!(glyphs.iter().any(|(id, _)| id.sha256 == v2_sha));
+            assert!(glyphs.iter().all(|(id, _)| id.sha256 != host_sha));
+        });
+        assert!(!comp_same_family
+            .output()
+            .encode(Format::png())
+            .unwrap()
+            .is_empty());
+        assert_eq!(FONT_DISCOVERY_CALLS.with(std::cell::Cell::get), 0);
+        assert!(super::loading::observations()
+            .materialized
+            .iter()
+            .all(|(p, _)| p.file_name().and_then(|n| n.to_str()) != Some("ephemeral.ttf")));
+        return;
+    }
+
+    let mut coverage: Vec<char> = "Frozen V1Fresh V2HiddenMissingaltRow 01".chars().collect();
+    coverage.sort_unstable();
+    coverage.dedup();
+    let mut host_cov: Vec<char> = " 0123456789-.+eE\u{2212}\u{00d7}\u{202f}".chars().collect();
+    host_cov.sort_unstable();
+    host_cov.dedup();
+    let host_font = build_test_font_with_box_glyph(HOST_FAMILY, &host_cov, 400, 600);
+    let v1 = build_test_font_with_box_glyph(FAMILY, &coverage, 500, 700);
+    let v2 = build_test_font_with_box_glyph(FAMILY, &coverage, 300, 450);
+    let alt = build_test_font_with_box_glyph(ALT_FAMILY, &coverage, 250, 550);
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("fonts")).unwrap();
+    fs::write(dir.path().join("fonts/host_sans.ttf"), host_font).unwrap();
+    fs::write(dir.path().join("fonts/alt_serif.ttf"), alt).unwrap();
+    fs::write(dir.path().join("v1.ttf"), v1).unwrap();
+    fs::write(dir.path().join("v2.ttf"), v2).unwrap();
+    let config = dir.path().join("fonts.conf");
+    fs::write(
+        &config,
+        format!(
+            "<fontconfig><dir>{}</dir><alias><family>sans-serif</family><prefer><family>{HOST_FAMILY}</family></prefer></alias></fontconfig>",
+            dir.path().join("fonts").display()
+        ),
+    )
+    .unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "font::canonical::tests::admission::linux_standalone_compose_canonical_text_lifecycle_and_zero_discovery_for_frozen_or_geometry",
+            "--nocapture",
+        ])
+        .env(CHILD, dir.path())
+        .env("FONTCONFIG_FILE", config)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
