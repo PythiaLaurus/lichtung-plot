@@ -198,7 +198,11 @@ if TYPE_CHECKING:
         | tuple[_native.Duration | None, ...]
     )
     _TemporalValues: TypeAlias = _native.DateValues | _native.TimeValues | _native.DurationValues
-    _NumericInput: TypeAlias = _NativeNumericColumn | _NativeTemporalColumn | _Array | _Series | _SingleColumn | _native.NumericValues | _TemporalValues | _native.AxisValues
+    _DirectNumericColumn: TypeAlias = (
+        _NativeNumericColumn | _Array | _Series | _native.NumericValues | _native.AxisValues
+    )
+    _NumericColumnInput: TypeAlias = _DirectNumericColumn | _SingleColumn
+    _NumericInput: TypeAlias = _NumericColumnInput | _NativeTemporalColumn | _TemporalValues
     _NumericRectangle: TypeAlias = (
         _NativeNumericRectangle | _Array | _Table | ColumnsSelector
     )
@@ -2150,7 +2154,7 @@ class Scatter(
 
     def point_size(
         self,
-        values: _NumericInput,
+        values: _NumericColumnInput,
         scale: SizeScale | None = None,
         *,
         name: str = "Size",
@@ -2174,10 +2178,10 @@ class Scatter(
         self,
         fixed: Color | None = None,
         *,
-        numeric: str | Sequence[float | None] | None = None,
-        categories: str | Sequence[str | None] | None = None,
+        numeric: _NumericColumnInput | None = None,
+        categories: _CategoryInput | None = None,
         colors: Sequence[Color] | None = None,
-        components: Sequence[object] | None = None,
+        components: Sequence[_NumericColumnInput] | None = None,
         scale: _native.ComponentColorScale | None = None,
         unit: str | None = None,
         units: Sequence[str | None] | None = None,
@@ -2306,7 +2310,7 @@ class Line(
 
     def line_width(
         self,
-        values: _NumericInput,
+        values: _NumericColumnInput,
         scale: WidthScale | None = None,
         *,
         name: str = "Width",

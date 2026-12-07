@@ -392,16 +392,7 @@ impl PyColorChannel {
     #[staticmethod]
     #[pyo3(signature = (values, *, unit=None, name="color"))]
     fn numeric(values: &Bound<'_, PyAny>, unit: Option<String>, name: &str) -> PyResult<Self> {
-        let nv = if let Ok(v) = values.extract::<PyRef<'_, PyNumericValues>>() {
-            v.native.clone()
-        } else {
-            let raw = callbacks::sequence_with_messages::<Option<f64>>(
-                values,
-                "numeric color values must not be str",
-                "numeric color values must be a sequence of floats or None",
-            )?;
-            core::NumericValues::nullable(name, raw)
-        };
+        let nv = crate::input::direct_numeric(values, name, "point color")?;
         let mut ch = ColorChannel::numeric(nv);
         if let Some(u) = unit {
             ch = ch.unit(u);
@@ -438,9 +429,9 @@ impl PyColorChannel {
         units: Option<Vec<Option<String>>>,
         names: Option<Vec<String>>,
     ) -> PyResult<Self> {
-        if values.is_instance_of::<PyString>() {
+        if values.is_instance_of::<PyString>() || values.is_instance_of::<pyo3::types::PyBytes>() {
             return Err(PyTypeError::new_err(
-                "ColorChannel.components expects a sequence of numeric variables, not str",
+                "ColorChannel.components expects a sequence of numeric variables, not str or bytes",
             ));
         }
         let (scale_native, scale_roots) = scale.snapshot(py)?;
@@ -453,17 +444,11 @@ impl PyColorChannel {
                 .and_then(|v| v.get(idx))
                 .cloned()
                 .unwrap_or_else(|| format!("component_{idx}"));
-            let nv = if let Ok(v) = item.extract::<PyRef<'_, PyNumericValues>>() {
-                v.native.clone()
-            } else {
-                let raw = callbacks::sequence_with_messages::<Option<f64>>(
-                    &item,
-                    "component color values must not be str",
-                    "component color values must be a sequence of floats or None",
-                )?;
-                core::NumericValues::nullable(col_name, raw)
-            };
-            cols.push(nv);
+            cols.push(crate::input::direct_numeric(
+                &item,
+                &col_name,
+                "point color",
+            )?);
         }
         let mut ch = ColorChannel::components(cols, scale_native).map_err(native_error)?;
         if let Some(u) = units {

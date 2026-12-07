@@ -22,9 +22,11 @@ pub(crate) use alpha::{
 };
 pub(crate) use binding::{scatter, source_rows, source_rows_cells};
 pub(crate) use channels::{
-    column_labels, estimate_status, estimate_status_boolean, estimate_status_categorical, group,
-    group_cells, group_columns, highlight_cells, hue, hue_cells, hue_columns, series, series_cells,
-    series_columns, x_labels, y_labels,
+    column_labels, direct_numeric, estimate_status, estimate_status_boolean,
+    estimate_status_categorical, group, group_cells, group_columns, highlight_cells, hue,
+    hue_cells, hue_columns, line_width, point_color_categorical, point_color_components,
+    point_color_numeric, point_size, series, series_cells, series_columns, x_labels, y_labels,
+    LayerBinder,
 };
 pub(crate) use columns::bootstrap_units;
 pub(crate) use facets::{
@@ -151,8 +153,6 @@ pub(crate) struct InputRoots {
     field_keys: std::collections::BTreeMap<String, std::sync::Arc<(RawKey, String)>>,
 }
 
-pub(crate) type ResolvedCategory = (CategoryValues, InputRoots, Vec<(String, String)>);
-
 impl InputRoots {
     pub(crate) fn from_source_opt(data: Option<&Bound<'_, PyAny>>) -> Self {
         Self {
@@ -183,31 +183,84 @@ impl InputRoots {
         }
     }
 
-    /// Resolve a categorical `split` argument strictly against `self.source` when passed
-    /// a string column name (never consulting another plot's data source!), or adopt an
-    /// explicit sequence/Series/ndarray vector verbatim.
+    /// Resolve a categorical `split` argument strictly against `self.source` (never
+    /// consulting another plot's data source!), using the shared selector protocol for
+    /// 2D NumPy / pandas / Polars tables, or snapshot an explicit direct vector verbatim.
     pub(crate) fn resolve_category_strict(
         &self,
         value: &Bound<'_, PyAny>,
         role: &'static str,
     ) -> PyResult<CategoryValues> {
-        self.resolve_category_strict_with_aliases(value, role)
-            .map(|(cv, _, _)| cv)
-    }
-
-    pub(crate) fn resolve_category_strict_with_aliases(
-        &self,
-        value: &Bound<'_, PyAny>,
-        role: &'static str,
-    ) -> PyResult<ResolvedCategory> {
         let py = value.py();
-        let target = if let Ok(col_name) = value.extract::<&str>() {
-            let Some(src) = self.source.as_ref() else {
+        if binding::direct_container(value)? {
+            let mut staged = self.stage(py)?;
+            let mut aliases = Vec::new();
+            let scalar = columns::Scalar::prepare(
+                None,
+                value,
+                array::Role::Category,
+                role,
+                &mut staged,
+                &mut aliases,
+            )?;
+            return scalar.category(role);
+        }
+        let Some(src) = self.source.as_ref() else {
+            if let Ok(col_name) = value.extract::<&str>() {
                 return Err(crate::data_error(format!(
                     "{role}: column name {col_name:?} cannot be resolved because the overlaid source has no bound data table (it never falls back to the host plot's data)"
                 )));
-            };
-            let src_bound = src.bind(py);
+            }
+            let mut staged = self.stage(py)?;
+            let mut aliases = Vec::new();
+            let scalar = columns::Scalar::prepare(
+                None,
+                value,
+                array::Role::Category,
+                role,
+                &mut staged,
+                &mut aliases,
+            )?;
+            return scalar.category(role);
+        };
+        let src_bound = src.bind(py);
+        let is_table = instance(src_bound, "pandas", "DataFrame")?
+            || instance(src_bound, "polars", "DataFrame")?
+            || (instance(src_bound, "numpy", "ndarray")?
+                && src_bound
+                    .getattr("ndim")
+                    .and_then(|n| n.extract::<usize>())
+                    .ok()
+                    == Some(2));
+        if is_table {
+            let mut staged = self.stage(py)?;
+            let mut aliases = Vec::new();
+            let table = binding::Source::new(src_bound)?;
+            let polars = matches!(&table, binding::Source::Polars { .. });
+            let scalar = columns::Scalar::prepare(
+                Some(&table),
+                value,
+                array::Role::Category,
+                role,
+                &mut staged,
+                &mut aliases,
+            )
+            .map_err(|err| {
+                if err.is_instance_of::<pyo3::exceptions::PyKeyError>(py) {
+                    if let Ok(col_name) = value.extract::<&str>() {
+                        return crate::data_error(format!(
+                            "{role}: column {col_name:?} was not found in the overlaid plot's own data source (never resolved from the host plot)"
+                        ));
+                    }
+                }
+                err
+            })?;
+            let result = scalar.category_on_route(role, 1, polars)?;
+            table.verify()?;
+            return Ok(result);
+        }
+        // Fallback for authored Layer(data=dict_or_sequence).
+        let target = if let Ok(col_name) = value.extract::<&str>() {
             src_bound.get_item(col_name).map_err(|_| {
                 crate::data_error(format!(
                     "{role}: column {col_name:?} was not found in the overlaid plot's own data source (never resolved from the host plot)"
@@ -216,9 +269,6 @@ impl InputRoots {
         } else {
             value.clone()
         };
-        if target.is_instance_of::<PyList>() || target.is_instance_of::<PyTuple>() {
-            return Ok((category(&target, role)?, Self::default(), Vec::new()));
-        }
         let mut staged = self.stage(py)?;
         let mut aliases = Vec::new();
         let scalar = columns::Scalar::prepare(
@@ -229,75 +279,7 @@ impl InputRoots {
             &mut staged,
             &mut aliases,
         )?;
-        Ok((scalar.category(role)?, staged, aliases))
-    }
-
-    pub(crate) fn apply_category_aliases<K: lichtung_plot::kind::Marker>(
-        &self,
-        config: Config<K>,
-        aliases: Vec<(String, String)>,
-    ) -> Config<K> {
-        binding::defaults(config, self, aliases)
-    }
-
-    /// Resolve a numeric column strictly against `self.source` when passed a string column name,
-    /// or snapshot an explicit numeric sequence/Series/ndarray/`NumericValues`.
-    pub(crate) fn resolve_numeric_strict(
-        &self,
-        value: &Bound<'_, PyAny>,
-        fallback_name: &str,
-        role: &'static str,
-    ) -> PyResult<NumericValues> {
-        let py = value.py();
-        let (target, col_label) = if let Ok(col_name) = value.extract::<&str>() {
-            let Some(src) = self.source.as_ref() else {
-                return Err(crate::data_error(format!(
-                    "{role}: column name {col_name:?} cannot be resolved because the plot has no bound data table"
-                )));
-            };
-            let col = src.bind(py).get_item(col_name).map_err(|_| {
-                crate::data_error(format!(
-                    "{role}: column {col_name:?} was not found in the plot's bound data table"
-                ))
-            })?;
-            (col, col_name.to_owned())
-        } else {
-            (value.clone(), fallback_name.to_owned())
-        };
-        if let Ok(nv) = target.extract::<PyRef<'_, crate::values::data::PyNumericValues>>() {
-            return Ok(nv.native.clone());
-        }
-        if target.is_instance_of::<PyList>() || target.is_instance_of::<PyTuple>() {
-            let vals = entries(&target, role)?
-                .into_iter()
-                .enumerate()
-                .map(|(index, entry)| {
-                    if entry.is_none() {
-                        return Ok(None);
-                    }
-                    if entry.is_instance_of::<PyBool>()
-                        || !(entry.is_instance_of::<PyInt>() || entry.is_instance_of::<PyFloat>())
-                    {
-                        return Err(PyTypeError::new_err(format!(
-                            "{role}[{index}] must be int, float, or None; bool is not numeric"
-                        )));
-                    }
-                    entry.extract::<f64>().map(Some)
-                })
-                .collect::<PyResult<Vec<_>>>()?;
-            return Ok(NumericValues::nullable(col_label, vals));
-        }
-        let mut staged = self.stage(py)?;
-        let mut aliases = Vec::new();
-        let scalar = columns::Scalar::prepare(
-            None,
-            &target,
-            array::Role::Numeric,
-            role,
-            &mut staged,
-            &mut aliases,
-        )?;
-        scalar.numeric(role)
+        scalar.category(role)
     }
 
     fn capture_source(&mut self) -> DataSourceRef {

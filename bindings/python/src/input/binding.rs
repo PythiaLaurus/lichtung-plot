@@ -1541,7 +1541,7 @@ pub(super) fn fresh<'py>(
         )
 }
 
-fn capture_ids_nd(columns: &[Scratch]) -> PyResult<SourceRows> {
+pub(super) fn capture_ids_nd(columns: &[Scratch]) -> PyResult<SourceRows> {
     let mut vectors = Vec::new();
     let mut rows = None;
     for data in columns {
@@ -1570,7 +1570,7 @@ fn capture_ids_nd(columns: &[Scratch]) -> PyResult<SourceRows> {
     .map_err(crate::native_error)
 }
 
-fn capture_ids_pl(columns: &[Column], collection: bool) -> PyResult<SourceRows> {
+pub(super) fn capture_ids_pl(columns: &[Column], collection: bool) -> PyResult<SourceRows> {
     if collection {
         let refs = columns.iter().collect::<Vec<_>>();
         pl::binding::SourceRowsInput::bind_source_rows(refs.as_slice(), None, "source rows")

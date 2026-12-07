@@ -703,3 +703,411 @@ pub(crate) fn estimate_status_categorical<K: kind::EstimateStatus>(
         |adapter, input| adapter.estimate_status_categorical(input, mapping.clone()),
     )
 }
+
+fn reject_dataframe(value: &Bound<'_, PyAny>, name: &str) -> PyResult<()> {
+    if super::instance(value, "pandas", "DataFrame")?
+        || super::instance(value, "polars", "DataFrame")?
+    {
+        return Err(PyTypeError::new_err(format!(
+            "{name} requires one variable, not a DataFrame",
+        )));
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "resolves an ordered batch of numeric channel inputs against one pinned source snapshot"
+)]
+fn prepare_numeric_batch<'py>(
+    py: Python<'py>,
+    staged: &mut InputRoots,
+    items: &[(&Bound<'py, PyAny>, &str)],
+    role: &'static str,
+    copies: usize,
+    row_scoped: bool,
+    polars: bool,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<Vec<core::NumericValues>> {
+    let mut source: Option<binding::Source<'py>> = None;
+    let mut out = Vec::with_capacity(items.len());
+    for &(item, label) in items {
+        if item.is_none() {
+            return Err(PyTypeError::new_err(format!("{label} cannot be None")));
+        }
+        reject_dataframe(item, label)?;
+        let scalar = if binding::direct_container(item)? {
+            Scalar::prepare(None, item, Role::Numeric, label, staged, aliases)?
+        } else {
+            if source.is_none() {
+                if let Some(retained) = staged.source.as_ref() {
+                    source = Some(binding::Source::new(retained.bind(py))?);
+                }
+            }
+            Scalar::prepare(source.as_ref(), item, Role::Numeric, label, staged, aliases)?
+        };
+        let values = scalar.adopt_rows(scalar.numeric_on_route(role, copies, polars)?, row_scoped);
+        out.push(values);
+    }
+    if let Some(src) = &source {
+        src.verify()?;
+    }
+    Ok(out)
+}
+
+pub(crate) fn direct_numeric(
+    value: &Bound<'_, PyAny>,
+    name: &str,
+    role: &'static str,
+) -> PyResult<core::NumericValues> {
+    if value.is_none() {
+        return Err(PyTypeError::new_err(format!("{name} cannot be None")));
+    }
+    reject_dataframe(value, name)?;
+    let mut roots = InputRoots::default();
+    let mut aliases = Vec::new();
+    let scalar = Scalar::prepare(None, value, Role::Numeric, name, &mut roots, &mut aliases)?;
+    scalar.numeric(role)
+}
+
+pub(crate) fn point_size(
+    config: &Config<kind::Scatter>,
+    roots: &InputRoots,
+    values: &Bound<'_, PyAny>,
+    scale: core::scales::SizeScale,
+    name: &str,
+) -> PyResult<Prepared<kind::Scatter>> {
+    let py = values.py();
+    let mut staged = roots.stage(py)?;
+    let copies = config.row_copies();
+    let row_scoped = config.has_cell_domain();
+    let polars = matches!(&config.origin, Origin::Polars(_));
+    let mut aliases = Vec::new();
+    let nv = prepare_numeric_batch(
+        py,
+        &mut staged,
+        &[(values, name)],
+        "point size",
+        copies,
+        row_scoped,
+        polars,
+        &mut aliases,
+    )?
+    .pop()
+    .expect("single numeric input");
+    let config = match config.clone().origin {
+        Origin::Core => Config {
+            native: config.native.clone().point_size(nv, scale),
+            origin: Origin::Core,
+        },
+        Origin::Nd(metadata) => from_nd(
+            nd::PlotAdapter::from_parts(config.native.clone(), metadata)
+                .point_size(nv, scale)
+                .map_err(super::nd_error)?,
+        ),
+        Origin::Polars(metadata) => from_pl(
+            pl::PlotAdapter::from_parts(config.native.clone(), metadata)
+                .point_size(nv, scale)
+                .map_err(super::pl_error)?,
+        ),
+    };
+    Ok(families::finish(config, staged, aliases))
+}
+
+pub(crate) fn point_color_numeric(
+    config: &Config<kind::Scatter>,
+    roots: &InputRoots,
+    values: &Bound<'_, PyAny>,
+    unit: Option<String>,
+    name: &str,
+) -> PyResult<Prepared<kind::Scatter>> {
+    let py = values.py();
+    let mut staged = roots.stage(py)?;
+    let copies = config.row_copies();
+    let row_scoped = config.has_cell_domain();
+    let polars = matches!(&config.origin, Origin::Polars(_));
+    let mut aliases = Vec::new();
+    let nv = prepare_numeric_batch(
+        py,
+        &mut staged,
+        &[(values, name)],
+        "point color",
+        copies,
+        row_scoped,
+        polars,
+        &mut aliases,
+    )?
+    .pop()
+    .expect("single numeric input");
+    let mut channel = core::scales::ColorChannel::numeric(nv.clone());
+    if let Some(u) = unit {
+        channel = channel.unit(u);
+    }
+    let config = match config.clone().origin {
+        Origin::Core => Config {
+            native: config.native.clone().point_color(channel),
+            origin: Origin::Core,
+        },
+        Origin::Nd(metadata) => from_nd(
+            nd::PlotAdapter::from_parts(config.native.clone(), metadata)
+                .point_color_numeric(nv)
+                .map_err(super::nd_error)?
+                .point_color(channel),
+        ),
+        Origin::Polars(metadata) => from_pl(
+            pl::PlotAdapter::from_parts(config.native.clone(), metadata)
+                .point_color_numeric(nv)
+                .map_err(super::pl_error)?
+                .point_color(channel),
+        ),
+    };
+    Ok(families::finish(config, staged, aliases))
+}
+
+pub(crate) fn point_color_categorical(
+    config: &Config<kind::Scatter>,
+    roots: &InputRoots,
+    values: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Scatter>> {
+    reject_dataframe(values, "point color")?;
+    one_category(
+        config,
+        roots,
+        values,
+        "point color",
+        CategoryScope::Rows,
+        |plot, vals| Ok(plot.point_color(core::scales::ColorChannel::categorical(vals))),
+        nd::PlotAdapter::point_color_categorical,
+        pl::PlotAdapter::point_color_categorical,
+    )
+}
+
+pub(crate) fn point_color_components(
+    config: &Config<kind::Scatter>,
+    roots: &InputRoots,
+    items: &[Bound<'_, PyAny>],
+    scale: core::scales::ComponentColorScale,
+    units: Option<Vec<Option<String>>>,
+    py: Python<'_>,
+) -> PyResult<Prepared<kind::Scatter>> {
+    let mut staged = roots.stage(py)?;
+    let copies = config.row_copies();
+    let row_scoped = config.has_cell_domain();
+    let polars = matches!(&config.origin, Origin::Polars(_));
+    let mut aliases = Vec::new();
+    let labels: Vec<String> = (0..items.len())
+        .map(|idx| format!("component_{idx}"))
+        .collect();
+    let pairs: Vec<(&Bound<'_, PyAny>, &str)> = items
+        .iter()
+        .zip(labels.iter())
+        .map(|(item, label)| (item, label.as_str()))
+        .collect();
+    let cols = prepare_numeric_batch(
+        py,
+        &mut staged,
+        &pairs,
+        "point color",
+        copies,
+        row_scoped,
+        polars,
+        &mut aliases,
+    )?;
+    let mut channel = core::scales::ColorChannel::components(cols.clone(), scale.clone())
+        .map_err(crate::native_error)?;
+    if let Some(u) = units {
+        channel = channel.component_units(u).map_err(crate::native_error)?;
+    }
+    let config = match config.clone().origin {
+        Origin::Core => Config {
+            native: config.native.clone().point_color(channel),
+            origin: Origin::Core,
+        },
+        Origin::Nd(metadata) => from_nd(
+            nd::PlotAdapter::from_parts(config.native.clone(), metadata)
+                .point_color_components(cols, scale)
+                .map_err(super::nd_error)?
+                .point_color(channel),
+        ),
+        Origin::Polars(metadata) => from_pl(
+            pl::PlotAdapter::from_parts(config.native.clone(), metadata)
+                .point_color_components(cols, scale)
+                .map_err(super::pl_error)?
+                .point_color(channel),
+        ),
+    };
+    Ok(families::finish(config, staged, aliases))
+}
+
+pub(crate) fn line_width(
+    config: &Config<kind::Line>,
+    roots: &InputRoots,
+    values: &Bound<'_, PyAny>,
+    scale: core::scales::WidthScale,
+    name: &str,
+) -> PyResult<Prepared<kind::Line>> {
+    let py = values.py();
+    let mut staged = roots.stage(py)?;
+    let copies = config.row_copies();
+    let row_scoped = config.has_cell_domain();
+    let polars = matches!(&config.origin, Origin::Polars(_));
+    let mut aliases = Vec::new();
+    let nv = prepare_numeric_batch(
+        py,
+        &mut staged,
+        &[(values, name)],
+        "line width",
+        copies,
+        row_scoped,
+        polars,
+        &mut aliases,
+    )?
+    .pop()
+    .expect("single numeric input");
+    let config = match config.clone().origin {
+        Origin::Core => Config {
+            native: config.native.clone().line_width(nv, scale),
+            origin: Origin::Core,
+        },
+        Origin::Nd(metadata) => from_nd(
+            nd::PlotAdapter::from_parts(config.native.clone(), metadata)
+                .line_width(nv, scale)
+                .map_err(super::nd_error)?,
+        ),
+        Origin::Polars(metadata) => from_pl(
+            pl::PlotAdapter::from_parts(config.native.clone(), metadata)
+                .line_width(nv, scale)
+                .map_err(super::pl_error)?,
+        ),
+    };
+    Ok(families::finish(config, staged, aliases))
+}
+
+/// Shared single-snapshot table binder for authored `Layer(data=...)` when given
+/// a real 2D NumPy, pandas, or eager Polars table.
+pub(crate) struct LayerBinder<'py> {
+    source: binding::Source<'py>,
+    polars: bool,
+    roots: InputRoots,
+    aliases: Vec<(String, String)>,
+}
+
+impl<'py> LayerBinder<'py> {
+    pub(crate) fn try_new(data: &Bound<'py, PyAny>) -> PyResult<Option<Self>> {
+        let is_table = super::instance(data, "pandas", "DataFrame")?
+            || super::instance(data, "polars", "DataFrame")?
+            || (super::instance(data, "numpy", "ndarray")?
+                && data.getattr("ndim").and_then(|n| n.extract::<usize>()).ok() == Some(2));
+        if !is_table {
+            return Ok(None);
+        }
+        let source = binding::Source::new(data)?;
+        let polars = matches!(&source, binding::Source::Polars { .. });
+        let roots = InputRoots {
+            source: Some(data.clone().unbind()),
+            source_ref: Some(core::data::DataSourceRef::capture()),
+            ..InputRoots::default()
+        };
+        Ok(Some(Self {
+            source,
+            polars,
+            roots,
+            aliases: Vec::new(),
+        }))
+    }
+
+    pub(crate) fn numeric(
+        &mut self,
+        value: &Bound<'py, PyAny>,
+        role: &'static str,
+    ) -> PyResult<core::NumericValues> {
+        reject_dataframe(value, role)?;
+        let scalar = Scalar::prepare(
+            Some(&self.source),
+            value,
+            Role::Numeric,
+            role,
+            &mut self.roots,
+            &mut self.aliases,
+        )?;
+        scalar.numeric_on_route(role, 1, self.polars)
+    }
+
+    pub(crate) fn category(
+        &mut self,
+        value: &Bound<'py, PyAny>,
+        role: &'static str,
+    ) -> PyResult<core::CategoryValues> {
+        reject_dataframe(value, role)?;
+        let scalar = Scalar::prepare(
+            Some(&self.source),
+            value,
+            Role::Category,
+            role,
+            &mut self.roots,
+            &mut self.aliases,
+        )?;
+        scalar.category_on_route(role, 1, self.polars)
+    }
+
+    pub(crate) fn axis(&mut self, value: &Bound<'py, PyAny>) -> PyResult<core::data::AxisValues> {
+        reject_dataframe(value, "axis")?;
+        super::columns::axis(
+            Some(&self.source),
+            value,
+            &mut self.roots,
+            &mut self.aliases,
+        )
+    }
+
+    pub(crate) fn source_rows(
+        &mut self,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<core::data::SourceRows> {
+        let (origin, ids) = if let Some(selected) = self.source.resolve(value)? {
+            if selected.collection {
+                return Err(PyTypeError::new_err(
+                    "source_rows requires one variable, not a collection",
+                ));
+            }
+            let (_, origin) =
+                self.source
+                    .capture_selection(&selected, &mut self.roots, &mut self.aliases)?;
+            let ids = if matches!(&self.source, binding::Source::Polars { .. }) {
+                let col = self.source.polars_column(selected.indices[0], Role::Ids)?;
+                binding::capture_ids_pl(&[col], false)?
+            } else {
+                let col = self.source.numpy_column(selected.indices[0], Role::Ids)?;
+                binding::capture_ids_nd(&[col])?
+            };
+            (origin, ids)
+        } else {
+            let mut direct = Direct::new(
+                value,
+                Role::Ids,
+                "source rows",
+                &mut self.roots,
+                &mut self.aliases,
+            )?;
+            if direct.rank != 1 {
+                return Err(PyTypeError::new_err(
+                    "source_rows requires a one-dimensional variable",
+                ));
+            }
+            direct.bind_name(value.py(), &mut self.roots, &mut self.aliases)?;
+            let origin = direct.origin(&self.roots)?;
+            let ids = match &direct.data {
+                Data::Nd(values) => binding::capture_ids_nd(std::slice::from_ref(values))?,
+                Data::NdColumns(values) => binding::capture_ids_nd(values)?,
+                Data::Polars(columns) => binding::capture_ids_pl(columns, false)?,
+            };
+            (origin, ids)
+        };
+        ids.with_source(origin).map_err(crate::native_error)
+    }
+
+    pub(crate) fn finish(self) -> PyResult<InputRoots> {
+        self.source.verify()?;
+        Ok(self.roots)
+    }
+}

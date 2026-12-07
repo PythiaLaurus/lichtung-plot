@@ -401,6 +401,50 @@ impl PyPlotOwner {
         result
     }
 
+    fn prepare_input_with_callback(
+        slf: &Bound<'_, Self>,
+        slot: CallbackSlot,
+        prepare: impl FnOnce(&NativePlot, &input::InputRoots) -> PyResult<(PreparedPlot, CallbackRoots)>,
+    ) -> PyResult<()> {
+        let (expected, roots) = Self::input_snapshot(slf)?;
+        let (prepared, callback_roots) = prepare(expected.as_ref(), &roots)?;
+        let incoming = Arc::new(prepared.native);
+        let mut inputs = Some(prepared.roots);
+        let mut incoming_roots = Some(callback_roots);
+        let mut retired = None;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "plot changed during input preparation; the stale binding was not committed",
+                ));
+            }
+            owner.roots.prepare_slot(
+                &slot,
+                incoming_roots.as_ref().expect("prepared callback roots"),
+            )?;
+            let old_native = owner.native.replace(incoming);
+            let old_inputs = std::mem::replace(
+                &mut owner.inputs,
+                inputs.take().expect("prepared inputs are committed once"),
+            );
+            let old_callbacks = owner.roots.replace(
+                slot,
+                incoming_roots
+                    .take()
+                    .expect("prepared callback roots are committed once"),
+            );
+            retired = Some((old_native, old_inputs, old_callbacks));
+            Ok(())
+        })();
+        // Released input/callback roots may run reentrant Python finalizers.
+        drop(retired);
+        drop(inputs);
+        drop(incoming_roots);
+        result
+    }
+
     fn update(
         slf: &Bound<'_, Self>,
         edit: impl FnOnce(NativePlot) -> PyResult<NativePlot>,
@@ -3127,14 +3171,13 @@ owner_api! {
         scale: Option<&crate::values::numeric::coords::PySizeScale>,
         name: &str,
     ) -> PyResult<()> {
-        let input_roots = slf.try_borrow()?.inputs.clone_ref(slf.py());
-        let nv = input_roots.resolve_numeric_strict(values, name, "point_size")?;
         let sc = scale.map_or_else(core::scales::SizeScale::default, |s| s.native.clone());
-        Self::update(slf, |native| match native {
-            NativePlot::Scatter(config) => {
-                Ok(NativePlot::Scatter(config.map_native(|plot| plot.point_size(nv, sc))))
-            }
-            _ => Err(PyTypeError::new_err("point_size is only supported on Scatter")),
+        Self::prepare_input(slf, |native, roots| match native {
+            NativePlot::Scatter(config) => input::point_size(config, roots, values, sc, name)
+                .map(|prepared| PreparedPlot::new(prepared, NativePlot::Scatter)),
+            _ => Err(PyTypeError::new_err(
+                "point_size is only supported on Scatter",
+            )),
         })
     }
 
@@ -3184,73 +3227,76 @@ owner_api! {
             ));
         }
         let py = slf.py();
-        let mut extra_roots = Vec::new();
-        let mut cat_aliases: Option<(crate::input::InputRoots, Vec<(String, String)>)> = None;
-        let channel = if let Some(c) = fixed {
-            core::scales::ColorChannel::fixed(c.native)
-        } else if let Some(cols) = colors {
-            core::scales::ColorChannel::literal(cols.iter().map(|c| c.native).collect())
-        } else if let Some(comps) = components {
-            let Some(sc) = scale else {
+        if let Some(c) = fixed {
+            let channel = core::scales::ColorChannel::fixed(c.native);
+            drop(c);
+            return Self::update_callback(
+                slf,
+                CallbackSlot::PointColor,
+                Vec::new(),
+                |native| match native {
+                    NativePlot::Scatter(config) => {
+                        Ok(NativePlot::Scatter(config.map_native(|plot| plot.point_color(channel))))
+                    }
+                    _ => Err(PyTypeError::new_err(
+                        "point_color is only supported on Scatter",
+                    )),
+                },
+            );
+        }
+        if let Some(cols) = colors {
+            let channel =
+                core::scales::ColorChannel::literal(cols.iter().map(|c| c.native).collect());
+            drop(cols);
+            return Self::update_callback(
+                slf,
+                CallbackSlot::PointColor,
+                Vec::new(),
+                |native| match native {
+                    NativePlot::Scatter(config) => {
+                        Ok(NativePlot::Scatter(config.map_native(|plot| plot.point_color(channel))))
+                    }
+                    _ => Err(PyTypeError::new_err(
+                        "point_color is only supported on Scatter",
+                    )),
+                },
+            );
+        }
+        Self::prepare_input_with_callback(slf, CallbackSlot::PointColor, |native, roots| {
+            let NativePlot::Scatter(config) = native else {
                 return Err(PyTypeError::new_err(
-                    "point_color(components=...) requires scale=ComponentColorScale",
+                    "point_color is only supported on Scatter",
                 ));
             };
-            let (sc_native, sc_roots) = sc.snapshot(py)?;
-            drop(sc);
-            extra_roots = sc_roots;
-            if comps.is_instance_of::<pyo3::types::PyString>() {
-                return Err(PyTypeError::new_err(
-                    "point_color components must be a tuple/sequence of column names or numeric vectors, not str",
-                ));
-            }
-            let input_roots = slf.try_borrow()?.inputs.clone_ref(py);
-            let mut cols = Vec::new();
-            for (idx, item) in comps.try_iter()?.enumerate() {
-                let item = item?;
-                let fallback = format!("component_{idx}");
-                cols.push(input_roots.resolve_numeric_strict(&item, &fallback, "point_color")?);
-            }
-            let mut ch = core::scales::ColorChannel::components(cols, sc_native)
-                .map_err(crate::native_error)?;
-            if let Some(u) = units {
-                ch = ch.component_units(u).map_err(crate::native_error)?;
-            }
-            ch
-        } else if let Some(num) = numeric {
-            let input_roots = slf.try_borrow()?.inputs.clone_ref(py);
-            let nv = input_roots.resolve_numeric_strict(num, name, "point_color")?;
-            let mut ch = core::scales::ColorChannel::numeric(nv);
-            if let Some(u) = unit {
-                ch = ch.unit(u);
-            }
-            ch
-        } else {
-            let cats = categories.expect("categories present");
-            let input_roots = slf.try_borrow()?.inputs.clone_ref(py);
-            let (cv, staged, aliases) =
-                input_roots.resolve_category_strict_with_aliases(cats, "point_color")?;
-            cat_aliases = Some((staged, aliases));
-            core::scales::ColorChannel::categorical(cv)
-        };
-        Self::update_callback(
-            slf,
-            CallbackSlot::PointColor,
-            extra_roots,
-            |native| match native {
-                NativePlot::Scatter(config) => {
-                    let config = config.map_native(|plot| plot.point_color(channel));
-                    let config = match cat_aliases {
-                        Some((staged, aliases)) => staged.apply_category_aliases(config, aliases),
-                        None => config,
-                    };
-                    Ok(NativePlot::Scatter(config))
+            if let Some(comps) = components {
+                let Some(sc) = scale else {
+                    return Err(PyTypeError::new_err(
+                        "point_color(components=...) requires scale=ComponentColorScale",
+                    ));
+                };
+                let (sc_native, sc_roots) = sc.snapshot(py)?;
+                drop(sc);
+                if comps.is_instance_of::<pyo3::types::PyString>()
+                    || comps.is_instance_of::<pyo3::types::PyBytes>()
+                {
+                    return Err(PyTypeError::new_err(
+                        "point_color components must be a sequence of column selectors or numeric vectors, not str or bytes",
+                    ));
                 }
-                _ => Err(PyTypeError::new_err(
-                    "point_color is only supported on Scatter",
-                )),
-            },
-        )
+                let items: Vec<Bound<'_, PyAny>> =
+                    comps.try_iter()?.collect::<PyResult<Vec<_>>>()?;
+                let prepared =
+                    input::point_color_components(config, roots, &items, sc_native, units, py)?;
+                Ok((PreparedPlot::new(prepared, NativePlot::Scatter), sc_roots))
+            } else if let Some(num) = numeric {
+                let prepared = input::point_color_numeric(config, roots, num, unit, name)?;
+                Ok((PreparedPlot::new(prepared, NativePlot::Scatter), Vec::new()))
+            } else {
+                let cats = categories.expect("categories present");
+                let prepared = input::point_color_categorical(config, roots, cats)?;
+                Ok((PreparedPlot::new(prepared, NativePlot::Scatter), Vec::new()))
+            }
+        })
     }
 
     fn line_width(
@@ -3259,14 +3305,13 @@ owner_api! {
         scale: Option<&crate::values::numeric::coords::PyWidthScale>,
         name: &str,
     ) -> PyResult<()> {
-        let input_roots = slf.try_borrow()?.inputs.clone_ref(slf.py());
-        let nv = input_roots.resolve_numeric_strict(values, name, "line_width")?;
         let sc = scale.map_or_else(core::scales::WidthScale::default, |s| s.native.clone());
-        Self::update(slf, |native| match native {
-            NativePlot::Line(config) => {
-                Ok(NativePlot::Line(config.map_native(|plot| plot.line_width(nv, sc))))
-            }
-            _ => Err(PyTypeError::new_err("line_width is only supported on Line")),
+        Self::prepare_input(slf, |native, roots| match native {
+            NativePlot::Line(config) => input::line_width(config, roots, values, sc, name)
+                .map(|prepared| PreparedPlot::new(prepared, NativePlot::Line)),
+            _ => Err(PyTypeError::new_err(
+                "line_width is only supported on Line",
+            )),
         })
     }
 

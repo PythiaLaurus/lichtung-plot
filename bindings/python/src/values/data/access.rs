@@ -814,33 +814,57 @@ impl PyLayer {
 
         let (els, mut roots) = collect_elements(py, elements)?;
         let mut layer = Layer::new(els);
+        let mut table_binder = data
+            .map(crate::input::LayerBinder::try_new)
+            .transpose()?
+            .flatten();
+        macro_rules! l_axis {
+            ($spec:expr, $role:expr) => {
+                match &mut table_binder {
+                    Some(binder) => binder.axis($spec)?,
+                    None => bind_layer_axis(data, $spec, $role)?,
+                }
+            };
+        }
+        macro_rules! l_num {
+            ($spec:expr, $role:expr) => {
+                match &mut table_binder {
+                    Some(binder) => binder.numeric($spec, $role)?,
+                    None => bind_layer_numeric(data, $spec, $role)?,
+                }
+            };
+        }
+        macro_rules! l_cat {
+            ($spec:expr, $role:expr) => {
+                match &mut table_binder {
+                    Some(binder) => binder.category($spec, $role)?,
+                    None => bind_layer_category(data, $spec, $role)?,
+                }
+            };
+        }
         if let Some(n) = name {
             layer = layer.name(n).map_err(crate::native_error)?;
         }
         if let Some(v) = x {
-            layer = layer
-                .x(bind_layer_axis(data, v, "x")?)
-                .map_err(crate::native_error)?;
+            layer = layer.x(l_axis!(v, "x")).map_err(crate::native_error)?;
         }
         if let Some(v) = y {
-            layer = layer
-                .y(bind_layer_axis(data, v, "y")?)
-                .map_err(crate::native_error)?;
+            layer = layer.y(l_axis!(v, "y")).map_err(crate::native_error)?;
         }
         if let Some(v) = hue {
-            layer = layer
-                .hue(bind_layer_category(data, v, "hue")?)
-                .map_err(crate::native_error)?;
+            layer = layer.hue(l_cat!(v, "hue")).map_err(crate::native_error)?;
         }
         if let Some(v) = group {
             layer = layer
-                .group(bind_layer_category(data, v, "group")?)
+                .group(l_cat!(v, "group"))
                 .map_err(crate::native_error)?;
         }
         if let Some(v) = source_rows {
-            layer = layer
-                .source_rows(bind_layer_source_rows(data, v, "source_rows")?)
-                .map_err(crate::native_error)?;
+            let sr = match &mut table_binder {
+                Some(binder) => binder.source_rows(v)?,
+                None => bind_layer_source_rows(data, v, "source_rows")?,
+            };
+            layer = layer.source_rows(sr).map_err(crate::native_error)?;
         }
         if x0.is_some() || y0.is_some() || x1.is_some() || y1.is_some() {
             let (Some(sx0), Some(sy0), Some(sx1), Some(sy1)) = (x0, y0, x1, y1) else {
@@ -850,27 +874,25 @@ impl PyLayer {
             };
             layer = layer
                 .endpoints(
-                    bind_layer_axis(data, sx0, "x0")?,
-                    bind_layer_axis(data, sy0, "y0")?,
-                    bind_layer_axis(data, sx1, "x1")?,
-                    bind_layer_axis(data, sy1, "y1")?,
+                    l_axis!(sx0, "x0"),
+                    l_axis!(sy0, "y0"),
+                    l_axis!(sx1, "x1"),
+                    l_axis!(sy1, "y1"),
                 )
                 .map_err(crate::native_error)?;
         }
         if let Some(v) = lower {
             layer = layer
-                .lower(bind_layer_numeric(data, v, "lower")?)
+                .lower(l_num!(v, "lower"))
                 .map_err(crate::native_error)?;
         }
         if let Some(v) = upper {
             layer = layer
-                .upper(bind_layer_numeric(data, v, "upper")?)
+                .upper(l_num!(v, "upper"))
                 .map_err(crate::native_error)?;
         }
         if let Some(v) = text {
-            layer = layer
-                .text(bind_layer_category(data, v, "text")?)
-                .map_err(crate::native_error)?;
+            layer = layer.text(l_cat!(v, "text")).map_err(crate::native_error)?;
         }
         if cx.is_some()
             || cy.is_some()
@@ -890,11 +912,11 @@ impl PyLayer {
                 (Some(aen), None) => {
                     layer = layer
                         .arc_stop(
-                            bind_layer_axis(data, acx, "cx")?,
-                            bind_layer_axis(data, acy, "cy")?,
-                            bind_layer_numeric(data, ar, "radius")?,
-                            bind_layer_numeric(data, ast, "start")?,
-                            bind_layer_numeric(data, aen, "stop")?,
+                            l_axis!(acx, "cx"),
+                            l_axis!(acy, "cy"),
+                            l_num!(ar, "radius"),
+                            l_num!(ast, "start"),
+                            l_num!(aen, "stop"),
                             unit,
                         )
                         .map_err(crate::native_error)?;
@@ -902,11 +924,11 @@ impl PyLayer {
                 (None, Some(asw)) => {
                     layer = layer
                         .arc_sweep(
-                            bind_layer_axis(data, acx, "cx")?,
-                            bind_layer_axis(data, acy, "cy")?,
-                            bind_layer_numeric(data, ar, "radius")?,
-                            bind_layer_numeric(data, ast, "start")?,
-                            bind_layer_numeric(data, asw, "sweep")?,
+                            l_axis!(acx, "cx"),
+                            l_axis!(acy, "cy"),
+                            l_num!(ar, "radius"),
+                            l_num!(ast, "start"),
+                            l_num!(asw, "sweep"),
                             unit,
                         )
                         .map_err(crate::native_error)?;
@@ -951,7 +973,7 @@ impl PyLayer {
                     "Layer point_size must be a (values, SizeScale) tuple",
                 ));
             }
-            let vals = bind_layer_numeric(data, &pair.get_item(0)?, "point_size")?;
+            let vals = l_num!(&pair.get_item(0)?, "point_size");
             let scale = pair
                 .get_item(1)?
                 .extract::<PyRef<'_, crate::values::numeric::coords::PySizeScale>>()?;
@@ -968,7 +990,7 @@ impl PyLayer {
                     "Layer line_width must be a (values, WidthScale) tuple",
                 ));
             }
-            let vals = bind_layer_numeric(data, &pair.get_item(0)?, "line_width")?;
+            let vals = l_num!(&pair.get_item(0)?, "line_width");
             let scale = pair
                 .get_item(1)?
                 .extract::<PyRef<'_, crate::values::numeric::coords::PyWidthScale>>()?;
@@ -984,10 +1006,14 @@ impl PyLayer {
         if !visible {
             layer = layer.visible(false).map_err(crate::native_error)?;
         }
+        let inputs = match table_binder {
+            Some(binder) => binder.finish()?,
+            None => crate::input::InputRoots::from_source_opt(data),
+        };
         Ok(Self {
             native: Some(layer),
             roots,
-            inputs: crate::input::InputRoots::from_source_opt(data),
+            inputs,
         })
     }
 
