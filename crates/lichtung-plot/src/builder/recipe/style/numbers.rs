@@ -374,7 +374,7 @@ fn drawing_layer_non_numeric(source: &dyn TableLike, horizontal: bool) -> bool {
             == Some("secondary")
             || transform_targets_secondary(layer.get("transform"), horizontal);
         match layer.get("kind").and_then(Item::as_str) {
-            Some("authored") => {
+            None | Some("authored") => {
                 if !layer_secondary && is_temporal_type(layer.get(type_key)) {
                     return true;
                 }
