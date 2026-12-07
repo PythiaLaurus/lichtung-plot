@@ -17,9 +17,9 @@ pub fn pixel_data_components<G: crate::binding::ColumnsInput>(
     grids: impl IntoIterator<Item = G>,
     scale: crate::scales::ComponentColorScale,
 ) -> std::result::Result<PixelData, crate::AdapterError> {
+    let cap = crate::capture::Capture::new(Some(source));
     let mut converted = Vec::new();
     for grid in grids {
-        let cap = crate::capture::Capture::new(Some(source));
         let (columns, _) = cap.columns(grid)?;
         let rows = columns.first().map_or(0, polars_core::prelude::Column::len);
         let width = columns.len();

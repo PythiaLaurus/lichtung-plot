@@ -653,8 +653,15 @@ impl Blueprint {
             fallback,
             requirements,
         )?;
-        let apply_v04 =
-            overrides::read_plot_v04(fields, path, binding.as_deref().or(fallback), requirements)?;
+        let apply_v04 = overrides::read_plot_v04(
+            fields,
+            path,
+            &domain,
+            rectangular,
+            binding.as_deref().or(fallback),
+            fallback,
+            requirements,
+        )?;
         let configure = Box::new(
             move |description: &mut PlotDescription, resolver: &mut Resolver<'_>| {
                 description.title = title;

@@ -438,8 +438,10 @@ impl PlotAdapter<'_, kind::Scatter> {
         scale: lichtung_plot::scales::SizeScale,
     ) -> std::result::Result<Self, crate::AdapterError> {
         let capture = self.capture();
-        let bound = capture.bind(values, 1, |input, source| {
-            input.bind_numeric(source, "point size")
+        let copies = self.bindings.row_copies();
+        let rows = self.bindings.cell_shape().is_some();
+        let bound = capture.bind_scoped(values, copies, rows, |input, source| {
+            input.bind_numeric_repeated(source, "point size", copies)
         })?;
         self.aligned("point size", bound.name(), bound.len())?;
         self.bindings.source_ref = capture.reference();
@@ -481,8 +483,10 @@ impl PlotAdapter<'_, kind::Scatter> {
         values: impl crate::binding::NumericInput,
     ) -> std::result::Result<Self, crate::AdapterError> {
         let capture = self.capture();
-        let bound = capture.bind(values, 1, |input, source| {
-            input.bind_numeric(source, "point color")
+        let copies = self.bindings.row_copies();
+        let rows = self.bindings.cell_shape().is_some();
+        let bound = capture.bind_scoped(values, copies, rows, |input, source| {
+            input.bind_numeric_repeated(source, "point color", copies)
         })?;
         self.aligned("point color", bound.name(), bound.len())?;
         self.bindings.source_ref = capture.reference();
@@ -498,8 +502,10 @@ impl PlotAdapter<'_, kind::Scatter> {
         values: impl crate::binding::CategoryInput,
     ) -> std::result::Result<Self, crate::AdapterError> {
         let capture = self.capture();
-        let bound = capture.bind(values, 1, |input, source| {
-            input.bind_category(source, "point color")
+        let copies = self.bindings.row_copies();
+        let rows = self.bindings.cell_shape().is_some();
+        let bound = capture.bind_scoped(values, copies, rows, |input, source| {
+            input.bind_category_repeated(source, "point color", copies)
         })?;
         self.aligned("point color", bound.name(), bound.len())?;
         self.bindings.source_ref = capture.reference();
@@ -516,9 +522,13 @@ impl PlotAdapter<'_, kind::Scatter> {
         scale: lichtung_plot::scales::ComponentColorScale,
     ) -> std::result::Result<Self, crate::AdapterError> {
         let capture = self.capture();
+        let copies = self.bindings.row_copies();
+        let rows = self.bindings.cell_shape().is_some();
         let mut cols = Vec::new();
         for input in values {
-            let bound = capture.bind(input, 1, |i, s| i.bind_numeric(s, "point color"))?;
+            let bound = capture.bind_scoped(input, copies, rows, |i, s| {
+                i.bind_numeric_repeated(s, "point color", copies)
+            })?;
             self.aligned("point color", bound.name(), bound.len())?;
             cols.push(bound);
         }
@@ -539,8 +549,10 @@ impl PlotAdapter<'_, kind::Line> {
         scale: lichtung_plot::scales::WidthScale,
     ) -> std::result::Result<Self, crate::AdapterError> {
         let capture = self.capture();
-        let bound = capture.bind(values, 1, |input, source| {
-            input.bind_numeric(source, "line width")
+        let copies = self.bindings.row_copies();
+        let rows = self.bindings.cell_shape().is_some();
+        let bound = capture.bind_scoped(values, copies, rows, |input, source| {
+            input.bind_numeric_repeated(source, "line width", copies)
         })?;
         self.aligned("line width", bound.name(), bound.len())?;
         self.bindings.source_ref = capture.reference();

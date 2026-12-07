@@ -1351,6 +1351,9 @@ type BuildColorChannel = Box<dyn FnOnce(&mut Resolver<'_>) -> Result<ColorChanne
 fn read_color_channel(
     item: &Item,
     path: &str,
+    plot_path: &str,
+    domain: &str,
+    rectangular: bool,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
 ) -> Result<BuildColorChannel> {
@@ -1375,14 +1378,19 @@ fn read_color_channel(
             Ok(Box::new(move |_| Ok(ColorChannel::Literal(cols))))
         }
         "numeric" => {
-            let mut group = Group::new(
+            let group = Group::new(
                 item,
                 &["kind", "values", "unit", "binding"],
                 path,
-                format!("{path}.rows"),
+                domain,
                 fallback,
                 requirements,
             )?;
+            let mut group = if rectangular {
+                group.rectangular(plot_path)
+            } else {
+                group
+            };
             let req = group.required("values", BindingValueType::Numeric)?;
             let unit: Option<String> =
                 t.get("unit").map(|u| String::decode(u, None)).transpose()?;
@@ -1396,20 +1404,32 @@ fn read_color_channel(
             }))
         }
         "categorical" => {
-            let mut group = Group::new(
+            let group = Group::new(
                 item,
                 &["kind", "values", "binding"],
                 path,
-                format!("{path}.rows"),
+                domain,
                 fallback,
                 requirements,
             )?;
+            let mut group = if rectangular {
+                group.rectangular(plot_path)
+            } else {
+                group
+            };
             let req = group.required("values", BindingValueType::Category)?;
             Ok(Box::new(move |r| {
                 Ok(ColorChannel::categorical(req.category(r)?))
             }))
         }
         "components" => {
+            let ch_binding = match t.get("binding") {
+                Some(b) => Some(
+                    b.as_str()
+                        .ok_or_else(|| invalid("binding name must be a string"))?,
+                ),
+                None => fallback,
+            };
             let scale = decode_component_scale(
                 t.get("scale")
                     .ok_or_else(|| invalid("components color channel missing scale"))?,
@@ -1437,14 +1457,19 @@ fn read_color_channel(
             let keys: Vec<String> = (0..arity).map(|i| format!("c{i}")).collect();
             let mut allowed: Vec<&str> = keys.iter().map(String::as_str).collect();
             allowed.push("binding");
-            let mut group = Group::new(
+            let group = Group::new(
                 vals_it,
                 &allowed,
                 &format!("{path}.values"),
-                format!("{path}.rows"),
-                fallback,
+                domain,
+                ch_binding,
                 requirements,
             )?;
+            let mut group = if rectangular {
+                group.rectangular(plot_path)
+            } else {
+                group
+            };
             let mut reqs = Vec::with_capacity(arity);
             for key in &keys {
                 reqs.push(group.required(key, BindingValueType::Numeric)?);
@@ -2692,7 +2717,12 @@ impl PendingAddedLayer {
     }
 }
 
-fn encode_added_layer(entry: &AddedLayerEntry, capture: &mut Capture, path: &str) -> Result<Value> {
+fn encode_added_layer(
+    entry: &AddedLayerEntry,
+    idx: usize,
+    capture: &mut Capture,
+    path: &str,
+) -> Result<Value> {
     if let Some(sci) = entry.as_scientific() {
         let mut t = InlineTable::new();
         t.insert("kind", Value::from("scientific"));
@@ -2700,8 +2730,11 @@ fn encode_added_layer(entry: &AddedLayerEntry, capture: &mut Capture, path: &str
         if let Some(n) = &sci.name {
             t.insert("name", Value::from(n.as_str()));
         }
-        let plot_val = capture
-            .with_nested_plot(|cap| sci.source.capture_recipe(cap, &format!("{path}.plot")))?;
+        let plot_val = capture.with_nested_plot(|cap| {
+            cap.owner(&format!("layer_{idx}"), |cap| {
+                sci.source.capture_recipe(cap, &format!("{path}.plot"))
+            })
+        })?;
         t.insert("plot", plot_val);
         if !sci.visible {
             t.insert("visible", Value::from(false));
@@ -5440,22 +5473,6 @@ pub(crate) fn capture_plot_v04(
     if p.drawing_editable {
         fields.insert("drawing_editable", Value::from(true));
     }
-    if !p.added_layers.is_empty() {
-        let mut arr = Array::new();
-        for entry in &p.added_layers {
-            let layer_path = format!("{path}.added_layers[{}]", entry.slot);
-            arr.push(
-                encode_added_layer(entry, capture, &layer_path)
-                    .map_err(|e| e.with_prefix(&format!("added_layers[{}]", entry.slot)))?,
-            );
-        }
-        fields.insert("added_layers", Value::from(arr));
-    }
-    let default_order_only_primary =
-        p.layer_draw_order.is_empty() || p.layer_draw_order == [LayerSlot::Primary];
-    if !default_order_only_primary {
-        fields.insert("layer_draw_order", p.layer_draw_order.encode());
-    }
     if let Some(ch) = &p.point_color {
         fields.insert(
             "point_color",
@@ -5519,6 +5536,22 @@ pub(crate) fn capture_plot_v04(
             fmt.recipe_value()
                 .map_err(|e| e.with_prefix("line_width_label_format"))?,
         );
+    }
+    if !p.added_layers.is_empty() {
+        let mut arr = Array::new();
+        for (idx, entry) in p.added_layers.iter().enumerate() {
+            let layer_path = format!("{path}.added_layers[{idx}]");
+            arr.push(
+                encode_added_layer(entry, idx, capture, &layer_path)
+                    .map_err(|e| e.with_prefix(&format!("added_layers[{idx}]")))?,
+            );
+        }
+        fields.insert("added_layers", Value::from(arr));
+    }
+    let default_order_only_primary =
+        p.layer_draw_order.is_empty() || p.layer_draw_order == [LayerSlot::Primary];
+    if !default_order_only_primary {
+        fields.insert("layer_draw_order", p.layer_draw_order.encode());
     }
     if let Some(sh) = &p.point_shape_override {
         fields.insert("point_shape_override", sh.encode());
@@ -5646,7 +5679,10 @@ enum PendingLineWidth<R> {
 pub(crate) fn read_plot_v04(
     fields: &dyn TableLike,
     path: &str,
+    domain: &str,
+    rectangular: bool,
     fallback: Option<&str>,
+    root_fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
 ) -> Result<ApplyV04> {
     let primary_present = field(fields, "primary_present", Some(true))?;
@@ -5655,32 +5691,19 @@ pub(crate) fn read_plot_v04(
         .map(|it| bool::decode(it, None))
         .transpose()?;
     let drawing_editable = field(fields, "drawing_editable", Some(false))?;
-    let added_layers = fields
-        .get("added_layers")
-        .map(|it| {
-            array_items(it)?
-                .enumerate()
-                .map(|(idx, item)| {
-                    let item_slot = item
-                        .as_table_like()
-                        .and_then(|t| t.get("slot"))
-                        .and_then(Item::as_integer)
-                        .and_then(|n| usize::try_from(n).ok())
-                        .unwrap_or(idx);
-                    let layer_path = format!("{path}.added_layers[{item_slot}]");
-                    decode_added_layer(item, &layer_path, fallback, requirements)
-                })
-                .collect::<Result<Vec<_>>>()
-        })
-        .transpose()?
-        .unwrap_or_default();
-    let layer_draw_order: Option<Vec<LayerSlot>> = fields
-        .get("layer_draw_order")
-        .map(|it| Vec::<LayerSlot>::decode(it, None))
-        .transpose()?;
     let point_color = fields
         .get("point_color")
-        .map(|it| read_color_channel(it, &format!("{path}.point_color"), fallback, requirements))
+        .map(|it| {
+            read_color_channel(
+                it,
+                &format!("{path}.point_color"),
+                path,
+                domain,
+                rectangular,
+                fallback,
+                requirements,
+            )
+        })
         .transpose()?;
     let point_size = fields
         .get("point_size")
@@ -5697,14 +5720,15 @@ pub(crate) fn read_plot_v04(
                 }
                 return Ok::<_, Error>(PendingPointSize::Fixed(r));
             }
-            let mut g = Group::new(
+            let g = Group::new(
                 it,
                 &["values", "scale", "binding"],
                 &format!("{path}.point_size"),
-                format!("{path}.point_size.rows"),
+                domain,
                 fallback,
                 requirements,
             )?;
+            let mut g = if rectangular { g.rectangular(path) } else { g };
             let req = g.required("values", BindingValueType::Numeric)?;
             let sc = g
                 .fields
@@ -5736,14 +5760,15 @@ pub(crate) fn read_plot_v04(
                 }
                 return Ok::<_, Error>(PendingLineWidth::Fixed(w));
             }
-            let mut g = Group::new(
+            let g = Group::new(
                 it,
                 &["values", "scale", "binding"],
                 &format!("{path}.line_width"),
-                format!("{path}.line_width.rows"),
+                domain,
                 fallback,
                 requirements,
             )?;
+            let mut g = if rectangular { g.rectangular(path) } else { g };
             let req = g.required("values", BindingValueType::Numeric)?;
             let sc = g
                 .fields
@@ -5759,6 +5784,23 @@ pub(crate) fn read_plot_v04(
     let line_width_label_format = fields
         .get("line_width_label_format")
         .map(|it| NumericFormat::from_recipe_value(it).map(Arc::new))
+        .transpose()?;
+    let added_layers = fields
+        .get("added_layers")
+        .map(|it| {
+            array_items(it)?
+                .enumerate()
+                .map(|(idx, item)| {
+                    let layer_path = format!("{path}.added_layers[{idx}]");
+                    decode_added_layer(item, &layer_path, root_fallback, requirements)
+                })
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let layer_draw_order: Option<Vec<LayerSlot>> = fields
+        .get("layer_draw_order")
+        .map(|it| Vec::<LayerSlot>::decode(it, None))
         .transpose()?;
     let point_shape_override = fields
         .get("point_shape_override")
