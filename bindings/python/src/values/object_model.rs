@@ -530,13 +530,13 @@ impl PyColorChannel {
     }
 
     #[getter]
-    fn category_values(&self, py: Python<'_>) -> PyResult<Option<PyCategoryValues>> {
-        Ok(match self.live_native(py)? {
-            ColorChannel::Categorical(values) => Some(PyCategoryValues {
-                native: values.clone(),
-            }),
-            _ => None,
-        })
+    fn category_values(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        match self.live_native(py)? {
+            ColorChannel::Categorical(values) => {
+                super::data::key_values_object(py, &values.key_values()).map(Some)
+            }
+            _ => Ok(None),
+        }
     }
 
     #[allow(

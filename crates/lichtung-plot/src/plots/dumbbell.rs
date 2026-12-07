@@ -460,11 +460,11 @@ pub(crate) fn prepare(
             categories[previous] == categories[index]
                 && groups.as_ref().map(|values| values[previous].as_str()) == group
         }) {
+            let labels = chart.get_labels();
+            let cat_desc = labels.describe_identity(&categories[index]);
+            let grp_desc = group.map_or_else(|| "None".to_owned(), |g| labels.describe_identity(g));
             return Err(Error::Data(format!(
-                "dumbbell: duplicate normalized (category, group) key ({:?}, {:?}) at source row {}",
-                categories[index],
-                group,
-                source_row
+                "dumbbell: duplicate normalized (category, group) key ({cat_desc}, {grp_desc}) at source row {source_row}"
             ).into()));
         }
 

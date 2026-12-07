@@ -255,7 +255,7 @@ fn mark_intrinsic_body_minimum(
         .categories(1)
         .expect("prepared Waterfall categories")
         .raw;
-    if labels.is_empty() || labels.len() != prepared.spans.len() {
+    if labels.is_empty() || labels.len() < prepared.spans.len() {
         return Err(Error::Render(
             "Waterfall categories and scientific spans differ".into(),
         ));

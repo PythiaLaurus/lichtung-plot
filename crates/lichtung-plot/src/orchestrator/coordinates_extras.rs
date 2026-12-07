@@ -2298,7 +2298,7 @@ fn emit_channel_guides(
             let title_text = source
                 .color_label_text()
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| cats.name());
+                .unwrap_or_else(|| cats.original_name());
             if !title_text.is_empty() {
                 if let Some(placed) = plan_label(
                     request,
@@ -2323,7 +2323,27 @@ fn emit_channel_guides(
                 crate::theme::AccentColors::resolve(theme.marks.get_accents(), order.len().max(1))?;
             let swatch = 8.0_f64;
             let row_step = 13.0_f64;
-            for (idx, label) in order.iter().enumerate() {
+            let cat_key_entries: Vec<(String, crate::data::RawKey, Option<String>)> = order
+                .iter()
+                .map(|raw| {
+                    let key = source.resolve_level_key(Some(cats), raw);
+                    let disp = source
+                        .get_labels()
+                        .source_explicit_display(raw, &key)
+                        .map(str::to_owned);
+                    (raw.clone(), key, disp)
+                })
+                .collect();
+            let cat_entry_refs: Vec<(&str, &crate::data::RawKey, Option<&str>, bool)> =
+                cat_key_entries
+                    .iter()
+                    .map(|(r, k, d)| (r.as_str(), k, d.as_deref(), true))
+                    .collect();
+            let resolved_cat_labels = source
+                .get_labels()
+                .resolve_key_domain("point color legend", &cat_entry_refs)?;
+            for (idx, (label, display_label)) in order.iter().zip(&resolved_cat_labels).enumerate()
+            {
                 let col = if let Some((_, c)) =
                     mapping.and_then(|m| m.entries().find(|&(k, _)| k == label.as_str()))
                 {
@@ -2353,7 +2373,7 @@ fn emit_channel_guides(
                     request,
                     theme,
                     scope,
-                    label,
+                    display_label,
                     0.8,
                     Point2D::new(base_x + swatch + 5.0, cy),
                     TextAnchor::Start,

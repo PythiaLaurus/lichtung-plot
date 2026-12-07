@@ -243,6 +243,8 @@ pub(crate) struct PreparedAxisSource {
 #[derive(Debug)]
 pub(crate) struct PreparedCategorySource {
     pub(crate) raw: Vec<String>,
+    pub(crate) keys: Vec<crate::data::RawKey>,
+    pub(crate) source_displays: Vec<Option<String>>,
     pub(crate) ticks: Vec<AxisTick>,
 }
 

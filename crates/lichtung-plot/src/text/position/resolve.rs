@@ -20,21 +20,12 @@ impl ReferenceAxis {
 }
 
 fn find_category_index(
-    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    _registered: &crate::orchestrator::registration::PlotRegistration<'_>,
     categories: &crate::orchestrator::registration::PreparedCategorySource,
-    side: usize,
+    _side: usize,
     key: &crate::data::RawKey,
 ) -> Option<usize> {
-    let orig_col = registered
-        .source
-        .automatic_axis_category_values(registered.source.kind(), side == 0);
-    categories.raw.iter().enumerate().find_map(|(idx, raw)| {
-        let matched = orig_col
-            .and_then(|col| col.key_for_level(raw))
-            .is_some_and(|k| k == *key)
-            || matches!(key, crate::data::RawKey::String(s) if s == raw);
-        matched.then_some(idx)
-    })
+    categories.keys.iter().position(|k| k == key)
 }
 
 fn resolve_series_token<'a>(

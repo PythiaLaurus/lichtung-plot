@@ -662,9 +662,11 @@ pub(crate) fn measure_marks(
                     let (px, py) = proj.project(center_x_data - x_off, *gy);
                     pts.push(Point2D::new(px, py));
                 }
-                let gk = Some(crate::data::GroupKey::single(crate::data::RawKey::from(
-                    group.hue_label.as_deref().unwrap_or(&group.label),
-                )));
+                let gk = chart.resolve_mark_group_key(
+                    group.hue_label.as_deref(),
+                    None,
+                    Some(&group.label),
+                );
                 payload.polygon_tagged(
                     pts,
                     fill,
@@ -718,9 +720,11 @@ pub(crate) fn measure_marks(
                         .get_summary()
                         .backend_style(),
                 );
-                let gk = Some(crate::data::GroupKey::single(crate::data::RawKey::from(
-                    group.hue_label.as_deref().unwrap_or(&group.label),
-                )));
+                let gk = chart.resolve_mark_group_key(
+                    group.hue_label.as_deref(),
+                    None,
+                    Some(&group.label),
+                );
                 payload.line_tagged(
                     &[
                         Point2D::new(cx_px, lo_whisker_px),
@@ -822,9 +826,11 @@ pub(crate) fn measure_marks(
                 )?;
                 cloud.push(Point2D::new(baseline_high_x, baseline_high_y));
                 cloud.push(Point2D::new(baseline_low_x, baseline_low_y));
-                let gk = Some(crate::data::GroupKey::single(crate::data::RawKey::from(
-                    group.hue_label.as_deref().unwrap_or(&group.label),
-                )));
+                let gk = chart.resolve_mark_group_key(
+                    group.hue_label.as_deref(),
+                    None,
+                    Some(&group.label),
+                );
                 payload.polygon_tagged(
                     cloud,
                     fill,
@@ -852,9 +858,11 @@ pub(crate) fn measure_marks(
                     summary.q1 < summary.q3,
                     "raincloud box polygon",
                 )?;
-                let gk = Some(crate::data::GroupKey::single(crate::data::RawKey::from(
-                    group.hue_label.as_deref().unwrap_or(&group.label),
-                )));
+                let gk = chart.resolve_mark_group_key(
+                    group.hue_label.as_deref(),
+                    None,
+                    Some(&group.label),
+                );
                 payload.polygon_tagged(
                     crate::data::source::collect_source(
                         [
@@ -954,9 +962,8 @@ pub(crate) fn measure_marks(
                     Ok(Point2D::new(x, y))
                 },
             ))?;
-            let gk = Some(crate::data::GroupKey::single(crate::data::RawKey::from(
-                group.hue_label.as_deref().unwrap_or(&group.label),
-            )));
+            let gk =
+                chart.resolve_mark_group_key(group.hue_label.as_deref(), None, Some(&group.label));
             let per_pt = crate::elements::ops::has_primary_child_overrides(
                 chart,
                 crate::elements::ElementRole::StripPoint,
@@ -1004,9 +1011,8 @@ pub(crate) fn measure_marks(
                     Ok(Point2D::new(x, y))
                 },
             ))?;
-            let gk = Some(crate::data::GroupKey::single(crate::data::RawKey::from(
-                group.hue_label.as_deref().unwrap_or(&group.label),
-            )));
+            let gk =
+                chart.resolve_mark_group_key(group.hue_label.as_deref(), None, Some(&group.label));
             let per_pt = crate::elements::ops::has_primary_child_overrides(
                 chart,
                 crate::elements::ElementRole::RawPoint,

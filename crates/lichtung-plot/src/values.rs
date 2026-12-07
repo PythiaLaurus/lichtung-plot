@@ -753,7 +753,12 @@ impl CategoryValues {
     ) -> crate::Result<crate::data::category::RawCategory> {
         use crate::data::category::{shared_text, RawCategory};
         let key = self.key_for_level(level).ok_or_else(|| {
-            Error::Render(format!("guide level {level:?} has no original category").into())
+            let desc = if crate::formatting::Labels::is_internal_token(level) {
+                "<internal key>".to_owned()
+            } else {
+                format!("{level:?}")
+            };
+            Error::Render(format!("guide level {desc} has no original category").into())
         })?;
         if matches!(&key, RawKey::String(value) if value == level) {
             RawCategory::new(level)

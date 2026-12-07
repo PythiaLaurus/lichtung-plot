@@ -138,9 +138,12 @@ impl PreparedGuide {
         {
             return Ok(None);
         }
-        let primary = if composition == LegendComposition::Combined {
+        let primary_title = if composition == LegendComposition::Combined {
             let mut primary = None;
             for source in &keys {
+                if source.layer_slot != crate::elements::LayerSlot::Primary {
+                    continue;
+                }
                 if let Some(title) = source.identity.primary_title() {
                     if primary.as_ref().is_some_and(|expected| *expected != title) {
                         return Err(incompatible("plot legend"));
@@ -148,17 +151,30 @@ impl PreparedGuide {
                     primary = Some(title);
                 }
             }
-            Some(GuideSectionIdentity::Combined(
-                primary.unwrap_or(PrimaryTitleIdentity::Series),
-            ))
+            if primary.is_none() {
+                for source in &keys {
+                    if let Some(title) = source.identity.primary_title() {
+                        primary = Some(title);
+                        break;
+                    }
+                }
+            }
+            Some(primary.unwrap_or(PrimaryTitleIdentity::Series))
         } else {
             None
         };
         let mut counts = GuideCounts::default();
         let mut sections = Vec::new();
         for (ordinal, mut source) in keys.into_iter().enumerate() {
-            source.bind_alpha(plot)?;
-            source.validate(plot)?;
+            if !source.prevalidated {
+                source.bind_alpha(plot)?;
+                source.validate(plot)?;
+            }
+            let merged_labels = source
+                .source_labels
+                .as_ref()
+                .map(|child| labels.with_fallback_from(child));
+            let effective_labels = merged_labels.as_ref().unwrap_or(labels);
             if source.identity.primary_title().is_some() {
                 add(&mut counts.primary_source_keys, 1)?;
             } else {
@@ -176,12 +192,19 @@ impl PreparedGuide {
                 projection: Projection::Complete,
                 group_neutral_rgb: None,
             };
-            if let Some(primary) = &primary {
+            let matches_combined = primary_title.as_ref().is_some_and(|expected| {
+                source.layer_slot == crate::elements::LayerSlot::Primary
+                    || source
+                        .identity
+                        .primary_title()
+                        .is_none_or(|title| title == *expected)
+            });
+            if let (Some(expected), true) = (&primary_title, matches_combined) {
                 insert_source(
                     &mut sections,
                     plot,
-                    labels,
-                    primary.clone(),
+                    effective_labels,
+                    GuideSectionIdentity::Combined(expected.clone()),
                     source.identity,
                     source.key,
                     record,
@@ -191,7 +214,7 @@ impl PreparedGuide {
                 separate_source(
                     &mut sections,
                     plot,
-                    labels,
+                    effective_labels,
                     theme,
                     source.identity,
                     source.key,

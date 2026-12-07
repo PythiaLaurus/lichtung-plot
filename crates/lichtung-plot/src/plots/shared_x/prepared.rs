@@ -12,6 +12,138 @@ use crate::orchestrator::root::PreparedComposition;
 use crate::spec::{AxisScale, FacetScales, PlotKind};
 use crate::Error;
 
+/// One ordered category level retaining its exact original [`RawKey`] identity
+/// and any source-owned display metadata (`captured`, authored alias, grid label).
+#[derive(Debug, Clone)]
+pub(crate) struct CategoryEntry {
+    pub(crate) raw: String,
+    pub(crate) key: crate::data::RawKey,
+    pub(crate) source_display: Option<String>,
+    pub(crate) from_host: bool,
+}
+
+pub(crate) fn push_unique_category(out: &mut Vec<CategoryEntry>, entry: CategoryEntry) {
+    if !out.iter().any(|existing| existing.key == entry.key) {
+        out.push(entry);
+    }
+}
+
+pub(crate) fn category_metadata_for_source(
+    source: &PlotDescription,
+    is_x: bool,
+    levels: &[String],
+) -> (Vec<crate::data::RawKey>, Vec<Option<String>>) {
+    let col = source.automatic_axis_category_values(source.kind(), is_x);
+    let labels = source.get_labels();
+    let mut keys = Vec::with_capacity(levels.len());
+    let mut displays = Vec::with_capacity(levels.len());
+    for raw in levels {
+        let key = col
+            .and_then(|c| c.key_for_level(raw))
+            .or_else(|| labels.captured_identity(raw).map(|(k, _)| k.clone()))
+            .unwrap_or_else(|| crate::data::RawKey::from(raw.as_str()));
+        let display = labels.source_explicit_display(raw, &key).map(str::to_owned);
+        keys.push(key);
+        displays.push(display);
+    }
+    (keys, displays)
+}
+
+fn take_host_categories(source: PreparedCategorySource) -> Vec<CategoryEntry> {
+    source
+        .raw
+        .into_iter()
+        .zip(source.keys)
+        .zip(source.source_displays)
+        .map(|((raw, key), source_display)| CategoryEntry {
+            raw,
+            key,
+            source_display,
+            from_host: true,
+        })
+        .collect()
+}
+
+pub(crate) fn push_authored_axis_categories(
+    host: &PlotDescription,
+    vals: Option<&crate::data::AxisValues>,
+    row_mask: Option<&[bool]>,
+    out: &mut Vec<CategoryEntry>,
+) {
+    let Some(vals) = vals else {
+        return;
+    };
+    let labels = host.get_labels();
+    match vals {
+        crate::data::AxisValues::Category(cat) => {
+            for (i, v) in cat.iter().enumerate() {
+                if row_mask.is_some_and(|m| !m.get(i).copied().unwrap_or(false)) {
+                    continue;
+                }
+                if let Some(raw) = v {
+                    let key = cat
+                        .key_at(i)
+                        .or_else(|| labels.captured_identity(raw).map(|(k, _)| k.clone()))
+                        .unwrap_or_else(|| crate::data::RawKey::from(raw));
+                    let source_display =
+                        labels.source_explicit_display(raw, &key).map(str::to_owned);
+                    push_unique_category(
+                        out,
+                        CategoryEntry {
+                            raw: raw.to_owned(),
+                            key,
+                            source_display,
+                            from_host: false,
+                        },
+                    );
+                }
+            }
+        }
+        crate::data::AxisValues::Keys(keys) => {
+            for (i, v) in keys.iter().enumerate() {
+                if row_mask.is_some_and(|m| !m.get(i).copied().unwrap_or(false)) {
+                    continue;
+                }
+                if let Some(key) = v {
+                    let raw = crate::labels::format_raw_key_display(key);
+                    push_unique_category(
+                        out,
+                        CategoryEntry {
+                            raw,
+                            key: key.clone(),
+                            source_display: None,
+                            from_host: false,
+                        },
+                    );
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn push_prepared_overlay_categories(
+    src_cats: &PreparedCategorySource,
+    out: &mut Vec<CategoryEntry>,
+) {
+    for ((raw, key), source_display) in src_cats
+        .raw
+        .iter()
+        .zip(&src_cats.keys)
+        .zip(&src_cats.source_displays)
+    {
+        push_unique_category(
+            out,
+            CategoryEntry {
+                raw: raw.clone(),
+                key: key.clone(),
+                source_display: source_display.clone(),
+                from_host: false,
+            },
+        );
+    }
+}
+
 /// Build-only seeds are consumed by the original policy and parent passes
 /// before registration publication; no range helper or formatter runs here.
 pub(crate) fn prepare_pair_axes(
@@ -21,11 +153,24 @@ pub(crate) fn prepare_pair_axes(
 ) -> Result<PreparedAxesOwner, Error> {
     let policies = crate::layout::range_policies(build.source.kind());
     let [x, y] = ranges.map(|range| range.map(|(lower, upper)| DisplayExtent { lower, upper }));
-    let [x_categories, y_categories] = categories.map(|raw| {
-        raw.map(|raw| PreparedCategorySource {
+    let [x_raw, y_raw] = categories;
+    let x_categories = x_raw.map(|raw| {
+        let (keys, source_displays) = category_metadata_for_source(build.source, true, &raw);
+        PreparedCategorySource {
             raw,
+            keys,
+            source_displays,
             ticks: Vec::new(),
-        })
+        }
+    });
+    let y_categories = y_raw.map(|raw| {
+        let (keys, source_displays) = category_metadata_for_source(build.source, false, &raw);
+        PreparedCategorySource {
+            raw,
+            keys,
+            source_displays,
+            ticks: Vec::new(),
+        }
     });
     Ok(PreparedAxesOwner::Pair(PreparedAxes {
         sources: [
@@ -1490,7 +1635,7 @@ fn reconcile_facet_axis(
         let same = match (axes.categories(side), first.categories(side)) {
             (None, None) => true,
             (Some(a), Some(b)) => {
-                a.raw == b.raw
+                a.keys == b.keys
                     && a.ticks.len() == b.ticks.len()
                     && a.ticks
                         .iter()
@@ -1627,7 +1772,7 @@ fn prepare(
             .window
             .map(crate::layout::RawWindow::pair)
     });
-    let mut categories: [Option<Vec<String>>; 2] = [None, None];
+    let mut categories: [Option<Vec<CategoryEntry>>; 2] = [None, None];
     let mut ranges = match chart.kind() {
         PlotKind::Drawing => {
             let owned;
@@ -1725,7 +1870,10 @@ fn prepare(
         PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
             marks!(family, PreparedFamily::Line { marks, .. } => marks, "line axis inputs require prepared semantics");
             let axes = prepared_axes.as_mut().expect("prepared line axes");
-            categories[0] = axes.sources_mut()[0].categories.take().map(|categories| categories.raw);
+            categories[0] = axes.sources_mut()[0]
+                .categories
+                .take()
+                .map(take_host_categories);
             let mut ranges = axes.ranges();
             let temporal_x = axes.sources()[0].temporal.is_some();
             let temporal_y = axes.sources()[1].temporal.is_some();
@@ -1779,8 +1927,13 @@ fn prepare(
                 chart.kind(),
                 PlotKind::HorizontalBar | PlotKind::StackedHorizontalBar
             );
-            let levels = prepared_axes.as_mut().expect("prepared Bar axes").sources_mut()[usize::from(horizontal)]
-                .categories.take().expect("prepared Bar categories").raw;
+            let levels = take_host_categories(
+                prepared_axes.as_mut().expect("prepared Bar axes").sources_mut()
+                    [usize::from(horizontal)]
+                .categories
+                .take()
+                .expect("prepared Bar categories"),
+            );
             let slots = (0.0, levels.len() as f64);
             categories[usize::from(horizontal)] = Some(levels);
             let values = crate::layout::anchored_auto_range(
@@ -1800,8 +1953,15 @@ fn prepare(
         }
         PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
             let marks = marks!(reference, PreparedFamily::Distribution { marks, .. } => marks, "categorical distribution axes require retained semantics");
-            let levels = prepared_axes.as_mut().expect("prepared distribution axes").sources_mut()[0]
-                .categories.take().expect("prepared distribution categories").raw;
+            let levels = take_host_categories(
+                prepared_axes
+                    .as_mut()
+                    .expect("prepared distribution axes")
+                    .sources_mut()[0]
+                    .categories
+                    .take()
+                    .expect("prepared distribution categories"),
+            );
             let values = marks.range();
             let slots = (0.0, levels.len() as f64);
             categories[0] = Some(levels);
@@ -1812,8 +1972,15 @@ fn prepare(
         }
         PlotKind::Dumbbell => {
             let marks = marks!(reference, PreparedFamily::Dumbbell(marks) => marks, "Dumbbell axes require prepared semantics");
-            let levels = prepared_axes.as_mut().expect("prepared Dumbbell axes").sources_mut()[1]
-                .categories.take().expect("prepared Dumbbell categories").raw;
+            let levels = take_host_categories(
+                prepared_axes
+                    .as_mut()
+                    .expect("prepared Dumbbell axes")
+                    .sources_mut()[1]
+                    .categories
+                    .take()
+                    .expect("prepared Dumbbell categories"),
+            );
             let slots = (0.0, levels.len() as f64);
             categories[1] = Some(levels);
             [
@@ -1830,7 +1997,12 @@ fn prepare(
             })?;
             marks!(family, PreparedFamily::Estimate { marks, .. } => marks, "estimate axes require retained rows");
             let axes = prepared_axes.as_mut().expect("prepared Estimate axes");
-            let levels = axes.sources_mut()[1].categories.take().expect("prepared Estimate categories").raw;
+            let levels = take_host_categories(
+                axes.sources_mut()[1]
+                    .categories
+                    .take()
+                    .expect("prepared Estimate categories"),
+            );
             let slots = (0.0, levels.len() as f64);
             categories[1] = Some(levels);
             let range = crate::plots::interval_estimate::x_range(chart.kind(),
@@ -1839,8 +2011,15 @@ fn prepare(
         }
         PlotKind::Interaction => {
             let marks = marks!(reference, PreparedFamily::Interaction(marks) => marks, "interaction axes require retained semantics");
-            let levels = prepared_axes.as_mut().expect("prepared Interaction axes").sources_mut()[0]
-                .categories.take().expect("prepared Interaction categories").raw;
+            let levels = take_host_categories(
+                prepared_axes
+                    .as_mut()
+                    .expect("prepared Interaction axes")
+                    .sources_mut()[0]
+                    .categories
+                    .take()
+                    .expect("prepared Interaction categories"),
+            );
             let slots = (0.0, levels.len() as f64);
             categories[0] = Some(levels);
             [
@@ -1853,8 +2032,15 @@ fn prepare(
         }
         PlotKind::Beeswarm => {
             let marks = marks!(reference, PreparedFamily::Beeswarm(marks) => marks, "beeswarm axes require retained semantics");
-            let levels = prepared_axes.as_mut().expect("prepared Beeswarm axes").sources_mut()[1]
-                .categories.take().expect("prepared Beeswarm categories").raw;
+            let levels = take_host_categories(
+                prepared_axes
+                    .as_mut()
+                    .expect("prepared Beeswarm axes")
+                    .sources_mut()[1]
+                    .categories
+                    .take()
+                    .expect("prepared Beeswarm categories"),
+            );
             let slots = chart
                 .y_axis_spec()
                 .window.map_or((0.0, levels.len() as f64), crate::layout::RawWindow::pair);
@@ -1869,8 +2055,15 @@ fn prepare(
         }
         PlotKind::Waterfall => {
             let marks = marks!(reference, PreparedFamily::Waterfall(marks) => marks, "waterfall axes require retained semantics");
-            let levels = prepared_axes.as_mut().expect("prepared Waterfall axes").sources_mut()[1]
-                .categories.take().expect("prepared Waterfall categories").raw;
+            let levels = take_host_categories(
+                prepared_axes
+                    .as_mut()
+                    .expect("prepared Waterfall axes")
+                    .sources_mut()[1]
+                    .categories
+                    .take()
+                    .expect("prepared Waterfall categories"),
+            );
             let slots = chart
                 .y_axis_spec()
                 .window.map_or((0.0, levels.len() as f64), crate::layout::RawWindow::pair);
@@ -1885,8 +2078,19 @@ fn prepare(
         }
         PlotKind::Heatmap => {
             marks!(reference, PreparedFamily::Heatmap(marks) => marks, "heatmap axes require retained semantics");
-            let [x, y] = prepared_axes.as_mut().expect("prepared Heatmap axes").sources_mut().each_mut()
-                .map(|source| source.categories.take().expect("prepared Heatmap categories").raw);
+            let [x, y] = prepared_axes
+                .as_mut()
+                .expect("prepared Heatmap axes")
+                .sources_mut()
+                .each_mut()
+                .map(|source| {
+                    take_host_categories(
+                        source
+                            .categories
+                            .take()
+                            .expect("prepared Heatmap categories"),
+                    )
+                });
             let ranges = [(0.0, x.len() as f64), (0.0, y.len() as f64)];
             categories = [Some(x), Some(y)];
             ranges
@@ -2040,12 +2244,23 @@ fn prepare(
             } else {
                 "y-axis categories"
             };
-            let raw_labels = levels.iter().map(String::as_str);
+            let key_entries: Vec<(&str, &crate::data::RawKey, Option<&str>, bool)> = levels
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.raw.as_str(),
+                        &entry.key,
+                        entry.source_display.as_deref(),
+                        entry.from_host,
+                    )
+                })
+                .collect();
             let display = if let Some(policy) = labels {
-                policy.resolve_domain(domain, raw_labels)?
+                policy.resolve_key_domain(domain, &key_entries)?
             } else {
-                chart.resolve_axis_label_domain(domain, raw_labels)?
+                chart.resolve_axis_key_domain(domain, &key_entries)?
             };
+            let is_drawing = chart.kind() == PlotKind::Drawing;
             let reverse = side == 1
                 && matches!(
                     chart.kind(),
@@ -2060,7 +2275,9 @@ fn prepare(
             crate::data::source::reserve_source(&mut retained, levels.len())?;
             for (index, label) in display.into_iter().enumerate() {
                 retained.push(AxisTick::new(
-                    if reverse {
+                    if is_drawing {
+                        index as f64
+                    } else if reverse {
                         count - index as f64 - 0.5
                     } else {
                         index as f64 + 0.5
@@ -2068,8 +2285,18 @@ fn prepare(
                     label,
                 ));
             }
+            let mut raw = Vec::with_capacity(levels.len());
+            let mut keys = Vec::with_capacity(levels.len());
+            let mut source_displays = Vec::with_capacity(levels.len());
+            for entry in levels {
+                raw.push(entry.raw);
+                keys.push(entry.key);
+                source_displays.push(entry.source_display);
+            }
             prepared_categories[side] = Some(PreparedCategorySource {
-                raw: levels,
+                raw,
+                keys,
+                source_displays,
                 ticks: retained,
             });
         }
@@ -2285,7 +2512,7 @@ fn collect_added_layer_categories(
     is_x: bool,
     facet_cell: Option<&crate::layout::FacetCell>,
     scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
-    out: &mut Vec<String>,
+    out: &mut Vec<CategoryEntry>,
 ) {
     let default_path = crate::layout::PanelPath::root();
     let active_path = facet_cell.map(|c| crate::layout::PanelPath::root().facet(c.clone()));
@@ -2335,24 +2562,10 @@ fn collect_added_layer_categories(
                 } else {
                     layer.y.as_ref()
                 };
-                if let Some(cat) = vals.and_then(crate::data::AxisValues::as_category) {
-                    for (i, v) in cat.iter().enumerate() {
-                        if row_mask
-                            .as_deref()
-                            .is_some_and(|m| !m.get(i).copied().unwrap_or(false))
-                        {
-                            continue;
-                        }
-                        if let Some(s) = v {
-                            if !out.iter().any(|existing| existing == s) {
-                                out.push(s.to_owned());
-                            }
-                        }
-                    }
-                }
+                push_authored_axis_categories(chart, vals, row_mask.as_deref(), out);
             }
             crate::builder::AddedLayerContent::Scientific(_) => {
-                if let Some(levels) =
+                if let Some(src_cats) =
                     crate::orchestrator::scientific_overlay::find_prepared_overlay(
                         scientific_overlays,
                         entry.slot,
@@ -2361,11 +2574,7 @@ fn collect_added_layer_categories(
                         crate::orchestrator::scientific_overlay::overlay_categories(ov, is_x)
                     })
                 {
-                    for s in levels {
-                        if !out.iter().any(|existing| existing == s) {
-                            out.push(s.clone());
-                        }
-                    }
+                    push_prepared_overlay_categories(src_cats, out);
                 }
             }
         }

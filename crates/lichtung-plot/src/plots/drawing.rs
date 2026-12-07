@@ -15,13 +15,17 @@ use crate::spec::{AxisDomain, DecorationMode, PlotMeasureContext, PlotRenderResu
 use crate::text::TextRequestContext;
 use crate::{Error, Result};
 
+use crate::plots::shared_x::prepared::{
+    push_authored_axis_categories, push_prepared_overlay_categories, CategoryEntry,
+};
+
 /// Prepared metadata for a `Drawing` owner.
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedDrawing {
     pub(crate) x_range: Option<(f64, f64)>,
     pub(crate) y_range: Option<(f64, f64)>,
-    pub(crate) x_categories: Option<Vec<String>>,
-    pub(crate) y_categories: Option<Vec<String>>,
+    pub(crate) x_categories: Option<Vec<CategoryEntry>>,
+    pub(crate) y_categories: Option<Vec<CategoryEntry>>,
 }
 
 /// Empty primary mark payload (all authored content is carried in `Added` layers).
@@ -51,40 +55,44 @@ pub(crate) fn prepare(
 ) -> Result<PreparedDrawing> {
     let mut x_acc: Option<(f64, f64)> = None;
     let mut y_acc: Option<(f64, f64)> = None;
-    let mut x_cats: Option<Vec<String>> = None;
-    let mut y_cats: Option<Vec<String>> = None;
+    let mut x_cats: Option<Vec<CategoryEntry>> = None;
+    let mut y_cats: Option<Vec<CategoryEntry>> = None;
 
     for entry in source.added_layers_spec() {
         match &entry.content {
             crate::builder::AddedLayerContent::Authored(layer) => {
                 layer.data_bounds(&mut x_acc, &mut y_acc);
-                if layer.visible && layer.domain_use.includes_x() {
-                    if let Some(cat) = layer
-                        .x
-                        .as_ref()
-                        .and_then(crate::data::AxisValues::as_category)
-                    {
-                        let target = x_cats.get_or_insert_with(Vec::new);
-                        for s in cat.iter().flatten() {
-                            if !target.iter().any(|e| e == s) {
-                                target.push(s.to_owned());
-                            }
-                        }
-                    }
+                if layer.visible
+                    && layer.domain_use.includes_x()
+                    && matches!(
+                        layer.x.as_ref(),
+                        Some(
+                            crate::data::AxisValues::Category(_) | crate::data::AxisValues::Keys(_)
+                        )
+                    )
+                {
+                    push_authored_axis_categories(
+                        source,
+                        layer.x.as_ref(),
+                        None,
+                        x_cats.get_or_insert_with(Vec::new),
+                    );
                 }
-                if layer.visible && layer.domain_use.includes_y() {
-                    if let Some(cat) = layer
-                        .y
-                        .as_ref()
-                        .and_then(crate::data::AxisValues::as_category)
-                    {
-                        let target = y_cats.get_or_insert_with(Vec::new);
-                        for s in cat.iter().flatten() {
-                            if !target.iter().any(|e| e == s) {
-                                target.push(s.to_owned());
-                            }
-                        }
-                    }
+                if layer.visible
+                    && layer.domain_use.includes_y()
+                    && matches!(
+                        layer.y.as_ref(),
+                        Some(
+                            crate::data::AxisValues::Category(_) | crate::data::AxisValues::Keys(_)
+                        )
+                    )
+                {
+                    push_authored_axis_categories(
+                        source,
+                        layer.y.as_ref(),
+                        None,
+                        y_cats.get_or_insert_with(Vec::new),
+                    );
                 }
             }
             crate::builder::AddedLayerContent::Scientific(sci) => {
@@ -103,30 +111,26 @@ pub(crate) fn prepare(
                     crate::orchestrator::scientific_overlay::overlay_axis_bounds(
                         ov, true, &mut x_acc,
                     );
-                    if let Some(levels) =
+                    if let Some(src_cats) =
                         crate::orchestrator::scientific_overlay::overlay_categories(ov, true)
                     {
-                        let target = x_cats.get_or_insert_with(Vec::new);
-                        for s in levels {
-                            if !target.iter().any(|e| e == s) {
-                                target.push(s.clone());
-                            }
-                        }
+                        push_prepared_overlay_categories(
+                            src_cats,
+                            x_cats.get_or_insert_with(Vec::new),
+                        );
                     }
                 }
                 if on_primary_y && sci.domain_use.includes_y() {
                     crate::orchestrator::scientific_overlay::overlay_axis_bounds(
                         ov, false, &mut y_acc,
                     );
-                    if let Some(levels) =
+                    if let Some(src_cats) =
                         crate::orchestrator::scientific_overlay::overlay_categories(ov, false)
                     {
-                        let target = y_cats.get_or_insert_with(Vec::new);
-                        for s in levels {
-                            if !target.iter().any(|e| e == s) {
-                                target.push(s.clone());
-                            }
-                        }
+                        push_prepared_overlay_categories(
+                            src_cats,
+                            y_cats.get_or_insert_with(Vec::new),
+                        );
                     }
                 }
             }
@@ -369,13 +373,31 @@ pub(crate) fn measure(
         let numeric_binding = context.registered.axis_numeric_binding(context.operation)?;
         if show_x {
             if let Some(cats) = &prepared.x_categories {
-                #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
-                let ticks: Vec<_> = cats
-                    .iter()
-                    .enumerate()
-                    .map(|(i, label)| crate::coordinates::AxisTick::new(i as f64, label.clone()))
-                    .collect();
-                layout.x_axis.ticks = ticks;
+                if let Some(prep) = context.registered.axes.categories(0) {
+                    layout.x_axis.ticks.clone_from(&prep.ticks);
+                } else {
+                    let key_entries: Vec<(&str, &crate::data::RawKey, Option<&str>, bool)> = cats
+                        .iter()
+                        .map(|e| {
+                            (
+                                e.raw.as_str(),
+                                &e.key,
+                                e.source_display.as_deref(),
+                                e.from_host,
+                            )
+                        })
+                        .collect();
+                    let display = source
+                        .resolve_axis_key_domain("x-axis categories", &key_entries)
+                        .map_err(PlanError::from)?;
+                    #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
+                    let ticks: Vec<_> = display
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, label)| crate::coordinates::AxisTick::new(i as f64, label))
+                        .collect();
+                    layout.x_axis.ticks = ticks;
+                }
             } else {
                 layout.x_axis.ticks = assigned[0]
                     .layout_ticks(
@@ -395,13 +417,31 @@ pub(crate) fn measure(
         }
         if show_y {
             if let Some(cats) = &prepared.y_categories {
-                #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
-                let ticks: Vec<_> = cats
-                    .iter()
-                    .enumerate()
-                    .map(|(i, label)| crate::coordinates::AxisTick::new(i as f64, label.clone()))
-                    .collect();
-                layout.y_axis.ticks = ticks;
+                if let Some(prep) = context.registered.axes.categories(1) {
+                    layout.y_axis.ticks.clone_from(&prep.ticks);
+                } else {
+                    let key_entries: Vec<(&str, &crate::data::RawKey, Option<&str>, bool)> = cats
+                        .iter()
+                        .map(|e| {
+                            (
+                                e.raw.as_str(),
+                                &e.key,
+                                e.source_display.as_deref(),
+                                e.from_host,
+                            )
+                        })
+                        .collect();
+                    let display = source
+                        .resolve_axis_key_domain("y-axis categories", &key_entries)
+                        .map_err(PlanError::from)?;
+                    #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
+                    let ticks: Vec<_> = display
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, label)| crate::coordinates::AxisTick::new(i as f64, label))
+                        .collect();
+                    layout.y_axis.ticks = ticks;
+                }
             } else {
                 layout.y_axis.ticks = assigned[1]
                     .layout_ticks(
@@ -453,8 +493,14 @@ pub(crate) fn measure(
             context.registered,
         ))?,
         decoration_mode,
-        x_tick_keys: prepared.x_categories.clone(),
-        y_tick_keys: prepared.y_categories.clone(),
+        x_tick_keys: prepared
+            .x_categories
+            .as_ref()
+            .map(|v| v.iter().map(|e| e.raw.clone()).collect()),
+        y_tick_keys: prepared
+            .y_categories
+            .as_ref()
+            .map(|v| v.iter().map(|e| e.raw.clone()).collect()),
         deferred_annotation_text: Vec::new(),
         producer_text: Vec::new(),
         panel_text: Vec::new(),

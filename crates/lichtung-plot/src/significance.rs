@@ -108,12 +108,16 @@ pub(crate) fn category_keys(
     levels: &[String],
 ) -> Result<Vec<RawKey>, Error> {
     let primary = chart.automatic_axis_category_values(chart.kind(), x_axis);
+    let host_labels = chart.get_labels();
     if chart.added_layers_spec().is_empty() {
-        return level_keys(primary, levels);
+        return level_keys(primary, host_labels, levels);
     }
     crate::data::source::collect_source(levels.iter().map(|level| {
         if let Some(key) = primary.and_then(|values| values.key_for_level(level)) {
             return Ok(key);
+        }
+        if let Some((key, _)) = host_labels.captured_identity(level) {
+            return Ok(key.clone());
         }
         for entry in chart.added_layers_spec() {
             let found = match &entry.content {
@@ -123,20 +127,37 @@ pub(crate) fn category_keys(
                     } else {
                         layer.y.as_ref()
                     };
-                    vals.and_then(crate::data::AxisValues::as_category)
-                        .and_then(|c| c.key_for_level(level))
+                    match vals {
+                        Some(crate::data::AxisValues::Category(c)) => c.key_for_level(level),
+                        Some(crate::data::AxisValues::Keys(kv)) => kv
+                            .iter()
+                            .flatten()
+                            .find(|k| crate::labels::format_raw_key_display(k) == *level)
+                            .cloned(),
+                        _ => None,
+                    }
                 }
                 crate::builder::AddedLayerContent::Scientific(sci) => sci
                     .source
                     .automatic_axis_category_values(sci.source.kind(), x_axis)
-                    .and_then(|c| c.key_for_level(level)),
+                    .and_then(|c| c.key_for_level(level))
+                    .or_else(|| {
+                        sci.source
+                            .get_labels()
+                            .captured_identity(level)
+                            .map(|(k, _)| k.clone())
+                    }),
             };
             if let Some(key) = found {
                 return Ok(key);
             }
         }
         Err(Error::Render(
-            format!("categorical level {level:?} has no original key").into(),
+            format!(
+                "categorical level {} has no original key",
+                host_labels.describe_identity(level)
+            )
+            .into(),
         ))
     }))
 }
@@ -151,15 +172,26 @@ pub(crate) fn series_keys(
             Some(crate::data::DataColumn::Category(values)) => Some(values),
             _ => None,
         });
-    level_keys(values, levels)
+    level_keys(values, chart.get_labels(), levels)
 }
 
-fn level_keys(values: Option<&CategoryValues>, levels: &[String]) -> Result<Vec<RawKey>, Error> {
+fn level_keys(
+    values: Option<&CategoryValues>,
+    labels: &crate::formatting::Labels,
+    levels: &[String],
+) -> Result<Vec<RawKey>, Error> {
     crate::data::source::collect_source(levels.iter().map(|level| {
         values
             .and_then(|values| values.key_for_level(level))
+            .or_else(|| labels.captured_identity(level).map(|(k, _)| k.clone()))
             .ok_or_else(|| {
-                Error::Render(format!("categorical level {level:?} has no original key").into())
+                Error::Render(
+                    format!(
+                        "categorical level {} has no original key",
+                        labels.describe_identity(level)
+                    )
+                    .into(),
+                )
             })
     }))
 }

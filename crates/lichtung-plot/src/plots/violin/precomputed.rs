@@ -377,9 +377,11 @@ pub(super) fn measure_marks(
     let mut payload = DistributionPayload::new(layout.projection.panel_box());
     for (index, group) in input.groups.iter().enumerate() {
         let color = colors.color(group.hue.as_deref().unwrap_or(&group.category))?;
+        let gk = chart.resolve_mark_group_key(group.hue.as_deref(), None, Some(&group.category));
         project_cloud_and_summary(
             layout,
             group,
+            gk,
             color,
             index,
             box_width_override,
@@ -389,9 +391,11 @@ pub(super) fn measure_marks(
     }
     for (index, group) in input.groups.iter().enumerate() {
         let color = colors.color(group.hue.as_deref().unwrap_or(&group.category))?;
+        let gk = chart.resolve_mark_group_key(group.hue.as_deref(), None, Some(&group.category));
         project_strip(
             layout,
             group,
+            gk,
             &chart.distribution_point_style(theme.marks.get_points().get_mandatory_strip(), color),
             index,
             theme,
@@ -402,9 +406,14 @@ pub(super) fn measure_marks(
     payload.retain(layout, context)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "precomputed raincloud geometry projection carries resolved group key and style"
+)]
 fn project_cloud_and_summary(
     layout: &Layout,
     prepared: &PreparedRaincloudGroup,
+    gk: Option<crate::data::GroupKey>,
     color: (u8, u8, u8),
     index: usize,
     box_width_override: Option<f64>,
@@ -446,9 +455,6 @@ fn project_cloud_and_summary(
     )?;
     cloud.push(Point2D::new(baseline_high_x, baseline_high_y));
     cloud.push(Point2D::new(baseline_low_x, baseline_low_y));
-    let gk = Some(crate::data::GroupKey::single(crate::data::RawKey::from(
-        group.hue.as_deref().unwrap_or(&group.category),
-    )));
     payload.polygon_tagged(
         cloud,
         fill_style(
@@ -519,9 +525,14 @@ fn project_cloud_and_summary(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "precomputed raincloud strip projection carries resolved group key and style"
+)]
 fn project_strip(
     layout: &Layout,
     prepared: &PreparedRaincloudGroup,
+    gk: Option<crate::data::GroupKey>,
     style: &crate::render::backend::PointStyle,
     index: usize,
     theme: &crate::text::TextRequestContext<'_, '_>,
@@ -569,9 +580,6 @@ fn project_strip(
         let (_, y) = layout.projection.project(center, point.0);
         Ok(Point2D::new(x, y))
     }))?;
-    let gk = Some(crate::data::GroupKey::single(crate::data::RawKey::from(
-        group.hue.as_deref().unwrap_or(&group.category),
-    )));
     Ok(payload.scatter_tagged(
         points,
         style,

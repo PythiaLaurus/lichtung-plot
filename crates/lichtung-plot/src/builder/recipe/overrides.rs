@@ -1499,7 +1499,7 @@ fn decode_inline_numeric(item: &Item) -> Result<NumericValues> {
 
 fn encode_inline_category(cv: &CategoryValues) -> Result<Value> {
     let mut t = InlineTable::new();
-    t.insert("name", Value::from(cv.name()));
+    t.insert("name", Value::from(cv.original_name()));
     let mut keys = Array::new();
     let kv = cv.key_values();
     for i in 0..cv.len() {
@@ -1532,19 +1532,39 @@ fn decode_inline_category(item: &Item) -> Result<CategoryValues> {
             out.push(Some(RawKey::decode(it, None)?));
         }
     }
-    let strs: Vec<Option<String>> = out
+    let mut seen_keys: Vec<(RawKey, String)> = Vec::new();
+    let mut strs: Vec<Option<String>> = Vec::with_capacity(out.len());
+    let mut next_tok = 0_usize;
+    for key in &out {
+        let Some(k) = key else {
+            strs.push(None);
+            continue;
+        };
+        if let Some((_, existing)) = seen_keys.iter().find(|(sk, _)| sk == k) {
+            strs.push(Some(existing.clone()));
+            continue;
+        }
+        let candidate = match k {
+            RawKey::String(s) => s.clone(),
+            other => crate::labels::format_raw_key_display(other),
+        };
+        let token = if seen_keys.iter().any(|(_, used)| used == &candidate) {
+            let tok = format!("__lichtung_recipe_key_{next_tok}");
+            next_tok += 1;
+            tok
+        } else {
+            candidate
+        };
+        seen_keys.push((k.clone(), token.clone()));
+        strs.push(Some(token));
+    }
+    let has_non_string = out
         .iter()
-        .map(|k| match k {
-            Some(RawKey::String(s)) => Some(s.clone()),
-            Some(other) => Some(format!("{other:?}")),
-            None => None,
-        })
-        .collect();
+        .flatten()
+        .any(|k| !matches!(k, RawKey::String(_)));
     let cv = CategoryValues::nullable(name.clone(), strs)?;
-    if out.iter().all(Option::is_some) && !out.iter().all(|k| matches!(k, Some(RawKey::String(_))))
-    {
-        let raw: Vec<RawKey> = out.into_iter().map(Option::unwrap).collect();
-        let rk = crate::data::RawKeyValues::new(name, raw)?;
+    if has_non_string {
+        let rk = crate::data::RawKeyValues::nullable(name, out)?;
         return cv.with_key_values(crate::data::KeyValues::Raw(rk));
     }
     Ok(cv)

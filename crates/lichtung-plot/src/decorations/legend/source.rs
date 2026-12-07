@@ -235,6 +235,8 @@ pub(crate) struct GuideSourceKey {
     pub(super) mapping: SourceMapping,
     pub(super) authored_label: Option<crate::Text>,
     pub(super) layer_slot: crate::elements::LayerSlot,
+    pub(super) source_labels: Option<crate::formatting::Labels>,
+    pub(super) prevalidated: bool,
 }
 
 impl GuideSourceKey {
@@ -244,6 +246,8 @@ impl GuideSourceKey {
             key: ResolvedGuideKey::default(),
             authored_label: None,
             layer_slot: crate::elements::LayerSlot::Primary,
+            source_labels: None,
+            prevalidated: false,
             mapping: SourceMapping {
                 encoding,
                 paint_bindings: PaintBindings::default(),
@@ -332,9 +336,18 @@ impl GuideSourceKey {
         Ok(key)
     }
 
-    pub(crate) const fn with_layer_slot(mut self, slot: crate::elements::LayerSlot) -> Self {
+    pub(crate) fn prepare_for_overlay_source(
+        mut self,
+        source_plot: &PlotDescription,
+        source_labels: crate::formatting::Labels,
+        slot: crate::elements::LayerSlot,
+    ) -> Result<Self> {
+        self.bind_alpha(source_plot)?;
+        self.validate(source_plot)?;
         self.layer_slot = slot;
-        self
+        self.source_labels = Some(source_labels);
+        self.prevalidated = true;
+        Ok(self)
     }
 
     fn rgb(&self, role: MarkPaintRole) -> RgbBinding {

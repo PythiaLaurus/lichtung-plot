@@ -216,7 +216,7 @@ impl PreparedEstimate {
         theme: &crate::text::TextRequestContext<'_, '_>,
     ) -> Result<(f64, f64), Error> {
         let chart = registered.source;
-        if labels.len() != self.estimates.len() {
+        if labels.len() < self.estimates.len() {
             return Err(Error::Render(
                 "estimate categories and prepared rows differ".into(),
             ));
@@ -1128,7 +1128,7 @@ fn project(
             .map(|(index, _, _)| Ok(index)),
     )?;
     let raw_windows = context.registered.raw_windows();
-    let adjacent_label_plans = crate::layout::fit::collect( "estimate adjacent labels", (0..labels.len())
+    let adjacent_label_plans = crate::layout::fit::collect( "estimate adjacent labels", (0..estimates.len().min(labels.len()))
         .map(|index| {
             let Some(tuple) = estimates[index] else {
                 return Ok(None);
@@ -1208,9 +1208,9 @@ fn project(
         .reference
         .filter(|_| !point_interval || reference_line_x.is_some())
         .map(|value| {
-            let (x, y0) = layout.projection.project(value, 0.0);
-            let (_, y1) = layout.projection.project(value, row_count);
-            [Point2D::new(x, y0), Point2D::new(x, y1)]
+            let panel = layout.projection.panel_box();
+            let (x, _) = layout.projection.project(value, 0.5);
+            [Point2D::new(x, panel.y0), Point2D::new(x, panel.y1)]
         });
     let mut payload = EstimatePayload {
         clip: layout.projection.panel_box(),

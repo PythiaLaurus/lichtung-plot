@@ -305,22 +305,12 @@ fn finish_selected_interior(
                 } else {
                     cats.ticks.as_slice()
                 };
-                let mut pairs: Vec<(crate::data::RawKey, f64)> = Vec::with_capacity(cats.raw.len());
-                let orig_col = source.automatic_axis_category_values(source.kind(), side == 0);
-                for (raw_str, tick) in cats.raw.iter().zip(tick_source) {
-                    let matched_key = orig_col.and_then(|col| {
-                        let kv = col.key_values();
-                        (0..col.len()).find_map(|i| {
-                            (col.get(i).flatten() == Some(raw_str.as_str()))
-                                .then(|| kv.key_at(i))
-                                .flatten()
-                        })
-                    });
-                    pairs.push((
-                        matched_key.unwrap_or_else(|| crate::data::RawKey::String(raw_str.clone())),
-                        tick.position,
-                    ));
-                }
+                let pairs: Vec<(crate::data::RawKey, f64)> = cats
+                    .keys
+                    .iter()
+                    .zip(tick_source)
+                    .map(|(key, tick)| (key.clone(), tick.position))
+                    .collect();
                 host_cat_vecs[side] = Some(pairs);
             }
         }

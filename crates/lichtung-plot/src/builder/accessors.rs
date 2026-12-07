@@ -718,13 +718,23 @@ impl PlotDescription {
     ) -> Option<&crate::CategoryValues> {
         let column = if x_axis {
             match kind {
+                PlotKind::Raincloud => {
+                    if let Some(col) = self.x_data_column() {
+                        Some(col)
+                    } else if let PlotInput::Raincloud { input } = self.payload.input.as_ref() {
+                        input
+                            .geometry_input()
+                            .map(|g| DataColumn::Category(&g.data.category))
+                    } else {
+                        None
+                    }
+                }
                 PlotKind::Interaction
                 | PlotKind::Heatmap
                 | PlotKind::Bar
                 | PlotKind::StackedBar
                 | PlotKind::Boxplot
                 | PlotKind::Violin
-                | PlotKind::Raincloud
                 | PlotKind::Line
                 | PlotKind::Trajectory
                 | PlotKind::LinePath => self.x_data_column(),
@@ -1624,6 +1634,75 @@ impl PlotDescription {
 
     pub(crate) fn get_labels(&self) -> &crate::formatting::Labels {
         &self.payload.labels
+    }
+
+    pub(crate) fn resolve_level_key(
+        &self,
+        col: Option<&crate::CategoryValues>,
+        raw: &str,
+    ) -> crate::data::RawKey {
+        col.and_then(|c| c.key_for_level(raw))
+            .or_else(|| {
+                self.payload
+                    .labels
+                    .captured_identity(raw)
+                    .map(|(k, _)| k.clone())
+            })
+            .unwrap_or_else(|| crate::data::RawKey::from(raw))
+    }
+
+    pub(crate) fn resolve_mark_group_key(
+        &self,
+        hue: Option<&str>,
+        group: Option<&str>,
+        category: Option<&str>,
+    ) -> Option<crate::data::GroupKey> {
+        if let Some(raw) = hue {
+            let col = self
+                .hue_col()
+                .and_then(|name| match self.data_column(name) {
+                    Some(DataColumn::Category(cv)) => Some(cv),
+                    _ => None,
+                })
+                .or_else(|| match self.payload.input.as_ref() {
+                    PlotInput::Raincloud { input } => {
+                        input.geometry_input().and_then(|g| g.data.hue.as_ref())
+                    }
+                    _ => None,
+                })
+                .or_else(|| self.color_category_values());
+            return Some(crate::data::GroupKey::single(
+                self.resolve_level_key(col, raw),
+            ));
+        }
+        if let Some(raw) = group {
+            let col = self
+                .group_col()
+                .and_then(|name| match self.data_column(name) {
+                    Some(DataColumn::Category(cv)) => Some(cv),
+                    _ => None,
+                })
+                .or(self.payload.series.as_ref())
+                .or_else(|| self.payload.input.required_series());
+            return Some(crate::data::GroupKey::single(
+                self.resolve_level_key(col, raw),
+            ));
+        }
+        let raw = category?;
+        let col = self
+            .automatic_axis_category_values(self.kind(), true)
+            .or_else(|| self.automatic_axis_category_values(self.kind(), false));
+        Some(crate::data::GroupKey::single(
+            self.resolve_level_key(col, raw),
+        ))
+    }
+
+    pub(crate) fn resolve_axis_key_domain(
+        &self,
+        domain: &str,
+        entries: &[(&str, &crate::data::RawKey, Option<&str>, bool)],
+    ) -> Result<Vec<String>, Error> {
+        self.payload.labels.resolve_key_domain(domain, entries)
     }
 
     pub(crate) fn resolve_axis_label_domain<'b>(

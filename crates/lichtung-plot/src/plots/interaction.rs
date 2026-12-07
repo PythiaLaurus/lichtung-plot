@@ -630,9 +630,7 @@ pub(crate) fn measure_marks(
         line.pattern = trace.style.line_pattern.clone();
         let line = line_style(trace.line_alpha, line);
         let mut selected = TracePayload {
-            group_key: Some(crate::data::GroupKey::single(crate::data::RawKey::from(
-                key,
-            ))),
+            group_key: chart.resolve_mark_group_key(Some(key), Some(key), None),
             intervals: Vec::new(),
             points: Vec::new(),
             interval: line_style(

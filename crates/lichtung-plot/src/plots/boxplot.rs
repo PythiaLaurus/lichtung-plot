@@ -488,9 +488,7 @@ pub(crate) fn measure_marks(
             )?;
         }
 
-        let gk = Some(crate::data::GroupKey::single(crate::data::RawKey::from(
-            group.hue_label.as_deref().unwrap_or(&group.label),
-        )));
+        let gk = chart.resolve_mark_group_key(group.hue_label.as_deref(), None, Some(&group.label));
         let agg_member = crate::elements::MemberKey::aggregate(gk.clone().expect("group key"))?;
         // Box.
         let pts = crate::data::source::collect_source(
@@ -611,9 +609,8 @@ pub(crate) fn measure_marks(
                     Ok(Point2D::new(x, y))
                 },
             ))?;
-            let gk = Some(crate::data::GroupKey::single(crate::data::RawKey::from(
-                group.hue_label.as_deref().unwrap_or(&group.label),
-            )));
+            let gk =
+                chart.resolve_mark_group_key(group.hue_label.as_deref(), None, Some(&group.label));
             payload.scatter_tagged(
                 points,
                 &chart.distribution_point_style(

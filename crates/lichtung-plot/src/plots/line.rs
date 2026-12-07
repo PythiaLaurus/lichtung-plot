@@ -659,8 +659,11 @@ impl PreparedLine {
                 let index = crate::data::source::source_position(&levels, |level| level == label)
                     .ok_or_else(|| {
                     Error::Data(
-                        format!("trajectory: condition {label:?} is absent from global order")
-                            .into(),
+                        format!(
+                            "trajectory: condition {} is absent from global order",
+                            chart.get_labels().describe_identity(label)
+                        )
+                        .into(),
                     )
                 })?;
                 Ok(categorical_index(index)? + 0.5)
@@ -1037,11 +1040,9 @@ fn project(
     let custom_coords = layout.projection.has_custom_coordinates();
     for &index in &order {
         let group = &prepared.groups[index];
-        let group_key = group
-            .identity
-            .as_ref()
-            .and_then(|id| id.hue.as_deref().or(id.group.as_deref()))
-            .map(|label| crate::data::GroupKey::single(crate::data::RawKey::from(label)));
+        let group_key = group.identity.as_ref().and_then(|id| {
+            chart.resolve_mark_group_key(id.hue.as_deref(), id.group.as_deref(), None)
+        });
         let color = PreparedLine::group_color(chart, group, theme, &map, &accent)?;
         let fill = fill_style(
             group.fill_alpha,
@@ -1392,11 +1393,9 @@ fn project(
     {
         for &index in &order {
             let group = &prepared.groups[index];
-            let group_key = group
-                .identity
-                .as_ref()
-                .and_then(|id| id.hue.as_deref().or(id.group.as_deref()))
-                .map(|label| crate::data::GroupKey::single(crate::data::RawKey::from(label)));
+            let group_key = group.identity.as_ref().and_then(|id| {
+                chart.resolve_mark_group_key(id.hue.as_deref(), id.group.as_deref(), None)
+            });
             for point in &group.points {
                 let color = if hue_paths {
                     let hue = group
@@ -1413,8 +1412,8 @@ fn project(
                 let pt_group = point
                     .hue_key
                     .as_ref()
-                    .map(|key| {
-                        crate::data::GroupKey::single(crate::data::RawKey::from(key.as_ref().value))
+                    .and_then(|key| {
+                        chart.resolve_mark_group_key(Some(key.as_ref().value), None, None)
                     })
                     .or_else(|| group_key.clone());
                 crate::data::source::reserve_source(&mut payload.marks, 1)?;

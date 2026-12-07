@@ -26,6 +26,8 @@ mod tests;
 const MAX_CELLS: usize = 1_000_000;
 #[derive(Debug, PartialEq)]
 pub(crate) struct HeatmapData {
+    x_len: usize,
+    y_len: usize,
     cells: Vec<Option<f64>>,
     fills: Vec<Option<crate::Color>>,
     fill_binding: AlphaEncoding,
@@ -764,8 +766,8 @@ pub(crate) fn natural_body_height(
                 .annotations
                 .get_cells()
                 .value_lengths(plan.style.font_size)?;
-            heights[index / levels[0].len()] =
-                heights[index / levels[0].len()].max(if plan.lines.is_empty() {
+            heights[index / marks.x_len] =
+                heights[index / marks.x_len].max(if plan.lines.is_empty() {
                     0.0
                 } else {
                     padding.height_with_content(plan.occupied_size().1)?
@@ -793,13 +795,16 @@ fn intrinsic_cell_ink(
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<(f64, f64), Error> {
     let (columns, rows) = (levels[0].len(), levels[1].len());
-    let slots = columns.checked_mul(rows).ok_or_else(|| {
+    let (data_cols, data_rows) = (prepared.x_len, prepared.y_len);
+    let slots = data_cols.checked_mul(data_rows).ok_or_else(|| {
         Error::Render("heatmap declared cell topology exceeds spatial capacity".into())
     })?;
-    if columns == 0
-        || rows == 0
+    if columns < data_cols
+        || rows < data_rows
+        || data_cols == 0
+        || data_rows == 0
         || prepared.highlighted.len() != prepared.cells.len()
-        || prepared.null_row_annotations.len() != rows
+        || prepared.null_row_annotations.len() != data_rows
         || prepared.cells.len() != slots
     {
         return Err(Error::Render(
@@ -820,7 +825,7 @@ fn intrinsic_cell_ink(
     let mut cross = None;
     let mut pitch = (quantum, quantum);
 
-    for y in 0..rows {
+    for y in 0..data_rows {
         if prepared.null_row_annotations[y].is_some() {
             let ink = if let Some(ink) = missing_row {
                 ink
@@ -832,14 +837,14 @@ fn intrinsic_cell_ink(
             pitch.0 = pitch.0.max(ink.0);
             pitch.1 = pitch.1.max(ink.1);
         }
-        for x in 0..columns {
+        for x in 0..data_cols {
             if !active_cell(prepared.layout, x, y) {
                 continue;
             }
             if prepared.null_row_annotations[y].is_some() {
                 continue;
             }
-            let index = y * columns + x;
+            let index = y * data_cols + x;
             let ink = if prepared.highlighted[index] {
                 if let Some(ink) = highlight {
                     ink
@@ -1821,6 +1826,8 @@ pub(crate) fn prepare(
             None
         };
     let mut prepared = HeatmapData {
+        x_len: x_levels.len(),
+        y_len: y_levels.len(),
         color_label: chart.prepare_color_label(None)?,
         layout: heatmap_layout,
         value_labels,
@@ -2312,20 +2319,22 @@ pub(crate) fn measure_overlay_marks(
     let col_spans: Vec<(f64, f64)> = (0..x_count)
         .map(|xi| {
             #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
-            let (a, b) = (xi as f64, (xi + 1) as f64);
-            let x0 = projection.project(a, 0.5).0;
-            let x1 = projection.project(b, 0.5).0;
-            (x0.min(x1), x0.max(x1))
+            let slot = xi as f64;
+            let left = projection.project(slot, 0.5).0;
+            let center = projection.project(slot + 0.5, 0.5).0;
+            let half = (center - left).abs();
+            (center - half, center + half)
         })
         .collect();
     let row_spans: Vec<(f64, f64)> = (0..y_count)
         .map(|yi| {
             // Heatmap y_index 0 corresponds to the top reversed-Y slot `(y_count - 1)..y_count`.
             #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
-            let (a, b) = ((y_count - yi - 1) as f64, (y_count - yi) as f64);
-            let y0 = projection.project(0.5, a).1;
-            let y1 = projection.project(0.5, b).1;
-            (y0.min(y1), y0.max(y1))
+            let slot = (y_count - yi - 1) as f64;
+            let edge = projection.project(0.5, slot).1;
+            let center = projection.project(0.5, slot + 0.5).1;
+            let half = (center - edge).abs();
+            (center - half, center + half)
         })
         .collect();
     // Build synthetic cumulative edges carrying exact per-column widths for annotation sizing.
@@ -2446,11 +2455,17 @@ fn select_cells_spans(
         crate::input::PlotInput::Heatmap { x, y, .. } => (Some(x), Some(y)),
         _ => (None, None),
     };
+    let labels_policy = source.get_labels();
     let col_keys: Vec<crate::data::RawKey> = levels[0]
         .iter()
         .map(|label| {
             x_col
                 .and_then(|col| col.key_for_level(label))
+                .or_else(|| {
+                    labels_policy
+                        .captured_identity(label)
+                        .map(|(k, _)| k.clone())
+                })
                 .unwrap_or_else(|| crate::data::RawKey::from(label.as_str()))
         })
         .collect();
@@ -2459,16 +2474,22 @@ fn select_cells_spans(
         .map(|label| {
             y_col
                 .and_then(|col| col.key_for_level(label))
+                .or_else(|| {
+                    labels_policy
+                        .captured_identity(label)
+                        .map(|(k, _)| k.clone())
+                })
                 .unwrap_or_else(|| crate::data::RawKey::from(label.as_str()))
         })
         .collect();
-    let x_count = levels[0].len();
-    let y_count = levels[1].len();
+    let stride = prepared.x_len;
+    let x_count = levels[0].len().min(prepared.x_len);
+    let y_count = levels[1].len().min(prepared.y_len);
     let mut cross_width = None;
     let mut cells = Vec::new();
     crate::data::source::reserve_source(&mut cells, prepared.cells.len())?;
     for (y_index, &(bottom, top)) in row_spans.iter().enumerate().take(y_count) {
-        if let Some(annotation) = &annotations.rows[y_index] {
+        if let Some(annotation) = annotations.rows.get(y_index).and_then(Option::as_ref) {
             let (left, right) = full_x_span;
             let content = theme
                 .annotations
@@ -2498,13 +2519,11 @@ fn select_cells_spans(
             if !active_cell(prepared.layout, x_index, y_index) {
                 continue;
             }
-            let value = prepared.cells[y_index * x_count + x_index];
-            let highlighted = prepared.highlighted[y_index * x_count + x_index];
+            let cell_idx = y_index * stride + x_index;
+            let value = prepared.cells[cell_idx];
+            let highlighted = prepared.highlighted[cell_idx];
             let color = prepared
-                .resolved_cell_fill(
-                    y_index * x_count + x_index,
-                    theme.marks.get_cells().get_fill_alpha(),
-                )
+                .resolved_cell_fill(cell_idx, theme.marks.get_cells().get_fill_alpha())
                 .unwrap_or_else(|| prepared.missing_cell_fill(theme));
             let mut cell = CellPayload {
                 corners: [
@@ -2537,13 +2556,13 @@ fn select_cells_spans(
                 )?,
             };
             if value.is_some() {
-                if let Some(plan) = &annotations.values[y_index * x_count + x_index] {
+                if let Some(plan) = annotations.values.get(cell_idx).and_then(Option::as_ref) {
                     let content = theme
                         .annotations
                         .get_cells()
                         .value_lengths(plan.style.font_size)?
                         .inset(PixelRect::new(left, right, bottom, top))?;
-                    cell.text_owner = Some((false, y_index * x_count + x_index));
+                    cell.text_owner = Some((false, cell_idx));
                     cell.text = Some(cell_text(plan, content)?);
                 }
             } else {
@@ -2596,7 +2615,7 @@ struct AnnotationPlans {
 fn measure_annotations(
     chart: &PlotDescription,
     prepared: &HeatmapData,
-    levels: [&[String]; 2],
+    _levels: [&[String]; 2],
     columns: &[f64],
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
@@ -2632,7 +2651,7 @@ fn measure_annotations(
         )?;
         for (index, value) in prepared.cells.iter().enumerate() {
             let Some(_) = value else { continue };
-            let column = index % levels[0].len();
+            let column = index % prepared.x_len;
             let cell_width = columns[column + 1] - columns[column];
             let source = prepared.value_labels[index]
                 .as_deref()

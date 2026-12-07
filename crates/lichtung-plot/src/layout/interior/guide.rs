@@ -701,11 +701,16 @@ fn append_added_layer_guide_keys(
                     operation,
                 )?;
                 for item in extra {
-                    if !keys
-                        .iter()
-                        .any(|existing| existing.identity == item.identity)
-                    {
-                        keys.push(item.with_layer_slot(LayerSlot::Added(entry.slot)));
+                    let prepared_item = item.prepare_for_overlay_source(
+                        &sci.source,
+                        reg.policy.labels.clone(),
+                        LayerSlot::Added(entry.slot),
+                    )?;
+                    if !keys.iter().any(|existing| {
+                        existing.identity == prepared_item.identity
+                            && existing.key == prepared_item.key
+                    }) {
+                        keys.push(prepared_item);
                     }
                 }
             }

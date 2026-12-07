@@ -48,7 +48,7 @@ pub(crate) fn measure_marks(
         theme,
         data.source_resources(),
     )?;
-    let y_count = categories.len() as f64;
+    let _y_count = categories.len() as f64;
     let panel_box = context.assignment.local.body;
     let attached = bar_data::BarSignificance::new(chart, theme, true)?;
     let mut attached_label_plans = bar_data::attached_significance_text_plans(
@@ -170,9 +170,9 @@ pub(crate) fn measure_marks(
     crate::data::source::reserve_source(&mut payload.text, prepared.significance.len())?;
     crate::data::source::reserve_source(&mut payload.points, prepared.points.len())?;
     if chart.zero_line_visible() && base_x_range.0 <= 0.0 && base_x_range.1 >= 0.0 {
-        let (x, y0) = layout.projection.project(0.0, 0.0);
-        let (_, y1) = layout.projection.project(0.0, y_count);
-        payload.zero = Some([Point2D::new(x, y0), Point2D::new(x, y1)]);
+        let panel = layout.projection.panel_box();
+        let (x, _) = layout.projection.project(0.0, 0.5);
+        payload.zero = Some([Point2D::new(x, panel.y0), Point2D::new(x, panel.y1)]);
     }
     for bar in &prepared.bars {
         let (y_center, height) = bar_data::category_bar_geometry(

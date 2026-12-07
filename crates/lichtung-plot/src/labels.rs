@@ -433,6 +433,287 @@ impl Labels {
         Ok(display)
     }
 
+    pub(crate) fn source_explicit_display(
+        &self,
+        raw: &str,
+        key: &crate::data::RawKey,
+    ) -> Option<&str> {
+        if let Some(display) = self.alias_display(raw) {
+            return Some(display);
+        }
+        if let Some(aliases) = self.key_aliases.as_ref().and_then(|map| map.get(key)) {
+            if aliases.len() == 1 {
+                return aliases.values().next().map(String::as_str);
+            }
+        }
+        if let crate::data::RawKey::String(original) = key {
+            if let Some(alias) = self.aliases.as_ref().and_then(|map| map.get(original)) {
+                return Some(alias.as_str());
+            }
+        }
+        None
+    }
+
+    pub(crate) fn with_fallback_from(&self, child: &Self) -> Self {
+        let mut out = self.clone();
+        if let Some(child_captured) = &child.captured {
+            let target = Arc::make_mut(
+                out.captured
+                    .get_or_insert_with(|| Arc::new(BTreeMap::new())),
+            );
+            for (raw, entry) in child_captured.iter() {
+                target.entry(raw.clone()).or_insert_with(|| entry.clone());
+            }
+        }
+        if let Some(child_aliases) = &child.aliases {
+            let target =
+                Arc::make_mut(out.aliases.get_or_insert_with(|| Arc::new(BTreeMap::new())));
+            for (raw, disp) in child_aliases.iter() {
+                target.entry(raw.clone()).or_insert_with(|| disp.clone());
+            }
+        }
+        if let Some(child_keys) = &child.key_aliases {
+            let target = Arc::make_mut(
+                out.key_aliases
+                    .get_or_insert_with(|| Arc::new(HashMap::new())),
+            );
+            for (k, map) in child_keys.iter() {
+                let dest = target.entry(k.clone()).or_default();
+                for (name, label) in map {
+                    dest.entry(name.clone()).or_insert_with(|| label.clone());
+                }
+            }
+        }
+        if let Some(child_positions) = &child.positions {
+            let target = Arc::make_mut(
+                out.positions
+                    .get_or_insert_with(|| Arc::new(BTreeMap::new())),
+            );
+            for (pos, label) in child_positions.iter() {
+                target.entry(*pos).or_insert_with(|| label.clone());
+            }
+        }
+        for axis in 0..2 {
+            if out.grid_axes[axis].is_none() {
+                out.grid_axes[axis].clone_from(&child.grid_axes[axis]);
+            }
+        }
+        if out.grid_rows.is_none() {
+            out.grid_rows.clone_from(&child.grid_rows);
+        }
+        out
+    }
+
+    /// Replace only the explicit authored aliases while keeping internal captured identities.
+    /// Explicit authored aliases excluding internal synthetic capture tokens.
+    #[doc(hidden)]
+    pub fn authored_aliases_public(&self) -> Option<Vec<(&str, &str)>> {
+        self.aliases.as_ref().map(|aliases| {
+            aliases
+                .iter()
+                .filter(|(raw, _)| !Self::is_internal_token(raw))
+                .map(|(raw, display)| (raw.as_str(), display.as_str()))
+                .collect()
+        })
+    }
+
+    /// Replace only explicit authored aliases while preserving internal captured identities.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn copy_with_authored_public<I, R, D>(&self, humanized: bool, aliases: Option<I>) -> Self
+    where
+        I: IntoIterator<Item = (R, D)>,
+        R: Into<String>,
+        D: Into<String>,
+    {
+        self.copy_with_authored(humanized, aliases)
+    }
+
+    pub(crate) fn copy_with_authored<I, R, D>(&self, humanized: bool, aliases: Option<I>) -> Self
+    where
+        I: IntoIterator<Item = (R, D)>,
+        R: Into<String>,
+        D: Into<String>,
+    {
+        let mut out = Self {
+            mode: if humanized {
+                LabelMode::Humanized
+            } else {
+                LabelMode::Raw
+            },
+            aliases: None,
+            key_aliases: self.key_aliases.clone(),
+            captured: self.captured.clone(),
+            positions: self.positions.clone(),
+            grid_axes: self.grid_axes.clone(),
+            grid_rows: self.grid_rows.clone(),
+        };
+        if let Some(aliases) = aliases {
+            out = out.aliases(aliases);
+        }
+        out
+    }
+
+    pub(crate) fn is_internal_token(raw: &str) -> bool {
+        raw.starts_with("__lichtung_python_key_")
+            || raw.starts_with("__lichtung_recipe_key_")
+            || raw.starts_with("__lichtung_unused_color_")
+            || raw.starts_with("__lichtung_variable_")
+            || raw.starts_with("__lichtung_grid_")
+            || raw.starts_with("__lichtung_matrix_")
+    }
+
+    fn is_explicit_alias(
+        &self,
+        raw: &str,
+        key: Option<&crate::data::RawKey>,
+        from_host: bool,
+    ) -> bool {
+        if from_host && self.aliases.as_ref().is_some_and(|a| a.contains_key(raw)) {
+            return true;
+        }
+        if !from_host
+            && !Self::is_internal_token(raw)
+            && self.aliases.as_ref().is_some_and(|a| a.contains_key(raw))
+        {
+            return true;
+        }
+        if let Some(k) = key {
+            if self.key_aliases.as_ref().is_some_and(|m| m.contains_key(k)) {
+                return true;
+            }
+            if let crate::data::RawKey::String(orig) = k {
+                if self.aliases.as_ref().is_some_and(|a| a.contains_key(orig)) {
+                    return true;
+                }
+            }
+        }
+        if from_host {
+            if let Some(cap) = self.captured.as_ref().and_then(|c| c.get(raw)) {
+                if let Some((axis, index)) = cap.position {
+                    if self
+                        .positions
+                        .as_ref()
+                        .is_some_and(|p| p.contains_key(&(axis, index)))
+                        || self.grid_axes[axis]
+                            .as_ref()
+                            .is_some_and(|g| index < g.len())
+                        || (axis == 0
+                            && self
+                                .grid_rows
+                                .as_ref()
+                                .is_some_and(|r| index < r.displays.len()))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    pub(crate) fn resolve_key_domain(
+        &self,
+        domain: &str,
+        entries: &[(&str, &crate::data::RawKey, Option<&str>, bool)],
+    ) -> Result<Vec<String>, Error> {
+        let mut seen: Vec<(&str, &crate::data::RawKey, bool, bool)> = Vec::new();
+        let mut resolved = Vec::new();
+        crate::data::source::reserve_source(&mut seen, entries.len())?;
+        crate::data::source::reserve_source(&mut resolved, entries.len())?;
+        for &(raw, key, source_display, from_host) in entries {
+            let (display, used_humanize_only) = if from_host {
+                if let Some(alias) = self.alias_display(raw) {
+                    (copy_label(alias)?, false)
+                } else if self.mode == LabelMode::Humanized {
+                    match key {
+                        crate::data::RawKey::String(orig) => (humanize(orig)?, true),
+                        other if Self::is_internal_token(raw) => {
+                            (format_raw_key_display(other), false)
+                        }
+                        _ => (humanize(raw)?, true),
+                    }
+                } else {
+                    match key {
+                        crate::data::RawKey::String(orig) => (copy_label(orig)?, false),
+                        other if Self::is_internal_token(raw) => {
+                            (format_raw_key_display(other), false)
+                        }
+                        _ => (copy_label(raw)?, false),
+                    }
+                }
+            } else if let Some(host_key_alias) = self.key_aliases.as_ref().and_then(|map| {
+                let inner = map.get(key)?;
+                source_display
+                    .and_then(|d| inner.get(d))
+                    .or_else(|| (inner.len() == 1).then(|| inner.values().next()).flatten())
+            }) {
+                (copy_label(host_key_alias)?, false)
+            } else if let Some(host_str_alias) = match key {
+                crate::data::RawKey::String(orig) => {
+                    self.aliases.as_ref().and_then(|a| a.get(orig))
+                }
+                _ => None,
+            } {
+                (copy_label(host_str_alias)?, false)
+            } else if let Some(host_raw_alias) = (!Self::is_internal_token(raw))
+                .then(|| self.aliases.as_ref().and_then(|a| a.get(raw)))
+                .flatten()
+            {
+                (copy_label(host_raw_alias)?, false)
+            } else if let Some(disp) = source_display {
+                (copy_label(disp)?, false)
+            } else if let crate::data::RawKey::String(orig) = key {
+                if self.mode == LabelMode::Humanized {
+                    (humanize(orig)?, true)
+                } else {
+                    (copy_label(orig)?, false)
+                }
+            } else {
+                (format_raw_key_display(key), false)
+            };
+            crate::text::validate_for(&display, "label")?;
+            let mut collision = None;
+            for (&(prev_raw, prev_key, prev_host, prev_humanized), prior) in
+                seen.iter().zip(&resolved)
+            {
+                if prior == &display && prev_key != key {
+                    collision = Some((prev_raw, prev_key, prev_host, prev_humanized));
+                    break;
+                }
+            }
+            if let Some((prev_raw, prev_key, prev_host, prev_humanized)) = collision {
+                let both_string = matches!(
+                    (prev_key, key),
+                    (
+                        crate::data::RawKey::String(_),
+                        crate::data::RawKey::String(_)
+                    )
+                );
+                let explicit = self.is_explicit_alias(prev_raw, Some(prev_key), prev_host)
+                    || self.is_explicit_alias(raw, Some(key), from_host);
+                let alias_guidance = if explicit {
+                    "change or remove the colliding aliases; Labels::raw() does not override explicit aliases"
+                } else if both_string && (prev_humanized || used_humanize_only) {
+                    "configure an explicit alias or use Labels::raw()"
+                } else {
+                    "configure an explicit alias to disambiguate distinct key identities; Labels::raw() does not change identical display text across distinct keys"
+                };
+                let prev_desc = format_raw_key_identity(prev_key);
+                let curr_desc = format_raw_key_identity(key);
+                return Err(Error::Render(
+                    format!(
+                        "label collision in {domain}: raw identities {prev_desc} and {curr_desc} both resolve to {display:?}; {alias_guidance}"
+                    )
+                    .into(),
+                ));
+            }
+            seen.push((raw, key, from_host, used_humanize_only));
+            resolved.push(display);
+        }
+        Ok(resolved)
+    }
+
     pub(crate) fn resolve_domain<'a>(
         &self,
         domain: &str,
@@ -456,21 +737,155 @@ impl Labels {
                 }
             }
             if let Some(previous) = collision {
-                let alias_guidance = if self.aliases.as_ref().is_some_and(|aliases| {
-                    aliases.contains_key(previous) || aliases.contains_key(raw)
-                }) {
+                let prev_key = self.captured_identity(previous).map(|(k, _)| k);
+                let curr_key = self.captured_identity(raw).map(|(k, _)| k);
+                let explicit = self.is_explicit_alias(previous, prev_key, true)
+                    || self.is_explicit_alias(raw, curr_key, true);
+                let either_captured = self
+                    .captured
+                    .as_ref()
+                    .is_some_and(|c| c.contains_key(previous) || c.contains_key(raw));
+                let alias_guidance = if explicit {
                     "change or remove the colliding aliases; Labels::raw() does not override explicit aliases"
-                } else {
+                } else if !either_captured && self.mode == LabelMode::Humanized {
                     "configure an explicit alias or use Labels::raw()"
+                } else {
+                    "configure an explicit alias to disambiguate distinct key identities; Labels::raw() does not change identical display text across distinct keys"
                 };
-                return Err(Error::Render(format!(
-                    "label collision in {domain}: raw identities {previous:?} and {raw:?} both resolve to {display:?}; {alias_guidance}"
-                ).into()));
+                let prev_desc = self.describe_identity(previous);
+                let curr_desc = self.describe_identity(raw);
+                return Err(Error::Render(
+                    format!(
+                        "label collision in {domain}: raw identities {prev_desc} and {curr_desc} both resolve to {display:?}; {alias_guidance}"
+                    )
+                    .into(),
+                ));
             }
             identities.push(raw);
             resolved.push(display);
         }
         Ok(resolved)
+    }
+
+    pub(crate) fn describe_identity(&self, raw: &str) -> String {
+        if let Some((key, _)) = self.captured_identity(raw) {
+            return format_raw_key_identity(key);
+        }
+        if let Some(disp) = self.captured_display(raw) {
+            if Self::is_internal_token(raw) {
+                return format!("captured label {disp:?}");
+            }
+        }
+        if Self::is_internal_token(raw) {
+            return "<internal key>".to_owned();
+        }
+        format!("{raw:?}")
+    }
+}
+
+fn format_exact_integer(value: &crate::data::ExactInteger) -> String {
+    if let Some(i) = value.to_i128() {
+        return i.to_string();
+    }
+    if let Some(u) = value.to_u128() {
+        return u.to_string();
+    }
+    let mut digits = Vec::new();
+    let mut bytes = value.magnitude_be().to_vec();
+    while !bytes.is_empty() {
+        let mut rem = 0_u16;
+        let mut next = Vec::with_capacity(bytes.len());
+        for b in bytes {
+            let cur = (rem << 8) | u16::from(b);
+            let q = u8::try_from(cur / 10).expect("quotient of (9*256+255)/10 fits in u8");
+            rem = cur % 10;
+            if !next.is_empty() || q != 0 {
+                next.push(q);
+            }
+        }
+        let digit = u8::try_from(rem).expect("remainder mod 10 fits in u8");
+        digits.push(char::from(b'0' + digit));
+        bytes = next;
+    }
+    if digits.is_empty() {
+        return "0".to_owned();
+    }
+    if value.is_negative() {
+        digits.push('-');
+    }
+    digits.into_iter().rev().collect()
+}
+
+fn format_iso_instant(ts: &crate::data::Timestamp) -> String {
+    if let Some(zone) = ts.zone() {
+        zone.format_instant(ts, "%Y-%m-%dT%H:%M:%S%.f%:z")
+    } else {
+        crate::data::TimeZone::utc().format_instant(ts, "%Y-%m-%dT%H:%M:%S%.fZ")
+    }
+    .unwrap_or_else(|_| format!("{}ns", ts.unix_ns()))
+}
+
+pub(crate) fn format_raw_key_display(key: &crate::data::RawKey) -> String {
+    use crate::data::RawKey;
+    match key {
+        RawKey::String(s) => s.clone(),
+        RawKey::Integer(n) => format_exact_integer(n),
+        RawKey::Boolean(b) => if *b { "true" } else { "false" }.to_owned(),
+        RawKey::Float(f) => format!("{f}"),
+        RawKey::Tuple(items) => {
+            let parts: Vec<String> = items
+                .iter()
+                .map(|item| match item {
+                    RawKey::String(s) => format!("{s:?}"),
+                    other => format_raw_key_display(other),
+                })
+                .collect();
+            if parts.len() == 1 {
+                format!("({},)", parts[0])
+            } else {
+                format!("({})", parts.join(", "))
+            }
+        }
+        RawKey::Date(d) => d.to_string(),
+        RawKey::Instant(ts) => format_iso_instant(ts),
+        RawKey::Duration(d) => format!("{}ns", d.nanoseconds()),
+        RawKey::LocalTimestamp(ts) => ts.to_string(),
+        RawKey::Interval(iv) => {
+            let (l, r) = match iv.closed() {
+                crate::data::IntervalClosed::Both => ('[', ']'),
+                crate::data::IntervalClosed::Neither => ('(', ')'),
+                crate::data::IntervalClosed::Left => ('[', ')'),
+                crate::data::IntervalClosed::Right => ('(', ']'),
+            };
+            format!(
+                "{l}{}, {}{r}",
+                format_raw_key_display(iv.left()),
+                format_raw_key_display(iv.right())
+            )
+        }
+        RawKey::Unavailable(u) => format!("<unavailable key: {}>", u.reason()),
+    }
+}
+
+pub(crate) fn format_raw_key_identity(key: &crate::data::RawKey) -> String {
+    use crate::data::RawKey;
+    match key {
+        RawKey::String(s) => format!("{s:?}"),
+        RawKey::Integer(n) => format!("integer {}", format_exact_integer(n)),
+        RawKey::Boolean(b) => format!("boolean {b}"),
+        RawKey::Float(f) => format!("float {f}"),
+        RawKey::Tuple(items) => {
+            let parts: Vec<String> = items.iter().map(format_raw_key_identity).collect();
+            format!("tuple ({})", parts.join(", "))
+        }
+        RawKey::Date(d) => format!("date {d}"),
+        RawKey::Instant(ts) => {
+            format!("instant {}", format_iso_instant(ts))
+        }
+        RawKey::Duration(d) => format!("duration {}ns", d.nanoseconds()),
+        RawKey::LocalTimestamp(ts) => format!("local timestamp {ts}"),
+        RawKey::Interval(_) => format!("interval {}", format_raw_key_display(key)),
+        RawKey::Unavailable(u) => format!("unavailable key ({})", u.reason()),
     }
 }
 

@@ -52,7 +52,7 @@ impl PyLabels {
     #[getter]
     fn aliases(&self, py: Python<'_>) -> PyResult<Option<Py<PyTuple>>> {
         self.native
-            .get_aliases()
+            .authored_aliases_public()
             .map(|aliases| PyTuple::new(py, aliases).map(Bound::unbind))
             .transpose()
     }
@@ -62,18 +62,26 @@ impl PyLabels {
     fn copy_with(&self, py: Python<'_>, mode: Py<PyAny>, aliases: Py<PyAny>) -> PyResult<Self> {
         let mode = &mode.into_bound(py);
         let aliases = &aliases.into_bound(py);
-        let mut native = if super::is_omitted(mode) {
-            policy(self.mode())?
+        let humanized = if super::is_omitted(mode) {
+            self.native.is_humanized()
         } else {
-            policy(&mode.extract::<String>()?)?
+            policy(&mode.extract::<String>()?)?.is_humanized()
         };
-        if super::is_omitted(aliases) {
-            if let Some(aliases) = self.native.get_aliases() {
-                native = native.aliases(aliases);
-            }
-        } else if !aliases.is_none() {
-            native = native.aliases(self::aliases(aliases)?);
-        }
+        let native = if super::is_omitted(aliases) {
+            let kept: Option<Vec<(String, String)>> =
+                self.native.authored_aliases_public().map(|v| {
+                    v.into_iter()
+                        .map(|(k, d)| (k.to_owned(), d.to_owned()))
+                        .collect()
+                });
+            self.native.copy_with_authored_public(humanized, kept)
+        } else if aliases.is_none() {
+            self.native
+                .copy_with_authored_public::<Vec<(String, String)>, _, _>(humanized, None)
+        } else {
+            self.native
+                .copy_with_authored_public(humanized, Some(self::aliases(aliases)?))
+        };
         Ok(Self { native })
     }
 

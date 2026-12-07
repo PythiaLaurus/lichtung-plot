@@ -11,7 +11,6 @@ use std::sync::Arc;
 use crate::builder::{AddedLayerContent, PlotDescription, ScientificLayer};
 use crate::coordinates::space::HostCategoryMap;
 use crate::coordinates::{AxisRef, AxisScale, SecondaryAxisKind};
-use crate::data::RawKey;
 use crate::decorations::legend::discrete::scoped::SUPPRESSED_GUIDES;
 use crate::elements::model::LocalEditRecord;
 use crate::elements::overlay::{
@@ -1269,16 +1268,14 @@ pub(crate) fn overlay_axis_bounds(
     }
 }
 
-/// Borrow the already-prepared ordered category levels contributed by `ov` on `horizontal`.
+/// Borrow the already-prepared ordered category metadata (`raw`, `keys`, `source_displays`)
+/// contributed by `ov` on `horizontal`.
 pub(crate) fn overlay_categories<'a>(
     ov: &'a PreparedScientificOverlay<'_>,
     horizontal: bool,
-) -> Option<&'a [String]> {
+) -> Option<&'a crate::orchestrator::registration::PreparedCategorySource> {
     let side = usize::from(!horizontal);
-    ov.registration
-        .axes
-        .categories(side)
-        .map(|c| c.raw.as_slice())
+    ov.registration.axes.categories(side)
 }
 
 fn include_bound(acc: &mut Option<(f64, f64)>, value: f64) {
@@ -1424,30 +1421,15 @@ fn build_overlay_projection(
         cat_counts[side] = Some(n);
         if let Some(host_map) = host_categories[side] {
             let src_reversed = side == 1 && src_kinds[1].is_reversed_categorical();
-            let orig_col = sci
-                .source
-                .automatic_axis_category_values(sci.source.kind(), side == 0);
             let mut centers = vec![0.0_f64; n];
             let mut needs_remap = false;
-            for (i, raw_str) in src_cats.raw.iter().enumerate() {
+            for (i, src_key) in src_cats.keys.iter().enumerate() {
                 let local_slot = if src_reversed { n - 1 - i } else { i };
                 #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
                 let default_center = local_slot as f64 + 0.5;
-                let src_key = orig_col.and_then(|col| {
-                    let kv = col.key_values();
-                    (0..col.len()).find_map(|r| {
-                        (col.get(r).flatten() == Some(raw_str.as_str()))
-                            .then(|| kv.key_at(r))
-                            .flatten()
-                    })
-                });
                 let host_center = host_map
                     .iter()
-                    .find_map(|(hk, pos)| {
-                        let matched = src_key.as_ref().is_some_and(|sk| sk == hk)
-                            || matches!(hk, RawKey::String(s) if s == raw_str);
-                        matched.then_some(*pos)
-                    })
+                    .find_map(|(hk, pos)| (hk == src_key).then_some(*pos))
                     .unwrap_or(default_center);
                 if (host_center - default_center).abs() > 1e-12 {
                     needs_remap = true;
@@ -3536,6 +3518,264 @@ mod tests {
         let _ = DataPosition::new(
             DataCoordinate::numeric(1.0).expect("1"),
             DataCoordinate::numeric(2.0).expect("2"),
+        );
+    }
+
+    #[test]
+    fn raw_key_category_union_disambiguation_geometry_and_zero_token_leaks() {
+        use crate::data::{KeyValues, RawKey, RawKeyValues};
+        use crate::formatting::Labels;
+        use crate::output::Format;
+        use crate::plots::BarInput;
+        use crate::spec::Bounds;
+
+        let k_7 = RawKey::from(7_i64);
+        let k_both = RawKey::Tuple(vec![RawKey::from("both"), RawKey::from(2_i64)]);
+        let k_9 = RawKey::from(9_i64);
+        let k_str_7 = RawKey::from("7");
+
+        // 1. Overlapping non-string keys from distinct synthetic token namespaces.
+        let host_cat = CategoryValues::new(
+            "cat",
+            ["__lichtung_python_key_0", "__lichtung_python_key_1"],
+        )
+        .expect("cat")
+        .with_key_values(KeyValues::Raw(
+            RawKeyValues::new("cat", [k_7.clone(), k_both.clone()]).expect("rk"),
+        ))
+        .expect("with keys");
+        let host_labels = Labels::humanized()
+            .capture_alias("__lichtung_python_key_0", Some(k_7.clone()), "7")
+            .capture_alias(
+                "__lichtung_python_key_1",
+                Some(k_both.clone()),
+                "('both', 2)",
+            );
+        let host = Plot::bar(
+            host_cat,
+            BarInput::estimates(NumericValues::new("est", [1.0, 2.0])),
+        )
+        .labels(host_labels)
+        .size(900, 520);
+
+        let other_cat = CategoryValues::new(
+            "cat",
+            ["__lichtung_python_key_8", "__lichtung_python_key_9"],
+        )
+        .expect("cat")
+        .with_key_values(KeyValues::Raw(
+            RawKeyValues::new("cat", [k_9.clone(), k_both.clone()]).expect("rk"),
+        ))
+        .expect("with keys");
+        let other_labels = Labels::humanized()
+            .capture_alias("__lichtung_python_key_8", Some(k_9.clone()), "9")
+            .capture_alias(
+                "__lichtung_python_key_9",
+                Some(k_both.clone()),
+                "('both', 2)",
+            );
+        let other = Plot::bar(
+            other_cat,
+            BarInput::estimates(NumericValues::new("est", [3.0, 4.0])),
+        )
+        .labels(other_labels);
+
+        let combined = host.clone().overlay(other).expect("overlay");
+        let out = combined.render().expect("overlay render");
+        let svg = std::str::from_utf8(&out.encode(Format::svg().preserve_text(true)).expect("svg"))
+            .expect("utf8")
+            .to_owned();
+        assert!(
+            !svg.contains("__lichtung_python_key_"),
+            "leaked token in {svg}"
+        );
+        assert!(
+            !svg.to_ascii_lowercase().contains("lichtung python key"),
+            "humanized token leaked in {svg}"
+        );
+        assert_eq!(svg.matches(">7<").count(), 1, "expected single '7' tick");
+        assert_eq!(
+            svg.matches(">(&apos;both&apos;, 2)<").count() + svg.matches(">('both', 2)<").count(),
+            1,
+            "expected single ('both', 2) tick"
+        );
+        assert_eq!(svg.matches(">9<").count(), 1, "expected single '9' tick");
+
+        // Verify PickFrame.project maps all three RawKeys to ordered distinct X centers.
+        let frame = combined.render_for_picking().expect("pick");
+        let x7 = frame
+            .project((k_7.clone(), 1.0))
+            .expect("p7")
+            .expect("vis")
+            .0;
+        let xboth = frame
+            .project((k_both.clone(), 1.0))
+            .expect("pb")
+            .expect("vis")
+            .0;
+        let x9 = frame
+            .project((k_9.clone(), 1.0))
+            .expect("p9")
+            .expect("vis")
+            .0;
+        assert!(
+            x7 < xboth && xboth < x9,
+            "expected ordered slots: {x7} {xboth} {x9}"
+        );
+
+        // 2. int 7 vs str "7" collide cleanly without leaking internal tokens, then disambiguate via alias.
+        let str_other = Plot::bar(
+            CategoryValues::new("cat", ["7"]).expect("cat"),
+            BarInput::estimates(NumericValues::new("est", [5.0])),
+        );
+        let err = host
+            .clone()
+            .overlay(str_other.clone())
+            .expect("overlay")
+            .render()
+            .expect_err("int 7 vs str '7' must diagnose display collision");
+        let msg = err.to_string();
+        assert!(msg.contains("label collision"), "unexpected error: {msg}");
+        assert!(msg.contains("integer 7"), "missing integer identity: {msg}");
+        assert!(
+            !msg.contains("__lichtung_python_key_"),
+            "token leaked in error: {msg}"
+        );
+        assert!(
+            msg.contains("does not change identical display text"),
+            "misleading guidance: {msg}"
+        );
+
+        let disambig_labels = Labels::humanized()
+            .capture_alias("__lichtung_python_key_0", Some(k_7.clone()), "7")
+            .capture_alias(
+                "__lichtung_python_key_1",
+                Some(k_both.clone()),
+                "('both', 2)",
+            )
+            .alias("7", "str-7");
+        let ok_disambig = host
+            .labels(disambig_labels)
+            .overlay(str_other)
+            .expect("overlay")
+            .render()
+            .expect("disambiguated int 7 vs str '7' should render");
+        let svg_d = std::str::from_utf8(
+            &ok_disambig
+                .encode(Format::svg().preserve_text(true))
+                .expect("svg"),
+        )
+        .expect("utf8")
+        .to_owned();
+        assert!(svg_d.contains("str-7"));
+        assert!(!svg_d.contains("__lichtung_python_key_"));
+        let _ = k_str_7;
+
+        // 3. PointInterval host extended by overlay does not panic OOB.
+        let pi_host = Plot::point_interval(
+            CategoryValues::new("cat", ["a", "b"]).expect("c"),
+            NumericValues::new("est", [1.0, 2.0]),
+            Bounds::new(
+                NumericValues::new("lo", [0.5, 1.5]),
+                NumericValues::new("hi", [1.5, 2.5]),
+            ),
+        )
+        .size(640, 400);
+        let pi_over = Plot::point_interval(
+            CategoryValues::new("cat", ["c"]).expect("c"),
+            NumericValues::new("est", [3.0]),
+            Bounds::new(
+                NumericValues::new("lo", [2.5]),
+                NumericValues::new("hi", [3.5]),
+            ),
+        );
+        pi_host
+            .overlay(pi_over)
+            .expect("overlay")
+            .render()
+            .expect("point_interval extended union");
+
+        // 4. Heatmap host extended by overlay + permuted slot_remap does not panic OOB.
+        let hm_host = Plot::heatmap(
+            CategoryValues::new("x", ["a", "b", "a", "b"]).expect("x"),
+            CategoryValues::new("y", ["r1", "r1", "r2", "r2"]).expect("y"),
+            NumericValues::new("v", [1.0, 2.0, 3.0, 4.0]),
+        )
+        .size(640, 400);
+        let hm_over = Plot::heatmap(
+            CategoryValues::new("x", ["c", "a"]).expect("x"),
+            CategoryValues::new("y", ["r2", "r2"]).expect("y"),
+            NumericValues::new("v", [5.0, 6.0]),
+        );
+        hm_host
+            .overlay(hm_over)
+            .expect("overlay")
+            .render()
+            .expect("heatmap extended union");
+
+        // 5. Drawing host with non-string categorical overlay resolves display labels cleanly.
+        let d_cat = CategoryValues::new("cat", ["__lichtung_python_key_41"])
+            .expect("c")
+            .with_key_values(KeyValues::Raw(
+                RawKeyValues::new("cat", [k_9.clone()]).expect("rk"),
+            ))
+            .expect("wk");
+        let d_bar = Plot::bar(d_cat, BarInput::estimates(NumericValues::new("v", [2.0]))).labels(
+            Labels::raw().capture_alias("__lichtung_python_key_41", Some(k_9.clone()), "9"),
+        );
+        let draw_svg = std::str::from_utf8(
+            &Plot::drawing()
+                .axes([AxisRef::X, AxisRef::Y])
+                .expect("axes")
+                .size(640, 400)
+                .overlay(d_bar)
+                .expect("overlay")
+                .render()
+                .expect("drawing render")
+                .encode(Format::svg().preserve_text(true))
+                .expect("svg"),
+        )
+        .expect("utf8")
+        .to_owned();
+        assert!(!draw_svg.contains("__lichtung_python_key_"));
+        assert!(
+            draw_svg.contains(">9<"),
+            "expected resolved '9' on Drawing axis"
+        );
+
+        // 6. Boxplot mark picking tag preserves exact RawKey rather than private token.
+        let bp_cat = CategoryValues::new(
+            "cat",
+            [
+                "__lichtung_python_key_50",
+                "__lichtung_python_key_50",
+                "__lichtung_python_key_50",
+            ],
+        )
+        .expect("c")
+        .with_key_values(KeyValues::Raw(
+            RawKeyValues::new("cat", [k_both.clone(), k_both.clone(), k_both.clone()]).expect("rk"),
+        ))
+        .expect("wk");
+        let bp = Plot::boxplot(bp_cat, NumericValues::new("v", [1.0, 2.0, 3.0]))
+            .labels(Labels::raw().capture_alias(
+                "__lichtung_python_key_50",
+                Some(k_both.clone()),
+                "('both', 2)",
+            ))
+            .size(640, 400);
+        let bp_frame = bp.render_for_picking().expect("bp pick");
+        let box_el = bp_frame
+            .elements()
+            .iter()
+            .find(|e| e.role() == crate::elements::ElementRole::BoxBody)
+            .expect("box body");
+        assert_eq!(
+            box_el.member_key(),
+            Some(
+                &crate::elements::MemberKey::aggregate(crate::data::GroupKey::single(k_both))
+                    .expect("mk")
+            )
         );
     }
 }

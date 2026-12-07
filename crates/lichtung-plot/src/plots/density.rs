@@ -468,12 +468,11 @@ pub(crate) fn project(
         fill.extend(visible.iter().copied());
         fill.push((visible[visible.len() - 1].0, 0.0));
         let fill = clip_polygon_y(fill, layout.projection.y_range())?;
-        let group_key = curve
-            .identity
-            .hue
-            .as_deref()
-            .or(curve.identity.group.as_deref())
-            .map(|label| crate::data::GroupKey::single(crate::data::RawKey::from(label)));
+        let group_key = context.registered.source.resolve_mark_group_key(
+            curve.identity.hue.as_deref(),
+            curve.identity.group.as_deref(),
+            None,
+        );
         let mut projected = DensityCurvePayload {
             fill: if fill.len() >= 3 {
                 project_points(&fill, layout, true)?

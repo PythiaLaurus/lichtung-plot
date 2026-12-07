@@ -72,17 +72,46 @@ column_value!(
     Option<f64>,
     |_, value| Ok(value)
 );
-column_value!(
-    PyCategoryValues,
-    "CategoryValues",
-    CategoryValues,
-    Option<String>,
-    |_, value: Option<&str>| Ok(value.map(str::to_owned)),
+#[pyclass(
+    name = "CategoryValues",
+    module = "lichtung_plot.data",
+    frozen,
+    eq,
+    sequence,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyCategoryValues {
+    pub(crate) native: CategoryValues,
+}
+
+#[pymethods]
+impl PyCategoryValues {
+    #[getter]
+    fn name(&self) -> &str {
+        self.native.original_name()
+    }
+
+    fn __len__(&self) -> usize {
+        self.native.len()
+    }
+
+    fn __getitem__(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
+        let at = index(value, self.native.len())?;
+        let item = self.native.get(at).expect("checked value index");
+        Ok(item.map(str::to_owned))
+    }
+
+    fn is_valid(&self, index: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let at = self::index(index, self.native.len())?;
+        Ok(self.native.is_valid(at).expect("checked value index"))
+    }
+
     #[getter]
     fn levels<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.native.levels())
     }
-);
+}
 column_value!(
     PyBooleanValues,
     "BooleanValues",
