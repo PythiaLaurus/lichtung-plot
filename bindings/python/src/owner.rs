@@ -70,9 +70,12 @@ enum CallbackSlot {
     LineWidthFormat,
     Coordinates,
     ColorScale,
+    PointColor,
     MatrixFormat(RawKey),
     DynamicFormat(lichtung_plot::formatting::NumericTarget),
+    LayerPointColor(usize),
     LayerExtra(usize),
+    ReplaceLayerExtra(usize),
     AppendExtra,
     AppendProjection,
 }
@@ -99,9 +102,12 @@ impl CallbackSlot {
             Self::LineWidthFormat => 16,
             Self::Coordinates => 17,
             Self::ColorScale => 18,
+            Self::PointColor => 19,
             Self::MatrixFormat(_)
             | Self::DynamicFormat(_)
+            | Self::LayerPointColor(_)
             | Self::LayerExtra(_)
+            | Self::ReplaceLayerExtra(_)
             | Self::AppendExtra
             | Self::AppendProjection => {
                 unreachable!("dynamic callback slots do not use fixed indices")
@@ -112,9 +118,10 @@ impl CallbackSlot {
 
 #[derive(Default)]
 struct PlotRoots {
-    slots: [CallbackRoots; 19],
+    slots: [CallbackRoots; 20],
     matrix: HashMap<RawKey, CallbackRoots>,
     dynamic: HashMap<lichtung_plot::formatting::NumericTarget, CallbackRoots>,
+    layer_point_color: HashMap<usize, CallbackRoots>,
     layer_extra: HashMap<usize, CallbackRoots>,
     extra: CallbackRoots,
     projection_extra: CallbackRoots,
@@ -142,6 +149,15 @@ impl PlotRoots {
             target.dynamic.insert(key.clone(), clone_roots(py, roots)?);
         }
         target
+            .layer_point_color
+            .try_reserve(self.layer_point_color.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for (&slot_id, roots) in &self.layer_point_color {
+            target
+                .layer_point_color
+                .insert(slot_id, clone_roots(py, roots)?);
+        }
+        target
             .layer_extra
             .try_reserve(self.layer_extra.len())
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
@@ -158,6 +174,7 @@ impl PlotRoots {
             .iter()
             .chain(self.matrix.values())
             .chain(self.dynamic.values())
+            .chain(self.layer_point_color.values())
             .chain(self.layer_extra.values())
             .chain(std::iter::once(&self.extra))
             .chain(std::iter::once(&self.projection_extra))
@@ -185,6 +202,7 @@ impl PlotRoots {
             .map(|(_, roots)| roots)
             .chain(self.matrix.values())
             .chain(self.dynamic.values())
+            .chain(self.layer_point_color.values())
             .chain(self.layer_extra.values())
             .chain(std::iter::once(&self.extra))
     }
@@ -243,6 +261,20 @@ impl PlotRoots {
                     .try_reserve(1)
                     .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
             }
+            CallbackSlot::LayerPointColor(slot_id)
+                if !incoming.is_empty() && !self.layer_point_color.contains_key(slot_id) =>
+            {
+                self.layer_point_color
+                    .try_reserve(1)
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            }
+            CallbackSlot::ReplaceLayerExtra(slot_id)
+                if !incoming.is_empty() && !self.layer_extra.contains_key(slot_id) =>
+            {
+                self.layer_extra
+                    .try_reserve(1)
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            }
             CallbackSlot::LayerExtra(slot_id) if !incoming.is_empty() => {
                 if let Some(existing) = self.layer_extra.get_mut(slot_id) {
                     existing
@@ -273,7 +305,11 @@ impl PlotRoots {
         match slot {
             CallbackSlot::MatrixFormat(key) => self.matrix.get(key).map_or(&[], Vec::as_slice),
             CallbackSlot::DynamicFormat(key) => self.dynamic.get(key).map_or(&[], Vec::as_slice),
-            CallbackSlot::LayerExtra(slot_id) => {
+            CallbackSlot::LayerPointColor(slot_id) => self
+                .layer_point_color
+                .get(slot_id)
+                .map_or(&[], Vec::as_slice),
+            CallbackSlot::LayerExtra(slot_id) | CallbackSlot::ReplaceLayerExtra(slot_id) => {
                 self.layer_extra.get(slot_id).map_or(&[], Vec::as_slice)
             }
             CallbackSlot::AppendExtra => self.extra.as_slice(),
@@ -296,6 +332,20 @@ impl PlotRoots {
             CallbackSlot::DynamicFormat(key) => {
                 self.dynamic.insert(key, incoming).unwrap_or_default()
             }
+            CallbackSlot::LayerPointColor(slot_id) if incoming.is_empty() => {
+                self.layer_point_color.remove(&slot_id).unwrap_or_default()
+            }
+            CallbackSlot::LayerPointColor(slot_id) => self
+                .layer_point_color
+                .insert(slot_id, incoming)
+                .unwrap_or_default(),
+            CallbackSlot::ReplaceLayerExtra(slot_id) if incoming.is_empty() => {
+                self.layer_extra.remove(&slot_id).unwrap_or_default()
+            }
+            CallbackSlot::ReplaceLayerExtra(slot_id) => self
+                .layer_extra
+                .insert(slot_id, incoming)
+                .unwrap_or_default(),
             CallbackSlot::LayerExtra(slot_id) if incoming.is_empty() => {
                 self.layer_extra.remove(&slot_id).unwrap_or_default()
             }
@@ -345,6 +395,19 @@ impl PlotRoots {
 
     fn retain_layers(&mut self, active: &[usize]) -> Vec<CallbackRoots> {
         let mut retired = Vec::new();
+        let drop_pc_ids: Vec<usize> = self
+            .layer_point_color
+            .keys()
+            .copied()
+            .filter(|id| !active.contains(id))
+            .collect();
+        for id in drop_pc_ids {
+            if let Some(old) = self.layer_point_color.remove(&id) {
+                if !old.is_empty() {
+                    retired.push(old);
+                }
+            }
+        }
         let drop_ids: Vec<usize> = self
             .layer_extra
             .keys()

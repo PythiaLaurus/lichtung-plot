@@ -1580,10 +1580,10 @@ impl PyPaint {
         let mut p = if let Ok(asset) = source.extract::<PyRef<'_, PyImageAsset>>() {
             Paint::tile_image(asset.native.clone(), sz).map_err(native_error)?
         } else if let Ok(el) = source.extract::<PyRef<'_, PyElement>>() {
-            let (native, _) = el.snapshot(py)?;
-            if native.has_custom_callback() {
+            let (native, roots) = el.snapshot(py)?;
+            if native.has_custom_callback() || !roots.is_empty() {
                 return Err(PyValueError::new_err(
-                    "Paint.tile does not accept Element.custom callbacks",
+                    "Paint.tile does not accept Element callbacks or callback-backed PixelData",
                 ));
             }
             Paint::tile_element(native, sz).map_err(native_error)?
@@ -2878,10 +2878,19 @@ impl PyElement {
     }
 
     fn properties(&self, py: Python<'_>) -> PyResult<super::object_model::PyElementProperties> {
-        let (native, _) = self.snapshot(py)?;
-        Ok(super::object_model::PyElementProperties {
-            native: native.properties(),
-        })
+        let (native, roots) = self.snapshot(py)?;
+        let props = native.properties();
+        let kept = if matches!(
+            props.point_color(),
+            Ok(Some(core::scales::ColorChannel::Components { .. }))
+        ) {
+            roots
+        } else {
+            Vec::new()
+        };
+        Ok(super::object_model::PyElementProperties::from_parts(
+            props, kept,
+        ))
     }
 
     #[pyo3(signature=(*, role=None))]

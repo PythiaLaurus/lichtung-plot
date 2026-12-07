@@ -14,7 +14,7 @@ use super::layout_report::{PyRect, PyRectRef};
 )]
 #[derive(Clone, PartialEq)]
 pub(crate) struct PyAnchor {
-    native: Anchor,
+    pub(crate) native: Anchor,
 }
 
 #[pymethods]

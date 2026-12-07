@@ -1061,11 +1061,21 @@ impl PyLayer {
         }
     }
 
-    fn properties(&self) -> PyResult<crate::values::object_model::PyElementProperties> {
+    fn properties(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<crate::values::object_model::PyElementProperties> {
         let native = self.native.as_ref().ok_or_else(Self::cleared)?;
-        Ok(crate::values::object_model::PyElementProperties {
-            native: native.properties(),
-        })
+        let props = native.properties();
+        let kept = if matches!(
+            props.point_color(),
+            Ok(Some(lichtung_plot::scales::ColorChannel::Components { .. }))
+        ) {
+            crate::callbacks::clone_roots(py, &self.roots)?
+        } else {
+            Vec::new()
+        };
+        Ok(crate::values::object_model::PyElementProperties::from_parts(props, kept))
     }
 
     #[getter]

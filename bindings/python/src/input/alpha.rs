@@ -132,6 +132,96 @@ enum Mapping<'py> {
     Categories(Bound<'py, PyAny>),
 }
 
+pub(crate) fn materialize_alpha_binding(
+    py: Python<'_>,
+    binding: &Bound<'_, PyAny>,
+) -> PyResult<AlphaEncoding> {
+    let scope: String = binding.getattr("scope")?.extract()?;
+    let value = binding.getattr("value")?;
+    let keys_any = binding.getattr("keys")?;
+    let keys = keys_any.cast::<pyo3::types::PyTuple>()?;
+    let source_obj = binding.getattr("source")?;
+    let is_unset = source_obj.get_type().name().is_ok_and(|n| n == "_Unset");
+    let source = if is_unset || source_obj.is_none() {
+        AlphaSourceArgs::Independent(None)
+    } else {
+        AlphaSourceArgs::Independent(Some(&source_obj))
+    };
+    let empty_roots = InputRoots::default();
+    let fields = Fields::new(py, &empty_roots)?;
+    let call = match scope.as_str() {
+        "keyed" => {
+            if keys.len() != 1 {
+                return Err(PyTypeError::new_err(
+                    "Alpha.keyed binding expects one keys entry",
+                ));
+            }
+            let key_arg = keys.get_item(0)?;
+            let req = Request::parse(
+                AlphaRequestArgs::Keyed {
+                    source,
+                    keys: &key_arg,
+                    input: AlphaInputArgs::Raw(&value),
+                },
+                &fields,
+            )?;
+            Call::snapshot(py, &empty_roots, req, None)?
+        }
+        "bins" => {
+            if keys.len() != 3 {
+                return Err(PyTypeError::new_err(
+                    "Alpha.bins binding expects (lower, upper, facets)",
+                ));
+            }
+            let lower = keys.get_item(0)?;
+            let upper = keys.get_item(1)?;
+            let facets = keys.get_item(2)?;
+            let req = Request::bins(
+                AlphaBinsArgs {
+                    source,
+                    lower: &lower,
+                    upper: &upper,
+                    facets: Some(&facets),
+                    input: AlphaInputArgs::Raw(&value),
+                },
+                &fields,
+            )?;
+            Call::snapshot(py, &empty_roots, req, None)?
+        }
+        "columns" => {
+            return Err(PyTypeError::new_err(
+                "Alpha.columns(...) requires the plot's generated variable dimension; use point_alpha()/line_alpha()/fill_alpha() instead of edit_elements()",
+            ));
+        }
+        other => {
+            return Err(PyTypeError::new_err(format!(
+                "unsupported Alpha binding scope {other:?}"
+            )));
+        }
+    };
+    let variable = call.variable();
+    let mut failure = None;
+    let enc = match &call.scope {
+        Scope::Keyed(k) => AlphaEncoding::keyed(k.native(), variable.mapped(&mut failure)?)
+            .map_err(crate::native_error),
+        Scope::Bins {
+            lower,
+            upper,
+            facets,
+        } => {
+            let bounds =
+                core::data::Bounds::new(lower.numeric("bin lower")?, upper.numeric("bin upper")?);
+            let vals = variable.raw()?;
+            AlphaEncoding::bins(bounds, facets.native(), vals).map_err(crate::native_error)
+        }
+        _ => unreachable!("handled keyed/bins above"),
+    };
+    if let Some(err) = failure {
+        return Err(err);
+    }
+    enc
+}
+
 pub(crate) fn alpha_number(value: &Bound<'_, PyAny>) -> PyResult<f64> {
     columns::literal(value, "alpha coefficient")
 }

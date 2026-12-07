@@ -22,7 +22,8 @@ use lichtung_plot::{
 use pyo3::{
     exceptions::{PyTypeError, PyValueError},
     prelude::*,
-    types::{PyBool, PyDict, PyFloat, PyInt, PyString, PyTuple},
+    types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyString, PyTuple},
+    PyTraverseError, PyVisit,
 };
 
 use super::{
@@ -40,7 +41,7 @@ use super::{
     },
     layout_report::PyRect,
     numeric::coords::{PyAxisRef, PyInverse2D, PySizeScale, PyWidthScale},
-    placement::parse_anchor,
+    placement::{parse_anchor, PyAnchor},
     policy::PySignificanceMarkStyle,
     text::{PyText, PyTextLayout},
     theme::{PyColor, PyOpaqueColor, PyTextTheme},
@@ -146,19 +147,27 @@ fn paint_override_to_py(py: Python<'_>, ov: StyleOverride<Paint>) -> PyResult<Py
     }
 }
 
-fn anchor_to_str(anchor: core::layout::Anchor) -> &'static str {
+fn anchor_to_py(py: Python<'_>, anchor: core::layout::Anchor) -> PyResult<Py<PyAny>> {
     use core::layout::Anchor as A;
-    match anchor {
+    let name = match anchor {
         A::TopLeft => "top_left",
         A::Top => "top",
         A::TopRight => "top_right",
         A::Left => "left",
+        A::Center => "center",
         A::Right => "right",
         A::BottomLeft => "bottom_left",
         A::Bottom => "bottom",
         A::BottomRight => "bottom_right",
-        _ => "center",
-    }
+        _ => return Ok(Py::new(py, PyAnchor { native: anchor })?.into_any()),
+    };
+    Ok(name.into_pyobject(py)?.into_any().unbind())
+}
+
+fn alpha_to_py(py: Python<'_>, enc: core::scales::AlphaEncoding) -> PyResult<Py<PyAny>> {
+    let cls = py.import("lichtung_plot.scales")?.getattr("Alpha")?;
+    let wrapped = Py::new(py, PyAlphaEncoding { native: enc })?;
+    Ok(cls.call1((wrapped,))?.unbind())
 }
 
 fn blend_to_str(blend: BlendMode) -> &'static str {
@@ -187,8 +196,8 @@ fn parse_line_cap(s: &str) -> PyResult<LineCap> {
         "butt" => Ok(LineCap::Butt),
         "round" => Ok(LineCap::Round),
         "square" => Ok(LineCap::Square),
-        other => Err(PyValueError::new_err(format!(
-            "line_cap must be 'butt', 'round', or 'square'; got {other:?}"
+        other => Err(native_error(core::Error::Data(
+            format!("line_cap must be 'butt', 'round', or 'square'; got {other:?}").into(),
         ))),
     }
 }
@@ -198,8 +207,8 @@ fn parse_line_join(s: &str) -> PyResult<LineJoin> {
         "miter" => Ok(LineJoin::Miter),
         "round" => Ok(LineJoin::Round),
         "bevel" => Ok(LineJoin::Bevel),
-        other => Err(PyValueError::new_err(format!(
-            "line_join must be 'miter', 'round', or 'bevel'; got {other:?}"
+        other => Err(native_error(core::Error::Data(
+            format!("line_join must be 'miter', 'round', or 'bevel'; got {other:?}").into(),
         ))),
     }
 }
@@ -208,8 +217,8 @@ fn parse_fill_rule(s: &str) -> PyResult<FillRule> {
     match s {
         "nonzero" | "non_zero" => Ok(FillRule::NonZero),
         "evenodd" | "even_odd" => Ok(FillRule::EvenOdd),
-        other => Err(PyValueError::new_err(format!(
-            "fill_rule must be 'nonzero' or 'evenodd'; got {other:?}"
+        other => Err(native_error(core::Error::Data(
+            format!("fill_rule must be 'nonzero' or 'evenodd'; got {other:?}").into(),
         ))),
     }
 }
@@ -232,8 +241,8 @@ fn parse_blend(s: &str) -> PyResult<BlendMode> {
         "saturation" => Ok(BlendMode::Saturation),
         "color" => Ok(BlendMode::Color),
         "luminosity" => Ok(BlendMode::Luminosity),
-        other => Err(PyValueError::new_err(format!(
-            "unknown blend mode {other:?}"
+        other => Err(native_error(core::Error::Data(
+            format!("unknown blend mode {other:?}").into(),
         ))),
     }
 }
@@ -242,8 +251,8 @@ fn parse_isolation(s: &str) -> PyResult<Isolation> {
     match s {
         "auto" => Ok(Isolation::Auto),
         "isolate" => Ok(Isolation::Isolate),
-        other => Err(PyValueError::new_err(format!(
-            "isolation must be 'auto' or 'isolate'; got {other:?}"
+        other => Err(native_error(core::Error::Data(
+            format!("isolation must be 'auto' or 'isolate'; got {other:?}").into(),
         ))),
     }
 }
@@ -253,8 +262,8 @@ fn parse_weight(s: &str) -> PyResult<TextWeight> {
         "normal" => Ok(TextWeight::Normal),
         "semibold" => Ok(TextWeight::Semibold),
         "bold" => Ok(TextWeight::Bold),
-        other => Err(PyValueError::new_err(format!(
-            "weight must be 'normal', 'semibold', or 'bold'; got {other:?}"
+        other => Err(native_error(core::Error::Data(
+            format!("weight must be 'normal', 'semibold', or 'bold'; got {other:?}").into(),
         ))),
     }
 }
@@ -284,6 +293,9 @@ fn extract_alpha_encoding(value: &Bound<'_, PyAny>) -> PyResult<core::scales::Al
     if let Ok(decl) = value.getattr("_declaration") {
         if let Ok(enc) = decl.extract::<PyRef<'_, PyAlphaEncoding>>() {
             return Ok(enc.native.clone());
+        }
+        if decl.hasattr("scope")? && decl.hasattr("value")? && decl.hasattr("keys")? {
+            return crate::input::alpha::materialize_alpha_binding(value.py(), &decl);
         }
     }
     if (value.is_instance_of::<PyFloat>() || value.is_instance_of::<PyInt>())
@@ -943,16 +955,47 @@ impl PyElementInfo {
 #[pyclass(
     name = "ElementProperties",
     module = "lichtung_plot.elements",
-    frozen,
+    weakref,
     skip_from_py_object
 )]
-#[derive(Clone)]
 pub(crate) struct PyElementProperties {
     pub(crate) native: ElementProperties,
+    roots: callbacks::CallbackRoots,
+}
+
+impl PyElementProperties {
+    pub(crate) fn from_parts(native: ElementProperties, roots: callbacks::CallbackRoots) -> Self {
+        Self { native, roots }
+    }
+
+    fn color_channel_to_py(&self, py: Python<'_>, ch: ColorChannel) -> PyResult<PyColorChannel> {
+        if matches!(ch, ColorChannel::Components { .. }) {
+            callbacks::ensure_live(py, &self.roots)?;
+            let cloned = callbacks::clone_roots(py, &self.roots)?;
+            Ok(PyColorChannel::from_parts(ch, cloned))
+        } else {
+            Ok(PyColorChannel::plain(ch))
+        }
+    }
 }
 
 #[pymethods]
 impl PyElementProperties {
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC __traverse__ protocol requires PyVisit by value"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(&mut self) {
+        self.roots.clear();
+    }
+
     #[getter]
     fn supported_fields<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let items: Vec<_> = self
@@ -965,12 +1008,12 @@ impl PyElementProperties {
     }
 
     #[getter]
-    fn point_color(&self) -> PyResult<Option<PyColorChannel>> {
-        Ok(self
-            .native
+    fn point_color(&self, py: Python<'_>) -> PyResult<Option<PyColorChannel>> {
+        self.native
             .point_color()
             .map_err(native_error)?
-            .map(PyColorChannel::plain))
+            .map(|ch| self.color_channel_to_py(py, ch))
+            .transpose()
     }
 
     #[getter]
@@ -1002,12 +1045,12 @@ impl PyElementProperties {
     }
 
     #[getter]
-    fn point_alpha(&self) -> PyResult<Option<PyAlphaEncoding>> {
-        Ok(self
-            .native
+    fn point_alpha(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
             .point_alpha()
             .map_err(native_error)?
-            .map(|native| PyAlphaEncoding { native }))
+            .map(|enc| alpha_to_py(py, enc))
+            .transpose()
     }
 
     #[getter]
@@ -1021,12 +1064,12 @@ impl PyElementProperties {
     }
 
     #[getter]
-    fn line_color(&self) -> PyResult<Option<PyColorChannel>> {
-        Ok(self
-            .native
+    fn line_color(&self, py: Python<'_>) -> PyResult<Option<PyColorChannel>> {
+        self.native
             .line_color()
             .map_err(native_error)?
-            .map(PyColorChannel::plain))
+            .map(|ch| self.color_channel_to_py(py, ch))
+            .transpose()
     }
 
     #[getter]
@@ -1058,12 +1101,12 @@ impl PyElementProperties {
     }
 
     #[getter]
-    fn line_alpha(&self) -> PyResult<Option<PyAlphaEncoding>> {
-        Ok(self
-            .native
+    fn line_alpha(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
             .line_alpha()
             .map_err(native_error)?
-            .map(|native| PyAlphaEncoding { native }))
+            .map(|enc| alpha_to_py(py, enc))
+            .transpose()
     }
 
     #[getter]
@@ -1072,12 +1115,12 @@ impl PyElementProperties {
     }
 
     #[getter]
-    fn fill_color(&self) -> PyResult<Option<PyColorChannel>> {
-        Ok(self
-            .native
+    fn fill_color(&self, py: Python<'_>) -> PyResult<Option<PyColorChannel>> {
+        self.native
             .fill_color()
             .map_err(native_error)?
-            .map(PyColorChannel::plain))
+            .map(|ch| self.color_channel_to_py(py, ch))
+            .transpose()
     }
 
     #[getter]
@@ -1090,12 +1133,12 @@ impl PyElementProperties {
     }
 
     #[getter]
-    fn fill_alpha(&self) -> PyResult<Option<PyAlphaEncoding>> {
-        Ok(self
-            .native
+    fn fill_alpha(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
             .fill_alpha()
             .map_err(native_error)?
-            .map(|native| PyAlphaEncoding { native }))
+            .map(|enc| alpha_to_py(py, enc))
+            .transpose()
     }
 
     #[getter]
@@ -1104,12 +1147,12 @@ impl PyElementProperties {
     }
 
     #[getter]
-    fn edge_color(&self) -> PyResult<Option<PyColorChannel>> {
-        Ok(self
-            .native
+    fn edge_color(&self, py: Python<'_>) -> PyResult<Option<PyColorChannel>> {
+        self.native
             .edge_color()
             .map_err(native_error)?
-            .map(PyColorChannel::plain))
+            .map(|ch| self.color_channel_to_py(py, ch))
+            .transpose()
     }
 
     #[getter]
@@ -1118,30 +1161,30 @@ impl PyElementProperties {
     }
 
     #[getter]
-    fn edge_alpha(&self) -> PyResult<Option<PyAlphaEncoding>> {
-        Ok(self
-            .native
+    fn edge_alpha(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
             .edge_alpha()
             .map_err(native_error)?
-            .map(|native| PyAlphaEncoding { native }))
+            .map(|enc| alpha_to_py(py, enc))
+            .transpose()
     }
 
     #[getter]
-    fn text_color(&self) -> PyResult<Option<PyColorChannel>> {
-        Ok(self
-            .native
+    fn text_color(&self, py: Python<'_>) -> PyResult<Option<PyColorChannel>> {
+        self.native
             .text_color()
             .map_err(native_error)?
-            .map(PyColorChannel::plain))
+            .map(|ch| self.color_channel_to_py(py, ch))
+            .transpose()
     }
 
     #[getter]
-    fn text_alpha(&self) -> PyResult<Option<PyAlphaEncoding>> {
-        Ok(self
-            .native
+    fn text_alpha(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
             .text_alpha()
             .map_err(native_error)?
-            .map(|native| PyAlphaEncoding { native }))
+            .map(|enc| alpha_to_py(py, enc))
+            .transpose()
     }
 
     #[getter]
@@ -1349,12 +1392,12 @@ impl PyElementProperties {
     }
 
     #[getter]
-    fn text_anchor(&self) -> PyResult<Option<&'static str>> {
-        Ok(self
-            .native
+    fn text_anchor(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
             .text_anchor()
             .map_err(native_error)?
-            .map(anchor_to_str))
+            .map(|a| anchor_to_py(py, a))
+            .transpose()
     }
 
     #[getter]
@@ -1372,12 +1415,12 @@ impl PyElementProperties {
     }
 
     #[getter]
-    fn placement_anchor(&self) -> PyResult<Option<&'static str>> {
-        Ok(self
-            .native
+    fn placement_anchor(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
             .placement_anchor()
             .map_err(native_error)?
-            .map(anchor_to_str))
+            .map(|a| anchor_to_py(py, a))
+            .transpose()
     }
 
     #[getter]
@@ -2035,9 +2078,13 @@ pub(crate) fn extract_layer_order(
     clippy::too_many_lines,
     reason = "decodes all 53 strictly typed ElementEdit keywords into native ElementEdit values"
 )]
-pub(crate) fn extract_edits_dict(dict: &Bound<'_, PyDict>) -> PyResult<Vec<ElementEdit>> {
+pub(crate) fn extract_edits_dict(
+    dict: &Bound<'_, PyDict>,
+) -> PyResult<(Vec<ElementEdit>, callbacks::CallbackRoots)> {
     use ElementEditField as F;
+    let py = dict.py();
     let mut edits = Vec::with_capacity(dict.len());
+    let mut roots: callbacks::CallbackRoots = Vec::new();
     for (k, v) in dict.iter() {
         let key: String = k.extract()?;
         let edit = match key.as_str() {
@@ -2045,7 +2092,9 @@ pub(crate) fn extract_edits_dict(dict: &Bound<'_, PyDict>) -> PyResult<Vec<Eleme
                 if v.is_none() {
                     ElementEdit::clear(F::PointColor)
                 } else {
-                    ElementEdit::point_color(extract_color_channel(&v)?)
+                    let (ch, ch_roots) = extract_color_channel_with_roots(py, &v)?;
+                    roots.extend(ch_roots);
+                    ElementEdit::point_color(ch)
                 }
             }
             "point_size" => {
@@ -2057,16 +2106,19 @@ pub(crate) fn extract_edits_dict(dict: &Bound<'_, PyDict>) -> PyResult<Vec<Eleme
                             "mapped point_size must be (values, SizeScale)",
                         ));
                     }
-                    let raw = callbacks::sequence_with_messages::<Option<f64>>(
-                        &pair.get_item(0)?,
-                        "point_size values must not be str",
-                        "point_size values must be numeric",
-                    )?;
+                    let first = pair.get_item(0)?;
+                    let nv = if let Ok(existing) = first.extract::<PyRef<'_, PyNumericValues>>() {
+                        existing.native.clone()
+                    } else {
+                        let raw = callbacks::sequence_with_messages::<Option<f64>>(
+                            &first,
+                            "point_size values must not be str",
+                            "point_size values must be numeric",
+                        )?;
+                        core::NumericValues::nullable("size", raw)
+                    };
                     let sc = pair.get_item(1)?.extract::<PyRef<'_, PySizeScale>>()?;
-                    ElementEdit::point_size_mapped(
-                        core::NumericValues::nullable("size", raw),
-                        sc.native.clone(),
-                    )
+                    ElementEdit::point_size_mapped(nv, sc.native.clone())
                 } else {
                     ElementEdit::point_size(numeric_argument(&v)?).map_err(native_error)?
                 }
@@ -2115,16 +2167,19 @@ pub(crate) fn extract_edits_dict(dict: &Bound<'_, PyDict>) -> PyResult<Vec<Eleme
                             "mapped line_width must be (values, WidthScale)",
                         ));
                     }
-                    let raw = callbacks::sequence_with_messages::<Option<f64>>(
-                        &pair.get_item(0)?,
-                        "line_width values must not be str",
-                        "line_width values must be numeric",
-                    )?;
+                    let first = pair.get_item(0)?;
+                    let nv = if let Ok(existing) = first.extract::<PyRef<'_, PyNumericValues>>() {
+                        existing.native.clone()
+                    } else {
+                        let raw = callbacks::sequence_with_messages::<Option<f64>>(
+                            &first,
+                            "line_width values must not be str",
+                            "line_width values must be numeric",
+                        )?;
+                        core::NumericValues::nullable("width", raw)
+                    };
                     let sc = pair.get_item(1)?.extract::<PyRef<'_, PyWidthScale>>()?;
-                    ElementEdit::line_width_mapped(
-                        core::NumericValues::nullable("width", raw),
-                        sc.native.clone(),
-                    )
+                    ElementEdit::line_width_mapped(nv, sc.native.clone())
                 } else {
                     ElementEdit::line_width(numeric_argument(&v)?).map_err(native_error)?
                 }
@@ -2281,6 +2336,10 @@ pub(crate) fn extract_edits_dict(dict: &Bound<'_, PyDict>) -> PyResult<Vec<Eleme
             "path_effects" => {
                 if v.is_none() {
                     ElementEdit::clear(F::PathEffects)
+                } else if v.is_instance_of::<PyString>() || v.is_instance_of::<PyBytes>() {
+                    return Err(PyTypeError::new_err(
+                        "path_effects must be a sequence of PathEffect, not str or bytes",
+                    ));
                 } else {
                     let mut list: Vec<PathEffect> = Vec::new();
                     for item in v.try_iter()? {
@@ -2510,7 +2569,7 @@ pub(crate) fn extract_edits_dict(dict: &Bound<'_, PyDict>) -> PyResult<Vec<Eleme
         };
         edits.push(edit);
     }
-    Ok(edits)
+    Ok((edits, roots))
 }
 
 // ── Picking types (canonical module: lichtung_plot.elements) ─────────────────

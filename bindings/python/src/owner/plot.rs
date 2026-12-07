@@ -1730,6 +1730,13 @@ owner_api! {
     }
 
     fn set_primary_path_effects(slf: &Bound<'_, Self>, effects: &Bound<'_, PyAny>) -> PyResult<()> {
+        if effects.is_instance_of::<pyo3::types::PyString>()
+            || effects.is_instance_of::<pyo3::types::PyBytes>()
+        {
+            return Err(PyTypeError::new_err(
+                "primary_path_effects must be a sequence of PathEffect, not str or bytes",
+            ));
+        }
         let mut list = Vec::new();
         for item in effects.try_iter()? {
             let eff = item?.extract::<PyRef<'_, values::elements::PyPathEffect>>()?;
@@ -1901,10 +1908,40 @@ owner_api! {
         Ok(values::object_model::PyElementInfo { native: info })
     }
 
-    fn element_properties(&self, reference: &values::data::access::PyElementRef) -> PyResult<values::object_model::PyElementProperties> {
+    fn element_properties(
+        &self,
+        py: Python<'_>,
+        reference: &values::data::access::PyElementRef,
+    ) -> PyResult<values::object_model::PyElementProperties> {
         let native = native_snapshot(self.native.as_ref())?;
         let props = all_families!(call_configs, native.as_ref(), config => config.native.element_properties(&reference.native)).map_err(crate::native_error)?;
-        Ok(values::object_model::PyElementProperties { native: props })
+        let kept = if matches!(
+            props.point_color(),
+            Ok(Some(core::scales::ColorChannel::Components { .. }))
+        ) {
+            match reference.native.layer_slot() {
+                core::elements::LayerSlot::Primary => {
+                    crate::callbacks::clone_roots(py, self.roots.for_slot(&CallbackSlot::PointColor))?
+                }
+                core::elements::LayerSlot::Added(slot_id) => {
+                    let mut out = crate::callbacks::clone_roots(
+                        py,
+                        self.roots.for_slot(&CallbackSlot::LayerPointColor(slot_id)),
+                    )?;
+                    out.extend(crate::callbacks::clone_roots(
+                        py,
+                        self.roots.for_slot(&CallbackSlot::LayerExtra(slot_id)),
+                    )?);
+                    out
+                }
+                _ => self.roots.non_projection_pins(py)?,
+            }
+        } else {
+            Vec::new()
+        };
+        Ok(values::object_model::PyElementProperties::from_parts(
+            props, kept,
+        ))
     }
 
     fn read_element(&self, py: Python<'_>, reference: &values::data::access::PyElementRef) -> PyResult<Py<PyAny>> {
@@ -1919,21 +1956,72 @@ owner_api! {
         targets: &Bound<'_, PyAny>,
         edits: &Bound<'_, pyo3::types::PyDict>,
     ) -> PyResult<()> {
-        Self::update(slf, |native| {
-            let refs = values::object_model::extract_target_refs(targets)?;
-            let edit_list = values::object_model::extract_edits_dict(edits)?;
-            macro_rules! edit_all {
-                ([$($kind:ident),+] $val:expr) => {
-                    match $val {
-                        $(NativePlot::$kind(mut config) => {
-                            config.native = config.native.edit_elements(refs, edit_list).map_err(crate::native_error)?;
-                            Ok(NativePlot::$kind(config))
-                        }),+
+        let expected = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let refs = values::object_model::extract_target_refs(targets)?;
+        let (edit_list, pc_roots) = values::object_model::extract_edits_dict(edits)?;
+        let touched_point_color = edit_list
+            .iter()
+            .any(|e| e.field() == core::elements::ElementEditField::PointColor);
+        let pc_slots: Vec<CallbackSlot> = if touched_point_color {
+            refs.iter()
+                .filter(|r| r.selection().is_none() && !r.is_occurrence_restricted())
+                .map(|r| match r.layer_slot() {
+                    core::elements::LayerSlot::Primary => CallbackSlot::PointColor,
+                    core::elements::LayerSlot::Added(slot_id) => {
+                        CallbackSlot::LayerPointColor(slot_id)
                     }
-                };
+                    _ => CallbackSlot::AppendExtra,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        macro_rules! edit_all {
+            ([$($kind:ident),+] $val:expr) => {
+                match $val {
+                    $(NativePlot::$kind(mut config) => {
+                        config.native = config.native.edit_elements(refs, edit_list).map_err(crate::native_error)?;
+                        Ok::<NativePlot, PyErr>(NativePlot::$kind(config))
+                    }),+
+                }
+            };
+        }
+        let incoming = Arc::new(all_families!(edit_all, expected.as_ref().clone())?);
+        let mut incoming_roots = Some(pc_roots);
+        let mut retired_native = None;
+        let mut retired_roots: Vec<CallbackRoots> = Vec::new();
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "plot changed during configuration preparation; the stale edit was not committed",
+                ));
             }
-            all_families!(edit_all, native)
-        })
+            if let Some(first_slot) = pc_slots.first() {
+                if let Some(roots_ref) = incoming_roots.as_ref().filter(|r| !r.is_empty()) {
+                    owner.roots.prepare_slot(first_slot, roots_ref)?;
+                }
+            }
+            retired_native = owner.native.replace(incoming);
+            let mut new_roots = incoming_roots.take().unwrap_or_default();
+            for slot in pc_slots {
+                let payload = std::mem::take(&mut new_roots);
+                let old = owner.roots.replace(slot, payload);
+                if !old.is_empty() {
+                    retired_roots.push(old);
+                }
+            }
+            if !new_roots.is_empty() {
+                incoming_roots = Some(new_roots);
+            }
+            Ok(())
+        })();
+        drop((retired_native, retired_roots, incoming_roots));
+        result
     }
 
     fn replace_element(
@@ -1942,21 +2030,68 @@ owner_api! {
         replacement: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         let py = slf.py();
+        let expected = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
         let target = reference.native.clone();
+        let is_root = target.role() == core::elements::ElementRole::Layer;
+        let slot_kind = target.layer_slot();
         let (snap, roots) = values::object_model::extract_replacement_snapshot(py, replacement)?;
-        Self::update_added_layer_callback(slf, roots, |native| {
-            macro_rules! replace_all {
-                ([$($kind:ident),+] $val:expr) => {
-                    match $val {
-                        $(NativePlot::$kind(mut config) => {
-                            config.native = config.native.replace_element(&target, snap).map_err(crate::native_error)?;
-                            Ok(NativePlot::$kind(config))
-                        }),+
-                    }
-                };
+        macro_rules! replace_all {
+            ([$($kind:ident),+] $val:expr) => {
+                match $val {
+                    $(NativePlot::$kind(mut config) => {
+                        config.native = config.native.replace_element(&target, snap).map_err(crate::native_error)?;
+                        Ok::<NativePlot, PyErr>(NativePlot::$kind(config))
+                    }),+
+                }
+            };
+        }
+        let incoming = Arc::new(all_families!(replace_all, expected.as_ref().clone())?);
+        let target_slot = match (slot_kind, is_root) {
+            (core::elements::LayerSlot::Added(slot_id), true) => {
+                CallbackSlot::ReplaceLayerExtra(slot_id)
             }
-            all_families!(replace_all, native)
-        })
+            (core::elements::LayerSlot::Added(slot_id), false) => {
+                CallbackSlot::LayerExtra(slot_id)
+            }
+            (core::elements::LayerSlot::Primary, true) => CallbackSlot::PointColor,
+            _ => CallbackSlot::AppendExtra,
+        };
+        let clear_layer_pc = match (slot_kind, is_root) {
+            (core::elements::LayerSlot::Added(slot_id), true) => Some(slot_id),
+            _ => None,
+        };
+        let mut incoming_roots = Some(roots);
+        let mut retired = None;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "plot changed during configuration preparation; the stale edit was not committed",
+                ));
+            }
+            owner.roots.prepare_slot(
+                &target_slot,
+                incoming_roots.as_ref().expect("prepared callback roots"),
+            )?;
+            let old_native = owner.native.replace(incoming);
+            let old_roots = owner.roots.replace(
+                target_slot,
+                incoming_roots
+                    .take()
+                    .expect("prepared callback roots are committed once"),
+            );
+            let old_pc = clear_layer_pc
+                .map(|id| owner.roots.replace(CallbackSlot::LayerPointColor(id), Vec::new()))
+                .unwrap_or_default();
+            retired = Some((old_native, old_roots, old_pc));
+            Ok(())
+        })();
+        drop((retired, incoming_roots));
+        result
     }
 
     #[pyo3(signature=(targets, *, before=None, after=None, to=None))]
@@ -3100,7 +3235,7 @@ owner_api! {
         };
         Self::update_callback(
             slf,
-            CallbackSlot::AppendExtra,
+            CallbackSlot::PointColor,
             extra_roots,
             |native| match native {
                 NativePlot::Scatter(config) => {

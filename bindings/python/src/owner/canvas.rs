@@ -729,14 +729,33 @@ impl PyCanvasOwner {
 
     fn element_properties(
         &self,
+        py: Python<'_>,
         reference: &values::data::access::PyElementRef,
     ) -> PyResult<values::object_model::PyElementProperties> {
         let native = native_snapshot(self.native.as_ref())?;
-        Ok(values::object_model::PyElementProperties {
-            native: native
-                .element_properties(&reference.native)
-                .map_err(crate::native_error)?,
-        })
+        let props = native
+            .element_properties(&reference.native)
+            .map_err(crate::native_error)?;
+        let kept = if matches!(
+            props.point_color(),
+            Ok(Some(lichtung_plot::scales::ColorChannel::Components { .. }))
+        ) {
+            let mut pins = Vec::new();
+            for panel in &self.roots {
+                for r in &panel.roots {
+                    pins.push(r.clone_ref(py));
+                }
+            }
+            for r in &self.slot_roots {
+                pins.push(r.clone_ref(py));
+            }
+            pins
+        } else {
+            Vec::new()
+        };
+        Ok(values::object_model::PyElementProperties::from_parts(
+            props, kept,
+        ))
     }
 
     fn read_element(
@@ -770,23 +789,38 @@ impl PyCanvasOwner {
             native_snapshot(owner.native.as_ref())?
         };
         let refs = values::object_model::extract_target_refs(targets)?;
-        let edit_list = values::object_model::extract_edits_dict(edits)?;
+        let first_panel = refs.first().map(|r| r.panel().clone());
+        let (edit_list, pc_roots) = values::object_model::extract_edits_dict(edits)?;
         let candidate = expected
             .as_ref()
             .clone()
             .edit_elements(refs, edit_list)
             .map_err(crate::native_error)?;
+        let target_anchor = first_panel
+            .as_ref()
+            .and_then(|p| candidate.plot_anchor(p))
+            .unwrap_or((0, 0));
+        let mut stale_roots = Some(pc_roots);
         let retired = {
             let mut owner = slf.try_borrow_mut()?;
             let current = native_snapshot(owner.native.as_ref())?;
             if !Arc::ptr_eq(&current, &expected) {
+                drop(owner);
+                drop(stale_roots);
                 return Err(PyRuntimeError::new_err(
                     "canvas changed during configuration preparation; the stale edit was not committed",
                 ));
             }
+            if let Some(new_roots) = stale_roots.take().filter(|r| !r.is_empty()) {
+                owner.roots.push(PanelRoots {
+                    anchor: target_anchor,
+                    roots: new_roots,
+                    projection_roots: Vec::new(),
+                });
+            }
             owner.native.replace(Arc::new(candidate))
         };
-        drop(retired);
+        drop((retired, stale_roots));
         Ok(())
     }
 

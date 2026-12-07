@@ -1,6 +1,6 @@
 //! Binding-time input snapshots; foreign work never borrows a Python owner.
 
-mod alpha;
+pub(crate) mod alpha;
 mod array;
 mod binding;
 mod channels;
