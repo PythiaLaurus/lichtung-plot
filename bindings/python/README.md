@@ -60,9 +60,12 @@ Numeric coordinates admit supported primitive numeric data and nulls, not bools.
 Categorical `hue` accepts strings/nulls at construction or through `.hue(...)`.
 NumPy strided/reversed views and MaskedArray inputs retain logical order and
 validity; a true NumPy mask means missing. pandas nullable columns retain their
-available null/NaN distinction. Temporal/decimal/nested observations and NumPy
-object arrays require an explicit upstream projection. pandas object columns are
-admitted only as string/null categories. Unbound columns are not materialized
+available null/NaN distinction. Dates, timezone-aware datetimes and durations
+bind as exact temporal coordinates from native Python values and NumPy, pandas or
+Polars data; naive datetimes, including NumPy `datetime64`, are rejected rather
+than assigned a zone. Decimal/nested observations and NumPy object arrays require
+an explicit upstream projection. pandas object columns are admitted only as
+string/null categories. Unbound columns are not materialized
 merely because they belong to a source.
 
 Each binding snapshots its observations. A retained main `data` source supplies
@@ -204,11 +207,14 @@ Aliases address native raw identities, not pandas lookup keys; use explicit axis
 labels when authoring a display title for a pandas-bound variable.
 
 Applicable families accept `NumericFormat.value_function(...)` and
-`NumericFormat.set_function(...)` through x/y tick formats, continuous-color labels,
-Heatmap values, Coefficient estimate labels and Waterfall totals.
-`TickGeneration.function(...)` supplies x/y tick generation. These are eight
-independent attachment slots; Heatmap `annotations("hidden")` retires only values,
-not color labels. Callback contexts and nested views are valid only during that
+`NumericFormat.set_function(...)` through `numeric_format(format, target=...)`.
+Each target is an independent slot: x/y major and minor ticks, secondary and
+floating axis ticks, Matrix variable ticks, color, size, width and alpha guide
+labels, Heatmap cell values, Coefficient estimate labels and Waterfall totals.
+The specialized setters use the same slots. `TickGeneration.function(...)`
+supplies x/y tick generation and `TimeTicks` supplies temporal ticks. Heatmap
+`annotations(False)` hides only cell values, retaining their format override and
+the color labels. Callback contexts and nested views are valid only during that
 callback. New terminal operations may invoke it again; frozen Output publication
 does not.
 

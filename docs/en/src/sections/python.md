@@ -37,7 +37,9 @@ Display labels and aliases never replace lookup identity or scientific membershi
 Supported primitive numeric data retain null slots; bool is not a numeric
 observation. A true NumPy MaskedArray mask means missing. pandas object columns are
 admitted only as string/null categories, not a general object conversion route.
-Unsupported temporal, decimal or nested values need an explicit upstream projection.
+Dates, timezone-aware datetimes and durations bind as exact temporal coordinates;
+naive datetimes, including NumPy `datetime64`, are rejected rather than assigned a
+zone. Decimal or nested values need an explicit upstream projection.
 Fields that are not bound are not imported just because a table contains them.
 
 Each binding snapshots its bound slots. Retained main `data` supports explicitly
@@ -72,7 +74,7 @@ Python exception is not replaced by a later native or stale-candidate error.
 Successful preparation still cannot overwrite an edit made by reentrant Python.
 These lifecycle rules are not a promise of free-threaded interpreter support.
 
-### Numeric policies and eight callback slots
+### Numeric policies and callback slots
 
 Use complete `NumericFormat`, `NumericPrecision`, unit/locale/factor policies and
 `TickGeneration` locators rather than converting coordinates to formatted strings.
@@ -80,9 +82,12 @@ Use complete `NumericFormat`, `NumericPrecision`, unit/locale/factor policies an
 Theme and Text use the same native appearance and instruction ownership described
 under [themes](#themes) and [text](#text).
 
-There are eight independent persistent callback attachments: x/y formats,
-continuous-color labels, Heatmap values, Coefficient estimate labels, Waterfall
-totals and x/y tick generation. Callback contexts and nested views are valid only
+Persistent callbacks attach to independent slots. `numeric_format(format,
+target=...)` addresses x/y major and minor ticks, secondary and floating axis
+ticks, Matrix variable ticks, color, size, width and alpha guide labels, Heatmap
+values, Coefficient estimate labels and Waterfall totals; the specialized setters
+use the same slots. Tick generation callbacks attach to x/y axes, and
+`TimeTicks` callbacks to temporal axes. Callback contexts and nested views are valid only
 during that invocation. Copies retain unedited callback identity; a new terminal
 may invoke callbacks again, while frozen Output publication does not.
 
@@ -99,7 +104,7 @@ alpha bindings. Supply exactly one of `linear`, `log10`, `threshold`,
 `continuous` or `categories` for a map. Keys use raw identities rather than
 display aliases.
 Alpha mappers run at binding time after foreign loans end; they are not stored as
-a ninth persistent callback. Alpha does not filter observations, alter values or
+a persistent callback. Alpha does not filter observations, alter values or
 change scientific membership. See the [coverage example](#python-alpha).
 
 Line `point_layer(data=None, *, x, y, ...)` binds independent points, with optional

@@ -31,7 +31,8 @@ pandas 使用完整、精确的原始标签，包括合法的非字符串键，�
 
 支持的原始数值类型保留 null 槽位；bool 不是数值观测。NumPy MaskedArray 的 true mask
 表示缺失。pandas object 列只允许字符串／null 分类，不是任意对象转换通道。
-不支持的时间、decimal 或嵌套值须先在上游显式投影。
+日期、带时区的 datetime 与时长作为精确时间坐标绑定；无时区 datetime（包括 NumPy
+`datetime64`）会被拒绝，不会被指派时区。decimal 或嵌套值须先在上游显式投影。
 表中未绑定的字段不会仅因存在于来源中就被导入。
 
 每次绑定都会快照其所绑定的槽位。保留的主 `data` 可供后续 `.hue("condition")` 等显式编辑
@@ -58,15 +59,17 @@ Plot／Canvas 的每次终端调用都启动新的渲染操作，成功或失败
 原生错误或 stale 候选错误替换；准备成功也不能覆盖重入 Python 已做的编辑。
 这些生命周期规则不构成对自由线程解释器的支持承诺。
 
-### 数值策略与八个回调槽位
+### 数值策略与回调槽位
 
 使用完整的 `NumericFormat`、`NumericPrecision`、单位／区域／因子策略和
 `TickGeneration` 定位器，而不是把坐标先转成格式化字符串。
 `NumericFormat.from_specifier(...)` 编译的是展示策略，不是数据变换。
 Theme 和 Text 遵循[主题](#themes)与[文本](#text)章节所述的原生外观及指令所有权。
 
-八个独立持久回调附件分别是 x／y 格式、连续颜色标签、Heatmap 数值、
-Coefficient 估计标签、Waterfall 合计及 x／y 刻度生成。
+持久回调附加在相互独立的槽位上。`numeric_format(format, target=...)` 覆盖 x／y
+主次刻度、次轴与浮动轴刻度、Matrix 变量刻度、颜色／尺寸／线宽／alpha 指南标签、
+Heatmap 数值、Coefficient 估计标签及 Waterfall 合计；专用设置方法使用同一槽位。
+刻度生成回调附加在 x／y 轴上，`TimeTicks` 回调附加在时间轴上。
 回调上下文及嵌套视图仅在本次回调内有效。复制保留未编辑的回调身份；
 新终端操作可能再次调用回调，冻结 Output 的发布不会。
 
@@ -79,7 +82,7 @@ Alpha 是有限的 `[0,1]` 不透明度系数。原生 list／tuple 和外部数
 用 `Wide.columns()`。独立 alpha 键表、生成列或箱用 `Alpha.keyed/columns/bins`。
 映射只选 `linear`、`log10`、`threshold`、`continuous`、`categories` 之一。
 语义键使用原始身份，不使用展示别名。
-Alpha mapper 在绑定时、外部借用结束后执行，不作为第九个持久回调存储。
+Alpha mapper 在绑定时、外部借用结束后执行，不作为持久回调存储。
 Alpha 不过滤观测、不改数值，也不改变科学成员关系，见[覆盖度示例](#python-alpha)。
 
 Line 的 `point_layer(data=None, *, x, y, ...)` 独立绑定观测点，可附标签、Color、
