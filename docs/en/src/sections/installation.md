@@ -3,7 +3,7 @@
 
 [简体中文](../zh-CN/index.html#installation)
 
-This guide describes the current Rust/Python 0.4.0 development API. Rust uses 1.96.0.
+This guide describes the coordinated Rust/Python 0.4.0 API. Rust uses 1.96.0.
 The renderer, [ndarray](#ndarray) adapter, [Polars](#polars) adapter and
 `lichtung-plot-cli` command are separate Rust packages. For a matching
 published version, use `cargo add lichtung-plot` or

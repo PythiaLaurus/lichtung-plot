@@ -3,7 +3,7 @@
 
 [English](../en/index.html#installation)
 
-本指南描述当前 Rust／Python 0.4.0 开发版本的 API。Rust 使用 1.96.0。
+本指南描述协调发行的 Rust／Python 0.4.0 API。Rust 使用 1.96.0。
 绘图核心、[ndarray 适配器](#ndarray)、[Polars 适配器](#polars)
 与 `lichtung-plot-cli` 命令分别打包。已有对应发行版时可用
 `cargo add lichtung-plot` 或 `python -m pip install lichtung-plot`。

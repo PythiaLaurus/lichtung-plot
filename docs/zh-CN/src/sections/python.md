@@ -5,8 +5,8 @@
 
 已实现的 `lichtung_plot` 通过 snake_case 构造函数及 `Scatter`、`Line`、`Bar` 等精确类
 提供[全部 25 个图族](#families)。方法按图族能力开放：Matrix 不会因此获得任意数值轴，
-Bar 也不会获得 Line 的图层图例。在普通 CPython 3.10 或更新版本中使用兼容的本地 wheel，
-详见[安装](#installation)；该包尚未发布到 PyPI。
+Bar 也不会获得 Line 的图层图例。在普通 CPython 3.10 或更新版本中安装，
+详见[安装](#installation)。
 
 这里解释用法，不另列一份方法矩阵。精确重载及不可变值字段请查已安装的
 `lichtung_plot/__init__.py`、`lichtung_plot/_owners.py` 和 `lichtung_plot/_native.pyi`，

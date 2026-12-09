@@ -6,9 +6,8 @@
 The implemented `lichtung_plot` package exposes all [25 families](#families) through
 snake-case constructors and exact classes such as `Scatter`, `Line` and `Bar`.
 Methods follow each family's capabilities; Matrix does not acquire arbitrary
-numeric axes, and Bar does not acquire Line's layer legend. Use a compatible local
-wheel on ordinary CPython 3.10 or newer; see [installation](#installation).
-The package has not yet been published to PyPI.
+numeric axes, and Bar does not acquire Line's layer legend. Install it on ordinary
+CPython 3.10 or newer; see [installation](#installation).
 
 This is a usage guide, not another method matrix. For exact overloads and immutable
 value fields, inspect the installed `lichtung_plot/__init__.py`,
