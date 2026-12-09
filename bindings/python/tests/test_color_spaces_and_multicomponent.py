@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from xml.etree import ElementTree
 
 import numpy as np
 import pandas as pd
@@ -458,7 +459,13 @@ def test_22a_bivariate_lut_circle_combine_alpha_and_2d_guide() -> None:
     )
     svg_guide = p.encode("svg", preserve_text=True).decode("utf-8")
     assert "RH=0.00%" in svg_guide and "RH=1.00%" in svg_guide
-    assert "999" not in svg_guide  # joint valid-tuple excluded (999.0, None)!
+    # Joint valid-tuple excluded (999.0, None): no guide label shows it. Path coordinates may
+    # contain the same digits, so inspect text content rather than the whole document.
+    guide_texts = [
+        "".join(node.itertext())
+        for node in ElementTree.fromstring(svg_guide).iter("{http://www.w3.org/2000/svg}text")
+    ]
+    assert not any("999" in text for text in guide_texts)
     assert ">temperature</text>" in svg_guide and ">humidity</text>" in svg_guide
     # First axis must NOT get the RH= formatter!
     assert svg_guide.count("RH=") == 2
