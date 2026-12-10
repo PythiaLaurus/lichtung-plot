@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+### Breaking changes
+
+- Advance the native recipe grammar and JSON Schema to `recipe_version = "0.5.0"`
+  (`specs/recipe-0.5.0.schema.json`). Update existing `0.4.0` declarations'
+  `recipe_version` to `"0.5.0"`.
+
 ## 0.4.1 — 2026-12-10
 
 ### Fixed

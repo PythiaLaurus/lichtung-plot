@@ -19,7 +19,7 @@ import lichtung_plot as lp
 from lichtung_plot.recipe import Recipe
 
 
-VERSION = 'recipe_version = "0.4.0"\n'
+VERSION = 'recipe_version = "0.5.0"\n'
 LINE = '''
 [plot]
 kind = "line"

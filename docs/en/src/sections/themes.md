@@ -94,7 +94,7 @@ boundary ticks and `under`/`over` caps across `Heatmap`, `Beeswarm`, and `Scatte
 Multi-component `ComponentColorScale` (`table` for `[ny, nx, 3|4]` LUTs with
 `cells` or single-pass working-space `bilinear` sampling and square/circular radial clamping; `combine` for
 `srgb_add`/`srgb_sub` and exact float alpha products) drives
-`ColorChannel::components` (serialized in portable `0.4.0` recipes via inline-table
+`ColorChannel::components` (serialized in portable recipes via inline-table
 `values = { c0 = ..., c1 = ... }` column references) and `PixelData::components` with joint valid-tuple
 auto-domains and 2D or multi-bar guides.
 
@@ -173,7 +173,7 @@ customized components, exact lengths, colors, alpha and ordered font selections
 round-trip independently of the reader's construction context. For example:
 
 ```toml
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 
 [theme]
 preset = "nature"

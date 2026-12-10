@@ -80,7 +80,7 @@ BSD-3-Clause），绝不跨目录回退。工作空间转换、预乘 alpha 的 
 不超过 `0.5/255` RGB8 误差自适应细分节点；`binned` 标尺在 `Heatmap`、`Beeswarm`
 与 `Scatter` 上绘制离散色块、完整分箱边界刻度及 `under`／`over` 端帽。多分量 `ComponentColorScale`（`table` 消费 `[ny, nx, 3|4]`
 查表，支持 `cells` 或无中间 RGB8 量化的单遍工作空间 `bilinear` 采样及方形／圆形径向钳制；`combine` 按 `srgb_add`／`srgb_sub`
-与精确浮点 alpha 乘积组合）驱动 `ColorChannel::components`（在 `0.4.0` 可移植配方中以内联表
+与精确浮点 alpha 乘积组合）驱动 `ColorChannel::components`（在可移植配方中以内联表
 `values = { c0 = ..., c1 = ... }` 绑定列引用）和 `PixelData::components`，
 按联合有效元组自动定域并渲染二维色键或多分尺公式指南。
 
@@ -146,7 +146,7 @@ Rust 使用 `theme.recipe(path)?` 及 `recipe::Recipe::read(path)?.theme()?`。
 和有序字体选择可往返，不受读取者当前构造作用域影响。例如：
 
 ```toml
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 
 [theme]
 preset = "nature"

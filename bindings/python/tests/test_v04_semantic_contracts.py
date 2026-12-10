@@ -2876,7 +2876,7 @@ def test_round7_temporal_markers_auto_training_and_audited_codecs(tmp_path):
     # SecondaryAxis temporal window / exact_ticks / time_generation TOML round-trip.
     sec_path = tmp_path / "sec_temp.toml"
     sec_path.write_text(
-        '''recipe_version = "0.4.0"
+        '''recipe_version = "0.5.0"
 [plot]
 kind = "drawing"
 input.blank = {}

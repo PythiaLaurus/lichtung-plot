@@ -313,7 +313,7 @@ fn run_layout_consumes_only_native_base_and_respects_the_report_destination() {
         root,
         "figure.toml",
         r#"
-recipe_version="0.4.0"
+recipe_version="0.5.0"
 [bindings.data]
 path="observations.csv"
 [plot]
@@ -375,7 +375,7 @@ fn run_image_retains_declared_encoder_and_actual_input_error_context() {
         root,
         "trend.toml",
         r#"
-recipe_version="0.4.0"
+recipe_version="0.5.0"
 [bindings.data]
 path="observations.csv"
 [plot]
@@ -815,7 +815,7 @@ fn cli_pixel_data_formats_and_frozen_binding_diagnosis() {
         "scalar.toml",
         format!(
             r##"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [bindings.values]
 path = "{}"
 null_values = ["NA"]
@@ -901,7 +901,7 @@ elements = [{{ kind = "pixel_image", mode = "scalar", values = {{ binding = "val
             &format!("rgba_{label}.toml"),
             format!(
                 r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [bindings.pixels]
 path = "{}"
 [plot]
@@ -933,7 +933,7 @@ elements = [{{ kind = "pixel_image", mode = "rgba8", pixels = {{ binding = "pixe
         "rgba_png.toml",
         format!(
             r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [bindings.pixels]
 path = "{}"
 [plot]
@@ -960,7 +960,7 @@ elements = [{{ kind = "pixel_image", mode = "rgba8", pixels = {{ binding = "pixe
         "bad_rgba.toml",
         format!(
             r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [bindings.pixels]
 path = "{}"
 [plot]
@@ -982,7 +982,7 @@ elements = [{{ kind = "pixel_image", mode = "rgba8", pixels = {{ binding = "pixe
         "comp.toml",
         format!(
             r##"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [bindings.grid]
 path = "{}"
 null_values = ["NA"]
@@ -1007,7 +1007,7 @@ elements = [{{ kind = "pixel_image", mode = "components", components = {{ c0 = {
         root,
         "frozen.toml",
         r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [bindings.kept]
 [plot]
 kind = "drawing"
@@ -1024,7 +1024,7 @@ elements = [{ kind = "frozen", frozen = { binding = "kept" } }]
         "frozen_file.toml",
         format!(
             r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [bindings.kept]
 path = "{}"
 [plot]

@@ -515,7 +515,7 @@ def test_36a_frozen_and_drawn_dag_recipes(tmp_path: Path) -> None:
 
     # Direct `frozen = { binding = "kept" }` requires ONLY `badge` (no original plot/table/selector!)
     toml_frozen = """
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 
 [bindings.base_scene]
 [bindings.kept]
@@ -535,7 +535,7 @@ at = [24.0, 12.0]
 
     # Explicit `drawn = { source = "src", selector = { name = "badge", role = "layer" } }` DAG
     toml_dag = """
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 
 [bindings.base_scene]
 [bindings.src_scene]
@@ -568,7 +568,7 @@ at = [40.0, 20.0]
 
     # Dependency cycle `a -> b -> a` fails explicitly!
     toml_cycle = """
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 
 [bindings.base_scene]
 

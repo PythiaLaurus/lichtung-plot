@@ -118,7 +118,7 @@ fn duration_unit_and_dash_gap_paint_roundtrip_and_dag_rejects_reserved_base() {
 
     // Reserved [sources.base] is rejected during composition admission.
     let bad_dag = r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [base]
 text = { content = "hello" }
 [sources.base]
@@ -132,7 +132,7 @@ placements = []
 
     // Extraneous keys in AxisScale recipes are rejected.
     let bad_scale = r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [plot]
 kind = "scatter"
 [plot.input.xy]
@@ -1903,7 +1903,7 @@ fn drawn_selector_submember_extraction_composite_forwarding_and_portability() {
     // 4. DAG recipe DrawnSelector rejects mutually exclusive row_id + row_slot.
     let bad_dag = r#"
 [recipe]
-version = "0.4.0"
+version = "0.5.0"
 
 [composition.sources.s]
 plot = { kind = "scatter", x = { binding = "x" }, y = { binding = "y" } }
@@ -2597,7 +2597,7 @@ fn component_color_recipe_domains_overlay_ownership_and_slot_addressing() {
 
     // Channel-level `binding = "obs"` is honored on components color channel.
     let ch_binding_toml = r##"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [bindings.obs]
 [plot]
 kind = "scatter"
@@ -3424,7 +3424,7 @@ fn authored_layer_and_overlay_split_portable_rebind_and_temporal_contracts() {
 
     // Definition reuse + binding_map + binding reference + DAG [composition.sources.*]
     let dag_toml = r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [bindings.layer_0_data]
 [bindings.raw_a]
 [bindings.derived_a]
@@ -3450,7 +3450,7 @@ panels = [{ row = 0, column = 0, use = "layer_tpl", binding_map = { layer_0_data
         .is_ok());
 
     let comp_dag_toml = r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [bindings.raw_a]
 [sources.layer_src.plot]
 kind = "drawing"
@@ -3479,7 +3479,7 @@ box = [0, 0, 320, 240]
 
     // Inline non-fixed ColorChannel in element_overrides is rejected.
     let bad_override_toml = r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [bindings.data]
 [plot]
 kind = "scatter"
@@ -3492,7 +3492,7 @@ properties = { point_color = { kind = "numeric", values = { name = "u", values =
 
     // Duplicate slot, duplicate sibling name, and misaligned layer columns fail on rebuild.
     let dup_slot_toml = r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [plot]
 kind = "drawing"
 input.blank = {}
@@ -3507,7 +3507,7 @@ elements = [{ kind = "rect", x = 1.0, y = 1.0, width = 1.0, height = 1.0 }]
     assert!(read_toml(dup_slot_toml).unwrap().build().is_err());
 
     let misalign_toml = r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [bindings.bx]
 [bindings.by]
 [plot]
@@ -3981,7 +3981,7 @@ fn direct_drawn_element_frozen_bindings_across_add_canvas_and_compose() {
 
     // 4. Base drawn dependency referencing missing source fails structural validation.
     let bad_base = r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 base = { drawn = { source = "missing", selector = { name = "x" } } }
 size = { width = 100, height = 80 }
 "#;
@@ -4001,7 +4001,7 @@ fn wide_temporal_scatter_and_line_collection_recipes_preserve_exact_ns_and_style
 
     let t0 = 1_800_000_000_000_000_000_i128;
     let wide_instant = r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [bindings.data]
 [plot]
 kind = "scatter"
@@ -4065,7 +4065,7 @@ input.wide = { binding = "data", x = "t", x_type = "instant", y = { keys = ["a",
 
     // 1-column wide line with Duration and explicit duration_unit.
     let wide_dur = r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [bindings.data]
 [plot]
 kind = "line"
@@ -4099,7 +4099,7 @@ input.wide = { binding = "data", x = "d", x_type = "duration", x_duration_unit =
 
     // Date wide line.
     let wide_date = r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [bindings.data]
 [plot]
 kind = "line"
@@ -4317,7 +4317,7 @@ fn standalone_temporal_markers_train_axes_and_audited_codecs_roundtrip() {
     std::fs::write(
         &rel_recipe_path,
         r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [plot]
 kind = "drawing"
 size = { width = 120, height = 80 }
@@ -4352,7 +4352,7 @@ elements = [{ kind = "image_asset", asset = "pic.svg", width = 16.0, height = 16
 
     // SecondaryAxis temporal date window & exact_ticks round-trip.
     let sec_date_toml = r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [plot]
 kind = "drawing"
 input.blank = {}
@@ -4372,7 +4372,7 @@ secondary_axes = [{ side = "top", kind = "independent", window = [{ date = "2026
 
     // Element rotation survives read_element -> get_recipe round-trip.
     let rot_toml = r#"
-recipe_version = "0.4.0"
+recipe_version = "0.5.0"
 [plot]
 kind = "drawing"
 input.blank = {}

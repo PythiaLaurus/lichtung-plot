@@ -299,7 +299,7 @@ fn column_positions_rebind_to_actual_generated_keys_and_keep_original_supply() {
     std::fs::write(root.join("alpha.csv"), "position,quality\n1,0.25\n2,0.75\n").unwrap();
     let path = root.join("columns.toml");
     std::fs::write(&path,r#"
-recipe_version="0.4.0"
+recipe_version="0.5.0"
 [bindings.obs]
 path="obs.csv"
 [bindings.alpha]
@@ -373,7 +373,7 @@ fn an_authored_original_key_alias_resolves_only_its_actual_source_display() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("aliases.toml");
     std::fs::write(&path,r#"
-recipe_version="0.4.0"
+recipe_version="0.5.0"
 [bindings.first]
 [bindings.second]
 [plot]
