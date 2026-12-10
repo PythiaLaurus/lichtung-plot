@@ -46,6 +46,53 @@ recipe-schema-fixtures:
 package:
     cargo package --locked --offline -p lichtung-plot -p lichtung-plot-ndarray -p lichtung-plot-polars -p lichtung-plot-cli --allow-dirty
 
+# Require compatible registry ranges at their locked minimum; exact only by policy.
+deps-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    "{{python}}" -I -B - <<'PY'
+    import json, subprocess, sys
+    meta = json.loads(subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--locked", "--offline", "--all-features"],
+        check=True, capture_output=True, text=True).stdout)
+    exact = meta["metadata"]["dependency-policy"]["exact"]
+    packages = {p["id"]: p for p in meta["packages"]}
+    nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
+    problems, used_exact = [], set()
+    for name, reason in sorted(exact.items()):
+        if not isinstance(reason, str) or not reason.strip():
+            problems.append(f"dependency-policy.exact.{name}: rationale must be a non-empty string")
+    for member in meta["workspace_members"]:
+        package = packages[member]
+        resolved = {}
+        for dep in nodes[member]["deps"]:
+            target = packages[dep["pkg"]]
+            resolved.setdefault(target["name"], set()).add(target["version"].split("+")[0])
+        for dep in package["dependencies"]:
+            if not (dep["source"] or "").startswith("registry+"):
+                continue
+            where = f'{package["name"]} -> {dep["name"]} {dep["req"]}'
+            versions = resolved.get(dep["name"], set())
+            if len(versions) != 1:
+                problems.append(f"{where}: resolved {sorted(versions)}")
+                continue
+            locked, = versions
+            operator, minimum = dep["req"][:1], dep["req"][1:]
+            if operator == "=":
+                used_exact.add(dep["name"])
+                if dep["name"] not in exact:
+                    problems.append(f"{where}: exact requirement outside dependency-policy.exact")
+            elif dep["name"] in exact:
+                problems.append(f"{where}: dependency-policy.exact requires an exact pin")
+            elif operator != "^":
+                problems.append(f"{where}: expected a compatible (caret) range")
+            if operator in ("=", "^") and minimum != locked:
+                problems.append(f"{where}: minimum differs from locked {locked}")
+    problems += [f"dependency-policy.exact lists unused {name}" for name in sorted(set(exact) - used_exact)]
+    print("\n".join(problems) or f"dependency requirements follow the policy ({len(used_exact)} exact)")
+    sys.exit(1 if problems else 0)
+    PY
+
 # Exercise the shared native command implementation.
 test-cli:
     cargo test --locked --offline -p lichtung-plot-cli --test commands
@@ -95,4 +142,4 @@ book:
     cargo run --locked --offline -p lichtung-plot-book -- build
 
 # Run Rust/source workspace verification; installed-wheel checks are separate.
-verify: fmt-check lint test test-doc docs book-check recipe-schema-check package
+verify: fmt-check lint deps-check test test-doc docs book-check recipe-schema-check package

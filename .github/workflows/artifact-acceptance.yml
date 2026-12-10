@@ -56,7 +56,7 @@ jobs:
           PY
       - name: Verify source and all four Rust archives
         run: |
-          just fmt-check lint book-check test-font test-cli recipe-schema-check
+          just fmt-check lint deps-check book-check test-font test-cli recipe-schema-check
           LICHTUNG_CARGO_ABOUT="$RUNNER_TEMP/tools/cargo-about" just python-notices
           CARGO_TARGET_DIR="$RUNNER_TEMP/cargo-package" just package
           cargo tree --locked --offline -p lichtung-plot -e normal --prefix none > "$RUNNER_TEMP/core-tree.txt"
