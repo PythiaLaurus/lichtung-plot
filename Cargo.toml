@@ -47,6 +47,9 @@ kurbo = "0.13.1"
 toml_edit = "0.25.21"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 chrono-tz = "0.10.4"
+icu_calendar = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_datetime = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_locale = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 csv = "1.4.0"
 encoding_rs = "0.8.44"
 serde = "1.0.230"
