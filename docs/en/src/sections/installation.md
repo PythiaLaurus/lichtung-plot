@@ -3,7 +3,7 @@
 
 [简体中文](../zh-CN/index.html#installation)
 
-This guide describes the coordinated Rust/Python 0.4.0 API. Rust uses 1.96.0.
+This guide describes the coordinated Rust/Python 0.4.1 API. Rust uses 1.96.0.
 The renderer, [ndarray](#ndarray) adapter, [Polars](#polars) adapter and
 `lichtung-plot-cli` command are separate Rust packages. For a matching
 published version, use `cargo add lichtung-plot` or
@@ -21,7 +21,7 @@ a claim of support for PyPy or free-threaded Python. For example, replace this p
 with the compatible wheel you have built or received:
 
 ```sh
-python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.4.0-cp310-abi3-linux_x86_64.whl
+python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.4.1-cp310-abi3-linux_x86_64.whl
 ```
 
 The filename above illustrates a local Linux build, not a portable manylinux

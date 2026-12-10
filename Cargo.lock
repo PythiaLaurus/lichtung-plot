@@ -974,7 +974,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "lichtung-plot"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1028,7 +1028,7 @@ version = "0.0.0"
 
 [[package]]
 name = "lichtung-plot-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "lichtung-plot",
  "serde",
@@ -1039,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "lichtung-plot-ndarray"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "lichtung-plot",
  "ndarray",
@@ -1048,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "lichtung-plot-polars"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "lichtung-plot",
  "polars-core",
@@ -1057,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "lichtung-plot-python"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "lichtung-plot",
  "lichtung-plot-cli",

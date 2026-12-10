@@ -25,27 +25,27 @@ Canvas 面板组版，再将定稿发布为轮廓 SVG、保留文字的 SVG、PN
 
 ## 安装
 
-下文示例使用 [0.4.0 版本](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.4.0)。
-请从 [crates.io](https://crates.io/crates/lichtung-plot/0.4.0) 或
-[PyPI](https://pypi.org/project/lichtung-plot/0.4.0/) 安装对应版本。
+下文示例使用 [0.4.1 版本](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.4.1)。
+请从 [crates.io](https://crates.io/crates/lichtung-plot/0.4.1) 或
+[PyPI](https://pypi.org/project/lichtung-plot/0.4.1/) 安装对应版本。
 Rust 核心与两个适配器分别打包；
 仅依赖核心不会引入适配器或命令包。
 
 ```sh
-cargo add lichtung-plot@0.4.0
-python -m pip install lichtung-plot==0.4.0
+cargo add lichtung-plot@0.4.1
+python -m pip install lichtung-plot==0.4.1
 ```
 
 从 0.3.0 起，普通 Python 安装同时提供 `lichtung-plot` 命令。也可通过
 uv 隔离工具、uv 项目或 Rust 源码安装同一命令：
 
 ```sh
-uv tool install lichtung-plot==0.4.0
+uv tool install lichtung-plot==0.4.1
 # 在 uv 项目中：
-uv add lichtung-plot==0.4.0
+uv add lichtung-plot==0.4.1
 uv run lichtung-plot --help
 # Rust 原生命令：
-cargo install lichtung-plot-cli --version 0.4.0 --locked
+cargo install lichtung-plot-cli --version 0.4.1 --locked
 ```
 
 [发行页](https://github.com/PythiaLaurus/lichtung-plot/releases)列出实际可用版本、

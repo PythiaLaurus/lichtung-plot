@@ -29,15 +29,15 @@ share the full executable gallery and equivalent code walkthroughs.
 
 ## Install
 
-These examples use the [0.4.0 release](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.4.0).
-Install the matching version from [crates.io](https://crates.io/crates/lichtung-plot/0.4.0)
-or [PyPI](https://pypi.org/project/lichtung-plot/0.4.0/).
+These examples use the [0.4.1 release](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.4.1).
+Install the matching version from [crates.io](https://crates.io/crates/lichtung-plot/0.4.1)
+or [PyPI](https://pypi.org/project/lichtung-plot/0.4.1/).
 The renderer and two adapters are separate Rust packages; a core-only
 dependency needs neither adapter nor the command package.
 
 ```sh
-cargo add lichtung-plot@0.4.0
-python -m pip install lichtung-plot==0.4.0
+cargo add lichtung-plot@0.4.1
+python -m pip install lichtung-plot==0.4.1
 ```
 
 The `lichtung-plot` command is included in the ordinary Python distribution
@@ -45,12 +45,12 @@ starting with 0.3.0. Install it as an isolated uv tool, use it inside a uv
 project, or build the native command from Rust source:
 
 ```sh
-uv tool install lichtung-plot==0.4.0
+uv tool install lichtung-plot==0.4.1
 # Inside a uv project:
-uv add lichtung-plot==0.4.0
+uv add lichtung-plot==0.4.1
 uv run lichtung-plot --help
 # Native Rust installation:
-cargo install lichtung-plot-cli --version 0.4.0 --locked
+cargo install lichtung-plot-cli --version 0.4.1 --locked
 ```
 
 See [releases](https://github.com/PythiaLaurus/lichtung-plot/releases) for exact
