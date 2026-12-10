@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1 — 2026-12-10
+
+### Fixed
+
+- Depend on serde 1.0.230. The 0.4.0 crates required exactly serde 1.0.229,
+  which upstream has since yanked, so new Rust projects could not resolve
+  `lichtung-plot` 0.4.0 or its adapters. Rendering, recipes and APIs are
+  unchanged; the 0.4.0 Python distributions were not affected.
+
 ## 0.4.0 — 2026-12-10
 
 ### Added
