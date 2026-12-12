@@ -35,7 +35,9 @@ from .elements import (
 )
 from .coordinates import CalendarUnit
 from .formatting import NumericTarget, TimeGranularity
-from .text import FontDiscovery, FontStyle, FontSupport, MathBreaks, MathStyle, TextRunKind, TextSyntax
+from .text import (
+    FontDiscovery, FontStyle, FontSupport, MathBreaks, MathDirection, MathStyle, TextRunKind, TextSyntax,
+)
 from .plots import PlotKind
 from .scales import Alpha
 from .stats import StatField, ScientificResult, Kernel, FitResponse
@@ -4153,7 +4155,7 @@ class TextRun:
     @staticmethod
     def math(
         source: str, *, display: bool = False, math_breaks: MathBreaks = "explicit",
-        macros: Mapping[str, str] | None = None,
+        math_direction: MathDirection = "left_to_right", macros: Mapping[str, str] | None = None,
         alt: str | None = None, style: TextRunStyle | None = None,
         family: str | list[str] | None = ..., math_family: str | list[str] | None = ...,
         weight: _Weight | None = ..., font_style: FontStyle | None = ..., color: Color | None = ...,
@@ -4186,7 +4188,8 @@ class TextRun:
     ) -> TextRun: ...
     def copy_with(
         self, *, alt: str | None = ..., style: TextRunStyle | None = ...,
-        display: bool = ..., math_breaks: MathBreaks = ..., macros: Mapping[str, str] = ...,
+        display: bool = ..., math_breaks: MathBreaks = ..., math_direction: MathDirection = ...,
+        macros: Mapping[str, str] = ...,
         family: str | list[str] | None = ..., math_family: str | list[str] | None = ...,
         weight: _Weight | None = ..., font_style: FontStyle | None = ..., color: Color | None = ...,
         font_size: float | None = ..., relative_size: float | None = ...,
@@ -4203,6 +4206,8 @@ class TextRun:
     def math_style(self) -> MathStyle | None: ...
     @property
     def math_breaks(self) -> MathBreaks | None: ...
+    @property
+    def math_direction(self) -> MathDirection | None: ...
     @property
     def display(self) -> bool | None: ...
     @property
@@ -4230,7 +4235,7 @@ class Text:
     @staticmethod
     def math(
         source: str, *, display: bool = False, math_breaks: MathBreaks = "explicit",
-        macros: Mapping[str, str] | None = None,
+        math_direction: MathDirection = "left_to_right", macros: Mapping[str, str] | None = None,
         alt: str | None = None, style: TextTheme | None = None, layout: TextLayout | None = None,
     ) -> Text: ...
     @staticmethod
@@ -4258,6 +4263,8 @@ class Text:
     @property
     def math_breaks(self) -> MathBreaks | None: ...
     @property
+    def math_direction(self) -> MathDirection | None: ...
+    @property
     def display(self) -> bool | None: ...
     @property
     def macros(self) -> Mapping[str, str] | None: ...
@@ -4274,7 +4281,8 @@ class Text:
     def copy_with(
         self, *, source: str = ..., alt: str | None = ...,
         style: TextTheme | None = ..., layout: TextLayout | None = ...,
-        display: bool = ..., math_breaks: MathBreaks = ..., macros: Mapping[str, str] = ...,
+        display: bool = ..., math_breaks: MathBreaks = ..., math_direction: MathDirection = ...,
+        macros: Mapping[str, str] = ...,
     ) -> Text: ...
 
 @final

@@ -12,7 +12,7 @@ from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
 from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
 from lichtung_plot.text import (
-    MathBreaks, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
+    MathBreaks, MathDirection, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
     TextRun, TextRunStyle, TextSyntax,
 )
 from lichtung_plot.layout import TextPanel
@@ -31,14 +31,20 @@ def parse_diagnostic_contract(diagnostic: Diagnostic) -> None:
 
 
 def declaration_contract() -> None:
-    formula = Text.math("x", display=True, math_breaks="relations", alt="x")
+    formula = Text.math("x", display=True, math_breaks="relations", math_direction="right_to_left", alt="x")
     assert_type(formula.parts, tuple[TextRun, ...])
     assert_type(formula.alt, str | None)
     assert_type(formula.math_breaks, MathBreaks | None)
-    assert_type(formula.copy_with(math_breaks="explicit"), Text)
-    run = TextRun.math("x+y", math_breaks="binary")
+    assert_type(formula.math_direction, MathDirection | None)
+    assert_type(formula.copy_with(math_breaks="explicit", math_direction="left_to_right"), Text)
+    run = TextRun.math("x+y", math_breaks="binary", math_direction="left_to_right")
     assert_type(run.math_breaks, MathBreaks | None)
-    assert_type(run.copy_with(math_breaks="relations_and_binary"), TextRun)
+    assert_type(run.math_direction, MathDirection | None)
+    assert_type(run.copy_with(math_breaks="relations_and_binary", math_direction="right_to_left"), TextRun)
+    Text.math("x", math_direction="auto")  # type: ignore[arg-type]
+    TextRun.math("x", math_direction=None)  # type: ignore[arg-type]
+    formula.copy_with(math_direction=None)  # type: ignore[arg-type]
+    run.copy_with(math_direction="rtl")  # type: ignore[arg-type]
     Text.math("x", math_breaks="auto")  # type: ignore[arg-type]
     TextRun.math("x", math_breaks=None)  # type: ignore[arg-type]
     formula.copy_with(math_breaks=None)  # type: ignore[arg-type]

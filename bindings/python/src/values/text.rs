@@ -129,11 +129,16 @@ impl PyText {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (source, *, display=false, math_breaks="explicit", macros=None, alt=None, style=None, layout=None))]
+    #[pyo3(signature = (source, *, display=false, math_breaks="explicit", math_direction="left_to_right", macros=None, alt=None, style=None, layout=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "formula and text options are independent keyword arguments"
+    )]
     fn math(
         source: String,
         display: bool,
         math_breaks: &str,
+        math_direction: &str,
         macros: Option<&Bound<'_, PyMapping>>,
         alt: Option<String>,
         style: Option<PyRef<'_, PyTextTheme>>,
@@ -141,7 +146,8 @@ impl PyText {
     ) -> PyResult<Self> {
         let mut native = core::Text::math(source)
             .math_style(rich::math_style(display))
-            .math_breaks(parse_math_breaks(math_breaks)?);
+            .math_breaks(parse_math_breaks(math_breaks)?)
+            .math_direction(parse_math_direction(math_direction)?);
         if let Some(macros) = macros {
             native = native
                 .math_macros(rich::definitions(macros)?)
@@ -273,6 +279,11 @@ impl PyText {
     }
 
     #[getter]
+    fn math_direction(&self) -> Option<&'static str> {
+        self.native.get_math_direction().map(math_direction_name)
+    }
+
+    #[getter]
     fn display(&self) -> Option<bool> {
         self.native
             .get_math_style()
@@ -305,8 +316,8 @@ impl PyText {
             .map(|native| PyTextLayout { native })
     }
 
-    #[pyo3(signature = (*, source = omitted(), alt = omitted(), style = omitted(), layout = omitted(), display = omitted(), math_breaks = omitted(), macros = omitted()),
-        text_signature = "($self, *, source=..., alt=..., style=..., layout=..., display=..., math_breaks=..., macros=...)")]
+    #[pyo3(signature = (*, source = omitted(), alt = omitted(), style = omitted(), layout = omitted(), display = omitted(), math_breaks = omitted(), math_direction = omitted(), macros = omitted()),
+        text_signature = "($self, *, source=..., alt=..., style=..., layout=..., display=..., math_breaks=..., math_direction=..., macros=...)")]
     #[expect(
         clippy::too_many_arguments,
         reason = "each text edit distinguishes omission from an explicit replacement"
@@ -320,12 +331,14 @@ impl PyText {
         layout: Py<PyAny>,
         display: Py<PyAny>,
         math_breaks: Py<PyAny>,
+        math_direction: Py<PyAny>,
         macros: Py<PyAny>,
     ) -> PyResult<Self> {
         let alt = &alt.into_bound(py);
         let source = &source.into_bound(py);
         let display = &display.into_bound(py);
         let math_breaks = &math_breaks.into_bound(py);
+        let math_direction = &math_direction.into_bound(py);
         let macros = &macros.into_bound(py);
         let style = &style.into_bound(py);
         let layout = &layout.into_bound(py);
@@ -354,6 +367,14 @@ impl PyText {
                 ));
             }
             native = native.math_breaks(parse_math_breaks(math_breaks.extract()?)?);
+        }
+        if !is_omitted(math_direction) {
+            if native.get_math_direction().is_none() {
+                return Err(PyTypeError::new_err(
+                    "math_direction requires a single formula",
+                ));
+            }
+            native = native.math_direction(parse_math_direction(math_direction.extract()?)?);
         }
         if !is_omitted(macros) {
             native = native
@@ -402,6 +423,10 @@ string_choice!(parse_math_breaks, math_breaks_name, core::MathBreaks, "math_brea
     "relations" => core::MathBreaks::Relations,
     "binary" => core::MathBreaks::Binary,
     "relations_and_binary" => core::MathBreaks::RelationsAndBinary,
+});
+string_choice!(parse_math_direction, math_direction_name, core::MathDirection, "math_direction", {
+    "left_to_right" => core::MathDirection::LeftToRight,
+    "right_to_left" => core::MathDirection::RightToLeft,
 });
 string_choice!(alignment, alignment_name, core::text::TextAlignment, "alignment", {
     "start" => core::text::TextAlignment::Start,

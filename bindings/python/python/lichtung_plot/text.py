@@ -33,6 +33,7 @@ TextSyntax: _TypeAlias = _Literal["math", "mathml", "mathtext", "markdown", "htm
 TextRunKind: _TypeAlias = _Literal["plain", "math", "span", "subscript", "superscript", "scripts"]
 MathStyle: _TypeAlias = _Literal["inline", "display", "script", "script_script"]
 MathBreaks: _TypeAlias = _Literal["explicit", "relations", "binary", "relations_and_binary"]
+MathDirection: _TypeAlias = _Literal["left_to_right", "right_to_left"]
 
 __all__ = [
     "FontFamilyReport",
@@ -62,5 +63,6 @@ __all__ = [
     "TextRunKind",
     "MathStyle",
     "MathBreaks",
+    "MathDirection",
     "TextVisibility",
 ]

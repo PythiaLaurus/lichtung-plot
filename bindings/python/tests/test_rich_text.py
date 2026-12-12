@@ -223,14 +223,82 @@ def test_math_breaks_reject_invalid_values(owner):
             formula.copy_with(math_breaks=invalid)
 
 
-def test_math_breaks_edits_require_a_single_formula():
+@pytest.mark.parametrize("field, policy", [
+    ("math_breaks", "binary"), ("math_direction", "right_to_left"),
+])
+def test_math_policy_edits_require_a_single_formula(field, policy):
     run = TextRun.math("x")
     for value in (Text("x"), Text.runs(["a", run]), TextRun.plain("x"), TextRun.span([run])):
-        assert value.math_breaks is None
-        with pytest.raises(TypeError, match="math_breaks requires"):
-            value.copy_with(math_breaks="binary")
-    with pytest.raises(TypeError, match="math_breaks requires"):
-        Text.math("x").copy_with(source="x", math_breaks="binary")
+        assert getattr(value, field) is None
+        with pytest.raises(TypeError, match=f"{field} requires"):
+            value.copy_with(**{field: policy})
+    with pytest.raises(TypeError, match=f"{field} requires"):
+        Text.math("x").copy_with(source="x", **{field: policy})
+
+
+@pytest.mark.parametrize("owner", [Text, TextRun])
+def test_math_direction_accepts_only_explicit_directions(owner):
+    formula = owner.math("x")
+    assert formula.math_direction == "left_to_right"
+    rtl = owner.math("x", math_direction="right_to_left")
+    assert rtl.math_direction == "right_to_left"
+    assert rtl.copy_with(math_direction="left_to_right") == formula
+    for invalid, error in [
+        (None, TypeError), (True, TypeError), (b"right_to_left", TypeError),
+        ("auto", ValueError), ("rtl", ValueError),
+    ]:
+        with pytest.raises(error):
+            owner.math("x", math_direction=invalid)
+        with pytest.raises(error):
+            formula.copy_with(math_direction=invalid)
+
+
+@pytest.mark.parametrize("attribute, direction, other", [
+    ("rtl", "right_to_left", "left_to_right"),
+    ("ltr", "left_to_right", "right_to_left"),
+])
+def test_mathml_direction_tracks_the_leaf_and_markup(attribute, direction, other):
+    xml = f'<math dir="{attribute}" display="block"><mn>12</mn><mo>&lt;</mo><mn>345</mn></math>'
+    text = Text.from_markup(xml, syntax="mathml", alt="less")
+    leaf, = text.parts
+    assert text.math_direction == leaf.math_direction == direction
+    unchanged = text.copy_with(math_direction=direction)
+    assert unchanged.markup_source == ("mathml", xml)
+    assert unchanged.get_markup_span([0]) == text.get_markup_span([0]) is not None
+    edited = text.copy_with(math_direction=other)
+    assert edited == text.replace_run([0], leaf.copy_with(math_direction=other))
+    assert edited.math_direction == edited.parts[0].math_direction == other
+    assert edited.markup_source is None and edited.get_markup_span([0]) is None
+    assert edited.alt == "less" and edited.display is True
+    assert edited.parts[0].source == xml and edited.parts[0].semantic_text() == "12<345"
+
+
+@pytest.mark.parametrize("xml, attribute", [
+    ('<math\n dir="auto"><mn>1</mn></math>', 'dir="auto"'),
+    ('<math dir="RTL"><mn>1</mn></math>', 'dir="RTL"'),
+    ('<math><mi>α</mi><mrow dir="rtl"><mn>1</mn></mrow></math>', 'dir="rtl"'),
+])
+def test_mathml_direction_error_points_to_the_attribute(xml, attribute):
+    with pytest.raises(DataError) as error:
+        Text.from_markup(xml, syntax="mathml")
+    d = error.value.diagnostic
+    assert d.kind is DiagnosticKind.PARSE and isinstance(d.details, Parse)
+    assert d.details.syntax == "mathml" and d.details.span == d.context.span
+    span = d.details.span
+    assert xml.encode()[span.start:span.end] == attribute.encode()
+
+
+def test_nested_math_direction_edit_preserves_descriptions_and_macro_scope():
+    leaf = TextRun.math(r"\v<345", macros={r"\v": "12"}, math_breaks="relations", alt="less")
+    group = TextRun.span(["a", leaf], alt="group")
+    text = Text.runs([group], alt="label")
+    edited = text.replace_run([0, 1], leaf.copy_with(math_direction="right_to_left"))
+    span, = edited.parts
+    changed = span.children[1]
+    assert edited.alt == "label" and span.alt == "group" and changed.alt == "less"
+    assert changed.math_direction == "right_to_left" and leaf.math_direction == "left_to_right"
+    assert changed.macros == leaf.macros and changed.math_breaks == "relations"
+    assert changed.copy_with(alt=None).semantic_text() == "12<345"
 
 
 @pytest.mark.parametrize("owner", [Text, TextRun])

@@ -11,7 +11,8 @@ use pyo3::{
 };
 
 use super::{
-    is_omitted, math_breaks_name, omitted, parse_math_breaks,
+    is_omitted, math_breaks_name, math_direction_name, omitted, parse_math_breaks,
+    parse_math_direction,
     run_style::{self, PyTextRunStyle},
 };
 use crate::{input::numeric_argument, native_error};
@@ -184,11 +185,16 @@ impl PyTextRun {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (source, *, display=false, math_breaks="explicit", macros=None, alt=None, style=None, **options))]
+    #[pyo3(signature = (source, *, display=false, math_breaks="explicit", math_direction="left_to_right", macros=None, alt=None, style=None, **options))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "formula and run options are independent keyword arguments"
+    )]
     fn math(
         source: String,
         display: bool,
         math_breaks: &str,
+        math_direction: &str,
         macros: Option<&Bound<'_, PyMapping>>,
         alt: Option<&Bound<'_, PyAny>>,
         style: Option<&Bound<'_, PyAny>>,
@@ -196,7 +202,8 @@ impl PyTextRun {
     ) -> PyResult<Self> {
         let mut native = TextRun::Math(source.into())
             .math_style(math_style(display))
-            .math_breaks(parse_math_breaks(math_breaks)?);
+            .math_breaks(parse_math_breaks(math_breaks)?)
+            .math_direction(parse_math_direction(math_direction)?);
         if let Some(macros) = macros {
             native = native
                 .math_macros(definitions(macros)?)
@@ -258,7 +265,7 @@ impl PyTextRun {
         Self::edited(native, alt, style, options)
     }
 
-    #[pyo3(signature = (*, alt=omitted(), style=omitted(), display=omitted(), math_breaks=omitted(), macros=omitted(), **options))]
+    #[pyo3(signature = (*, alt=omitted(), style=omitted(), display=omitted(), math_breaks=omitted(), math_direction=omitted(), macros=omitted(), **options))]
     #[expect(
         clippy::too_many_arguments,
         reason = "each run edit distinguishes omission from an explicit replacement"
@@ -270,12 +277,14 @@ impl PyTextRun {
         style: Py<PyAny>,
         display: Py<PyAny>,
         math_breaks: Py<PyAny>,
+        math_direction: Py<PyAny>,
         macros: Py<PyAny>,
         options: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
         let mut native = self.native.clone();
         let display = &display.into_bound(py);
         let math_breaks = &math_breaks.into_bound(py);
+        let math_direction = &math_direction.into_bound(py);
         let macros = &macros.into_bound(py);
         if !is_omitted(display) {
             if native.get_math_style().is_none() {
@@ -288,6 +297,12 @@ impl PyTextRun {
                 return Err(PyTypeError::new_err("math_breaks requires a math run"));
             }
             native = native.math_breaks(parse_math_breaks(math_breaks.extract()?)?);
+        }
+        if !is_omitted(math_direction) {
+            if native.get_math_direction().is_none() {
+                return Err(PyTypeError::new_err("math_direction requires a math run"));
+            }
+            native = native.math_direction(parse_math_direction(math_direction.extract()?)?);
         }
         if !is_omitted(macros) {
             native = native
@@ -330,6 +345,10 @@ impl PyTextRun {
     #[getter]
     fn math_breaks(&self) -> Option<&'static str> {
         self.native.get_math_breaks().map(math_breaks_name)
+    }
+    #[getter]
+    fn math_direction(&self) -> Option<&'static str> {
+        self.native.get_math_direction().map(math_direction_name)
     }
     #[getter]
     fn display(&self) -> Option<bool> {

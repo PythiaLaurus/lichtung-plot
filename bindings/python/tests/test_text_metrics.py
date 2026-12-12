@@ -131,6 +131,27 @@ def test_math_breaks_only_affect_narrow_measurement(policy, pieces):
     assert enabled.source == enabled.semantic_text() == source
 
 
+def test_math_direction_is_independent_of_paragraph_and_keeps_line_order():
+    source = "12<345"
+    paragraph = TextLayout(direction="right_to_left")
+    default = Text.math(source, layout=paragraph)
+    assert default.math_direction == "left_to_right"
+    assert default.measure() == Text.math(source).measure()
+    rtl = Text.math(source, math_direction="right_to_left", math_breaks="relations")
+    assert rtl.measure() == Text.math("345>12").measure()
+    assert rtl.copy_with(layout=paragraph).measure() == rtl.measure()
+    first = Text.math(">12").measure()
+    last = Text.math("345").measure()
+    narrow = TextBounds(max_width=max(first.width, first.lines[0].advance, last.width, last.lines[0].advance) + 1)
+    wrapped = rtl.measure(bounds=narrow)
+    assert wrapped.line_count == 2 and wrapped.lines[0] == first.lines[0]
+    assert wrapped.lines[1].advance == last.lines[0].advance
+    xml = '<math dir="rtl"><mn>12</mn><mo>&lt;</mo><mn>345</mn></math>'
+    imported = Text.from_markup(xml, syntax="mathml").copy_with(math_breaks="relations")
+    assert imported.measure(bounds=narrow) == wrapped
+    assert rtl.source == rtl.semantic_text() == imported.semantic_text() == source
+
+
 def test_grapheme_across_runs_and_conflicting_style():
     accent = "\u0301"
     split = Text.runs(["e", accent])
