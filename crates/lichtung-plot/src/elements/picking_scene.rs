@@ -11,8 +11,8 @@ use std::sync::{Arc, OnceLock};
 
 use base64::Engine as _;
 use kurbo::{
-    Affine, BezPath, Cap, Join, ParamCurve, ParamCurveArclen, ParamCurveDeriv, ParamCurveNearest,
-    PathEl, Point, Rect as KRect, Shape, Stroke as KStroke, StrokeOpts,
+    BezPath, Cap, Join, ParamCurve, ParamCurveArclen, ParamCurveDeriv, ParamCurveNearest, PathEl,
+    Point, Rect as KRect, Shape, Stroke as KStroke, StrokeOpts,
 };
 
 use crate::composition::{PlacedContent, PngSamples};
@@ -32,7 +32,6 @@ use crate::render::primitives::{
     CanonicalPlannedBracket, CanonicalPlannedText, CanonicalScatter, PathKind,
 };
 use crate::render::raster::png_sample;
-use crate::render::svg_backend::glyph_transform;
 use crate::render::vector::{
     compute_gap_dash, parse_svg_dasharray, CanonicalInlineImage, CanonicalSvgPaint,
     CanonicalSvgStroke, CanonicalVectorPath,
@@ -2016,17 +2015,7 @@ impl PickSceneBuilder {
                 },
             );
         }
-        let rotation_center = (payload.center.x.value(), payload.center.y.value());
-        let (sin, cos) = payload.rotation_sin_cos;
-        let (cx, cy) = rotation_center;
-        let rotation = Affine::new([
-            cos,
-            sin,
-            -sin,
-            cos,
-            cx - cx * cos + cy * sin,
-            cy - cx * sin - cy * cos,
-        ]);
+        let rotation = payload.rotation_transform();
         for (line, geometry) in payload.text.lines.iter().zip(&payload.lines) {
             // The canonical stream interleaves prose, mathematical fragments
             // and rules. All are owned by the same point/element, but can
@@ -2057,24 +2046,10 @@ impl PickSceneBuilder {
                     if glyph.design_ink.is_none() {
                         continue;
                     }
-                    let mut gb = KurboGlyphBuilder::default();
-                    if fonts
-                        .outline_glyph(glyph.face, glyph.glyph_id, &mut gb)
-                        .is_err()
-                        || gb.invalid
-                        || gb.path.elements().is_empty()
-                    {
+                    let Ok(path) = payload.glyph_path(&fonts, glyph, *origin, scale) else {
                         continue;
-                    }
-                    let mat = glyph_transform(
-                        scale,
-                        origin.x.value(),
-                        origin.y.value(),
-                        payload.rotation_sin_cos,
-                        rotation_center,
-                    );
-                    gb.path.apply_affine(Affine::new(mat));
-                    for el in gb.path.elements() {
+                    };
+                    for el in path.elements() {
                         combined.push(*el);
                     }
                 }
@@ -2085,63 +2060,6 @@ impl PickSceneBuilder {
             self.pop_group();
         }
         Ok(())
-    }
-}
-
-#[derive(Default)]
-struct KurboGlyphBuilder {
-    path: BezPath,
-    invalid: bool,
-}
-
-impl ttf_parser::OutlineBuilder for KurboGlyphBuilder {
-    fn move_to(&mut self, x: f32, y: f32) {
-        if x.is_finite() && y.is_finite() {
-            self.path.move_to(Point::new(f64::from(x), f64::from(y)));
-        } else {
-            self.invalid = true;
-        }
-    }
-
-    fn line_to(&mut self, x: f32, y: f32) {
-        if x.is_finite() && y.is_finite() {
-            self.path.line_to(Point::new(f64::from(x), f64::from(y)));
-        } else {
-            self.invalid = true;
-        }
-    }
-
-    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        if x1.is_finite() && y1.is_finite() && x.is_finite() && y.is_finite() {
-            self.path.quad_to(
-                Point::new(f64::from(x1), f64::from(y1)),
-                Point::new(f64::from(x), f64::from(y)),
-            );
-        } else {
-            self.invalid = true;
-        }
-    }
-
-    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-        if x1.is_finite()
-            && y1.is_finite()
-            && x2.is_finite()
-            && y2.is_finite()
-            && x.is_finite()
-            && y.is_finite()
-        {
-            self.path.curve_to(
-                Point::new(f64::from(x1), f64::from(y1)),
-                Point::new(f64::from(x2), f64::from(y2)),
-                Point::new(f64::from(x), f64::from(y)),
-            );
-        } else {
-            self.invalid = true;
-        }
-    }
-
-    fn close(&mut self) {
-        self.path.close_path();
     }
 }
 

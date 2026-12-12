@@ -6,6 +6,7 @@ use super::{
 use crate::layout::text::{
     inline::boxes::Fragment, ResolvedTextStyle, ShapedTextRun, TextInkBounds, TextLinePlan,
 };
+use kurbo::{Affine, BezPath, Point};
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct CanonicalTextRun {
@@ -222,5 +223,102 @@ impl CanonicalTextLine {
             self.rule(rule, paint)?;
         }
         Ok(())
+    }
+}
+
+impl super::CanonicalTextPayload {
+    pub(crate) fn rotation_transform(&self) -> Affine {
+        let rotation_center = (self.center.x.value(), self.center.y.value());
+        let (sin, cos) = self.rotation_sin_cos;
+        let (cx, cy) = rotation_center;
+        Affine::new([
+            cos,
+            sin,
+            -sin,
+            cos,
+            cx - cx * cos + cy * sin,
+            cy - cx * sin - cy * cos,
+        ])
+    }
+
+    /// Read the same retained face and page transform used for native outlines.
+    pub(crate) fn glyph_path(
+        &self,
+        fonts: &crate::font::canonical::FrozenFontRegistry,
+        glyph: &crate::layout::text::PlannedGlyph,
+        origin: CanonicalPoint,
+        scale: f64,
+    ) -> crate::Result<BezPath> {
+        let mut builder = KurboGlyphBuilder::default();
+        fonts.outline_glyph(glyph.face, glyph.glyph_id, &mut builder)?;
+        if builder.invalid || builder.path.elements().is_empty() {
+            return Err(Error::Render("invalid frozen glyph outline".into()));
+        }
+        let matrix = crate::render::svg_backend::glyph_transform(
+            scale,
+            origin.x.value(),
+            origin.y.value(),
+            self.rotation_sin_cos,
+            (self.center.x.value(), self.center.y.value()),
+        );
+        builder.path.apply_affine(Affine::new(matrix));
+        Ok(builder.path)
+    }
+}
+
+#[derive(Default)]
+struct KurboGlyphBuilder {
+    path: BezPath,
+    invalid: bool,
+}
+
+impl ttf_parser::OutlineBuilder for KurboGlyphBuilder {
+    fn move_to(&mut self, x: f32, y: f32) {
+        if x.is_finite() && y.is_finite() {
+            self.path.move_to(Point::new(f64::from(x), f64::from(y)));
+        } else {
+            self.invalid = true;
+        }
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        if x.is_finite() && y.is_finite() {
+            self.path.line_to(Point::new(f64::from(x), f64::from(y)));
+        } else {
+            self.invalid = true;
+        }
+    }
+
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        if x1.is_finite() && y1.is_finite() && x.is_finite() && y.is_finite() {
+            self.path.quad_to(
+                Point::new(f64::from(x1), f64::from(y1)),
+                Point::new(f64::from(x), f64::from(y)),
+            );
+        } else {
+            self.invalid = true;
+        }
+    }
+
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        if x1.is_finite()
+            && y1.is_finite()
+            && x2.is_finite()
+            && y2.is_finite()
+            && x.is_finite()
+            && y.is_finite()
+        {
+            self.path.curve_to(
+                Point::new(f64::from(x1), f64::from(y1)),
+                Point::new(f64::from(x2), f64::from(y2)),
+                Point::new(f64::from(x), f64::from(y)),
+            );
+        } else {
+            self.invalid = true;
+        }
+    }
+
+    fn close(&mut self) {
+        self.path.close_path();
     }
 }
