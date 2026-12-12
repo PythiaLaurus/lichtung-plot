@@ -4218,10 +4218,11 @@ impl PendingAddedLayer {
                     y_axis,
                     clip,
                     domain_use,
-                    layer_key,
+                    key_from_overlay: false,
                     color_offset,
                     from_read_element,
                 };
+                sci.set_attachment_key(layer_key);
                 if !sci.visible && sci.source.primary_visible_override().is_none() {
                     sci.source.set_primary_visible(Some(false));
                 }
@@ -4246,7 +4247,13 @@ fn encode_added_layer(
         }
         let (plot_val, split_val, split_col_val) = capture.with_nested_plot(|cap| {
             cap.owner(&format!("layer_{idx}"), |cap| {
-                let plot_val = sci.source.capture_recipe(cap, &format!("{path}.plot"))?;
+                let plot_path = format!("{path}.plot");
+                let plot_val = if sci.key_from_overlay {
+                    // This directive is encoded on the attachment below.
+                    sci.source.capture_recipe_body(cap, &plot_path)?
+                } else {
+                    sci.source.capture_recipe(cap, &plot_path)?
+                };
                 let split_val = sci
                     .split
                     .as_ref()
@@ -4291,8 +4298,8 @@ fn encode_added_layer(
         if sci.domain_use != DomainUse::Include {
             t.insert("domain_use", Value::from(sci.domain_use.as_str()));
         }
-        if sci.layer_key != crate::elements::LayerKey::Auto {
-            t.insert("layer_key", encode_layer_key(&sci.layer_key));
+        if sci.key_from_overlay {
+            t.insert("layer_key", encode_layer_key(sci.attachment_key()));
         }
         if sci.color_offset > 0 {
             t.insert("color_offset", sci.color_offset.encode());

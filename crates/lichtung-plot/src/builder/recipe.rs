@@ -1440,16 +1440,20 @@ impl PlotDescription {
                 .any(|p| p.bound_labels().is_some())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "explicit portable fields of one native plot owner"
-    )]
     pub(crate) fn capture_recipe(&self, context: &mut Capture, path: &str) -> Result<Value> {
         if self.payload.series_key != crate::elements::LayerKey::Auto {
             return Err(invalid(format!(
                 "{path}: series_key cannot be represented in a recipe"
             )));
         }
+        self.capture_recipe_body(context, path)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "explicit portable fields of one native plot owner"
+    )]
+    fn capture_recipe_body(&self, context: &mut Capture, path: &str) -> Result<Value> {
         if self.has_bound_labels() {
             return Err(invalid(format!(
                 "{path}: labels_at cannot be represented in a recipe"

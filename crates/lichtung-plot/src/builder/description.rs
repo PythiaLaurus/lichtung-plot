@@ -78,7 +78,9 @@ pub(crate) struct ScientificLayer {
     pub(crate) y_axis: Option<crate::coordinates::AxisRef>,
     pub(crate) clip: Option<crate::coordinates::DataClip>,
     pub(crate) domain_use: crate::elements::DomainUse,
-    pub(crate) layer_key: crate::elements::LayerKey,
+    /// The key itself lives only on the scientific source. Explicit attachment
+    /// directives also control automatic mapping policy and the attachment codec.
+    pub(crate) key_from_overlay: bool,
     /// Accent rotation offset applied only when the source carries no explicit theme/color override
     /// and no categorical/continuous color mapping so overlaid single-series stay distinguishable.
     pub(crate) color_offset: usize,
@@ -86,6 +88,19 @@ pub(crate) struct ScientificLayer {
 }
 
 impl ScientificLayer {
+    pub(crate) fn set_attachment_key(&mut self, key: crate::elements::LayerKey) {
+        self.key_from_overlay = !matches!(key, crate::elements::LayerKey::Auto);
+        self.source.payload_mut().series_key = key;
+    }
+
+    pub(crate) fn attachment_key(&self) -> &crate::elements::LayerKey {
+        if self.key_from_overlay {
+            &self.source.payload.series_key
+        } else {
+            &crate::elements::LayerKey::Auto
+        }
+    }
+
     pub(crate) fn from_description(mut source: PlotDescription, color_offset: usize) -> Self {
         let vis_override = source.payload.primary_visible;
         let visible = vis_override.unwrap_or(true);
@@ -116,7 +131,7 @@ impl ScientificLayer {
             y_axis: None,
             clip: None,
             domain_use: crate::elements::DomainUse::Include,
-            layer_key: crate::elements::LayerKey::Auto,
+            key_from_overlay: false,
             color_offset,
             from_read_element: false,
         }
@@ -240,7 +255,7 @@ impl AddedLayerContent {
     pub(crate) fn layer_key(&self) -> &crate::elements::LayerKey {
         match self {
             Self::Authored(a) => &a.layer_key,
-            Self::Scientific(s) => &s.layer_key,
+            Self::Scientific(s) => s.attachment_key(),
         }
     }
 }
@@ -698,7 +713,9 @@ impl PlotDescription {
                             layer.split = Some(sr.clone());
                             layer.split_col = Some(sc.clone());
                         }
-                        layer.layer_key = options.key.clone();
+                        if let Some(key) = &options.key {
+                            layer.layer_key = key.clone();
+                        }
                     }
                     if let Some(ax) = &options.x_axis {
                         if layer.x_axis.is_none() || *is_primary_item {
@@ -728,7 +745,11 @@ impl PlotDescription {
                             sci.split = Some(sr.clone());
                             sci.split_col = Some(sc.clone());
                         }
-                        sci.layer_key = options.key.clone();
+                        if let Some(key) = &options.key {
+                            // An attachment directive replaces the source request, including
+                            // an explicit reset to Auto. Omission preserves the source.
+                            sci.set_attachment_key(key.clone());
+                        }
                     }
                     if let Some(ax) = &options.x_axis {
                         if sci.x_axis.is_none() || *is_primary_item {

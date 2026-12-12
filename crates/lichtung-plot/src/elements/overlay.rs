@@ -166,7 +166,7 @@ pub struct Overlay {
     pub(crate) y_axis_bare_side: bool,
     pub(crate) order: Option<LayerOrder>,
     pub(crate) domain: DomainUse,
-    pub(crate) key: LayerKey,
+    pub(crate) key: Option<LayerKey>,
     pub(crate) clip: Option<DataClip>,
     pub(crate) name: Option<String>,
 }
@@ -267,9 +267,10 @@ impl Overlay {
         self
     }
 
-    /// Control the whole-layer legend key entry.
+    /// Override the source key on attachment. Omitting this option inherits the
+    /// source series request; explicit `Auto` resets it to automatic mappings.
     pub fn key(mut self, key: LayerKey) -> Self {
-        self.key = key;
+        self.key = Some(key);
         self
     }
 

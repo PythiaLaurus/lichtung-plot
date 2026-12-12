@@ -1737,7 +1737,11 @@ impl PlotDescription {
             }
         }
         for entry in &payload.added_layers {
-            if let crate::elements::LayerKey::Label(text) = entry.content.layer_key() {
+            let key = entry.as_scientific().map_or_else(
+                || entry.content.layer_key(),
+                |s| &s.source.payload.series_key,
+            );
+            if let crate::elements::LayerKey::Label(text) = key {
                 authored(text, "layer key")?;
             }
         }

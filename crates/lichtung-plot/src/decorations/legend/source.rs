@@ -237,7 +237,7 @@ pub(crate) struct GuideSourceKey {
     pub(super) mapping: SourceMapping,
     pub(super) layer_slot: crate::elements::LayerSlot,
     pub(super) source_labels: Option<crate::formatting::Labels>,
-    pub(super) prevalidated: bool,
+    pub(super) overlay_producer: Option<crate::plots::PlotKind>,
 }
 
 impl GuideSourceKey {
@@ -247,7 +247,7 @@ impl GuideSourceKey {
             key: ResolvedGuideKey::default(),
             layer_slot: crate::elements::LayerSlot::Primary,
             source_labels: None,
-            prevalidated: false,
+            overlay_producer: None,
             mapping: SourceMapping {
                 encoding,
                 paint_bindings: PaintBindings::default(),
@@ -335,6 +335,10 @@ impl GuideSourceKey {
         Ok(key)
     }
 
+    pub(crate) fn is_primary_symbol(&self) -> bool {
+        self.layer_slot == crate::elements::LayerSlot::Primary
+    }
+
     pub(crate) fn prepare_for_overlay_source(
         mut self,
         source_plot: &PlotDescription,
@@ -345,7 +349,7 @@ impl GuideSourceKey {
         self.validate(source_plot)?;
         self.layer_slot = slot;
         self.source_labels = Some(source_labels);
-        self.prevalidated = true;
+        self.overlay_producer = Some(source_plot.kind());
         Ok(self)
     }
 

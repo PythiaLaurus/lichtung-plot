@@ -89,7 +89,7 @@ fn layer_keys_use_tree_identity_and_full_mark_compatibility() -> Result<()> {
     let host = line().point_layer(layer(fraction("first")));
     assert!(host.get_recipe().is_err());
     let with_key = host.clone().overlay_with(
-        line(),
+        line().series_key(LayerKey::Label("replaced".into())),
         Overlay::default().key(LayerKey::Label(fraction("second"))),
     )?;
     assert!(with_key.get_recipe().is_err());
@@ -97,6 +97,7 @@ fn layer_keys_use_tree_identity_and_full_mark_compatibility() -> Result<()> {
     let display = svg(&out)?;
     check_fraction(&display, "first", 1);
     check_fraction(&display, "second", 1);
+    assert!(!display.contains("replaced"));
     assert!(!display.contains("\\frac"));
     let shared = Canvas::grid(1, 2)?
         .size(1200, 540)
@@ -109,6 +110,47 @@ fn layer_keys_use_tree_identity_and_full_mark_compatibility() -> Result<()> {
     );
     let conflict = line().point_layer(layer(fraction("first")).color(Color::rgb(2, 3, 4)));
     assert!(shared.panel(0, 1, conflict)?.preflight().is_err());
+    Ok(())
+}
+
+#[test]
+fn shared_series_keeps_mappings_and_independent_point_layers() -> Result<()> {
+    let series = line()
+        .theme(lichtung_plot::Theme::publication())
+        .series_key(LayerKey::Label(fraction("model")));
+    let overlay = scatter()
+        .hue(CategoryValues::new(
+            "site",
+            ["East", "East", "West", "West"],
+        )?)
+        .series_key(LayerKey::Label("hidden".into()))
+        .series_key(LayerKey::Hidden)
+        .overlay(series.clone().point_layer(layer(Text::new("Sample"))))?;
+    let page = Canvas::grid(1, 2)?
+        .size(1200, 480)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, overlay)?;
+    let display = svg(&page.clone().panel(0, 1, &series)?.render()?)?;
+    check_fraction(&display, "model", 1);
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let labels: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("text"))
+        .filter_map(|n| n.text())
+        .collect();
+    assert!(!labels.contains(&"hidden"));
+    for label in ["East", "West", "Sample"] {
+        assert_eq!(
+            labels.iter().filter(|&&s| s == label).count(),
+            1,
+            "{labels:?}"
+        );
+    }
+    // A real Line key includes its markers, also when contributed by an overlay.
+    assert!(page
+        .panel(0, 1, series.show_markers(false))?
+        .preflight()
+        .is_err());
     Ok(())
 }
 
@@ -141,7 +183,9 @@ fn guide_font_admission_obeys_visibility_and_facets() -> Result<()> {
         .unwrap_err()
         .to_string()
         .contains("Missing guide family"));
-    let hidden = missing.layout(TextLayout::default().visibility(TextVisibility::hidden()));
+    let hidden = missing
+        .clone()
+        .layout(TextLayout::default().visibility(TextVisibility::hidden()));
     let plot = line()
         .point_layer(layer(hidden))
         .point_layer(layer(fraction("visible key")));
@@ -151,9 +195,10 @@ fn guide_font_admission_obeys_visibility_and_facets() -> Result<()> {
             "panel",
             ["a", "a", "b", "b"],
         )?))
+        .series_key(LayerKey::Label(fraction("facet key")))
         .overlay_with(
-            line(),
-            Overlay::default().key(LayerKey::Label(fraction("facet key"))),
+            line().series_key(LayerKey::Label(missing)),
+            Overlay::default().key(LayerKey::Auto),
         )?;
     check_fraction(&svg(&plot.render()?)?, "facet key", 1);
     Ok(())

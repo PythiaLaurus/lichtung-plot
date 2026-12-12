@@ -166,7 +166,7 @@ impl PreparedGuide {
         let mut counts = GuideCounts::default();
         let mut sections = Vec::new();
         for (ordinal, mut source) in keys.into_iter().enumerate() {
-            if !source.prevalidated {
+            if source.overlay_producer.is_none() {
                 source.bind_alpha(plot)?;
                 source.validate(plot)?;
             }
@@ -184,7 +184,7 @@ impl PreparedGuide {
                 add(&mut counts.observed_pair_source_keys, 1)?;
             }
             let record = GuideKeySource {
-                producer: plot.kind(),
+                producer: source.overlay_producer.unwrap_or_else(|| plot.kind()),
                 contributor_address: owner.clone(),
                 source_ordinal: count(ordinal)?,
                 layer_slot: source.layer_slot,

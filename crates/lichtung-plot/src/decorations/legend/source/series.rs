@@ -171,7 +171,7 @@ fn series_point(
                     stroke.get_width(),
                     point.radius,
                 )?,
-            })
+            });
         }
     }
     if let Some(outline) = &mut point.outline {
