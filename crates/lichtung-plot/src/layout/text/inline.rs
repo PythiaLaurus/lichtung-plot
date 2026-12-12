@@ -1,6 +1,8 @@
 //! Declaration ranges in logical UTF-8 order. Only the paragraph planner
 //! decides bidi, script, shaping and line boundaries.
 
+pub(super) mod boxes;
+
 use super::{
     canonical, ExactRational as Q, FontScale, FontStack, PreparedFontEnvironment, RequestedWeight,
     ResolvedFontPair, TextPlanError,
@@ -16,6 +18,8 @@ use unicode_segmentation::UnicodeSegmentation;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Style {
     pub(crate) stack: Arc<FontStack>,
+    math_stack: Option<Arc<FontStack>>,
+    native_alphabet: Option<crate::text::math::Alphabet>,
     weight: crate::text::TextWeight,
     slant: FontStyle,
     pub(crate) language: Option<Arc<String>>,
@@ -42,6 +46,8 @@ impl Style {
     fn root(theme: &crate::theme::TextTheme) -> Result<Self, TextPlanError> {
         Ok(Self {
             stack: Arc::new(theme.get_stack().try_copy()?),
+            math_stack: None,
+            native_alphabet: None,
             weight: theme.get_weight(),
             slant: FontStyle::Normal,
             language: None,
@@ -62,7 +68,8 @@ impl Style {
     }
 
     fn same_shape(&self, other: &Self) -> bool {
-        self.request() == other.request()
+        self.native_alphabet == other.native_alphabet
+            && self.request() == other.request()
             && self.stack == other.stack
             && self.size == other.size
             && self.fixed == other.fixed
@@ -110,6 +117,9 @@ impl Style {
             if let Some(stack) = local.family_ref() {
                 style.stack = Arc::new(stack.try_copy()?);
             }
+            if let Some(stack) = local.math_family_ref() {
+                style.math_stack = Some(Arc::new(stack.try_copy()?));
+            }
             style.weight = local.get_weight().unwrap_or(style.weight);
             style.slant = local.get_font_style().unwrap_or(style.slant);
             style.paint = local.get_color().unwrap_or(style.paint);
@@ -153,12 +163,14 @@ struct Span {
     end: usize,
     style: Arc<Style>,
     shape: usize,
+    object: Option<Arc<boxes::Object>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Styles {
     root: Arc<Style>,
     spans: Arc<Vec<Span>>,
+    original: Option<Arc<Text>>,
 }
 
 pub(crate) struct Prose {
@@ -173,12 +185,20 @@ impl Prose {
         let mut source = String::new();
         let mut spans = Vec::new();
         for run in text.parts() {
+            boxes::validate(run)?;
             append(run, &root, &mut source, &mut spans)?;
         }
-        let styles = if spans.iter().all(|span| span.style == root) {
+        let styles = if spans
+            .iter()
+            .all(|span| span.style == root && span.object.is_none())
+        {
             None
         } else {
-            Some(Styles::new(root, spans, &source)?)
+            let mut styles = Styles::new(root, spans, &source)?;
+            if styles.spans.iter().any(|s| s.object.is_some()) {
+                styles.original = Some(Arc::new(text.try_copy()?));
+            }
+            Some(styles)
         };
         Ok(Self { source, styles })
     }
@@ -190,7 +210,7 @@ impl Prose {
         stage: &mut crate::layout::kernel::PreparedStage<'_>,
     ) -> crate::Result<()> {
         if let Some(styles) = &self.styles {
-            styles.admit(&self.source, environment, Some(stage))?;
+            styles.admit(&self.source, environment, Some(stage), true)?;
         } else {
             environment.admit_text(
                 theme.get_stack(),
@@ -233,41 +253,66 @@ fn append(
     source: &mut String,
     spans: &mut Vec<Span>,
 ) -> crate::Result<()> {
-    crate::operation::check()?;
-    let child = parent.child(run)?;
-    match run {
-        TextRun::Plain(_) => {
-            let s = run.get_source().expect("literal leaf");
-            reserve_source_string(source, s.len())?;
-            source.push_str(s);
-            if !s.is_empty() || spans.is_empty() {
-                push(spans, source.len(), Arc::new(child))?;
+    let mut pending = Vec::new();
+    reserve_source(&mut pending, 1)?;
+    pending.push((run, parent.clone()));
+    while let Some((run, parent)) = pending.pop() {
+        crate::operation::check()?;
+        let child = parent.child(run)?;
+        match run {
+            TextRun::Plain(_) => {
+                let child = Style {
+                    math_stack: None,
+                    ..child
+                };
+                let s = run.get_source().expect("literal leaf");
+                reserve_source_string(source, s.len())?;
+                source.push_str(s);
+                if !s.is_empty() || spans.is_empty() {
+                    push(spans, source.len(), Arc::new(child), None)?;
+                }
             }
-        }
-        TextRun::Math(_) | TextRun::Scripts(_) => {
-            return Err(Error::Data(
-                format!(
-                    "text measurement: {:?} requires mathematical box layout",
-                    run.kind()
-                )
-                .into(),
-            ))
-        }
-        _ => {
-            for nested in run.children() {
-                append(nested, &child, source, spans)?;
+            TextRun::Math(_) | TextRun::Scripts(_) => {
+                // U+FFFC is a neutral, contingent-break object for UAX #9/#14.
+                // The typed span, never this scalar's spelling, selects box layout.
+                reserve_source_string(source, 3)?;
+                source.push('\u{fffc}');
+                let reference = child.math_reference();
+                push(
+                    spans,
+                    source.len(),
+                    Arc::new(reference),
+                    Some(Arc::new(boxes::Object::new(run.clone(), child))),
+                )?;
+            }
+            _ => {
+                reserve_source(&mut pending, run.children().len())?;
+                pending.extend(
+                    run.children()
+                        .iter()
+                        .rev()
+                        .map(|nested| (nested, child.clone())),
+                );
             }
         }
     }
     Ok(())
 }
 
-fn push(spans: &mut Vec<Span>, end: usize, style: Arc<Style>) -> crate::Result<()> {
+fn push(
+    spans: &mut Vec<Span>,
+    end: usize,
+    style: Arc<Style>,
+    object: Option<Arc<boxes::Object>>,
+) -> crate::Result<()> {
     if spans.last().is_some_and(|span| span.end == 0) {
         spans.pop();
     }
     let mut shape = spans.len();
-    if let Some(prev) = spans.last_mut() {
+    if let Some(prev) = spans
+        .last_mut()
+        .filter(|s| s.object.is_none() && object.is_none())
+    {
         if prev.style == style {
             prev.end = end;
             return Ok(());
@@ -277,14 +322,19 @@ fn push(spans: &mut Vec<Span>, end: usize, style: Arc<Style>) -> crate::Result<(
         }
     }
     reserve_source(spans, 1)?;
-    spans.push(Span { end, style, shape });
+    spans.push(Span {
+        end,
+        style,
+        shape,
+        object,
+    });
     Ok(())
 }
 
 impl Styles {
     fn new(root: Arc<Style>, mut spans: Vec<Span>, source: &str) -> crate::Result<Self> {
         if spans.is_empty() {
-            push(&mut spans, 0, root.clone())?;
+            push(&mut spans, 0, root.clone(), None)?;
         }
         let mut index = 0;
         for (start, grapheme) in source.grapheme_indices(true) {
@@ -305,6 +355,7 @@ impl Styles {
         Ok(Self {
             root,
             spans: Arc::new(spans),
+            original: None,
         })
     }
 
@@ -312,6 +363,9 @@ impl Styles {
         self.spans
             .partition_point(|span| span.end <= byte)
             .min(self.spans.len() - 1)
+    }
+    pub(super) fn object(&self, byte: usize) -> Option<&Arc<boxes::Object>> {
+        self.spans[self.index(byte)].object.as_ref()
     }
     pub(super) fn style(&self, byte: usize) -> &Arc<Style> {
         &self.spans[self.index(byte)].style
@@ -340,14 +394,17 @@ impl Styles {
                         &mut spans,
                         part.display.start + (end - range.start),
                         self.style(at).clone(),
+                        self.object(at).cloned(),
                     )?;
                     at = end;
                 }
             } else {
-                push(&mut spans, part.display.end, self.root.clone())?;
+                push(&mut spans, part.display.end, self.root.clone(), None)?;
             }
         }
-        Self::new(self.root.clone(), spans, source)
+        let mut view = Self::new(self.root.clone(), spans, source)?;
+        view.original.clone_from(&self.original);
+        Ok(view)
     }
 
     fn admit(
@@ -355,13 +412,17 @@ impl Styles {
         source: &str,
         environment: &PreparedFontEnvironment,
         mut stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
+        prepare_objects: bool,
     ) -> Result<(), TextPlanError> {
         let mut start = 0;
         for (index, span) in self.spans.iter().enumerate() {
             // One admission per contiguous font request, independent of
             // colour, language, decorations and size.
             if self.spans.get(index + 1).is_some_and(|next| {
-                next.style.stack == span.style.stack && next.style.request() == span.style.request()
+                span.object.is_none()
+                    && next.object.is_none()
+                    && next.style.stack == span.style.stack
+                    && next.style.request() == span.style.request()
             }) {
                 continue;
             }
@@ -369,9 +430,16 @@ impl Styles {
             environment.admit_text(
                 &style.stack,
                 style.request(),
-                &source[start..span.end],
+                if span.object.is_some() {
+                    ""
+                } else {
+                    &source[start..span.end]
+                },
                 stage.as_deref_mut(),
             )?;
+            if let Some(object) = span.object.as_ref().filter(|_| prepare_objects) {
+                object.prepare(environment)?;
+            }
             start = span.end;
         }
         Ok(())
@@ -390,6 +458,29 @@ impl Pairs {
         input: &super::TextPlanInput<'_>,
         styles: Option<&Styles>,
     ) -> Result<Self, TextPlanError> {
+        if let Some(styles) = styles {
+            return Self::styled(environment, input.source, styles, true);
+        }
+        environment.admit_text(input.stack, input.weight.into(), input.source, None)?;
+        let mut pairs = Vec::new();
+        reserve_source(&mut pairs, 1)?;
+        pairs.push(
+            environment
+                .prepared_pair(input.stack, input.weight.into())?
+                .ok_or(TextPlanError::MissingPreparedPair)?,
+        );
+        Ok(Self {
+            pairs,
+            indices: Vec::new(),
+        })
+    }
+
+    fn styled(
+        environment: &PreparedFontEnvironment,
+        source: &str,
+        styles: &Styles,
+        prepare_objects: bool,
+    ) -> Result<Self, TextPlanError> {
         let mut pairs = Vec::new();
         let mut indices = Vec::new();
         let select = |stack: &FontStack, weight: RequestedWeight| {
@@ -397,30 +488,24 @@ impl Pairs {
                 .prepared_pair(stack, weight)?
                 .ok_or(TextPlanError::MissingPreparedPair)
         };
-        if let Some(styles) = styles {
-            styles.admit(input.source, environment, None)?;
-            reserve_source(&mut indices, styles.spans.len())?;
-            let mut keys: Vec<&Style> = Vec::new();
-            for span in styles.spans.iter() {
-                let style = &span.style;
-                let prior = keys
-                    .iter()
-                    .position(|s| s.request() == style.request() && s.stack == style.stack);
-                let index = if let Some(prior) = prior {
-                    prior
-                } else {
-                    reserve_source(&mut keys, 1)?;
-                    reserve_source(&mut pairs, 1)?;
-                    keys.push(style);
-                    pairs.push(select(&style.stack, style.request())?);
-                    pairs.len() - 1
-                };
-                indices.push(index);
-            }
-        } else {
-            environment.admit_text(input.stack, input.weight.into(), input.source, None)?;
-            reserve_source(&mut pairs, 1)?;
-            pairs.push(select(input.stack, input.weight.into())?);
+        styles.admit(source, environment, None, prepare_objects)?;
+        reserve_source(&mut indices, styles.spans.len())?;
+        let mut keys: Vec<&Style> = Vec::new();
+        for span in styles.spans.iter() {
+            let style = &span.style;
+            let prior = keys
+                .iter()
+                .position(|s| s.request() == style.request() && s.stack == style.stack);
+            let index = if let Some(prior) = prior {
+                prior
+            } else {
+                reserve_source(&mut keys, 1)?;
+                reserve_source(&mut pairs, 1)?;
+                keys.push(style);
+                pairs.push(select(&style.stack, style.request())?);
+                pairs.len() - 1
+            };
+            indices.push(index);
         }
         Ok(Self { pairs, indices })
     }
@@ -460,6 +545,9 @@ pub(crate) struct Coverage {
 }
 
 impl Coverage {
+    pub(super) fn original(&self) -> Option<&Text> {
+        self.styles.original.as_deref()
+    }
     pub(crate) fn segments<'a>(
         &'a self,
         primary: &'a canonical::PairProvenance,
@@ -477,7 +565,13 @@ impl Coverage {
             .zip(&self.indices)
             .map(move |(span, &index)| {
                 let pair = index.checked_sub(1).map_or(primary, |i| &self.remaining[i]);
-                let range = start..span.end;
+                // The neutral U+FFFC represents no cmap request. Its actual
+                // shaped sources and their pairs are retained in the box.
+                let range = start..if span.object.is_some() {
+                    start
+                } else {
+                    span.end
+                };
                 start = span.end;
                 (range, span.style.stack.as_ref(), pair)
             })

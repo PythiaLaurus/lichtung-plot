@@ -1,0 +1,269 @@
+//! Atomic in the containing paragraph, a flat tree of relative placements
+//! inside. Preparation owns face selection and shaping; fit trials only
+//! rescale the same design glyphs and resolve the box constraints.
+
+use super::super::{
+    self as text, FaceIdentity, FontScale, PreparedFontEnvironment, ShapedTextRun, TextInkBounds,
+    TextSourceSpan,
+};
+use super::{canonical, Style, TextPlanError, Q};
+use crate::data::source::reserve_source;
+use crate::text::{
+    math::{Alphabet, Class, Formula, Id, Kind, Length, Limits, Overlay},
+    FontStyle, MathStyle as Level, TextWeight,
+};
+use crate::{Error, TextRun};
+use std::sync::{Arc, OnceLock};
+
+mod alphabet;
+mod metrics;
+mod position;
+mod prepare;
+use metrics::{Attachment, Reference};
+
+type Result<T> = std::result::Result<T, TextPlanError>;
+
+fn push<T>(items: &mut Vec<T>, item: T) -> Result<()> {
+    reserve_source(items, 1)?;
+    items.push(item);
+    Ok(())
+}
+
+impl Style {
+    pub(super) fn math_reference(&self) -> Self {
+        let mut result = self.clone();
+        if let Some(stack) = &self.math_stack {
+            result.stack.clone_from(stack);
+        }
+        result.slant = FontStyle::Normal;
+        result
+    }
+
+    fn undisplaced(&self) -> Self {
+        Self {
+            dx: Q::ZERO,
+            rise_em: Q::ZERO,
+            rise_px: Q::ZERO,
+            ..self.clone()
+        }
+    }
+}
+
+pub(super) fn validate(run: &TextRun) -> crate::Result<()> {
+    let mut pending = Vec::new();
+    reserve_source(&mut pending, 1)?;
+    pending.push(run);
+    while let Some(run) = pending.pop() {
+        crate::operation::check()?;
+        let TextRun::Math(leaf) = run else {
+            reserve_source(&mut pending, run.children().len())?;
+            pending.extend(run.children().iter().rev());
+            continue;
+        };
+        for node in &leaf.formula()?.nodes {
+            crate::operation::check()?;
+            let feature = match &node.kind {
+                Kind::Radical { .. } => "radical",
+                Kind::Fenced { .. } | Kind::Middle(_) => "stretchy delimiter",
+                Kind::Fraction { options, .. }
+                    if options.left.is_some() || options.right.is_some() =>
+                {
+                    "fraction delimiter"
+                }
+                Kind::Accent { .. } => "accent",
+                Kind::Grid(_) => "grid or explicit lines",
+                Kind::AllowBreak => "explicit break",
+                _ => continue,
+            };
+            return Err(Error::Data(
+                format!(
+                    "math {feature} at bytes {:?} is not supported by box layout",
+                    node.span
+                )
+                .into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The instance belongs to one Prose/operation. Ellipsis views share it.
+pub(in crate::layout::text) struct Object {
+    run: TextRun,
+    style: Style,
+    prepared: OnceLock<Program>,
+}
+
+impl std::fmt::Debug for Object {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Object")
+            .field("run", &self.run)
+            .field("style", &self.style)
+            .finish_non_exhaustive()
+    }
+}
+impl PartialEq for Object {
+    fn eq(&self, other: &Self) -> bool {
+        self.run == other.run && self.style == other.style
+    }
+}
+impl Eq for Object {}
+
+impl Object {
+    pub(super) fn new(run: TextRun, style: Style) -> Self {
+        Self {
+            run,
+            style,
+            prepared: OnceLock::new(),
+        }
+    }
+    pub(super) fn prepare(&self, env: &PreparedFontEnvironment) -> Result<()> {
+        if self.prepared.get().is_none() {
+            let program = prepare::compile(env, self)?;
+            self.prepared.get_or_init(|| program);
+        }
+        Ok(())
+    }
+    pub(in crate::layout::text) fn place(
+        &self,
+        span: TextSourceSpan,
+        bidi_level: u8,
+        block: FontScale<'_>,
+        x: &Q,
+        y: &Q,
+    ) -> Result<Placed> {
+        let program = self
+            .prepared
+            .get()
+            .ok_or(TextPlanError::MissingPreparedPair)?;
+        program.place(span, bidi_level, block, x, y)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Placed {
+    pub(crate) span: TextSourceSpan,
+    /// Number of surrounding prose runs preceding the box in visual order.
+    pub(crate) before_run: usize,
+    pub(crate) bidi_level: u8,
+    pub(in crate::layout::text) advance: Q,
+    pub(crate) ascent: i64,
+    pub(crate) descent: i64,
+    pub(crate) ink: Option<TextInkBounds>,
+    pub(crate) runs: Vec<Fragment>,
+    pub(crate) rules: Vec<Rule>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Rule {
+    pub(crate) formula: TextRun,
+    pub(crate) node: Id,
+    pub(crate) face: FaceIdentity,
+    pub(crate) paint: crate::Color,
+    pub(crate) bounds: TextInkBounds,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Fragment {
+    pub(crate) source: Arc<Source>,
+    pub(crate) node: usize,
+    pub(crate) run: ShapedTextRun,
+}
+
+/// Clusters and run spans address this exact shaping string. Each mapped
+/// scalar starts at the indicated byte and refers to the AST atom and the
+/// decoded byte within it (including macro calls and MathML entity maps).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Source {
+    pub(crate) declaration: TextRun,
+    pub(crate) display: String,
+    pub(crate) atoms: Vec<(usize, Id, usize)>,
+    pub(crate) pairs: Vec<canonical::PairProvenance>,
+}
+
+struct Program {
+    order: Vec<usize>,
+    nodes: Vec<Node>,
+    references: Vec<Reference>,
+}
+
+struct Node {
+    op: Op,
+    style: Arc<Style>,
+    reference: usize,
+    level: Level,
+    cramped: bool,
+}
+
+enum Op {
+    Row(Vec<usize>),
+    Space(Length),
+    Glyphs(Box<Glyphs>),
+    Empty(canonical::DesignMetrics),
+    Shift(usize),
+    Scripts {
+        base: usize,
+        sides: [[Option<usize>; 2]; 2],
+        limits: bool,
+    },
+    Fraction {
+        run: TextRun,
+        node: Id,
+        numerator: usize,
+        denominator: usize,
+        rule: Option<Length>,
+    },
+    Overlay(Overlay, usize),
+}
+
+struct Glyphs {
+    source: Arc<Source>,
+    shaped: Arc<canonical::ShapedRun>,
+    group: text::ItemGroup,
+    span: TextSourceSpan,
+    range: std::ops::Range<usize>,
+    bidi_level: u8,
+    first: Attachment,
+    last: Attachment,
+}
+
+impl Glyphs {
+    fn scale(
+        &self,
+        style: &Arc<Style>,
+        block: FontScale<'_>,
+        x: &Q,
+        y: &Q,
+    ) -> Result<text::BuiltRun> {
+        text::scale_run(
+            &self.shaped,
+            text::PaintPiece {
+                group: self.group,
+                span: self.span,
+                style: Some(style),
+                glyphs: &self.shaped.glyphs[self.range.clone()],
+            },
+            block,
+            x,
+            y,
+            self.bidi_level,
+        )
+    }
+}
+
+const fn script(level: Level) -> Level {
+    match level {
+        Level::Display | Level::Inline => Level::Script,
+        Level::Script | Level::ScriptScript => Level::ScriptScript,
+    }
+}
+
+fn length(value: Length, scale: FontScale<'_>) -> Result<Q> {
+    let em = text::scale_design(1, scale, 1)?;
+    match value {
+        Length::Em(v) => em.multiply(&super::number(v)?),
+        Length::Mu(v) => em.multiply(&super::number(v)?)?.multiply(&Q::Small(1, 18)),
+        Length::Pt(v) => super::number(v)?.multiply(&Q::new(1024 * 9600, 7227)?),
+        Length::Bp(v) => super::number(v)?.multiply(&Q::new(1024 * 4, 3)?),
+    }
+}

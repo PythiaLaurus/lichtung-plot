@@ -1971,6 +1971,29 @@ impl PreparedFontEnvironment {
             .shape_run_with_context(identity, text, direction, script, context)
     }
 
+    /// Inspect tables on the immutable file and collection member used for
+    /// selection/shaping. No filesystem or host database lookup is involved.
+    pub(crate) fn inspect_face<T>(
+        &self,
+        identity: FaceIdentity,
+        inspect: impl FnOnce(&ttf_parser::Face<'_>) -> T,
+    ) -> Result<T, FontError> {
+        let bytes = {
+            let core = self.core.read().map_err(|_| FontError::Synchronization)?;
+            let metadata = core.find_face(identity).ok_or(FontError::Shape {
+                identity,
+                reason: "identity is not retained",
+            })?;
+            Arc::clone(&core.fonts.files[metadata.file_ordinal].bytes)
+        };
+        let face =
+            ttf_parser::Face::parse(&bytes, identity.face_index).map_err(|_| FontError::Shape {
+                identity,
+                reason: "cannot inspect retained face",
+            })?;
+        Ok(inspect(&face))
+    }
+
     /// Extract one planned glyph from the exact retained face bytes.
     pub(crate) fn outline_glyph(
         &self,

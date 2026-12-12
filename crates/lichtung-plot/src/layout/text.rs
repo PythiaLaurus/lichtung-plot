@@ -187,6 +187,7 @@ pub(crate) struct TextLinePlan {
     pub(crate) ink_quanta: Option<TextInkBounds>,
     pub(crate) base_direction: ShapingDirection,
     pub(crate) runs: Vec<ShapedTextRun>,
+    pub(crate) objects: Vec<std::sync::Arc<inline::boxes::Placed>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -315,6 +316,9 @@ impl std::ops::Deref for FrozenText {
 
 impl FrozenText {
     pub(crate) fn original_source(&self) -> &str {
+        if let Some(text) = self.inline_coverage.as_ref().and_then(|c| c.original()) {
+            return text.as_str();
+        }
         self.original_source
             .as_ref()
             .map_or(&self.content.source, |source| source.as_str())
@@ -428,6 +432,9 @@ impl ResolvedTextPlan {
     }
 
     pub(crate) fn original_source(&self) -> &str {
+        if let Some(text) = self.inline_coverage.as_ref().and_then(|c| c.original()) {
+            return text.as_str();
+        }
         self.original_source
             .as_ref()
             .map_or(&self.source, |source| source.as_str())
@@ -853,6 +860,9 @@ impl ResolvedTextPlan {
                     "cached paragraph advance",
                 )?;
             }
+            for object in &line.objects {
+                advance = advance.add(&object.advance, "inline object advance")?;
+            }
             let ink_width = line.ink_quanta.map_or(Ok(0), |ink| {
                 ink.right
                     .checked_sub(ink.left)
@@ -1021,7 +1031,11 @@ fn copy_line(
         });
     }
     Ok(BuiltLine {
-        plan: TextLinePlan { runs, ..*line },
+        plan: TextLinePlan {
+            runs,
+            objects: crate::data::source::collect_source(line.objects.iter().cloned().map(Ok))?,
+            ..*line
+        },
         advance,
         ascent,
         descent,
@@ -1571,6 +1585,16 @@ fn proposal_prefixes<'a>(
         }
     }
 
+    super::unicode16::reserve(&mut clusters, whole.objects.len())?;
+    for object in &whole.objects {
+        clusters.push((
+            object.span.end_byte,
+            whole.runs.len(),
+            0,
+            object.span.start_byte,
+            object.advance.clone().max(ExactRational::ZERO),
+        ));
+    }
     clusters.sort_unstable_by_key(|&(end, run, glyph, _, _)| (end, run, glyph));
     let mut boundary = 1;
     for (end, _, _, _, advance) in clusters {
@@ -1756,6 +1780,7 @@ fn empty_line(
             ink_quanta: None,
             base_direction: ShapingDirection::LeftToRight,
             runs: Vec::new(),
+            objects: Vec::new(),
         },
         advance: ExactRational::ZERO,
         ascent,
@@ -1802,6 +1827,7 @@ fn prepare_line<'a>(
     )?;
 
     let mut runs = Vec::new();
+    let mut objects = Vec::new();
     let mut exact_ink: Option<ExactInk> = None;
     let mut pen_x = ExactRational::ZERO;
     let mut pen_y = ExactRational::ZERO;
@@ -1847,6 +1873,7 @@ fn prepare_line<'a>(
             groups.reverse();
         }
         for group in groups {
+            #[cfg(test)]
             let text = &source[group.span.range()];
             #[cfg(test)]
             TEXT_WORK.with(|work| {
@@ -1856,27 +1883,37 @@ fn prepare_line<'a>(
                 });
             });
             let styles = context.styles.as_ref();
-            let style = styles.map(|s| s.style(group.span.start_byte as usize));
-            let shaped = environment.shape_run_with_context(
-                group.face,
-                text,
+            if let Some(object) = styles.and_then(|s| s.object(group.span.start_byte as usize)) {
+                let mut placed = object.place(
+                    group.span,
+                    levels[bidi_run.start].number(),
+                    font_size,
+                    &pen_x,
+                    &pen_y,
+                )?;
+                placed.before_run = runs.len();
+                ascent = ascent.max(placed.ascent);
+                descent = descent.max(placed.descent);
+                if let Some(ink) = placed.ink {
+                    let ink = ExactInk::from(ink);
+                    exact_ink = Some(match exact_ink {
+                        Some(current) => current.union(ink),
+                        None => ink,
+                    });
+                }
+                pen_x = pen_x.add(&placed.advance, "object advance")?;
+                super::unicode16::reserve(&mut objects, 1)?;
+                objects.push(std::sync::Arc::new(placed));
+                continue;
+            }
+            let shaped = shape_group(
+                environment,
+                source,
+                line_span,
+                group,
                 direction,
-                rustybuzz_script(group.script)?,
-                canonical::ShapingContext {
-                    language: style.and_then(|s| s.language.as_ref().map(|lang| lang.as_str())),
-                    features: style.map_or(&[], |s| s.features.as_slice()),
-                    pre: &source[line_span.start_byte as usize..group.span.start_byte as usize],
-                    post: if selected_soft_hyphen
-                        .is_some_and(|soft| soft.start_byte == group.span.end_byte)
-                    {
-                        "-"
-                    } else {
-                        &source[group.span.end_byte as usize..line_span.end_byte as usize]
-                    },
-                    soft_hyphen: selected_soft_hyphen
-                        .filter(|soft| group.span.range().contains(&(soft.start_byte as usize)))
-                        .map(|soft| (soft.start_byte - group.span.start_byte) as usize),
-                },
+                styles,
+                selected_soft_hyphen,
             )?;
             #[cfg(test)]
             TEXT_WORK.with(|work| {
@@ -1955,6 +1992,7 @@ fn prepare_line<'a>(
                 ShapingDirection::LeftToRight
             },
             runs,
+            objects,
         },
         advance: pen_x,
         ascent,
@@ -1962,6 +2000,38 @@ fn prepare_line<'a>(
     })
 }
 
+fn shape_group(
+    environment: &PreparedFontEnvironment,
+    source: &str,
+    line_span: TextSourceSpan,
+    group: ItemGroup,
+    direction: ShapingDirection,
+    styles: Option<&inline::Styles>,
+    selected_soft_hyphen: Option<TextSourceSpan>,
+) -> Result<CanonicalShapedRun, TextPlanError> {
+    let text = &source[group.span.range()];
+    let style = styles.map(|s| s.style(group.span.start_byte as usize));
+    Ok(environment.shape_run_with_context(
+        group.face,
+        text,
+        direction,
+        rustybuzz_script(group.script)?,
+        canonical::ShapingContext {
+            language: style.and_then(|s| s.language.as_ref().map(|lang| lang.as_str())),
+            features: style.map_or(&[], |s| s.features.as_slice()),
+            pre: &source[line_span.start_byte as usize..group.span.start_byte as usize],
+            post: if selected_soft_hyphen.is_some_and(|soft| soft.start_byte == group.span.end_byte)
+            {
+                "-"
+            } else {
+                &source[group.span.end_byte as usize..line_span.end_byte as usize]
+            },
+            soft_hyphen: selected_soft_hyphen
+                .filter(|soft| group.span.range().contains(&(soft.start_byte as usize)))
+                .map(|soft| (soft.start_byte - group.span.start_byte) as usize),
+        },
+    )?)
+}
 #[derive(Debug, Clone, Copy)]
 struct ItemGroup {
     shape: usize,
@@ -2046,6 +2116,9 @@ fn selected_paragraph_items(
             unit_end += unit.len();
         }
         let pair = pairs.at(styles, offset + start);
+        if styles.is_some_and(|s| s.object(offset + start).is_some()) {
+            return Ok(pair.primary);
+        }
         if scalar == '\u{ad}' {
             super::unicode16::reserve(&mut context.hyphens, 1)?;
             context
@@ -2794,6 +2867,17 @@ struct ExactInk {
     top: ExactRational,
 }
 
+impl From<TextInkBounds> for ExactInk {
+    fn from(bounds: TextInkBounds) -> Self {
+        let q = |v: i64| ExactRational::Small(v.into(), 1);
+        Self {
+            left: q(bounds.left),
+            right: q(bounds.right),
+            top: q(bounds.top),
+            bottom: q(bounds.bottom),
+        }
+    }
+}
 impl ExactInk {
     fn translated(self, x: &ExactRational, y: &ExactRational) -> Result<Self, TextPlanError> {
         Ok(Self {

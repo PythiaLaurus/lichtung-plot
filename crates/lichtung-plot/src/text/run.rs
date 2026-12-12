@@ -357,13 +357,41 @@ impl TextRun {
         }
     }
 
+    /// Dismantle the last owner's declaration tree iteratively, including
+    /// deep chains of prescripts and spans. Shared children keep their owner.
+    pub(super) fn release(mut pending: Vec<Self>) {
+        while let Some(node) = pending.pop() {
+            match node {
+                Self::Span(run) => {
+                    if let Some(children) = Arc::into_inner(run.value) {
+                        pending.extend(children);
+                    }
+                }
+                Self::Scripts(run) => {
+                    if let Some(scripts) = Arc::into_inner(run.value) {
+                        pending.extend(scripts.children);
+                    }
+                }
+                Self::Superscript(run) | Self::Subscript(run) => {
+                    if let Some(child) = Arc::into_inner(run.value) {
+                        pending.push(child);
+                    }
+                }
+                Self::Math(_) | Self::Plain(_) => {}
+            }
+        }
+    }
+
     /// Independent leaf source, also available through a single script wrapper.
     pub fn get_source(&self) -> Option<&str> {
-        match self {
-            Self::Plain(run) => Some(&run.value),
-            Self::Math(run) => Some(&run.value.source),
-            Self::Subscript(run) | Self::Superscript(run) => run.value.get_source(),
-            Self::Span(_) | Self::Scripts(_) => None,
+        let mut node = self;
+        loop {
+            match node {
+                Self::Plain(run) => return Some(&run.value),
+                Self::Math(run) => return Some(&run.value.source),
+                Self::Subscript(run) | Self::Superscript(run) => node = &run.value,
+                Self::Span(_) | Self::Scripts(_) => return None,
+            }
         }
     }
 

@@ -196,6 +196,17 @@ fn grapheme_weights(plan: &ResolvedTextPlan, boundaries: &[usize]) -> Result<Vec
             .checked_add(u128::from(glyph.x_advance_quanta.unsigned_abs()))
             .ok_or_else(|| Error::Render("ellipsis measured endpoint weight overflow".into()))?;
     }
+    for object in plan.lines.iter().flat_map(|line| &line.objects) {
+        let index = boundaries
+            .partition_point(|&byte| byte <= object.span.start_byte as usize)
+            .saturating_sub(1);
+        weights[index] = u128::from(
+            object
+                .advance
+                .nearest_even_i64("ellipsis object advance")?
+                .unsigned_abs(),
+        );
+    }
     let mut sum = 0_u128;
     for value in &mut weights {
         let current = *value;

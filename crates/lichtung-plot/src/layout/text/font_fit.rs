@@ -276,12 +276,25 @@ impl InlineEvidence {
         let mut evidence = Self::default();
         for line in &basis.lines {
             let mut advance = Affine::zero();
-            for run in &line.runs {
+            let prose = line
+                .runs
+                .iter()
+                .map(|run| (run, basis.source.as_str(), true));
+            let atoms = line
+                .objects
+                .iter()
+                .flat_map(|o| o.runs.iter())
+                .map(|fragment| (&fragment.run, fragment.source.display.as_str(), false));
+            for (run, source, ordinary) in prose.chain(atoms) {
                 let scale = run.scale(1.0.into());
                 let fixed = run.style.as_ref().is_some_and(|style| style.fixed);
                 let design = |value| super::scale_design(value, scale, run.units_per_em);
-                advance.add(&design(run.design_x_advance)?, fixed)?;
-                if basis.source[run.source_span.range()]
+                // A fraction or a script pair doesn't advance by the sum
+                // of its leaves. Their individual ink/face bounds still apply.
+                if ordinary {
+                    advance.add(&design(run.design_x_advance)?, fixed)?;
+                }
+                if source[run.source_span.range()]
                     .chars()
                     .any(|ch| !crate::text::is_nonpainting_control(ch))
                 {
@@ -317,7 +330,7 @@ impl InlineEvidence {
                     evidence.spans.push(span);
                 }
             }
-            if !ExactRational::ZERO.greater(&advance.em) {
+            if line.objects.is_empty() && !ExactRational::ZERO.greater(&advance.em) {
                 crate::data::source::reserve_source(&mut evidence.advances, 1)?;
                 evidence.advances.push(advance);
             }

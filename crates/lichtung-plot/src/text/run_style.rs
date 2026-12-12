@@ -56,6 +56,10 @@ impl TextRunStyle {
         self.family.as_ref()
     }
 
+    pub(crate) fn math_family_ref(&self) -> Option<&FontStack> {
+        self.math_family.as_ref()
+    }
+
     /// Set an absolute size in CSS pixels.
     pub fn font_size(self, px: f64) -> Result<Self> {
         self.with_size(px, false)

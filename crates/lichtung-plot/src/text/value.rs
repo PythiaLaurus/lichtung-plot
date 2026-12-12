@@ -56,17 +56,31 @@ struct Content {
 }
 
 fn validate_run(run: &TextRun, path: &mut Vec<usize>, role: &str) -> crate::Result<()> {
-    if let TextRun::Math(leaf) = run {
-        leaf.formula()
-            .map_err(|e| e.with_prefix(&format!("{role}, text run {path:?}")))?;
-    } else if run.children().is_empty() {
-        if let Some(source) = run.get_source() {
-            validate_for(source, role).map_err(|e| e.with_prefix(&format!("text run {path:?}")))?;
+    use crate::data::source::reserve_source;
+    let base = path.len();
+    let mut pending = Vec::new();
+    reserve_source(&mut pending, 1)?;
+    pending.push((run, 0));
+    while let Some((node, next)) = pending.pop() {
+        crate::operation::check()?;
+        if let Some(child) = node.children().get(next) {
+            reserve_source(&mut pending, 2)?;
+            reserve_source(path, 1)?;
+            pending.push((node, next + 1));
+            pending.push((child, 0));
+            path.push(next);
+            continue;
         }
-    } else {
-        for (index, child) in run.children().iter().enumerate() {
-            path.push(index);
-            validate_run(child, path, role)?;
+        if let TextRun::Math(leaf) = node {
+            leaf.formula()
+                .map_err(|e| e.with_prefix(&format!("{role}, text run {path:?}")))?;
+        } else if node.children().is_empty() {
+            if let Some(source) = node.get_source() {
+                validate_for(source, role)
+                    .map_err(|e| e.with_prefix(&format!("text run {path:?}")))?;
+            }
+        }
+        if path.len() > base {
             path.pop();
         }
     }
@@ -125,6 +139,12 @@ impl TextRun {
     }
 }
 
+impl Drop for Content {
+    fn drop(&mut self) {
+        TextRun::release(std::mem::take(&mut self.parts));
+    }
+}
+
 impl Content {
     fn new(parts: Vec<TextRun>, markup: Option<Markup>) -> Self {
         let mut result = Self {
@@ -147,21 +167,25 @@ impl Content {
     }
 
     fn refresh_projection(&mut self) {
-        fn append(runs: &[TextRun], value: &mut String) {
-            for run in runs {
-                if let Some(source) = run.get_source() {
-                    value.push_str(source);
-                } else {
-                    append(run.children(), value);
-                }
-            }
-        }
         self.markup = None;
         self.projection = if self.direct_source().is_some() {
             None
         } else {
             let mut value = String::new();
-            append(&self.parts, &mut value);
+            let mut pending = vec![self.parts.iter()];
+            while let Some(iter) = pending.last_mut() {
+                match iter.next() {
+                    None => {
+                        pending.pop();
+                    }
+                    Some(run) if run.children().is_empty() => {
+                        if let Some(source) = run.get_source() {
+                            value.push_str(source);
+                        }
+                    }
+                    Some(run) => pending.push(run.children().iter()),
+                }
+            }
             Some(value.into())
         };
     }
