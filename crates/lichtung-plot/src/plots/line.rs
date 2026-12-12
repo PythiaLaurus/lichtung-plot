@@ -898,7 +898,7 @@ impl PreparedLine {
                 ));
             }
             if let Some(text) = layer.legend_content() {
-                text.required_source("point layer legend label")?;
+                text.validate_content("point layer legend label")?;
             }
             layers.push(PointLayer {
                 points,

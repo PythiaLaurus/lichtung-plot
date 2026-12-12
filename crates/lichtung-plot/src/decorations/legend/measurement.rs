@@ -74,9 +74,9 @@ fn guide_intrinsics(
         "guide section intrinsics",
     )?;
     for section in descriptor.sections.iter() {
-        let (minimum, natural) = fit::intrinsic_widths(
+        let (minimum, natural) = fit::authored_widths(
             theme,
-            section.display_title.as_str(),
+            &section.display_title,
             section
                 .display_title
                 .appearance(theme.guide_text_appearance(crate::guides::GuideTextRole::Title)),
@@ -95,9 +95,9 @@ fn guide_intrinsics(
                 .display_label
                 .appearance(theme.guide_text_appearance(crate::guides::GuideTextRole::Entry));
             let (minimum, preferred) = if appearance.includes(index, &eligible) {
-                fit::intrinsic_widths(
+                fit::authored_widths(
                     theme,
-                    entry.display_label.as_str(),
+                    &entry.display_label,
                     appearance,
                     "legend entry intrinsic",
                 )?
@@ -138,9 +138,9 @@ fn guide_intrinsics(
         let explanation = section
             .symbol_explanation()
             .map(|text| {
-                let (minimum, preferred) = fit::intrinsic_widths(
+                let (minimum, preferred) = fit::authored_widths(
                     theme,
-                    text.as_str(),
+                    text,
                     text.appearance(
                         theme.guide_text_appearance(crate::guides::GuideTextRole::Number),
                     ),
@@ -168,10 +168,11 @@ fn guide_intrinsics(
 /// Advance/leading and actual glyph ink share the first baseline. Ink outside
 /// design metrics contributes to occupancy before any row/capacity calculation.
 fn text_extents(plan: &ResolvedTextPlan) -> Result<(i64, i64), Error> {
+    let (_, anchor) = super::label_anchor(plan)?;
     let placement = crate::layout::text::placement::resolve(
         crate::render::backend::PlannedTextPlacement::baseline(
             crate::render::backend::Point2D::new(0.0, 0.0),
-            crate::render::backend::TextAnchor::Start,
+            anchor,
             0.0,
         ),
         plan,
@@ -425,9 +426,9 @@ fn measure_title(
 ) -> Result<(ResolvedTextPlan, ExactLength), PlanError> {
     let appearance =
         text.appearance(theme.guide_text_appearance(crate::guides::GuideTextRole::Title));
-    let plan = fit::measured(fit::single_text(
+    let plan = fit::measured(fit::single_authored(
         theme,
-        text.as_str(),
+        text,
         appearance,
         pixels(width),
         text.resolved_alignment(crate::text::TextAlignment::Start)
@@ -435,11 +436,14 @@ fn measure_title(
         "legend section title",
         &scope.child(AddressRole::LegendTitle, 0)?,
     ))?;
+    if plan.lines.is_empty() {
+        return Ok((plan, length(0)?));
+    }
     let gap = theme
         .legend
         .lengths(
             theme.typography.guides.legend_label.get_font_size(),
-            appearance.theme.get_font_size(),
+            plan.style.font_size,
         )?
         .title_gap;
     Ok((plan, gap))
@@ -519,23 +523,31 @@ fn measure_section(
                     .display_label
                     .resolved_alignment(crate::text::TextAlignment::Start)
                     .into();
-                let plan = fit::measured(crate::layout::text::request::measure_occurrence(
-                    theme,
-                    entry.display_label.as_str(),
-                    appearance,
-                    text_capacity.round(SpatialRounding::Floor)?.quanta(),
-                    alignment,
-                    "legend section entry",
-                    &label_scope,
-                    (index, &eligible),
-                ))?;
-                let (ascent, descent) = text_extents(&plan)?;
+                let plan = if appearance.includes(index, &eligible) {
+                    let (request, display) = theme.authored(&entry.display_label, appearance)?;
+                    fit::measured(crate::layout::text::request::measure_quanta(
+                        &request,
+                        display,
+                        appearance,
+                        text_capacity.round(SpatialRounding::Floor)?.quanta(),
+                        alignment,
+                        "legend section entry",
+                        &label_scope,
+                    ))?
+                } else {
+                    ResolvedTextPlan::hidden_source(
+                        "",
+                        appearance,
+                        alignment,
+                        "legend section entry",
+                    )?
+                };
                 Ok(MeasuredEntry {
                     width: allocated,
                     key_origin: width.key_origin,
                     chrome: width.chrome.clone(),
-                    ascent: ascent.max(width.ascent),
-                    descent: descent.max(width.descent),
+                    ascent: width.ascent,
+                    descent: width.descent,
                     block: TextBlock::from_resolved(plan),
                 })
             }),

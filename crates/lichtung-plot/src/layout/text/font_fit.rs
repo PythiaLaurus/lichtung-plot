@@ -629,7 +629,7 @@ fn pixels(value: i64) -> f64 {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GroupMember {
-    source: String,
+    source: crate::Text,
     input: Arc<FitInput>,
     request: crate::text::TextLayout,
 }
@@ -679,7 +679,12 @@ pub(crate) fn uniform(
             maximum = maximum.min(upper);
             target = target.min(plan.style.font_size);
             members.push(GroupMember {
-                source: crate::data::source::copy_source_string(plan.original_source())?,
+                source: match plan.inline_coverage.as_ref().and_then(|c| c.original()) {
+                    Some(text) => text.try_copy()?,
+                    None => crate::Text::new(crate::data::source::copy_source_string(
+                        plan.original_source(),
+                    )?),
+                },
                 input: Arc::clone(input),
                 request: request.clone(),
             });
@@ -753,9 +758,13 @@ pub(crate) fn uniform(
                         request = complete_request(&request);
                     }
                     let style = member.input.appearance.clone().font_size(size)?;
+                    // Bind each member's original paragraph before scaling. A
+                    // projection cannot reconstruct formula boxes or run styles.
+                    let (context, display) =
+                        trial.authored(&member.source, (&member.input.appearance).into())?;
                     match super::request::measure_unfitted(
-                        &trial,
-                        &member.source,
+                        &context,
+                        display,
                         TextAppearance {
                             theme: &style,
                             exact_override: member.input.exact_override,
@@ -802,9 +811,11 @@ pub(crate) fn uniform(
                         .request
                         .clone()
                         .fit(crate::text::TextFit::range(minimum, minimum)?);
+                    let (context, display) =
+                        theme.authored(&member.source, (&member.input.appearance).into())?;
                     let result = super::request::measure_quanta(
-                        theme,
-                        &member.source,
+                        &context,
+                        display,
                         TextAppearance {
                             theme: &member.input.appearance,
                             exact_override: member.input.exact_override,

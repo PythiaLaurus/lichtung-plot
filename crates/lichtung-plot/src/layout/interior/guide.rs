@@ -575,7 +575,12 @@ fn append_added_layer_guide_keys(
         match entry.content.layer_key() {
             LayerKey::Hidden => {}
             LayerKey::Label(text) => {
-                if text.as_str().trim().is_empty() {
+                if !is_composite_host
+                    && entry
+                        .content
+                        .facet_target()
+                        .is_some_and(|target| !target.matches_panel(facet_cell, &panel_path))
+                {
                     continue;
                 }
                 let rgb = match &entry.content {
@@ -706,12 +711,9 @@ fn append_added_layer_guide_keys(
                         reg.policy.labels.clone(),
                         LayerSlot::Added(entry.slot),
                     )?;
-                    if !keys.iter().any(|existing| {
-                        existing.identity == prepared_item.identity
-                            && existing.key == prepared_item.key
-                    }) {
-                        keys.push(prepared_item);
-                    }
+                    // Resolve display text before merging equal keys and retain each contributor.
+                    crate::data::source::reserve_source(keys, 1)?;
+                    keys.push(prepared_item);
                 }
             }
         }

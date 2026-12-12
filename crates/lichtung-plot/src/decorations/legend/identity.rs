@@ -6,16 +6,16 @@ use std::sync::Arc;
 use crate::data::category::{shared_text, RawCategory, RawField};
 use crate::{stats::RegressionBand, Error, Result};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RawLayerLabel(Arc<str>);
+/// Identity is the source tree, independent of block appearance. Merge
+/// separately checks the complete displayed request and mark key.
+#[derive(Debug, Clone, Eq)]
+pub(crate) struct RawLayerLabel(Arc<crate::Text>);
 
-impl RawLayerLabel {
-    pub(super) fn new(value: &str) -> Result<Self> {
-        shared_text(value).map(Self)
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
+impl PartialEq for RawLayerLabel {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.parts() == other.0.parts()
+            && self.0.get_markup_source() == other.0.get_markup_source()
+            && self.0.get_alt_text() == other.0.get_alt_text()
     }
 }
 
@@ -112,9 +112,9 @@ impl GuideEntryIdentity {
         })
     }
 
-    pub(crate) fn supplemental(label: &str) -> Result<Self> {
+    pub(crate) fn supplemental(label: &crate::Text) -> Result<Self> {
         Ok(Self::SupplementalLayer {
-            label: RawLayerLabel::new(label)?,
+            label: RawLayerLabel(crate::data::source::source_arc(label.try_copy()?)?),
         })
     }
 
@@ -141,7 +141,7 @@ impl GuideEntryIdentity {
         &self,
         labels: &crate::formatting::Labels,
         layer_context: Option<super::source::LayerLabelContext>,
-    ) -> Result<String> {
+    ) -> Result<crate::Text> {
         let literal = crate::data::source::copy_source_string;
         match self {
             Self::Category { value, .. } => labels.resolve(value.as_str()),
@@ -162,19 +162,23 @@ impl GuideEntryIdentity {
             Self::DumbbellEndpoint { label } => literal(label),
             Self::RegressionObservation => literal("Observations"),
             Self::RegressionFit { band } => literal(band.legend_label()),
-            Self::SupplementalLayer { label } => match layer_context {
-                Some(super::source::LayerLabelContext::Categorical) => {
-                    labels.resolve(label.as_str())
+            Self::SupplementalLayer { label } => {
+                let text = &label.0;
+                let context = layer_context.ok_or_else(|| {
+                    Error::Render("supplemental guide requires its source label context".into())
+                })?;
+                // Only a literal label is a category name. Never humanize
+                // formula bodies, markup or authored runs.
+                if context == super::source::LayerLabelContext::Categorical && !text.needs_prose() {
+                    return text.try_copy_with_source(labels.resolve(text.as_str())?);
                 }
-                Some(super::source::LayerLabelContext::LiteralSeries) => literal(label.as_str()),
-                None => Err(Error::Render(
-                    "supplemental guide requires its source label context".into(),
-                )),
-            },
+                return text.try_copy();
+            }
             Self::AlphaMember(_) => Err(Error::Render(
                 "alpha labels belong to their declared section".into(),
             )),
         }
+        .map(crate::Text::from)
     }
 }
 

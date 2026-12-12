@@ -35,7 +35,7 @@ impl GuideSectionIdentity {
                     if field.as_str() == *raw_hue
             )
         }) {
-            title.required_source("raincloud hue guide title")?;
+            title.validate_content("raincloud hue guide title")?;
             return crate::data::source::source_arc(title.try_copy()?);
         }
         let source = match self {
@@ -208,7 +208,6 @@ impl PreparedGuide {
                     source.identity,
                     source.key,
                     record,
-                    source.authored_label,
                 )?;
             } else {
                 separate_source(
@@ -219,7 +218,6 @@ impl PreparedGuide {
                     source.identity,
                     source.key,
                     record,
-                    source.authored_label,
                 )?;
             }
         }
@@ -352,10 +350,6 @@ fn merge_combined(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "first section-title selection borrows the original plot alongside its effective labels and source occurrence"
-)]
 fn insert_source(
     sections: &mut Vec<Section>,
     plot: &PlotDescription,
@@ -364,16 +358,11 @@ fn insert_source(
     identity: GuideEntryIdentity,
     key: ResolvedGuideKey,
     source: GuideKeySource,
-    authored: Option<crate::Text>,
 ) -> Result<()> {
     let title = section.title(plot, labels)?;
-    let resolved = identity.resolved_label(labels, source.mapping.layer_label_context)?;
-    let text = if let Some(text) = authored {
-        text.try_copy_with_source(resolved)?
-    } else {
-        crate::Text::from(resolved)
-    };
-    let label = crate::data::source::source_arc(text)?;
+    let label = crate::data::source::source_arc(
+        identity.resolved_label(labels, source.mapping.layer_label_context)?,
+    )?;
     let entry = PreparedGuideEntry {
         identity,
         display_label: label,
@@ -425,7 +414,6 @@ fn separate_source(
     identity: GuideEntryIdentity,
     key: ResolvedGuideKey,
     mut source: GuideKeySource,
-    authored: Option<crate::Text>,
 ) -> Result<()> {
     let section = match source.mapping.encoding.clone() {
         GuideEncoding::UnsupportedPair { group, hue } => return Err(Error::Render(format!(
@@ -443,24 +431,22 @@ fn separate_source(
             group_source.projection = Projection::GroupStyle;
             group_source.group_neutral_rgb = Some(neutral);
             insert_source(sections, plot, labels, GuideSectionIdentity::GroupStyle(group.clone()),
-                GuideEntryIdentity::Category { field: group, value: group_value }, group_key, group_source, None)?;
+                GuideEntryIdentity::Category { field: group, value: group_value }, group_key, group_source)?;
             let hue_key = super::projection::project(&key, &source.mapping, Projection::HueColor, None)?;
             source.projection = Projection::HueColor;
             return insert_source(sections, plot, labels, GuideSectionIdentity::HueColor(hue.clone()),
-                GuideEntryIdentity::Category { field: hue, value: hue_value }, hue_key, source, None);
+                GuideEntryIdentity::Category { field: hue, value: hue_value }, hue_key, source);
         }
         GuideEncoding::HueOnly { field } | GuideEncoding::RowHue { field } => {
             let key = super::projection::project(&key, &source.mapping, Projection::HueColor, None)?;
             source.projection = Projection::HueColor;
-            return insert_source(sections, plot, labels, GuideSectionIdentity::HueColor(field), identity, key, source, None);
+            return insert_source(sections, plot, labels, GuideSectionIdentity::HueColor(field), identity, key, source);
         }
         GuideEncoding::Joint { field } => GuideSectionIdentity::Joint(field),
         GuideEncoding::Literal(domain) => GuideSectionIdentity::Literal(domain),
         GuideEncoding::SupplementalLayer => GuideSectionIdentity::SupplementalSeries,
     };
-    insert_source(
-        sections, plot, labels, section, identity, key, source, authored,
-    )
+    insert_source(sections, plot, labels, section, identity, key, source)
 }
 
 fn finish(

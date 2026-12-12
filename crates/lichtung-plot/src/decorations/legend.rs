@@ -625,44 +625,78 @@ impl LegendBox {
 }
 
 impl Legend {
-    fn label_size(descriptor: &PreparedGuide, theme: &crate::theme::ResolvedTheme) -> f64 {
-        descriptor
-            .sections
-            .iter()
-            .flat_map(|section| {
-                section.entries().iter().map(|entry| {
-                    entry
-                        .display_label
-                        .appearance(&theme.typography.guides.legend_label)
-                        .theme
-                        .get_font_size()
-                })
-            })
-            .chain(
-                descriptor
-                    .continuous()
-                    .map(|_| theme.typography.guides.legend_label.get_font_size()),
-            )
-            .reduce(f64::max)
-            .unwrap_or(theme.typography.guides.legend_label.get_font_size())
+    /// Local fit can select a different em even before the parent assigns
+    /// a width. Use only eligible members and the same prepared paragraphs.
+    fn label_size(
+        descriptor: &PreparedGuide,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+    ) -> Result<f64, Error> {
+        use crate::guides::GuideTextRole;
+        use crate::layout::fit;
+        let default = theme.typography.guides.legend_label.get_font_size();
+        let mut size = if descriptor.continuous().is_some() {
+            default
+        } else {
+            0.
+        };
+        for section in descriptor.sections.iter() {
+            let eligible =
+                crate::data::source::collect_source((0..section.entries().len()).map(Ok))?;
+            let mut fitted = Vec::new();
+            for (index, entry) in section.entries().iter().enumerate() {
+                let text = &entry.display_label;
+                let appearance = text.appearance(theme.guide_text_appearance(GuideTextRole::Entry));
+                if !appearance.includes(index, &eligible) {
+                    continue;
+                }
+                if appearance
+                    .layout
+                    .is_some_and(|layout| layout.instructions().fit.is_some())
+                {
+                    let (context, display) = theme.authored(text, appearance)?;
+                    let plan = fit::measured(crate::layout::text::request::measure_quanta(
+                        &context,
+                        display,
+                        appearance,
+                        i64::MAX,
+                        crate::layout::PhysicalTextAlignment::Start,
+                        "legend entry intrinsic",
+                        &fit::ROOT_SCOPE,
+                    ))
+                    .map_err(fit::PlanError::into_error)?;
+                    crate::data::source::reserve_source(&mut fitted, 1)?;
+                    fitted.push(plan);
+                } else {
+                    size = size.max(appearance.theme.get_font_size());
+                }
+            }
+            crate::layout::text::font_fit::uniform(theme, &mut fitted, &fit::ROOT_SCOPE)
+                .map_err(fit::PlanError::into_error)?;
+            for plan in fitted {
+                if !plan.lines.is_empty() {
+                    size = size.max(plan.style.font_size);
+                }
+            }
+        }
+        Ok(if size > 0. { size } else { default })
     }
 
     pub(crate) fn outside_gap(
         descriptor: &PreparedGuide,
-        theme: &crate::theme::ResolvedTheme,
+        theme: &crate::text::TextRequestContext<'_, '_>,
     ) -> Result<f64, Error> {
         theme
             .legend
-            .outside_gap_pixels(Self::label_size(descriptor, theme))
+            .outside_gap_pixels(Self::label_size(descriptor, theme)?)
     }
 
     pub(crate) fn shared_gap(
         descriptor: &PreparedGuide,
-        theme: &crate::theme::ResolvedTheme,
+        theme: &crate::text::TextRequestContext<'_, '_>,
     ) -> Result<f64, Error> {
         theme
             .legend
-            .shared_gap_pixels(Self::label_size(descriptor, theme))
+            .shared_gap_pixels(Self::label_size(descriptor, theme)?)
     }
 
     fn allocation_metrics(
@@ -670,7 +704,7 @@ impl Legend {
         theme: &crate::text::TextRequestContext<'_, '_>,
         placement: GuidePlacement,
     ) -> Result<(LegendMetrics, (f64, f64)), Error> {
-        let label_size = Self::label_size(descriptor, theme);
+        let label_size = Self::label_size(descriptor, theme)?;
         let mut metrics = LegendMetrics::from_theme(theme, label_size, placement)?;
         let inset = descriptor
             .continuous()
@@ -947,6 +981,11 @@ impl Legend {
         bounds: LegendBox,
         mut emit: impl FnMut(LegendCall) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        // A hidden occurrence owns no glyphs and has no admitted font pair.
+        let mut emit = |call| match &call {
+            LegendCall::Text(text) if text.plan.lines.is_empty() => Ok(()),
+            _ => emit(call),
+        };
         let m = &self.metrics;
         let (x, y) = bounds.anchor();
         if let Some((frame, style)) = m.background(
@@ -982,17 +1021,21 @@ impl Legend {
                 entry.key.visit_calls(m, translate(slot.key), &mut emit)?;
                 let label = slot.block.plan();
                 let (offset, anchor) = label_anchor(label)?;
-                let x = slot.label[0]
+                let anchor_x = slot.label[0]
                     .checked_add(offset)
                     .ok_or_else(|| Error::Render("legend label anchor overflow".into()))?;
                 let placement = crate::layout::text::placement::resolve(
-                    PlannedTextPlacement::baseline(translate([x, slot.label[1]]), anchor, 0.0),
+                    PlannedTextPlacement::baseline(
+                        translate([anchor_x, slot.label[1]]),
+                        anchor,
+                        0.0,
+                    ),
                     label,
                     None,
                 )?;
                 emit(LegendCall::Text(crate::render::backend::PlacedText {
                     placement,
-                    plan: label.clone(),
+                    plan: label.clone().translate_paint_region(x, y),
                 }))?;
             }
             if let Some(color) = &layout.color {
@@ -1012,7 +1055,7 @@ impl Legend {
 }
 
 fn label_anchor(plan: &crate::layout::ResolvedTextPlan) -> Result<(i64, TextAnchor), Error> {
-    Ok(match plan.style.alignment {
+    let (offset, anchor) = match plan.style.alignment {
         crate::layout::PhysicalTextAlignment::Start => (0, TextAnchor::Start),
         crate::layout::PhysicalTextAlignment::Center => (
             crate::render::backend::nearest_even_text_half(plan.width_quanta)
@@ -1020,5 +1063,13 @@ fn label_anchor(plan: &crate::layout::ResolvedTextPlan) -> Result<(i64, TextAnch
             TextAnchor::Middle,
         ),
         crate::layout::PhysicalTextAlignment::End => (plan.width_quanta, TextAnchor::End),
-    })
+    };
+    // Keep the rotated box, rather than its original baseline, on the
+    // left edge of the allocated column. Offsets still apply at placement.
+    let offset = if let Some(bounds) = crate::layout::text::placement::rotation_origin(plan)? {
+        crate::layout::kernel::ceil_spatial_quanta(-bounds.x0)?
+    } else {
+        offset
+    };
+    Ok((offset, anchor))
 }

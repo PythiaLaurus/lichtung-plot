@@ -33,7 +33,10 @@ impl GuidedPreference {
         crate::decorations::legend::Legend::natural_preference(&self.descriptor, theme)
     }
 
-    pub(crate) fn gap(&self, theme: &crate::theme::ResolvedTheme) -> Result<f64, Error> {
+    pub(crate) fn gap(
+        &self,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+    ) -> Result<f64, Error> {
         Legend::outside_gap(&self.descriptor, theme)
     }
 

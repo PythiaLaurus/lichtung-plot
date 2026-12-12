@@ -233,7 +233,6 @@ pub(crate) struct GuideSourceKey {
     pub(crate) identity: GuideEntryIdentity,
     pub(crate) key: ResolvedGuideKey,
     pub(super) mapping: SourceMapping,
-    pub(super) authored_label: Option<crate::Text>,
     pub(super) layer_slot: crate::elements::LayerSlot,
     pub(super) source_labels: Option<crate::formatting::Labels>,
     pub(super) prevalidated: bool,
@@ -244,7 +243,6 @@ impl GuideSourceKey {
         Self {
             identity,
             key: ResolvedGuideKey::default(),
-            authored_label: None,
             layer_slot: crate::elements::LayerSlot::Primary,
             source_labels: None,
             prevalidated: false,
@@ -327,10 +325,9 @@ impl GuideSourceKey {
         source_index: usize,
     ) -> Result<Self> {
         let mut key = Self::new(
-            GuideEntryIdentity::supplemental(text.as_str())?,
+            GuideEntryIdentity::supplemental(text)?,
             GuideEncoding::SupplementalLayer,
         );
-        key.authored_label = Some(text.try_copy()?);
         key.layer_slot = crate::elements::LayerSlot::Added(source_index);
         key.mapping.layer_label_context = Some(context);
         Ok(key)

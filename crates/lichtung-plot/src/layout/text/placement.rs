@@ -14,7 +14,7 @@ use crate::{
 // With no explicit anchor the role owns the reference point. Place the
 // rotated footprint in its reserved band; don't rotate a first baseline
 // already aligned to the unrotated top. Offsets apply only at placement.
-fn rotation_origin(text: &ResolvedTextPlan) -> Result<Option<PixelRect>, Error> {
+pub(crate) fn rotation_origin(text: &ResolvedTextPlan) -> Result<Option<PixelRect>, Error> {
     let Some(rotation) = text.selected_rotation.filter(|r| r.get_degrees() != 0.) else {
         return Ok(None);
     };

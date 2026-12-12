@@ -1710,30 +1710,31 @@ impl PlotDescription {
         mut visit: impl FnMut(&crate::Text, &str) -> crate::Result<()>,
     ) -> Result<(), Error> {
         let payload = &self.payload;
+        let mut authored = |text: &crate::Text, role: &str| {
+            if literal_prose {
+                visit(text, role)
+            } else {
+                text.validate_content(role)
+            }
+        };
         for (value, role) in [
             (&self.title, "plot title"),
             (&self.subtitle, "plot subtitle"),
             (&payload.caption, "plot caption"),
             (&payload.x_label, "x-axis title"),
             (&payload.y_label, "y-axis title"),
+            (&payload.raincloud_hue_label, "raincloud hue guide title"),
         ] {
             if value.is_provided() {
-                if literal_prose {
-                    visit(value, role)?;
-                } else {
-                    value.validate_content(role)?;
-                }
+                authored(value, role)?;
             }
         }
-        for (value, role) in [
-            (&payload.color_label, "color guide title"),
-            (&payload.raincloud_hue_label, "raincloud hue guide title"),
-            (&payload.point_size_label, "point-size guide title"),
-            (&payload.line_width_label, "line-width guide title"),
-        ] {
-            if value.is_provided() {
-                visit(value, role)?;
-            }
+        if let Some(text) = payload
+            .color_label
+            .provided()
+            .filter(|_| self.point_color_spec().is_none())
+        {
+            authored(text, "color guide title")?;
         }
         for (options, role) in payload
             .secondary_axes
@@ -1753,16 +1754,32 @@ impl PlotDescription {
             )
         {
             if let Some(text) = &options.label {
-                if literal_prose {
-                    visit(text, role)?;
-                } else {
-                    text.validate_content(role)?;
-                }
+                authored(text, role)?;
             }
         }
         for layer in &payload.point_layers {
             if let Some(text) = layer.legend_content() {
-                visit(text, "point layer legend label")?;
+                authored(text, "point layer legend label")?;
+            }
+        }
+        for entry in &payload.added_layers {
+            if let crate::elements::LayerKey::Label(text) = entry.content.layer_key() {
+                authored(text, "layer key")?;
+            }
+        }
+        if let Some(text) = payload
+            .color_label
+            .provided()
+            .filter(|_| self.point_color_spec().is_some())
+        {
+            visit(text, "color guide title")?;
+        }
+        for (value, role) in [
+            (&payload.point_size_label, "point-size guide title"),
+            (&payload.line_width_label, "line-width guide title"),
+        ] {
+            if value.is_provided() {
+                visit(value, role)?;
             }
         }
         for annotation in &payload.panel_text_annotations {
@@ -1776,9 +1793,6 @@ impl PlotDescription {
             visit(labels.get_terminal(), "waterfall terminal label")?;
         }
         for entry in &payload.added_layers {
-            if let crate::elements::LayerKey::Label(text) = entry.content.layer_key() {
-                visit(text, "layer key")?;
-            }
             if let Some(layer) = entry.as_authored() {
                 for element in &layer.elements {
                     visit_element_text(element, &mut visit)?;
@@ -1983,7 +1997,7 @@ impl PlotDescription {
         policy: Option<&crate::formatting::Labels>,
     ) -> Result<crate::Text, Error> {
         if let Some(label) = self.payload.color_label.provided() {
-            label.required_source("color guide title")?;
+            label.validate_content("color guide title")?;
             label.try_copy()
         } else if let Some(values) = self.color_values() {
             policy

@@ -250,3 +250,16 @@ fn column_domains_reject_misalignment_missing_values_and_incomplete_hue() {
     std::sync::Arc::make_mut(&mut raincloud.data).q1 = NumericValues::new("q1", [-1.0]);
     assert!(matches!(raincloud.membership(), Err(Error::Data(_))));
 }
+
+#[test]
+fn raincloud_hue_title_is_authored_prose() -> crate::Result<()> {
+    let plot = crate::Plot::raincloud(crate::plots::RaincloudInput::geometry(raincloud()))
+        .hue_label(crate::Text::math(r"\frac{1}{2}").alt_text("cohort ratio"));
+    assert!(plot.get_recipe().is_err());
+    let output = plot.render()?;
+    let visible = output.encode(crate::output::Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&visible).unwrap();
+    assert_eq!(svg.matches("aria-label=\"cohort ratio\"").count(), 1);
+    assert!(!svg.contains("\\frac"));
+    Ok(())
+}
