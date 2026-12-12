@@ -19,7 +19,8 @@
   (Python: `math_breaks`). Set `MathDirection` (Python: `math_direction`)
   independently of paragraph direction. Plain strings remain literal.
 - Use rich text and formulas in Plot and Canvas titles, subtitles and
-  captions. Preserve-text SVG keeps selectable tokens where representable
+  captions, Canvas headers and row titles, and both fields of a TextPanel.
+  Preserve-text SVG keeps selectable tokens where representable
   and identifies any glyph assembly that requires outlined SVG or PNG.
 - Opt into `TimeFormat::concise()` (Python: `TimeFormat.concise()`) for
   generated date and instant ticks. Share date and zone context in a measured

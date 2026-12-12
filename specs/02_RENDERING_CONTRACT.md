@@ -292,7 +292,8 @@ carry no local instructions. Text optionally retains
 one complete exact TextTheme and one whole TextLayout request. Its alignment edit
 uses shared TextAlignment. TextLayout defaults leave alignment unspecified, while
 an explicitly supplied default request remains distinguishable from omission.
-TextPanel's existing title/body readers borrow the source as `&str`.
+TextPanel's `title()` and `body()` borrow the source projection as `&str`.
+Use `get_title()` and `get_body()` to borrow the complete declarations.
 
 Prose, x/y-title and color-guide-title setters replace source in call order. Omitted incoming
 style/layout preserves the slot's earlier instructions; a present style replaces the complete appearance,
@@ -580,8 +581,9 @@ fonts but loses selectable/searchable/editable text. `svg_preserve_text` keeps
 canonical accessible text, selected line structure and validated CSS stack,
 without embedding fonts. Conversion never relayouts or changes the scene.
 
-Plot and Canvas titles, subtitles and captions, including embedded Plot
-headings, freeze the selected runs, mathematical boxes, decorations and rules.
+Plot and Canvas headings and captions, TextPanel titles and bodies, Canvas
+headers and row titles freeze the selected runs, mathematical boxes,
+decorations and rules.
 Preserve-text SVG emits positioned text in logical order for representable
 tokens; fraction bars and other rules stay geometry. Each block carries its
 logical reading once, with explicit descriptions replacing the corresponding

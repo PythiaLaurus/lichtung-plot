@@ -115,6 +115,11 @@ TextRun::Math(r"\frac{12}{34}".into())]).alt_text("twelve over thirty-four"))`
 places the fraction beside the word. The description covers the whole title.
 The title role supplies the base style unless you set one on the label.
 
+You can also pass a `Text` to either field of `TextPanel::new`, or to
+`column_header`, `row_header` and `row_title` on a Canvas. A header spanning
+two columns uses their combined width. A panel body wraps within its own
+cell. Use `panel.get_body()` to reuse the formula and its styling elsewhere.
+
 Render once. A preserve-text SVG keeps the numerator and denominator as
 separately positioned text and the bar as a shape. If a tall delimiter needs
 several joined glyphs, preserve-text export reports the token it cannot
