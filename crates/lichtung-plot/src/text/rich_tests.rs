@@ -361,3 +361,86 @@ fn real_owner_slots_retain_trees_and_refuse_lossy_string_consumers() -> Result<(
     assert!(canvas.get_recipe().is_err());
     Ok(())
 }
+
+#[test]
+fn html_paragraphs_separate_neighbours_and_map_breaks_to_actual_tags() -> Result<()> {
+    for syntax in [TextSyntax::Html, TextSyntax::Markdown] {
+        for (source, expected) in [
+            ("X<p>A</p>Y", "X\nA\nY"),
+            ("<p>A</p><b>B</b>", "A\nB"),
+            ("<p>A</p>", "A"),
+            ("<b></b><p>A</p><i></i>", "A"),
+            ("<p>A</p><b></b><p>B</p>", "A\nB"),
+            ("<p>A</p><p>B</p>", "A\nB"),
+            ("X<p></p>Y", "X\n\nY"),
+            ("<p>A</p><p></p><p>B</p>", "A\n\nB"),
+            ("<p>A</p>\r\n<p>B</p>", "A\r\nB"),
+            ("<p>A</p><br><br/><p>B</p>", "A\n\nB"),
+            ("X<br><p>A</p><br>Y", "X\nA\nY"),
+            ("<b>X<br></b><p>A</p><i><br>Y</i>", "X\nA\nY"),
+        ] {
+            let text = Text::from_markup(source, syntax)?;
+            assert_eq!(text.as_str(), source);
+            let projected = Text::runs(text.parts().to_vec());
+            assert_eq!(projected.as_str(), expected, "{syntax:?}: {source:?}");
+        }
+        let raw = "水<P >α</P >β<p>γ</p><p>δ</p><br>";
+        let text = Text::from_markup(raw, syntax)?;
+        for (index, tag) in [
+            (1, "<P >"),
+            (3, "</P >"),
+            (5, "<p>"),
+            (7, "<p>"),
+            (9, "<br>"),
+        ] {
+            assert_eq!(text.parts()[index].get_source(), Some("\n"));
+            let span = text.get_character_span([index], 0).unwrap();
+            assert_eq!(Some(span), text.get_markup_span([index]));
+            assert_eq!(&raw[span.start()..span.end()], tag);
+        }
+        let raw = "<p>A</p>\r\n<p>B</p>";
+        let text = Text::from_markup(raw, syntax)?;
+        for byte in [0, 1] {
+            let span = text.get_character_span([1], byte).unwrap();
+            assert_eq!(span.start(), raw.find('\r').unwrap() + byte);
+            assert_eq!(span.end(), span.start() + 1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn quoted_css_separators_preserve_family_names_and_following_diagnostic_offsets() -> Result<()> {
+    for syntax in [TextSyntax::Html, TextSyntax::Markdown] {
+        for (attribute, name) in [
+            (r#"'font-family: "A; B"; color: #123'"#, "A; B"),
+            (
+                r#""font-family: '甲; 乙, 丙', serif; color: #123""#,
+                "甲; 乙, 丙",
+            ),
+            ("'font-family: &quot;A; B&quot;; color: #123'", "A; B"),
+            ("'font-family: &quot;水&#59; δ&quot;; color: #123'", "水; δ"),
+        ] {
+            let raw = format!("<span style={attribute}>foo</span>");
+            let text = Text::from_markup(raw, syntax)?;
+            let style = text.parts()[0].get_style().unwrap();
+            assert_eq!(style.get_family().unwrap().families()[0].name(), Some(name));
+            assert_eq!(style.get_color(), Some(Color::rgb(17, 34, 51)));
+        }
+        let raw = "前<span style='font-family: &quot;水; δ&quot;; 未知:bad; color:red'>x</span>";
+        let Error::Data(error) = Text::from_markup(raw, syntax).unwrap_err() else {
+            panic!()
+        };
+        let DiagnosticKind::Parse { span, .. } = error.kind() else {
+            panic!()
+        };
+        assert_eq!(&raw[span.start()..span.end()], "未知:bad");
+        assert_eq!(span.column(), raw[..span.start()].chars().count() + 1);
+        assert!(Text::from_markup(
+            r#"<span style='font-family:"A;B; color:red'>x</span>"#,
+            syntax
+        )
+        .is_err());
+    }
+    Ok(())
+}

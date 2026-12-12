@@ -24,6 +24,7 @@ impl Builder<'_> {
                 "Markdown reference definitions are unsupported",
             ));
         }
+        let mut paragraphs = super::html::Paragraphs::default();
         let mut last = 0;
         let mut events = parser.into_offset_iter().peekable();
         while let Some((event, mut span)) = events.next() {
@@ -66,7 +67,7 @@ impl Builder<'_> {
                         span.start = last;
                     }
                     last = span.end;
-                    self.html(span)?;
+                    self.html_fragment(span, &mut paragraphs)?;
                 }
                 Event::Text(value) if source[span.clone()] == *value => {
                     self.consume_escape(&mut span, last)?;
@@ -101,7 +102,7 @@ impl Builder<'_> {
         if last < source.len() {
             self.literal(&source[last..], last..source.len())?;
         }
-        Ok(())
+        paragraphs.finish(self)
     }
 
     fn consume_escape(&mut self, span: &mut Span, last: usize) -> Result<()> {

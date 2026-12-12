@@ -4,10 +4,72 @@ use super::{
     code_style, Builder, FontFamily, FontStack, FontStyle, Group, Input, Literal, Span, Tag,
     TextRunStyle, TextWeight,
 };
-use crate::{Color, Result};
+use crate::{text::is_nonrendering_mandatory_break, Color, Result, TextRun};
+
+// HTML can arrive in separate Markdown events. Keep each paragraph edge
+// until both neighbours are known, without committing a trailing newline.
+#[derive(Default)]
+pub(super) struct Paragraphs(Vec<Paragraph>);
+
+struct Paragraph {
+    index: usize,
+    open: Span,
+    close: Span,
+}
+
+impl Paragraphs {
+    pub(super) fn finish(self, builder: &mut Builder<'_>) -> Result<()> {
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        let mut paragraphs = self.0.into_iter().peekable();
+        let mut pending = None;
+        let mut needs_break = false;
+        for (index, node) in std::mem::take(&mut builder.root).into_iter().enumerate() {
+            let paragraph = paragraphs.next_if(|p| p.index == index);
+            let first = edge(&node.0, true);
+            // Empty inline groups are transparent. An authored empty paragraph
+            // still takes its own line between neighbouring blocks.
+            if first.is_some() || paragraph.is_some() {
+                // Adjacent paragraphs share a boundary at the second <p>.
+                if let Some(tag) = paragraph.as_ref().map(|p| p.open.clone()).or(pending) {
+                    if needs_break && !first.is_some_and(is_nonrendering_mandatory_break) {
+                        builder.literal("\n", tag)?;
+                    }
+                }
+                pending = paragraph.map(|p| p.close);
+                needs_break = !edge(&node.0, false).is_some_and(is_nonrendering_mandatory_break);
+            }
+            builder.root.push(node);
+        }
+        Ok(())
+    }
+}
+
+fn edge(run: &TextRun, first: bool) -> Option<char> {
+    if let Some(text) = run.get_source() {
+        return if first {
+            text.chars().next()
+        } else {
+            text.chars().next_back()
+        };
+    }
+    let mut chars = run.children().iter().filter_map(|child| edge(child, first));
+    if first {
+        chars.next()
+    } else {
+        chars.next_back()
+    }
+}
 
 impl Builder<'_> {
     pub(super) fn html(&mut self, range: Span) -> Result<()> {
+        let mut paragraphs = Paragraphs::default();
+        self.html_fragment(range, &mut paragraphs)?;
+        paragraphs.finish(self)
+    }
+
+    pub(super) fn html_fragment(&mut self, range: Span, paragraphs: &mut Paragraphs) -> Result<()> {
         let source = self.input.source;
         let mut pos = range.start;
         while pos < range.end {
@@ -56,6 +118,13 @@ impl Builder<'_> {
             let span = pos..cursor.pos;
             pos = cursor.pos;
             if closing {
+                if let ("p", Some(frame)) = (name.as_str(), self.stack.last()) {
+                    paragraphs.0.push(Paragraph {
+                        index: self.root.len(),
+                        open: frame.open.clone(),
+                        close: span.clone(),
+                    });
+                }
                 self.close(&Tag::Html(name), span)?;
                 continue;
             }
@@ -70,9 +139,6 @@ impl Builder<'_> {
                         return Err(self
                             .input
                             .error(span, "paragraph must be a top-level element"));
-                    }
-                    if !self.root.is_empty() {
-                        self.literal("\n", span.clone())?;
                     }
                     Group::Span(None)
                 }
@@ -209,7 +275,19 @@ impl Input<'_> {
         let decoded = self.html_text(range.clone())?;
         let mut cursor = 0;
         let mut names = Vec::new();
-        let mut fields = decoded.value.split(';').peekable();
+        let mut quote = None;
+        let mut fields = decoded
+            .value
+            .split(|ch| {
+                match quote {
+                    Some(open) if open == ch => quote = None,
+                    None if matches!(ch, '\'' | '"') => quote = Some(ch),
+                    None if ch == ';' => return true,
+                    _ => {}
+                }
+                false
+            })
+            .peekable();
         while let Some(raw) = fields.next() {
             let field = raw.trim();
             if field.is_empty() && fields.peek().is_none() {
