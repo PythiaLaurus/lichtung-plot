@@ -9,6 +9,7 @@ pub use crate::spec::TextWeight;
 
 mod fit;
 mod markup;
+pub(crate) mod math;
 #[cfg(test)]
 mod rich_tests;
 mod run;

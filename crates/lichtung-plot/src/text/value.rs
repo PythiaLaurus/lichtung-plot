@@ -56,7 +56,10 @@ struct Content {
 }
 
 fn validate_run(run: &TextRun, path: &mut Vec<usize>, role: &str) -> crate::Result<()> {
-    if run.children().is_empty() {
+    if let TextRun::Math(leaf) = run {
+        leaf.formula()
+            .map_err(|e| e.with_prefix(&format!("{role}, text run {path:?}")))?;
+    } else if run.children().is_empty() {
         if let Some(source) = run.get_source() {
             validate_for(source, role).map_err(|e| e.with_prefix(&format!("text run {path:?}")))?;
         }
@@ -68,6 +71,58 @@ fn validate_run(run: &TextRun, path: &mut Vec<usize>, role: &str) -> crate::Resu
         }
     }
     Ok(())
+}
+
+impl TextRun {
+    /// Read the logical content of this subtree including explicit descriptions.
+    pub fn semantic_text(&self) -> crate::Result<String> {
+        validate_run(self, &mut Vec::new(), "text run semantics")?;
+        let mut text = String::new();
+        self.append_semantics(&mut text)?;
+        Ok(text)
+    }
+
+    fn append_semantics(&self, text: &mut String) -> crate::Result<()> {
+        fn append(out: &mut String, value: &str) -> crate::Result<()> {
+            out.try_reserve(value.len())
+                .map_err(|e| crate::Error::Data(format!("text semantics: {e}").into()))?;
+            out.push_str(value);
+            Ok(())
+        }
+        fn script(out: &mut String, prefix: &str, value: Option<&TextRun>) -> crate::Result<()> {
+            if let Some(value) = value {
+                append(out, prefix)?;
+                value.append_semantics(out)?;
+                append(out, ")")?;
+            }
+            Ok(())
+        }
+        crate::operation::check()?;
+        if let Some(alt) = self.get_alt_text() {
+            return append(text, alt);
+        }
+        match self {
+            Self::Plain(_) => append(text, self.get_source().expect("plain source"))?,
+            Self::Math(run) => append(text, &run.formula()?.linear()?)?,
+            Self::Subscript(_) => script(text, "_(", self.children().first())?,
+            Self::Superscript(_) => script(text, "^(", self.children().first())?,
+            Self::Scripts(_) => {
+                script(text, "left_sub(", self.get_left_subscript())?;
+                script(text, "left_sup(", self.get_left_superscript())?;
+                self.get_base()
+                    .expect("scripts have a base")
+                    .append_semantics(text)?;
+                script(text, "_(", self.get_subscript())?;
+                script(text, "^(", self.get_superscript())?;
+            }
+            Self::Span(_) => {
+                for child in self.children() {
+                    child.append_semantics(text)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Content {
@@ -209,6 +264,56 @@ impl Text {
             [one] => one.get_math_style(),
             _ => None,
         }
+    }
+
+    /// Replace the local macro table on all native formulas in this text.
+    /// Each replacement is a sequence of tokens with optional `#1` through
+    /// `#9` parameters. A changed table invalidates dependent descriptions.
+    ///
+    /// ```
+    /// # use lichtung_plot::Text;
+    /// let formula = Text::math(r"\ratio{a}{b}")
+    ///     .math_macros([(r"\ratio", r"\frac{#1}{#2}")])?;
+    /// assert_eq!(formula.semantic_text()?, "(a)/(b)");
+    /// # Ok::<(), lichtung_plot::Error>(())
+    /// ```
+    pub fn math_macros<K: Into<String>, V: Into<String>>(
+        mut self,
+        definitions: impl IntoIterator<Item = (K, V)>,
+    ) -> crate::Result<Self> {
+        let Some(content) = &mut self.content else {
+            return Err(crate::Error::Data(
+                "cannot set macros on absent text".into(),
+            ));
+        };
+        let content = Arc::make_mut(content);
+        if TextRun::apply_macros(&mut content.parts, definitions)? {
+            content.alt = None;
+            content.refresh_projection();
+        }
+        Ok(self)
+    }
+
+    /// Inspect the definitions of a single native formula.
+    pub fn get_math_macros(&self) -> Option<&[(String, String)]> {
+        match self.parts() {
+            [one] => one.get_math_macros(),
+            _ => None,
+        }
+    }
+
+    /// Read logical content in declaration order. Descriptions supersede
+    /// their covered subtree only after validating every formula.
+    pub fn semantic_text(&self) -> crate::Result<String> {
+        self.validate_content("text semantics")?;
+        if let Some(alt) = self.get_alt_text() {
+            return crate::data::source::copy_source_string(alt);
+        }
+        let mut text = String::new();
+        for run in self.parts() {
+            run.append_semantics(&mut text)?;
+        }
+        Ok(text)
     }
 
     /// Supply an independent description for this complete block.
@@ -455,6 +560,7 @@ impl Text {
                 || self.get_markup_source().is_some()
                 || !matches!(self.parts(), [run @ TextRun::Plain(_)] if run.get_style().is_none() && run.get_alt_text().is_none()))
         {
+            self.validate_content(role)?;
             return Err(crate::Error::Data(
                 format!("{role}: a literal string cannot represent this rich text declaration")
                     .into(),

@@ -5,7 +5,7 @@ use super::{
     TextWeight,
 };
 use crate::{
-    errors::{parse_error, TextSpan},
+    errors::{parse_error, DiagnosticKind, TextSpan},
     Error, Result,
 };
 use std::ops::Range;
@@ -111,21 +111,6 @@ impl Literal {
     }
 }
 
-fn formula(source: &str, body: Span, span: Span) -> Located {
-    Located(
-        TextRun::Math(source[body.clone()].into()),
-        Location {
-            span,
-            pieces: vec![Piece {
-                offset: 0,
-                input: body,
-                verbatim: true,
-            }],
-            children: Vec::new(),
-        },
-    )
-}
-
 #[derive(Clone, Copy)]
 struct Input<'a> {
     source: &'a str,
@@ -133,6 +118,44 @@ struct Input<'a> {
 }
 
 impl Input<'_> {
+    fn formula(self, body: Span, span: Span, index: usize) -> Result<Located> {
+        let syntax = if self.syntax == TextSyntax::Mathtext {
+            TextSyntax::Math
+        } else {
+            self.syntax
+        };
+        let run = TextRun::import_formula(&self.source[body.clone()], syntax).map_err(|err| {
+            // Parse an independent leaf, but locate import failures against
+            // the complete original document, including prior delimiters.
+            let prefix = format!("text run [{index}]");
+            if self.syntax == TextSyntax::Mathtext {
+                if let Error::Data(d) = &err {
+                    if let DiagnosticKind::Parse { span, .. } = d.kind() {
+                        return self
+                            .error(
+                                body.start + span.start()..body.start + span.end(),
+                                d.message(),
+                            )
+                            .with_prefix(&prefix);
+                    }
+                }
+            }
+            err.with_prefix(&prefix)
+        })?;
+        Ok(Located(
+            run,
+            Location {
+                span,
+                pieces: vec![Piece {
+                    offset: 0,
+                    input: body,
+                    verbatim: true,
+                }],
+                children: Vec::new(),
+            },
+        ))
+    }
+
     fn error(self, span: Span, message: impl Into<String>) -> Error {
         parse_error(
             self.syntax.as_str(),
@@ -166,7 +189,7 @@ impl Input<'_> {
                         cursor = i + 1;
                     }
                 } else if let Some(left) = opening.take() {
-                    nodes.push(formula(s, left + 1..i, left..i + 1));
+                    nodes.push(self.formula(left + 1..i, left..i + 1, nodes.len())?);
                     start = i + 1;
                     cursor = start;
                 } else {
@@ -199,11 +222,17 @@ pub(super) fn parse(source: String, syntax: TextSyntax) -> Result<(Vec<TextRun>,
         source: &source,
         syntax,
     };
-    if let Err(e) = super::validate(&source) {
-        return Err(input.error(e.start..e.end, e.to_string()));
+    // XML permits indentation between elements. Validate actual decoded
+    // token text, rather than treating markup whitespace as a visible run.
+    if syntax != TextSyntax::Mathml {
+        if let Err(e) = super::validate(&source) {
+            return Err(input.error(e.start..e.end, e.to_string()));
+        }
     }
     let nodes = match syntax {
-        TextSyntax::Math => vec![formula(&source, 0..source.len(), 0..source.len())],
+        TextSyntax::Math | TextSyntax::Mathml => {
+            vec![input.formula(0..source.len(), 0..source.len(), 0)?]
+        }
         TextSyntax::Mathtext => input.mathtext()?,
         TextSyntax::Markdown | TextSyntax::Html => {
             let mut builder = Builder {

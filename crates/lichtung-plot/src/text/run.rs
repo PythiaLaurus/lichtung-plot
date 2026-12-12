@@ -1,7 +1,8 @@
 //! Typed declaration payloads prevent invalid script arity.
 
-use super::TextRunStyle;
-use std::sync::Arc;
+use super::{math, TextRunStyle};
+use crate::{Error, Result};
+use std::sync::{Arc, OnceLock};
 
 /// Explicit input grammar. Ordinary strings never request a parser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,6 +11,8 @@ pub enum TextSyntax {
     Math,
     /// Literal text with dollar-delimited formulas.
     Mathtext,
+    /// One Presentation MathML expression.
+    Mathml,
     /// Static inline Markdown.
     Markdown,
     /// Static HTML fragments.
@@ -22,6 +25,7 @@ impl TextSyntax {
         match self {
             Self::Math => "math",
             Self::Mathtext => "mathtext",
+            Self::Mathml => "mathml",
             Self::Markdown => "markdown",
             Self::Html => "html",
         }
@@ -65,11 +69,106 @@ impl<T> Run<T> {
 }
 
 /// The source of one independent formula declaration.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct MathSource {
-    pub(super) source: String,
-    pub(super) syntax: TextSyntax,
-    pub(super) style: MathStyle,
+    source: Arc<str>,
+    syntax: TextSyntax,
+    style: MathStyle,
+    macros: Macros,
+    parsed: Arc<OnceLock<math::Formula>>,
+}
+
+type Macros = Arc<[(String, String)]>;
+
+// Parsing does not edit a declaration. A clone used by a different owner
+// can populate the cache without changing equality or debug output.
+impl PartialEq for MathSource {
+    fn eq(&self, other: &Self) -> bool {
+        self.style == other.style && self.same_formula(other)
+    }
+}
+
+impl Eq for MathSource {}
+
+impl std::fmt::Debug for MathSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MathSource")
+            .field("source", &self.source)
+            .field("syntax", &self.syntax)
+            .field("style", &self.style)
+            .field("macros", &self.macros)
+            .finish_non_exhaustive()
+    }
+}
+
+impl MathSource {
+    fn new(source: Arc<str>, syntax: TextSyntax) -> Self {
+        Self {
+            source,
+            syntax,
+            style: MathStyle::Inline,
+            macros: Arc::default(),
+            parsed: Arc::default(),
+        }
+    }
+
+    fn same_formula(&self, other: &Self) -> bool {
+        self.syntax == other.syntax && self.source == other.source && self.macros == other.macros
+    }
+}
+
+fn macro_scope<K: Into<String>, V: Into<String>>(
+    definitions: impl IntoIterator<Item = (K, V)>,
+) -> Result<Macros> {
+    let mut macros = crate::data::source::collect_source(
+        definitions
+            .into_iter()
+            .map(|(key, value)| Ok((key.into(), value.into()))),
+    )?;
+    macros.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    Ok(macros.into())
+}
+
+impl Run<MathSource> {
+    pub(crate) fn formula(&self) -> Result<&math::Formula> {
+        crate::operation::check()?;
+        let leaf = &self.value;
+        if let Some(tree) = leaf.parsed.get() {
+            return Ok(tree);
+        }
+        // No locks around the parser or host interrupt checks. Only a
+        // complete success is shared; cancellation and errors are retryable.
+        let tree = match leaf.syntax {
+            TextSyntax::Math => math::parse(leaf.source.clone(), &leaf.macros)?,
+            TextSyntax::Mathml => math::parse_mathml(leaf.source.clone())?,
+            _ => unreachable!("only formula grammars construct MathSource"),
+        };
+        Ok(leaf.parsed.get_or_init(|| tree))
+    }
+
+    /// Replace this formula's local macro definitions and validate the result.
+    pub fn math_macros<K: Into<String>, V: Into<String>>(
+        mut self,
+        definitions: impl IntoIterator<Item = (K, V)>,
+    ) -> Result<Self> {
+        self.bind_macros(&macro_scope(definitions)?)?;
+        Ok(self)
+    }
+
+    fn bind_macros(&mut self, macros: &Macros) -> Result<bool> {
+        if self.value.syntax != TextSyntax::Math {
+            return Err(Error::Data("only native math accepts token macros".into()));
+        }
+        let changed = self.value.macros != *macros;
+        if changed {
+            let leaf = Arc::make_mut(&mut self.value);
+            leaf.macros = macros.clone();
+            leaf.parsed = Arc::default();
+            self.attributes.alt = None;
+        }
+        self.formula()?;
+        Ok(changed)
+    }
 }
 
 /// A base followed by only the scripts actually supplied.
@@ -130,11 +229,7 @@ impl From<String> for Run<String> {
 }
 impl From<String> for Run<MathSource> {
     fn from(source: String) -> Self {
-        Self::new(MathSource {
-            source,
-            syntax: TextSyntax::Math,
-            style: MathStyle::Inline,
-        })
+        Self::new(MathSource::new(source.into(), TextSyntax::Math))
     }
 }
 impl From<TextRun> for Run<TextRun> {
@@ -179,6 +274,14 @@ macro_rules! scripts {
 }
 
 impl TextRun {
+    pub(super) fn import_formula(source: &str, syntax: TextSyntax) -> Result<Self> {
+        let mut run = Run::new(MathSource::new(source.into(), syntax));
+        if let Some(style) = run.formula()?.initial_style {
+            Arc::make_mut(&mut run.value).style = style;
+        }
+        Ok(Self::Math(run))
+    }
+
     /// Group zero or more actual declaration children.
     pub fn span(children: Vec<Self>) -> Self {
         Self::Span(Run::new(children))
@@ -282,6 +385,64 @@ impl TextRun {
         }
     }
 
+    /// Replace the local token macros of native formulas in this subtree.
+    /// Parameters in replacement bodies are numbered `#1` through `#9`.
+    pub fn math_macros<K: Into<String>, V: Into<String>>(
+        mut self,
+        definitions: impl IntoIterator<Item = (K, V)>,
+    ) -> Result<Self> {
+        Self::apply_macros(std::slice::from_mut(&mut self), definitions)?;
+        Ok(self)
+    }
+
+    /// Borrow the native formula's local definitions in control-word order.
+    pub fn get_math_macros(&self) -> Option<&[(String, String)]> {
+        match self {
+            Self::Math(run) if run.value.syntax == TextSyntax::Math => Some(&run.value.macros),
+            _ => None,
+        }
+    }
+
+    pub(super) fn apply_macros<K: Into<String>, V: Into<String>>(
+        runs: &mut [Self],
+        definitions: impl IntoIterator<Item = (K, V)>,
+    ) -> Result<bool> {
+        let macros = macro_scope(definitions)?;
+        let mut found = false;
+        let changed = Self::bind_macros(runs, &macros, &mut Vec::new(), &mut found)?;
+        if !found {
+            return Err(Error::Data(
+                "math_macros requires a native math formula".into(),
+            ));
+        }
+        Ok(changed)
+    }
+
+    fn bind_macros(
+        runs: &mut [Self],
+        macros: &Macros,
+        path: &mut Vec<usize>,
+        found: &mut bool,
+    ) -> Result<bool> {
+        let mut changed = false;
+        for (index, run) in runs.iter_mut().enumerate() {
+            path.push(index);
+            if let Self::Math(leaf) = run {
+                if leaf.value.syntax == TextSyntax::Math {
+                    *found = true;
+                    changed |= leaf
+                        .bind_macros(macros)
+                        .map_err(|e| e.with_prefix(&format!("text run {path:?}")))?;
+                }
+            } else if Self::bind_macros(run.children_mut(), macros, path, found)? {
+                run.invalidate_alt();
+                changed = true;
+            }
+            path.pop();
+        }
+        Ok(changed)
+    }
+
     /// Set the level of formula leaves in this subtree.
     #[must_use]
     pub fn math_style(mut self, style: MathStyle) -> Self {
@@ -347,9 +508,7 @@ impl TextRun {
         }
         match (self, other) {
             (Self::Plain(a), Self::Plain(b)) => return a.value == b.value,
-            (Self::Math(a), Self::Math(b)) => {
-                return a.value.syntax == b.value.syntax && a.value.source == b.value.source
-            }
+            (Self::Math(a), Self::Math(b)) => return a.value.same_formula(&b.value),
             (Self::Scripts(a), Self::Scripts(b)) if a.value.slots != b.value.slots => return false,
             _ if self.kind() != other.kind() => return false,
             _ => {}
