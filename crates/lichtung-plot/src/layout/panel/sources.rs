@@ -18,6 +18,7 @@ const FACTORS: [f64; 4] = [1.0, 2.0, 3.0, 5.0];
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum SourceKind {
     Supplied,
+    Temporal,
     Exact,
     Adaptive(usize),
     Additive(f64),
@@ -44,6 +45,11 @@ impl TickSource {
         ordinal: 0,
         cap: 1,
         precision: None,
+    };
+    /// Generated temporal ticks always carry continuous, origin-relative positions.
+    pub(crate) const TEMPORAL: Self = Self {
+        kind: SourceKind::Temporal,
+        ..Self::EXACT
     };
     pub(crate) const EXACT: Self = Self {
         kind: SourceKind::Exact,
@@ -503,6 +509,7 @@ impl Sources {
                 }
             }
             SourceKind::Supplied
+            | SourceKind::Temporal
             | SourceKind::Exact
             | SourceKind::ExactCount
             | SourceKind::Multiplicative
@@ -838,15 +845,25 @@ pub(crate) fn format_guide_label(value: f64, precision: usize) -> Result<String,
     format_label(value, false, false, precision)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "candidate sources use the same original-index eligibility, measured cell placement and protected group reduction as final axes"
-)]
 pub(super) fn labels_fit(
     ticks: &[AxisTick],
     projection: &Projection,
     side: AxisSide,
     theme: &crate::text::TextRequestContext<'_, '_>,
+) -> Result<bool, Error> {
+    labels_fit_for_source(ticks, projection, side, theme, TickSource::EXACT)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "candidate sources use the same original-index eligibility, measured cell placement and protected group reduction as final axes"
+)]
+pub(crate) fn labels_fit_for_source(
+    ticks: &[AxisTick],
+    projection: &Projection,
+    side: AxisSide,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    source: TickSource,
 ) -> Result<bool, Error> {
     if let Some(crate::text::orientation::Orientation::Automatic(angles)) = theme
         .tick_text_appearance(side)
@@ -869,7 +886,7 @@ pub(super) fn labels_fit(
                 theme: &selected_appearance,
                 ..*theme
             };
-            if labels_fit(ticks, projection, side, &selected)? {
+            if labels_fit_for_source(ticks, projection, side, &selected, source)? {
                 return Ok(true);
             }
         }
@@ -900,7 +917,11 @@ pub(super) fn labels_fit(
                     None,
                 )
                 .map_err(|error| {
-                    Error::from(error).with_prefix("numeric axis candidate text admission")
+                    Error::from(error).with_prefix(match (source.kind, side) {
+                        (SourceKind::Temporal, AxisSide::Bottom) => "x-axis",
+                        (SourceKind::Temporal, AxisSide::Left) => "y-axis",
+                        _ => "numeric axis candidate text admission",
+                    })
                 })?;
         }
     }
@@ -914,7 +935,7 @@ pub(super) fn labels_fit(
     });
     let cells = match super::cells::assign(
         ticks,
-        false,
+        source,
         !allow,
         None,
         &crate::coordinates::CategoryLabelSelection::all(),

@@ -1,7 +1,7 @@
 //! Assigned axis-parallel cells, shared by source fit and frozen axis geometry.
 
 use super::projection::{axis_quanta, projection_key, ratio_position};
-use super::{AxisSide, AxisTick, Projection};
+use super::{AxisSide, AxisTick, Projection, TickSource};
 use crate::layout::fit::{FitKind, FitScope, PlanError};
 use crate::layout::kernel::nearest_spatial_quanta;
 use crate::layout::ResolvedTextPlan;
@@ -45,7 +45,8 @@ pub(super) struct LabelCell {
     pub(super) center: f64,
     pub(super) start: f64,
     pub(super) end: f64,
-    pub(super) inward: bool,
+    /// Preferred in-panel bounds for endpoints. Neighbor limits remain hard.
+    pub(super) inward: Option<(f64, f64)>,
 }
 
 impl LabelCell {
@@ -115,8 +116,14 @@ impl LabelCell {
             return Ok(None);
         }
         let mut center = i128::from(nearest_spatial_quanta(self.center)?);
-        if self.inward && !allow {
-            center = center.clamp(minimum, maximum);
+        if let Some((start, end)) = self.inward.filter(|_| !allow) {
+            // Prefer inward placement. If the whole label cannot fit between
+            // panel and midpoint, only its necessary excess enters the gutter.
+            let left =
+                i128::from(nearest_spatial_quanta(start + LABEL_CLEARANCE)?) - i128::from(lower);
+            let right =
+                i128::from(nearest_spatial_quanta(end - LABEL_CLEARANCE)?) - i128::from(upper);
+            center = center.max(left).min(right).clamp(minimum, maximum);
         }
         if !allow && (center < minimum || center > maximum) {
             return Ok(None);
@@ -152,7 +159,7 @@ impl LabelCell {
 )]
 pub(super) fn assign(
     ticks: &[AxisTick],
-    categorical: bool,
+    source: TickSource,
     labels_visible: bool,
     assigned: Option<&[(f64, f64)]>,
     selection: &crate::coordinates::CategoryLabelSelection,
@@ -161,6 +168,12 @@ pub(super) fn assign(
 
     scope: &FitScope,
 ) -> Result<Vec<LabelCell>, PlanError> {
+    let categorical = source == TickSource::SUPPLIED;
+    let reversed = source == TickSource::TEMPORAL
+        && match side {
+            AxisSide::Bottom => projection.x_reversed(),
+            AxisSide::Left => projection.y_reversed(),
+        };
     let panel = projection.panel_box();
     let (origin, end, range) = match side {
         AxisSide::Bottom => (panel.x0, panel.x1, projection.x_range()),
@@ -176,6 +189,7 @@ pub(super) fn assign(
                 "axis position is outside its finite display domain",
             )
         })?;
+        let key = if reversed { u64::MAX - key } else { key };
         let (center, start, end) = if let Some(bounds) = assigned {
             assigned_bounds(bounds, cells.len(), categorical)?
         } else if categorical {
@@ -205,7 +219,7 @@ pub(super) fn assign(
             center,
             start,
             end,
-            inward: false,
+            inward: None,
         });
     }
     if assigned.is_some_and(|bounds| bounds.len() != ticks.len()) {
@@ -221,14 +235,7 @@ pub(super) fn assign(
                 cell.end = (i128::from(origin) + i128::from(span)) as f64 / 1024.0;
             }
         }
-        neighbor_boundaries(
-            &mut cells,
-            ticks,
-            categorical,
-            selection,
-            labels_visible,
-            scope,
-        )?;
+        neighbor_boundaries(&mut cells, ticks, source, selection, labels_visible, scope)?;
     }
     if labels_visible {
         apply_clearance(&mut cells, ticks, categorical, selection, scope)?;
@@ -239,11 +246,12 @@ pub(super) fn assign(
 fn neighbor_boundaries(
     cells: &mut [LabelCell],
     ticks: &[AxisTick],
-    categorical: bool,
+    source: TickSource,
     selection: &crate::coordinates::CategoryLabelSelection,
     labels_visible: bool,
     scope: &FitScope,
 ) -> Result<(), PlanError> {
+    let categorical = source == TickSource::SUPPLIED;
     let mut order = crate::data::source::collect_source((0..ticks.len()).map(Ok))?;
     order.retain(|&index| {
         if categorical {
@@ -291,9 +299,22 @@ fn neighbor_boundaries(
                     )
                     .into());
             }
-            cells[index].start = start_bound;
-            cells[index].end = end_bound;
-            cells[index].inward = !categorical && (ordinal == 0 || end == order.len());
+            let cell = &mut cells[index];
+            if !categorical && (ordinal == 0 || end == order.len()) {
+                cell.inward = Some((cell.start, cell.end));
+            }
+            cell.start = start_bound;
+            cell.end = end_bound;
+            // A generated temporal endpoint can use the other half of
+            // its neighbor interval outside the panel. The frozen axis
+            // reports the actual overhang to the parent, not this allowance.
+            if source == TickSource::TEMPORAL {
+                if ordinal == 0 && end < order.len() {
+                    cell.start = cell.start.min(center - (end_bound - center));
+                } else if ordinal > 0 && end == order.len() {
+                    cell.end = cell.end.max(center + (center - start_bound));
+                }
+            }
         }
         previous = Some(center);
         ordinal = end;

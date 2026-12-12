@@ -1916,7 +1916,7 @@ impl PreparedTemporalAxis {
         span_pixels: f64,
         assigned_extent: (f64, f64),
         policy: Option<&TimeTicks>,
-        max_ticks_hint: usize,
+        mut fits: impl FnMut(&GeneratedTemporalTicks) -> Result<bool>,
     ) -> Result<GeneratedTemporalTicks> {
         let axis_name = match &axis_ref {
             AxisRef::X => "x-axis",
@@ -1930,6 +1930,29 @@ impl PreparedTemporalAxis {
         let span = hi.saturating_sub(lo).max(1);
         let calendar_hint = policy.and_then(TimeTicks::get_calendar_unit);
 
+        let format_set = |positions: &[i128]| -> Result<GeneratedTemporalTicks> {
+            let formatted = format_temporal_tick_set(
+                self.kind,
+                positions,
+                span,
+                zone.as_ref(),
+                explicit_format,
+                self.duration_unit,
+                calendar_hint,
+            )
+            .map_err(|err| err.with_prefix(axis_name))?;
+            let mut ticks = Vec::new();
+            crate::data::source::reserve_source(&mut ticks, positions.len())?;
+            for (&raw, label) in positions.iter().zip(formatted.labels) {
+                let pos = self.to_display(raw)?;
+                ticks.push(crate::layout::AxisTick::new(pos, label));
+            }
+            let context_note = formatted.context_note.map(crate::Text::new);
+            Ok(GeneratedTemporalTicks {
+                ticks,
+                context_note,
+            })
+        };
         let positions: Vec<i128> = match policy.map(|p| &p.kind) {
             Some(TimeTickKind::Function(locator)) => {
                 let lower_val = AxisValue::from_exact_temporal(self.kind, lo)?;
@@ -1983,58 +2006,32 @@ impl PreparedTemporalAxis {
                 elapsed_positions(self.kind, lo, hi, duration.nanoseconds())?
             }
             Some(TimeTickKind::Automatic) | None => {
-                let target = if axis_ref == AxisRef::X
-                    && span_pixels.is_finite()
-                    && !explicit_format.is_some_and(TimeFormat::is_concise)
-                {
-                    let sample = format_temporal_tick(
-                        self.kind,
-                        lo,
-                        span,
-                        zone.as_ref(),
-                        explicit_format.and_then(TimeFormat::get_pattern),
-                        self.duration_unit,
-                    )?;
-                    #[expect(
-                        clippy::cast_precision_loss,
-                        reason = "small formatted tick length used only to bound horizontal tick density"
-                    )]
-                    let per_tick = ((sample.len() as f64) * 11.0 + 28.0).max(80.0);
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "clamped positive horizontal tick count"
-                    )]
-                    let fit = (span_pixels.max(0.0) / per_tick).floor() as usize;
-                    fit.min(max_ticks_hint).clamp(2, 8)
-                } else {
-                    max_ticks_hint.clamp(2, 8)
-                };
-                automatic_positions(self.kind, lo, hi, zone.as_ref(), target)?
+                // The span supplies the initial density only. A real calendar lattice
+                // can put the first tick close to the edge or have unequal gaps.
+                // Test actual formatted sets and never thin a fixed locator.
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "non-negative pixel span ratio clamped to small tick hint"
+                )]
+                let hint = ((span_pixels.max(0.0) / 130.0).floor() as usize).clamp(2, 8);
+                let mut previous = Vec::new();
+                for target in (2..=hint).rev() {
+                    let candidate = automatic_positions(self.kind, lo, hi, zone.as_ref(), target)?;
+                    if candidate == previous {
+                        continue;
+                    }
+                    let set = format_set(&candidate)?;
+                    if fits(&set)? {
+                        return Ok(set);
+                    }
+                    previous = candidate;
+                }
+                // The widest possible pair still goes through normal final fit.
+                vec![lo, hi]
             }
         };
-
-        let formatted = format_temporal_tick_set(
-            self.kind,
-            &positions,
-            span,
-            zone.as_ref(),
-            explicit_format,
-            self.duration_unit,
-            calendar_hint,
-        )
-        .map_err(|err| err.with_prefix(axis_name))?;
-        let mut ticks = Vec::new();
-        crate::data::source::reserve_source(&mut ticks, positions.len())?;
-        for (raw, label) in positions.into_iter().zip(formatted.labels) {
-            let pos = self.to_display(raw)?;
-            ticks.push(crate::layout::AxisTick::new(pos, label));
-        }
-        let context_note = formatted.context_note.map(crate::Text::new);
-        Ok(GeneratedTemporalTicks {
-            ticks,
-            context_note,
-        })
+        format_set(&positions)
     }
 
     /// The low/mid/high preference applies only to per-value formatting.

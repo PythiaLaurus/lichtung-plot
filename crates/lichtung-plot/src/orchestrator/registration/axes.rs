@@ -496,12 +496,6 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
                     temporal_context: None,
                 });
             }
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "non-negative pixel span ratio clamped to small tick hint"
-            )]
-            let hint = ((span_pixels.max(0.0) / 130.0).floor() as usize).clamp(2, 8);
             if let Some(policy) = &authored.time_generation {
                 policy.validate_for(temporal.kind, axis_name)?;
             }
@@ -511,23 +505,25 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
                 span_pixels,
                 range,
                 authored.time_generation.as_ref(),
-                hint,
+                |candidate| {
+                    if !tick_labels_visible {
+                        return Ok(true);
+                    }
+                    crate::layout::panel::labels_fit_for_source(
+                        &candidate.ticks,
+                        eff_projection,
+                        side,
+                        theme,
+                        crate::layout::TickSource::TEMPORAL,
+                    )
+                },
             )?;
             if tick_labels_visible {
                 generated.admit(theme, theme.tick_text_appearance(side), axis_name)?;
             }
             return Ok(crate::layout::NumericTickPlan {
                 ticks: generated.ticks,
-                source: if authored
-                    .time_generation
-                    .as_ref()
-                    .is_some_and(crate::coordinates::TimeTicks::uses_concise)
-                {
-                    // Positioned continuous ticks must use projected centers, not category bands.
-                    crate::layout::TickSource::EXACT
-                } else {
-                    crate::layout::TickSource::SUPPLIED
-                },
+                source: crate::layout::TickSource::TEMPORAL,
                 numeric: None,
                 temporal_context: generated.context_note,
             });

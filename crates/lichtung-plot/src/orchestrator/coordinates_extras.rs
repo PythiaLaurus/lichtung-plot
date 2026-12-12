@@ -941,13 +941,13 @@ impl CoordinateExtrasSnapshot {
                 source.effective_secondary_axis(sec, axis_index, original_facet, panel_path)?;
             let start = snap.texts.len();
             let opts = eff_sec.get_options();
-            let concise = opts.visible
+            let generated_time = opts.visible
                 && opts.temporal_exact_ticks.is_none()
-                && opts
-                    .time_generation
-                    .as_ref()
-                    .is_some_and(crate::coordinates::TimeTicks::uses_concise);
-            if concise {
+                && opts.exact_ticks.is_none()
+                && registered
+                    .secondary_temporal
+                    .contains_key(&AxisRef::secondary(sec.side(), axis_index));
+            if generated_time {
                 let primary_extent = match sec.side() {
                     AxisSide::Left => primary.left,
                     AxisSide::Bottom => primary.bottom,
@@ -961,7 +961,7 @@ impl CoordinateExtrasSnapshot {
                 &eff_sec,
                 axis_index,
                 offsets[slot],
-                concise,
+                generated_time,
                 projection,
                 theme,
                 request,
@@ -973,7 +973,7 @@ impl CoordinateExtrasSnapshot {
                 spine_color,
                 &mut snap,
             )?;
-            if concise {
+            if generated_time {
                 // A provisional root can be too small. Keep the measured stack
                 // intact and ask the parent for only the excess outside the body:
                 // the existing secondary inset is already inside that box.
@@ -1993,7 +1993,7 @@ fn emit_secondary_axis(
     sec: &SecondaryAxis,
     axis_index: usize,
     offset: f64,
-    concise: bool,
+    generated_time: bool,
     projection: &Projection,
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
@@ -2243,11 +2243,84 @@ fn emit_secondary_axis(
         } else {
             None
         };
-    if concise && temporal_axis.is_none() {
+    if temporal_axis.is_none()
+        && opts
+            .time_generation
+            .as_ref()
+            .is_some_and(crate::coordinates::TimeTicks::uses_concise)
+    {
         return Err(Error::Data(
             format!("{ctx_name}: concise time formatting requires dates or instants").into(),
         ));
     }
+    let first_tick = snap.texts.len();
+    let tick_len = 4.5;
+    // The shared span selects density. Retain text on the actual spine,
+    // with the same projected centers for every generated time format.
+    let major_tick = |coord| {
+        if horiz {
+            (
+                Point2D::new(coord, spine_pos),
+                Point2D::new(coord, spine_pos + sign * tick_len),
+                Point2D::new(coord, spine_pos + sign * (tick_len + 9.0)),
+                TextAnchor::Middle,
+            )
+        } else {
+            (
+                Point2D::new(spine_pos, coord),
+                Point2D::new(spine_pos + sign * tick_len, coord),
+                Point2D::new(spine_pos + sign * (tick_len + 4.0), coord),
+                if sign > 0.0 {
+                    TextAnchor::Start
+                } else {
+                    TextAnchor::End
+                },
+            )
+        }
+    };
+    let place_time = |set: &crate::coordinates::time::GeneratedTemporalTicks,
+                      span: f64|
+     -> std::result::Result<Vec<PlacedText>, fit::PlanError> {
+        let style = &theme.typography.axes.tick_label;
+        set.admit(request, style.into(), &ctx_name)?;
+        let mut placed = Vec::new();
+        crate::data::source::reserve_source(&mut placed, set.ticks.len())?;
+        for tick in &set.ticks {
+            let Some(coord) = map_sec_to_pixel(tick.position) else {
+                continue;
+            };
+            if tick.label.is_empty() {
+                continue;
+            }
+            let coord = edge_lo + (coord - edge_lo) * (span / (edge_hi - edge_lo));
+            let (_, _, pos, anchor) = major_tick(coord);
+            let align = match anchor {
+                TextAnchor::Start => crate::layout::PhysicalTextAlignment::Start,
+                TextAnchor::Middle => crate::layout::PhysicalTextAlignment::Center,
+                TextAnchor::End => crate::layout::PhysicalTextAlignment::End,
+            };
+            let plan = fit::measured(fit::text(
+                request,
+                &tick.label,
+                style,
+                if horiz { span } else { x1 - x0 },
+                align,
+                &ctx_name,
+                scope,
+            ))?;
+            // Reserve the actual endpoint overhang in the parent rather
+            // than clamping an edge label into its neighbor.
+            placed.push(PlacedText {
+                plan,
+                placement: PlannedTextPlacement::middle(pos, anchor, 0.),
+            });
+            let len = placed.len();
+            if len > 1 {
+                crate::layout::text::visibility::require_nonoverlap(&mut placed[len - 2..], scope)?;
+            }
+        }
+        Ok(placed)
+    };
     let (positions, labels, explanation, temporal_context): (
         Vec<f64>,
         Vec<String>,
@@ -2268,26 +2341,30 @@ fn emit_secondary_axis(
                 context_note: None,
             }
         } else {
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "non-negative pixel span ratio clamped to small tick hint"
-            )]
-            let max_hint = ((eff_span.max(0.0) / 130.0).floor() as usize).clamp(2, 8);
             temp.generate_ticks(
                 sec_axis_ref.clone(),
                 binding,
                 eff_span,
                 sec_range,
                 opts.time_generation.as_ref(),
-                max_hint,
+                |candidate| match place_time(candidate, eff_span) {
+                    Ok(_) => Ok(true),
+                    Err(fit::PlanError::Fit(_)) => Ok(false),
+                    Err(fit::PlanError::Fatal(error)) => Err(error),
+                },
             )?
         };
-        generated.admit(
-            request,
-            (&theme.typography.axes.tick_label).into(),
-            &ctx_name,
-        )?;
+        if generated_time {
+            snap.texts.extend(
+                place_time(&generated, edge_hi - edge_lo).map_err(fit::PlanError::into_error)?,
+            );
+        } else {
+            generated.admit(
+                request,
+                (&theme.typography.axes.tick_label).into(),
+                &ctx_name,
+            )?;
+        }
         (
             generated.ticks.iter().map(|t| t.position).collect(),
             generated.ticks.into_iter().map(|t| t.label).collect(),
@@ -2316,57 +2393,19 @@ fn emit_secondary_axis(
         (generated.0, generated.1, generated.2, None)
     };
 
-    let first_tick = snap.texts.len();
-    let tick_len = 4.5;
     for (&val, label) in positions.iter().zip(&labels) {
         let Some(coord) = map_sec_to_pixel(val) else {
             continue;
         };
-        let (p0, p1, lbl_pt, anchor) = if horiz {
-            (
-                Point2D::new(coord, spine_pos),
-                Point2D::new(coord, spine_pos + sign * tick_len),
-                Point2D::new(coord, spine_pos + sign * (tick_len + 9.0)),
-                TextAnchor::Middle,
-            )
-        } else {
-            (
-                Point2D::new(spine_pos, coord),
-                Point2D::new(spine_pos + sign * tick_len, coord),
-                Point2D::new(spine_pos + sign * (tick_len + 4.0), coord),
-                if sign > 0.0 {
-                    TextAnchor::Start
-                } else {
-                    TextAnchor::End
-                },
-            )
-        };
+        let (p0, p1, lbl_pt, anchor) = major_tick(coord);
         snap.unclipped_lines
             .push((vec![p0, p1], spine_style.clone()));
-        let placed = if concise && !label.is_empty() {
-            let align = match anchor {
-                TextAnchor::Start => crate::text::TextAlignment::Start,
-                TextAnchor::Middle => crate::text::TextAlignment::Center,
-                TextAnchor::End => crate::text::TextAlignment::End,
-            };
-            let plan = fit::measured(fit::text(
-                request,
-                label,
-                &theme.typography.axes.tick_label,
-                x1 - x0,
-                align.into(),
-                &ctx_name,
-                scope,
-            ))
-            .map_err(fit::PlanError::into_error)?;
-            Some(PlacedText {
-                plan,
-                placement: PlannedTextPlacement::middle(lbl_pt, anchor, 0.),
-            })
-        } else {
+        if generated_time {
+            continue;
+        }
+        if let Some(mut placed) =
             plan_label(request, theme, scope, label, 0.78, lbl_pt, anchor, 0.0)
-        };
-        if let Some(mut placed) = placed {
+        {
             if horiz {
                 clamp_placed_text(
                     &mut placed,
@@ -2374,17 +2413,6 @@ fn emit_secondary_axis(
                 );
             }
             snap.texts.push(placed);
-        }
-    }
-
-    if concise {
-        // Major positions are ordered; check neighboring labels on the actual spine.
-        for index in first_tick + 1..snap.texts.len() {
-            crate::layout::text::visibility::require_nonoverlap(
-                &mut snap.texts[index - 1..=index],
-                scope,
-            )
-            .map_err(fit::PlanError::into_error)?;
         }
     }
 
@@ -2478,7 +2506,7 @@ fn emit_secondary_axis(
         (None, Some(e)) => Some(e.to_owned()),
         (None, None) => None,
     };
-    if concise {
+    if generated_time {
         // Stack title and context after the measured outermost tick ink,
         // relative to this particular secondary spine, including its side.
         let mut edge = sign * spine_pos;

@@ -417,6 +417,7 @@ impl AxisSystemPlan {
                 SourceKind::ExactCount => (8, 0.0),
                 SourceKind::Multiplicative => (9, 0.0),
                 SourceKind::Function => (10, 0.0),
+                SourceKind::Temporal => (11, 0.0),
             };
             round.observe_count(kind)?;
             round.observe_number(parameter)?;
@@ -426,7 +427,7 @@ impl AxisSystemPlan {
                 if tick.label.is_some() {
                     round.observe_number(tick.cell.start)?;
                     round.observe_number(tick.cell.end)?;
-                    round.observe_count(usize::from(tick.cell.inward))?;
+                    round.observe_count(usize::from(tick.cell.inward.is_some()))?;
                 }
             }
             for (plan, _) in axis
@@ -836,7 +837,7 @@ impl Axis {
         });
         let cells = cells::assign(
             &self.ticks,
-            categorical,
+            self.source,
             visible && !allow,
             self.assigned_cells.as_deref(),
             &self.category_labels,

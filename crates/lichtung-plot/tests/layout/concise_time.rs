@@ -26,7 +26,11 @@ fn svg(output: &lichtung_plot::Output) -> String {
 }
 
 fn text_y_positions(svg: &str, needle: &str) -> Vec<f64> {
-    let mut ys = Vec::new();
+    text_positions(svg, needle, "y")
+}
+
+fn text_positions(svg: &str, needle: &str, coordinate: &str) -> Vec<f64> {
+    let mut positions = Vec::new();
     let doc = roxmltree::Document::parse(svg).expect("valid SVG");
     for node in doc.descendants() {
         if node.tag_name().name() != "text" {
@@ -38,12 +42,15 @@ fn text_y_positions(svg: &str, needle: &str) -> Vec<f64> {
             .filter_map(|n| n.text())
             .collect();
         if content.trim() == needle {
-            if let Some(y) = node.attribute("y").and_then(|v| v.parse::<f64>().ok()) {
-                ys.push(y);
+            if let Some(position) = node
+                .attribute(coordinate)
+                .and_then(|v| v.parse::<f64>().ok())
+            {
+                positions.push(position);
             }
         }
     }
-    ys
+    positions
 }
 
 #[test]
@@ -656,4 +663,187 @@ fn concise_stride_skips_unselected_glyphs() {
         .unwrap();
     let text = svg(&out);
     assert!(text.contains("02-28") && text.contains("03-01"));
+}
+
+fn month_starts(format: TimeFormat) -> TimeTicks {
+    TimeTicks::function(|_| {
+        Ok(TimeTickPositions::Dates(vec![
+            Date::new(2024, 1, 1)?,
+            Date::new(2024, 2, 1)?,
+            Date::new(2024, 3, 1)?,
+        ]))
+    })
+    .format(format)
+}
+
+fn year_data() -> DateValues {
+    DateValues::ymd("d", [(2024, 1, 1), (2024, 12, 31)]).unwrap()
+}
+
+fn month_anchors(output: &lichtung_plot::Output, horizontal: bool) -> [f64; 3] {
+    let text = svg(output);
+    let coord = if horizontal { "x" } else { "y" };
+    ["01", "02", "03"].map(|label| {
+        let positions = text_positions(&text, label, coord);
+        assert_eq!(positions.len(), 1, "expected one {label} label");
+        positions[0]
+    })
+}
+
+fn panel(output: &lichtung_plot::Output) -> lichtung_plot::layout::Rect {
+    output
+        .layout_report()
+        .unwrap()
+        .rect(&RectRef::plot_area(PanelPath::root()))
+        .unwrap()
+}
+
+#[test]
+fn temporal_callback_projects_same_visible_months_in_both_formats_and_directions() {
+    let lo = Date::new(2024, 1, 1).unwrap();
+    let hi = Date::new(2024, 12, 31).unwrap();
+    let values = NumericValues::new("y", [8.5, 9.]);
+    for reversed in [false, true] {
+        let sign = if reversed { -1. } else { 1. };
+        let render = |format: TimeFormat| {
+            let x = Plot::line(year_data(), values.clone())
+                .x_limits(lo, hi)
+                .x_tick_generation(month_starts(format.clone()))
+                .x_reversed(reversed)
+                .size(800, 320)
+                .render()
+                .unwrap();
+            let y = Plot::line(values.clone(), year_data())
+                .y_limits(lo, hi)
+                .y_tick_generation(month_starts(format))
+                .y_reversed(reversed)
+                .size(480, 800)
+                .render()
+                .unwrap();
+            let xs = month_anchors(&x, true);
+            let ys = month_anchors(&y, false);
+            for (positions, span, direction) in [
+                (xs, panel(&x).width(), sign),
+                (ys, panel(&y).height(), -sign),
+            ] {
+                let [jan, feb, mar] = positions;
+                // January is placed inward; February and March are centered on
+                // their dates. SVG text uses the start of the shaped ink.
+                assert!((feb - jan) * direction > span / 25., "{positions:?}");
+                assert!(
+                    ((mar - feb) * direction - span * 29. / 365.).abs() < 2.,
+                    "{positions:?}"
+                );
+            }
+            [xs, ys]
+        };
+        let pattern = render(TimeFormat::pattern("%m").unwrap());
+        let concise = render(TimeFormat::concise());
+        for (a, b) in pattern
+            .into_iter()
+            .flatten()
+            .zip(concise.into_iter().flatten())
+        {
+            assert!((a - b).abs() < 1., "{pattern:?} vs {concise:?}");
+        }
+    }
+}
+
+#[test]
+fn temporal_calendar_and_automatic_use_elapsed_days_between_months() {
+    let lo = Date::new(2024, 1, 1).unwrap();
+    let hi = Date::new(2024, 4, 1).unwrap();
+    for locator in [
+        TimeTicks::calendar(CalendarUnit::Month),
+        TimeTicks::automatic(),
+    ] {
+        let output = Plot::line(
+            DateValues::new("d", [lo, hi]).unwrap(),
+            NumericValues::new("n", [1., 2.]),
+        )
+        .x_limits(lo, hi)
+        .x_tick_generation(locator.format(TimeFormat::pattern("%m").unwrap()))
+        .size(800, 320)
+        .render()
+        .unwrap();
+        let [jan, feb, mar] = month_anchors(&output, true);
+        let span = panel(&output).width();
+        assert!(feb - jan > span / 4.);
+        assert!((mar - feb - span * 29. / 91.).abs() < 2.);
+    }
+}
+
+#[test]
+fn temporal_secondary_projects_each_format_on_its_own_spine() {
+    let lo = Date::new(2024, 1, 1).unwrap();
+    let hi = Date::new(2024, 12, 31).unwrap();
+    for format in [TimeFormat::pattern("%m").unwrap(), TimeFormat::concise()] {
+        let layer = Plot::line(year_data(), NumericValues::new("v", [1., 2.]));
+        let out = Plot::scatter(
+            NumericValues::new("x", [0., 1.]),
+            NumericValues::new("y", [1., 2.]),
+        )
+        .secondary_axis(
+            SecondaryAxis::independent(AxisSide::Top)
+                .options(
+                    AxisOptions::default()
+                        .axis_limits(lo.into(), hi.into())
+                        .unwrap()
+                        .time_generation(month_starts(format)),
+                )
+                .unwrap(),
+        )
+        .unwrap()
+        .overlay_with(layer, Overlay::default().x_axis(AxisSide::Top))
+        .unwrap()
+        .size(800, 400)
+        .render()
+        .unwrap();
+        let [jan, feb, mar] = month_anchors(&out, true);
+        let span = panel(&out).width();
+        assert!(feb - jan > span / 25.);
+        assert!((mar - feb - span * 29. / 365.).abs() < 2.);
+    }
+}
+
+#[test]
+fn temporal_only_automatic_may_reduce_density_for_wide_labels() {
+    let first = Date::new(2024, 1, 1).unwrap();
+    let last = Date::new(2024, 1, 4).unwrap();
+    let plot = Plot::line(
+        DateValues::new("day", [first, last]).unwrap(),
+        NumericValues::new("n", [1., 2.]),
+    )
+    .x_limits(first, last)
+    .size(470, 320);
+    // At this width the first automatic lattice is daily. All four ISO
+    // dates fit, including the two endpoints that need some gutter space.
+    let regular = plot.clone().render().unwrap();
+    let dates = svg(&regular);
+    for day in 1..=4 {
+        assert_eq!(
+            text_positions(&dates, &format!("2024-01-{day:02}"), "x").len(),
+            1
+        );
+    }
+    // Keep the longer label unbreakable so wrapping cannot hide a fit miss.
+    let format = TimeFormat::pattern("Reading%Y%m%d").unwrap();
+    let auto = plot
+        .clone()
+        .x_tick_generation(TimeTicks::automatic().format(format.clone()))
+        .render()
+        .unwrap();
+    let text = svg(&auto);
+    let anchors = (1..=4)
+        .flat_map(|day| text_positions(&text, &format!("Reading202401{day:02}"), "x"))
+        .collect::<Vec<_>>();
+    assert!((2..4).contains(&anchors.len()), "{anchors:?}");
+    assert!(
+        anchors
+            .windows(2)
+            .all(|pair| pair[1] - pair[0] > panel(&auto).width() / 3.),
+        "{anchors:?}"
+    );
+    let fixed = plot.x_tick_generation(daily(format)).render().unwrap_err();
+    assert!(fixed.to_string().contains("tick label"), "{fixed}");
 }
