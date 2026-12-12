@@ -15,6 +15,9 @@ pub(super) struct Reference {
     pub nested: i16,
     pub axis: Option<Q>,
     pub thickness: Option<i16>,
+    pub operator_min: u16,
+    pub delimiter_min: u16,
+    pub raise: i16,
     pub values: Option<Values>,
 }
 
@@ -29,6 +32,21 @@ macro_rules! constants {
     }
 }
 constants!(
+    radical_rule_thickness,
+    radical_vertical_gap,
+    radical_display_style_vertical_gap,
+    radical_extra_ascender,
+    radical_kern_before_degree,
+    radical_kern_after_degree,
+    overbar_vertical_gap,
+    overbar_rule_thickness,
+    overbar_extra_ascender,
+    underbar_vertical_gap,
+    underbar_rule_thickness,
+    underbar_extra_descender,
+    accent_base_height,
+    stretch_stack_gap_above_min,
+    stretch_stack_gap_below_min,
     subscript_shift_down,
     subscript_top_max,
     subscript_baseline_drop_min,
@@ -83,6 +101,9 @@ impl Reference {
                     .map(|c| c.fraction_rule_thickness().value)
                     .or_else(|| font.underline_metrics().map(|m| m.thickness))
                     .filter(|&v| v > 0),
+                operator_min: constants.map_or(0, |c| c.display_operator_min_height()),
+                delimiter_min: constants.map_or(0, |c| c.delimited_sub_formula_min_height()),
+                raise: constants.map_or(60, |c| c.radical_degree_bottom_raise_percent()),
                 values: constants.map(Values::from),
             }
         })?)
@@ -132,48 +153,48 @@ pub(super) struct Attachment {
 
 impl Attachment {
     pub fn read(env: &PreparedFontEnvironment, face: FaceIdentity, glyph: u16) -> Result<Self> {
-        env.inspect_face(face, |font| {
-            let Some(info) = font.tables().math.and_then(|m| m.glyph_info) else {
-                return Ok(Self::default());
-            };
-            let gid = GlyphId(glyph);
-            let italic = info
-                .italic_corrections
-                .and_then(|v| v.get(gid))
-                .map_or(0, |v| v.value);
-            let accent = info
-                .top_accent_attachments
-                .and_then(|v| v.get(gid))
-                .map(|v| v.value);
-            let mut result = Self {
-                italic,
-                accent,
-                ..Self::default()
-            };
-            if let Some(k) = info.kern_infos.and_then(|v| v.get(gid)) {
-                for (pairs, entries) in result
-                    .kern
-                    .iter_mut()
-                    .zip([[k.bottom_left, k.top_left], [k.bottom_right, k.top_right]])
-                {
-                    for (values, table) in pairs.iter_mut().zip(entries) {
-                        if let Some(table) = table {
-                            for i in 0..=table.count() {
-                                let height = table.height(i).map(|v| v.value);
-                                let amount = table.kern(i).ok_or_else(|| {
-                                    Error::Render(
-                                        format!("invalid math kern in {face:?}, glyph {glyph}")
-                                            .into(),
-                                    )
-                                })?;
-                                push(values, (height, amount.value))?;
-                            }
+        env.inspect_face(face, |font| Self::from_font(font, face, glyph))?
+    }
+    pub fn from_font(font: &ttf_parser::Face<'_>, face: FaceIdentity, glyph: u16) -> Result<Self> {
+        let Some(info) = font.tables().math.and_then(|m| m.glyph_info) else {
+            return Ok(Self::default());
+        };
+        let gid = GlyphId(glyph);
+        let italic = info
+            .italic_corrections
+            .and_then(|v| v.get(gid))
+            .map_or(0, |v| v.value);
+        let accent = info
+            .top_accent_attachments
+            .and_then(|v| v.get(gid))
+            .map(|v| v.value);
+        let mut result = Self {
+            italic,
+            accent,
+            ..Self::default()
+        };
+        if let Some(k) = info.kern_infos.and_then(|v| v.get(gid)) {
+            for (pairs, entries) in result
+                .kern
+                .iter_mut()
+                .zip([[k.bottom_left, k.top_left], [k.bottom_right, k.top_right]])
+            {
+                for (values, table) in pairs.iter_mut().zip(entries) {
+                    if let Some(table) = table {
+                        for i in 0..=table.count() {
+                            let height = table.height(i).map(|v| v.value);
+                            let amount = table.kern(i).ok_or_else(|| {
+                                Error::Render(
+                                    format!("invalid math kern in {face:?}, glyph {glyph}").into(),
+                                )
+                            })?;
+                            push(values, (height, amount.value))?;
                         }
                     }
                 }
             }
-            Ok(result)
-        })?
+        }
+        Ok(result)
     }
 
     pub fn kern(

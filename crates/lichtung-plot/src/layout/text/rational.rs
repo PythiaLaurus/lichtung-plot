@@ -211,6 +211,29 @@ impl ExactRational {
         }
         i64::try_from(q).map_err(|_| TextPlanError::Arithmetic(resource))
     }
+    /// Smallest integer count whose scaled value covers this target.
+    /// Preserve both boundaries of the discrete choice during fit trials.
+    pub(super) fn covering_units(&self, unit: &Self) -> Result<i64, TextPlanError> {
+        if !unit.greater(&Self::ZERO) {
+            return Err(TextPlanError::Arithmetic("math construction scale"));
+        }
+        let (a, b) = self.parts();
+        let (c, d) = unit.parts();
+        let n = Self::wide(a * d, b * c)?
+            .ceil_i64("math construction length")?
+            .max(0);
+        if matches!(self, Self::Tracked(_)) || matches!(unit, Self::Tracked(_)) {
+            for edge in [n - 1, n] {
+                self.add(
+                    &unit.multiply(&Self::Small(-i128::from(edge), 1))?,
+                    "stretch threshold",
+                )?
+                .ceil_i64("stretch threshold")?;
+            }
+        }
+        Ok(n)
+    }
+
     pub fn floor_i64(&self, resource: &'static str) -> Result<i64, TextPlanError> {
         self.rounded(0, resource)
     }

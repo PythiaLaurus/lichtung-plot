@@ -19,7 +19,10 @@ mod alphabet;
 mod metrics;
 mod position;
 mod prepare;
+pub(crate) mod stretch;
+use crate::text::math::Accent;
 use metrics::{Attachment, Reference};
+use stretch::Symbol;
 
 type Result<T> = std::result::Result<T, TextPlanError>;
 
@@ -63,14 +66,6 @@ pub(super) fn validate(run: &TextRun) -> crate::Result<()> {
         for node in &leaf.formula()?.nodes {
             crate::operation::check()?;
             let feature = match &node.kind {
-                Kind::Radical { .. } => "radical",
-                Kind::Fenced { .. } | Kind::Middle(_) => "stretchy delimiter",
-                Kind::Fraction { options, .. }
-                    if options.left.is_some() || options.right.is_some() =>
-                {
-                    "fraction delimiter"
-                }
-                Kind::Accent { .. } => "accent",
                 Kind::Grid(_) => "grid or explicit lines",
                 Kind::AllowBreak => "explicit break",
                 _ => continue,
@@ -156,6 +151,7 @@ pub(crate) struct Placed {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Rule {
+    pub(crate) before_run: usize,
     pub(crate) formula: TextRun,
     pub(crate) node: Id,
     pub(crate) face: FaceIdentity,
@@ -168,6 +164,7 @@ pub(crate) struct Fragment {
     pub(crate) source: Arc<Source>,
     pub(crate) node: usize,
     pub(crate) run: ShapedTextRun,
+    pub(crate) construction: Option<stretch::Origin>,
 }
 
 /// Clusters and run spans address this exact shaping string. Each mapped
@@ -199,6 +196,25 @@ enum Op {
     Row(Vec<usize>),
     Space(Length),
     Glyphs(Box<Glyphs>),
+    Stretch(Box<Symbol>),
+    Fence {
+        body: usize,
+        ends: [Option<usize>; 2],
+    },
+    Radical {
+        run: TextRun,
+        node: Id,
+        sign: usize,
+        body: usize,
+        degree: Option<usize>,
+    },
+    Accent {
+        run: TextRun,
+        node: Id,
+        body: usize,
+        mark: Accent,
+        symbol: Option<usize>,
+    },
     Empty(canonical::DesignMetrics),
     Shift(usize),
     Scripts {

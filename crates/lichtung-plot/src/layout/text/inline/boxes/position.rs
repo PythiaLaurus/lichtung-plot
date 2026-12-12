@@ -4,10 +4,15 @@
 //! sums use i128 and are checked at each stored coordinate.
 
 use super::{
-    length, push, text, FontScale, Fragment, Glyphs, Length, Level, Op, Overlay, Placed, Program,
+    length, push, text, FontScale, Fragment, Length, Level, Op, Overlay, Placed, Program,
     Reference, Result, Rule, TextInkBounds, TextPlanError, TextSourceSpan, Q,
 };
+use super::{
+    stretch::{Role, Selection},
+    Attachment,
+};
 use crate::data::source::reserve_source;
+mod constructs;
 
 #[derive(Clone)]
 struct Size {
@@ -46,7 +51,16 @@ struct Slot {
     x: Q,
     y: i64,
     hidden: bool,
-    rule: Option<(i64, i64)>,
+    rule: Option<Box<Stroke>>,
+    selection: Option<Selection>,
+    adjust: i64,
+    ink_x: Option<(i64, i64)>,
+}
+struct Stroke {
+    left: Q,
+    right: Q,
+    bottom: i64,
+    top: i64,
 }
 
 fn narrow(value: i128) -> Result<i64> {
@@ -90,6 +104,9 @@ impl Program {
             y: 0,
             hidden: false,
             rule: None,
+            selection: None,
+            adjust: 0,
+            ink_x: None,
         });
         let mut layout = Layout {
             program: self,
@@ -108,6 +125,12 @@ impl Program {
 }
 
 impl Placed {
+    fn fragment(&mut self, fragment: Fragment) -> Result<()> {
+        if let Some(bounds) = fragment.run.ink_quanta {
+            self.include(bounds);
+        }
+        push(&mut self.runs, fragment)
+    }
     fn include(&mut self, b: TextInkBounds) {
         self.ink = Some(self.ink.map_or(b, |a| TextInkBounds {
             left: a.left.min(b.left),
@@ -120,11 +143,24 @@ impl Placed {
 
 impl Layout<'_> {
     fn set(&mut self, parent: usize, child: usize, x: Q, y: i128) -> Result<()> {
+        if let Some((left, right)) = self.slots[child].ink_x {
+            let offset = i128::from(x.nearest_even_i64("math child offset")?);
+            self.extend(
+                parent,
+                narrow(offset + i128::from(left))?,
+                narrow(offset + i128::from(right))?,
+            );
+        }
         let slot = &mut self.slots[child];
         slot.parent = parent;
         slot.x = x;
         slot.y = narrow(y)?;
         Ok(())
+    }
+
+    fn extend(&mut self, at: usize, left: i64, right: i64) {
+        let span = &mut self.slots[at].ink_x;
+        *span = Some(span.map_or((left, right), |(a, b)| (left.min(a), right.max(b))));
     }
 
     fn measure(&mut self, at: usize) -> Result<Size> {
@@ -149,6 +185,7 @@ impl Layout<'_> {
                 size.width = built.advance_x;
                 let run = built.plan;
                 if let Some(ink) = run.ink_quanta {
+                    self.extend(at, ink.left, ink.right);
                     size.top = ink.top.into();
                     size.bottom = ink.bottom.into();
                 }
@@ -167,24 +204,16 @@ impl Layout<'_> {
                 size.ascent += i128::from(rise);
                 size.descent -= i128::from(rise);
             }
-            Op::Row(items) => {
-                for &item in items {
-                    self.set(at, item, size.width.clone(), 0)?;
-                    let child = &self.slots[item].size;
-                    size.include(child, 0);
-                    size.width = add(&size.width, &child.width)?;
-                    if items.len() == 1 {
-                        size.edges = child.edges;
-                    } else if matches!(self.program.nodes[item].op, Op::Glyphs(_)) {
-                        if items.first() == Some(&item) {
-                            size.edges[0] = child.edges[0];
-                        }
-                        if items.last() == Some(&item) {
-                            size.edges[1] = child.edges[1];
-                        }
-                    }
-                }
-            }
+            Op::Row(items) => return self.row(at, items),
+            Op::Stretch(symbol) if symbol.role == Role::Operator => return self.operator(at),
+            Op::Stretch(_) => {} // target is supplied by the enclosing construct
+            Op::Fence { body, ends } => return self.fence(at, *body, *ends),
+            Op::Radical {
+                sign, body, degree, ..
+            } => return self.radical(at, *sign, *body, *degree),
+            Op::Accent {
+                body, mark, symbol, ..
+            } => return self.accent(at, *body, *mark, *symbol),
             Op::Scripts {
                 base,
                 sides,
@@ -213,6 +242,30 @@ impl Layout<'_> {
                 } else {
                     size.width = Q::ZERO;
                 }
+            }
+        }
+        Ok(size)
+    }
+
+    fn row(&mut self, at: usize, items: &[usize]) -> Result<Size> {
+        let mut size = Size::empty();
+        self.slots[at].ink_x = None;
+        for &item in items {
+            crate::operation::check()?;
+            self.set(at, item, size.width.clone(), 0)?;
+            let child = &self.slots[item].size;
+            size.include(child, 0);
+            size.width = add(&size.width, &child.width)?;
+            if items.len() != 1
+                && !matches!(self.program.nodes[item].op, Op::Glyphs(_) | Op::Stretch(_))
+            {
+                continue;
+            }
+            if items.first() == Some(&item) {
+                size.edges[0] = child.edges[0];
+            }
+            if items.last() == Some(&item) {
+                size.edges[1] = child.edges[1];
             }
         }
         Ok(size)
@@ -247,49 +300,67 @@ impl Layout<'_> {
             if slot.hidden {
                 continue;
             }
+            if let Some(rule) = &slot.rule {
+                let (run, id) = match &node.op {
+                    Op::Fraction { run, node, .. }
+                    | Op::Accent { run, node, .. }
+                    | Op::Radical { run, node, .. } => (run, *node),
+                    _ => unreachable!("rule owner"),
+                };
+                let reference = &self.program.references[node.reference];
+                let bounds = TextInkBounds {
+                    left: add(&slot.x, &rule.left)?.nearest_even_i64("math rule left")?,
+                    right: add(&slot.x, &rule.right)?.nearest_even_i64("math rule right")?,
+                    top: narrow(i128::from(slot.y) + i128::from(rule.top))?,
+                    bottom: narrow(i128::from(slot.y) + i128::from(rule.bottom))?,
+                };
+                if bounds.right <= bounds.left || bounds.top <= bounds.bottom {
+                    return Err(reference.error("rule has no representable width or height"));
+                }
+                placed.include(bounds);
+                push(
+                    &mut placed.rules,
+                    Rule {
+                        before_run: placed.runs.len(),
+                        formula: run.clone(),
+                        node: id,
+                        face: reference.face,
+                        paint: node.style.paint,
+                        bounds,
+                    },
+                )?;
+            }
             match &node.op {
                 Op::Glyphs(glyphs) => {
                     let run = glyphs
                         .scale(&node.style, self.block, &slot.x, &q(slot.y))?
                         .plan;
-                    if let Some(bounds) = run.ink_quanta {
-                        placed.include(bounds);
-                    }
-                    push(
-                        &mut placed.runs,
-                        Fragment {
-                            source: glyphs.source.clone(),
+                    placed.fragment(Fragment {
+                        source: glyphs.source.clone(),
+                        node: index,
+                        run,
+                        construction: None,
+                    })?;
+                }
+                Op::Stretch(symbol) => {
+                    let selection = slot.selection.as_ref().ok_or_else(|| {
+                        self.program.references[node.reference]
+                            .error("unresolved math construction")
+                    })?;
+                    reserve_source(&mut placed.runs, selection.pieces.len())?;
+                    let y = q(narrow(i128::from(slot.y) + i128::from(slot.adjust))?);
+                    for piece in &selection.pieces {
+                        crate::operation::check()?;
+                        let run = symbol
+                            .scale(piece, &node.style, self.block, &slot.x, &y)?
+                            .plan;
+                        placed.fragment(Fragment {
+                            source: symbol.source.clone(),
                             node: index,
                             run,
-                        },
-                    )?;
-                }
-                Op::Fraction { run, node: id, .. } => {
-                    let Some((bottom, top)) = slot.rule else {
-                        continue;
-                    };
-                    let reference = &self.program.references[node.reference];
-                    let bounds = TextInkBounds {
-                        left: slot.x.nearest_even_i64("fraction left")?,
-                        right: add(&slot.x, &slot.size.width)?
-                            .nearest_even_i64("fraction right")?,
-                        top: narrow(i128::from(slot.y) + i128::from(top))?,
-                        bottom: narrow(i128::from(slot.y) + i128::from(bottom))?,
-                    };
-                    if bounds.right <= bounds.left {
-                        return Err(reference.error("fraction rule has no representable width"));
+                            construction: Some(piece.origin),
+                        })?;
                     }
-                    placed.include(bounds);
-                    push(
-                        &mut placed.rules,
-                        Rule {
-                            formula: run.clone(),
-                            node: *id,
-                            face: reference.face,
-                            paint: node.style.paint,
-                            bounds,
-                        },
-                    )?;
                 }
                 _ => {}
             }
@@ -340,7 +411,7 @@ impl Layout<'_> {
             if bottom >= top {
                 return Err(reference.error("fraction rule thickness is not representable"));
             }
-            self.slots[at].rule = Some((bottom, top));
+            self.rule(at, Q::ZERO, size.width.clone(), bottom.into(), top.into())?;
             let default = thickness
                 .multiply(&Q::Small(if display { 3 } else { 1 }, 1))?
                 .ceil_i64("fraction gap")?;
@@ -397,39 +468,48 @@ impl Layout<'_> {
         size.include(&denominator, -down);
         Ok(size)
     }
-    fn edge(&self, size: &Size, right: bool) -> Option<(&Glyphs, FontScale<'_>)> {
-        let node = &self.program.nodes[size.edges[usize::from(right)]?];
-        let Op::Glyphs(glyphs) = &node.op else {
-            return None;
+    fn edge(&self, size: &Size, right: bool) -> Option<(&Attachment, FontScale<'_>, u16, i64)> {
+        let at = size.edges[usize::from(right)]?;
+        let node = &self.program.nodes[at];
+        let (attachment, upem) = match &node.op {
+            Op::Glyphs(g) => (
+                if right { &g.last } else { &g.first },
+                g.shaped.metrics.units_per_em,
+            ),
+            Op::Stretch(s) => (
+                s.attachment(self.slots[at].selection.as_ref()?),
+                s.template.metrics.units_per_em,
+            ),
+            _ => return None,
         };
-        Some((glyphs, node.style.scale(self.block)))
+        Some((
+            attachment,
+            node.style.scale(self.block),
+            upem,
+            self.slots[at].adjust,
+        ))
     }
 
     fn italic(&self, size: &Size) -> Result<Q> {
-        let Some((run, scale)) = self.edge(size, true) else {
+        let Some((attachment, scale, upem, _)) = self.edge(size, true) else {
             return Ok(Q::ZERO);
         };
-        text::scale_design(
-            i64::from(run.last.italic),
-            scale,
-            run.shaped.metrics.units_per_em,
-        )
+        text::scale_design(i64::from(attachment.italic), scale, upem)
     }
 
     /// OpenType MATH: sample both facing corners at the two bounding
     /// heights in each glyph's own coordinate system, take the lesser sum.
     fn kern(&self, base: &Size, mark: &Size, right: bool, upper: bool, shift: i128) -> Result<Q> {
         let correction = |size: &Size, right: bool, top: bool, height: i128| -> Result<Q> {
-            let Some((run, scale)) = self.edge(size, right) else {
+            let Some((attachment, scale, upem, adjust)) = self.edge(size, right) else {
                 return Ok(Q::ZERO);
             };
-            let attachment = if right { &run.last } else { &run.first };
             attachment.kern(
                 right,
                 top,
-                narrow(height)?,
+                narrow(height - i128::from(adjust))?,
                 scale,
-                run.shaped.metrics.units_per_em,
+                upem,
             )
         };
         let at = |height| {

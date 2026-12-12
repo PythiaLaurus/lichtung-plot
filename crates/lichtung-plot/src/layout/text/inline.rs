@@ -364,6 +364,10 @@ impl Styles {
             .partition_point(|span| span.end <= byte)
             .min(self.spans.len() - 1)
     }
+    pub(super) fn has_objects(&self) -> bool {
+        self.spans.iter().any(|span| span.object.is_some())
+    }
+
     pub(super) fn object(&self, byte: usize) -> Option<&Arc<boxes::Object>> {
         self.spans[self.index(byte)].object.as_ref()
     }

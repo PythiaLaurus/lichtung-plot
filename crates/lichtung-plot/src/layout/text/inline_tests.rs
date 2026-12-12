@@ -1,5 +1,7 @@
 //! Semantic checks on real shaping, plus the public operation boundary.
 
+mod stretch;
+
 use super::*;
 use crate::text::{
     TextBounds, TextDirection, TextElision, TextEllipsis, TextFailure, TextFit, TextFitGrouping,
@@ -252,11 +254,11 @@ fn syntax_context_and_cancellation_precede_font_work() -> Result<()> {
     ]);
     let err = bad.layout(hidden).measure().unwrap_err().to_string();
     assert!(err.contains("run [1]"), "{err}");
-    assert!(Text::math(r"\sqrt{a}")
+    assert!(Text::math(r"a\allowbreak b")
         .measure()
         .unwrap_err()
         .to_string()
-        .contains("radical"));
+        .contains("explicit break"));
     let incompatible = Text::runs(vec!["e".into(), painted("\u{301}")]);
     let error = incompatible.measure().unwrap_err().to_string();
     assert!(
@@ -427,14 +429,7 @@ fn standalone_math_and_imported_content_share_metrics() -> Result<()> {
     assert!(
         measured.lines()[0].advance() < Text::new(native.as_str()).measure()?.lines()[0].advance()
     );
-    for source in [
-        r"\sqrt{2}",
-        r"\left(x\right)",
-        r"\hat{x}",
-        r"\binom{a}{b}",
-        r"x\allowbreak y",
-        r"\begin{matrix}x\end{matrix}",
-    ] {
+    for source in [r"x\allowbreak y", r"\begin{matrix}x\end{matrix}"] {
         let result = Text::math(source)
             .layout(TextLayout::default().overflow(TextOverflow::hide()))
             .measure();

@@ -63,7 +63,19 @@ pub(crate) fn measure(
     instructions.bounds = None;
     instructions.orientation = None;
     instructions.wrapping = Some(crate::text::TextWrapping::NoSoftWrap);
-    let basis_style = appearance.theme.clone().font_size(1.0)?;
+    // A synthetic 1px trial can demand an impossible variant for an
+    // authored absolute length (e.g. a wide accent above a 6bp space).
+    // Use the permitted size for boxes; evidence still uses design units.
+    let basis_size = if theme
+        .trial
+        .styles
+        .is_some_and(super::inline::Styles::has_objects)
+    {
+        permitted
+    } else {
+        1.0
+    };
+    let basis_style = appearance.theme.clone().font_size(basis_size)?;
     let basis_appearance = theme.theme.clone();
     let mut basis_theme = crate::text::TextRequestContext {
         theme: &basis_appearance,
@@ -176,18 +188,18 @@ pub(crate) fn measure(
         let target = permitted.min(ceiling);
         let mut proposal = target;
         if basis.width() > 0.0 {
-            proposal = proposal.min(pixels(width) / basis.width());
+            proposal = proposal.min(basis_size * (pixels(width) / basis.width()));
         }
         if let Some(height) = layout
             .instructions()
             .bounds
             .and_then(|bounds| bounds.height)
         {
-            proposal = proposal.min(height.get() / basis.height());
+            proposal = proposal.min(basis_size * (height.get() / basis.height()));
         }
         if let Some(width) = layout.instructions().bounds.and_then(|bounds| bounds.width) {
             if basis.width() > 0.0 {
-                proposal = proposal.min(width.get() / basis.width());
+                proposal = proposal.min(basis_size * (width.get() / basis.width()));
             }
         }
         proposal = proposal.clamp(minimum, ceiling);
@@ -284,6 +296,9 @@ impl InlineEvidence {
                 .objects
                 .iter()
                 .flat_map(|o| o.runs.iter())
+                // Selected variants and part counts can change with rounding
+                // and absolute lengths. A trial's part is not a global floor.
+                .filter(|fragment| fragment.construction.is_none())
                 .map(|fragment| (&fragment.run, fragment.source.display.as_str(), false));
             for (run, source, ordinary) in prose.chain(atoms) {
                 let scale = run.scale(1.0.into());

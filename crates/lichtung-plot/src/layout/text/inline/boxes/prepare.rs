@@ -7,6 +7,10 @@ use super::{
     Length, Level, Limits, Node, Object, Op, PreparedFontEnvironment, Program, Reference, Result,
     Source, Style, TextPlanError, TextRun, TextSourceSpan, Q,
 };
+use super::{
+    stretch::{Outline, Role},
+    Accent, Symbol,
+};
 use crate::data::source::{reserve_source, reserve_source_string};
 use crate::font::canonical::{self, ShapingDirection};
 use crate::text::math::Pair;
@@ -31,6 +35,32 @@ struct Context {
     level: Level,
     cramped: bool,
     alphabet: Option<Alphabet>,
+}
+
+impl Context {
+    fn cramped(self) -> Self {
+        Self {
+            cramped: true,
+            ..self
+        }
+    }
+    fn degree(self) -> Self {
+        Self {
+            level: Level::ScriptScript,
+            ..self
+        }
+    }
+}
+
+impl Style {
+    fn construction(&self) -> Self {
+        // A connector isn't an independent text decoration.
+        Self {
+            underline: false,
+            strike: false,
+            ..self.math_reference()
+        }
+    }
 }
 
 pub(super) fn compile(env: &PreparedFontEnvironment, object: &Object) -> Result<Program> {
@@ -137,7 +167,7 @@ impl Builder<'_> {
             let root = Arc::new(parent);
             let styles = Styles::new(root.clone(), spans, &source.display)?;
             let at = self.alloc(reference, root, level, false)?;
-            self.paragraph(at, source, &styles, false, false)?;
+            self.paragraph(at, source, &styles, false)?;
             Ok(at)
         };
         let base = child(run.get_base().expect("script base"), inherited)?;
@@ -200,66 +230,178 @@ impl Builder<'_> {
             node.level = ctx.level;
             node.cramped = ctx.cramped;
             node.style = style.clone();
-            let mut schedule = |child, context| -> Result<usize> {
-                let index = self.alloc(reference, style.clone(), ctx.level, false)?;
-                push(&mut work, (index, child, context))?;
-                Ok(index)
-            };
-            let op = match kind {
-                Kind::Row(items) => self.row(at, items, ctx, &expression, &mut work)?,
-                Kind::Atom { .. } => {
+            if let Kind::Atom { text, class } = kind {
+                if matches!(class, Class::Operator(_))
+                    && ctx.level == Level::Display
+                    && text.chars().count() == 1
+                {
+                    let (c, style) = alphabet::select(
+                        self.env,
+                        &style,
+                        *class,
+                        ctx.alphabet,
+                        text.chars().next().unwrap(),
+                    )?;
+                    self.env
+                        .admit_text(&style.stack, style.request(), "", None)?;
+                    let symbol = Symbol::prepare(self.env, &style, run, id, Role::Operator, c)?;
+                    self.program.nodes[at].style = Arc::new(style);
+                    self.program.nodes[at].op = Op::Stretch(Box::new(symbol));
+                } else {
                     self.atoms(at, run, tree, &[id], ctx)?;
-                    continue;
                 }
-                Kind::Alphabet { alphabet, body } => Op::Shift(schedule(
-                    *body,
-                    Context {
-                        alphabet: Some(*alphabet),
-                        ..ctx
-                    },
-                )?),
-                Kind::Space(value) => Op::Space(*value),
-                Kind::Overlay { mode, body } => Op::Overlay(*mode, schedule(*body, ctx)?),
-                Kind::Scripts { base, .. } | Kind::UnderOver { base, .. } => {
-                    math_scripts(kind, *base, classes[*base], ctx, &mut schedule)?
+                continue;
+            }
+            let inner = if let Kind::Fraction { options, .. } = kind {
+                if options.left.is_some() || options.right.is_some() {
+                    let fraction = self.alloc(reference, style, ctx.level, ctx.cramped)?;
+                    self.program.nodes[at].op =
+                        self.fence(at, run, id, fraction, options.left, options.right)?;
+                    fraction
+                } else {
+                    at
                 }
-                Kind::Fraction {
-                    numerator,
-                    denominator,
-                    options,
-                } => {
-                    let level = if ctx.level == Level::Display {
-                        Level::Inline
-                    } else {
-                        script(ctx.level)
-                    };
-                    Op::Fraction {
-                        run: run.clone(),
-                        node: id,
-                        numerator: schedule(*numerator, Context { level, ..ctx })?,
-                        denominator: schedule(
-                            *denominator,
-                            Context {
-                                level,
-                                cramped: true,
-                                ..ctx
-                            },
-                        )?,
-                        rule: options.rule,
-                    }
-                }
-                _ => {
-                    return Err(Error::Data(
-                        format!("unsupported math construct at {:?}", tree.nodes[id].span).into(),
-                    )
-                    .into())
-                }
+            } else {
+                at
             };
-            self.program.nodes[at].op = op;
+            self.program.nodes[inner].op =
+                self.expression_node(inner, id, ctx, &expression, &mut work)?;
         }
         Ok(())
     }
 
+    fn symbol(&mut self, at: usize, run: &TextRun, id: Id, role: Role, c: char) -> Result<usize> {
+        let node = &self.program.nodes[at];
+        let style = node.style.construction();
+        let symbol = Symbol::prepare(self.env, &style, run, id, role, c)?;
+        let index = self.alloc(node.reference, Arc::new(style), node.level, node.cramped)?;
+        self.program.nodes[index].op = Op::Stretch(Box::new(symbol));
+        Ok(index)
+    }
+
+    fn fence(
+        &mut self,
+        at: usize,
+        run: &TextRun,
+        id: Id,
+        body: usize,
+        left: Option<char>,
+        right: Option<char>,
+    ) -> Result<Op> {
+        let left = left
+            .map(|c| self.symbol(at, run, id, Role::Left, c))
+            .transpose()?;
+        let right = right
+            .map(|c| self.symbol(at, run, id, Role::Right, c))
+            .transpose()?;
+        Ok(Op::Fence {
+            body,
+            ends: [left, right],
+        })
+    }
+
+    fn expression_node(
+        &mut self,
+        at: usize,
+        id: Id,
+        ctx: Context,
+        expression: &Expression<'_>,
+        work: &mut Vec<(usize, Id, Context)>,
+    ) -> Result<Op> {
+        let Expression {
+            run, tree, classes, ..
+        } = *expression;
+        let kind = &tree.nodes[id].kind;
+        let node = &self.program.nodes[at];
+        let reference = node.reference;
+        let style = node.style.clone();
+        let mut schedule = |child, context| -> Result<usize> {
+            let index = self.alloc(reference, style.clone(), ctx.level, false)?;
+            push(work, (index, child, context))?;
+            Ok(index)
+        };
+        Ok(match kind {
+            Kind::Row(items) => self.row(at, items, ctx, expression, work)?,
+            Kind::Alphabet { alphabet, body } => Op::Shift(schedule(
+                *body,
+                Context {
+                    alphabet: Some(*alphabet),
+                    ..ctx
+                },
+            )?),
+            Kind::Space(value) => Op::Space(*value),
+            Kind::Overlay { mode, body } => Op::Overlay(*mode, schedule(*body, ctx)?),
+            Kind::Scripts { base, .. } | Kind::UnderOver { base, .. } => {
+                let class = match tree.nodes[*base].kind {
+                    Kind::Accent {
+                        mark: Accent::Overbrace | Accent::Underbrace,
+                        ..
+                    } => Some(Class::Operator(Limits::Always)),
+                    _ => classes[*base],
+                };
+                math_scripts(kind, *base, class, ctx, &mut schedule)?
+            }
+            Kind::Radical { body, index } => {
+                let body = schedule(*body, ctx.cramped())?;
+                let degree = index.map(|i| schedule(i, ctx.degree())).transpose()?;
+                let sign = self.symbol(at, run, id, Role::Radical, '√')?;
+                Op::Radical {
+                    run: run.clone(),
+                    node: id,
+                    body,
+                    degree,
+                    sign,
+                }
+            }
+            Kind::Accent { mark, body } => {
+                let inner = if matches!(mark, Accent::Underline | Accent::Underbrace) {
+                    ctx
+                } else {
+                    ctx.cramped()
+                };
+                let body = schedule(*body, inner)?;
+                let symbol = accent_char(*mark)
+                    .map(|c| self.symbol(at, run, id, Role::Accent(*mark), c))
+                    .transpose()?;
+                Op::Accent {
+                    run: run.clone(),
+                    node: id,
+                    body,
+                    mark: *mark,
+                    symbol,
+                }
+            }
+            Kind::Fenced { left, body, right } => {
+                let body = schedule(*body, ctx)?;
+                self.fence(at, run, id, body, *left, *right)?
+            }
+            Kind::Middle(Some(c)) => {
+                let style = style.construction();
+                let symbol = Symbol::prepare(self.env, &style, run, id, Role::Middle, *c)?;
+                self.program.nodes[at].style = Arc::new(style);
+                Op::Stretch(Box::new(symbol))
+            }
+            Kind::Middle(None) => Op::Row(Vec::new()),
+            Kind::Fraction {
+                numerator,
+                denominator,
+                options,
+            } => fraction(
+                run,
+                id,
+                ctx,
+                (*numerator, *denominator),
+                options.rule,
+                &mut schedule,
+            )?,
+            _ => {
+                return Err(Error::Data(
+                    format!("unsupported math construct at {:?}", tree.nodes[id].span).into(),
+                )
+                .into())
+            }
+        })
+    }
     fn row(
         &mut self,
         at: usize,
@@ -346,14 +488,12 @@ impl Builder<'_> {
         let mut spans = Vec::new();
         let parent = self.program.nodes[at].style.clone();
         let mut prose = false;
-        let mut large = false;
         for &id in items {
             crate::operation::check()?;
             let Kind::Atom { text, class } = &tree.nodes[id].kind else {
                 unreachable!()
             };
             prose = *class == Class::Text;
-            large = matches!(class, Class::Operator(_)) && ctx.level == Level::Display;
             let mut base_style: Option<Arc<Style>> = None;
             for (byte, c) in text.char_indices() {
                 crate::operation::check()?;
@@ -375,7 +515,7 @@ impl Builder<'_> {
             }
         }
         let styles = Styles::new(parent, spans, &source.display)?;
-        self.paragraph(at, source, &styles, !prose, large)
+        self.paragraph(at, source, &styles, !prose)
     }
 
     fn paragraph(
@@ -384,7 +524,6 @@ impl Builder<'_> {
         mut source: Source,
         styles: &Styles,
         ltr: bool,
-        large: bool,
     ) -> Result<()> {
         let value = &source.display;
         if value
@@ -437,11 +576,8 @@ impl Builder<'_> {
                     push(&mut row, index)?;
                     continue;
                 }
-                let mut shaped =
+                let shaped =
                     text::shape_group(self.env, value, span, group, direction, Some(styles), None)?;
-                if large {
-                    display_operator(self.env, &mut shaped)?;
-                }
                 if ltr {
                     verify_math_glyphs(
                         self.env,
@@ -480,6 +616,44 @@ impl Builder<'_> {
         self.program.nodes[at].op = Op::Row(row);
         Ok(())
     }
+}
+
+fn accent_char(mark: Accent) -> Option<char> {
+    match mark {
+        Accent::Short(c) | Accent::Wide(c) => Some(c),
+        Accent::Overbrace => Some('⏞'),
+        Accent::Underbrace => Some('⏟'),
+        Accent::Overline | Accent::Underline => None,
+    }
+}
+
+fn fraction(
+    run: &TextRun,
+    id: Id,
+    ctx: Context,
+    (numerator, denominator): (Id, Id),
+    rule: Option<Length>,
+    schedule: &mut impl FnMut(Id, Context) -> Result<usize>,
+) -> Result<Op> {
+    let level = if ctx.level == Level::Display {
+        Level::Inline
+    } else {
+        script(ctx.level)
+    };
+    Ok(Op::Fraction {
+        run: run.clone(),
+        node: id,
+        numerator: schedule(numerator, Context { level, ..ctx })?,
+        denominator: schedule(
+            denominator,
+            Context {
+                level,
+                cramped: true,
+                ..ctx
+            },
+        )?,
+        rule,
+    })
 }
 
 fn math_scripts(
@@ -551,7 +725,8 @@ fn classify(tree: &Formula) -> Result<Vec<Option<Class>>> {
             Kind::Scripts { base, .. }
             | Kind::UnderOver { base, .. }
             | Kind::Alphabet { body: base, .. } => classes[*base],
-            Kind::Space(_) | Kind::Style(_) => None,
+            Kind::Middle(Some(_)) => Some(Class::Relation),
+            Kind::Middle(None) | Kind::Space(_) | Kind::Style(_) => None,
             _ => Some(Class::Ordinary),
         });
     }
@@ -589,21 +764,13 @@ fn spacing(previous: Option<Class>, next: Class, level: Level) -> i8 {
 }
 
 // A cmap entry alone is not proof of usable mathematical ink. Check the
-// selected outlines, including non-cmap display variants, on retained bytes.
+// selected outlines on retained bytes.
 fn verify_math_glyphs(
     env: &PreparedFontEnvironment,
     shaped: &canonical::ShapedRun,
     value: &str,
     style: &Style,
 ) -> Result<()> {
-    struct Outline;
-    impl ttf_parser::OutlineBuilder for Outline {
-        fn move_to(&mut self, _: f32, _: f32) {}
-        fn line_to(&mut self, _: f32, _: f32) {}
-        fn quad_to(&mut self, _: f32, _: f32, _: f32, _: f32) {}
-        fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {}
-        fn close(&mut self) {}
-    }
     env.inspect_face(shaped.identity, |face| {
         if style.native_alphabet.is_some() && !face.is_bold() && face.weight().to_number() < 700 {
             return Err(Error::Render(
@@ -640,83 +807,6 @@ fn verify_math_glyphs(
     })?
 }
 
-// Display operators have a font-defined fixed minimum size, independent
-// of the heights of their limits. Never stretch a glyph outline.
-fn display_operator(
-    env: &PreparedFontEnvironment,
-    shaped: &mut canonical::ShapedRun,
-) -> Result<()> {
-    let [glyph] = shaped.glyphs.as_mut_slice() else {
-        return Ok(());
-    };
-    env.inspect_face(shaped.identity, |face| -> Result<()> {
-        let Some(math) = face.tables().math else {
-            return Ok(());
-        };
-        let Some(constants) = math.constants else {
-            return Ok(());
-        };
-        let target = constants.display_operator_min_height();
-        if glyph
-            .ink
-            .is_some_and(|ink| i32::from(ink.y_max) - i32::from(ink.y_min) >= i32::from(target))
-        {
-            return Ok(());
-        }
-        let Some(construction) = math.variants.and_then(|v| {
-            v.vertical_constructions
-                .get(ttf_parser::GlyphId(glyph.glyph_id))
-        }) else {
-            return Err(Error::Render(
-                format!(
-                    "display operator glyph {} in {:?} lacks a fixed variant of {target} units",
-                    glyph.glyph_id, shaped.identity
-                )
-                .into(),
-            )
-            .into());
-        };
-        let Some(variant) = construction
-            .variants
-            .into_iter()
-            .filter(|v| v.advance_measurement >= target)
-            .min_by_key(|v| v.advance_measurement)
-        else {
-            return Err(Error::Render(
-                format!(
-                    "display operator in {:?} requires a larger variant",
-                    shaped.identity
-                )
-                .into(),
-            )
-            .into());
-        };
-        let gid = variant.variant_glyph;
-        let error = || {
-            Error::Render(
-                format!(
-                    "invalid display operator glyph {} in {:?}",
-                    gid.0, shaped.identity
-                )
-                .into(),
-            )
-        };
-        if gid.0 == 0 {
-            return Err(error().into());
-        }
-        let ink = face.glyph_bounding_box(gid).ok_or_else(error)?;
-        glyph.glyph_id = gid.0;
-        glyph.ink = Some(canonical::GlyphInk {
-            x_min: ink.x_min,
-            x_max: ink.x_max,
-            y_min: ink.y_min,
-            y_max: ink.y_max,
-        });
-        glyph.x_advance = i32::from(face.glyph_hor_advance(gid).ok_or_else(error)?);
-        Ok(())
-    })?
-}
-
 // Preparation order is not painting order: a row can schedule its children
 // in any order. Preserve bidi order within rows and a deterministic order
 // for superposed material (including lapping boxes).
@@ -748,7 +838,31 @@ fn paint_order(nodes: &[Node]) -> Result<Vec<usize>> {
                 push(&mut pending, *denominator)?;
                 push(&mut pending, *numerator)?;
             }
-            Op::Glyphs(_) | Op::Space(_) | Op::Empty(_) => {}
+            Op::Fence { body, ends } => {
+                if let Some(end) = ends[1] {
+                    push(&mut pending, end)?;
+                }
+                push(&mut pending, *body)?;
+                if let Some(start) = ends[0] {
+                    push(&mut pending, start)?;
+                }
+            }
+            Op::Radical {
+                body, degree, sign, ..
+            } => {
+                push(&mut pending, *body)?;
+                push(&mut pending, *sign)?;
+                if let Some(degree) = degree {
+                    push(&mut pending, *degree)?;
+                }
+            }
+            Op::Accent { body, symbol, .. } => {
+                if let Some(symbol) = symbol {
+                    push(&mut pending, *symbol)?;
+                }
+                push(&mut pending, *body)?;
+            }
+            Op::Stretch(_) | Op::Glyphs(_) | Op::Space(_) | Op::Empty(_) => {}
         }
     }
     Ok(order)
