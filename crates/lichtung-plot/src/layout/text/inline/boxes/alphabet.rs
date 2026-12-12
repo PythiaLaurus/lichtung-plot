@@ -3,6 +3,36 @@
 
 use super::{Alphabet, Class, FontStyle, PreparedFontEnvironment, Result, Style, TextWeight};
 use crate::Error;
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+
+// Unicode 16.0 DerivedCoreProperties.txt: Math in Greek and Coptic,
+// Letterlike Symbols, Mathematical Alphanumeric Symbols and Arabic
+// Mathematical Alphabetic Symbols. Include the variant pi symbol (ϖ)
+// alongside the other Greek variants. Ordinary Greek letters are variables.
+fn encoded_math_symbol(c: char) -> bool {
+    match c {
+        'ϐ'..='ϒ'
+        | 'ϕ'..='ϖ'
+        | 'ϰ'..='ϱ'
+        | 'ϴ'..='϶'
+        | 'ℂ'
+        | 'ℇ'
+        | 'ℊ'..='ℓ'
+        | 'ℕ'
+        | '℘'..='ℝ'
+        | 'ℤ'
+        | 'ℨ'..='℩'
+        | 'ℬ'..='ℭ'
+        | 'ℯ'..='ℱ'
+        | 'ℳ'..='ℸ'
+        | 'ℼ'..='ⅉ'
+        | '⅋' => true,
+        '\u{1d400}'..='\u{1d7ff}' | '\u{1ee00}'..='\u{1eeff}' => {
+            c.general_category() != GeneralCategory::Unassigned
+        }
+        _ => false,
+    }
+}
 
 fn mathematical(c: char, alphabet: Alphabet) -> Option<char> {
     use Alphabet::{
@@ -82,6 +112,11 @@ pub(super) fn select(
     if class == Class::Text && alphabet.is_none() {
         return Ok((c, parent.clone()));
     }
+    // The scalar itself already specifies the glyph. Do not apply the
+    // implicit variable italic (including a second Unicode mapping).
+    if alphabet.is_none() && encoded_math_symbol(c) {
+        return Ok((c, style));
+    }
     let default = match (class, parent.weight, parent.slant) {
         (Class::Variable, TextWeight::Bold, _) => Alphabet::BoldItalic,
         (Class::Variable, _, _) => Alphabet::Italic,
@@ -130,12 +165,7 @@ pub(super) fn select(
         style.weight = TextWeight::Bold;
         style.native_alphabet = Some(alphabet);
         return Ok((c, style));
-    } else if !c.is_alphabetic()
-        || matches!(
-            c,
-            '\u{1d400}'..='\u{1d7ff}' | 'ℂ' | 'ℍ' | 'ℕ' | 'ℙ' | 'ℚ' | 'ℝ' | 'ℤ'
-        )
-    {
+    } else if !c.is_alphabetic() || encoded_math_symbol(c) {
         return Ok((c, style));
     }
     if matches!(
