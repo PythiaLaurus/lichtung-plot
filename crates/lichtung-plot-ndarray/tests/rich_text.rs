@@ -2,10 +2,10 @@ use lichtung_plot_ndarray::{
     data::DataRole,
     layout::Rect,
     scales::SizeScale,
-    text::{TextAlignment, TextBounds},
+    text::{self, TextAlignment, TextBounds},
     theme::TextTheme,
-    AdapterError, Line, MathStyle, Raincloud, Scatter, Text, TextLineMetrics, TextMetrics, TextRun,
-    TextRunKind, TextRunSize, TextRunStyle, TextSyntax, Theme,
+    AdapterError, Line, MathBreaks, MathStyle, Raincloud, Scatter, Text, TextLineMetrics,
+    TextMetrics, TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, Theme,
 };
 use ndarray::{array, s};
 
@@ -30,6 +30,7 @@ fn edited_title_preserves_source_lookup_and_the_original_plot() -> Result<(), Ad
         .style(style.clone());
     let velocity = Text::math("v_i")
         .math_style(MathStyle::Display)
+        .math_breaks(MathBreaks::Relations)
         .alt_text("velocity");
     let original = base
         .title(heading)
@@ -44,6 +45,7 @@ fn edited_title_preserves_source_lookup_and_the_original_plot() -> Result<(), Ad
 
     let stored: &Text = original.get_title().unwrap();
     let replacement = TextRun::Math("v_2".into())
+        .math_breaks(text::MathBreaks::Binary)
         .alt_text("second velocity")
         .style(TextRunStyle::default().relative_size(1.25)?);
     let edited = stored.clone().replace_run([1], replacement)?;
@@ -51,6 +53,10 @@ fn edited_title_preserves_source_lookup_and_the_original_plot() -> Result<(), Ad
         .clone()
         .title(edited)
         .point_size(2, SizeScale::default())?;
+    assert_eq!(
+        updated.get_y_label().unwrap().get_math_breaks(),
+        Some(MathBreaks::Relations)
+    );
     let title = updated.get_title().unwrap();
     assert_eq!(title.as_str(), "速率 v_2");
     assert_eq!(title.get_markup_source(), None);
@@ -62,6 +68,7 @@ fn edited_title_preserves_source_lookup_and_the_original_plot() -> Result<(), Ad
     );
     let run = &title.parts()[1];
     assert_eq!(run.kind(), TextRunKind::Math);
+    assert_eq!(run.get_math_breaks(), Some(MathBreaks::Binary));
     assert_eq!(run.get_alt_text(), Some("second velocity"));
     assert_eq!(
         run.get_style().unwrap().get_font_size(),
