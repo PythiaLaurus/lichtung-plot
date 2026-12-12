@@ -504,6 +504,8 @@ pub(crate) fn plan_plot(
                 }
             };
             let size = (guide.allocation_width(), guide.allocation_height());
+            let gap = guide.metrics.outside_gap;
+            let frame = AssignedGuideFrame::new(edge, minimum, gap);
             let trial_frame = if entry.content_height {
                 let (panel, preference) = content_frame(
                     factory,

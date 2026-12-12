@@ -704,7 +704,20 @@ impl Legend {
         theme: &crate::text::TextRequestContext<'_, '_>,
         placement: GuidePlacement,
     ) -> Result<(LegendMetrics, (f64, f64)), Error> {
-        let label_size = Self::label_size(descriptor, theme)?;
+        Self::metrics_at_size(
+            descriptor,
+            theme,
+            placement,
+            Self::label_size(descriptor, theme)?,
+        )
+    }
+
+    fn metrics_at_size(
+        descriptor: &PreparedGuide,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        placement: GuidePlacement,
+        label_size: f64,
+    ) -> Result<(LegendMetrics, (f64, f64)), Error> {
         let mut metrics = LegendMetrics::from_theme(theme, label_size, placement)?;
         let inset = descriptor
             .continuous()

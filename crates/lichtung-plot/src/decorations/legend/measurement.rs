@@ -47,10 +47,33 @@ fn add(left: i64, right: i64) -> Result<i64, Error> {
 struct EntryIntrinsics {
     minimum: ExactLength,
     preferred: i64,
-    key_origin: i64,
+    key: KeyExtent,
+}
+
+struct KeyExtent {
+    origin: i64,
     chrome: ExactLength,
     ascent: i64,
     descent: i64,
+}
+
+impl KeyExtent {
+    fn new(key: &super::ResolvedGuideKey, metrics: &LegendMetrics) -> Result<Self, Error> {
+        let ink = key.glyph_ink(metrics)?;
+        let left = LayoutScalar::from_css_pixels(ink.left, SpatialRounding::Floor)?.quanta();
+        let right = LayoutScalar::from_css_pixels(ink.right, SpatialRounding::Ceil)?.quanta();
+        let width = right
+            .checked_sub(left)
+            .ok_or_else(|| Error::Render("guide key span overflow".into()))?;
+        Ok(Self {
+            origin: left
+                .checked_neg()
+                .ok_or_else(|| Error::Render("guide key origin overflow".into()))?,
+            chrome: length(width)?.add_length(&metrics.exact.key_label_gap),
+            ascent: crate::layout::kernel::ceil_spatial_quanta(ink.top.max(0.))?,
+            descent: crate::layout::kernel::ceil_spatial_quanta((-ink.bottom).max(0.))?,
+        })
+    }
 }
 
 struct SectionIntrinsics {
@@ -104,29 +127,13 @@ fn guide_intrinsics(
             } else {
                 (0.0, 0.0)
             };
-            let ink = entry.key.glyph_ink(metrics)?;
-            let left = LayoutScalar::from_css_pixels(ink.left, SpatialRounding::Floor)?.quanta();
-            let right = LayoutScalar::from_css_pixels(ink.right, SpatialRounding::Ceil)?.quanta();
-            let key_width = right
-                .checked_sub(left)
-                .ok_or_else(|| Error::Render("guide key span overflow".into()))?;
-            let chrome = length(key_width)?.add_length(&metrics.exact.key_label_gap);
-            let preferred = hard(&chrome.add_pixels(minimum.max(preferred))?)?;
+            let key = KeyExtent::new(&entry.key, metrics)?;
+            let preferred = hard(&key.chrome.add_pixels(minimum.max(preferred))?)?;
             preferred_column = preferred_column.max(preferred);
             entries.push(EntryIntrinsics {
-                minimum: chrome.add_pixels(minimum)?,
+                minimum: key.chrome.add_pixels(minimum)?,
                 preferred,
-                key_origin: left
-                    .checked_neg()
-                    .ok_or_else(|| Error::Render("guide key origin overflow".into()))?,
-                chrome,
-                ascent: LayoutScalar::from_css_pixels(ink.top.max(0.0), SpatialRounding::Ceil)?
-                    .quanta(),
-                descent: LayoutScalar::from_css_pixels(
-                    (-ink.bottom).max(0.0),
-                    SpatialRounding::Ceil,
-                )?
-                .quanta(),
+                key,
             });
         }
         let color_width = match &section.body {
@@ -510,7 +517,7 @@ fn measure_section(
                 let label_scope = scope
                     .child(AddressRole::LegendEntry, index)?
                     .child(AddressRole::LegendLabel, 0)?;
-                let text_capacity = allocated.subtract(&width.chrome).ok_or_else(|| {
+                let text_capacity = allocated.subtract(&width.key.chrome).ok_or_else(|| {
                     label_scope.failure(
                         FitKind::Text,
                         "guide entry has no text capacity after exact chrome",
@@ -544,10 +551,10 @@ fn measure_section(
                 };
                 Ok(MeasuredEntry {
                     width: allocated,
-                    key_origin: width.key_origin,
-                    chrome: width.chrome.clone(),
-                    ascent: width.ascent,
-                    descent: width.descent,
+                    key_origin: width.key.origin,
+                    chrome: width.key.chrome.clone(),
+                    ascent: width.key.ascent,
+                    descent: width.key.descent,
                     block: TextBlock::from_resolved(plan),
                 })
             }),
@@ -558,8 +565,8 @@ fn measure_section(
     crate::layout::text::font_fit::uniform(theme, &mut text, scope)?;
     for ((entry, text), intrinsic) in entries.iter_mut().zip(text).zip(&intrinsic.entries) {
         let (ascent, descent) = text_extents(&text)?;
-        entry.ascent = ascent.max(intrinsic.ascent);
-        entry.descent = descent.max(intrinsic.descent);
+        entry.ascent = ascent.max(intrinsic.key.ascent);
+        entry.descent = descent.max(intrinsic.key.descent);
         entry.block = TextBlock::from_resolved(text);
     }
     let explanation = section
@@ -803,14 +810,15 @@ fn measure_layout(
     descriptor: &PreparedGuide,
     intrinsic: &[SectionIntrinsics],
     assignment: &Assignment,
-    horizontal: bool,
+    placement: GuidePlacement,
     compact: bool,
     theme: &crate::text::TextRequestContext<'_, '_>,
-    metrics: &LegendMetrics,
-    frame_minimum: (f64, f64),
+    metrics: &mut LegendMetrics,
+    mut frame_minimum: (f64, f64),
     compact_changes: &mut bool,
     scope: &FitScope,
 ) -> Result<LegendLayout, PlanError> {
+    let horizontal = placement.horizontal();
     count_gaps(descriptor.sections.len())?;
     let compact_cap = assignment.compact_cap(metrics)?;
     if !compact {
@@ -834,7 +842,7 @@ fn measure_layout(
             )
             .into());
     }
-    let measured = fit::collect(
+    let mut measured = fit::collect(
         "measured guide sections",
         descriptor.sections.iter().zip(intrinsic).enumerate().map(
             |(ordinal, (section, intrinsic))| {
@@ -852,6 +860,45 @@ fn measure_layout(
             },
         ),
     )?;
+    // The parent can tighten the intrinsic trial. Freeze its selected text
+    // capacities, then resolve em-relative keys and spacing without another
+    // text fit or a second search for a width.
+    let selected = measured
+        .iter()
+        .flat_map(|section| section.entries.iter().map(|entry| entry.block.plan()))
+        .filter(|plan| !plan.lines.is_empty())
+        .map(|plan| plan.style.font_size)
+        .chain(
+            descriptor
+                .continuous()
+                .map(|_| theme.typography.guides.legend_label.get_font_size()),
+        )
+        .reduce(f64::max);
+    let adjusted;
+    let assignment = if let Some(size) = selected.filter(|&size| size < metrics.font_size) {
+        (*metrics, frame_minimum) = Legend::metrics_at_size(descriptor, theme, placement, size)?;
+        for (section, source) in measured.iter_mut().zip(descriptor.sections.iter()) {
+            for (entry, source) in section.entries.iter_mut().zip(source.entries()) {
+                let key = KeyExtent::new(&source.key, metrics)?;
+                let (ascent, descent) = text_extents(entry.block.plan())?;
+                entry.key_origin = key.origin;
+                entry.chrome = key.chrome;
+                entry.ascent = ascent.max(key.ascent);
+                entry.descent = descent.max(key.descent);
+            }
+            if let Some(plan) = &section.explanation {
+                section.explanation_height = metrics.exact.row_gap.add_pixels(plan.height)?;
+            }
+        }
+        adjusted = Assignment::new(
+            (pixels(assignment.width), assignment.height.map(pixels)),
+            metrics,
+            scope,
+        )?;
+        &adjusted
+    } else {
+        assignment
+    };
     let layout = stack_sections(
         measured,
         assignment,
@@ -870,7 +917,7 @@ pub(super) fn natural_preference(
     descriptor: &PreparedGuide,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<(f64, f64), Error> {
-    let (metrics, frame_minimum) = Legend::allocation_metrics(
+    let (mut metrics, frame_minimum) = Legend::allocation_metrics(
         descriptor,
         theme,
         GuidePlacement::Outside { horizontal: false },
@@ -888,10 +935,10 @@ pub(super) fn natural_preference(
         descriptor,
         &intrinsic,
         &assignment,
-        false,
+        GuidePlacement::Outside { horizontal: false },
         false,
         theme,
-        &metrics,
+        &mut metrics,
         frame_minimum,
         &mut false,
         &scope,
@@ -989,7 +1036,7 @@ fn measure_uncached(
     if !compact {
         *compact_changes = false;
     }
-    let (metrics, frame_minimum) = Legend::allocation_metrics(&descriptor, theme, placement)?;
+    let (mut metrics, frame_minimum) = Legend::allocation_metrics(&descriptor, theme, placement)?;
     let available = match (placement, available.1) {
         (GuidePlacement::Inside, Some(height)) if available.0 > 0.0 && height > 0.0 => {
             let region = metrics.inside_region(crate::layout::PixelRect::new(
@@ -1012,10 +1059,10 @@ fn measure_uncached(
         &descriptor,
         &intrinsic,
         &assignment,
-        placement.horizontal(),
+        placement,
         compact,
         theme,
-        &metrics,
+        &mut metrics,
         frame_minimum,
         compact_changes,
         scope,

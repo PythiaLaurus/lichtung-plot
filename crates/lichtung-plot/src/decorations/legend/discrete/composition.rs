@@ -402,10 +402,6 @@ fn insert(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "factorized source projection retains the original plot for first section-title selection"
-)]
 fn separate_source(
     sections: &mut Vec<Section>,
     plot: &PlotDescription,

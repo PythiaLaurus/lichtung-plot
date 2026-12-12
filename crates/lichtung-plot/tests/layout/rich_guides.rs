@@ -308,3 +308,84 @@ fn unbreakable_channel_title_contributes_to_panel_intrinsics() -> Result<()> {
         .contains("layout fit"));
     Ok(())
 }
+
+#[test]
+fn different_run_trees_survive_shared_guides_and_skipped_runs_need_no_font() -> Result<()> {
+    let first = Text::math("x_1").alt_text("same");
+    let second = Text::runs(vec![TextRun::from("x"), TextRun::from("_1")]).alt_text("same");
+    assert_eq!(first.as_str(), second.as_str());
+    let shared = Canvas::grid(1, 2)?
+        .size(1200, 540)
+        .panel(0, 0, line().point_layer(layer(first.clone())))?
+        .legend_policy(CanvasLegendPolicy::Shared);
+    let display = svg(&shared
+        .clone()
+        .panel(0, 1, line().point_layer(layer(second)))?
+        .render()?)?;
+    assert_eq!(display.matches("aria-label=\"same\"").count(), 2);
+    let conflict = first
+        .clone()
+        .alignment(lichtung_plot::text::TextAlignment::End);
+    assert!(shared
+        .panel(0, 1, line().point_layer(layer(conflict)))?
+        .preflight()
+        .is_err());
+
+    let layout = TextLayout::default().visibility(TextVisibility::every(
+        2,
+        0,
+        lichtung_plot::plots::LabelEndpoints::None,
+    )?);
+    let missing = Text::runs(vec![TextRun::from("skip").style(
+        TextRunStyle::default().family(FontStack::new([FontFamily::named(
+            "Missing skipped family",
+        )?])?),
+    )]);
+    let every = line()
+        .point_layer(layer(first.layout(layout.clone())))
+        .point_layer(layer(missing.layout(layout.clone())))
+        .point_layer(layer(fraction("third").layout(layout)));
+    check_fraction(&svg(&every.render()?)?, "third", 1);
+    Ok(())
+}
+
+#[test]
+fn shared_guide_freezes_the_font_selected_at_parent_width() -> Result<()> {
+    let title = Text::from_markup(format!("{} $1_2$", "W".repeat(36)), TextSyntax::Mathtext)?
+        .alt_text("parent fit")
+        .style(
+            lichtung_plot::Theme::publication()
+                .typography()
+                .get_guides()
+                .get_legend_label()
+                .clone()
+                .font_size(22.)?,
+        )
+        .layout(TextLayout::default().fit(TextFit::shrink_to(4.)?));
+    let plot = line().point_layer(layer(title));
+    let page = Canvas::grid(1, 1)?
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, plot)?;
+    let selected = |width| -> Result<f64> {
+        let output = page.clone().size(width, 450).render()?;
+        let display = svg(&output)?;
+        let doc = roxmltree::Document::parse(&display).unwrap();
+        let label = doc
+            .descendants()
+            .find(|n| n.attribute("aria-label") == Some("parent fit"))
+            .unwrap();
+        let size = label
+            .descendants()
+            .find(|n| n.has_tag_name("text") && n.text().is_some_and(|s| s.starts_with('W')))
+            .unwrap()
+            .attribute("font-size")
+            .unwrap()
+            .parse::<f64>()
+            .unwrap();
+        assert!(!display.contains("$1_2$"));
+        assert!(!output.encode(Format::svg())?.is_empty());
+        Ok(size)
+    };
+    assert!(selected(500)? < selected(1100)?);
+    Ok(())
+}

@@ -544,6 +544,7 @@ impl OwnedFacetPlan {
                         }
                     };
                     if content_sizing {
+                        let gap = guide.metrics.outside_gap;
                         let grid_width = canvas_layout.panel_box.width()
                             - if horizontal {
                                 0.0

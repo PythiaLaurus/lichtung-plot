@@ -3522,6 +3522,8 @@ impl Canvas {
                 FitOutcome::Measured(legend) => legend,
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
             };
+            let gap = measured.metrics.shared_gap;
+            let frame = crate::decorations::plan::AssignedGuideFrame::new(edge, minimum, gap);
             let (w, h) = (measured.allocation_width(), measured.allocation_height());
             if content_sizing {
                 let grid_width = full_outer.width() - if horizontal { 0.0 } else { w + gap };

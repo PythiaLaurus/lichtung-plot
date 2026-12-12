@@ -84,7 +84,7 @@ pub(crate) fn native_right(
         &children,
         span,
         [0, 0],
-        crate::layout::kernel::ceil_spatial_quanta(widths.outside_gap)?,
+        crate::layout::kernel::ceil_spatial_quanta(guide.metrics.outside_gap)?,
         None,
         true,
         scope,
@@ -662,6 +662,7 @@ fn append_added_layer_guide_keys(
                     );
                     gkey.with_exact_point(style, PointRole::Supplemental)
                 };
+                crate::data::source::reserve_source(keys, 1)?;
                 keys.push(gkey);
             }
             LayerKey::Auto => {
