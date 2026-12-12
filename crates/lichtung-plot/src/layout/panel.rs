@@ -129,6 +129,7 @@ pub struct Axis {
     pub ticks: Vec<AxisTick>,
     /// Computed minor tick positions and optional formatted labels in data space.
     pub(crate) minor_ticks: Vec<AxisTick>,
+    pub(crate) minor_numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
     /// Owner-level suppression, separate from an explicitly empty display label.
     pub(crate) tick_labels_visible: bool,
     pub(crate) category_labels: crate::coordinates::CategoryLabelSelection,

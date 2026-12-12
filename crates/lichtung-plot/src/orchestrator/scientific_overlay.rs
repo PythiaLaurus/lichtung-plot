@@ -1485,6 +1485,7 @@ fn minimal_axis(source: &PlotDescription, registered: &PlotRegistration<'_>, sid
         label: None,
         ticks,
         minor_ticks: Vec::new(),
+        minor_numeric: None,
         tick_labels_visible: false,
         category_labels: spec.category_labels.clone(),
         source: TickSource::SUPPLIED,

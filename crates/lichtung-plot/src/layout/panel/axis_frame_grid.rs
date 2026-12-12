@@ -236,10 +236,10 @@ struct FrozenAxisPlan {
     minor_ticks: Vec<FrozenMinorTick>,
     break_marks: Vec<[Point2D; 2]>,
     title: Option<(ResolvedTextPlan, PlannedTextPlacement)>,
-    explanation: Option<(ResolvedTextPlan, PlannedTextPlacement)>,
+    explanations: Vec<(ResolvedTextPlan, PlannedTextPlacement)>,
     temporal_context: Option<(ResolvedTextPlan, PlannedTextPlacement)>,
     context_owner: Option<u32>,
-    numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
+    numeric: [Option<std::sync::Arc<crate::numeric::set::FormattedSet>>; 2],
     tick_style: Option<LineStyle>,
     gutter: f64,
     start_overhang: f64,
@@ -299,7 +299,7 @@ impl AxisSystemPlan {
             if let Some((plan, placement)) = &axis.title {
                 geometry.text(*placement, plan, None)?;
             }
-            if let Some((plan, placement)) = &axis.explanation {
+            for (plan, placement) in &axis.explanations {
                 geometry.text(*placement, plan, None)?;
             }
             if let Some((plan, placement)) = &axis.temporal_context {
@@ -379,7 +379,7 @@ impl AxisSystemPlan {
             if let Some((plan, placement)) = &axis.title {
                 backend.draw_planned_text(*placement, plan)?;
             }
-            if let Some((plan, placement)) = &axis.explanation {
+            for (plan, placement) in &axis.explanations {
                 backend.draw_planned_text(*placement, plan)?;
             }
             if let Some((plan, placement)) = &axis.temporal_context {
@@ -407,7 +407,7 @@ impl AxisSystemPlan {
             round.observe_number(range.1)?;
         }
         for axis in [&self.x_axis, &self.y_axis] {
-            if let Some(numeric) = &axis.numeric {
+            for numeric in axis.numeric.iter().flatten() {
                 numeric.observe_feedback(round)?;
             }
             round.observe_count(axis.source.ordinal)?;
@@ -455,7 +455,7 @@ impl AxisSystemPlan {
                 .iter()
                 .filter_map(|tick| tick.label.as_ref())
                 .chain(axis.title.iter())
-                .chain(axis.explanation.iter())
+                .chain(axis.explanations.iter())
                 .chain(axis.temporal_context.iter())
             {
                 round.observe_text(plan)?;
@@ -1201,12 +1201,18 @@ impl Axis {
         } else {
             None
         };
-        let explanation = if let Some(text) = self
+        let mut explanations = Vec::new();
+        for text in self
             .numeric
-            .as_ref()
-            .and_then(|set| set.explanation.as_ref())
+            .iter()
+            .chain(
+                self.minor_numeric
+                    .iter()
+                    .filter(|_| self.tick_labels_visible),
+            )
+            .filter_map(|set| set.explanation.as_ref())
         {
-            if let Some(plan) = Self::measure_title(
+            let Some(plan) = Self::measure_title(
                 theme,
                 text,
                 text.appearance(&standard.tick_label),
@@ -1214,22 +1220,19 @@ impl Axis {
                 side == AxisSide::Left,
                 "numeric axis explanation",
                 scope,
-            )? {
-                let mut reserved = gutter.add_length(title_gap);
-                let placed =
-                    Self::place_axis_text(plan, side, panel, anchor, &mut reserved, false, scope)?;
-                if placed.0.lines.is_empty() {
-                    None
-                } else {
-                    gutter = reserved;
-                    Some(placed)
-                }
-            } else {
-                None
+            )?
+            else {
+                continue;
+            };
+            let mut reserved = gutter.add_length(title_gap);
+            let placed =
+                Self::place_axis_text(plan, side, panel, anchor, &mut reserved, false, scope)?;
+            if !placed.0.lines.is_empty() {
+                fit::reserve(&mut explanations, 1, "axis explanations")?;
+                gutter = reserved;
+                explanations.push(placed);
             }
-        } else {
-            None
-        };
+        }
         let temporal_context =
             if let Some(text) = self.temporal_context.as_ref().filter(|_| visible) {
                 let plan = fit::measured(fit::text(
@@ -1255,7 +1258,7 @@ impl Axis {
                 None
             };
         if side == AxisSide::Left
-            && (title.is_some() || explanation.is_some() || temporal_context.is_some())
+            && (title.is_some() || !explanations.is_empty() || temporal_context.is_some())
         {
             gutter = gutter.add_length(&lengths.y_title_edge_padding);
         }
@@ -1278,7 +1281,7 @@ impl Axis {
             .iter()
             .filter_map(|tick| tick.label.as_ref())
             .chain(title.iter())
-            .chain(explanation.iter())
+            .chain(explanations.iter())
             .chain(temporal_context.iter())
         {
             if let Some(ink) = crate::render::geometry::planned_text_ink_bounds(
@@ -1416,10 +1419,10 @@ impl Axis {
             minor_ticks,
             break_marks,
             title,
-            explanation,
+            explanations,
             temporal_context,
             context_owner: None,
-            numeric: self.numeric.clone(),
+            numeric: [self.numeric.clone(), self.minor_numeric.clone()],
             tick_style,
             gutter: AxisLengths::hard(&gutter)?,
             start_overhang,

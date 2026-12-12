@@ -532,6 +532,7 @@ impl InteriorRoute {
                         crate::formatting::NumericRangeOrigin::ParentResolved
                     }
                 };
+                let mut minor_numeric = None;
                 let minor_ticks = if eff_visible[side]
                     && inputs.categories(side).is_none()
                     && authored.minor_ticks.is_enabled()
@@ -563,7 +564,7 @@ impl InteriorRoute {
                         if let Some(fmt) = authored.minor_ticks.get_format() {
                             let binding =
                                 context.registered.axis_numeric_binding(context.operation)?;
-                            crate::numeric::source::format_minor_axis_ticks(
+                            let set = crate::numeric::source::format_minor_axis_ticks(
                                 binding,
                                 if side == 0 {
                                     &crate::coordinates::AxisRef::X
@@ -575,7 +576,20 @@ impl InteriorRoute {
                                 minor_origin,
                                 fmt,
                                 &positions,
-                            )?
+                            )?;
+                            if tick_labels_visible {
+                                set.admit_explanation(
+                                    request,
+                                    &request.typography.axes.tick_label,
+                                )?;
+                            }
+                            let labels = crate::data::source::collect_source(
+                                set.labels
+                                    .iter()
+                                    .map(|s| crate::data::source::copy_source_string(s)),
+                            )?;
+                            minor_numeric = Some(crate::data::source::source_arc(set)?);
+                            labels
                         } else {
                             positions
                                 .iter()
@@ -602,6 +616,7 @@ impl InteriorRoute {
                     label: inputs.copy_label(side)?,
                     ticks: axis_ticks,
                     minor_ticks,
+                    minor_numeric,
                     tick_labels_visible,
                     category_labels: authored.category_labels.clone(),
                     explicit_ticks: has_exact_ticks,

@@ -533,14 +533,14 @@ pub(crate) fn format_minor_axis_ticks(
     origin: NumericRangeOrigin,
     format: &super::format::NumericFormat,
     values: &[f64],
-) -> Result<Vec<String>> {
+) -> Result<super::set::FormattedSet> {
     let role = match axis {
         AxisRef::X => NumericRole::XMinorAxis,
         AxisRef::Y => NumericRole::YMinorAxis,
         AxisRef::Secondary { .. } => NumericRole::SecondaryMinorAxis,
         AxisRef::Floating(_) => NumericRole::FloatingMinorAxis,
     };
-    Ok(format_axis_tick_set(
+    format_axis_tick_set(
         binding,
         role,
         Some(axis),
@@ -550,8 +550,7 @@ pub(crate) fn format_minor_axis_ticks(
         format,
         values,
         false,
-    )?
-    .labels)
+    )
 }
 
 pub(crate) fn collect_values(

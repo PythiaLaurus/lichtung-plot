@@ -266,3 +266,43 @@ fn estimates_totals_and_alpha_use_their_own_census_and_geometry() -> Result<()> 
     }
     Ok(())
 }
+
+#[test]
+fn labeled_minor_sets_have_independent_explanations_on_each_spine() -> Result<()> {
+    use lichtung_plot::coordinates::MinorTicks;
+    let minor = |name| -> Result<_> {
+        Ok(MinorTicks::subdivisions(2)?
+            .show_labels(true)
+            .format(Some(callback(name))))
+    };
+    let three = TickGeneration::exact_count(3, TickSpace::Data);
+    let figure = plot()
+        .x_tick_generation(three.clone())
+        .x_tick_format(callback("major"))
+        .x_minor_ticks(minor("primary minor")?)
+        .secondary_axis(
+            SecondaryAxis::independent(AxisSide::Right)
+                .limits(0., 10.)?
+                .generation(three.clone())
+                .minor_ticks(minor("secondary minor")?),
+        )?
+        .floating_axis(
+            FloatingAxis::at(AxisRef::Y, 2.)?
+                .name("middle")
+                .format(Some(callback("floating major")))
+                .generation(three)
+                .minor_ticks(minor("floating minor")?),
+        )?
+        .size(940, 640);
+    let svg = selectable(&figure.render()?)?;
+    for alt in [
+        "major",
+        "primary minor",
+        "floating major",
+        "secondary minor",
+        "floating minor",
+    ] {
+        check_ratio(&svg, alt);
+    }
+    Ok(())
+}

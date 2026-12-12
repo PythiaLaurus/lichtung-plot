@@ -916,6 +916,7 @@ pub(crate) fn measure(
                 Ok::<_, Error>(layout::Axis {
                     source: ticks.source,
                     minor_ticks: Vec::new(),
+                    minor_numeric: None,
                     // Inner cells reuse the complete tick positions but do not
                     // consume a number label or a numeric explanation.
                     numeric: if label.is_some() {

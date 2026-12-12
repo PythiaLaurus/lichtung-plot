@@ -1917,6 +1917,7 @@ fn emit_floating_axis(
     }
 
     // Optional minor ticks & formatted minor labels on floating axis.
+    let mut minor_explanation = None;
     if eff_minor.is_enabled() {
         let mpos = eff_minor.generate(&positions, extent, &eff_scale, &eff_breaks)?;
         let origin = match provenance {
@@ -1926,9 +1927,12 @@ fn emit_floating_axis(
         };
         let mlabs = if eff_minor.labels_visible() {
             if let Some(mfmt) = eff_minor.get_format() {
-                format_minor_axis_ticks(
+                let set = format_minor_axis_ticks(
                     binding, &axis_ref, extent, &eff_scale, origin, mfmt, &mpos,
-                )?
+                )?;
+                set.admit_explanation(request, &titles::role(theme, false)?)?;
+                minor_explanation = set.explanation;
+                set.labels
             } else {
                 mpos.iter()
                     .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
@@ -1965,8 +1969,10 @@ fn emit_floating_axis(
     let title_start = snap.texts.len();
     let title = titles::visible(opts.label.as_ref());
     let explanation = titles::visible(explanation.as_ref());
-    let literal = titles::default_literal(title) && explanation.is_none();
-    if title.is_some() || explanation.is_some() {
+    let minor_explanation = titles::visible(minor_explanation.as_ref());
+    let literal =
+        titles::default_literal(title) && explanation.is_none() && minor_explanation.is_none();
+    if title.is_some() || explanation.is_some() || minor_explanation.is_some() {
         let mid = f64::midpoint(extent.0, extent.1);
         let anchor_pt = map_pt(mid).or_else(|| {
             pieces
@@ -1986,7 +1992,10 @@ fn emit_floating_axis(
                 minimum_center: 24.,
             };
             let style = titles::role(theme, false)?;
-            for text in [title, explanation].into_iter().flatten() {
+            for text in [title, explanation, minor_explanation]
+                .into_iter()
+                .flatten()
+            {
                 let ticks = &snap.texts[first_tick..title_start];
                 if let Some(placed) = stack.place(request, scope, text, &style, &ctx_name, ticks)? {
                     crate::render::backend::reserve_text_records(&mut snap.texts, 1)?;
@@ -2438,6 +2447,7 @@ fn emit_secondary_axis(
     }
 
     // Optional minor ticks & formatted labels on secondary axis (exact owner = `sec_axis_ref`!).
+    let mut minor_explanation = None;
     if opts.minor_ticks.is_enabled() {
         let mpos = opts
             .minor_ticks
@@ -2452,7 +2462,7 @@ fn emit_secondary_axis(
         };
         let mlabs = if opts.minor_ticks.labels_visible() {
             if let Some(mfmt) = opts.minor_ticks.get_format() {
-                format_minor_axis_ticks(
+                let set = format_minor_axis_ticks(
                     binding,
                     &sec_axis_ref,
                     sec_range,
@@ -2460,7 +2470,10 @@ fn emit_secondary_axis(
                     origin,
                     mfmt,
                     &mpos,
-                )?
+                )?;
+                set.admit_explanation(request, &titles::role(theme, generated_time)?)?;
+                minor_explanation = set.explanation;
+                set.labels
             } else {
                 mpos.iter()
                     .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
@@ -2513,7 +2526,8 @@ fn emit_secondary_axis(
 
     let title = titles::visible(opts.label.as_ref());
     let explanation = titles::visible(explanation.as_ref());
-    if !generated_time && title.is_none() && explanation.is_none() {
+    let minor_explanation = titles::visible(minor_explanation.as_ref());
+    if !generated_time && title.is_none() && explanation.is_none() && minor_explanation.is_none() {
         return Ok((SECONDARY_AXIS_STRIDE_PX, snap.texts.len()));
     }
     let reserve_from = if generated_time {
@@ -2521,7 +2535,10 @@ fn emit_secondary_axis(
     } else {
         snap.texts.len()
     };
-    let literal = !generated_time && titles::default_literal(title) && explanation.is_none();
+    let literal = !generated_time
+        && titles::default_literal(title)
+        && explanation.is_none()
+        && minor_explanation.is_none();
     let mut stack = titles::Stack {
         fixed: literal,
         origin: if horiz {
@@ -2549,6 +2566,7 @@ fn emit_secondary_axis(
     for (text, style, is_context) in [
         (title, &title_role, false),
         (explanation, &title_role, false),
+        (minor_explanation, &title_role, false),
         (temporal_context.as_ref(), tick, true),
     ] {
         let Some(text) = text else { continue };

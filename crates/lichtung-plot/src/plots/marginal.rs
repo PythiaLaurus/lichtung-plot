@@ -765,6 +765,7 @@ pub(crate) fn measure(
         label,
         ticks: ticks.ticks,
         minor_ticks: Vec::new(),
+        minor_numeric: None,
         tick_labels_visible: true,
         category_labels: spec.category_labels.clone(),
         explicit_ticks: spec.exact_ticks.is_some(),
