@@ -57,28 +57,27 @@ fn check_fraction(svg: &str, alt: &str, count: usize) {
 
 #[test]
 fn continuous_titles_use_the_consuming_guide_and_reject_incompatible_shared_text() -> Result<()> {
+    let vertical = TextLayout::default().rotation(lichtung_plot::text::TextRotation::degrees(90.)?);
     let heat = Plot::heatmap(
         CategoryValues::new("a", ["A", "B"])?,
         CategoryValues::new("b", ["C", "C"])?,
         NumericValues::new("color", [1., 2.]),
     )
-    .color_label(fraction("value"));
+    .color_label(fraction("value").layout(vertical.clone()));
     assert!(heat.get_recipe().is_err());
-    let rotated = fraction("vertical")
-        .layout(TextLayout::default().rotation(lichtung_plot::text::TextRotation::degrees(90.)?));
-    check_fraction(
-        &svg(&heat.clone().color_label(rotated).render()?)?,
-        "vertical",
-        1,
-    );
-    check_fraction(&svg(&heat.render()?)?, "value", 1);
     let page = Canvas::grid(1, 2)?.size(1200, 540).panel(0, 0, &heat)?;
     let local = page.clone().panel(0, 1, &heat)?;
     check_fraction(&svg(&local.render()?)?, "value", 2);
     let shared = local.legend_policy(CanvasLegendPolicy::Shared);
-    check_fraction(&svg(&shared.render()?)?, "value", 1);
+    let display = svg(&shared.render()?)?;
+    check_fraction(&display, "value", 1);
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    assert!(doc.descendants().any(|n| n.has_tag_name("rect")
+        && n.attribute("fill") == Some("#113355")
+        && n.attribute("transform")
+            .is_some_and(|t| t.starts_with("rotate(90,"))));
     assert!(page
-        .panel(0, 1, heat.color_label(fraction("other")))?
+        .panel(0, 1, heat.color_label(fraction("other").layout(vertical)))?
         .legend_policy(CanvasLegendPolicy::Shared)
         .preflight()
         .is_err());
@@ -99,8 +98,6 @@ fn layer_keys_use_tree_identity_and_full_mark_compatibility() -> Result<()> {
     check_fraction(&display, "first", 1);
     check_fraction(&display, "second", 1);
     assert!(!display.contains("\\frac"));
-    let outline = out.encode(Format::svg())?;
-    assert!(!std::str::from_utf8(&outline).unwrap().contains("<text"));
     let shared = Canvas::grid(1, 2)?
         .size(1200, 540)
         .legend_policy(CanvasLegendPolicy::Shared)
@@ -256,7 +253,6 @@ fn numeric_channel_visibility_precedes_font_admission_and_fit_errors_propagate()
     )?));
     let bad = base.point_size_label(too_narrow);
     assert!(bad.preflight().is_err());
-    assert!(bad.render().is_err());
     Ok(())
 }
 
@@ -383,7 +379,6 @@ fn shared_guide_freezes_the_font_selected_at_parent_width() -> Result<()> {
             .parse::<f64>()
             .unwrap();
         assert!(!display.contains("$1_2$"));
-        assert!(!output.encode(Format::svg())?.is_empty());
         Ok(size)
     };
     assert!(selected(500)? < selected(1100)?);

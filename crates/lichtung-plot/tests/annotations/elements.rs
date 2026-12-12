@@ -31,7 +31,7 @@ fn svg(out: &Output) -> Result<String> {
     Ok(String::from_utf8(out.encode(Format::svg().preserve_text(true))?.to_vec()).unwrap())
 }
 
-fn assert_ratio(out: &Output, alt: &str) -> Result<()> {
+fn ratio_svg(out: &Output, alt: &str) -> Result<String> {
     let display = svg(out)?;
     assert!(!display.contains(r"\frac"));
     let doc = roxmltree::Document::parse(&display).unwrap();
@@ -49,7 +49,7 @@ fn assert_ratio(out: &Output, alt: &str) -> Result<()> {
     assert!(group
         .descendants()
         .any(|n| n.has_tag_name("rect") && n.attribute("fill") == Some("#113355")));
-    Ok(())
+    Ok(display)
 }
 
 #[test]
@@ -60,14 +60,14 @@ fn native_rich_element_survives_edit_placement_and_reextraction() -> Result<()> 
     let reference = drawing.element_ref(ElementQuery::children(&owner).role(ElementRole::Text))?;
     let drawing = drawing.edit_elements([owner], [ElementEdit::opacity(0.6)?])?;
     let original = drawing.render()?;
-    assert_ratio(&original, "original")?;
+    ratio_svg(&original, "original")?;
     assert!(drawing.get_recipe().is_err());
     let panel = Canvas::grid(1, 1)?
         .size(320, 180)
         .panel(0, 0, fresh.clone())?;
-    assert_ratio(&panel.render()?, "original")?;
+    ratio_svg(&panel.render()?, "original")?;
     let base = Plot::drawing().size(320, 180).render()?;
-    assert_ratio(
+    ratio_svg(
         base.compose([Placement::at(fresh, (0., 0.))?])?.output(),
         "original",
     )?;
@@ -79,16 +79,14 @@ fn native_rich_element_survives_edit_placement_and_reextraction() -> Result<()> 
         )?],
     )?;
     assert!(plan.get_recipe().is_err());
-    assert_ratio(plan.compose()?.output(), "nested")?;
+    ratio_svg(plan.compose()?.output(), "nested")?;
+    let original_png = original.encode(Format::png())?;
     let mut piece = original.drawn_element(&reference)?;
     for _ in 0..2 {
         let replay = Plot::drawing().size(320, 180).add(Element::frozen(piece))?;
         let out = replay.render()?;
-        assert_ratio(&out, "original")?;
-        assert_eq!(
-            original.encode(Format::png())?.as_ref(),
-            out.encode(Format::png())?.as_ref()
-        );
+        ratio_svg(&out, "original")?;
+        assert_eq!(original_png.as_ref(), out.encode(Format::png())?.as_ref());
         piece = out.drawn_element(&replay.element_ref(ElementQuery::root())?)?;
     }
     assert!(drawing
@@ -106,15 +104,14 @@ fn native_rich_element_survives_edit_placement_and_reextraction() -> Result<()> 
         ],
     )?;
     let out = edited.render()?;
-    assert_ratio(&out, "replacement")?;
-    assert!(svg(&out)?.contains("#010203"));
-    assert!(!svg(&out)?.contains("original"));
+    let display = ratio_svg(&out, "replacement")?;
+    assert!(display.contains("#010203") && !display.contains("original"));
     let snapshot = edited.read_element(&reference)?;
-    assert_ratio(
+    ratio_svg(
         base.compose([Placement::at(snapshot, (0., 0.))?])?.output(),
         "replacement",
     )?;
-    assert_ratio(&original, "original")?;
+    ratio_svg(&original, "original")?;
     Ok(())
 }
 
@@ -149,10 +146,10 @@ fn callback_trees_are_validated_then_prepared_once_per_operation() -> Result<()>
     assert!(err.contains("text run [0]"), "{err}");
     assert!(drawing.render().is_err());
     let out = drawing.render()?;
-    assert_ratio(&out, "retry")?;
+    ratio_svg(&out, "retry")?;
     out.encode(Format::png())?;
     let frozen = out.drawn_element(&drawing.element_ref(ElementQuery::root())?)?;
-    assert_ratio(
+    ratio_svg(
         &Plot::drawing().size(320, 180).add(frozen)?.render()?,
         "retry",
     )?;
@@ -190,13 +187,11 @@ fn template_row_edits_use_the_same_source_row_for_preparation_and_capture() -> R
     let first = reference.row_id(23);
     let drawing = drawing.edit_elements([first.clone()], [ElementEdit::text(ratio("row"))])?;
     let frame = drawing.render_for_picking()?;
-    let display = svg(frame.output())?;
-    assert_ratio(frame.output(), "row")?;
+    let display = ratio_svg(frame.output(), "row")?;
     assert!(display.contains("$x_2$") && !display.contains("old") && !display.contains("skipped"));
     let piece = frame.output().drawn_element(&first)?;
     let out = Plot::drawing().size(320, 180).add(piece)?.render()?;
-    assert_ratio(&out, "row")?;
-    assert!(!svg(&out)?.contains("$x_2$"));
+    assert!(!ratio_svg(&out, "row")?.contains("$x_2$"));
     assert!(frame
         .elements()
         .iter()
@@ -233,8 +228,7 @@ fn plot_uses_selected_axes_and_excludes_hidden_inline_families() -> Result<()> {
     .size(420, 300)
     .add(Element::group([projected, label(hidden)?]))?
     .render()?;
-    assert_ratio(&out, "on axes")?;
-    let display = svg(&out)?;
+    let display = ratio_svg(&out, "on axes")?;
     let doc = roxmltree::Document::parse(&display).unwrap();
     let run = doc
         .descendants()
@@ -314,7 +308,7 @@ fn marker_rule_picks_the_original_row_even_with_transparent_block_paint() -> Res
         .size(320, 180)
         .add(piece)?
         .render_for_picking()?;
-    assert_ratio(replay.output(), "marker")?;
+    ratio_svg(replay.output(), "marker")?;
     assert!(replay.hit_test(point)?.iter().any(|hit| hit
         .element()
         .is_some_and(|e| e.role() == ElementRole::Frozen)));
@@ -347,6 +341,6 @@ fn local_bounds_clip_the_actual_rotated_text_and_survive_frozen_translation() ->
         .unwrap();
     assert!((moved.top() - bounds.top() - 40.).abs() < 0.01);
     assert!((moved.height() - bounds.height()).abs() < 0.01);
-    assert_ratio(&out, "clip")?;
+    ratio_svg(&out, "clip")?;
     Ok(())
 }
