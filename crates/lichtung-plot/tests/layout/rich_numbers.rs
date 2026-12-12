@@ -350,7 +350,17 @@ fn estimates_totals_and_alpha_use_their_own_census_and_geometry() -> Result<()> 
         (totals.erase(), "totals"),
         (scatter.erase(), "opacity"),
     ] {
-        let out = figure.size(900, 500).render()?;
+        let figure = figure.size(900, 500);
+        let out = figure.render()?;
+        if alt == "estimates" {
+            let layer = figure.element_ref(lichtung_plot::elements::ElementQuery::root())?;
+            assert!(out.text_metrics(&layer).is_err());
+            let y = |index| {
+                out.text_metrics(layer.row_slot(index))
+                    .map(|m| m.lines()[0].page_baseline().unwrap()[0].1)
+            };
+            assert!(y(0)? < y(1)?);
+        }
         if alt == "opacity" {
             assert!(out
                 .text_metrics(TextTarget::guide_entry(0, 0))?

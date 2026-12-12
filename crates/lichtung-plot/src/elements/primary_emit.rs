@@ -70,7 +70,7 @@ enum LabelBinding {
 pub(crate) struct PrimaryMarkTag {
     pub(crate) role: ElementRole,
     pub(crate) side: Option<ElementSide>,
-    /// Indicates an original observation label whose placement is final.
+    /// A selected text occurrence, bound by observation or scientific member.
     /// Literal supplemental text still uses the legacy layer-wide edits.
     label: Option<LabelBinding>,
     pub(crate) row_slot: Option<usize>,
@@ -180,6 +180,15 @@ impl PrimaryMarkTag {
     pub(crate) const fn with_label_row(mut self, slot: usize, id: Option<usize>) -> Self {
         self.label = Some(LabelBinding::Bound);
         self.with_row(slot, id)
+    }
+
+    pub(crate) fn draw_label(mut self, backend: &mut dyn Backend, text: &PlacedText) -> Result<()> {
+        self.label.get_or_insert(LabelBinding::Bound);
+        if text.plan.lines.is_empty() {
+            backend.hidden_label(&self, text.plan.style.font_size)
+        } else {
+            with_mark_tag(backend, &self, |b| text.draw(b))
+        }
     }
 
     #[must_use]
@@ -1776,6 +1785,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
         members.push(HiddenMember::Text {
             slot: tag.row_slot,
             id: tag.row_id,
+            member: tag.member_key.clone(),
             size,
         });
         Ok(())
@@ -2746,7 +2756,17 @@ impl Backend for PrimaryOverrideBackend<'_> {
         mut placement: PlannedTextPlacement,
         plan: &ResolvedTextPlan,
     ) -> Result<()> {
-        if self.is_suppressed_by_visibility() {
+        let rec = self.resolve_override();
+        if self.is_suppressed_by_visibility()
+            || rec.as_ref().is_some_and(|r| r.visible == Some(false))
+        {
+            if let Some(tag) = self
+                .current_tag()
+                .filter(|tag| tag.label.is_some())
+                .cloned()
+            {
+                self.hidden_label(&tag, plan.style.font_size)?;
+            }
             return Ok(());
         }
         // Frozen operation ranges have an exclusive u32 end. Check it
@@ -2760,11 +2780,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
             crate::render::backend::reserve_text_records(&mut self.ops, 1)?;
             crate::render::backend::reserve_text_records(&mut self.op_scopes, 1)?;
         }
-        let rec = self.resolve_override();
         if let Some(ref r) = rec {
-            if r.visible == Some(false) {
-                return Ok(());
-            }
             if let Some(rot) = r.rotation {
                 placement.rotation = rot;
             }

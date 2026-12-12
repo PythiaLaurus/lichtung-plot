@@ -183,6 +183,7 @@ fn append(
         }
     } else if let Some(rec) = recorder {
         rec.hidden_members.push(HiddenMember::Text {
+            member: None,
             slot: member.map(|(_, index)| index),
             id: member.and_then(|(layer, index)| layer.source_rows.as_ref()?.get(index)),
             size,
@@ -388,6 +389,7 @@ impl<'a> HiddenCapture<'a> {
                     crate::operation::check()?;
                     if axis_value_present(x, i) && axis_value_present(y, i) {
                         hidden.push(HiddenMember::Text {
+                            member: None,
                             slot: Some(i),
                             id: self.layer.source_rows.as_ref().and_then(|rows| rows.get(i)),
                             size,
@@ -397,6 +399,7 @@ impl<'a> HiddenCapture<'a> {
             }
         } else {
             hidden.push(HiddenMember::Text {
+                member: None,
                 slot: None,
                 id: None,
                 size,

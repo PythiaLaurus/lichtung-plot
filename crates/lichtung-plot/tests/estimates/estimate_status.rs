@@ -94,23 +94,36 @@ fn forest(data: &StatusData, status: bool) -> Plot<lichtung_plot::kind::Forest> 
     .size(480, 300)
 }
 
-fn svg<K: lichtung_plot::kind::Marker>(plot: Plot<K>, name: &str) -> String {
-    render_svg(plot, name).unwrap()
-}
-
 #[test]
 fn estimate_status_keeps_unavailable_rows_visible_without_numeric_marks() {
+    use lichtung_plot::{
+        elements::{ElementQuery, ElementRole},
+        output::Format,
+    };
     let frame = mixed_data();
-    for (plot, name) in [
-        (point_interval(&frame, true).erase(), "status-point"),
-        (coefficient(&frame, true).erase(), "status-coefficient"),
-        (forest(&frame, true).erase(), "status-forest"),
+    for plot in [
+        point_interval(&frame, true).erase(),
+        coefficient(&frame, true).erase(),
+        forest(&frame, true).erase(),
     ] {
-        let output = svg(plot, name);
+        let root = plot.element_ref(ElementQuery::root()).unwrap();
+        let status = plot
+            .element_ref(ElementQuery::children(&root).role(ElementRole::StatusLabel))
+            .unwrap();
+        let out = plot.render().unwrap();
+        let metrics = out.text_metrics(status.row_slot(1)).unwrap();
+        assert_eq!(metrics, out.text_metrics(root).unwrap());
+        assert!(out.text_metrics(status.row_slot(0)).is_err());
+        let encoded = out.encode(Format::svg().preserve_text(true)).unwrap();
+        let output = std::str::from_utf8(&encoded).unwrap();
+        assert_eq!(
+            metrics.lines()[0].page_baseline().unwrap()[0].1.to_bits(),
+            text_y(output, "Not estimable").to_bits()
+        );
         assert_eq!(output.matches(">Not estimable</text>").count(), 1);
         assert_eq!(output.matches("<circle ").count(), 2);
-        assert!(text_y(&output, "First") < text_y(&output, "Unavailable"));
-        assert!(text_y(&output, "Unavailable") < text_y(&output, "Third"));
+        assert!(text_y(output, "First") < text_y(output, "Unavailable"));
+        assert!(text_y(output, "Unavailable") < text_y(output, "Third"));
     }
 }
 

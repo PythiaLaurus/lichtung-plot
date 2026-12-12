@@ -444,7 +444,9 @@ pub(crate) fn natural_body_height(
         |ranges| ranges[0],
     );
     let panel = PixelRect::new(0.0, width, 0.0, 1.0);
-    let projection = crate::layout::Projection::new(
+    let registered_owner = registered.expect("prepared Waterfall occurrence");
+    let projection = waterfall_projection(
+        registered_owner,
         range,
         selected_ranges.map_or_else(
             || {
@@ -455,9 +457,8 @@ pub(crate) fn natural_body_height(
             },
             |ranges| ranges[1],
         ),
-        panel.as_tuple(),
-    );
-    let registered_owner = registered.expect("prepared Waterfall occurrence");
+        panel,
+    )?;
     registered_owner.data(&resources)?;
     let plan = plan_annotations(
         &projection,
@@ -573,6 +574,30 @@ fn prepare_spans(
     Ok((spans, range))
 }
 
+// Shelves and stage geometry have different vertical boxes but share
+// the same effective numeric axis, including local axis edits.
+fn waterfall_projection(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    x: (f64, f64),
+    y: (f64, f64),
+    panel: PixelRect,
+) -> Result<crate::layout::Projection, Error> {
+    let (axis, ..) = registered.source.effective_primary_axis_spec(
+        0,
+        registered.scope.numeric_owner.original_facet.as_ref(),
+        &registered.scope.panel_path(),
+    );
+    crate::layout::Projection::new(x, y, panel.as_tuple()).with_axis_transforms(
+        crate::coordinates::AxisScale::Linear,
+        crate::coordinates::AxisScale::Linear,
+        axis.reversed,
+        false,
+        Vec::new(),
+        Vec::new(),
+        crate::coordinates::Aspect::Auto,
+    )
+}
+
 pub(crate) fn measure(
     context: &PlotMeasureContext<'_, '_>,
     request: &crate::text::TextRequestContext<'_, '_>,
@@ -592,7 +617,7 @@ pub(crate) fn measure(
     let x_range = context.axis_range(crate::layout::AxisSide::Bottom)?;
     let panel = context.assignment.local.body;
     let y_range = context.axis_range(crate::layout::AxisSide::Left)?;
-    let annotation_projection = crate::layout::Projection::new(x_range, y_range, panel.as_tuple())
+    let annotation_projection = waterfall_projection(context.registered, x_range, y_range, panel)?
         .with_categories([None, Some(labels.len())]);
     let selected_totals = prepared.selected_totals(&annotation_projection)?;
     let annotations = plan_annotations(
@@ -697,8 +722,12 @@ pub(crate) fn measure(
         false,
         context.fit_scope(),
     )?;
-    let projection =
-        crate::layout::Projection::new(x_range, (0.0, labels.len() as f64), mark_panel.as_tuple());
+    let projection = waterfall_projection(
+        context.registered,
+        x_range,
+        (0.0, labels.len() as f64),
+        mark_panel,
+    )?;
     let assigned = context
         .axis_pair(crate::orchestrator::assignment::AxisPairScope::Pair)?
         .axes;
@@ -1206,12 +1235,16 @@ impl WaterfallPayload {
             }
             Ok(())
         })?;
-        for (index, text) in self.text.iter().enumerate() {
-            with_mark_tag(
-                backend,
-                &PrimaryMarkTag::role(ElementRole::DataLabel).with_row(index, None),
-                |b| text.draw(b),
-            )?;
+        for (target, text) in self.text_targets.iter().zip(&self.text) {
+            let (slot, level) = match target {
+                crate::layout::AddressRole::WaterfallBaseLabel => (0, "base"),
+                crate::layout::AddressRole::WaterfallTerminalLabel => (1, "terminal"),
+                _ => unreachable!("waterfall total target"),
+            };
+            PrimaryMarkTag::role(ElementRole::DataLabel)
+                .with_row(slot, None)
+                .with_member(MemberKey::level(level)?)
+                .draw_label(backend, text)?;
         }
         Ok(())
     }

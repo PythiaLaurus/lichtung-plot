@@ -1977,11 +1977,7 @@ impl LinePayload {
                                 })?;
                                 for (label, &row) in text.iter().zip(slots) {
                                     let tag = lbl_tag.clone().literal_label(row);
-                                    if label.plan.lines.is_empty() {
-                                        backend.hidden_label(&tag, label.plan.style.font_size)?;
-                                    } else {
-                                        with_mark_tag(backend, &tag, |b| label.draw(b))?;
-                                    }
+                                    tag.draw_label(backend, label)?;
                                 }
                             }
                             LayerText::Bound { labels, meta } => {

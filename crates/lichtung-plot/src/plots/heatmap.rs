@@ -2098,9 +2098,31 @@ struct CellPayload {
     corners: [Point2D; 4],
     fill: FillStyle,
     text: Option<PlacedText>,
-    text_owner: Option<(bool, usize)>,
+    text_owner: Option<CellTextOwner>,
     cross: Option<[[Point2D; 2]; 2]>,
     member_key: crate::elements::MemberKey,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum CellTextOwner {
+    Merged(usize),
+    Value {
+        index: usize,
+        slot: usize,
+        id: Option<usize>,
+    },
+}
+
+impl CellTextOwner {
+    fn merged(self) -> bool {
+        matches!(self, Self::Merged(_))
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::Merged(index) | Self::Value { index, .. } => index,
+        }
+    }
 }
 
 impl CellPayload {
@@ -2112,7 +2134,7 @@ impl CellPayload {
     ) -> Result<(), Error> {
         use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
         use crate::elements::ElementRole;
-        let is_merged_row = self.text_owner.is_some_and(|(row, _)| row);
+        let is_merged_row = self.text_owner.is_some_and(CellTextOwner::merged);
         let poly_role = if is_merged_row {
             ElementRole::MissingRow
         } else {
@@ -2131,13 +2153,11 @@ impl CellPayload {
             } else {
                 ElementRole::DataLabel
             };
-            with_mark_tag(
-                backend,
-                &PrimaryMarkTag::role(text_role)
-                    .with_row(index, None)
-                    .with_member(self.member_key.clone()),
-                |b| text.draw(b),
-            )?;
+            let mut tag = PrimaryMarkTag::role(text_role).with_member(self.member_key.clone());
+            if let Some(CellTextOwner::Value { slot, id, .. }) = self.text_owner {
+                tag = tag.with_row(slot, id);
+            }
+            tag.draw_label(backend, text)?;
         }
         if let Some(cross) = &self.cross {
             with_mark_tag(
@@ -2193,7 +2213,7 @@ impl HeatmapPayload {
                 cell.corners[2].y,
             );
             let geometry = theme.annotations.get_cells();
-            let padding = if cell.text_owner.expect("text owner").0 {
+            let padding = if cell.text_owner.expect("text owner").merged() {
                 geometry.null_row_lengths(text.plan.style.font_size)?
             } else {
                 geometry.value_lengths(text.plan.style.font_size)?
@@ -2211,14 +2231,18 @@ impl HeatmapPayload {
                     .iter()
                     .enumerate()
                     .filter(|(_, cell)| {
-                        cell.text_owner.is_some_and(|(row, _)| row == merged) && cell.text.is_some()
+                        cell.text_owner
+                            .is_some_and(|owner| owner.merged() == merged)
+                            && cell.text.is_some()
                     })
                     .map(|(index, _)| Ok(index)),
             )?;
-            let indices =
-                crate::data::source::collect_source(members.iter().map(|&index| {
-                    Ok(self.cells[index].text_owner.expect("selected text owner").1)
-                }))?;
+            let indices = crate::data::source::collect_source(members.iter().map(|&index| {
+                Ok(self.cells[index]
+                    .text_owner
+                    .expect("selected text owner")
+                    .index())
+            }))?;
             let mut text = crate::data::source::collect_source(members.iter().map(|&index| {
                 Ok(self.cells[index]
                     .text
@@ -2526,7 +2550,7 @@ fn select_cells_spans(
                 )?
                 .backend_style(),
                 cross: None,
-                text_owner: Some((true, y_index)),
+                text_owner: Some(CellTextOwner::Merged(y_index)),
                 text: Some(cell_text(annotation, content)?),
                 member_key: crate::elements::MemberKey::level(row_keys[y_index].clone())?,
             });
@@ -2579,7 +2603,16 @@ fn select_cells_spans(
                         .get_cells()
                         .value_lengths(plan.style.font_size)?
                         .inset(PixelRect::new(left, right, bottom, top))?;
-                    cell.text_owner = Some((false, cell_idx));
+                    let observation =
+                        prepared.fill_alphas[cell_idx].expect("finite cell observation");
+                    let id = source
+                        .source_row_map()
+                        .and_then(|rows| rows.get(observation.slot));
+                    cell.text_owner = Some(CellTextOwner::Value {
+                        index: cell_idx,
+                        slot: observation.slot,
+                        id,
+                    });
                     cell.text = Some(cell_text(plan, content)?);
                 }
             } else {

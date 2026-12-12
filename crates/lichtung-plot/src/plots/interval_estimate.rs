@@ -439,6 +439,7 @@ struct EstimateRowPayload {
     point_style: crate::render::backend::PointStyle,
     interval_style: LineStyle,
     text: Option<crate::render::backend::PlacedText>,
+    text_role: crate::elements::ElementRole,
 }
 
 #[derive(Debug)]
@@ -508,16 +509,9 @@ impl EstimatePayload {
                     )?;
                 }
                 if let Some(text) = &row.text {
-                    let text_role = if row.point.is_none() {
-                        ElementRole::StatusLabel
-                    } else {
-                        ElementRole::DataLabel
-                    };
-                    with_mark_tag(
-                        backend,
-                        &PrimaryMarkTag::role(text_role).with_row(row.row_slot, row.row_id),
-                        |b| text.draw(b),
-                    )?;
+                    PrimaryMarkTag::role(row.text_role)
+                        .with_row(row.row_slot, row.row_id)
+                        .draw_label(backend, text)?;
                 }
             }
             Ok(())
@@ -1252,6 +1246,7 @@ fn project(
                     .backend_style(),
             ),
             text: None,
+            text_role: crate::elements::ElementRole::StatusLabel,
         };
         if let Some(tuple) = estimates[index] {
             if let Some((lower, upper)) = tuple.lower.zip(tuple.upper) {
@@ -1297,6 +1292,11 @@ fn project(
                 row.point = Some(Point2D::new(x, py));
             }
             if let Some(adjacent) = adjacent {
+                row.text_role = if adjacent.deferred_annotation {
+                    crate::elements::ElementRole::Significance
+                } else {
+                    crate::elements::ElementRole::DataLabel
+                };
                 if adjacent.deferred_annotation {
                     crate::data::source::reserve_source(&mut deferred_annotation_text, 1)?;
                     deferred_annotation_text.push(

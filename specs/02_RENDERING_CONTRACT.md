@@ -616,6 +616,17 @@ without a label is not a text placement. Neither hue order nor facet or
 window filtering renumbers rows. Visibility suppression retains the key
 without emitting a label; excluded windows and null inputs have no label.
 
+Heatmap `DataLabel` uses `MemberKey::cell(row, column)` or its original
+observation slot / source ID. A merged null row is one `MissingRow` text
+member under `MemberKey::level(row)`, independent of its polygon and the
+number of missing cells. Neither the merged row nor a missing cell supplies
+a value label. Waterfall `DataLabel` uses `MemberKey::level("base")` and
+`MemberKey::level("terminal")` (fixed total slots 0 and 1). Eligibility,
+reversal, shelf assignment, visibility and authored names never renumber
+them. An ineligible total has no placement. Estimate `DataLabel` and
+`StatusLabel` select distinct occurrences by original observation.
+Preserve scientific member keys even for hidden occurrences.
+
 Capture shares the canonical text command used for publication, including a
 command whose clip suppresses all paint. Hidden text retains its effective
 size and identity without emitting a command. No second plan, shaping, font

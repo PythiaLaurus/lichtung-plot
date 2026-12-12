@@ -260,6 +260,7 @@ pub(crate) enum HiddenMember {
     Text {
         slot: Option<usize>,
         id: Option<usize>,
+        member: Option<MemberKey>,
         size: f64,
     },
 }
@@ -268,10 +269,13 @@ impl HiddenMember {
     pub(crate) fn matches(&self, selection: &ElementSelection) -> bool {
         match self {
             Self::Selection(key) => key == selection,
-            Self::Text { slot, id, .. } => match selection {
+            Self::Text {
+                slot, id, member, ..
+            } => match selection {
                 ElementSelection::RowSlot(n) => slot == &Some(*n),
                 ElementSelection::RowId(n) => id == &Some(*n),
-                _ => false,
+                ElementSelection::Member(m) => member.as_ref() == Some(m),
+                ElementSelection::Group(_) => false,
             },
         }
     }

@@ -1,6 +1,6 @@
 use lichtung_plot::{
     coordinates::{DataAreaCorner, DataCoordinate},
-    elements::PlotTextAnnotation,
+    elements::{ElementQuery, ElementRole, MemberKey, PlotTextAnnotation},
     layout::{FacetSpec, PanelPath},
     output::Format,
     plots::{HeatmapNullRowAnnotation, LabelEndpoints, WaterfallLabels},
@@ -221,7 +221,26 @@ fn merged_row_rebinds_the_prepared_tree_at_assigned_height() -> Result<()> {
         .bind("x", x)?
         .bind("y", y)?
         .bind("fill", fill)?;
-    let display = svg(&selected.get_recipe()?.build_with(&bindings)?.render()?)?;
+    let RecipeFigure::Heatmap(selected) = selected.get_recipe()?.build_with(&bindings)? else {
+        panic!("expected heatmap")
+    };
+    let root = selected.element_ref(ElementQuery::root())?;
+    let rows = selected.element_ref(ElementQuery::children(&root).role(ElementRole::MissingRow))?;
+    let out = selected.render()?;
+    assert!(out.text_metrics(&rows).is_err());
+    assert!(out
+        .text_metrics(rows.member(MemberKey::level("B")?))?
+        .is_hidden());
+    let visible = out.text_metrics(rows.member(MemberKey::level("C")?))?;
+    assert!(visible.visible_bounds().is_some());
+    assert_eq!(
+        visible,
+        out.text_metrics(root.member(MemberKey::level("C")?))?
+    );
+    assert!(out
+        .text_metrics(rows.member(MemberKey::level("A")?))
+        .is_err());
+    let display = svg(&out)?;
     check_fraction(&display, "absent");
     assert!(!display.contains("excluded"));
     let required =
@@ -299,7 +318,16 @@ fn totals_append_one_literal_number_outside_name_style_and_description() -> Resu
         count.fetch_add(1, Ordering::Relaxed);
         Ok(NumericLabels::new(vec!["$10_0$".into(), "14.00".into()]))
     });
-    let out = plot.total_format(format).render()?;
+    let plot = plot.total_format(format).x_reversed(true);
+    let root = plot.element_ref(ElementQuery::root())?;
+    let labels = plot.element_ref(ElementQuery::children(&root).role(ElementRole::DataLabel))?;
+    let out = plot.render()?;
+    let base = out.text_metrics(labels.member(MemberKey::level("base")?))?;
+    let terminal = out.text_metrics(labels.member(MemberKey::level("terminal")?))?;
+    assert_eq!(terminal, out.text_metrics(root.row_slot(1))?);
+    assert!(
+        base.page_logical_bounds().unwrap().left() > terminal.page_logical_bounds().unwrap().left()
+    );
     let display = svg(&out)?;
     let doc = roxmltree::Document::parse(&display).unwrap();
     let group = |label| {
@@ -319,6 +347,13 @@ fn totals_append_one_literal_number_outside_name_style_and_description() -> Resu
             .to_owned()
     };
     let number = " $10_0$";
+    for (metrics, group, value) in [(&base, initial, number), (&terminal, last, " 14.00")] {
+        let y = token(group, value, "y").parse::<f64>().unwrap();
+        assert_eq!(
+            metrics.lines()[0].page_baseline().unwrap()[0].1.to_bits(),
+            y.to_bits()
+        );
+    }
     assert_eq!(token(initial, "2", "fill"), "#113355");
     assert_ne!(token(initial, number, "fill"), "#113355");
     assert_eq!(token(initial, number, "y"), token(initial, "H", "y"));
@@ -341,12 +376,31 @@ fn totals_keep_empty_names_and_exclude_unreached_fonts() -> Result<()> {
     let outside = waterfall()?
         .x_limits(11., 18.)
         .total_labels(WaterfallLabels::new(missing()?, Text::runs(vec![]))?);
-    let display = svg(&outside.render()?)?;
+    let root = outside.element_ref(ElementQuery::root())?;
+    let out = outside.render()?;
+    assert!(out.text_metrics(root.row_slot(0)).is_err());
+    assert!(out
+        .text_metrics(root.member(MemberKey::level("base")?))
+        .is_err());
+    assert_eq!(
+        out.text_metrics(&root)?,
+        out.text_metrics(root.row_slot(1))?
+    );
+    let display = svg(&out)?;
     assert!(display.contains("aria-label=\" 14.000\""));
     assert!(!display.contains("excluded"));
     let hidden = missing()?.layout(TextLayout::default().visibility(TextVisibility::hidden()));
     let selected = waterfall()?.total_labels(WaterfallLabels::new(hidden, "$x_2$")?);
-    let display = svg(&selected.render()?)?;
+    let root = selected.element_ref(ElementQuery::root())?;
+    let out = selected.render()?;
+    assert!(out
+        .text_metrics(root.member(MemberKey::level("base")?))?
+        .is_hidden());
+    assert!(out
+        .text_metrics(root.row_slot(1))?
+        .visible_bounds()
+        .is_some());
+    let display = svg(&out)?;
     assert!(display.contains("$x_2$ 14.000"));
     assert!(!display.contains("excluded"));
     Ok(())
@@ -405,10 +459,15 @@ fn merged_row_on_a_scientific_overlay_uses_its_own_prepared_appearance() -> Resu
     let receiver = heat([Some(5.), Some(6.), None, None])?.heatmap_null_row_annotation(
         HeatmapNullRowAnnotation::new("D", Text::math(r"\frac{1}{2}").alt_text("current"))?,
     );
-    check_fraction(
-        &svg(&host.overlay(receiver)?.apply_style(&style)?.render()?)?,
-        "current",
-    );
+    let plot = host.overlay(receiver)?.apply_style(&style)?;
+    let added = plot
+        .element_ref(ElementQuery::default().slot(lichtung_plot::elements::LayerSlot::Added(0)))?;
+    let out = plot.render()?;
+    assert!(out
+        .text_metrics(added.member(MemberKey::level("D")?))?
+        .visible_bounds()
+        .is_some());
+    check_fraction(&svg(&out)?, "current");
     Ok(())
 }
 
@@ -423,7 +482,42 @@ fn facet_annotations_bind_each_panels_rows_and_terminal_values() -> Result<()> {
     .facet(facets.clone())
     .size(1100, 500)
     .heatmap_null_row_annotation(HeatmapNullRowAnnotation::new("D", fraction("empty row"))?);
-    let display = svg(&heat.render()?)?;
+    let heat = heat
+        .annotations(true)
+        .source_rows(lichtung_plot::data::SourceRows::new([42, 17, 31, 11])?);
+    let root = heat.element_ref(ElementQuery::root())?;
+    let child = |role| heat.element_ref(ElementQuery::children(&root).role(role));
+    let rows = child(ElementRole::MissingRow)?.member(MemberKey::level("D")?);
+    let values = child(ElementRole::DataLabel)?;
+    let cell = values.member(MemberKey::cell("C", "A")?);
+    let out = heat.render()?;
+    let a = PanelPath::root().facet("a");
+    let b = PanelPath::root().facet("b");
+    assert!(out.text_metrics(&rows).is_err());
+    assert!(out.text_metrics(&cell).is_err());
+    assert!(out.text_metrics_in(&a, &root).is_err());
+    assert!(
+        out.text_metrics_in(&a, &rows)?
+            .page_ink_bounds()
+            .unwrap()
+            .left()
+            < out
+                .text_metrics_in(&b, &rows)?
+                .page_ink_bounds()
+                .unwrap()
+                .left()
+    );
+    assert_eq!(
+        out.text_metrics_in(&b, &cell)?,
+        out.text_metrics(values.row_id(31))?
+    );
+    assert_eq!(
+        out.text_metrics_in(&b, &cell)?,
+        out.text_metrics(values.row_slot(2))?
+    );
+    assert!(out.text_metrics_in(&a, values.row_slot(2)).is_err());
+    assert!(out.text_metrics(values.row_slot(1)).is_err());
+    let display = svg(&out)?;
     assert_eq!(display.matches("aria-label=\"empty row\"").count(), 2);
 
     let totals = Plot::waterfall(
@@ -435,7 +529,23 @@ fn facet_annotations_bind_each_panels_rows_and_terminal_values() -> Result<()> {
     .size(1100, 500)
     .x_limits(0., 25.)
     .total_labels(WaterfallLabels::new("base", fraction("final"))?);
-    let display = svg(&totals.render()?)?;
+    let terminal = totals
+        .element_ref(ElementQuery::root())?
+        .member(MemberKey::level("terminal")?);
+    let out = totals.render()?;
+    assert!(out.text_metrics(&terminal).is_err());
+    assert!(
+        out.text_metrics_in(&a, &terminal)?
+            .page_ink_bounds()
+            .unwrap()
+            .left()
+            < out
+                .text_metrics_in(&b, &terminal)?
+                .page_ink_bounds()
+                .unwrap()
+                .left()
+    );
+    let display = svg(&out)?;
     for value in ["14.000", "19.000"] {
         assert_eq!(
             display

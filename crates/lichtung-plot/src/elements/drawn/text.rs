@@ -8,6 +8,16 @@ use super::{
 use crate::elements::drawn_store::{IndexedDrawnOps, MemberSpan};
 use crate::text::target::{SelectedText, TextOccurrence};
 
+fn text_role(role: ElementRole) -> bool {
+    matches!(
+        role,
+        ElementRole::Text
+            | ElementRole::DataLabel
+            | ElementRole::MissingRow
+            | ElementRole::StatusLabel
+    )
+}
+
 impl DrawnRegistry {
     pub(crate) fn resolve_text(
         &self,
@@ -51,10 +61,7 @@ impl DrawnRegistry {
                 .into(),
             ));
         }
-        if !matches!(
-            reference.role(),
-            ElementRole::Text | ElementRole::DataLabel | ElementRole::Layer
-        ) {
+        if !text_role(reference.role()) && reference.role() != ElementRole::Layer {
             return Err(Error::Data(
                 format!("{:?} is not a text element", reference.role()).into(),
             ));
@@ -94,7 +101,7 @@ impl DrawnRegistry {
         let owner = &layer.reference;
         let mut leaves = self.entries.iter().filter(|e| {
             let r = &e.reference;
-            matches!(r.role(), ElementRole::Text | ElementRole::DataLabel)
+            text_role(r.role())
                 && r.root_id() == owner.root_id()
                 && r.placement_id() == owner.placement_id()
                 && r.layer_slot() == owner.layer_slot()
@@ -125,7 +132,7 @@ impl DrawnEntry {
         let mut add = |slot: Option<usize>, id: Option<usize>, value| {
             if let Some((first, first_id, _)) = found {
                 return Err(Error::Data(format!(
-                    "multiple text placements in panel {:?}: row_slot {first:?} row_id {first_id:?}, row_slot {slot:?} row_id {id:?}; select an original row",
+                    "multiple text placements in panel {:?}: row_slot {first:?} row_id {first_id:?}, row_slot {slot:?} row_id {id:?}; select an original row or scientific member",
                     self.panel
                 ).into()));
             }
@@ -158,7 +165,7 @@ impl DrawnEntry {
             }
         }
         for hidden in self.hidden_members.iter().flat_map(|s| s.iter()) {
-            if let HiddenMember::Text { slot, id, size } = hidden {
+            if let HiddenMember::Text { slot, id, size, .. } = hidden {
                 if selection.is_none_or(|s| hidden.matches(s)) {
                     add(*slot, *id, TextOccurrence::new(SelectedText::Hidden(*size)))?;
                 }
