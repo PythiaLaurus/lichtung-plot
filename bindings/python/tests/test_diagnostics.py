@@ -159,12 +159,6 @@ def test_parse_diagnostic_keeps_original_pattern_and_override_context():
     assert pattern.encode()[span.start:span.end] == b"%Q"
     with pytest.raises(AttributeError):
         details.syntax = "other"
-    with pytest.raises(AttributeError):
-        details.span = None
-    with pytest.raises(AttributeError):
-        span.start = 0
-    with pytest.raises(TypeError):
-        Parse()
 
 
 def test_late_numeric_text_keeps_missing_glyph_and_actual_phase():

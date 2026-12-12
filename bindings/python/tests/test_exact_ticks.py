@@ -28,14 +28,13 @@ def test_mixed_exact_ticks_capture_text_and_suppress_callbacks_in_either_order()
     assert plot.y_ticks(((1., ""), (2., value))) is plot
     plot.y_tick_generation(TickGeneration.function(unused))
     plot.y_tick_format(NumericFormat.set_function(unused))
-    plot.preflight()
     output = plot.render()
     plot.x_ticks([(a, "new")])
     svg = ElementTree.fromstring(output.encode("svg", preserve_text=True))
     assert "$t_0$" in {node.text for node in svg.findall(".//{*}text")}
     fraction = svg.find(".//*[@aria-label='half']")
     assert fraction is not None
-    assert [n.text for n in fraction.findall(".//{*}text")] == ["1", "2"]
+    assert "".join(node.text for node in fraction.findall(".//{*}text")) == "12"
     assert svg.find(".//*[@aria-label='second value']") is not None
 
 

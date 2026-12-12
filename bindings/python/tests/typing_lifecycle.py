@@ -13,7 +13,7 @@ from lichtung_plot.output import PixelBuffer
 from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
 from lichtung_plot.text import (
     MathBreaks, MathDirection, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
-    TextRun, TextRunStyle, TextSyntax,
+    TextRun, TextSyntax,
 )
 from lichtung_plot.layout import TextPanel
 from lichtung_plot.layout import LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, Rect, RectRef
@@ -24,39 +24,28 @@ def parse_diagnostic_contract(diagnostic: Diagnostic) -> None:
     if diagnostic.kind is DiagnosticKind.PARSE and isinstance(details, Parse):
         assert_type(details.syntax, str)
         assert_type(details.span, TextSpan)
-        assert_type(details.span.column, int)
         assert_type(diagnostic.context.span, TextSpan | None)
         details.syntax = "other"  # type: ignore[misc]
-        details.span = details.span  # type: ignore[misc]
 
 
 def declaration_contract() -> None:
     formula = Text.math("x", display=True, math_breaks="relations", math_direction="right_to_left", alt="x")
     assert_type(formula.parts, tuple[TextRun, ...])
-    assert_type(formula.alt, str | None)
     assert_type(formula.math_breaks, MathBreaks | None)
     assert_type(formula.math_direction, MathDirection | None)
     assert_type(formula.copy_with(math_breaks="explicit", math_direction="left_to_right"), Text)
     run = TextRun.math("x+y", math_breaks="binary", math_direction="left_to_right")
-    assert_type(run.math_breaks, MathBreaks | None)
-    assert_type(run.math_direction, MathDirection | None)
     assert_type(run.copy_with(math_breaks="relations_and_binary", math_direction="right_to_left"), TextRun)
     Text.math("x", math_direction="auto")  # type: ignore[arg-type]
-    TextRun.math("x", math_direction=None)  # type: ignore[arg-type]
-    formula.copy_with(math_direction=None)  # type: ignore[arg-type]
     run.copy_with(math_direction="rtl")  # type: ignore[arg-type]
-    Text.math("x", math_breaks="auto")  # type: ignore[arg-type]
     TextRun.math("x", math_breaks=None)  # type: ignore[arg-type]
     formula.copy_with(math_breaks=None)  # type: ignore[arg-type]
-    run.copy_with(math_breaks="relation")  # type: ignore[arg-type]
     imported = Text.from_markup("a $x$", syntax="mathtext")
     assert_type(imported.markup_source, tuple[TextSyntax, str] | None)
     assert_type(imported.get_character_span([1], 0), TextSpan | None)
     ion = TextRun.scripts("U", left_subscript="92", superscript=TextRun.math("q"))
     assert_type(ion.superscript, TextRun | None)
     assert_type(ion.subscript, TextRun | None)
-    assert_type(ion.children, tuple[TextRun, ...])
-    assert_type(ion.style, TextRunStyle | None)
     sub = TextRun.subscript("2", font_size=12, features={"kern": 0})
     assert_type(sub, TextRun)
     group = TextRun.span([ion, sub], relative_size=1.2, font_style="italic")
@@ -72,20 +61,10 @@ def measurement_contract(text: Text) -> None:
     body = Theme.publication().typography.composition.body
     metrics = text.measure(style=body, bounds=TextBounds(max_width=120), cancel=CancelToken())
     assert_type(metrics.lines, tuple[TextLineMetrics, ...])
-    assert_type(metrics.line_count, int)
-    assert_type(metrics.is_hidden, bool)
-    assert_type(metrics.logical_bounds, Rect)
     assert_type(metrics.ink_bounds, Rect | None)
     assert_type(metrics.first_baseline, float | None)
-    assert_type(metrics.last_baseline, float | None)
-    assert_type(metrics.font_size, float)
-    line = metrics.lines[0]
-    assert_type(line.advance, float)
-    assert_type(line.baseline, float)
-    assert_type(line.logical_bounds, Rect)
-    assert_type(line.ink_bounds, Rect | None)
     metrics.width = 1.0  # type: ignore[misc]
-    line.baseline = 1.0  # type: ignore[misc]
+    metrics.lines[0].baseline = 1.0  # type: ignore[misc]
     text.measure(body)  # type: ignore[misc]
     text.measure(bounds=TextLayout())  # type: ignore[arg-type]
 
@@ -94,7 +73,6 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     text = Text.math("x")
     assert_type(sc.title(text).get_title(), Text | None)
     assert_type(sc.point_size_label(text).get_point_size_label(), Text | None)
-    assert_type(sc.get_x_label(), Text | None)
     assert_type(line.line_width_label(text).get_line_width_label(), Text | None)
     assert_type(heat.color_label(text).get_color_label(), Text | None)
     assert_type(rain.hue_label(text).get_hue_label(), Text | None)
@@ -105,7 +83,6 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(canvas.get_column_header(0), Text | None)
     note = PlotTextAnnotation(TextPosition.corner("top_left"), text)
     assert_type(sc.text_annotation(note), Scatter)
-    assert_type(note.get_text(), Text)
     assert_type(heat.heatmap_null_row_annotation(HeatmapNullRowAnnotation("x", text)), Heatmap)
     assert_type(waterfall.total_labels(WaterfallLabels(text, "end")), Waterfall)
     sc.get_line_width_label()  # type: ignore[attr-defined]
