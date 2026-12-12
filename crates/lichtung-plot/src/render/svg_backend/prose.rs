@@ -62,6 +62,18 @@ impl<S: SvgSink> SvgSerializer<S> {
         text: &CanonicalPlannedText,
         reading: &str,
     ) -> Result<(), Error> {
+        if let Some(ch) = reading
+            .chars()
+            .find(|&ch| matches!(ch, '\0'..='\u{8}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}'))
+        {
+            return Err(Error::Data(
+                format!(
+                    "text description contains an unsupported XML character U+{:04X}",
+                    ch as u32
+                )
+                .into(),
+            ));
+        }
         let _ = writeln!(
             self.buf(),
             "<g role=\"img\" aria-label=\"{}\">",

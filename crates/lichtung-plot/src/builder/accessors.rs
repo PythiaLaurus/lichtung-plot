@@ -1661,18 +1661,6 @@ impl PlotDescription {
         }
     }
 
-    /// The chart title, if any.
-    #[must_use]
-    pub(crate) fn title_text(&self) -> Option<&str> {
-        self.title.provided().map(crate::Text::as_str)
-    }
-
-    /// The chart subtitle, if any.
-    #[must_use]
-    pub(crate) fn subtitle_text(&self) -> Option<&str> {
-        self.subtitle.provided().map(crate::Text::as_str)
-    }
-
     pub(crate) fn prose(&self) -> [Option<&crate::Text>; 3] {
         [&self.title, &self.subtitle, &self.payload.caption].map(crate::Text::provided)
     }
@@ -1697,21 +1685,28 @@ impl PlotDescription {
     }
 
     pub(super) fn require_literal_text(&self) -> Result<(), Error> {
-        let mut unsupported = None;
-        self.visit_display_text(|text, role| text.validate_display_slot(role, &mut unsupported))?;
-        unsupported.map_or(Ok(()), Err)
+        self.validate_text_slots(true)
     }
 
     pub(crate) fn validate_display_text(&self) -> Result<(), Error> {
-        self.require_literal_text()
+        self.validate_text_slots(false)
+    }
+
+    fn validate_text_slots(&self, literal_prose: bool) -> Result<(), Error> {
+        let mut unsupported = None;
+        self.visit_display_text(literal_prose, |text, role| {
+            text.validate_display_slot(role, &mut unsupported)
+        })?;
+        unsupported.map_or(Ok(()), Err)
     }
 
     pub(crate) fn validate_text_structure(&self) -> Result<(), Error> {
-        self.visit_display_text(crate::Text::validate_content)
+        self.visit_display_text(false, crate::Text::validate_content)
     }
 
     fn visit_display_text(
         &self,
+        literal_prose: bool,
         mut visit: impl FnMut(&crate::Text, &str) -> crate::Result<()>,
     ) -> Result<(), Error> {
         let payload = &self.payload;
@@ -1719,6 +1714,16 @@ impl PlotDescription {
             (&self.title, "plot title"),
             (&self.subtitle, "plot subtitle"),
             (&payload.caption, "plot caption"),
+        ] {
+            if value.is_provided() {
+                if literal_prose {
+                    visit(value, role)?;
+                } else {
+                    value.validate_content(role)?;
+                }
+            }
+        }
+        for (value, role) in [
             (&payload.x_label, "x-axis title"),
             (&payload.y_label, "y-axis title"),
             (&payload.color_label, "color guide title"),

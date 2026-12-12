@@ -270,19 +270,35 @@ pub(crate) fn intrinsic_widths<'a>(
     if appearance.hidden() {
         return Ok((0.0, 0.0));
     }
-    let unwrapped = theme.measure_text(
-        source,
-        appearance.theme,
-        PhysicalTextAlignment::Start,
-        owner,
-        appearance.exact_override,
-    )?;
+    let instructions = appearance.layout.map(crate::text::TextLayout::instructions);
+    // Analyze prepared paragraphs with the same bidi direction as their
+    // assigned-width trials. Leave the foundational literal probe unchanged.
+    let direction = theme
+        .trial
+        .styles
+        .and(instructions)
+        .and_then(|i| i.direction)
+        .unwrap_or_default();
+    let analyze = |style: &crate::theme::TextTheme| {
+        theme
+            .plan_text_quanta_scoped(
+                source,
+                style,
+                i64::MAX,
+                PhysicalTextAlignment::Start,
+                owner,
+                appearance.exact_override,
+                direction,
+                &ROOT_SCOPE,
+            )
+            .map_err(PlanError::into_error)
+    };
+    let unwrapped = analyze(appearance.theme)?;
     let requirements = unwrapped
         .intrinsic_from_analysis(1)
         .map_err(|error| Error::from(error).with_prefix(owner))?;
-    let floor_appearance = appearance
-        .layout
-        .and_then(|request| request.instructions().fit)
+    let floor_appearance = instructions
+        .and_then(|i| i.fit)
         .map(|policy| {
             policy
                 .bounds(appearance.theme.get_font_size())
@@ -290,55 +306,36 @@ pub(crate) fn intrinsic_widths<'a>(
         })
         .transpose()?;
     let floor_requirements = if let Some(style) = &floor_appearance {
-        theme
-            .measure_text(
-                source,
-                style,
-                PhysicalTextAlignment::Start,
-                owner,
-                appearance.exact_override,
-            )?
+        analyze(style)?
             .intrinsic_from_analysis(1)
             .map_err(|error| Error::from(error).with_prefix(owner))?
     } else {
         requirements
     };
-    let hard = if appearance.layout.is_some_and(|request| {
+    let hard = if instructions.is_some_and(|request| {
         request
-            .instructions()
             .visibility
             .as_ref()
             .is_some_and(crate::text::TextVisibility::reduces)
-            || request
-                .instructions()
-                .overflow
-                .as_ref()
-                .is_some_and(|overflow| {
-                    overflow.failure != crate::text::TextFailure::Error
-                        || overflow.ellipsis.is_some()
-                })
+            || request.overflow.as_ref().is_some_and(|overflow| {
+                overflow.failure != crate::text::TextFailure::Error || overflow.ellipsis.is_some()
+            })
     }) {
         0.0
-    } else if appearance.layout.is_some_and(|request| {
-        request.instructions().wrapping == Some(crate::text::TextWrapping::NoSoftWrap)
-    }) {
+    } else if instructions.and_then(|i| i.wrapping) == Some(crate::text::TextWrapping::NoSoftWrap) {
         floor_requirements.natural_width_quanta as f64 / 1024.0
     } else {
         floor_requirements.hard_width_quanta as f64 / 1024.0
     };
-    let hard = appearance
-        .layout
-        .and_then(|request| request.instructions().bounds)
+    let hard = instructions
+        .and_then(|i| i.bounds)
         .and_then(|bounds| bounds.width)
         .map_or(hard, |maximum| hard.min(maximum.get()));
     let natural = requirements
         .natural_width_quanta
         .max(requirements.preferred_width_quanta) as f64
         / 1024.0;
-    if let Some(orientation) = appearance
-        .layout
-        .and_then(|request| request.instructions().orientation.as_ref())
-    {
+    if let Some(orientation) = instructions.and_then(|i| i.orientation.as_ref()) {
         let project = |angle: crate::text::TextRotation| {
             let (sine, cosine) = crate::text::orientation::components(angle.0.get());
             (

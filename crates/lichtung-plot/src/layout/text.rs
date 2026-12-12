@@ -472,6 +472,17 @@ impl ResolvedTextPlan {
         }
         Ok(self)
     }
+    pub(crate) fn with_occupied_rotation(
+        mut self,
+        bounds: crate::layout::PixelRect,
+    ) -> crate::Result<Self> {
+        self.payload_mut().occupied_rotation = Some((
+            crate::layout::kernel::ceil_spatial_quanta(bounds.width())?,
+            crate::layout::kernel::ceil_spatial_quanta(bounds.height())?,
+        ));
+        Ok(self)
+    }
+
     pub(crate) fn translate_paint_region(mut self, dx: f64, dy: f64) -> Self {
         if let Some(region) = self.paint_region {
             let [x0, x1, y0, y1] = region.map(f64::from_bits);

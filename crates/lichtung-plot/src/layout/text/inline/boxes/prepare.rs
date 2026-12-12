@@ -306,6 +306,7 @@ impl Builder<'_> {
         self.program.nodes[body].op = Op::Scripts {
             base,
             sides,
+            rtl: false,
             limits: None,
         };
         Ok(())
@@ -926,6 +927,7 @@ fn math_scripts(
     Ok(Op::Scripts {
         base,
         sides,
+        rtl,
         limits: limits.then_some(usize::from(!rtl)),
     })
 }
@@ -1147,6 +1149,19 @@ fn traversal(nodes: &[Node], logical: bool) -> Result<Vec<usize>> {
                 pending.extend(items.iter().rev().copied());
             }
             Op::Overlay(_, body) | Op::Shift(body) => push(&mut pending, *body)?,
+            Op::Scripts {
+                base, sides, rtl, ..
+            } if logical => {
+                // Match semantic_text: leading lower/upper, base, trailing
+                // lower/upper. Physical slots are mirrored for RTL math.
+                for &child in sides[usize::from(!rtl)].iter().flatten().rev() {
+                    push(&mut pending, child)?;
+                }
+                push(&mut pending, *base)?;
+                for &child in sides[usize::from(*rtl)].iter().flatten().rev() {
+                    push(&mut pending, child)?;
+                }
+            }
             Op::Scripts { base, sides, .. } => {
                 for &child in sides.iter().flatten().flatten().rev() {
                     push(&mut pending, child)?;
@@ -1195,7 +1210,7 @@ fn traversal(nodes: &[Node], logical: bool) -> Result<Vec<usize>> {
             }
             Op::Stretch(_) | Op::Glyphs(_) | Op::Space(_) | Op::Empty(_) => {}
         }
-        if logical && matches!(nodes[index].op, Op::Row(_) | Op::Scripts { .. }) {
+        if logical && matches!(nodes[index].op, Op::Row(_)) {
             pending[children..].sort_unstable_by_key(|&i| std::cmp::Reverse(nodes[i].reading));
         }
     }

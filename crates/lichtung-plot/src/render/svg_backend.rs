@@ -902,7 +902,8 @@ impl fmt::Display for EscapedAttribute<'_> {
         for ch in self.0.chars() {
             match ch {
                 '\t' => formatter.write_str("&#9;")?,
-                '\n' => formatter.write_str("&#10;")?,
+                // VT and FF are mandatory line breaks but not XML characters.
+                '\n' | '\u{b}' | '\u{c}' => formatter.write_str("&#10;")?,
                 '\r' => formatter.write_str("&#13;")?,
                 _ => {
                     let mut bytes = [0; 4];

@@ -1,7 +1,7 @@
 //! Assigned-width root text, frozen before scene capture and Null validation.
 
 use crate::layout::fit::{self, FitScope, PlanError};
-use crate::layout::ResolvedInsets;
+use crate::layout::{text::placement, ResolvedInsets};
 use crate::layout::{AddressRole, PixelRect, ResolvedTextPlan};
 use crate::render::backend::{Backend, PlannedTextPlacement, Point2D};
 use crate::theme::spacing::ExactLength;
@@ -114,6 +114,45 @@ impl RootTitleBlockIntrinsics {
     }
 }
 
+// With no explicit anchor the role owns the reference point. Place the
+// rotated footprint in its reserved band; don't rotate a first baseline
+// already aligned to the unrotated top. Offsets apply only at placement.
+fn rotation_origin(
+    text: &ResolvedTextPlan,
+    alignment: TextAlignment,
+) -> Result<Option<PixelRect>, Error> {
+    let Some(rotation) = text.selected_rotation.filter(|r| r.get_degrees() != 0.) else {
+        return Ok(None);
+    };
+    if text
+        .request
+        .as_ref()
+        .is_some_and(|r| r.instructions().anchor.is_some())
+    {
+        return Ok(None);
+    }
+    let local = placement::at(
+        text,
+        Point2D::new(0., 0.),
+        crate::text::TextAnchor::first_baseline(match alignment {
+            TextAlignment::Start => 0.,
+            TextAlignment::Center => 0.5,
+            TextAlignment::End => 1.,
+        })?,
+        rotation.get_degrees(),
+        false,
+        None,
+    )?;
+    let b = placement::footprint(local, text)?;
+    let floor = |v: f64| (v * 1024.).floor() / 1024.;
+    Ok(Some(PixelRect::new(
+        floor(b.x0),
+        -floor(-b.x1),
+        floor(b.y0),
+        -floor(-b.y1),
+    )))
+}
+
 impl RootTitleBlockPlan {
     pub(crate) fn appearances<'a>(
         theme: &'a crate::theme::ResolvedTheme,
@@ -145,7 +184,8 @@ impl RootTitleBlockPlan {
             }
         }
         let spacing = theme.root_title_lengths(minimum_sizes)?;
-        let present = sources.map(|source| source.is_some());
+        let present =
+            std::array::from_fn::<_, 3, _>(|i| sources[i].is_some() && !appearances[i].hidden());
         let mut required = ExactLength::pixels(body)?;
         for ((active, appearance), size) in present.into_iter().zip(appearances).zip(minimum_sizes)
         {
@@ -185,7 +225,9 @@ impl RootTitleBlockPlan {
 
     pub(crate) fn draw_retained(&self, backend: &mut dyn Backend) -> Result<(), Error> {
         for role in self.roles.iter().flatten() {
-            backend.draw_planned_text(role.placement, &role.text)?;
+            if !role.text.lines.is_empty() {
+                backend.draw_planned_text(role.placement, &role.text)?;
+            }
         }
         Ok(())
     }
@@ -328,16 +370,19 @@ impl RootTitleBlockPlan {
                     consumed.add_length(&padding.top).before_pixels(span.y1)?
                 };
                 let alignment = [alignments.title, alignments.subtitle, alignments.caption][index];
-                let (mut x, anchor) = alignment.resolve_physical(text_span.x0, text_span.x1);
+                let occupied_width = text.occupied_size().0;
                 let left = match alignment {
                     TextAlignment::Start => text_span.x0,
                     TextAlignment::Center => {
-                        (text_span.x0 * 1024.0 + (text_span.width() - text.width()) * 512.0)
+                        (text_span.x0 * 1024.0 + (text_span.width() - occupied_width) * 512.0)
                             .round_ties_even()
                             / 1024.0
                     }
-                    TextAlignment::End => text_span.x1 - text.width(),
+                    TextAlignment::End => text_span.x1 - occupied_width,
                 };
+                // Clipping retains the start of the original block. Align the
+                // selected extent, then locate the original block's anchor.
+                let (mut x, anchor) = alignment.resolve_physical(left, left + text.width());
                 if alignment == TextAlignment::Center {
                     x = left
                         + crate::render::backend::nearest_even_text_half(text.width_quanta)
@@ -355,7 +400,7 @@ impl RootTitleBlockPlan {
                 let placement = PlannedTextPlacement::baseline(
                     Point2D::new(
                         x,
-                        if index == 2 {
+                        if index == 2 && first <= text.occupied_height_quanta() {
                             crate::theme::spacing::ExactLength::quanta(
                                 crate::layout::kernel::LayoutScalar::from_quanta(
                                     text.occupied_height_quanta(),
@@ -369,6 +414,9 @@ impl RootTitleBlockPlan {
                             })?
                             .add_length(&padding.bottom)
                             .after_pixels(span.y0)?
+                        } else if index == 2 {
+                            // A clipped caption can end above its first baseline.
+                            top - first as f64 / 1024.0
                         } else {
                             consumed
                                 .add_quanta(crate::layout::kernel::LayoutScalar::from_quanta(
@@ -381,22 +429,16 @@ impl RootTitleBlockPlan {
                     anchor,
                     0.0,
                 );
-                let placement = crate::layout::text::placement::resolve(
-                    placement,
-                    &text,
-                    Some(PixelRect::new(
-                        text_span.x0,
-                        text_span.x1,
-                        bounds.y0,
-                        bounds.y1,
-                    )),
-                )?;
-                let text = crate::layout::text::placement::contain(
-                    text,
-                    placement,
-                    PixelRect::new(text_span.x0, text_span.x1, bounds.y0, bounds.y1),
-                    scope,
-                )?;
+                let region = PixelRect::new(text_span.x0, text_span.x1, bounds.y0, bounds.y1);
+                let placement = if let Some(local) = rotation_origin(&text, alignment)? {
+                    let mut placed = placement::resolve(placement, &text, None)?;
+                    placed.position.x += bounds.x0 - local.x0 - placement.position.x;
+                    placed.position.y += bounds.y1 - local.y1 - placement.position.y;
+                    placed
+                } else {
+                    placement::resolve(placement, &text, Some(region))?
+                };
+                let text = placement::contain(text, placement, region, scope)?;
                 if index < 2 {
                     consumed =
                         consumed.add_quanta(crate::layout::kernel::LayoutScalar::from_quanta(
@@ -455,7 +497,7 @@ impl RootTitleBlockPlan {
             (0..3).map(|index| {
                 sources[index]
                     .map(|source| {
-                        fit::measured(fit::single_authored(
+                        let mut plan = fit::measured(fit::single_authored(
                             theme,
                             source,
                             appearances[index],
@@ -463,7 +505,11 @@ impl RootTitleBlockPlan {
                             align[index].into(),
                             "root title block",
                             &scope.child(addresses[index], 0)?,
-                        ))
+                        ))?;
+                        if let Some(local) = rotation_origin(&plan, align[index])? {
+                            plan = plan.with_occupied_rotation(local)?;
+                        }
+                        Ok(plan)
                     })
                     .transpose()
             }),
@@ -494,7 +540,7 @@ impl RootTitleBlockPlan {
         {
             top_reserve = top_reserve.add_length(&spacing.title_block_to_content_clearance);
         }
-        let bottom_reserve = if let Some(plan) = &plans[2] {
+        let bottom_reserve = if let Some(plan) = plans[2].as_ref().filter(|p| !p.lines.is_empty()) {
             spacing.caption_to_content_clearance.add_quanta(
                 crate::layout::kernel::LayoutScalar::from_quanta(plan.occupied_height_quanta()),
             )?
@@ -524,7 +570,9 @@ impl RootTitleBlockPlan {
                 (None, None) => {}
                 (Some(role), Some(source)) if &role.request == source => {
                     // Baselines live in the retained lines, never in a parallel vector.
-                    backend.draw_planned_text(role.placement, &role.text)?;
+                    if !role.text.lines.is_empty() {
+                        backend.draw_planned_text(role.placement, &role.text)?;
+                    }
                 }
                 _ => {
                     return Err(Error::Render(

@@ -295,6 +295,8 @@ enum Op {
         base: usize,
         /// Physical left/right slots, each in lower/upper order.
         sides: [[Option<usize>; 2]; 2],
+        /// Which physical side precedes the base in logical order.
+        rtl: bool,
         /// The trailing pair, when placed above/below the operator.
         limits: Option<usize>,
     },

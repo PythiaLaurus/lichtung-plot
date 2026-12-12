@@ -1513,7 +1513,7 @@ impl Canvas {
         self.save_with_operation(path, options, operation)
     }
 
-    fn validate_canvas_text(&self) -> Result<(), Error> {
+    fn validate_canvas_text(&self, literal_prose: bool) -> Result<(), Error> {
         let mut unsupported = None;
         for (text, role) in self.prose().into_iter().zip([
             "canvas prose: canvas title",
@@ -1521,7 +1521,11 @@ impl Canvas {
             "canvas prose: canvas caption",
         ]) {
             if let Some(text) = text {
-                text.validate_display_slot(role, &mut unsupported)?;
+                if literal_prose {
+                    text.validate_display_slot(role, &mut unsupported)?;
+                } else {
+                    text.validate_content(role)?;
+                }
             }
         }
         // Headers and text panels checked their trees on insertion.
@@ -1561,12 +1565,14 @@ impl Canvas {
     }
 
     fn require_literal_text(&self) -> Result<(), Error> {
-        self.validate_canvas_text()
+        self.validate_canvas_text(true)
             .map_err(|error| Self::prefer_text_diagnostic(error, self.placements.plots().flatten()))
     }
 
     fn validate_structure(&self) -> Result<Vec<Vec<usize>>, Error> {
-        self.require_literal_text()?;
+        self.validate_canvas_text(false).map_err(|error| {
+            Self::prefer_text_diagnostic(error, self.placements.plots().flatten())
+        })?;
         let bands = if self.category_labels == CanvasCategoryLabels::FirstColumnPerRow {
             self.category_bands()?
         } else {
@@ -1657,9 +1663,10 @@ impl Canvas {
                     ));
                 }
                 if footprint.row == title.start
-                    && self.placements.plot(index).is_some_and(|plot| {
-                        plot.title_text().is_some() || plot.subtitle_text().is_some()
-                    })
+                    && self
+                        .placements
+                        .plot(index)
+                        .is_some_and(|plot| plot.prose()[..2].iter().any(Option::is_some))
                 {
                     return Err(Error::Data(
                         format!(

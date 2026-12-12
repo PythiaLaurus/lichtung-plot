@@ -277,6 +277,7 @@ impl Layout<'_> {
                 base,
                 sides,
                 limits,
+                ..
             } => return self.scripts(at, *base, *sides, *limits),
             Op::Fraction {
                 numerator,
