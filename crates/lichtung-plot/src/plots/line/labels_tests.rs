@@ -24,6 +24,7 @@ fn reference(plot: &Plot<crate::kind::Line>) -> Result<ElementRef> {
 
 #[test]
 fn label_binding_belongs_to_the_supplemental_layer_and_replaces_literals() -> Result<()> {
+    use crate::composition::{CompositionPlan, Placement};
     let old = CategoryValues::new("x", ["one", "two", "three"])?;
     let values = [
         Some(Text::new("first")),
@@ -46,6 +47,13 @@ fn label_binding_belongs_to_the_supplemental_layer_and_replaces_literals() -> Re
     assert!(plot
         .get_recipe_with_scope(crate::recipe::PlotRecipeScope::Style)
         .is_err());
+
+    let plan = CompositionPlan::new(Plot::drawing(), [Placement::at(snapshot, (0., 0.))?])?;
+    assert!(plan
+        .get_recipe()
+        .unwrap_err()
+        .to_string()
+        .contains("labels_at"));
 
     let literal = line().point_layer(rich.labels(old.clone()));
     literal.get_recipe()?;

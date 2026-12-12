@@ -632,7 +632,7 @@ role_layouts! {
 
 const ANNOTATION_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<TextPosition>("position"),
-    grammar::mandatory::<Text>("text"),
+    grammar::custom("text", true, Text::recipe_content_schema),
 ];
 
 impl Codec for crate::spec::PlotTextAnnotation {
@@ -657,7 +657,7 @@ impl Codec for crate::spec::PlotTextAnnotation {
 
 const NULL_ROW_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<String>("row"),
-    grammar::mandatory::<Text>("text"),
+    grammar::custom("text", true, Text::recipe_content_schema),
 ];
 
 impl Codec for crate::spec::HeatmapNullRowAnnotation {
@@ -681,8 +681,8 @@ impl Codec for crate::spec::HeatmapNullRowAnnotation {
 }
 
 const WATERFALL_FIELDS: &[grammar::Field] = &[
-    grammar::mandatory::<Text>("base"),
-    grammar::mandatory::<Text>("terminal"),
+    grammar::custom("base", true, Text::recipe_content_schema),
+    grammar::custom("terminal", true, Text::recipe_content_schema),
 ];
 
 impl Codec for crate::spec::WaterfallLabels {

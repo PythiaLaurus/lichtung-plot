@@ -370,11 +370,9 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("line_alpha", false, opacity::schema),
     grammar::custom("fill_alpha", false, opacity::schema),
     grammar::custom("significance", false, |_| grammar::primitive("array")),
-    grammar::custom(
-        "element_overrides",
-        false,
-        overrides::element_overrides_schema,
-    ),
+    grammar::custom("element_overrides", false, |ctx| {
+        overrides::element_overrides_schema(ctx, false)
+    }),
     grammar::custom("scale_groups", false, overrides::scale_groups_schema),
     grammar::custom("added_layers", false, overrides::added_layers_schema),
     grammar::optional::<Vec<crate::elements::LayerSlot>>("layer_draw_order"),

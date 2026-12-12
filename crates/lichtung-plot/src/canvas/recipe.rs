@@ -31,8 +31,8 @@ choice!(CanvasCategoryLabels {EveryPlot=>"every_plot",FirstColumnPerRow=>"first_
 choice!(CanvasLegendPolicy {PerPlot=>"per_plot",Shared=>"shared",Hidden=>"hidden"});
 
 const TEXT_PANEL_FIELDS: &[grammar::Field] = &[
-    grammar::mandatory::<crate::Text>("title"),
-    grammar::mandatory::<crate::Text>("body"),
+    grammar::custom("title", true, crate::Text::recipe_content_schema),
+    grammar::custom("body", true, crate::Text::recipe_content_schema),
 ];
 
 impl Codec for TextPanel {
@@ -59,7 +59,7 @@ impl Codec for TextPanel {
 const HEADER_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<usize>("start"),
     grammar::optional::<usize>("span"),
-    grammar::mandatory::<crate::Text>("text"),
+    grammar::custom("text", true, crate::Text::recipe_content_schema),
 ];
 
 impl Codec for CanvasHeader {

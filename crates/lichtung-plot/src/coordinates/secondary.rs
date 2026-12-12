@@ -1263,7 +1263,7 @@ impl SecondaryAxis {
                 |_| serde_json::json!({ "type": "string", "enum": ["converted", "independent"] }),
             ),
             grammar::custom("transform", false, UnitTransform::schema),
-            grammar::optional::<Text>("label"),
+            grammar::custom("label", false, Text::recipe_content_schema),
             grammar::custom("window", false, |ctx| {
                 grammar::pair(crate::builder::recipe::axis_bound_schema(ctx))
             }),
@@ -1540,7 +1540,8 @@ impl SecondaryAxis {
             }
         };
         if let Some(label) = tbl.get("label") {
-            axis.options.label = Some(Text::decode(label, None)?);
+            axis.options.label =
+                Some(Text::decode(label, None)?.require_recipe_content("secondary axis title")?);
         }
         if let Some(win) = tbl.get("window") {
             axis = axis.apply_recipe_window(win)?;

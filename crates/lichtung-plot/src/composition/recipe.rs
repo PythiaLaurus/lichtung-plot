@@ -602,7 +602,7 @@ pub(crate) fn capture_content(
             );
         }
         Source::Text(text) => {
-            text.require_literal_text()?;
+            text.validate_recipe_text()?;
             fields.insert("text", text.encode());
         }
         Source::Fixed(source) => capture_fixed(source, fields, context)?,
@@ -641,7 +641,7 @@ impl CompositionSource {
     pub(crate) fn validate_recipe_content(&self) -> Result<()> {
         let mut context = Capture::new();
         let (root, value) = match &self.0 {
-            Source::Text(text) => return text.require_literal_text(),
+            Source::Text(text) => return text.validate_recipe_text(),
             Source::Plot(plot) => ("plot", plot.capture_recipe(&mut context, "plot")?),
             Source::Canvas(canvas) => (
                 "canvas",
@@ -673,7 +673,7 @@ fn validate_element_snapshot_portability(
 ) -> Result<()> {
     match snapshot {
         crate::elements::ElementSnapshot::Element(el) => {
-            el.visit_text(&mut crate::Text::require_literal)?;
+            el.visit_text(&mut crate::Text::validate_content)?;
             if el.has_custom_callback() {
                 return Err(invalid(format!(
                     "{path}: non-portable Element.custom build callback cannot be exported in a portable recipe"
@@ -683,10 +683,10 @@ fn validate_element_snapshot_portability(
         crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
             crate::elements::LayerDeclaration::Authored(al) => {
                 for element in &al.elements {
-                    element.visit_text(&mut crate::Text::require_literal)?;
+                    element.visit_text(&mut crate::Text::validate_content)?;
                 }
                 if let crate::elements::LayerKey::Label(text) = &al.layer_key {
-                    text.require_literal("layer key")?;
+                    text.validate_content("layer key")?;
                 }
                 if al.has_custom_callback() {
                     return Err(invalid(format!(
@@ -700,8 +700,17 @@ fn validate_element_snapshot_portability(
                 let recipe = crate::recipe::Recipe::from_capture("plot", value, probe)?;
                 recipe.check_warnings()?;
             }
-            crate::elements::LayerDeclaration::Points(_)
-            | crate::elements::LayerDeclaration::BarPoints(_) => {}
+            crate::elements::LayerDeclaration::Points(snapshot) => {
+                if snapshot.layer.bound_labels().is_some() {
+                    return Err(invalid(format!(
+                        "{path}: labels_at cannot be represented in a recipe"
+                    )));
+                }
+                if let Some(text) = snapshot.layer.legend_content() {
+                    text.validate_content("point layer legend label")?;
+                }
+            }
+            crate::elements::LayerDeclaration::BarPoints(_) => {}
         },
     }
     Ok(())

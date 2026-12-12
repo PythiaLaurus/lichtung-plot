@@ -523,6 +523,61 @@ fn full_prose_rebuilds_current_trees_and_only_live_imports() -> lichtung_plot::R
 }
 
 #[test]
+fn full_text_distinguishes_pending_appearance_from_required_content() -> lichtung_plot::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("appearance.toml");
+    std::fs::write(
+        &path,
+        r#"
+recipe_version="0.5.0"
+[bindings.data]
+[plot]
+kind="line"
+input.xy={binding="data",x="x",y="y"}
+x_label={layout={alignment="end"}}
+point_layers=[{binding="data",x="x",y="y",legend_label={layout={}}}]
+"#,
+    )?;
+    let data = vec![
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [3., 4.]),
+    ];
+    let bindings = Bindings::new().bind("data", data)?;
+    let RecipeFigure::Line(plot) = Recipe::read(&path)?.build_with(&bindings)? else {
+        panic!("expected line")
+    };
+    assert!(plot.get_x_label().is_none());
+    plot.recipe(&path)?;
+    let output = std::fs::read_to_string(&path)?
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    let legend = &output["plot"]["point_layers"][0]["legend_label"];
+    assert!(legend["layout"].as_table_like().unwrap().is_empty());
+    assert_eq!(legend.as_table_like().unwrap().len(), 1);
+    assert_eq!(
+        plot.x_label("X").get_x_label(),
+        Some(&Text::new("X").alignment(TextAlignment::End))
+    );
+
+    std::fs::write(
+        &path,
+        r#"
+recipe_version="0.5.0"
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+added_layers=[{slot=0,elements=[{kind="text",text={layout={}}}]}]
+"#,
+    )?;
+    assert!(Recipe::read(path)
+        .unwrap_err()
+        .to_string()
+        .contains("requires text content"));
+    Ok(())
+}
+
+#[test]
 fn full_text_limits_nesting_before_publishing() -> lichtung_plot::Result<()> {
     use lichtung_plot::{Canvas, TextRun, TextRunStyle};
 

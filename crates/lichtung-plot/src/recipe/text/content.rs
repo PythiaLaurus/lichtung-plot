@@ -113,6 +113,24 @@ fn node_fields<'a>(
 }
 
 impl Text {
+    /// Required content includes an empty literal or run list, but not a
+    /// style/layout request on a slot whose content is still absent.
+    pub(crate) fn recipe_content_schema(ctx: &mut Schema) -> Shape {
+        ctx.named("TextContent", |ctx| {
+            grammar::any_of([
+                ctx.reference::<String>(),
+                node_schema(ctx, ROOT, ROOT_KINDS),
+            ])
+        })
+    }
+
+    pub(crate) fn require_recipe_content(self, role: &str) -> Result<Self> {
+        if !self.is_provided() {
+            return Err(invalid(format!("{role} requires text content")));
+        }
+        Ok(self)
+    }
+
     pub(crate) fn validate_recipe_text(&self, role: &str) -> Result<()> {
         self.validate_content(role)?;
         if self.get_markup_source().is_some() {
@@ -151,9 +169,8 @@ impl Codec for Text {
             &[],
         );
         grammar::any_of([
-            ctx.reference::<String>(),
+            Self::recipe_content_schema(ctx),
             grammar::with(appearance, json!({"minProperties":1})),
-            node_schema(ctx, ROOT, ROOT_KINDS),
         ])
     }
 

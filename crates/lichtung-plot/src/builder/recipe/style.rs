@@ -624,6 +624,7 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                     "point_size" | "line_width" => {
                         grammar::object(vec![("fixed", grammar::primitive("number"))], &["fixed"])
                     }
+                    "element_overrides" => super::overrides::element_overrides_schema(ctx, true),
                     "axes" => grammar::primitive("object"),
                     "local_axis_overrides" => time::local_schema(ctx),
                     field => layers::schema(ctx, field)

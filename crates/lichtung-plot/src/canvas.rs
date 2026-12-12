@@ -208,9 +208,9 @@ pub struct TextPanel {
 }
 
 impl TextPanel {
-    pub(crate) fn require_literal_text(&self) -> crate::Result<()> {
-        self.title.require_literal("text panel title")?;
-        self.body.require_literal("text panel body")
+    pub(crate) fn validate_recipe_text(&self) -> crate::Result<()> {
+        self.title.validate_recipe_text("text panel title")?;
+        self.body.validate_recipe_text("text panel body")
     }
 
     /// Construct a text panel, retaining verbatim title/body and mandatory breaks.
@@ -1513,8 +1513,8 @@ impl Canvas {
                 }
             }
         }
-        // Headers and panels validate on insertion. Their export still
-        // requires literal content.
+        // Headers and panels validate on insertion. Capture also bounds
+        // nesting before encoding their run trees.
         if !recipe {
             return Ok(());
         }
@@ -1524,16 +1524,16 @@ impl Canvas {
             (&self.row_titles, "canvas row title"),
         ] {
             for header in headers {
-                header.text.require_literal(role)?;
+                header.text.validate_recipe_text(role)?;
             }
         }
         for panel in self.placements.texts().flatten() {
-            panel.require_literal_text()?;
+            panel.validate_recipe_text()?;
         }
         Ok(())
     }
 
-    // A string-only consumer can stop before child configuration is reached.
+    // Capture can stop before child configuration is reached.
     // Check just the remaining declarations, preserving typed errors as-is.
     fn prefer_text_diagnostic<'a>(
         error: Error,

@@ -2405,7 +2405,7 @@
           "$ref": "#/$defs/usize"
         },
         "text": {
-          "$ref": "#/$defs/Text"
+          "$ref": "#/$defs/TextContent"
         }
       },
       "required": [
@@ -5488,7 +5488,7 @@
             },
             "stroke": {},
             "text": {
-              "$ref": "#/$defs/Text"
+              "$ref": "#/$defs/TextContent"
             },
             "transform": {},
             "viewport": {
@@ -7312,7 +7312,7 @@
           "$ref": "#/$defs/String"
         },
         "text": {
-          "$ref": "#/$defs/Text"
+          "$ref": "#/$defs/TextContent"
         }
       },
       "required": [
@@ -31096,7 +31096,7 @@
                             "const": "label"
                           },
                           "text": {
-                            "$ref": "#/$defs/Text"
+                            "$ref": "#/$defs/TextContent"
                           }
                         },
                         "required": [
@@ -31288,7 +31288,7 @@
                             "const": "label"
                           },
                           "text": {
-                            "$ref": "#/$defs/Text"
+                            "$ref": "#/$defs/TextContent"
                           }
                         },
                         "required": [
@@ -33176,6 +33176,17 @@
             "properties": {
               "properties": {
                 "minProperties": 1,
+                "properties": {
+                  "text": {
+                    "$ref": "#/$defs/TextContent"
+                  },
+                  "text_layout": {
+                    "$ref": "#/$defs/TextLayout"
+                  },
+                  "text_style": {
+                    "$ref": "#/$defs/TextTheme"
+                  }
+                },
                 "type": "object"
               },
               "selector": {
@@ -33422,7 +33433,7 @@
                     "$ref": "#/$defs/TickGeneration"
                   },
                   "label": {
-                    "$ref": "#/$defs/Text"
+                    "$ref": "#/$defs/TextContent"
                   },
                   "minor_format": {
                     "oneOf": [
@@ -34069,7 +34080,7 @@
                     "$ref": "#/$defs/TickGeneration"
                   },
                   "label": {
-                    "$ref": "#/$defs/Text"
+                    "$ref": "#/$defs/TextContent"
                   },
                   "minor_format": {
                     "oneOf": [
@@ -34792,7 +34803,7 @@
                 "type": "string"
               },
               "label": {
-                "$ref": "#/$defs/Text"
+                "$ref": "#/$defs/TextContent"
               },
               "minor_format": {
                 "$ref": "#/$defs/NumericFormat"
@@ -38491,6 +38502,15 @@
             "properties": {
               "properties": {
                 "minProperties": 1,
+                "properties": {
+                  "text": false,
+                  "text_layout": {
+                    "$ref": "#/$defs/TextLayout"
+                  },
+                  "text_style": {
+                    "$ref": "#/$defs/TextTheme"
+                  }
+                },
                 "type": "object"
               },
               "selector": {
@@ -42146,6 +42166,15 @@
             "properties": {
               "properties": {
                 "minProperties": 1,
+                "properties": {
+                  "text": false,
+                  "text_layout": {
+                    "$ref": "#/$defs/TextLayout"
+                  },
+                  "text_style": {
+                    "$ref": "#/$defs/TextTheme"
+                  }
+                },
                 "type": "object"
               },
               "selector": {
@@ -42541,7 +42570,7 @@
           "$ref": "#/$defs/TextPosition"
         },
         "text": {
-          "$ref": "#/$defs/Text"
+          "$ref": "#/$defs/TextContent"
         }
       },
       "required": [
@@ -44714,7 +44743,7 @@
     "Text": {
       "anyOf": [
         {
-          "$ref": "#/$defs/String"
+          "$ref": "#/$defs/TextContent"
         },
         {
           "additionalProperties": false,
@@ -44733,6 +44762,62 @@
           },
           "required": [],
           "type": "object"
+        }
+      ]
+    },
+    "TextAlignment": {
+      "enum": [
+        "start",
+        "center",
+        "end"
+      ]
+    },
+    "TextAnchor": {
+      "additionalProperties": false,
+      "properties": {
+        "horizontal": {
+          "$ref": "#/$defs/f64"
+        },
+        "vertical": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/f64"
+            },
+            {
+              "enum": [
+                "first_baseline",
+                "center_baseline"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "horizontal",
+        "vertical"
+      ],
+      "type": "object"
+    },
+    "TextBounds": {
+      "additionalProperties": false,
+      "properties": {
+        "max_height": {
+          "$ref": "#/$defs/Option_f64"
+        },
+        "max_lines": {
+          "$ref": "#/$defs/Option_usize"
+        },
+        "max_width": {
+          "$ref": "#/$defs/Option_f64"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "TextContent": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/String"
         },
         {
           "additionalProperties": false,
@@ -44914,55 +44999,6 @@
           "type": "object"
         }
       ]
-    },
-    "TextAlignment": {
-      "enum": [
-        "start",
-        "center",
-        "end"
-      ]
-    },
-    "TextAnchor": {
-      "additionalProperties": false,
-      "properties": {
-        "horizontal": {
-          "$ref": "#/$defs/f64"
-        },
-        "vertical": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/f64"
-            },
-            {
-              "enum": [
-                "first_baseline",
-                "center_baseline"
-              ]
-            }
-          ]
-        }
-      },
-      "required": [
-        "horizontal",
-        "vertical"
-      ],
-      "type": "object"
-    },
-    "TextBounds": {
-      "additionalProperties": false,
-      "properties": {
-        "max_height": {
-          "$ref": "#/$defs/Option_f64"
-        },
-        "max_lines": {
-          "$ref": "#/$defs/Option_usize"
-        },
-        "max_width": {
-          "$ref": "#/$defs/Option_f64"
-        }
-      },
-      "required": [],
-      "type": "object"
     },
     "TextCoordinate": {
       "additionalProperties": false,
@@ -45204,10 +45240,10 @@
       "additionalProperties": false,
       "properties": {
         "body": {
-          "$ref": "#/$defs/Text"
+          "$ref": "#/$defs/TextContent"
         },
         "title": {
-          "$ref": "#/$defs/Text"
+          "$ref": "#/$defs/TextContent"
         }
       },
       "required": [
@@ -46312,10 +46348,10 @@
       "additionalProperties": false,
       "properties": {
         "base": {
-          "$ref": "#/$defs/Text"
+          "$ref": "#/$defs/TextContent"
         },
         "terminal": {
-          "$ref": "#/$defs/Text"
+          "$ref": "#/$defs/TextContent"
         }
       },
       "required": [

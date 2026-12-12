@@ -6,6 +6,7 @@ use lichtung_plot::{
         Layer,
     },
     output::Format,
+    recipe::{BindingValueType, Bindings, RecipeFigure},
     scales::ColorChannel,
     text::{FontFamily, FontStack, TextLayout, TextVisibility},
     Canvas, CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun,
@@ -61,7 +62,6 @@ fn native_rich_element_survives_edit_placement_and_reextraction() -> Result<()> 
     let drawing = drawing.edit_elements([owner], [ElementEdit::opacity(0.6)?])?;
     let original = drawing.render()?;
     ratio_svg(&original, "original")?;
-    assert!(drawing.get_recipe().is_err());
     let panel = Canvas::grid(1, 1)?
         .size(320, 180)
         .panel(0, 0, fresh.clone())?;
@@ -78,8 +78,21 @@ fn native_rich_element_survives_edit_placement_and_reextraction() -> Result<()> 
             (0., 0.),
         )?],
     )?;
-    assert!(plan.get_recipe().is_err());
     ratio_svg(plan.compose()?.output(), "nested")?;
+    let recipe = plan.get_recipe()?;
+    let replacement = Element::group([label(ratio("rebound"))?]);
+    let mut bindings = Bindings::new();
+    for input in recipe.bindings() {
+        bindings = match input.requirements()[0].value_type() {
+            BindingValueType::Native => bindings.bind(input.name(), &replacement)?,
+            BindingValueType::Frozen => bindings.bind(input.name(), &base)?,
+            other => panic!("unexpected composition input {other:?}"),
+        };
+    }
+    ratio_svg(
+        recipe.composition_with(&bindings)?.compose()?.output(),
+        "rebound",
+    )?;
     let original_png = original.encode(Format::png())?;
     let mut piece = original.drawn_element(&reference)?;
     for _ in 0..2 {
@@ -103,7 +116,7 @@ fn native_rich_element_survives_edit_placement_and_reextraction() -> Result<()> 
             ElementEdit::text_color(Some(ColorChannel::fixed(Color::rgb(1, 2, 3)))),
         ],
     )?;
-    let out = edited.render()?;
+    let out = edited.get_recipe()?.build()?.render()?;
     let display = ratio_svg(&out, "replacement")?;
     assert!(display.contains("#010203") && !display.contains("original"));
     let snapshot = edited.read_element(&reference)?;
@@ -142,6 +155,8 @@ fn callback_trees_are_validated_then_prepared_once_per_operation() -> Result<()>
     .x(NumericValues::new("x", [1.]))?
     .y(NumericValues::new("y", [1.]))?;
     let drawing = Plot::drawing().size(320, 180).add(layer)?;
+    assert!(drawing.get_recipe().is_err());
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
     let err = drawing.render().unwrap_err().to_string();
     assert!(err.contains("text run [0]"), "{err}");
     assert!(drawing.render().is_err());
@@ -173,19 +188,37 @@ fn empty_projection_is_not_a_column_template() -> Result<()> {
 fn template_row_edits_use_the_same_source_row_for_preparation_and_capture() -> Result<()> {
     use lichtung_plot::{data::SourceRows, plots::LabelEndpoints};
     let visibility = TextVisibility::every(2, 0, LabelEndpoints::None)?;
+    let x = NumericValues::new("x", [90., 170., 230.]);
+    let y = NumericValues::new("y", [60., 90., 110.]);
+    let rows = SourceRows::new([23, 17, 11])?;
     let layer = Layer::new([Element::text(
         Text::new("").layout(TextLayout::default().visibility(visibility)),
     )])
     .transform(Transform2D::figure_px())?
-    .x(NumericValues::new("x", [90., 170., 230.]))?
-    .y(NumericValues::new("y", [60., 90., 110.]))?
-    .source_rows(SourceRows::new([23, 17, 11])?)?
-    .text(CategoryValues::new("label", ["old", "skipped", "$x_2$"])?)?;
+    .x(x.clone())?
+    .y(y.clone())?
+    .source_rows(rows.clone())?
+    .text(CategoryValues::new("label", ["a", "b", "c"])?)?;
     let drawing = Plot::drawing().size(320, 180).add(layer)?;
     let root = drawing.element_ref(ElementQuery::root())?;
     let reference = drawing.element_ref(ElementQuery::children(&root).role(ElementRole::Text))?;
-    let first = reference.row_id(23);
-    let drawing = drawing.edit_elements([first.clone()], [ElementEdit::text(ratio("row"))])?;
+    let drawing =
+        drawing.edit_elements([reference.row_id(23)], [ElementEdit::text(ratio("row"))])?;
+    let bindings = Bindings::new()
+        .bind("layer_0_x", x)?
+        .bind("layer_0_y", y)?
+        .bind("layer_0_source_rows", rows)?
+        .bind(
+            "layer_0_text",
+            CategoryValues::new("label", ["old", "skipped", "$x_2$"])?,
+        )?;
+    let RecipeFigure::Drawing(drawing) = drawing.get_recipe()?.build_with(&bindings)? else {
+        panic!("expected drawing")
+    };
+    let root = drawing.element_ref(ElementQuery::root())?;
+    let first = drawing
+        .element_ref(ElementQuery::children(&root).role(ElementRole::Text))?
+        .row_id(23);
     let frame = drawing.render_for_picking()?;
     let display = ratio_svg(frame.output(), "row")?;
     assert!(display.contains("$x_2$") && !display.contains("old") && !display.contains("skipped"));

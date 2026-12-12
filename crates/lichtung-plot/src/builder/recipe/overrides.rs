@@ -1898,7 +1898,7 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
         }
         ElementKind::Text { text } => {
             t.insert("kind", Value::from("text"));
-            text.require_literal(path)?;
+            text.validate_recipe_text(path)?;
             t.insert("text", text.encode());
         }
         ElementKind::Group { children } => {
@@ -2754,7 +2754,7 @@ fn read_element(
             };
             e
         }
-        "text" => Element::text(field::<Text>(t, "text", None)?),
+        "text" => Element::text(field::<Text>(t, "text", None)?.require_recipe_content(path)?),
         "group" => {
             let kids = array_items(
                 t.get("children")
@@ -3181,7 +3181,7 @@ fn axis_options_portable_schema(ctx: &mut crate::recipe::schema::Schema) -> serd
     serde_json::json!({
         "type": "object",
         "properties": {
-            "label": ctx.reference::<Text>(),
+            "label": Text::recipe_content_schema(ctx),
             "window": {
                 "oneOf": [
                     { "const": "auto" },
@@ -3497,7 +3497,7 @@ fn layer_key_schema(ctx: &mut Schema) -> serde_json::Value {
                 "required": ["kind", "text"],
                 "properties": {
                     "kind": { "const": "label" },
-                    "text": ctx.reference::<Text>()
+                    "text": Text::recipe_content_schema(ctx)
                 }
             }
         ]
@@ -3688,7 +3688,11 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                 ],
                 &[],
             ),
-            variant("text", vec![("text", ctx.reference::<Text>())], &["text"]),
+            variant(
+                "text",
+                vec![("text", Text::recipe_content_schema(ctx))],
+                &["text"],
+            ),
             variant(
                 "group",
                 vec![("children", grammar::array(child_ref.clone()))],
@@ -3942,7 +3946,7 @@ fn decode_layer_key(item: &Item) -> Result<crate::elements::LayerKey> {
         }
         "label" => {
             let t = table(item, &["kind", "text"])?;
-            let text: Text = field(t, "text", None)?;
+            let text = field::<Text>(t, "text", None)?.require_recipe_content("layer key")?;
             Ok(crate::elements::LayerKey::Label(text))
         }
         other => Err(invalid(format!("unknown layer_key kind {other:?}"))),
@@ -5420,7 +5424,6 @@ fn encode_local_record(rec: &LocalEditRecord, style_only: bool) -> Result<Inline
     }
     if !style_only {
         if let Some(txt) = &rec.text {
-            txt.require_literal("element text edit")?;
             t.insert("text", txt.encode());
         }
         if let Some(tf) = &rec.transform {
@@ -5728,7 +5731,8 @@ fn decode_local_record(
                 fields.push(F::BracketOffsetPx);
             }
             "text" if !style_only => {
-                rec.text = Some(Text::decode(v, None)?);
+                rec.text =
+                    Some(Text::decode(v, None)?.require_recipe_content("element text edit")?);
                 fields.push(F::Text);
             }
             "text_anchor" => {
@@ -6846,7 +6850,12 @@ fn resolve_scientific_override_target<'a>(
     }
 }
 
-pub(crate) fn element_overrides_schema(_ctx: &mut Schema) -> serde_json::Value {
+pub(super) fn element_overrides_schema(ctx: &mut Schema, style_only: bool) -> serde_json::Value {
+    let text = if style_only {
+        serde_json::Value::Bool(false)
+    } else {
+        Text::recipe_content_schema(ctx)
+    };
     grammar::array(serde_json::json!({
         "type": "object",
         "additionalProperties": false,
@@ -6880,7 +6889,12 @@ pub(crate) fn element_overrides_schema(_ctx: &mut Schema) -> serde_json::Value {
             },
             "properties": {
                 "type": "object",
-                "minProperties": 1
+                "minProperties": 1,
+                "properties": {
+                    "text": text,
+                    "text_style": ctx.reference::<TextTheme>(),
+                    "text_layout": ctx.reference::<TextLayout>()
+                }
             }
         }
     }))
@@ -7098,7 +7112,7 @@ fn decode_axis_options_portable(item: &Item) -> Result<AxisOptions> {
     )?;
     let mut opts = AxisOptions::default();
     if let Some(l) = t.get("label") {
-        opts = opts.label(Text::decode(l, None)?);
+        opts = opts.label(Text::decode(l, None)?.require_recipe_content("axis title")?);
     }
     if let Some(w) = t.get("window") {
         if w.as_str() == Some("auto") {

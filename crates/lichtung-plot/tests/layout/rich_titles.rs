@@ -326,7 +326,9 @@ fn spanning_panel_and_header_bands_publish_each_declaration_once() -> Result<()>
         .column_header(0, 2, column)?
         .row_header(0, 2, row)?
         .row_title(0, row_title)?;
-    assert!(canvas.get_recipe().is_err());
+    let lichtung_plot::recipe::RecipeFigure::Canvas(canvas) = canvas.get_recipe()?.build()? else {
+        panic!("expected canvas")
+    };
     let wide = canvas.render()?;
     let out = canvas.width(240).render()?;
     assert!(out.height() > wide.height());
@@ -427,7 +429,7 @@ fn panel_rows_refit_at_assigned_height_and_clip_the_rotated_display() -> Result<
 }
 
 #[test]
-fn composition_reuses_canvas_text_and_refuses_lossy_nested_recipes() -> Result<()> {
+fn composition_rebuilds_nested_panel_and_header_trees() -> Result<()> {
     use lichtung_plot::{
         composition::{CompositionPlan, Placement},
         layout::TextPanel,
@@ -437,10 +439,13 @@ fn composition_reuses_canvas_text_and_refuses_lossy_nested_recipes() -> Result<(
     let nested = Canvas::grid(1, 1)?
         .reserve(0, 0, (300., 200.))?
         .panel_placement(Placement::in_slot(&panel, 0, 0)?)?;
-    assert!(nested.get_recipe().is_err());
     let plan = CompositionPlan::new(&nested, [])?;
-    assert!(plan.get_recipe().is_err());
-    let composed = plan.compose()?;
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("nested.toml");
+    plan.recipe(&path)?;
+    let composed = lichtung_plot::recipe::Recipe::read(&path)?
+        .composition()?
+        .compose()?;
     let svg = selectable(composed.output())?;
     assert!(svg.contains("$x_2$") && svg.contains("aria-label=\"yield ratio\""));
     let header = Canvas::grid(1, 1)?
@@ -450,8 +455,7 @@ fn composition_reuses_canvas_text_and_refuses_lossy_nested_recipes() -> Result<(
         TextPanel::new("A", "B")?,
         [Placement::at(header, (0., 0.))?],
     )?;
-    assert!(plan.get_recipe().is_err());
-    let composed = plan.compose()?;
+    let composed = plan.get_recipe()?.composition()?.compose()?;
     assert!(selectable(composed.output())?.contains("aria-label=\"yield ratio\""));
     Ok(())
 }
@@ -751,8 +755,14 @@ fn axis_overlay_inherits_title_without_changing_verbatim_ticks() -> Result<()> {
     let plot = scatter()
         .overlay_with(layer, Overlay::default().y_axis(AxisSide::Right))?
         .size(780, 460);
-    plot.get_recipe()?;
-    let out = plot.render()?;
+    let x = NumericValues::new("x", [1., 2., 3., 4.]);
+    let y = NumericValues::new("y", [3., 1., 4., 2.]);
+    let bindings = lichtung_plot::recipe::Bindings::new()
+        .bind("x", &x)?
+        .bind("y", &y)?
+        .bind("layer_0_x", &x)?
+        .bind("layer_0_y", &y)?;
+    let out = plot.get_recipe()?.build_with(&bindings)?.render()?;
     let svg = selectable(&out)?;
     assert_eq!(svg.matches("aria-label=\"yield ratio\"").count(), 1);
     assert!(svg.contains(">LOW<") && svg.contains(">HIGH<"));

@@ -86,12 +86,12 @@ fn continuous_titles_use_the_consuming_guide_and_reject_incompatible_shared_text
 
 #[test]
 fn layer_keys_use_tree_identity_and_full_mark_compatibility() -> Result<()> {
+    use lichtung_plot::recipe::{Bindings, RecipeFigure};
     let host = line().point_layer(layer(fraction("first")));
     let with_key = host.clone().overlay_with(
         line().series_key(LayerKey::Label("replaced".into())),
         Overlay::default().key(LayerKey::Label(fraction("second"))),
     )?;
-    use lichtung_plot::recipe::{Bindings, RecipeFigure};
     let x = NumericValues::new("x", [1., 2.]);
     let y = NumericValues::new("y", [2., 3.]);
     let bindings = Bindings::new()

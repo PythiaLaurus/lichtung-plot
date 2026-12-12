@@ -844,14 +844,26 @@ callbacks fail extraction at their actual field, before replacing a file.
 
 #### Full Text Declarations
 
-Full Plot and Canvas `title`, `subtitle` and `caption` use the same Text
-grammar in memory and in TOML, including on nested owners. A string is
-literal, even `"$x_2$"`. A block with content has exactly one of `plain`,
+Full recipes use one Text grammar in memory and in TOML. It applies to
+Plot and Canvas prose, axis and guide titles, supplemental point legend
+labels, explicit attachment keys, panel and null-row annotations, waterfall
+total names, static numeric explanations, Canvas headers and row titles,
+TextPanel title and body, native text elements and `ElementEdit.text`.
+Nested plots, canvases and composition placements follow their actual
+declaration. A `native` binding still names a replaceable input; it does
+not embed the bound element or a rendering of its text.
+
+A string is literal, even `"$x_2$"`. A block with content has exactly one of `plain`,
 `math`, `markup` or `runs`, plus optional `alt`, complete `style` (TextTheme)
 and `layout` (TextLayout). An appearance-only slot may have just `style`
 and/or `layout`. For example, `{layout={}}` resets layout without supplying
 content; `{plain=""}` and `{runs=[]}` supply distinct, present declarations.
 An empty table or a description alone does not supply a Full Text value.
+Plot and Canvas prose, primary axis and guide titles, `PointLayer.legend_label`
+and automatic numeric explanations can retain appearance before content
+is supplied. An explicit secondary, floating or local axis title, a label
+key, an annotation, a total name, a header, a TextPanel field or an
+element text declaration or replacement requires content.
 
 ```toml
 title = {runs=[{plain="H",style={font_style="italic",color="#18508C"}},{subscript="2"},{plain="O"}]}
@@ -896,9 +908,12 @@ inline owners, run wrappers and local appearance. Section headers and
 scalar values consume no inline levels. Reject overflow before replacing
 the destination. Intact imports use their own parser limits.
 
-Owners limited to literal export must reject richer values rather than
-flatten them.
-Style scope retains its separate appearance-only grammar.
+Exact tick labels still use the literal recipe channel and reject richer
+declarations. Category keys, column strings and unit strings stay literal.
+Full and Style capture reject `labels_at` and non-default native `series_key`
+requests; an explicit overlay attachment key uses its own declaration.
+Capture rejects dynamic formatters and custom element callbacks without
+invoking them. Style scope retains its separate appearance-only grammar.
 
 #### Scientific Configuration
 

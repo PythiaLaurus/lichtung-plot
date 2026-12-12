@@ -4,6 +4,7 @@ use lichtung_plot::{
     layout::FacetSpec,
     output::Format,
     plots::{HeatmapNullRowAnnotation, LabelEndpoints, WaterfallLabels},
+    recipe::{Bindings, RecipeFigure},
     scales::{ColorExtremes, ContinuousColorScale},
     text::{
         FontFamily, FontStack, TextBounds, TextCoordinate, TextFit, TextLayout, TextOverflow,
@@ -87,7 +88,12 @@ fn panel_notes_keep_their_own_projection_clip_and_reading() -> Result<()> {
         .unwrap_err()
         .to_string()
         .contains("faceting"));
-    plot.get_recipe()?;
+    let bindings = Bindings::new()
+        .bind("x", NumericValues::new("x", [0., 1.]))?
+        .bind("y", NumericValues::new("y", [1., 0.]))?;
+    let RecipeFigure::Scatter(plot) = plot.get_recipe()?.build_with(&bindings)? else {
+        panic!("expected scatter")
+    };
     let out = Canvas::grid(1, 2)?
         .size(960, 420)
         .panel(0, 0, plot)?
@@ -124,26 +130,25 @@ fn panel_notes_keep_their_own_projection_clip_and_reading() -> Result<()> {
 
 #[test]
 fn merged_row_rebinds_the_prepared_tree_at_assigned_height() -> Result<()> {
-    let plot = Plot::heatmap(
-        CategoryValues::new("column", ["A", "B", "A", "B", "A", "B"])?,
-        CategoryValues::new("row", ["A", "A", "B", "B", "C", "C"])?,
-        NumericValues::nullable("value", [Some(-1.), Some(1.), None, None, None, None]),
-    )
-    .continuous_color_scale(
-        ContinuousColorScale::diverging(0., None, None)?.extremes(ColorExtremes::with(
-            None,
-            None,
-            Some(Color::rgb(0, 0, 0)),
-        )),
-    )
-    .heatmap_null_row_annotation(HeatmapNullRowAnnotation::new(
-        "C",
-        fraction("absent").layout(
-            TextLayout::default()
-                .bounds(TextBounds::new(Some(40.), None, None)?)
-                .fit(TextFit::range(9., 14.)?),
-        ),
-    )?);
+    let x = CategoryValues::new("column", ["A", "B", "A", "B", "A", "B"])?;
+    let y = CategoryValues::new("row", ["A", "A", "B", "B", "C", "C"])?;
+    let fill = NumericValues::nullable("value", [Some(-1.), Some(1.), None, None, None, None]);
+    let plot = Plot::heatmap(x.clone(), y.clone(), fill.clone())
+        .continuous_color_scale(
+            ContinuousColorScale::diverging(0., None, None)?.extremes(ColorExtremes::with(
+                None,
+                None,
+                Some(Color::rgb(0, 0, 0)),
+            )),
+        )
+        .heatmap_null_row_annotation(HeatmapNullRowAnnotation::new(
+            "C",
+            fraction("absent").layout(
+                TextLayout::default()
+                    .bounds(TextBounds::new(Some(40.), None, None)?)
+                    .fit(TextFit::range(9., 14.)?),
+            ),
+        )?);
     let excluded = missing()?.layout(TextLayout::default().visibility(TextVisibility::every(
         2,
         0,
@@ -152,8 +157,11 @@ fn merged_row_rebinds_the_prepared_tree_at_assigned_height() -> Result<()> {
     let selected = plot
         .clone()
         .heatmap_null_row_annotation(HeatmapNullRowAnnotation::new("B", excluded)?);
-    selected.get_recipe()?;
-    let display = svg(&selected.render()?)?;
+    let bindings = Bindings::new()
+        .bind("x", x)?
+        .bind("y", y)?
+        .bind("fill", fill)?;
+    let display = svg(&selected.get_recipe()?.build_with(&bindings)?.render()?)?;
     check_fraction(&display, "absent");
     assert!(!display.contains("excluded"));
     let required =
@@ -200,12 +208,10 @@ fn totals_append_one_literal_number_outside_name_style_and_description() -> Resu
         .layout(layout.bounds(TextBounds::new(Some(55.), None, Some(1))?));
     let labels = WaterfallLabels::new(base, end)?;
     let plot = waterfall()?.total_labels(labels);
-    let bindings = lichtung_plot::recipe::Bindings::new()
+    let bindings = Bindings::new()
         .bind("labels", CategoryValues::new("step", ["A", "B"])?)?
         .bind("deltas", NumericValues::new("change", [6., -2.]))?;
-    let lichtung_plot::recipe::RecipeFigure::Waterfall(plot) =
-        plot.get_recipe()?.build_with(&bindings)?
-    else {
+    let RecipeFigure::Waterfall(plot) = plot.get_recipe()?.build_with(&bindings)? else {
         panic!("expected waterfall")
     };
     let calls = Arc::new(AtomicUsize::new(0));
