@@ -22,6 +22,7 @@ from lichtung_plot.coordinates import (
 )
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import ScaleChannel, ScaleRef, SizeScale, WidthScale
+from lichtung_plot.text import TextTarget
 
 
 def test_secondary_axes_converted_independent_and_owner_formats(tmp_path):
@@ -68,7 +69,21 @@ def test_secondary_axes_converted_independent_and_owner_formats(tmp_path):
     with pytest.raises(lp.DataError):
         plot.numeric_format(fmt_f, target="secondary_tick", owner=AxisRef.secondary("left", 0))
 
-    svg = plot.encode("svg", preserve_text=True).decode("utf-8")
+    for factory, axis in ((AxisRef.secondary, "top"), (TextTarget.tick_label, r_top),
+                          (TextTarget.minor_tick_label, r_top)):
+        with pytest.raises(TypeError):
+            factory(axis, True)
+        with pytest.raises(OverflowError):
+            factory(axis, -1)
+    with pytest.raises(TypeError):
+        TextTarget.axis_title("top")
+
+    out = plot.render()
+    assert out.text_metrics(TextTarget.axis_title(r_top)).page_ink_bounds is not None
+    major = out.text_metrics(TextTarget.tick_label(r_top, 0))
+    minor = out.text_metrics(TextTarget.minor_tick_label(r_top, 0))
+    assert major != minor
+    svg = out.encode("svg", preserve_text=True).decode("utf-8")
     assert "Fahrenheit" in svg
     assert "Pressure" in svg
     assert "Flux" in svg

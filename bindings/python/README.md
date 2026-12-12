@@ -294,6 +294,12 @@ TextPanel anchor. `column_header(start_column)`, `row_header(start_row)` and
 `row_title(row)` use the same zero-based anchors as the Canvas getters.
 A gap or covered track has no matching header.
 
+For axis text, pass a `coordinates.AxisRef` to `text.TextTarget.axis_title`,
+`tick_label`, `minor_tick_label`, `axis_explanation`, `minor_tick_explanation`
+or `time_context`. The two label factories also take a zero-based `index`.
+Exact ticks keep their input positions even when a label is empty. Generated
+major and minor sets each have their own indices before label thinning.
+
 The returned metrics include page coordinates in CSS pixels from the
 output’s top left. Each line's
 `page_baseline` is a pair of `(x, y)` tuples. `page_logical_bounds` and

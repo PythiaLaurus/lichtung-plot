@@ -5,6 +5,7 @@ from io import BytesIO
 
 from lichtung_plot import Canvas, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
+from lichtung_plot.coordinates import AxisRef
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import ElementRef, PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation
@@ -74,6 +75,14 @@ def measurement_contract(text: Text, out: Output, ref: ElementRef) -> None:
     assert_type(TextTarget.row_title(row=1), TextTarget)
     assert_type(out.text_metrics(TextTarget.text_panel_title(), panel=PanelPath.root().panel("notes")), TextMetrics)
     assert_type(out.text_metrics(TextTarget.text_panel_body(), panel=PanelPath.root().panel(0, 1)), TextMetrics)
+    axis = AxisRef.secondary("top")
+    assert_type(TextTarget.axis_title(AxisRef.floating("middle")), TextTarget)
+    assert_type(TextTarget.tick_label(axis, index=1), TextTarget)
+    assert_type(TextTarget.minor_tick_label(axis, 0), TextTarget)
+    assert_type(TextTarget.axis_explanation(axis), TextTarget)
+    assert_type(TextTarget.minor_tick_explanation(axis), TextTarget)
+    assert_type(TextTarget.time_context(AxisRef.x()), TextTarget)
+    TextTarget.axis_title("x")  # type: ignore[arg-type]
     target = TextTarget.element(ref.row_id(42))
     assert_type(target, TextTarget)
     assert_type(out.text_metrics(ref), TextMetrics)

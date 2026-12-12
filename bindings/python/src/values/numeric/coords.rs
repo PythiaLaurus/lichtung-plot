@@ -36,7 +36,10 @@ impl PyAxisRef {
 
     #[staticmethod]
     #[pyo3(signature = (side, index=0))]
-    fn secondary(side: &str, index: usize) -> PyResult<Self> {
+    fn secondary(
+        side: &str,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
+    ) -> PyResult<Self> {
         let side = core::coordinates::AxisSide::parse(side).map_err(native_error)?;
         Ok(Self {
             native: core::coordinates::AxisRef::secondary(side, index),

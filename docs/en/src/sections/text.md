@@ -232,6 +232,44 @@ body, even when it wraps. In Rust, including ndarray and Polars, use
 `out.text_metrics_in(&PanelPath::root().panel(1, 1), TextTarget::text_panel_body())?`
 for the body. Use `PanelPath::root().panel_named("data")` for the named Plot.
 
+### Measuring axis titles, tick labels and notes
+
+Use a coordinate `AxisRef` to select the axis. Here the first tick has
+no label, so “Start” keeps its original index 1:
+
+```python
+from lichtung_plot import scatter
+from lichtung_plot.coordinates import AxisRef
+from lichtung_plot.text import TextTarget
+
+plot = scatter(x=[0, 1, 2], y=[1, 3, 2]).x_label("Time")
+plot.x_ticks([(0, ""), (1, "Start"), (2, "End")])
+out = plot.render()
+x = AxisRef.x()
+title = out.text_metrics(TextTarget.axis_title(x))
+start = out.text_metrics(TextTarget.tick_label(x, 1))
+```
+
+In Rust, ndarray and Polars, use `coordinates::AxisRef` and
+`out.text_metrics(TextTarget::tick_label(AxisRef::X, 1))?`. The same
+factories accept the Y axis, a secondary axis or a named floating axis.
+For example, Python’s `AxisRef.secondary("right", 1)` selects the second
+axis declared on the right, counting hidden axes. `AxisRef.floating("fit")`
+requires a floating axis declared with that name.
+
+Exact ticks use zero-based input positions. An empty label has no text
+to query; a nonempty label suppressed by a visibility rule returns hidden
+metrics. Generated ticks follow the selected tick set before labels are
+thinned. `minor_tick_label(axis, index)` uses its own set. Reversing an
+axis preserves all these indices.
+
+Use `axis_explanation(axis)` for the major set’s numeric note,
+`minor_tick_explanation(axis)` for the minor set’s note, and
+`time_context(axis)` for a generated time context such as a shared year.
+Each must exist on the selected axis. For a shared facet title, query the
+plot itself. For a local title, pass the facet path with `panel=` (Rust:
+`text_metrics_in`). For a plot inside a Canvas, start at its panel anchor.
+
 ### Locating a label by element and panel
 
 Use the `ElementRef` from the plot that produced the output. For example,

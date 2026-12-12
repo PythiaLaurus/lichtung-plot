@@ -197,6 +197,39 @@ body = out.text_metrics(TextTarget.text_panel_body(), panel=root.panel(1, 1))
 查询列头，用 `out.text_metrics_in(&PanelPath::root().panel(1, 1), TextTarget::text_panel_body())?`
 查询正文。命名子图的路径写作 `PanelPath::root().panel_named("data")`。
 
+### 测量轴标题、刻度标签和说明
+
+用坐标轴引用 `AxisRef` 选择轴。下例的第一个刻度没有标签，因此 “Start”
+仍按原始索引 1 查询：
+
+```python
+from lichtung_plot import scatter
+from lichtung_plot.coordinates import AxisRef
+from lichtung_plot.text import TextTarget
+
+plot = scatter(x=[0, 1, 2], y=[1, 3, 2]).x_label("Time")
+plot.x_ticks([(0, ""), (1, "Start"), (2, "End")])
+out = plot.render()
+x = AxisRef.x()
+title = out.text_metrics(TextTarget.axis_title(x))
+start = out.text_metrics(TextTarget.tick_label(x, 1))
+```
+
+Rust 核心、ndarray 和 Polars 都可用 `coordinates::AxisRef` 与
+`out.text_metrics(TextTarget::tick_label(AxisRef::X, 1))?`。同一组方法也接受
+Y 轴、次轴和命名浮动轴。例如，Python 的 `AxisRef.secondary("right", 1)`
+选择右侧声明的第二条轴，隐藏轴也参与计数。`AxisRef.floating("fit")` 要求浮动轴
+确实声明了这个名称。
+
+精确刻度按从零开始的输入位置查询。空标签没有可查询的文字；非空标签若被可见性规则
+隐藏，则返回隐藏状态的度量。自动生成的刻度按最终选定的刻度集排序，索引在标签抽稀前
+确定。`minor_tick_label(axis, index)` 使用独立的次刻度集。反转轴不会改变这些索引。
+
+`axis_explanation(axis)` 和 `minor_tick_explanation(axis)` 分别查询主、次刻度集的
+数值说明，`time_context(axis)` 查询自动生成的时间上下文，例如共用年份。所查说明
+必须在该轴上存在。分面共享轴标题归整张图所有，局部轴标题则用 `panel=` 指定分面路径
+（Rust 用 `text_metrics_in`）。图嵌入 Canvas 时，从该图的面板锚点开始指定路径。
+
 ### 按元素和面板定位标签
 
 用生成该输出的图取得 `ElementRef`。下例中第二条观测的来源 ID 为 82。

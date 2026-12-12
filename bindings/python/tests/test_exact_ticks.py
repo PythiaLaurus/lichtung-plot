@@ -6,10 +6,10 @@ from xml.etree import ElementTree
 
 import pytest
 
-from lichtung_plot import NumericFormat, Text, scatter
-from lichtung_plot.coordinates import SecondaryAxis, TickGeneration, TimeTicks
+from lichtung_plot import DataError, NumericFormat, Text, scatter
+from lichtung_plot.coordinates import AxisRef, SecondaryAxis, TickGeneration, TimeTicks
 from lichtung_plot.data import TimeValues, Timestamp
-from lichtung_plot.text import TextRun
+from lichtung_plot.text import TextRun, TextTarget
 
 
 def test_mixed_exact_ticks_capture_text_and_suppress_callbacks_in_either_order():
@@ -30,6 +30,10 @@ def test_mixed_exact_ticks_capture_text_and_suppress_callbacks_in_either_order()
     plot.y_tick_format(NumericFormat.set_function(unused))
     output = plot.render()
     plot.x_ticks([(a, "new")])
+    y = AxisRef.y()
+    with pytest.raises(DataError):
+        output.text_metrics(TextTarget.tick_label(y, 0))
+    assert output.text_metrics(TextTarget.tick_label(y, index=1)).page_ink_bounds is not None
     svg = ElementTree.fromstring(output.encode("svg", preserve_text=True))
     assert "$t_0$" in {node.text for node in svg.findall(".//{*}text")}
     fraction = svg.find(".//*[@aria-label='half']")

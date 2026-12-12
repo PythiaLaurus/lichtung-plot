@@ -1,6 +1,8 @@
 //! Read-only local and placed geometry from native text metrics.
 
-use crate::values::{data::access::PyElementRef, layout_report::PyRect};
+use crate::values::{
+    data::access::PyElementRef, layout_report::PyRect, numeric::coords::PyAxisRef,
+};
 use lichtung_plot::{TextLineMetrics, TextMetrics, TextTarget};
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
 
@@ -56,6 +58,54 @@ impl PyTextTarget {
     fn caption() -> Self {
         Self {
             native: TextTarget::caption(),
+        }
+    }
+
+    #[staticmethod]
+    fn axis_title(axis: &PyAxisRef) -> Self {
+        Self {
+            native: TextTarget::axis_title(axis.native.clone()),
+        }
+    }
+
+    #[staticmethod]
+    fn tick_label(
+        axis: &PyAxisRef,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
+    ) -> Self {
+        Self {
+            native: TextTarget::tick_label(axis.native.clone(), index),
+        }
+    }
+
+    #[staticmethod]
+    fn minor_tick_label(
+        axis: &PyAxisRef,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
+    ) -> Self {
+        Self {
+            native: TextTarget::minor_tick_label(axis.native.clone(), index),
+        }
+    }
+
+    #[staticmethod]
+    fn axis_explanation(axis: &PyAxisRef) -> Self {
+        Self {
+            native: TextTarget::axis_explanation(axis.native.clone()),
+        }
+    }
+
+    #[staticmethod]
+    fn minor_tick_explanation(axis: &PyAxisRef) -> Self {
+        Self {
+            native: TextTarget::minor_tick_explanation(axis.native.clone()),
+        }
+    }
+
+    #[staticmethod]
+    fn time_context(axis: &PyAxisRef) -> Self {
+        Self {
+            native: TextTarget::time_context(axis.native.clone()),
         }
     }
 
