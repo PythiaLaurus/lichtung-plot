@@ -327,9 +327,28 @@ macro scope and token map. An atom's shaped clusters address its selected
 display string, with a map back to the expression. A literal U+FFFC is not an
 authored box. Only a typed inline object selects box layout.
 
-A formula participates in paragraph order as an isolated object. Inside it,
-math uses left-to-right order and `\text` uses prose shaping and bidi. Keep
-the unbreakable contents of a fraction or paired script together during
+A formula participates in paragraph order as an isolated object. Its
+`MathDirection` defaults to `LeftToRight`, independent of the paragraph's
+`TextDirection`. An explicit `RightToLeft` request belongs to the formula
+leaf. A Presentation MathML root can set the same direction with `dir="rtl"`
+or `dir="ltr"`. Preserve logical source order, semantic readings and token
+identities in both directions.
+
+In right-to-left math, lay out each selected row from the right. For example,
+the visual order of `12<345` from the left is `345>12`. Keep the digits of
+a number together in reading order, including the decimal separator. Preserve
+function names and use prose shaping and bidi inside `\text`. Select the
+actual mirrored operator and delimiter glyphs once, before choosing stretch
+variants or parts. Never reflect a finished line or glyph outline.
+
+Attach trailing mathematical scripts on the left in right-to-left math,
+using the attachment side's actual metrics. Physical slots on ordinary
+`TextRun::scripts` retain their named sides. Lay out matrix columns and
+their separators from the starting edge, keeping row order, cell identities
+and shared alignment boundaries. Neither the row order of a wrapped formula
+nor the vertical roles of numerator and denominator change.
+
+Keep the unbreakable contents of a fraction or paired script together during
 wrapping and elision. Add an object's own pen advance to its surrounding line,
 not the sum of its visible glyph advances. Its positioned ink and rules enter
 the line's ink union. A phantom keeps its dimensions without painting; a
