@@ -65,22 +65,44 @@ def test_capture_errors_preserve_ticks_and_formatter_readback():
     assert callback() is None
 
 
-def test_exact_label_style_keeps_the_receivers_dormant_formatter_callable():
+def test_exact_label_style_keeps_dormant_callbacks_until_replaced():
+    calls = []
+
+    def locate(ctx):
+        calls.append(ctx.axis)
+        return [1., 2.]
+
     def formatter(ctx):
         return "live:" + ctx.format_builtin()
 
     label = Text.runs([TextRun.math("x", underline=True)])
-    style = scatter(x=[0, 1], y=[1, 2]).x_ticks([(0, label)]).get_recipe(scope="style")
-    plot = scatter(x=[2, 3], y=[4, 5]).x_ticks([(2, Text.math("t"))])
+    style = scatter(x=[1., 2.], y=[2., 1.]).x_ticks([(1., label)]).get_recipe(scope="style")
+    plot = scatter(x=[1., 2.], y=[1., 2.]).x_ticks([(1., Text.math("k"))])
+    plot.x_tick_generation(TickGeneration.function(locate))
     plot.x_tick_format(NumericFormat.value_function(formatter))
-    callback = weakref.ref(formatter)
-    del formatter
+    locator, callback = weakref.ref(locate), weakref.ref(formatter)
+    del locate, formatter
     plot.apply_style(style)
+    gc.collect()
+    assert locator() is not None and callback() is not None
+    assert not calls
+    output = plot.axis_in("x", target="all", ticks="auto").render()
+    assert set(calls) == {"x"} and b"live:" in output.encode("svg", preserve_text=True)
+
+    ticks = plot.get_x_tick_generation()
     saved = plot.get_numeric_format(target="x_tick")
-    plot.x_tick_format(None)
-    assert callback() is not None
-    other = scatter(x=[1, 2], y=[2, 3]).x_tick_format(saved)
+    assert isinstance(ticks, TickGeneration) and ticks.is_function
+    del plot
+    calls.clear()
+    other = scatter(x=[1., 2.], y=[1., 2.]).y_tick_generation(ticks).y_tick_format(saved)
+    del ticks, saved
     assert b"live:" in other.encode("svg", preserve_text=True)
+    assert set(calls) == {"y"}
+    replacement = scatter(x=[1., 2.], y=[2., 1.]).y_tick_generation(TickGeneration.target(4))
+    other.apply_style(replacement.get_recipe().style())
+    gc.collect()
+    assert other.get_y_tick_generation().target_count == 4
+    assert locator() is None and callback() is None
 
 
 def test_position_conversion_cannot_overwrite_a_reentrant_edit():

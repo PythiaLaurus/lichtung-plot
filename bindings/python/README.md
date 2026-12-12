@@ -154,7 +154,7 @@ opaque text-position values are available.
 | `TextMetrics` | `lines`, `line_count`, `is_hidden`, `logical_bounds`, `ink_bounds`, `width`, `height`, `first_baseline`, `last_baseline`, `font_size`, `page_logical_bounds`, `page_ink_bounds`, `visible_bounds`. |
 | `TextLineMetrics` | `advance`, `logical_bounds`, `ink_bounds`, `baseline`, `page_baseline`. |
 | `NumericFormat` | `notation`, `precision`, `decimal_scale`, `prefix`, `suffix`, `negative_zero`, `trailing_zeros`. |
-| `TickGeneration` | `is_automatic`, `target_count`, `maximum_count`, `additive_step`, `decade_step`, `interval_parameters`, `multiplicative_parameters`. |
+| `TickGeneration` | `is_automatic`, `is_function`, `target_count`, `maximum_count`, `additive_step`, `decade_step`, `interval_parameters`, `multiplicative_parameters`. |
 | `NumericLabels` / `TickPositions` | `labels`, optional `explanation` / `kind`, `positions`. |
 | `Labels` | `mode` (`humanized`/`raw`), optional ordered string-pair `aliases`. |
 | `Output` | Frozen CSS `width`, `height` (float), optional original `physical_size`. |
@@ -350,9 +350,13 @@ Each target is an independent slot: x/y major and minor ticks, secondary and
 floating axis ticks, Matrix variable ticks, color, size, width and alpha guide
 labels, Heatmap cell values, Coefficient estimate labels and Waterfall totals.
 The specialized setters use the same slots. `TickGeneration.function(...)`
-supplies x/y tick generation and `TimeTicks` supplies temporal ticks. Heatmap
-`annotations(False)` hides only cell values, retaining their format override and
-the color labels. Callback contexts and nested views are valid only during that
+supplies x/y tick generation and `TimeTicks` supplies temporal ticks.
+`get_x_tick_generation()` and `get_y_tick_generation()` return the primary
+`TickGeneration` or `TimeTicks` even when exact ticks take precedence.
+The returned policy keeps its callback and can be passed to another plot.
+
+Heatmap `annotations(False)` hides only cell values, retaining their format
+override and the color labels. Callback contexts and nested views are valid only during that
 callback. New terminal operations may invoke it again; frozen Output publication
 does not.
 

@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use lichtung_plot::{data::RawKey, formatting::NumericTarget, kind};
+use lichtung_plot::{coordinates::AxisTickPolicy, data::RawKey, formatting::NumericTarget, kind};
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError};
 use pyo3::prelude::*;
 use pyo3::PyTraverseError;
@@ -66,8 +66,8 @@ enum CallbackSlot {
     HeatmapValues,
     EstimateLabels,
     TotalFormat,
-    XTick { temporal: bool },
-    YTick { temporal: bool },
+    XTick,
+    YTick,
     PointAlphaFormat,
     LineAlphaFormat,
     FillAlphaFormat,
@@ -90,9 +90,6 @@ enum CallbackSlot {
 }
 
 impl CallbackSlot {
-    const X_TICK: usize = 6;
-    const Y_TICK: usize = 7;
-
     fn index(&self) -> usize {
         match self {
             Self::XFormat => 0,
@@ -101,8 +98,8 @@ impl CallbackSlot {
             Self::HeatmapValues => 3,
             Self::EstimateLabels => 4,
             Self::TotalFormat => 5,
-            Self::XTick { .. } => Self::X_TICK,
-            Self::YTick { .. } => Self::Y_TICK,
+            Self::XTick => 6,
+            Self::YTick => 7,
             Self::PointAlphaFormat => 8,
             Self::LineAlphaFormat => 9,
             Self::FillAlphaFormat => 10,
@@ -131,8 +128,6 @@ impl CallbackSlot {
 #[derive(Default)]
 struct PlotRoots {
     slots: [CallbackRoots; 20],
-    // Style replaces numeric locators, but only edits temporal presentation.
-    temporal_ticks: [bool; 2],
     matrix: HashMap<RawKey, CallbackRoots>,
     dynamic: HashMap<lichtung_plot::formatting::NumericTarget, CallbackRoots>,
     layer_point_color: HashMap<usize, CallbackRoots>,
@@ -145,7 +140,6 @@ impl PlotRoots {
     /// Write into an outer temporary so a partial failed copy is dropped only
     /// after the caller has released its PyO3 borrow.
     fn clone_into(&self, py: Python<'_>, target: &mut Self) -> PyResult<()> {
-        target.temporal_ticks = self.temporal_ticks;
         for (source, target) in self.slots.iter().zip(&mut target.slots) {
             *target = clone_roots(py, source)?;
         }
@@ -335,11 +329,6 @@ impl PlotRoots {
 
     fn replace(&mut self, slot: CallbackSlot, incoming: CallbackRoots) -> CallbackRoots {
         match slot {
-            CallbackSlot::XTick { temporal } => self.temporal_ticks[0] = temporal,
-            CallbackSlot::YTick { temporal } => self.temporal_ticks[1] = temporal,
-            _ => {}
-        }
-        match slot {
             CallbackSlot::MatrixFormat(key) if incoming.is_empty() => {
                 self.matrix.remove(&key).unwrap_or_default()
             }
@@ -417,19 +406,37 @@ impl PlotRoots {
                 retired.push(std::mem::take(roots));
             }
         }
-        let [x_time, y_time] = self.temporal_ticks;
-        for idx in CallbackSlot::ColorFormat.index()..=CallbackSlot::FillAlphaFormat.index() {
-            if (idx == CallbackSlot::X_TICK && x_time) || (idx == CallbackSlot::Y_TICK && y_time) {
-                continue;
-            }
-            let old = std::mem::take(&mut self.slots[idx]);
+        // Style cannot install a callback. If the resulting locator is still a
+        // function, it is the receiver's, even after a time presentation edit.
+        let mut retire_locator =
+            |slot: CallbackSlot, read: fn(&NativePlot) -> Option<AxisTickPolicy>| {
+                let roots = &mut self.slots[slot.index()];
+                if !roots.is_empty()
+                    && !read(after).is_some_and(|policy| match policy {
+                        AxisTickPolicy::Numeric(ticks) => ticks.is_function(),
+                        AxisTickPolicy::Time(ticks) => ticks.is_function(),
+                    })
+                {
+                    retired.push(std::mem::take(roots));
+                }
+            };
+        retire_locator(CallbackSlot::XTick, NativePlot::get_x_tick_generation);
+        retire_locator(CallbackSlot::YTick, NativePlot::get_y_tick_generation);
+
+        for slot in [
+            CallbackSlot::ColorFormat,
+            CallbackSlot::HeatmapValues,
+            CallbackSlot::EstimateLabels,
+            CallbackSlot::TotalFormat,
+            CallbackSlot::PointAlphaFormat,
+            CallbackSlot::LineAlphaFormat,
+            CallbackSlot::FillAlphaFormat,
+            CallbackSlot::ColorScale,
+        ] {
+            let old = std::mem::take(&mut self.slots[slot.index()]);
             if !old.is_empty() {
                 retired.push(old);
             }
-        }
-        let color_scale = std::mem::take(&mut self.slots[CallbackSlot::ColorScale.index()]);
-        if !color_scale.is_empty() {
-            retired.push(color_scale);
         }
         for (_, old) in self.matrix.drain() {
             if !old.is_empty() {

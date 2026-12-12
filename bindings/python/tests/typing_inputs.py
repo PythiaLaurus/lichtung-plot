@@ -15,7 +15,7 @@ import polars as pl
 from typing_extensions import assert_type
 
 from lichtung_plot import Canvas, Color, Element, NumericFormat, Text, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter
-from lichtung_plot.coordinates import CalendarUnit, SecondaryAxis, TimeTicks, UnitTransform
+from lichtung_plot.coordinates import CalendarUnit, SecondaryAxis, TickGeneration, TimeTicks, UnitTransform
 from lichtung_plot.elements import DrawnElement, ElementRef
 from lichtung_plot.formatting import TimeFormat, TimeGranularity
 from lichtung_plot.plots import Beeswarm, Heatmap, LinePath, Matrix
@@ -28,6 +28,9 @@ def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[fl
     plot = scatter(x=times, y=[1., 2.])
     label = Text.math("v_2")
     plot.x_ticks([(t, label)]).y_ticks(labels)
+    assert_type(plot.get_x_tick_generation(), TickGeneration | TimeTicks)
+    assert_type(plot.get_y_tick_generation(), TickGeneration | TimeTicks)
+    assert_type(plot.get_x_tick_generation().is_function, bool)
     plot.y_ticks([(1., "one"), (2., label)]).x_ticks(((t, "start"),))
     plot.x_ticks([("bad", label)])  # type: ignore[list-item]
     plot.y_ticks([(1., 42)])  # type: ignore[list-item]
@@ -99,6 +102,7 @@ def role_boundaries(
     plot.get_numeric_format(target="y_tick")
     pairs: Matrix = matrix(frame, variables=cols["x", "y"])
     pairs.matrix_tick_format("x", NumericFormat()).numeric_format(None, target="matrix_tick", variable="x")
+    pairs.get_x_tick_generation()  # type: ignore[attr-defined]
     pairs.get_numeric_format(target="matrix_tick", variable=("raw", 2))
     pairs.numeric_format(None, target="matrix_tick")  # type: ignore[call-overload]
     plot.numeric_format(None, target="x_tick", variable="x")  # type: ignore[call-overload]
@@ -121,6 +125,7 @@ def role_boundaries(
     path.show_markers(False)
     line_path(frame, x="x", y="y", group=col["path"]).show_markers(True)
     swarm: Beeswarm = beeswarm(category=["A", "B"], value=[1, 2])
+    swarm.get_y_tick_generation()  # type: ignore[attr-defined]
     swarm.preflight()
     beeswarm(frame, category="group", value="value", color=Color.hex("#12345680"))
     beeswarm(frame, category="group", value="value", color=col["value"])

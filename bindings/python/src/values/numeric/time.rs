@@ -305,9 +305,13 @@ pub(crate) struct PyTimeTicks {
 
 impl PyTimeTicks {
     fn plain(native: core::coordinates::TimeTicks) -> Self {
+        Self::from_parts(native, Vec::new())
+    }
+
+    pub(crate) fn from_parts(native: core::coordinates::TimeTicks, roots: CallbackRoots) -> Self {
         Self {
             native: Some(native),
-            roots: Vec::new(),
+            roots,
         }
     }
 
@@ -410,10 +414,7 @@ impl PyTimeTicks {
     ) -> PyResult<Self> {
         let (native, roots) = callbacks::time_tick_function(py, callback)?;
         let native = apply_options(native, zone, format)?;
-        Ok(Self {
-            native: Some(native),
-            roots,
-        })
+        Ok(Self::from_parts(native, roots))
     }
 
     fn with_step(

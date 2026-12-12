@@ -65,9 +65,16 @@ pub(crate) struct PyTickGeneration {
 
 impl PyTickGeneration {
     fn plain(native: core::coordinates::TickGeneration) -> Self {
+        Self::from_parts(native, Vec::new())
+    }
+
+    pub(crate) fn from_parts(
+        native: core::coordinates::TickGeneration,
+        roots: CallbackRoots,
+    ) -> Self {
         Self {
             native: Some(native),
-            roots: Vec::new(),
+            roots,
         }
     }
 

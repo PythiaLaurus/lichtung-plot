@@ -688,6 +688,12 @@ The separate data-bearing methods above bind fallibly; root native methods remai
 unchanged. Unsupported target/family setters remain compile-time unavailable;
 native data/unit/geometry/facet restrictions remain native preflight failures.
 
+The primary `get_x_tick_generation` and `get_y_tick_generation` readers
+follow [the native generation contract](06_NUMERIC_PRESENTATION.md#tickgeneration-and-exact-ticks).
+ndarray and Polars return `AxisTickPolicy`; Python returns the corresponding
+`TickGeneration` or `TimeTicks` with its own callback roots, usable after
+the plot changes or is released.
+
 Terminal exports borrow the frontend/native configuration and perform a fresh
 render per call. The retained source is not reread; conversion into native Plot
 still explicitly ends its lookup lifetime. Native Canvas copies and borrowed
@@ -1236,8 +1242,10 @@ A style is applied by the same native configuration transaction from a
 borrowed Recipe or local file. Target role compatibility and scientific
 preparation are checked before installation. Failure cannot install partial
 visual edits, and a successful Python edit returns the original owner while
-retiring its replaced callback roots. Data adapter lookup context remains
-available for subsequent input edits.
+retiring its replaced callback roots. Keep the receiver's locator alive
+when exact labels mask it or only temporal presentation changes. Decide
+from the committed primary policy: a Style cannot supply a new function.
+Data adapter lookup context remains available for subsequent input edits.
 
 ### Composition Declarations
 

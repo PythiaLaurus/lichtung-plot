@@ -1416,8 +1416,8 @@ owner_api! {
         fill_alpha_label_format: FillAlpha => FillAlphaFormat;
     }
     generation {
-        x_tick_generation: NumericX => XTick;
-        y_tick_generation: NumericY => YTick;
+        x_tick_generation, get_x_tick_generation: NumericX => XTick;
+        y_tick_generation, get_y_tick_generation: NumericY => YTick;
     }
     flag {
         show_markers: Markers;
@@ -2922,7 +2922,7 @@ owner_api! {
         )?;
         let intervals: Vec<_> = items.iter().map(|item| item.get().native).collect();
         Self::update(slf, |native| {
-            try_map_capability!(NumericX, native, plot => plot.x_breaks(intervals))
+            numeric_kinds!(NumericX, try_map_kinds, native, plot => plot.x_breaks(intervals))
         })
     }
 
@@ -2934,7 +2934,7 @@ owner_api! {
         )?;
         let intervals: Vec<_> = items.iter().map(|item| item.get().native).collect();
         Self::update(slf, |native| {
-            try_map_capability!(NumericY, native, plot => plot.y_breaks(intervals))
+            numeric_kinds!(NumericY, try_map_kinds, native, plot => plot.y_breaks(intervals))
         })
     }
 

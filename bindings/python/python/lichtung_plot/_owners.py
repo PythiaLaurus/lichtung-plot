@@ -1268,6 +1268,9 @@ class _NumericX(_Handle):
         self._owner.x_tick_format(format)
         return self
 
+    def get_x_tick_generation(self) -> TickGeneration | TimeTicks:
+        return self._owner.get_x_tick_generation()
+
     def x_tick_generation(self: _H, generation: TickGeneration | TimeTicks) -> _H:
         self._owner.x_tick_generation(generation)
         return self
@@ -1313,6 +1316,9 @@ class _NumericY(_Handle):
     def y_tick_format(self: _H, format: NumericFormat | None) -> _H:
         self._owner.y_tick_format(format)
         return self
+
+    def get_y_tick_generation(self) -> TickGeneration | TimeTicks:
+        return self._owner.get_y_tick_generation()
 
     def y_tick_generation(self: _H, generation: TickGeneration | TimeTicks) -> _H:
         self._owner.y_tick_generation(generation)

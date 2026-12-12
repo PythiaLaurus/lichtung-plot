@@ -7,10 +7,18 @@ macro_rules! plot_api {
         clear { $($clear:ident : $clear_cap:ident;)* }
         layout { $($layout:ident : $layout_cap:ident;)* }
         format { $($format:ident : $format_cap:ident => $slot:ident;)* }
-        generation { $($generation:ident : $generation_cap:ident => $tick_slot:ident;)* }
+        generation { $($generation:ident, $get_generation:ident : $generation_cap:ident => $tick_slot:ident;)* }
         flag { $($flag:ident : $flag_cap:ident;)* }
         manual { $($manual:item)* }
     ) => {
+        impl NativePlot {
+            $(
+                pub(super) fn $get_generation(&self) -> Option<core::coordinates::AxisTickPolicy> {
+                    numeric_kinds!($generation_cap, read_generation, self, $get_generation)
+                }
+            )*
+        }
+
         #[pymethods]
         impl PyPlotOwner {
             $(
@@ -79,6 +87,20 @@ macro_rules! plot_api {
                 }
             )*
             $(
+                fn $get_generation(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+                    let native = native_snapshot(self.native.as_ref())?;
+                    let policy = native.$get_generation().ok_or_else(|| {
+                        PyTypeError::new_err("this exact plot family does not support that operation")
+                    })?;
+                    let roots = callbacks::clone_roots(py, self.roots.for_slot(&CallbackSlot::$tick_slot))?;
+                    match policy {
+                        core::coordinates::AxisTickPolicy::Numeric(ticks) =>
+                            Ok(Py::new(py, PyTickGeneration::from_parts(ticks, roots))?.into_any()),
+                        core::coordinates::AxisTickPolicy::Time(ticks) =>
+                            Ok(Py::new(py, PyTimeTicks::from_parts(ticks, roots))?.into_any()),
+                    }
+                }
+
                 fn $generation(
                     slf: &Bound<'_, Self>,
                     generation: &Bound<'_, PyAny>,
@@ -95,8 +117,7 @@ macro_rules! plot_api {
                                 "tick generation policy must be TickGeneration or TimeTicks",
                             ));
                         };
-                    let temporal = matches!(native_generation, core::coordinates::AxisTickPolicy::Time(_));
-                    Self::update_callback(slf, CallbackSlot::$tick_slot { temporal }, roots, |native| {
+                    Self::update_callback(slf, CallbackSlot::$tick_slot, roots, |native| {
                         map_capability!($generation_cap, native, plot =>
                             plot.$generation(native_generation))
                     })

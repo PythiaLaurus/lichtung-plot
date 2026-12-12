@@ -53,17 +53,27 @@ macro_rules! try_map_kinds {
     };
 }
 
-macro_rules! try_map_capability {
-    (NumericX, $native:expr, $plot:ident => $body:expr) => {
-        try_map_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
+// Use the same sealed families for primary axis reads and edits.
+macro_rules! numeric_kinds {
+    (NumericX, $consumer:ident, $native:expr, $($args:tt)*) => {
+        $consumer!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
             Trajectory, LinePath, Coefficient, Forest, Dumbbell, HorizontalBar,
             StackedHorizontalBar, Regression, Marginal, Beeswarm, Waterfall, Drawing],
-            $plot => $body)
+            $($args)*)
     };
-    (NumericY, $native:expr, $plot:ident => $body:expr) => {
-        try_map_kinds!($native, [Scatter, Histogram, Density, Qq, Line, Trajectory,
+    (NumericY, $consumer:ident, $native:expr, $($args:tt)*) => {
+        $consumer!($native, [Scatter, Histogram, Density, Qq, Line, Trajectory,
             LinePath, Interaction, Bar, StackedBar, Boxplot, Violin, Raincloud,
-            Regression, Marginal, Drawing], $plot => $body)
+            Regression, Marginal, Drawing], $($args)*)
+    };
+}
+
+macro_rules! read_generation {
+    ($native:expr, [$($kind:ident),+], $getter:ident) => {
+        match $native {
+            $(NativePlot::$kind(config) => Some(config.native.$getter())),+,
+            _ => None,
+        }
     };
 }
 
@@ -99,15 +109,10 @@ macro_rules! map_capability {
         Ok(all_families!(map_all, $native, $plot => $body))
     };
     (NumericX, $native:expr, $plot:ident => $body:expr) => {
-        map_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
-            Trajectory, LinePath, Coefficient, Forest, Dumbbell, HorizontalBar,
-            StackedHorizontalBar, Regression, Marginal, Beeswarm, Waterfall, Drawing],
-            $plot => $body)
+        numeric_kinds!(NumericX, map_kinds, $native, $plot => $body)
     };
     (NumericY, $native:expr, $plot:ident => $body:expr) => {
-        map_kinds!($native, [Scatter, Histogram, Density, Qq, Line, Trajectory,
-            LinePath, Interaction, Bar, StackedBar, Boxplot, Violin, Raincloud,
-            Regression, Marginal, Drawing], $plot => $body)
+        numeric_kinds!(NumericY, map_kinds, $native, $plot => $body)
     };
     (CategoricalX, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Trajectory, Interaction, Heatmap, Bar, StackedBar,

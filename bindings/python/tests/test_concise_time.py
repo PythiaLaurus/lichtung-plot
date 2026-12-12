@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import weakref
 from datetime import date, timedelta
 from types import MappingProxyType
 from xml.etree import ElementTree
@@ -137,7 +138,19 @@ def test_concise_style_preserves_the_target_locator_on_a_copy() -> None:
 
     other = lp.line(x=target, y=[1., 2.]).x_limits(*target)
     other.x_tick_generation(TimeTicks.function(locate))
-    rows = _labels(other.copy().apply_style(style).render())
+    reference = weakref.ref(locate)
+    del locate
+    styled = other.copy().apply_style(style)
+    del other
+    rows = _labels(styled.render())
+    ticks = styled.get_x_tick_generation()
+    assert isinstance(ticks, TimeTicks) and ticks.is_function
+    assert ticks.format.locale == "fr"
+    del styled
+    assert reference() is not None
+    replay = lp.line(x=target, y=[1., 2.]).x_limits(*target).x_tick_generation(ticks)
+    calls.clear()
+    assert _labels(replay.render()) == rows
     assert calls and all(pair == tuple(target) for pair in calls)
     assert {"29 avr.", "j30", "01 mai", "An 2025"} <= rows
     assert "j02" not in rows

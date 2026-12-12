@@ -144,15 +144,17 @@ impl PyTickGeneration {
     #[staticmethod]
     fn function(py: Python<'_>, callback: &Bound<'_, PyAny>) -> PyResult<Self> {
         let (native, roots) = callbacks::tick_function(py, callback)?;
-        Ok(Self {
-            native: Some(native),
-            roots,
-        })
+        Ok(Self::from_parts(native, roots))
     }
 
     #[getter]
     fn is_automatic(&self, py: Python<'_>) -> PyResult<bool> {
         Ok(self.live_native(py)?.is_automatic())
+    }
+
+    #[getter]
+    fn is_function(&self, py: Python<'_>) -> PyResult<bool> {
+        Ok(self.live_native(py)?.is_function())
     }
 
     #[getter]
@@ -228,10 +230,7 @@ impl PyTickGeneration {
         if let Some(value) = maximum_count {
             native = native.maximum_count(value).map_err(native_error)?;
         }
-        Ok(Self {
-            native: Some(native),
-            roots,
-        })
+        Ok(Self::from_parts(native, roots))
     }
 
     #[expect(
