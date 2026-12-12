@@ -966,8 +966,8 @@ literal `labels` or `labels_at`, never both, independently of `legend_label`
 and fallback `label_text_layout`. Apply the same
 [observation-label rules](02_RENDERING_CONTRACT.md) in nested plot sources.
 
-Style capture and projection reject `labels_at` and non-default native
-`series_key` requests, including inherited ones.
+See [Guide titles, layer keys and observation labels](#guide-titles-layer-keys-and-observation-labels)
+for the corresponding Style declarations.
 Capture rejects dynamic formatters and custom element callbacks without
 invoking them. Style scope retains its separate appearance-only grammar.
 
@@ -1084,6 +1084,55 @@ text, alt descriptions, independent formula sources, syntax, direction,
 level, break policy and macros. These are not style fields. An actual inline
 change invalidates whole-input markup and its spans; equal local requests
 or changes limited to block style/layout retain the import.
+
+#### Guide titles, layer keys and observation labels
+
+In a Line style, for example:
+
+```toml
+line_width_label = { layout = { alignment = "end" } }
+series_key = { fragments = { math = { underline = true } } }
+point_layers = [
+  { legend_label = { fragments = { plain = { color = "#18508C" } } }, labels_at = { alpha = 0.6 } },
+]
+added_layers = [
+  { name = "fit", kind = "line", layer_key = { fragments = { math = { color = "#18508C" } } } },
+  { slot = 3, kind = "scatter", labels_at = { color = "#30475E" } },
+]
+```
+
+Use structured text appearance for `color_label`, `raincloud_hue_label`,
+`point_size_label` and `line_width_label`. Require the corresponding numeric
+color, supplied Raincloud hue, mapped Scatter size or mapped Line width on
+the receiver. A block request can style its automatic title. Only an authored
+tree can satisfy a fragment request.
+
+Scatter and ordinary Line `series_key`, attachment `layer_key` and ordinary
+Line `point_layers[].legend_label` use the same appearance grammar. Require
+an existing label at that role. A key style contains neither a directive
+nor text. Capture the effective label's appearance only: an explicit
+attachment request wins over its source, including `auto` and `hidden`.
+Those two policies and unstyled labels contribute no key request. Applying
+a style preserves the receiver's choice of inherited or explicit policy
+and its original label content. An attachment key never replaces a
+supplemental point legend or a mapped key.
+
+Each `added_layers` row names one sibling by `name` or, for an unnamed
+layer, by its native `slot`. Require the same scientific plot `kind` or
+`authored` for an authored attachment. The latter accepts only `layer_key`.
+A scientific row can also request that source's guide titles, `labels_at`
+or `point_layers` text roles. Point layers use their existing ordered
+declaration slots within that owner; empty placeholders in a scientific
+row skip slots. Reject duplicate addresses, absent owners and incompatible
+roles. Never search for matching display words or use draw order.
+
+`labels_at` applies only to an existing Scatter or supplemental point
+binding. It replaces the group's optional `layout`, `color` and `alpha`
+requests. Omit the group when none was requested. The receiver retains
+its column, syntax, original row IDs, missing values, displayed trees and
+member edits. Per-row text and its fragments belong to the input, even
+when every row looks alike. Literal `labels` cannot satisfy `labels_at`;
+`label_text_layout` is a separate point-layer fallback for either source.
 
 #### Axis text roles
 

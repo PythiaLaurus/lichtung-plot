@@ -590,6 +590,380 @@
         }
       ]
     },
+    "AttachedGuideStyles": {
+      "items": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "oneOf": [
+              {
+                "required": [
+                  "name"
+                ]
+              },
+              {
+                "required": [
+                  "slot"
+                ]
+              }
+            ]
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "authored",
+                    "histogram",
+                    "density",
+                    "qq",
+                    "point_interval",
+                    "line",
+                    "trajectory",
+                    "line_path",
+                    "interaction",
+                    "coefficient",
+                    "forest",
+                    "dumbbell",
+                    "bar",
+                    "horizontal_bar",
+                    "stacked_bar",
+                    "stacked_horizontal_bar",
+                    "boxplot",
+                    "violin",
+                    "raincloud",
+                    "regression",
+                    "marginal",
+                    "matrix",
+                    "waterfall"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "propertyNames": {
+                "not": {
+                  "enum": [
+                    "color_label"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "authored",
+                    "scatter",
+                    "histogram",
+                    "density",
+                    "qq",
+                    "point_interval",
+                    "line",
+                    "trajectory",
+                    "line_path",
+                    "interaction",
+                    "coefficient",
+                    "forest",
+                    "dumbbell",
+                    "heatmap",
+                    "bar",
+                    "horizontal_bar",
+                    "stacked_bar",
+                    "stacked_horizontal_bar",
+                    "boxplot",
+                    "violin",
+                    "regression",
+                    "marginal",
+                    "matrix",
+                    "beeswarm",
+                    "waterfall",
+                    "drawing"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "propertyNames": {
+                "not": {
+                  "enum": [
+                    "raincloud_hue_label"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "authored",
+                    "histogram",
+                    "density",
+                    "qq",
+                    "point_interval",
+                    "line",
+                    "trajectory",
+                    "line_path",
+                    "interaction",
+                    "coefficient",
+                    "forest",
+                    "dumbbell",
+                    "heatmap",
+                    "bar",
+                    "horizontal_bar",
+                    "stacked_bar",
+                    "stacked_horizontal_bar",
+                    "boxplot",
+                    "violin",
+                    "raincloud",
+                    "regression",
+                    "marginal",
+                    "matrix",
+                    "beeswarm",
+                    "waterfall",
+                    "drawing"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "propertyNames": {
+                "not": {
+                  "enum": [
+                    "point_size_label"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "authored",
+                    "scatter",
+                    "histogram",
+                    "density",
+                    "qq",
+                    "point_interval",
+                    "trajectory",
+                    "line_path",
+                    "interaction",
+                    "coefficient",
+                    "forest",
+                    "dumbbell",
+                    "heatmap",
+                    "bar",
+                    "horizontal_bar",
+                    "stacked_bar",
+                    "stacked_horizontal_bar",
+                    "boxplot",
+                    "violin",
+                    "raincloud",
+                    "regression",
+                    "marginal",
+                    "matrix",
+                    "beeswarm",
+                    "waterfall",
+                    "drawing"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "propertyNames": {
+                "not": {
+                  "enum": [
+                    "line_width_label"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "authored",
+                    "histogram",
+                    "density",
+                    "qq",
+                    "point_interval",
+                    "line",
+                    "trajectory",
+                    "line_path",
+                    "interaction",
+                    "coefficient",
+                    "forest",
+                    "dumbbell",
+                    "heatmap",
+                    "bar",
+                    "horizontal_bar",
+                    "stacked_bar",
+                    "stacked_horizontal_bar",
+                    "boxplot",
+                    "violin",
+                    "raincloud",
+                    "regression",
+                    "marginal",
+                    "matrix",
+                    "beeswarm",
+                    "waterfall",
+                    "drawing"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "propertyNames": {
+                "not": {
+                  "enum": [
+                    "labels_at"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "authored",
+                    "scatter",
+                    "histogram",
+                    "density",
+                    "qq",
+                    "point_interval",
+                    "trajectory",
+                    "line_path",
+                    "interaction",
+                    "coefficient",
+                    "forest",
+                    "dumbbell",
+                    "heatmap",
+                    "bar",
+                    "horizontal_bar",
+                    "stacked_bar",
+                    "stacked_horizontal_bar",
+                    "boxplot",
+                    "violin",
+                    "raincloud",
+                    "regression",
+                    "marginal",
+                    "matrix",
+                    "beeswarm",
+                    "waterfall",
+                    "drawing"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "propertyNames": {
+                "not": {
+                  "enum": [
+                    "point_layers"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "minProperties": 3
+          }
+        ],
+        "properties": {
+          "color_label": {
+            "$ref": "#/$defs/ProseStyle"
+          },
+          "kind": {
+            "enum": [
+              "authored",
+              "scatter",
+              "histogram",
+              "density",
+              "qq",
+              "point_interval",
+              "line",
+              "trajectory",
+              "line_path",
+              "interaction",
+              "coefficient",
+              "forest",
+              "dumbbell",
+              "heatmap",
+              "bar",
+              "horizontal_bar",
+              "stacked_bar",
+              "stacked_horizontal_bar",
+              "boxplot",
+              "violin",
+              "raincloud",
+              "regression",
+              "marginal",
+              "matrix",
+              "beeswarm",
+              "waterfall",
+              "drawing"
+            ]
+          },
+          "labels_at": {
+            "$ref": "#/$defs/PointLabelStyle"
+          },
+          "layer_key": {
+            "$ref": "#/$defs/ProseStyle"
+          },
+          "line_width_label": {
+            "$ref": "#/$defs/ProseStyle"
+          },
+          "name": {
+            "minLength": 1,
+            "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]+$",
+            "type": "string"
+          },
+          "point_layers": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "label_text_layout": {
+                  "$ref": "#/$defs/Option_TextLayout"
+                },
+                "labels_at": {
+                  "$ref": "#/$defs/PointLabelStyle"
+                },
+                "legend_label": {
+                  "$ref": "#/$defs/ProseStyle"
+                }
+              },
+              "required": [],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "point_size_label": {
+            "$ref": "#/$defs/ProseStyle"
+          },
+          "raincloud_hue_label": {
+            "$ref": "#/$defs/ProseStyle"
+          },
+          "slot": {
+            "$ref": "#/$defs/usize"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
     "AttachedSignificance": {
       "items": {
         "oneOf": [
@@ -11976,7 +12350,8 @@
                         "line_alpha",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -13086,7 +13461,9 @@
                         "estimate_status",
                         "point_alpha",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -14165,7 +14542,9 @@
                         "estimate_status",
                         "point_alpha",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -15154,7 +15533,9 @@
                         "estimate_status",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -16141,7 +16522,9 @@
                         "bar_point_layers",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -16730,7 +17113,8 @@
                         "bar_point_layers",
                         "estimate_status",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label"
                       ]
                     }
                   }
@@ -17841,7 +18225,9 @@
                         "estimate_status",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -18879,7 +19265,9 @@
                         "estimate_status",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -19911,7 +20299,9 @@
                         "estimate_status",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -20512,7 +20902,9 @@
                         "point_layers",
                         "bar_point_layers",
                         "fill_alpha",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -21135,7 +21527,9 @@
                         "bar_point_layers",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -21735,7 +22129,9 @@
                         "estimate_status",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -22332,7 +22728,9 @@
                         "point_alpha",
                         "line_alpha",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -22533,7 +22931,9 @@
                         "point_layers",
                         "estimate_status",
                         "point_alpha",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -23158,7 +23558,9 @@
                         "point_layers",
                         "estimate_status",
                         "point_alpha",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -23790,7 +24192,9 @@
                         "estimate_status",
                         "point_alpha",
                         "line_alpha",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -24373,7 +24777,9 @@
                         "estimate_status",
                         "point_alpha",
                         "line_alpha",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -24951,7 +25357,9 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -25583,7 +25991,9 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -26215,7 +26625,9 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -26964,7 +27376,9 @@
                         "bar_point_layers",
                         "estimate_status",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -27956,7 +28370,9 @@
                         "estimate_status",
                         "line_alpha",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -28959,7 +29375,9 @@
                         "estimate_status",
                         "line_alpha",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -29117,7 +29535,9 @@
                         "line_alpha",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -29724,7 +30144,9 @@
                         "point_alpha",
                         "line_alpha",
                         "significance",
-                        "drawing_editable"
+                        "drawing_editable",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -30295,7 +30717,9 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
-                        "significance"
+                        "significance",
+                        "point_size_label",
+                        "line_width_label"
                       ]
                     }
                   }
@@ -35421,6 +35845,7 @@
                     "not": {
                       "enum": [
                         "raincloud_hue_label",
+                        "line_width_label",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -35563,6 +35988,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -35685,6 +36114,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -35805,6 +36238,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -35926,6 +36363,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -36031,6 +36472,8 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -36170,6 +36613,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -36314,6 +36761,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "interaction_connectors",
                         "bar_spacing",
@@ -36456,6 +36907,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "bar_spacing",
@@ -36563,6 +37018,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -36661,6 +37120,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -36767,6 +37230,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -36876,6 +37343,10 @@
                     "not": {
                       "enum": [
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -36965,6 +37436,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -37068,6 +37543,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -37169,6 +37648,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -37276,6 +37759,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -37382,6 +37869,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "line_path_style",
                         "interaction_connectors",
                         "bar_spacing",
@@ -37483,6 +37974,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "line_path_style",
                         "interaction_connectors",
                         "bar_spacing",
@@ -37583,6 +38078,10 @@
                     "not": {
                       "enum": [
                         "color_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -37685,6 +38184,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -37804,6 +38307,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -37934,6 +38441,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -38033,6 +38544,10 @@
                     "not": {
                       "enum": [
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -38142,6 +38657,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -38248,6 +38767,10 @@
                     "not": {
                       "enum": [
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -38384,6 +38907,9 @@
         }
       ],
       "properties": {
+        "added_layers": {
+          "$ref": "#/$defs/AttachedGuideStyles"
+        },
         "axes": {
           "type": "object"
         },
@@ -38646,6 +39172,9 @@
             "drawing"
           ]
         },
+        "labels_at": {
+          "$ref": "#/$defs/PointLabelStyle"
+        },
         "legend": {
           "$ref": "#/$defs/LegendPolicy"
         },
@@ -38672,6 +39201,9 @@
             "fixed"
           ],
           "type": "object"
+        },
+        "line_width_label": {
+          "$ref": "#/$defs/ProseStyle"
         },
         "local_axis_overrides": {
           "$ref": "#/$defs/LocalTimeStyles"
@@ -38739,8 +39271,11 @@
               "label_text_layout": {
                 "$ref": "#/$defs/Option_TextLayout"
               },
+              "labels_at": {
+                "$ref": "#/$defs/PointLabelStyle"
+              },
               "legend_label": {
-                "$ref": "#/$defs/TextStyle"
+                "$ref": "#/$defs/ProseStyle"
               },
               "radius": {
                 "$ref": "#/$defs/Option_u32"
@@ -38770,6 +39305,9 @@
           ],
           "type": "object"
         },
+        "point_size_label": {
+          "$ref": "#/$defs/ProseStyle"
+        },
         "primary_path_effects": {
           "type": "array"
         },
@@ -38784,6 +39322,9 @@
         },
         "scope": {
           "const": "style"
+        },
+        "series_key": {
+          "$ref": "#/$defs/ProseStyle"
         },
         "significance_mark_style": {
           "$ref": "#/$defs/Option_SignificanceMarkStyle"
@@ -38844,6 +39385,7 @@
                     "not": {
                       "enum": [
                         "raincloud_hue_label",
+                        "line_width_label",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -38986,6 +39528,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -39108,6 +39654,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -39228,6 +39778,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -39349,6 +39903,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -39454,6 +40012,8 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -39593,6 +40153,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -39737,6 +40301,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "interaction_connectors",
                         "bar_spacing",
@@ -39879,6 +40447,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "bar_spacing",
@@ -39986,6 +40558,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -40084,6 +40660,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -40190,6 +40770,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -40299,6 +40883,10 @@
                     "not": {
                       "enum": [
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -40388,6 +40976,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -40491,6 +41083,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -40592,6 +41188,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -40699,6 +41299,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -40805,6 +41409,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "line_path_style",
                         "interaction_connectors",
                         "bar_spacing",
@@ -40906,6 +41514,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "line_path_style",
                         "interaction_connectors",
                         "bar_spacing",
@@ -41006,6 +41618,10 @@
                     "not": {
                       "enum": [
                         "color_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -41108,6 +41724,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -41227,6 +41847,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -41357,6 +41981,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -41456,6 +42084,10 @@
                     "not": {
                       "enum": [
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -41565,6 +42197,10 @@
                       "enum": [
                         "color_label",
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -41671,6 +42307,10 @@
                     "not": {
                       "enum": [
                         "raincloud_hue_label",
+                        "point_size_label",
+                        "line_width_label",
+                        "series_key",
+                        "labels_at",
                         "raw_overlay",
                         "line_path_style",
                         "interaction_connectors",
@@ -41807,6 +42447,9 @@
         }
       ],
       "properties": {
+        "added_layers": {
+          "$ref": "#/$defs/AttachedGuideStyles"
+        },
         "axes": {
           "type": "object"
         },
@@ -42069,6 +42712,9 @@
             "drawing"
           ]
         },
+        "labels_at": {
+          "$ref": "#/$defs/PointLabelStyle"
+        },
         "legend": {
           "$ref": "#/$defs/LegendPolicy"
         },
@@ -42095,6 +42741,9 @@
             "fixed"
           ],
           "type": "object"
+        },
+        "line_width_label": {
+          "$ref": "#/$defs/ProseStyle"
         },
         "local_axis_overrides": {
           "$ref": "#/$defs/LocalTimeStyles"
@@ -42162,8 +42811,11 @@
               "label_text_layout": {
                 "$ref": "#/$defs/Option_TextLayout"
               },
+              "labels_at": {
+                "$ref": "#/$defs/PointLabelStyle"
+              },
               "legend_label": {
-                "$ref": "#/$defs/TextStyle"
+                "$ref": "#/$defs/ProseStyle"
               },
               "radius": {
                 "$ref": "#/$defs/Option_u32"
@@ -42193,6 +42845,9 @@
           ],
           "type": "object"
         },
+        "point_size_label": {
+          "$ref": "#/$defs/ProseStyle"
+        },
         "primary_path_effects": {
           "type": "array"
         },
@@ -42207,6 +42862,9 @@
         },
         "scope": {
           "const": "style"
+        },
+        "series_key": {
+          "$ref": "#/$defs/ProseStyle"
         },
         "significance_mark_style": {
           "$ref": "#/$defs/Option_SignificanceMarkStyle"
@@ -42328,6 +42986,24 @@
         },
         "width": {
           "$ref": "#/$defs/u32"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "PointLabelStyle": {
+      "additionalProperties": false,
+      "properties": {
+        "alpha": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        },
+        "layout": {
+          "$ref": "#/$defs/TextLayout"
         }
       },
       "required": [],

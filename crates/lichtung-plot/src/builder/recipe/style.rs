@@ -9,7 +9,7 @@ use crate::{
     input::PlotInput,
     kind::{Capability, Marker},
     recipe::{
-        codec::{array_items, field, invalid, table, Codec},
+        codec::{field, invalid, table, Codec},
         figure::plot_kind,
         style::{is_style, style_theme, ProseStyle},
         Recipe,
@@ -27,6 +27,7 @@ use super::{
 };
 
 mod axis_text;
+mod guide_text;
 mod layers;
 mod numbers;
 mod time;
@@ -44,6 +45,11 @@ const FIELDS: &[&str] = &[
     "y_label",
     "color_label",
     "raincloud_hue_label",
+    "point_size_label",
+    "line_width_label",
+    "series_key",
+    "labels_at",
+    "added_layers",
     "raw_overlay",
     "line_path_style",
     "interaction_connectors",
@@ -111,8 +117,6 @@ fn capture_prose(description: &PlotDescription, fields: &mut InlineTable) -> Res
         ("caption", &payload.caption),
         ("x_label", &payload.x_label),
         ("y_label", &payload.y_label),
-        ("color_label", &payload.color_label),
-        ("raincloud_hue_label", &payload.raincloud_hue_label),
     ] {
         ProseStyle::insert(fields, key, text)?;
     }
@@ -267,25 +271,15 @@ fn read_prose(fields: &dyn TableLike) -> Result<StyleEdit> {
     let caption = ProseStyle::read(fields, "caption")?;
     let x_label = ProseStyle::read(fields, "x_label")?;
     let y_label = ProseStyle::read(fields, "y_label")?;
-    let color_label = ProseStyle::read(fields, "color_label")?;
-    let raincloud_hue_label = ProseStyle::read(fields, "raincloud_hue_label")?;
+    let guides = guide_text::read(fields)?;
     Ok(Box::new(move |description| {
-        if !color_label.is_empty()
-            && description.color_col().is_none()
-            && description.point_color_spec().is_none()
-        {
-            return Err(invalid(
-                "color label style requires an actual color channel role",
-            ));
-        }
+        guides(description)?;
         title.apply(&mut description.title, "title")?;
         subtitle.apply(&mut description.subtitle, "subtitle")?;
         let payload = description.payload_mut();
         caption.apply(&mut payload.caption, "caption")?;
         x_label.apply(&mut payload.x_label, "x_label")?;
         y_label.apply(&mut payload.y_label, "y_label")?;
-        color_label.apply(&mut payload.color_label, "color_label")?;
-        raincloud_hue_label.apply(&mut payload.raincloud_hue_label, "raincloud_hue_label")?;
         Ok(())
     }))
 }
@@ -598,7 +592,12 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                     | "x_label"
                     | "y_label"
                     | "color_label"
-                    | "raincloud_hue_label" => ctx.reference::<ProseStyle>(),
+                    | "raincloud_hue_label"
+                    | "point_size_label"
+                    | "line_width_label"
+                    | "series_key" => ctx.reference::<ProseStyle>(),
+                    "labels_at" => super::point_labels::style_schema(ctx),
+                    "added_layers" => guide_text::schema(ctx),
                     "color_label_format"
                     | "estimate_label_format"
                     | "cell_value_format"
@@ -730,27 +729,6 @@ impl PlotStyle {
 
 impl PlotDescription {
     pub(crate) fn capture_style(&self, root: bool) -> Result<Value> {
-        if self.payload.series_key != crate::elements::LayerKey::Auto
-            || self.added_layers_spec().iter().any(|layer| {
-                layer.as_scientific().is_some_and(|s| {
-                    !s.key_from_overlay
-                        && s.source.payload.series_key != crate::elements::LayerKey::Auto
-                })
-            })
-        {
-            return Err(invalid(
-                "series_key cannot be represented in a style recipe",
-            ));
-        }
-        if self.has_bound_labels()
-            || self.added_layers_spec().iter().any(|layer| {
-                layer
-                    .as_scientific()
-                    .is_some_and(|s| s.source.has_bound_labels())
-            })
-        {
-            return Err(invalid("labels_at cannot be represented in a style recipe"));
-        }
         let mut fields = InlineTable::new();
         fields.insert("scope", "style".into());
         fields.insert("kind", self.kind().name().into());
@@ -772,7 +750,8 @@ impl PlotDescription {
         capture_prose(self, &mut fields)?;
         capture_basic(self, &mut fields)?;
         numbers::capture(self, &mut fields)?;
-        layers::capture(self, &mut fields);
+        guide_text::capture(self, &mut fields)?;
+        layers::capture(self, &mut fields)?;
         capture_alpha(self.kind(), &self.payload.alpha, &mut fields)?;
         if let Some(ov) = super::overrides::capture_element_overrides(self, true)? {
             fields.insert("element_overrides", ov);
@@ -826,37 +805,6 @@ fn project_fixed_channels(
     Ok(())
 }
 
-// Full-to-Style projection runs on declarations, before their bindings exist.
-// A supplied attachment key replaces the source's native request, even for Auto.
-fn check_style_sources(plot: &Item, key_from_overlay: bool) -> Result<()> {
-    if !key_from_overlay
-        && plot
-            .get("series_key")
-            .is_some_and(|key| key.get("kind").and_then(Item::as_str) != Some("auto"))
-    {
-        return Err(invalid(
-            "series_key cannot be represented in a style recipe",
-        ));
-    }
-    if plot.get("labels_at").is_some()
-        || plot
-            .get("point_layers")
-            .map(array_items)
-            .transpose()?
-            .is_some_and(|mut layers| layers.any(|layer| layer.get("labels_at").is_some()))
-    {
-        return Err(invalid("labels_at cannot be represented in a style recipe"));
-    }
-    if let Some(layers) = plot.get("added_layers") {
-        for layer in array_items(layers)? {
-            if let Some(source) = layer.get("plot") {
-                check_style_sources(source, layer.get("layer_key").is_some())?;
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Project only the actual visual declarations; no bound observations are required.
 pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result<Value> {
     use crate::recipe::style::{
@@ -865,7 +813,6 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
     if is_style(item) {
         return Ok(project_existing_style(item, parent, root)?.into());
     }
-    check_style_sources(item, false)?;
     let source = item
         .as_table_like()
         .ok_or_else(|| invalid("expected a Plot declaration"))?;
@@ -881,15 +828,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
     project_text(
         source,
         &mut style,
-        &[
-            "title",
-            "subtitle",
-            "caption",
-            "x_label",
-            "y_label",
-            "color_label",
-            "raincloud_hue_label",
-        ],
+        &["title", "subtitle", "caption", "x_label", "y_label"],
     )?;
     copy_fields(
         source,
@@ -930,6 +869,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
         }
     }
     numbers::project(source, kind, &mut style)?;
+    guide_text::project(item, &mut style)?;
     layers::project(source, &mut style)?;
     for (name, _) in TARGETS {
         if let Some(item) = source.get(name) {

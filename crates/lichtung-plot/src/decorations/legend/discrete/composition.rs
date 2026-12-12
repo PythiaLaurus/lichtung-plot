@@ -28,15 +28,20 @@ impl GuideSectionIdentity {
         plot: &PlotDescription,
         labels: &crate::formatting::Labels,
     ) -> Result<Arc<crate::Text>> {
-        if let Some((_, title)) = plot.authored_raincloud_hue_title().filter(|(raw_hue, _)| {
+        if let Some((raw_hue, title)) = plot.raincloud_hue_title().filter(|(raw_hue, _)| {
             matches!(
                 self,
                 Self::Combined(PrimaryTitleIdentity::Field(field)) | Self::HueColor(field)
                     if field.as_str() == *raw_hue
             )
         }) {
-            title.validate_content("raincloud hue guide title")?;
-            return crate::data::source::source_arc(title.try_copy()?);
+            let resolved = if title.is_provided() {
+                title.validate_content("raincloud hue guide title")?;
+                title.try_copy()?
+            } else {
+                title.resolve_source(labels.resolve(raw_hue)?)?
+            };
+            return crate::data::source::source_arc(resolved);
         }
         let source = match self {
             Self::Combined(primary) => primary.resolved_text(labels),

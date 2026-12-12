@@ -1,6 +1,6 @@
 //! One label vector per original observation domain. Only the source
 //! reference and display requests are portable; never the parsed display.
-use toml_edit::{InlineTable, TableLike, Value};
+use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use crate::{
     data::LabelValues,
@@ -22,14 +22,23 @@ const FIELDS: &[grammar::Field] = &[
         grammar::choices(&["category", "text_values"])
     }),
     grammar::optional::<TextSyntax>("syntax"),
-    grammar::optional::<TextLayout>("layout"),
-    grammar::optional::<Color>("color"),
-    grammar::custom(
-        "alpha",
-        false,
-        |_| serde_json::json!({"type":"number","minimum":0,"maximum":1}),
-    ),
+    LAYOUT,
+    COLOR,
+    ALPHA,
 ];
+
+const LAYOUT: grammar::Field = grammar::optional::<TextLayout>("layout");
+const COLOR: grammar::Field = grammar::optional::<Color>("color");
+const ALPHA: grammar::Field = grammar::custom(
+    "alpha",
+    false,
+    |_| serde_json::json!({"type":"number","minimum":0,"maximum":1}),
+);
+const APPEARANCE: &[grammar::Field] = &[LAYOUT, COLOR, ALPHA];
+
+pub(super) fn style_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("PointLabelStyle", |ctx| grammar::record(ctx, APPEARANCE))
+}
 
 pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("PointLabels", |ctx| grammar::group(ctx, FIELDS))
@@ -69,20 +78,65 @@ pub(super) fn read(
         }
     };
     let values = group.required("values", kind)?;
-    let mut options = PointLabels::default();
+    let mut options = appearance(group.fields).map_err(|e| e.with_prefix(&path))?;
     if group.fields.contains_key("syntax") {
         options = options.syntax(field(group.fields, "syntax", None)?);
     }
-    if group.fields.contains_key("layout") {
-        options = options.layout(field(group.fields, "layout", None)?);
-    }
-    if group.fields.contains_key("color") {
-        options = options.color(field(group.fields, "color", None)?);
-    }
-    if group.fields.contains_key("alpha") {
-        options = options.alpha(field(group.fields, "alpha", None)?)?;
-    }
     Ok(Some(Pending { values, options }))
+}
+
+fn appearance(fields: &dyn TableLike) -> Result<PointLabels> {
+    let mut options = PointLabels::default();
+    if fields.contains_key("layout") {
+        options = options.layout(field(fields, "layout", None)?);
+    }
+    if fields.contains_key("color") {
+        options = options.color(field(fields, "color", None)?);
+    }
+    if fields.contains_key("alpha") {
+        options = options
+            .alpha(field(fields, "alpha", None)?)
+            .map_err(|e| e.with_prefix("alpha"))?;
+    }
+    Ok(options)
+}
+
+pub(super) fn read_style(fields: &dyn TableLike) -> Result<Option<PointLabels>> {
+    fields
+        .get("labels_at")
+        .map(|item| appearance(grammar::record_fields(item, APPEARANCE)?))
+        .transpose()
+        .map_err(|e| e.with_prefix("labels_at"))
+}
+
+pub(super) fn capture_style(fields: &mut InlineTable, options: &PointLabels) {
+    let mut style = InlineTable::new();
+    write_appearance(&mut style, options);
+    if !style.is_empty() {
+        fields.insert("labels_at", style.into());
+    }
+}
+
+pub(super) fn project_style(item: &Item, target: &mut InlineTable) -> Result<()> {
+    if let Some(labels) = item.get("labels_at") {
+        let fields = labels
+            .as_table_like()
+            .ok_or_else(|| invalid("expected labels_at table"))?;
+        capture_style(
+            target,
+            &appearance(fields).map_err(|e| e.with_prefix("labels_at"))?,
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn apply_style(mut style: PointLabels, labels: Option<&mut BoundLabels>) -> Result<()> {
+    let labels = labels.ok_or_else(|| invalid("labels_at: missing bound observation labels"))?;
+    if let Some(syntax) = labels.options.get_syntax() {
+        style = style.syntax(syntax);
+    }
+    labels.options = style;
+    Ok(())
 }
 
 impl Pending {
@@ -125,6 +179,11 @@ pub(super) fn capture(
     if let Some(syntax) = options.get_syntax() {
         fields.insert("syntax", syntax.encode());
     }
+    write_appearance(&mut fields, options);
+    Ok(fields.into())
+}
+
+fn write_appearance(fields: &mut InlineTable, options: &PointLabels) {
     if let Some(layout) = options.get_layout() {
         fields.insert("layout", layout.encode());
     }
@@ -134,5 +193,4 @@ pub(super) fn capture(
     if let Some(alpha) = options.get_alpha() {
         fields.insert("alpha", alpha.encode());
     }
-    Ok(fields.into())
 }

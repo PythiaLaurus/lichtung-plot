@@ -1406,14 +1406,6 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
 }
 
 impl PlotDescription {
-    pub(super) fn has_bound_labels(&self) -> bool {
-        self.payload.point_labels.is_some()
-            || self
-                .point_layers()
-                .iter()
-                .any(|p| p.bound_labels().is_some())
-    }
-
     pub(crate) fn capture_recipe(&self, context: &mut Capture, path: &str) -> Result<Value> {
         self.capture_recipe_body(context, path, false)
     }

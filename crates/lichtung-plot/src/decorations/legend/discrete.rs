@@ -468,7 +468,7 @@ fn unmapped_series_uses_the_primary_symbol_and_resets_to_absence() -> Result<()>
         (color, &PointShape::TriangleUp)
     );
     let recipe = plot.get_recipe()?;
-    assert!(recipe.style().is_err());
+    let projected = recipe.style()?;
     let bindings = crate::recipe::Bindings::new()
         .bind("x", crate::NumericValues::new("x", [4., 5.]))?
         .bind("y", crate::NumericValues::new("y", [7., 8.]))?;
@@ -476,9 +476,14 @@ fn unmapped_series_uses_the_primary_symbol_and_resets_to_absence() -> Result<()>
         panic!("expected scatter")
     };
     assert_eq!(restored.get_series_key(), plot.get_series_key());
-    assert!(plot
-        .get_recipe_with_scope(crate::recipe::PlotRecipeScope::Style)
-        .is_err());
+    let direct = plot.get_recipe_with_scope(crate::recipe::PlotRecipeScope::Style)?;
+    for style in [direct, projected] {
+        let hidden = restored
+            .clone()
+            .series_key(LayerKey::Hidden)
+            .apply_style(&style)?;
+        assert_eq!(hidden.get_series_key(), &LayerKey::Hidden);
+    }
     let reset = plot.series_key(LayerKey::Auto);
     reset.get_recipe()?;
     assert!(

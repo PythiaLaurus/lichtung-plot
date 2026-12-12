@@ -255,11 +255,36 @@ fn column_domains_reject_misalignment_missing_values_and_incomplete_hue() {
 fn raincloud_hue_title_is_authored_prose() -> crate::Result<()> {
     let plot = crate::Plot::raincloud(crate::plots::RaincloudInput::geometry(raincloud()))
         .hue_label(crate::Text::math(r"\frac{1}{2}").alt_text("cohort ratio"));
-    assert!(plot.get_recipe().is_err());
+    let full = plot.get_recipe()?;
+    assert!(full.style()?.bindings().is_empty());
     let output = plot.render()?;
     let visible = output.encode(crate::output::Format::svg().preserve_text(true))?;
     let svg = std::str::from_utf8(&visible).unwrap();
     assert_eq!(svg.matches("aria-label=\"cohort ratio\"").count(), 1);
     assert!(!svg.contains("\\frac"));
+
+    let style = crate::Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone()
+        .color(crate::Color::rgb(38, 71, 93))?;
+    let donor = plot.hue_label(crate::Text::new("old name").style(style));
+    let appearance = donor.get_recipe_with_scope(crate::recipe::PlotRecipeScope::Style)?;
+    let target = crate::Plot::raincloud(crate::plots::RaincloudInput::geometry(raincloud()));
+    let projected = target.clone().apply_style(&donor.get_recipe()?.style()?)?;
+    let applied = target.apply_style(&appearance)?;
+    assert!(applied.get_hue_label().is_none());
+    let bytes = applied.encode(crate::output::Format::svg().preserve_text(true))?;
+    assert_eq!(
+        bytes,
+        projected.encode(crate::output::Format::svg().preserve_text(true))?
+    );
+    let display = std::str::from_utf8(&bytes).unwrap();
+    let doc = roxmltree::Document::parse(display).unwrap();
+    assert!(doc
+        .descendants()
+        .any(|node| node.text() == Some("Cohort") && node.attribute("fill") == Some("#26475D")));
+    assert!(!display.contains("old name"));
     Ok(())
 }

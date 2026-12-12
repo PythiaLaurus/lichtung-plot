@@ -53,7 +53,7 @@ fn binding_keeps_original_strings_and_typed_declarations() -> Result<()> {
     let values = element.values(DataRole::Labels)?;
     assert_eq!(values.source_rows().unwrap().get(2), Some(4));
     let recipe = plot.get_recipe()?;
-    assert!(recipe.style().is_err());
+    let projected = recipe.style()?;
     let input = recipe
         .bindings()
         .iter()
@@ -63,9 +63,27 @@ fn binding_keeps_original_strings_and_typed_declarations() -> Result<()> {
         input.requirements()[0].value_type(),
         BindingValueType::Category
     );
-    assert!(plot
-        .get_recipe_with_scope(crate::recipe::PlotRecipeScope::Style)
-        .is_err());
+    let direct = plot.get_recipe_with_scope(crate::recipe::PlotRecipeScope::Style)?;
+    for style in [direct, projected] {
+        assert!(style.bindings().is_empty());
+        let err = base()?.apply_style(&style).err().unwrap();
+        assert!(err.to_string().contains("labels_at"), "{err}");
+        let actual = base()?
+            .labels_at(
+                ["$x$", "literal", "z"],
+                PointLabels::default().syntax(TextSyntax::Mathtext),
+            )?
+            .apply_style(&style)?;
+        let snapshot = actual.read_element(&labels(&actual, LayerSlot::Primary)?)?;
+        assert_eq!(
+            snapshot.get_element().unwrap().get_point_labels(),
+            Some(&options.clone().syntax(TextSyntax::Mathtext))
+        );
+        assert_eq!(
+            snapshot.category(DataRole::Labels)?.get(0),
+            Some(Some("$x$"))
+        );
+    }
 
     let typed = TextValues::nullable(
         "t",
@@ -404,7 +422,8 @@ fn overlay_and_facets_keep_selected_slots_and_local_edits() -> Result<()> {
         [ElementEdit::text(Text::math("z_2").alt_text("overlay"))],
     )?;
     let recipe = over.get_recipe()?;
-    assert!(recipe.style().is_err());
+    let projected = recipe.style()?;
+    assert!(projected.bindings().is_empty());
     let x = NumericValues::new("x", [2., 0., 1.]);
     let y = NumericValues::new("y", [0., 2., 1.]);
     let ids = SourceRows::new([4, 71, 93])?;
@@ -426,7 +445,19 @@ fn overlay_and_facets_keep_selected_slots_and_local_edits() -> Result<()> {
     let RecipeFigure::Scatter(over) = recipe.build_with(&inputs)? else {
         panic!("expected scatter")
     };
+    let paint = PointLabels::default()
+        .color(Color::rgb(48, 71, 94))
+        .alpha(0.6)?;
+    let donor = base()?.overlay(base()?.labels_at(["p", "q", "r"], paint.clone())?)?;
+    let over = over.apply_style(&donor.get_recipe()?.style()?)?;
     let child = labels(&over, LayerSlot::Added(0))?;
+    assert_eq!(
+        over.read_element(&child)?
+            .get_element()
+            .unwrap()
+            .get_point_labels(),
+        Some(&paint.syntax(TextSyntax::Math))
+    );
     assert_eq!(
         over.read_element(&child)?
             .category(DataRole::Labels)?
@@ -435,7 +466,16 @@ fn overlay_and_facets_keep_selected_slots_and_local_edits() -> Result<()> {
     );
     let last = child.row_id(4);
     let frame = over.render_for_picking()?;
-    assert!(svg(frame.output())?.contains("aria-label=\"overlay\""));
+    let display = svg(frame.output())?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let edited = doc
+        .descendants()
+        .find(|node| node.attribute("aria-label") == Some("overlay"))
+        .unwrap();
+    assert!(edited
+        .descendants()
+        .any(|node| node.attribute("fill") == Some("#30475E")
+            && node.attribute("fill-opacity") == Some("0.6")));
     assert_eq!(
         frame
             .elements()
@@ -617,5 +657,55 @@ fn shared_and_member_paint_and_clipped_layout_survive_extraction() -> Result<()>
     assert!(hidden.text_metrics(&member)?.is_hidden());
     assert!(hidden.drawn_element(&member).is_err());
     assert!(!hidden.drawn_element(&shared)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn guide_title_styles_require_their_own_mapped_channel() -> Result<()> {
+    use crate::{
+        recipe::PlotRecipeScope,
+        scales::{ColorChannel, SizeScale},
+        TextRun, TextRunStyle,
+    };
+    let values = || NumericValues::new("size", [1., 2., 3.]);
+    let mapped = || ColorChannel::numeric(values());
+    let size = |text: &str| {
+        Text::runs(vec![
+            TextRun::Math(text.into()).style(TextRunStyle::default().underline(true))
+        ])
+    };
+    let colored = |text: &str| Text::new(text).alignment(crate::text::TextAlignment::End);
+    let source = base()?
+        .point_size(values(), SizeScale::default())
+        .point_size_label(size("a"))
+        .point_color(mapped())
+        .color_label(colored("old color"));
+    let target = base()?
+        .point_size(values(), SizeScale::default())
+        .point_size_label(Text::math("b"));
+    for style in [
+        source.get_recipe_with_scope(PlotRecipeScope::Style)?,
+        source.get_recipe()?.style()?,
+    ] {
+        let actual = target
+            .clone()
+            .point_color(mapped())
+            .color_label("new color")
+            .apply_style(&style)?;
+        assert_eq!(actual.get_color_label(), Some(&colored("new color")));
+        assert_eq!(actual.get_point_size_label(), Some(&size("b")));
+        for (plot, role) in [
+            (
+                target
+                    .clone()
+                    .point_color(ColorChannel::fixed(Color::rgb(3, 4, 5))),
+                "color_label",
+            ),
+            (base()?.point_color(mapped()), "point_size_label"),
+        ] {
+            let error = plot.apply_style(&style).err().unwrap();
+            assert!(error.to_string().contains(role), "{error}");
+        }
+    }
     Ok(())
 }

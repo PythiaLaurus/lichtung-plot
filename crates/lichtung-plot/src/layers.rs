@@ -753,6 +753,15 @@ impl PointLayer {
         }
     }
 
+    pub(crate) fn bound_labels_mut(
+        &mut self,
+    ) -> Option<&mut crate::elements::point_labels::BoundLabels> {
+        match &mut self.labels {
+            Some(LayerLabels::Bound(labels)) => Some(std::sync::Arc::make_mut(labels)),
+            _ => None,
+        }
+    }
+
     /// Give the complete layer one legend identity.
     ///
     /// This creates at most one legend entry and does not label individual
@@ -798,21 +807,6 @@ impl PointLayer {
 
     pub(crate) const fn legend_content(&self) -> Option<&crate::Text> {
         self.legend_label.provided()
-    }
-
-    pub(crate) fn replace_visual(
-        &mut self,
-        color: Option<Color>,
-        radius: Option<u32>,
-        alpha: Option<f64>,
-        legend: crate::Text,
-        layout: Option<crate::text::TextLayout>,
-    ) {
-        self.color = color;
-        self.radius = radius;
-        self.alpha = alpha;
-        self.legend_label.apply_appearance(legend);
-        self.label_layout = layout;
     }
 
     pub(crate) fn point_style(

@@ -926,16 +926,13 @@ impl PlotDescription {
         self.payload.color_label == *title
     }
 
-    pub(crate) fn authored_raincloud_hue_title(&self) -> Option<(&str, &crate::Text)> {
+    pub(crate) fn raincloud_hue_title(&self) -> Option<(&str, &crate::Text)> {
         let raw_hue = self
             .raincloud_geometry_input()?
             .data
             .hue_dimension
             .as_deref()?;
-        self.payload
-            .raincloud_hue_label
-            .provided()
-            .map(|title| (raw_hue, title))
+        Some((raw_hue, &self.payload.raincloud_hue_label))
     }
 
     pub(crate) fn copy_raincloud_hue_title(&self) -> Result<crate::Text, Error> {
@@ -1936,10 +1933,10 @@ impl PlotDescription {
             label.validate_content("color guide title")?;
             label.try_copy()
         } else if let Some(values) = self.color_values() {
-            policy
+            let source = policy
                 .unwrap_or(&self.payload.labels)
-                .resolve(values.raw_name())
-                .map(crate::Text::from)
+                .resolve(values.raw_name())?;
+            self.payload.color_label.resolve_source(source)
         } else {
             Ok(crate::Text::new(String::new()))
         }

@@ -14,7 +14,8 @@ use crate::{
 
 use crate::recipe::schema::{self as grammar, Schema};
 
-use super::{PlotDescription, StyleEdit};
+use super::super::point_labels;
+use super::{PlotDescription, ProseStyle, StyleEdit};
 
 const STYLE_GUIDE: &[grammar::Field] = &[
     grammar::custom("kind", true, |_| {
@@ -38,9 +39,16 @@ const STYLE_POINT: &[grammar::Field] = &[
     grammar::optional::<Option<Color>>("color"),
     grammar::optional::<Option<u32>>("radius"),
     grammar::optional::<Option<f64>>("alpha"),
-    grammar::custom("legend_label", false, crate::recipe::style::text_schema),
-    grammar::optional::<Option<crate::text::TextLayout>>("label_text_layout"),
+    LEGEND_LABEL,
+    LABEL_LAYOUT,
+    LABELS_AT,
 ];
+
+const LEGEND_LABEL: grammar::Field = grammar::optional::<ProseStyle>("legend_label");
+const LABEL_LAYOUT: grammar::Field =
+    grammar::optional::<Option<crate::text::TextLayout>>("label_text_layout");
+const LABELS_AT: grammar::Field = grammar::custom("labels_at", false, point_labels::style_schema);
+pub(super) const POINT_TEXT: &[grammar::Field] = &[LEGEND_LABEL, LABEL_LAYOUT, LABELS_AT];
 
 const STYLE_BAR_POINT: &[grammar::Field] = &[
     grammar::optional::<Option<Color>>("color"),
@@ -72,11 +80,16 @@ pub(super) fn schema(ctx: &mut Schema, name: &str) -> Option<serde_json::Value> 
 fn ordered<T>(
     fields: &dyn TableLike,
     name: &str,
-    read: impl FnMut(&Item) -> Result<T>,
+    mut read: impl FnMut(&Item) -> Result<T>,
 ) -> Result<Vec<T>> {
     fields.get(name).map_or_else(
         || Ok(Vec::new()),
-        |item| array_items(item)?.map(read).collect(),
+        |item| {
+            array_items(item)?
+                .enumerate()
+                .map(|(i, item)| read(item).map_err(|e| e.with_prefix(&format!("{name}[{i}]"))))
+                .collect()
+        },
     )
 }
 
@@ -163,12 +176,76 @@ fn optional<T: Codec>(fields: &mut InlineTable, key: &str, value: Option<&T>) {
     }
 }
 
+pub(super) struct PointText {
+    legend: ProseStyle,
+    labels: Option<crate::elements::PointLabels>,
+    layout: Option<crate::text::TextLayout>,
+}
+
+impl PointText {
+    pub(super) fn read(fields: &dyn TableLike) -> Result<Self> {
+        Ok(Self {
+            legend: ProseStyle::read(fields, "legend_label")?,
+            labels: point_labels::read_style(fields)?,
+            layout: field(fields, "label_text_layout", Some(None))?,
+        })
+    }
+
+    pub(super) fn capture(layer: &PointLayer, fields: &mut InlineTable) -> Result<()> {
+        ProseStyle::insert(fields, "legend_label", &layer.legend_label)?;
+        if let Some(options) = layer.get_point_labels() {
+            point_labels::capture_style(fields, options);
+        }
+        optional(fields, "label_text_layout", layer.label_layout.as_ref());
+        Ok(())
+    }
+
+    pub(super) fn project(item: &Item, fields: &mut InlineTable) -> Result<()> {
+        let source = item
+            .as_table_like()
+            .ok_or_else(|| invalid("expected a point layer"))?;
+        crate::recipe::style::project_text(source, fields, &["legend_label"])?;
+        point_labels::project_style(item, fields)?;
+        if let Some(layout) =
+            field::<Option<crate::text::TextLayout>>(source, "label_text_layout", Some(None))?
+        {
+            fields.insert("label_text_layout", layout.encode());
+        }
+        Ok(())
+    }
+
+    pub(super) fn apply(self, layer: &mut PointLayer) -> Result<()> {
+        if !self.legend.is_empty() && layer.legend_content().is_none() {
+            return Err(invalid(
+                "legend_label: point layer has no target legend-label role",
+            ));
+        }
+        if self.layout.is_some()
+            && layer.literal_labels().is_none()
+            && layer.bound_labels().is_none()
+        {
+            return Err(invalid(
+                "label_text_layout: point layer has no target observation-label role",
+            ));
+        }
+        if let Some(style) = self.labels {
+            point_labels::apply_style(style, layer.bound_labels_mut())?;
+        }
+        if !self.legend.is_empty() {
+            self.legend.apply(&mut layer.legend_label, "legend_label")?;
+        }
+        if self.layout.is_some() {
+            layer.label_layout = self.layout;
+        }
+        Ok(())
+    }
+}
+
 struct PointAppearance {
     color: Option<Color>,
     radius: Option<u32>,
     alpha: Option<f64>,
-    legend: Option<Text>,
-    layout: Option<crate::text::TextLayout>,
+    text: PointText,
 }
 impl PointAppearance {
     fn read(item: &Item) -> Result<Self> {
@@ -184,47 +261,22 @@ impl PointAppearance {
             color: field(fields, "color", Some(None))?,
             radius,
             alpha,
-            legend: fields.get("legend_label").map(read_text).transpose()?,
-            layout: field(fields, "label_text_layout", Some(None))?,
+            text: PointText::read(fields)?,
         })
     }
-    fn capture(layer: &PointLayer) -> Value {
+    fn capture(layer: &PointLayer) -> Result<Value> {
         let mut fields = InlineTable::new();
         optional(&mut fields, "color", layer.get_color().as_ref());
         optional(&mut fields, "radius", layer.get_radius().as_ref());
         optional(&mut fields, "alpha", layer.get_alpha().as_ref());
-        if let Some(legend) = layer.legend_content() {
-            fields.insert("legend_label", capture_text(legend));
-        }
-        optional(
-            &mut fields,
-            "label_text_layout",
-            layer.label_layout.as_ref(),
-        );
-        fields.into()
+        PointText::capture(layer, &mut fields)?;
+        Ok(fields.into())
     }
     fn apply(self, layer: &mut PointLayer) -> Result<()> {
-        if self
-            .legend
-            .as_ref()
-            .is_some_and(|text| text != &Text::UNSET)
-            && layer.legend_content().is_none()
-        {
-            return Err(invalid("point layer has no target legend-label role"));
-        }
-        if self.layout.is_some()
-            && layer.literal_labels().is_none()
-            && layer.bound_labels().is_none()
-        {
-            return Err(invalid("point layer has no target observation-label role"));
-        }
-        layer.replace_visual(
-            self.color,
-            self.radius,
-            self.alpha,
-            self.legend.unwrap_or(Text::UNSET),
-            self.layout,
-        );
+        self.text.apply(layer)?;
+        layer.color = self.color;
+        layer.radius = self.radius;
+        layer.alpha = self.alpha;
         Ok(())
     }
 }
@@ -264,7 +316,8 @@ fn apply_ordered<P, T>(
 ) -> Result<()> {
     if patches.len() > targets.len() {
         return Err(invalid(format!(
-            "{role}: target lacks an authored style slot"
+            "{role}[{}]: target lacks an authored style slot",
+            targets.len()
         )));
     }
     for (index, (patch, target)) in patches.into_iter().zip(targets).enumerate() {
@@ -328,15 +381,21 @@ fn apply_waterfall(style: [Text; 2], target: &mut Option<WaterfallLabels>) -> Re
     Ok(())
 }
 
-pub(super) fn capture(description: &PlotDescription, fields: &mut InlineTable) {
+pub(super) fn capture(description: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
     let payload = &description.payload;
     put_array(fields, "guides", &payload.guides, GuideAppearance::capture);
-    put_array(
-        fields,
-        "point_layers",
-        &payload.point_layers,
-        PointAppearance::capture,
-    );
+    if !payload.point_layers.is_empty() {
+        let points = payload
+            .point_layers
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                PointAppearance::capture(p)
+                    .map_err(|e| e.with_prefix(&format!("point_layers[{i}]")))
+            })
+            .collect::<Result<toml_edit::Array>>()?;
+        fields.insert("point_layers", points.into());
+    }
     put_array(
         fields,
         "bar_point_layers",
@@ -362,6 +421,7 @@ pub(super) fn capture(description: &PlotDescription, fields: &mut InlineTable) {
         style.insert("terminal", capture_text(terminal));
         fields.insert("waterfall_labels", style.into());
     }
+    Ok(())
 }
 
 pub(super) fn read(fields: &dyn TableLike) -> Result<StyleEdit> {
@@ -419,11 +479,12 @@ fn project_array(
     source: &dyn TableLike,
     target: &mut InlineTable,
     name: &str,
-    read: impl FnMut(&Item) -> Result<Value>,
+    mut read: impl FnMut(&Item) -> Result<Value>,
 ) -> Result<()> {
     if let Some(item) = source.get(name) {
         let array = array_items(item)?
-            .map(read)
+            .enumerate()
+            .map(|(i, item)| read(item).map_err(|e| e.with_prefix(&format!("{name}[{i}]"))))
             .collect::<Result<toml_edit::Array>>()?;
         if !array.is_empty() {
             target.insert(name, array.into());
@@ -442,14 +503,8 @@ pub(super) fn project(source: &dyn TableLike, target: &mut InlineTable) -> Resul
             .as_table_like()
             .ok_or_else(|| invalid("expected a point layer"))?;
         let mut style = InlineTable::new();
-        copy_fields(
-            fields,
-            &mut style,
-            &["color", "radius", "alpha", "label_text_layout"],
-        )?;
-        if let Some(legend) = field::<Option<Text>>(fields, "legend_label", Some(None))? {
-            style.insert("legend_label", capture_text(&legend));
-        }
+        copy_fields(fields, &mut style, &["color", "radius", "alpha"])?;
+        PointText::project(item, &mut style)?;
         Ok(style.into())
     })?;
     project_array(source, target, "bar_point_layers", |item| {

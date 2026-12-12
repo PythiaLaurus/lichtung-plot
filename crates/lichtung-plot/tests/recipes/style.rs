@@ -523,6 +523,7 @@ fn style_preserves_the_explicit_color_domain_and_requires_compatible_literal_uni
         ContinuousColorScale::sequential(None, Some(ColorDomain::exact(0., 20.).unwrap())).unwrap();
     let source = heatmap([2., 3., 4., 8.])
         .continuous_color_scale(scale.clone())
+        .color_label(title("old color", 14., Color::rgb(38, 71, 93)))
         .color_label_format(format(1, "mm", "January"));
     let style = source
         .get_recipe_with_scope(PlotRecipeScope::Style)
@@ -535,6 +536,7 @@ fn style_preserves_the_explicit_color_domain_and_requires_compatible_literal_uni
     let applied = target.apply_style(&style).unwrap();
     let expected = heatmap([8., 4., 15., 12.])
         .continuous_color_scale(scale)
+        .color_label(title("Rain", 14., Color::rgb(38, 71, 93)))
         .color_label_format(format(1, "mm", "February"))
         .theme(Theme::publication());
     assert_eq!(

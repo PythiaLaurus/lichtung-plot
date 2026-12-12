@@ -326,6 +326,8 @@ labels_at={values="eq",syntax="math",alpha=0.0,color='#123456',layout={}}
 "#,
     )?;
     let recipe = Recipe::read(&path)?;
+    let projected = recipe.style()?;
+    assert!(projected.bindings().is_empty());
     std::fs::write(&table, "x,y,id,eq\n1,2,71,x_1\n2,1,93,NA\n")?;
     let RecipeFigure::Scatter(plot) = recipe.build()? else {
         panic!("expected scatter")
@@ -344,6 +346,12 @@ labels_at={values="eq",syntax="math",alpha=0.0,color='#123456',layout={}}
     );
     let values = plot.data(DataRole::Labels)?.category()?;
     assert_eq!(values.iter().collect::<Vec<_>>(), [Some("x_1"), None]);
+    let appearance = dir.path().join("appearance.toml");
+    projected.write(&appearance)?;
+    let bytes = std::fs::read_to_string(&appearance)?;
+    assert!(!bytes.contains("syntax") && !bytes.contains("data.csv") && !bytes.contains("x_1"));
+    plot.recipe_with_scope(&appearance, lichtung_plot::recipe::PlotRecipeScope::Style)?;
+    assert_eq!(std::fs::read_to_string(&appearance)?, bytes);
     let captured = plot.recipe(&path)?;
     assert_eq!(captured.bindings().len(), 1);
     let input = captured.bindings()[0]

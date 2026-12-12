@@ -163,7 +163,7 @@ fn attachment_keys_override_only_the_attached_series_request() -> Result<()> {
         ("layer_key={kind='auto'}", true, None),
         ("layer_key={kind='hidden'}", false, None),
         (
-            "layer_key={kind='label',text='override'}",
+            "layer_key={kind='label',text={plain='override',layout={alignment='end'}}}",
             false,
             Some("override"),
         ),
@@ -188,13 +188,31 @@ slot=0
 kind="scatter"
 input.xy={{x={{binding="x"}},y={{binding="y"}}}}
 hue={{binding="site"}}
-series_key={{kind="label",text="source"}}
+series_key={{kind="label",text={{plain="source",layout={{alignment="start"}}}}}}
 "#
             ),
         )?;
-        let RecipeFigure::Line(plot) = Recipe::read(&path)?.build_with(&bindings)? else {
+        let recipe = Recipe::read(&path)?;
+        let style = recipe.style()?;
+        assert!(style.bindings().is_empty());
+        let RecipeFigure::Line(plot) = recipe.build_with(&bindings)? else {
             panic!("expected line")
         };
+        style.write(&path)?;
+        let projected = std::fs::read_to_string(&path)?;
+        plot.recipe_with_scope(&path, lichtung_plot::recipe::PlotRecipeScope::Style)?;
+        assert_eq!(projected, std::fs::read_to_string(&path)?);
+        let style = projected.parse::<toml_edit::DocumentMut>().unwrap();
+        let request = style["plot"].get("added_layers");
+        assert_eq!(request.is_some(), label.is_some());
+        if let Some(layers) = request {
+            let key = &layers[0]["layer_key"];
+            assert_eq!(
+                key["layout"]["alignment"].as_str(),
+                Some(if directive.is_empty() { "start" } else { "end" })
+            );
+            assert!(key.get("text").is_none());
+        }
         assert_eq!(plot.get_series_key(), &LayerKey::Hidden);
         let display = svg(&plot.render()?)?;
         for name in ["East", "West", "source", "override"] {
@@ -237,12 +255,25 @@ fn shared_series_keeps_mappings_and_independent_point_layers() -> Result<()> {
         .series_key(LayerKey::Hidden)
         .overlay(series.clone().point_layer(layer(Text::new("Sample"))))?;
     let inherited = overlay.clone().series_key(LayerKey::Auto);
-    assert!(inherited
-        .get_recipe()?
-        .style()
-        .unwrap_err()
-        .to_string()
-        .contains("series_key"));
+    let style = inherited.get_recipe()?.style()?;
+    let receiver = scatter()
+        .hue(CategoryValues::new(
+            "site",
+            ["East", "East", "West", "West"],
+        )?)
+        .series_key(LayerKey::Hidden)
+        .overlay(
+            line()
+                .series_key(LayerKey::Label(
+                    Text::math(r"\frac{1}{2}").alt_text("receiver"),
+                ))
+                .point_layer(layer(Text::new("Current"))),
+        )?;
+    let applied = receiver.apply_style(&style)?;
+    assert_eq!(applied.get_series_key(), &LayerKey::Hidden);
+    let display = svg(&applied.render()?)?;
+    check_fraction(&display, "receiver", 1);
+    assert!(display.contains(">Current<") && !display.contains("model"));
     let page = Canvas::grid(1, 2)?
         .size(1200, 480)
         .legend_policy(CanvasLegendPolicy::Shared)
