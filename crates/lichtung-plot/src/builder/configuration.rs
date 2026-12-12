@@ -1608,6 +1608,24 @@ impl<K: crate::kind::Marker> Plot<K> {
     }
 }
 
+impl super::PlotDescription {
+    pub(super) fn bind_point_labels(
+        &mut self,
+        values: impl crate::data::IntoLabelValues,
+        options: crate::elements::PointLabels,
+    ) -> crate::Result<()> {
+        let labels = crate::elements::point_labels::BoundLabels::bind(
+            values,
+            options,
+            self.row_count(),
+            self.source_row_map(),
+        )?;
+        self.payload_mut().point_labels = Some(crate::data::source::source_arc(labels)?);
+        self.renew_role(DataRole::Labels);
+        Ok(())
+    }
+}
+
 impl Plot<crate::kind::Scatter> {
     /// Bind labels to the original scatter observations, before filtering or faceting.
     /// Missing labels leave the corresponding points intact.
@@ -1616,15 +1634,7 @@ impl Plot<crate::kind::Scatter> {
         values: impl crate::data::IntoLabelValues,
         options: crate::elements::PointLabels,
     ) -> crate::Result<Self> {
-        let labels = crate::elements::point_labels::BoundLabels::bind(
-            values,
-            options,
-            self.description.row_count(),
-            self.description.source_row_map(),
-        )?;
-        self.description.payload_mut().point_labels =
-            Some(crate::data::source::source_arc(labels)?);
-        self.description.renew_role(DataRole::Labels);
+        self.description.bind_point_labels(values, options)?;
         Ok(self)
     }
 

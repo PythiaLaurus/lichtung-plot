@@ -88,6 +88,11 @@ impl TextValues {
         (index < self.len()).then(|| self.source.slot(index))
     }
 
+    pub(crate) fn with_value_name(mut self, name: &str) -> Self {
+        self.name = name.into();
+        self
+    }
+
     pub(super) fn with_field_key(mut self, field: super::RawKey, name: String) -> Self {
         self.field = Some(Arc::new(field));
         self.name = name.into();

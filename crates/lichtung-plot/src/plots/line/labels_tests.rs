@@ -1,6 +1,7 @@
 use crate::{
     data::{DataPayload, DataRole, SourceRows},
     elements::{ElementQuery, ElementRef, LayerSlot, PointLabels, PointLayer},
+    recipe::{BindingValueType, Bindings, RecipeFigure},
     CategoryValues, NumericValues, Plot, Result, Text,
 };
 
@@ -43,17 +44,34 @@ fn label_binding_belongs_to_the_supplemental_layer_and_replaces_literals() -> Re
     };
     assert_eq!(actual.get(2), Some(values[2].as_ref()));
     assert_eq!(actual.is_valid(1), Some(false));
-    assert!(plot.get_recipe().is_err());
+    let recipe = plot.get_recipe()?;
+    assert!(recipe.style().is_err());
+    let input = recipe
+        .bindings()
+        .iter()
+        .find(|b| b.name() == "points_labels_at")
+        .unwrap();
+    assert_eq!(
+        input.requirements()[0].value_type(),
+        BindingValueType::TextValues
+    );
+    assert_eq!(
+        input.requirements()[0].shape(),
+        ["plot.point_layers[0].rows"]
+    );
     assert!(plot
         .get_recipe_with_scope(crate::recipe::PlotRecipeScope::Style)
         .is_err());
 
-    let plan = CompositionPlan::new(Plot::drawing(), [Placement::at(snapshot, (0., 0.))?])?;
-    assert!(plan
-        .get_recipe()
-        .unwrap_err()
-        .to_string()
-        .contains("labels_at"));
+    let plan = CompositionPlan::new(Plot::drawing(), [Placement::at(&snapshot, (0., 0.))?])?;
+    let plan = plan.get_recipe()?;
+    assert_eq!(plan.bindings().len(), 1);
+    assert_eq!(
+        plan.bindings()[0].requirements()[0].value_type(),
+        BindingValueType::Native
+    );
+
+    plan.check_with([(plan.bindings()[0].name(), &snapshot)])?;
 
     let literal = line().point_layer(rich.labels(old.clone()));
     literal.get_recipe()?;
@@ -118,6 +136,37 @@ fn overlaid_line_keeps_supplemental_labels_in_the_shared_frame_and_frozen_layer(
         .panel(0, 0, line().overlay(source)?)?
         .panel(0, 1, line())?
         .range_group(AxisRef::X, [(0, 0), (0, 1)])?;
+    let recipe = canvas.get_recipe()?;
+    assert!(recipe.style_in(PanelPath::root().panel(0, 0)).is_err());
+    recipe.style_in(PanelPath::root().panel(0, 1))?;
+    let x = NumericValues::new("x", [0., 10.]);
+    let rows = SourceRows::new([92, 17])?;
+    let mut bindings = Bindings::new();
+    for owner in ["panel_0_0", "panel_0_0_layer_0", "panel_0_1"] {
+        bindings = bindings
+            .bind(format!("{owner}_x"), &x)?
+            .bind(format!("{owner}_y"), &x)?
+            .bind(format!("{owner}_source_rows"), &rows)?;
+    }
+    let bindings = bindings
+        .bind(
+            "panel_0_0_layer_0_points_x",
+            NumericValues::new("x", [2., 5., 8.]),
+        )?
+        .bind(
+            "panel_0_0_layer_0_points_y",
+            NumericValues::new("y", [4., 5., 6.]),
+        )?
+        .bind(
+            "panel_0_0_layer_0_points_labels_at",
+            crate::data::TextValues::nullable(
+                "t",
+                [None, None, Some(Text::math("y_3").alt_text("rebound"))],
+            )?,
+        )?;
+    let RecipeFigure::Canvas(canvas) = recipe.build_with(&bindings)? else {
+        panic!("expected canvas")
+    };
     let overlay = canvas.element_ref(
         ElementQuery::root()
             .panel(PanelPath::root().panel(0, 0))
@@ -129,7 +178,7 @@ fn overlaid_line_keeps_supplemental_labels_in_the_shared_frame_and_frozen_layer(
     let bytes = replay.encode(crate::output::Format::svg().preserve_text(true))?;
     assert!(std::str::from_utf8(&bytes)
         .unwrap()
-        .contains("aria-label=\"supplemental\""));
+        .contains("aria-label=\"rebound\""));
     Ok(())
 }
 
@@ -139,6 +188,7 @@ fn reattaching_a_layer_rebases_its_edits_without_converting_labels_to_authored_t
     use crate::elements::ElementEdit;
     let source = line().point_layer(
         layer()
+            .legend_label(Text::math("s_0").alt_text("whole layer"))
             .alpha(0.4)?
             .labels_at(["a", "b", "c"], PointLabels::default().alpha(0.7)?)?,
     );
@@ -150,10 +200,27 @@ fn reattaching_a_layer_rebases_its_edits_without_converting_labels_to_authored_t
     let host = line()
         .point_layer(layer())
         .add(source.read_element(&root)?)?;
+    let coords = NumericValues::new("x", [2., 5., 8.]);
+    let values = NumericValues::new("y", [4., 5., 6.]);
+    let bindings = Bindings::new()
+        .bind("x", NumericValues::new("x", [0., 10.]))?
+        .bind("y", NumericValues::new("y", [0., 10.]))?
+        .bind("source_rows", SourceRows::new([92, 17])?)?
+        .bind("points_x", &coords)?
+        .bind("points_y", &values)?
+        .bind("points_x_2", &coords)?
+        .bind("points_y_2", &values)?
+        .bind(
+            "points_labels_at",
+            CategoryValues::new("labels", ["one", "two", "rebound"])?,
+        )?;
+    let RecipeFigure::Line(host) = host.get_recipe()?.build_with(&bindings)? else {
+        panic!("expected line")
+    };
     let new = host.element_ref(ElementQuery::root().slot(LayerSlot::Added(1)))?;
     assert_eq!(
         host.read_element(&new)?.category(DataRole::Labels)?.get(2),
-        Some(Some("c"))
+        Some(Some("rebound"))
     );
     let out = host.render()?;
     assert!(out.text_metrics(&new).is_err());
@@ -164,6 +231,9 @@ fn reattaching_a_layer_rebases_its_edits_without_converting_labels_to_authored_t
     );
     let bytes = out.encode(crate::output::Format::svg().preserve_text(true))?;
     let doc = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    assert!(doc
+        .descendants()
+        .any(|n| n.attribute("aria-label") == Some("whole layer")));
     let run = doc
         .descendants()
         .find(|n| n.has_tag_name("text") && n.text() == Some("edited"))

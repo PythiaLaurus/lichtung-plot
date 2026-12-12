@@ -41,6 +41,7 @@ struct Captured {
 enum SnapshotValues {
     Numeric(NumericValues),
     Category(CategoryValues),
+    TextValues(crate::data::TextValues),
     Raw(crate::data::RawKeyValues),
     Boolean(BooleanValues),
     Rows(SourceRows),
@@ -63,6 +64,7 @@ impl Snapshot {
         let len = match &values {
             SnapshotValues::Numeric(values) => values.len(),
             SnapshotValues::Category(values) => values.len(),
+            SnapshotValues::TextValues(values) => values.len(),
             SnapshotValues::Raw(values) => values.len(),
             SnapshotValues::Boolean(values) => values.len(),
             SnapshotValues::Rows(values) => values.len(),
@@ -112,6 +114,13 @@ impl Snapshot {
             }
             (SnapshotValues::Category(a), SnapshotValues::Category(b)) => {
                 compare!(|row| a.key_at(row), |row| b.key_at(row))
+            }
+            (SnapshotValues::TextValues(a), SnapshotValues::TextValues(b)) => {
+                compare!(|row| a.get(row), |row| b.get(row))
+            }
+            // A native tree column cannot also supply a scalar interpretation.
+            (SnapshotValues::TextValues(_), _) | (_, SnapshotValues::TextValues(_)) => {
+                Ok(Some(false))
             }
             (SnapshotValues::Raw(a), SnapshotValues::Raw(b)) => {
                 compare!(|row| a.get(row), |row| b.get(row))
@@ -584,6 +593,22 @@ impl Capture {
             return Ok(fields.into());
         }
         self.numeric(values, name, path)
+    }
+
+    pub(crate) fn text_values(
+        &mut self,
+        values: &crate::data::TextValues,
+        role: &str,
+        field: &str,
+    ) -> Result<Value> {
+        self.projected(
+            &values.source,
+            Snapshot::whole(SnapshotValues::TextValues(values.clone())),
+            values.name(),
+            role,
+            field,
+            false,
+        )
     }
 
     pub(crate) fn category(

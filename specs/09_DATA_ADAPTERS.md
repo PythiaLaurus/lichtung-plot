@@ -930,8 +930,44 @@ the override. The [whole-series key rules](08_GUIDE_SYSTEM.md#whole-series-keys)
 apply to rebuilt plots, panels and composition sources.
 
 Category keys, column strings and unit strings stay literal.
-Full and Style capture reject `labels_at`. Style capture and projection
-reject non-default native `series_key` requests, including inherited ones.
+
+Full Scatter `labels_at` and ordinary Line `point_layers[].labels_at` use
+one required `values` vector reference. String shorthand selects a field
+from the label group's binding, defaulting to the owning plot or supplemental
+layer binding. For example, with a `data` table:
+
+```toml
+[[plot.point_layers]]
+binding = "data"
+x = "time"
+y = "reading"
+labels_at = { values = "eq", syntax = "math", color = "#123456", alpha = 0.8 }
+legend_label = "Selected readings"
+```
+
+The default `value_type="category"` reads original strings through the
+ordinary category input, including CLI table fields. Parse only under an
+explicit `syntax`. For native trees use
+`labels_at = { values = { binding = "notes" }, value_type = "text_values" }`.
+This requires `BindingValueType::TextValues`, supplied in memory as
+`data::TextValues`; a file column cannot supply it. Retain an explicit
+`syntax` even here, without parsing native trees. `data::LabelValues` supplies
+the type of its actual variant. Both forms retain optional `layout`, `color`
+and `alpha` independently. Only the reference and requests are saved, never
+row contents or derived display trees.
+
+Direct vectors normally receive `labels_at` or `points_labels_at` binding
+names, subject to ordinary owner prefixes and collision resolution. The
+editable roles are `plot.labels_at.values` and
+`plot.point_layers[i].labels_at.values`. Use the original observation domain
+of the receiving owner, including missing slots. Restore row IDs before
+validating labels and applying local edits. A point layer admits either
+literal `labels` or `labels_at`, never both, independently of `legend_label`
+and fallback `label_text_layout`. Apply the same
+[observation-label rules](02_RENDERING_CONTRACT.md) in nested plot sources.
+
+Style capture and projection reject `labels_at` and non-default native
+`series_key` requests, including inherited ones.
 Capture rejects dynamic formatters and custom element callbacks without
 invoking them. Style scope retains its separate appearance-only grammar.
 

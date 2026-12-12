@@ -2162,12 +2162,8 @@ fn apply_label_defaults(rec: &mut LocalEditRecord, options: &super::PointLabels)
     }
 }
 
-fn point_layer_properties(layer: &PointLayer, ov: Option<&LocalEditRecord>) -> ElementProperties {
+pub(crate) fn point_layer_fields(layer: &PointLayer) -> Vec<ElementEditField> {
     use ElementEditField as F;
-    let mut rec = ov.cloned().unwrap_or_default();
-    rec.point_layer_color = layer.color;
-    rec.point_layer_radius = layer.radius;
-    rec.point_layer_alpha = layer.alpha;
     let mut supported = vec![
         F::Visible,
         F::TextLayout,
@@ -2175,7 +2171,7 @@ fn point_layer_properties(layer: &PointLayer, ov: Option<&LocalEditRecord>) -> E
         F::PointLayerRadius,
         F::PointLayerAlpha,
     ];
-    if let Some(options) = layer.get_point_labels() {
+    if layer.get_point_labels().is_some() {
         supported.extend([
             F::Text,
             F::TextStyle,
@@ -2189,15 +2185,25 @@ fn point_layer_properties(layer: &PointLayer, ov: Option<&LocalEditRecord>) -> E
             F::TextAnchor,
             F::TextOffset,
         ]);
+    }
+    sort_fields(&mut supported);
+    supported
+}
+
+fn point_layer_properties(layer: &PointLayer, ov: Option<&LocalEditRecord>) -> ElementProperties {
+    let mut rec = ov.cloned().unwrap_or_default();
+    rec.point_layer_color = layer.color;
+    rec.point_layer_radius = layer.radius;
+    rec.point_layer_alpha = layer.alpha;
+    if let Some(options) = layer.get_point_labels() {
         apply_label_defaults(&mut rec, options);
     }
     if rec.text_layout.is_none() {
         rec.text_layout.clone_from(&layer.label_layout);
     }
-    sort_fields(&mut supported);
     ElementProperties {
         label: "point layer".to_string(),
-        supported,
+        supported: point_layer_fields(layer),
         ambiguous: HashMap::new(),
         record: rec,
     }

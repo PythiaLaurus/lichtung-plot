@@ -12880,6 +12880,7 @@
                         "hue",
                         "series",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -13958,6 +13959,7 @@
                         "raincloud_hue_label",
                         "series",
                         "series_key",
+                        "labels_at",
                         "highlight_cells",
                         "bar_spacing",
                         "histogram_bins",
@@ -14945,6 +14947,7 @@
                         "hue",
                         "series",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -15933,6 +15936,7 @@
                         "hue",
                         "series",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -16525,6 +16529,7 @@
                         "color_label",
                         "raincloud_hue_label",
                         "series",
+                        "labels_at",
                         "highlight_cells",
                         "bar_spacing",
                         "histogram_bins",
@@ -17629,6 +17634,7 @@
                         "raincloud_hue_label",
                         "series",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -18668,6 +18674,7 @@
                         "raincloud_hue_label",
                         "series",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -19700,6 +19707,7 @@
                         "raincloud_hue_label",
                         "series",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -20302,6 +20310,7 @@
                         "hue",
                         "series",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -20919,6 +20928,7 @@
                         "hue",
                         "series",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -21518,6 +21528,7 @@
                         "hue",
                         "series",
                         "series_key",
+                        "labels_at",
                         "highlight_cells",
                         "bar_spacing",
                         "histogram_bins",
@@ -22118,6 +22129,7 @@
                         "hue",
                         "series",
                         "series_key",
+                        "labels_at",
                         "group",
                         "bar_spacing",
                         "histogram_bins",
@@ -22318,6 +22330,7 @@
                         "raincloud_hue_label",
                         "hue",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "histogram_bins",
@@ -22944,6 +22957,7 @@
                         "raincloud_hue_label",
                         "hue",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "histogram_bins",
@@ -23569,6 +23583,7 @@
                         "hue",
                         "series",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -24152,6 +24167,7 @@
                         "hue",
                         "series",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -24733,6 +24749,7 @@
                         "raincloud_hue_label",
                         "hue",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -25364,6 +25381,7 @@
                         "raincloud_hue_label",
                         "hue",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -25994,6 +26012,7 @@
                         "color_label",
                         "hue",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -26740,6 +26759,7 @@
                         "hue",
                         "series",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -27729,6 +27749,7 @@
                         "raincloud_hue_label",
                         "series",
                         "series_key",
+                        "labels_at",
                         "highlight_cells",
                         "bar_spacing",
                         "histogram_bins",
@@ -28730,6 +28751,7 @@
                         "raincloud_hue_label",
                         "series",
                         "series_key",
+                        "labels_at",
                         "highlight_cells",
                         "bar_spacing",
                         "histogram_bins",
@@ -28888,6 +28910,7 @@
                         "hue",
                         "series",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -29492,6 +29515,7 @@
                         "hue",
                         "series",
                         "series_key",
+                        "labels_at",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -30071,6 +30095,7 @@
                         "raincloud_hue_label",
                         "series",
                         "series_key",
+                        "labels_at",
                         "highlight_cells",
                         "bar_spacing",
                         "histogram_bins",
@@ -33847,6 +33872,9 @@
         },
         "labels": {
           "$ref": "#/$defs/Labels"
+        },
+        "labels_at": {
+          "$ref": "#/$defs/PointLabels"
         },
         "layer_draw_order": {
           "$ref": "#/$defs/Vec_LayerSlot"
@@ -42620,9 +42648,80 @@
       "required": [],
       "type": "object"
     },
+    "PointLabels": {
+      "additionalProperties": false,
+      "properties": {
+        "alpha": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "binding": {
+          "$ref": "#/$defs/String"
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        },
+        "layout": {
+          "$ref": "#/$defs/TextLayout"
+        },
+        "syntax": {
+          "$ref": "#/$defs/TextSyntax"
+        },
+        "value_type": {
+          "enum": [
+            "category",
+            "text_values"
+          ]
+        },
+        "values": {
+          "$ref": "#/$defs/VectorReference"
+        }
+      },
+      "required": [
+        "values"
+      ],
+      "type": "object"
+    },
     "PointLayerDeclarations": {
       "items": {
         "additionalProperties": false,
+        "allOf": [
+          {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "required": [
+                      "labels"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "labels_at"
+                    ]
+                  }
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "labels"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "labels_at"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
         "properties": {
           "alpha": {
             "$ref": "#/$defs/Option_f64"
@@ -42638,6 +42737,9 @@
           },
           "labels": {
             "$ref": "#/$defs/DataReference"
+          },
+          "labels_at": {
+            "$ref": "#/$defs/PointLabels"
           },
           "legend_label": {
             "$ref": "#/$defs/Option_Text"

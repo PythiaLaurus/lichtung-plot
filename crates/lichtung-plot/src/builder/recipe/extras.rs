@@ -804,6 +804,7 @@ const POINT_LAYER_FIELDS: &[grammar::Field] = &[
     grammar::role("x", true),
     grammar::role("y", true),
     grammar::role("labels", false),
+    grammar::custom("labels_at", false, super::point_labels::schema),
     grammar::optional::<Option<crate::Color>>("color"),
     grammar::optional::<Option<u32>>("radius"),
     grammar::optional::<Option<f64>>("alpha"),
@@ -863,7 +864,10 @@ pub(super) fn histogram_schema(ctx: &mut Schema) -> serde_json::Value {
 }
 pub(super) fn point_layers_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("PointLayerDeclarations", |ctx| {
-        grammar::array(grammar::group(ctx, POINT_LAYER_FIELDS))
+        grammar::array(grammar::with(
+            grammar::group(ctx, POINT_LAYER_FIELDS),
+            grammar::at_most_one(&["labels", "labels_at"]),
+        ))
     })
 }
 pub(super) fn bar_points_schema(ctx: &mut Schema) -> serde_json::Value {
@@ -1020,16 +1024,31 @@ fn read_point_layer(
     )?;
     let x = group.required("x", Numeric)?;
     let y = group.required("y", Numeric)?;
+    if group.fields.contains_key("labels") && group.fields.contains_key("labels_at") {
+        return Err(invalid(format!(
+            "{path}: labels and labels_at are mutually exclusive"
+        )));
+    }
     let labels = group.optional("labels", Category)?;
     let color = field(group.fields, "color", Some(None))?;
     let radius = field(group.fields, "radius", Some(None))?;
     let alpha = field(group.fields, "alpha", Some(None))?;
     let legend: Option<Text> = field(group.fields, "legend_label", Some(None))?;
     let layout = field(group.fields, "label_text_layout", Some(None))?;
+    let binding = group.binding().map(str::to_owned);
+    let labels_at = super::point_labels::read(
+        group.fields,
+        path,
+        &format!("{path}.rows"),
+        binding.as_deref(),
+        requirements,
+    )?;
     Ok(Box::new(move |r| {
         let mut layer = PointLayer::new(x.numeric(r)?, y.numeric(r)?);
         if let Some(labels) = labels {
             layer = layer.labels(labels.category(r)?);
+        } else if let Some(labels) = labels_at {
+            layer = labels.apply(r, |values, options| layer.labels_at(values, options))?;
         }
         if let Some(color) = color {
             layer = layer.color(color);
@@ -1062,7 +1081,12 @@ fn capture_point_layer(layer: &PointLayer, capture: &mut Capture, path: &str) ->
             "y",
             capture.numeric(layer.y_values(), "points_y", &format!("{path}.y"))?,
         );
-        if let Some(labels) = layer.literal_labels() {
+        if let Some(labels) = layer.bound_labels() {
+            fields.insert(
+                "labels_at",
+                super::point_labels::capture(labels, capture, path, "points_labels_at")?,
+            );
+        } else if let Some(labels) = layer.literal_labels() {
             fields.insert(
                 "labels",
                 capture.category(labels, "point_labels", &format!("{path}.labels"))?,

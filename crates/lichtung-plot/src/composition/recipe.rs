@@ -701,11 +701,6 @@ fn validate_element_snapshot_portability(
                 recipe.check_warnings()?;
             }
             crate::elements::LayerDeclaration::Points(snapshot) => {
-                if snapshot.layer.bound_labels().is_some() {
-                    return Err(invalid(format!(
-                        "{path}: labels_at cannot be represented in a recipe"
-                    )));
-                }
                 if let Some(text) = snapshot.layer.legend_content() {
                     text.validate_content("point layer legend label")?;
                 }

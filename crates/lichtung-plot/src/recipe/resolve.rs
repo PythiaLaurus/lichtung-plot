@@ -499,6 +499,7 @@ impl<'a> Resolver<'a> {
                 requirement.value_type,
                 BindingValueType::Numeric
                     | BindingValueType::Category
+                    | BindingValueType::TextValues
                     | BindingValueType::Boolean
                     | BindingValueType::NumericVariables
             ) {
@@ -724,6 +725,16 @@ impl<'a> Resolver<'a> {
             return Ok(expanded.row_scoped());
         }
         Ok(values)
+    }
+
+    pub(crate) fn text_values(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<crate::data::TextValues> {
+        self.vector(reference, |column, name, _| match column {
+            super::bindings::Column::TextValues(values) => Ok(values.clone().with_value_name(name)),
+            _ => Err(invalid("native text_values requires a TextValues binding")),
+        })
     }
 
     pub(crate) fn key_category(&mut self, reference: &DataReference) -> Result<CategoryValues> {

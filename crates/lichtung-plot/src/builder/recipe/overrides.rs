@@ -6361,16 +6361,12 @@ pub(crate) fn apply_element_overrides(
                     .position(|&s| s == *slot)
                 {
                     let pl = &staged_desc.payload.point_layers[pos];
-                    let allowed = vec![
-                        ElementEditField::Visible,
-                        ElementEditField::TextLayout,
-                        ElementEditField::PointLayerColor,
-                        ElementEditField::PointLayerRadius,
-                        ElementEditField::PointLayerAlpha,
+                    let mut allowed = crate::elements::ops::point_layer_fields(pl);
+                    allowed.extend([
                         ElementEditField::PointColor,
                         ElementEditField::PointSize,
                         ElementEditField::Opacity,
-                    ];
+                    ]);
                     (
                         TargetKind::PointLayer { vec_idx: pos },
                         pl.identity.clone(),

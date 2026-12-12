@@ -1,6 +1,7 @@
 use crate::{
     data::{DataPayload, DataRole, KeyValues, MemberAddress, SourceRows, TextValues},
     elements::{ElementQuery, ElementRef, ElementRole, LayerSlot, PointLabels},
+    recipe::{BindingValueType, Bindings, RecipeFigure},
     CategoryValues, Color, NumericValues, Plot, Result, Text, TextSyntax,
 };
 
@@ -51,7 +52,17 @@ fn binding_keeps_original_strings_and_typed_declarations() -> Result<()> {
     );
     let values = element.values(DataRole::Labels)?;
     assert_eq!(values.source_rows().unwrap().get(2), Some(4));
-    assert!(plot.get_recipe().is_err());
+    let recipe = plot.get_recipe()?;
+    assert!(recipe.style().is_err());
+    let input = recipe
+        .bindings()
+        .iter()
+        .find(|b| b.name() == "labels_at")
+        .unwrap();
+    assert_eq!(
+        input.requirements()[0].value_type(),
+        BindingValueType::Category
+    );
     assert!(plot
         .get_recipe_with_scope(crate::recipe::PlotRecipeScope::Style)
         .is_err());
@@ -82,6 +93,68 @@ fn binding_keeps_original_strings_and_typed_declarations() -> Result<()> {
         element.category(DataRole::Labels)?.get(0),
         Some(Some("x_1"))
     );
+    Ok(())
+}
+
+#[test]
+fn native_label_input_requires_a_real_vector_and_keeps_the_selected_field() -> Result<()> {
+    use crate::{
+        data::{LabelValues, RawKey},
+        recipe::BindingSelector,
+    };
+    let options = PointLabels::default().syntax(TextSyntax::Math);
+    let plot = base()?.labels_at(
+        [Text::new("a"), Text::new("b"), Text::new("c")],
+        options.clone(),
+    )?;
+    let mut recipe = plot.get_recipe()?;
+    let inputs = || -> Result<_> {
+        Bindings::new()
+            .bind("x", NumericValues::new("x", [0., 1.]))?
+            .bind("y", NumericValues::new("y", [2., 1.]))?
+            .bind("source_rows", SourceRows::new([4, 93])?)
+    };
+    for binding in [
+        inputs()?,
+        inputs()?.bind("labels_at", CategoryValues::new("t", ["a", "b"])?)?,
+        inputs()?.bind("labels_at", TextValues::new("t", [Text::new("short")])?)?,
+        inputs()?.bind(
+            "labels_at",
+            TextValues::new("t", [Text::new("ok"), Text::math(r"\bad")])?,
+        )?,
+    ] {
+        let err = recipe.check_with(&binding).unwrap_err();
+        assert!(err.to_string().contains("plot.labels_at.values"), "{err}");
+    }
+    let key = RawKey::from(12);
+    recipe.set_selector("plot.labels_at.values", BindingSelector::Key(key.clone()))?;
+    let values = TextValues::nullable("t", [None, Some(Text::new(r"\bad"))])?;
+    let table = Bindings::new().bind(key.clone(), LabelValues::Text(values.clone()))?;
+    let RecipeFigure::Scatter(rebuilt) =
+        recipe.build_with(&inputs()?.bind("labels_at", &table)?)?
+    else {
+        panic!("expected scatter")
+    };
+    let snapshot = rebuilt.read_element(&labels(&rebuilt, LayerSlot::Primary)?)?;
+    assert_eq!(
+        snapshot.get_element().unwrap().get_point_labels(),
+        Some(&options)
+    );
+    let original = snapshot.values(DataRole::Labels)?;
+    let DataPayload::TextValues(actual) = original.value() else {
+        panic!("missing native input")
+    };
+    assert_eq!(actual.field_key(), Some(&key));
+    assert_eq!(actual.get(1), values.get(1));
+    assert_eq!(actual.is_valid(0), Some(false));
+    let recaptured = rebuilt.get_recipe()?;
+    let role = recaptured
+        .bindings()
+        .iter()
+        .flat_map(crate::recipe::BindingInfo::requirements)
+        .find(|r| r.role() == "plot.labels_at.values")
+        .unwrap();
+    assert_eq!(role.selector(), &BindingSelector::Key(key));
     Ok(())
 }
 
@@ -183,6 +256,36 @@ fn rich_edits_pick_and_replay_with_the_original_identity() -> Result<()> {
             ElementEdit::text_offset((24., 26.))?,
         ],
     )?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("labels.toml");
+    plot.recipe(&path)?;
+    let source = std::fs::read_to_string(&path)?;
+    assert!(!source.contains("x_0") && !source.contains("$x_2$"));
+    let recipe = crate::recipe::Recipe::read(&path)?;
+    let inputs = |rows| -> Result<_> {
+        Bindings::new()
+            .bind("x", NumericValues::new("x", [2., 0., 1.]))?
+            .bind("y", NumericValues::new("y", [0., 2., 1.]))?
+            .bind("source_rows", SourceRows::new(rows)?)?
+            .bind(
+                "labels_at",
+                TextValues::nullable(
+                    "t",
+                    [
+                        Some(Text::new("$x_2$")),
+                        Some(Text::math("x_3").alt_text("rebound")),
+                        None,
+                    ],
+                )?,
+            )
+    };
+    let err = recipe.check_with(&inputs([4, 99, 93])?).unwrap_err();
+    assert!(err.to_string().contains("row_id 71"), "{err}");
+    let RecipeFigure::Scatter(plot) = recipe.build_with(&inputs([4, 71, 93])?)? else {
+        panic!("expected scatter")
+    };
+    let reference = labels(&plot, LayerSlot::Primary)?;
+    let first = reference.row_id(71);
     let frame = plot.render_for_picking()?;
     let display = svg(frame.output())?;
     assert!(display.contains("aria-label=\"new\"") && !display.contains(r"\frac"));
@@ -225,7 +328,7 @@ fn rich_edits_pick_and_replay_with_the_original_identity() -> Result<()> {
         )?
         .iter()
         .any(|h| h.element().and_then(|el| el.reference()) == Some(&first)));
-    let piece = frame.output().drawn_element(&reference.row_slot(0))?;
+    let piece = frame.output().drawn_element(&reference.row_slot(1))?;
     assert_eq!(piece.role(), ElementRole::DataLabel);
     let replay = Plot::drawing().size(500, 320).add(piece)?.render()?;
     assert!(svg(&replay)?.contains("aria-label=\"new\""));
@@ -233,10 +336,10 @@ fn rich_edits_pick_and_replay_with_the_original_identity() -> Result<()> {
         [first.clone()],
         [ElementEdit::clear(ElementEditField::Text)],
     )?;
-    assert!(svg(&restored.render()?)?.contains("aria-label=\"old\""));
+    assert!(svg(&restored.render()?)?.contains("aria-label=\"rebound\""));
     assert!(svg(&old)?.contains("aria-label=\"old\""));
     let hidden = restored.edit_elements([first], [ElementEdit::visible(false)])?;
-    assert!(!svg(&hidden.render()?)?.contains("aria-label=\"old\""));
+    assert!(!svg(&hidden.render()?)?.contains("aria-label=\"rebound\""));
     Ok(())
 }
 
@@ -300,6 +403,37 @@ fn overlay_and_facets_keep_selected_slots_and_local_edits() -> Result<()> {
         [last.clone()],
         [ElementEdit::text(Text::math("z_2").alt_text("overlay"))],
     )?;
+    let recipe = over.get_recipe()?;
+    assert!(recipe.style().is_err());
+    let x = NumericValues::new("x", [2., 0., 1.]);
+    let y = NumericValues::new("y", [0., 2., 1.]);
+    let ids = SourceRows::new([4, 71, 93])?;
+    let inputs = Bindings::new()
+        .bind("x", &x)?
+        .bind("y", &y)?
+        .bind("source_rows", &ids)?
+        .bind("layer_0_x", &x)?
+        .bind("layer_0_y", &y)?
+        .bind("layer_0_source_rows", &ids)?
+        .bind(
+            "layer_0_facet_column",
+            CategoryValues::new("group", ["a", "a", "b"])?,
+        )?
+        .bind(
+            "layer_0_labels_at",
+            CategoryValues::new("eq", ["u_0", "v_1", "w_2"])?,
+        )?;
+    let RecipeFigure::Scatter(over) = recipe.build_with(&inputs)? else {
+        panic!("expected scatter")
+    };
+    let child = labels(&over, LayerSlot::Added(0))?;
+    assert_eq!(
+        over.read_element(&child)?
+            .category(DataRole::Labels)?
+            .get(0),
+        Some(Some("u_0"))
+    );
+    let last = child.row_id(4);
     let frame = over.render_for_picking()?;
     assert!(svg(frame.output())?.contains("aria-label=\"overlay\""));
     assert_eq!(

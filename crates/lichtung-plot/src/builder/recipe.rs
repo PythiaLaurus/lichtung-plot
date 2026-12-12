@@ -32,6 +32,7 @@ mod extras;
 mod matrix_numbers;
 mod opacity;
 pub(crate) mod overrides;
+mod point_labels;
 mod significance;
 pub(crate) mod style;
 
@@ -310,6 +311,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("hue", false, CategoryRequest::schema),
     grammar::custom("series", false, CategoryRequest::schema),
     grammar::optional::<LayerKey>("series_key"),
+    grammar::custom("labels_at", false, point_labels::schema),
     grammar::custom("group", false, CategoryRequest::schema),
     grammar::role("highlight_cells", false),
     grammar::optional::<BarSpacing>("bar_spacing"),
@@ -628,6 +630,8 @@ impl Blueprint {
             read_format(fields, "fill_alpha_label_format")?.map(std::sync::Arc::new),
         ];
         let matrix_tick_formats = matrix_numbers::read(fields.get(matrix_numbers::FIELD), false)?;
+        let labels_at =
+            point_labels::read(fields, path, &domain, binding.as_deref(), requirements)?;
         let additional = extras::read(
             kind,
             mode,
@@ -729,6 +733,11 @@ impl Blueprint {
                         ))
                     })
                     .transpose()?;
+                if let Some(labels) = labels_at {
+                    labels.apply(resolver, |values, options| {
+                        description.bind_point_labels(values, options)
+                    })?;
+                }
                 additional(description, resolver)?;
                 apply_v04(description, resolver)
             },
@@ -1419,11 +1428,6 @@ impl PlotDescription {
         path: &str,
         key_from_overlay: bool,
     ) -> Result<Value> {
-        if self.has_bound_labels() {
-            return Err(invalid(format!(
-                "{path}: labels_at cannot be represented in a recipe"
-            )));
-        }
         self.validate_recipe_text()?;
         context.begin_plot();
         let payload = &self.payload;
@@ -1703,6 +1707,12 @@ impl PlotDescription {
             &payload.estimate_labels,
             &false,
         );
+        if let Some(labels) = &payload.point_labels {
+            fields.insert(
+                "labels_at",
+                point_labels::capture(labels, context, path, "labels_at")?,
+            );
+        }
         extras::capture(self, context, path, &mut fields)?;
         overrides::capture_plot_v04(self, context, path, &mut fields)?;
         let axes = encode_axes(&payload.axes)?;

@@ -106,6 +106,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (kind == PlotKind::Qq, &["qq_line"]),
         (kind == PlotKind::Raincloud, &["raincloud_hue_label"]),
         (kind == PlotKind::Line, &["band", "point_layers"]),
+        (kind == PlotKind::Scatter, &["labels_at"]),
         (kind == PlotKind::Regression, &["regression_band"]),
         (kind == PlotKind::LinePath, &["line_path_style"]),
         (kind == PlotKind::Matrix, &[super::matrix_numbers::FIELD]),

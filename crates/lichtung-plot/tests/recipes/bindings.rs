@@ -297,6 +297,79 @@ fn pending_and_raw_keys_are_distinct_from_logical_positions_and_recoverable() {
 }
 
 #[test]
+fn file_labels_keep_string_selection_and_report_errors_at_original_ids() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        data::MemberAddress,
+        elements::{ElementQuery, ElementRole, PointLabels},
+        recipe::BindingValueType,
+        text::TextLayout,
+        Color, TextSyntax,
+    };
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("labels.toml");
+    let table = dir.path().join("data.csv");
+    std::fs::write(
+        &path,
+        r#"
+recipe_version="0.5.0"
+[bindings.data]
+path="data.csv"
+schema={eq="string"}
+null_values={eq=["NA"]}
+[plot]
+kind="scatter"
+binding="data"
+input.xy={x="x",y="y"}
+source_rows="id"
+labels_at={values="eq",syntax="math",alpha=0.0,color='#123456',layout={}}
+"#,
+    )?;
+    let recipe = Recipe::read(&path)?;
+    std::fs::write(&table, "x,y,id,eq\n1,2,71,x_1\n2,1,93,NA\n")?;
+    let RecipeFigure::Scatter(plot) = recipe.build()? else {
+        panic!("expected scatter")
+    };
+    let root = plot.element_ref(ElementQuery::root())?;
+    let labels = plot.element_ref(ElementQuery::children(&root).role(ElementRole::DataLabel))?;
+    let snapshot = plot.read_element(&labels)?;
+    let options = PointLabels::default()
+        .layout(TextLayout::default())
+        .alpha(0.)?
+        .color(Color::rgb(18, 52, 86))
+        .syntax(TextSyntax::Math);
+    assert_eq!(
+        snapshot.get_element().unwrap().get_point_labels(),
+        Some(&options)
+    );
+    let values = plot.data(DataRole::Labels)?.category()?;
+    assert_eq!(values.iter().collect::<Vec<_>>(), [Some("x_1"), None]);
+    let captured = plot.recipe(&path)?;
+    assert_eq!(captured.bindings().len(), 1);
+    let input = captured.bindings()[0]
+        .requirements()
+        .iter()
+        .find(|r| r.role() == "plot.labels_at.values")
+        .unwrap();
+    assert_eq!(input.selector(), &BindingSelector::Key("eq".into()));
+    assert_eq!(input.value_type(), BindingValueType::Category);
+    assert!(!std::fs::read_to_string(&path)?.contains("x_1"));
+    let mut rebound = Recipe::read(&path)?;
+    rebound.set_binding_source("data", BindingSource::file(&table))?;
+    std::fs::write(&table, "x,y,id,eq\n1,2,93,α+\\bad\n2,1,71,x_2\n")?;
+    let err = rebound.check().unwrap_err();
+    let context = err.diagnostic().unwrap().context();
+    assert_eq!(context.role(), Some(DataRole::Labels));
+    assert_eq!(context.member(), Some(&MemberAddress::RowId(93)));
+    assert_eq!(context.span().unwrap().start(), 3);
+    assert!(err.to_string().contains("plot.labels_at.values"), "{err}");
+    assert_eq!(values.get(0), Some(Some("x_1")));
+    std::fs::write(&table, "x,y,id,eq\n1,2,93,x_3\n2,1,71,x_2\n")?;
+    rebound.check()?;
+    Ok(())
+}
+
+#[test]
 fn text_precision_and_json_integer_zero_preserve_role_semantics() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();

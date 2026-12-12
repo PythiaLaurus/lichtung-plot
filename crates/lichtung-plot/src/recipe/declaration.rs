@@ -17,6 +17,8 @@ pub enum BindingValueType {
     Numeric,
     /// Exact categorical values.
     Category,
+    /// Nullable native Text declarations, supplied without string conversion.
+    TextValues,
     /// Exact original keys of an explicitly keyed relation.
     Key,
     /// Exact integer positions addressing a generated column dimension.

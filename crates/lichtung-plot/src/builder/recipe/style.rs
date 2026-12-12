@@ -829,7 +829,7 @@ fn project_fixed_channels(
 
 // Full-to-Style projection runs on declarations, before their bindings exist.
 // A supplied attachment key replaces the source's native request, even for Auto.
-fn check_series_keys(plot: &Item, key_from_overlay: bool) -> Result<()> {
+fn check_style_sources(plot: &Item, key_from_overlay: bool) -> Result<()> {
     if !key_from_overlay
         && plot
             .get("series_key")
@@ -839,10 +839,19 @@ fn check_series_keys(plot: &Item, key_from_overlay: bool) -> Result<()> {
             "series_key cannot be represented in a style recipe",
         ));
     }
+    if plot.get("labels_at").is_some()
+        || plot
+            .get("point_layers")
+            .map(array_items)
+            .transpose()?
+            .is_some_and(|mut layers| layers.any(|layer| layer.get("labels_at").is_some()))
+    {
+        return Err(invalid("labels_at cannot be represented in a style recipe"));
+    }
     if let Some(layers) = plot.get("added_layers") {
         for layer in array_items(layers)? {
             if let Some(source) = layer.get("plot") {
-                check_series_keys(source, layer.get("layer_key").is_some())?;
+                check_style_sources(source, layer.get("layer_key").is_some())?;
             }
         }
     }
@@ -857,7 +866,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
     if is_style(item) {
         return Ok(project_existing_style(item, parent, root)?.into());
     }
-    check_series_keys(item, false)?;
+    check_style_sources(item, false)?;
     let source = item
         .as_table_like()
         .ok_or_else(|| invalid("expected a Plot declaration"))?;

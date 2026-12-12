@@ -4,7 +4,10 @@
 use std::{cell::OnceCell, collections::HashSet, marker::PhantomData, rc::Rc};
 
 use crate::{
-    data::{BindingSelector, DataSourceInfo, DataSourceRef, RawKey, RawKeyValues, SourceRows},
+    data::{
+        BindingSelector, DataSourceInfo, DataSourceRef, LabelValues, RawKey, RawKeyValues,
+        SourceRows, TextValues,
+    },
     BooleanValues, CategoryValues, NumericValues, Result,
 };
 
@@ -290,6 +293,7 @@ impl TextType {
 pub(super) enum Column {
     Numeric(NumericValues),
     Category(CategoryValues),
+    TextValues(TextValues),
     Boolean(BooleanValues),
     Rows(SourceRows),
     SignificanceTargets(std::sync::Arc<[crate::elements::SignificanceTarget]>),
@@ -335,9 +339,25 @@ macro_rules! direct_inputs {
 direct_inputs!(
     NumericValues => numeric, Numeric,
     CategoryValues => category, Category,
+    TextValues => text_values, TextValues,
     BooleanValues => boolean, Boolean,
     SourceRows => rows, Rows,
 );
+
+impl BindingInput for LabelValues {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        match self {
+            Self::Strings(values) => values.binding_object(),
+            Self::Text(values) => values.binding_object(),
+        }
+    }
+}
+
+impl BindingInput for &LabelValues {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        (*self).binding_object()
+    }
+}
 
 macro_rules! typed_columns {
     ($($type:ty=>$method:ident,$variant:ident),+ $(,)?)=>{$(
@@ -1385,6 +1405,7 @@ impl Column {
     pub(super) fn len(&self) -> usize {
         match self {
             Self::Numeric(values) => values.len(),
+            Self::TextValues(values) => values.len(),
             Self::Category(values) | Self::Text { values, .. } => values.len(),
             Self::Boolean(values) => values.len(),
             Self::Rows(values) => values.len(),
@@ -1398,6 +1419,7 @@ impl Column {
     pub(super) fn name(&self) -> &str {
         match self {
             Self::Numeric(values) => values.name(),
+            Self::TextValues(values) => values.name(),
             Self::Category(values) | Self::Text { values, .. } => values.original_name(),
             Self::Boolean(values) => values.name(),
             Self::Rows(_) => "row_id",
