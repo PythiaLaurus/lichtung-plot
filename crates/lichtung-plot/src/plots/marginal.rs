@@ -721,10 +721,7 @@ pub(crate) fn measure(
         .axes
         .coordinate()
         .ok_or_else(|| Error::Render("Marginal axes missing".into()))?;
-    let labels = [
-        axes.copy_label(registered, 0)?,
-        axes.copy_label(registered, 1)?,
-    ];
+    let labels = [axes.copy_label(0)?, axes.copy_label(1)?];
     let specs = [chart.x_axis_spec(), chart.y_axis_spec()];
     let numeric = registered.axis_numeric_binding(context.operation)?;
     // The old temporary specs had these already selected limits. Keep the
@@ -1087,7 +1084,11 @@ pub(crate) fn measure(
         crate::orchestrator::registration::guide_descriptor(Some(context.registered))?,
     );
     result.axes = Some(result.layout.measure_axes_with_inputs(
-        theme,
+        &theme.with_text_projection(
+            context.registered,
+            &result.layout,
+            context.assignment.local.dimensions,
+        ),
         context.fit_scope(),
         std::array::from_fn(|side| {
             let mut input = assigned[side].semantic_inputs();

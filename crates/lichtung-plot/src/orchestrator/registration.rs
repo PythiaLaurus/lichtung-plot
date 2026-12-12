@@ -6,9 +6,9 @@ mod axes;
 mod colors;
 mod policy;
 pub(crate) use axes::{
-    axis_label, prepare_axis_labels, prepare_axis_source, AxisIntentRef, AxisSlot,
-    AxisSourceWitness, AxisSpace, BaseAxisRef, DisplayExtent, ExactTicksRef, MarginalStrip,
-    PreparedAxes, PreparedAxesOwner, PreparedAxisSource, PreparedCategorySource,
+    prepare_axis_labels, prepare_axis_source, AxisIntentRef, AxisSlot, AxisSourceWitness,
+    AxisSpace, BaseAxisRef, DisplayExtent, ExactTicksRef, MarginalStrip, PreparedAxes,
+    PreparedAxesOwner, PreparedAxisSource, PreparedCategorySource,
 };
 pub(crate) use colors::{CategoricalBinding, CategoricalDomainSource};
 pub(crate) use policy::{ContinuousMaterialization, GutterOwner, PlotScopePolicy};

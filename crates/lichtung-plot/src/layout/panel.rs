@@ -32,6 +32,7 @@ mod projection;
 mod range_ticks;
 mod semantics;
 mod sources;
+mod titles;
 pub(crate) use semantics::{
     range_policies, AxisSemanticInputs, CoordinateLayoutInputs, RangePolicy, RangeProvenance,
 };

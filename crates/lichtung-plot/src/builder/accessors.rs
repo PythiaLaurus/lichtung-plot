@@ -1714,6 +1714,8 @@ impl PlotDescription {
             (&self.title, "plot title"),
             (&self.subtitle, "plot subtitle"),
             (&payload.caption, "plot caption"),
+            (&payload.x_label, "x-axis title"),
+            (&payload.y_label, "y-axis title"),
         ] {
             if value.is_provided() {
                 if literal_prose {
@@ -1724,8 +1726,6 @@ impl PlotDescription {
             }
         }
         for (value, role) in [
-            (&payload.x_label, "x-axis title"),
-            (&payload.y_label, "y-axis title"),
             (&payload.color_label, "color guide title"),
             (&payload.raincloud_hue_label, "raincloud hue guide title"),
             (&payload.point_size_label, "point-size guide title"),
@@ -1753,7 +1753,11 @@ impl PlotDescription {
             )
         {
             if let Some(text) = &options.label {
-                visit(text, role)?;
+                if literal_prose {
+                    visit(text, role)?;
+                } else {
+                    text.validate_content(role)?;
+                }
             }
         }
         for layer in &payload.point_layers {
@@ -1900,7 +1904,7 @@ impl PlotDescription {
             ])
         {
             *target = if let Some(text) = authored {
-                text.required_source("axis title")?;
+                text.validate_content("axis title")?;
                 Some(text.try_copy()?)
             } else {
                 source

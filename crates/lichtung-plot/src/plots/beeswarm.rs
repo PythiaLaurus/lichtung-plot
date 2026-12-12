@@ -635,7 +635,7 @@ pub(crate) fn measure(
     let layout = Layout {
         projection,
         x_axis: crate::layout::Axis {
-            label: axes.copy_label(context.registered, 0)?,
+            label: axes.copy_label(0)?,
             ticks: x.ticks,
             minor_ticks: Vec::new(),
             tick_labels_visible: true,
@@ -652,7 +652,7 @@ pub(crate) fn measure(
             assigned_cells: None,
         },
         y_axis: crate::layout::Axis {
-            label: axes.copy_label(context.registered, 1)?,
+            label: axes.copy_label(1)?,
             ticks,
             minor_ticks: Vec::new(),
             tick_labels_visible: crate::orchestrator::registration::axis_tick_labels_visible(
@@ -796,7 +796,11 @@ pub(crate) fn measure(
             |level| crate::data::source::copy_source_string(level),
         ))?);
     result.axes = Some(result.layout.measure_axes_with_inputs(
-        theme,
+        &theme.with_text_projection(
+            context.registered,
+            &result.layout,
+            context.assignment.local.dimensions,
+        ),
         context.fit_scope(),
         context.semantic_inputs(crate::orchestrator::assignment::AxisPairScope::Pair)?,
         || crate::layout::CoordinateLayoutInputs::new(theme),

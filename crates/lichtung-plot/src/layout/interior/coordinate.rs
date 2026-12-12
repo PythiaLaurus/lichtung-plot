@@ -8,6 +8,35 @@ use crate::layout::{Axis, AxisSide, CoordinateLayoutInputs, Layout, Projection};
 use crate::spec::{AxisDomain, PlotMeasureContext, PlotRenderResult};
 use crate::Error;
 
+/// A single panel owns a primary pair, except for Matrix (per-variable
+/// axes) and Heatmap (its cell tracks account for the primary titles).
+pub(super) fn title_minima(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+) -> crate::Result<(f64, f64)> {
+    use crate::orchestrator::coordinates_extras::titles;
+    let mut spans = [0_f64; 2];
+    let mut plain = [0_f64; 2];
+    if let Some(axes) = registered
+        .axes
+        .coordinate()
+        .filter(|_| registered.source.kind() != crate::plots::PlotKind::Heatmap)
+    {
+        for (side, span) in spans.iter_mut().enumerate() {
+            if let Some(text) = axes.label(side) {
+                let hard = Axis::title_minimum(theme, text, side == 1)?;
+                if titles::default_literal(Some(text)) {
+                    plain[side] = hard;
+                } else {
+                    *span = hard;
+                }
+            }
+        }
+    }
+    let [width, height] = titles::minimum(registered, theme, spans)?;
+    Ok((width.max(plain[0]), height.max(plain[1])))
+}
+
 /// Foundational axis text contributes hard requirements independently from
 /// the prepared mark and annotation intrinsics of each family.
 #[derive(Debug)]
@@ -74,11 +103,7 @@ impl Intrinsics {
                 "prepared panel intrinsic numeric context changed".into(),
             ));
         }
-        if summary.titles.each_ref().map(Option::as_ref)
-            != [
-                axes.label(input.registered, 0),
-                axes.label(input.registered, 1),
-            ]
+        if summary.titles.each_ref().map(Option::as_ref) != [axes.label(0), axes.label(1)]
             || !summary.standard.matches(theme)?
         {
             return Err(Error::Render(
@@ -117,26 +142,13 @@ impl Intrinsics {
         ];
         let _ = diagnostic_scope;
         let standard = CoordinateLayoutInputs::new(theme)?;
+        let titles = title_minima(input.registered, theme)?;
         let mut minimum_body = (
-            crate::layout::canvas::MINIMUM_PANEL_SPAN,
-            crate::layout::canvas::MINIMUM_PANEL_SPAN,
+            crate::layout::canvas::MINIMUM_PANEL_SPAN.max(titles.0),
+            crate::layout::canvas::MINIMUM_PANEL_SPAN.max(titles.1),
         );
         let mut without_y_categories = minimum_body.1;
         for side in 0..2 {
-            if let Some(label) = axes.label(input.registered, side) {
-                let (hard, _) = fit::intrinsic_widths(
-                    theme,
-                    label.as_str(),
-                    label.appearance(&standard.axis_title),
-                    "standard panel axis title intrinsic",
-                )?;
-                if side == 0 {
-                    minimum_body.0 = minimum_body.0.max(hard);
-                } else {
-                    minimum_body.1 = minimum_body.1.max(hard);
-                    without_y_categories = minimum_body.1;
-                }
-            }
             let appearance = theme.tick_text_appearance(if side == 0 {
                 AxisSide::Bottom
             } else {
@@ -234,10 +246,7 @@ impl Intrinsics {
         }
         Ok(Self {
             standard,
-            titles: [
-                axes.copy_label(input.registered, 0)?,
-                axes.copy_label(input.registered, 1)?,
-            ],
+            titles: [axes.copy_label(0)?, axes.copy_label(1)?],
             formats: pair.map(|axis| {
                 axis.authored()
                     .expect("coordinate authored intent")
@@ -390,12 +399,11 @@ impl InteriorRoute {
             .numeric_owner
             .original_facet
             .as_ref();
-        let (horiz_spec, horiz_label, horiz_visible, horiz_touched) =
+        let (horiz_spec, _, horiz_visible, horiz_touched) =
             source.effective_primary_axis_spec(0, orig_facet, &panel_path);
-        let (vert_spec, vert_label, vert_visible, vert_touched) =
+        let (vert_spec, _, vert_visible, vert_touched) =
             source.effective_primary_axis_spec(1, orig_facet, &panel_path);
         let eff_specs = [horiz_spec, vert_spec];
-        let eff_labels = [horiz_label, vert_label];
         let eff_visible = [horiz_visible, vert_visible];
         let eff_touched = [horiz_touched, vert_touched];
         let forest_log10 = source.kind() == crate::plots::PlotKind::Forest
@@ -467,7 +475,11 @@ impl InteriorRoute {
                     Vec::new()
                 };
                 let assigned = assigned[side];
-                let authored_override = eff_touched[side].then_some(&eff_specs[side]);
+                // A title-only edit must not replace the prepared tick source
+                // (including the raw-to-display projection of exact ticks).
+                let authored_override = eff_touched[side]
+                    .then_some(&eff_specs[side])
+                    .filter(|spec| Some(*spec) != base.authored());
                 let has_exact_ticks = if let Some(ov) = authored_override {
                     ov.exact_ticks.is_some()
                 } else {
@@ -582,20 +594,13 @@ impl InteriorRoute {
                 } else {
                     Vec::new()
                 };
-                let axis_label = if !eff_visible[side] {
-                    None
-                } else if let Some(ov_lbl) = &eff_labels[side] {
-                    Some(ov_lbl.clone())
-                } else {
-                    inputs.copy_label(context.registered, side)?
-                };
                 let axis_ticks = if eff_visible[side] {
                     ticks.ticks
                 } else {
                     Vec::new()
                 };
                 Ok(Axis {
-                    label: axis_label,
+                    label: inputs.copy_label(side)?,
                     ticks: axis_ticks,
                     minor_ticks,
                     tick_labels_visible,
@@ -617,7 +622,11 @@ impl InteriorRoute {
             y_axis,
         };
         let frozen = layout.measure_axes_with_inputs(
-            request,
+            &request.with_text_projection(
+                context.registered,
+                &layout,
+                context.assignment.local.dimensions,
+            ),
             context.fit_scope(),
             std::array::from_fn(|side| {
                 let mut input = assigned[side].semantic_inputs();

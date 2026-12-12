@@ -310,9 +310,9 @@ pub(crate) fn measure(
         .numeric_owner
         .original_facet
         .as_ref();
-    let (horiz_spec, horiz_label, horiz_visible, _) =
+    let (horiz_spec, _, horiz_visible, _) =
         source.effective_primary_axis_spec(0, orig_facet, &panel_path);
-    let (vert_spec, vert_label, vert_visible, _) =
+    let (vert_spec, _, vert_visible, _) =
         source.effective_primary_axis_spec(1, orig_facet, &panel_path);
     let show_x = show_x && horiz_visible;
     let show_y = show_y && vert_visible;
@@ -413,7 +413,7 @@ pub(crate) fn measure(
                     layout.x_axis.source = ticks.source;
                 }
             }
-            layout.x_axis.label = horiz_label;
+            layout.x_axis.label = context.registered.axes.copy_label(0)?;
         } else {
             layout.x_axis.ticks.clear();
             layout.x_axis.label = None;
@@ -460,13 +460,17 @@ pub(crate) fn measure(
                     layout.y_axis.source = ticks.source;
                 }
             }
-            layout.y_axis.label = vert_label;
+            layout.y_axis.label = context.registered.axes.copy_label(1)?;
         } else {
             layout.y_axis.ticks.clear();
             layout.y_axis.label = None;
         }
         let axes = layout.measure_axes(
-            request,
+            &request.with_text_projection(
+                context.registered,
+                &layout,
+                context.assignment.local.dimensions,
+            ),
             context.fit_scope(),
             std::array::from_fn(|side| {
                 let mut input = assigned[side].semantic_inputs();

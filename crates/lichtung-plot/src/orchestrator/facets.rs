@@ -348,12 +348,6 @@ impl OwnedFacetPlan {
         let selectors = data::facet_selectors(source)?;
         let [horizontal_axis_label, vertical_axis_label] =
             super::registration::prepare_axis_labels(root.plot(&topology.shared_titles_from)?)?;
-        for registered in &root.plots {
-            registered.axes.retain_axis_labels([
-                horizontal_axis_label.as_ref(),
-                vertical_axis_label.as_ref(),
-            ])?;
-        }
         let mut canvas_layout = planning::canvas_layout(
             source,
             measurement.measurement_size,

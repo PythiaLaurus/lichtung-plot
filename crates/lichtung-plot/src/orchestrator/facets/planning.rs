@@ -93,36 +93,68 @@ pub(super) fn shared_axis_requirements(
 ) -> Result<[f64; 4], crate::layout::fit::PlanError> {
     let mut insets = [0.0; 4];
 
-    for (source, span, index, role) in [
-        (horizontal, panel.width(), 2, AddressRole::AxisBottom),
-        (vertical, panel.height(), 0, AddressRole::AxisLeft),
+    for (source, side, index) in [
+        (horizontal, crate::layout::AxisSide::Bottom, 2),
+        (vertical, crate::layout::AxisSide::Left, 0),
     ] {
         if let Some(source) = source {
-            let appearance = source.appearance(&theme.typography.axes.axis_title);
-            let lengths = theme.axes.get_spacing().lengths(
-                theme.typography.axes.tick_label.get_font_size(),
-                appearance.theme.get_font_size(),
-            )?;
-            let gap = if index == 2 {
-                &lengths.x_title_without_tick_labels_gap
-            } else {
-                &lengths.y_title_edge_padding
-            };
-            let plan = crate::layout::fit::measured(crate::layout::fit::text(
-                theme,
-                source.as_str(),
-                appearance,
-                span,
-                source
-                    .resolved_alignment(crate::text::TextAlignment::Center)
-                    .into(),
-                "shared facet axis title",
-                &crate::layout::fit::FitScope::root().child(role, 0)?,
-            ))?;
-            insets[index] = crate::theme::AxisLengths::hard(&gap.add_pixels(plan.height())?)?;
+            insets[index] = shared_title(source, side, theme, panel, (panel.x0, panel.y0))?.0;
         }
     }
     Ok(insets)
+}
+
+/// The gutter probe and final placement use the same selected, clipped box.
+pub(super) fn shared_title(
+    source: &crate::Text,
+    side: crate::layout::AxisSide,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    panel: PixelRect,
+    origin: (f64, f64),
+) -> Result<(f64, Option<crate::render::backend::PlacedText>), crate::layout::fit::PlanError> {
+    use crate::layout::{fit, Axis, AxisSide};
+    let vertical = side == AxisSide::Left;
+    let (role, span, anchor) = match side {
+        AxisSide::Bottom => (AddressRole::AxisBottom, panel.width(), origin.1),
+        AxisSide::Left => (AddressRole::AxisLeft, panel.height(), origin.0),
+    };
+    let scope = fit::FitScope::root().child(role, 0)?;
+    let appearance = source.appearance(&theme.typography.axes.axis_title);
+    let Some(plan) = Axis::measure_title(
+        theme,
+        source,
+        appearance,
+        span,
+        vertical,
+        "shared facet axis title",
+        &scope,
+    )?
+    else {
+        return Ok((0., None));
+    };
+    let lengths = theme.axes.get_spacing().lengths(
+        theme.typography.axes.tick_label.get_font_size(),
+        plan.style.font_size,
+    )?;
+    let mut gutter = if vertical {
+        lengths.y_title_edge_padding
+    } else {
+        lengths.x_title_without_tick_labels_gap
+    };
+    let reverse = vertical
+        && plan
+            .request
+            .as_ref()
+            .is_none_or(|request| request.instructions().orientation.is_none());
+    let (plan, placement) =
+        Axis::place_axis_text(plan, side, panel, anchor, &mut gutter, reverse, &scope)?;
+    if plan.lines.is_empty() {
+        return Ok((0., None));
+    }
+    Ok((
+        crate::theme::AxisLengths::hard(&gutter)?,
+        Some(crate::render::backend::PlacedText { plan, placement }),
+    ))
 }
 
 fn adjusted_shared_axis_panel(

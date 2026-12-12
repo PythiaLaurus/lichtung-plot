@@ -793,40 +793,46 @@ impl PreparedTextRequirement {
             prepared_stage.as_deref_mut(),
         )?;
         if kind != PlotKind::Matrix {
-            let [x_title, y_title] = plot.prepare_axis_labels(
+            let labels = plot.prepare_axis_labels(
                 plots
                     .and_then(|plots| plots.first())
                     .map(|registered| &registered.policy.labels),
             )?;
+            let labels = labels.each_ref().map(Option::as_ref);
+            let mut push_pair = |owner: &ComponentAddress,
+                                 labels: [Option<&crate::Text>; 2]|
+             -> Result<(), Error> {
+                for (role, title) in [AddressRole::AxisBottom, AddressRole::AxisLeft]
+                    .into_iter()
+                    .zip(labels)
+                {
+                    if title.is_some() {
+                        Self::push_authored(
+                            requirements,
+                            owner.child(role, 0)?,
+                            PreparedTextRole::AxisTitle,
+                            title,
+                            &theme.typography.axes.axis_title,
+                            false,
+                            prepared_stage.as_deref_mut(),
+                        )?;
+                    }
+                }
+                Ok(())
+            };
+            if plot.has_facets() || plots.is_none() {
+                push_pair(base, labels)?;
+            }
             if let Some(plots) = plots {
                 for registered in plots {
-                    registered
-                        .axes
-                        .retain_axis_labels([x_title.as_ref(), y_title.as_ref()])?;
+                    registered.retain_axis_labels(labels)?;
+                    let owner = if plot.has_facets() {
+                        &registered.scope.address
+                    } else {
+                        base
+                    };
+                    push_pair(owner, [registered.axes.label(0), registered.axes.label(1)])?;
                 }
-            }
-            let x_axis = prepared_address_child(
-                base,
-                AddressRole::AxisBottom,
-                0,
-                prepared_stage.as_deref_mut(),
-            )?;
-            let y_axis = prepared_address_child(
-                base,
-                AddressRole::AxisLeft,
-                0,
-                prepared_stage.as_deref_mut(),
-            )?;
-            for (address, title) in [(&x_axis, x_title.as_ref()), (&y_axis, y_title.as_ref())] {
-                Self::push_authored(
-                    requirements,
-                    address.clone(),
-                    PreparedTextRole::AxisTitle,
-                    title,
-                    &theme.typography.axes.axis_title,
-                    false,
-                    prepared_stage.as_deref_mut(),
-                )?;
             }
             push_plot_axis_ticks(
                 plots,
@@ -872,6 +878,16 @@ impl PreparedTextRequirement {
                     &[],
                     &theme.typography.axes.tick_label,
                     prepared_stage.as_deref_mut(),
+                )?;
+            }
+        }
+
+        if let Some(plots) = plots {
+            for registered in plots {
+                crate::orchestrator::coordinates_extras::titles::append_requirements(
+                    registered,
+                    requirements,
+                    prepared_stage.as_deref_mut().expect("prepared stage"),
                 )?;
             }
         }

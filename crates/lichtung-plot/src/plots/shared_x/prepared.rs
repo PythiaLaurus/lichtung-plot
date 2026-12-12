@@ -184,7 +184,6 @@ pub(crate) fn prepare_pair_axes(
                     policies[0]
                 },
                 x_categories,
-                None,
             )?,
             crate::orchestrator::registration::prepare_axis_source(
                 build,
@@ -196,7 +195,6 @@ pub(crate) fn prepare_pair_axes(
                     policies[1]
                 },
                 y_categories,
-                None,
             )?,
         ],
     }))
@@ -2343,11 +2341,6 @@ fn prepare(
             )?;
         }
     }
-    let mut labels = if facet.is_some() {
-        [None, None]
-    } else {
-        chart.prepare_axis_labels(labels)?
-    };
     let policies = crate::layout::range_policies(chart.kind());
     let mut axes = prepared_axes.unwrap_or_else(|| {
         PreparedAxesOwner::Pair(PreparedAxes {
@@ -2394,11 +2387,6 @@ fn prepare(
         source.base_provenance = provenance[side];
         source.categories = categories;
         source.projected_exact_positions = projected_exact_positions[side].take();
-        if facet.is_none() {
-            let _ = source
-                .label
-                .set(labels[side].take().unwrap_or(crate::Text::UNSET));
-        }
     }
     Ok(axes)
 }

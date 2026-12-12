@@ -601,15 +601,17 @@ impl Layout {
 }
 
 impl Axis {
-    fn place_axis_text(
+    pub(crate) fn place_axis_text(
         mut plan: ResolvedTextPlan,
         side: AxisSide,
         panel: crate::layout::PixelRect,
         anchor: f64,
         gutter: &mut ExactLength,
+        reverse_lines: bool,
         scope: &FitScope,
     ) -> Result<(ResolvedTextPlan, PlannedTextPlacement), PlanError> {
-        let local = Self::title_placement(&plan, Point2D::new(0.0, 0.0), side)?;
+        let mut local = Self::title_placement(&plan, Point2D::new(0.0, 0.0), side)?;
+        local.reverse_lines = reverse_lines;
         let local_bounds = crate::layout::text::placement::footprint(local, &plan)?;
         let inward = match side {
             AxisSide::Bottom => local_bounds.y1,
@@ -621,6 +623,7 @@ impl Axis {
             AxisSide::Left => Point2D::new(position, f64::midpoint(panel.y0, panel.y1)),
         };
         let mut placement = Self::title_placement(&plan, center, side)?;
+        placement.reverse_lines = reverse_lines;
         let canonical = crate::render::coordinates::canonical_text(
             placement.position,
             placement.rotation,
@@ -641,7 +644,7 @@ impl Axis {
             }
         };
         plan = crate::layout::text::placement::contain(plan, placement, region, scope)?;
-        *gutter = gutter.add_pixels(thickness)?;
+        *gutter = gutter.add_pixels(thickness + (-inward).max(0.))?;
 
         Ok((plan, placement))
     }
@@ -1153,26 +1156,23 @@ impl Axis {
         if labels_present {
             gutter = gutter.add_length(&label_extent);
         }
-        let title = if let Some(label) = &self.label {
-            let plan = fit::measured(fit::single_text(
-                theme,
-                label.as_str(),
-                title_appearance,
-                if side == AxisSide::Left
-                    && title_appearance
-                        .layout
-                        .is_some_and(|request| request.instructions().orientation.is_some())
-                {
-                    f64::from(u32::MAX)
-                } else {
-                    title_width
-                },
-                label
-                    .resolved_alignment(crate::text::TextAlignment::Center)
-                    .into(),
-                title_role,
-                scope,
-            ))?;
+        let title = self
+            .label
+            .as_ref()
+            .map(|label| {
+                Self::measure_title(
+                    theme,
+                    label,
+                    title_appearance,
+                    title_width,
+                    side == AxisSide::Left,
+                    title_role,
+                    scope,
+                )
+            })
+            .transpose()?
+            .flatten();
+        let title = if let Some(plan) = title {
             let selected_lengths = standard
                 .axes
                 .get_spacing()
@@ -1189,15 +1189,15 @@ impl Axis {
                     AxisSide::Left => title_gap,
                 }
             };
-            gutter = gutter.add_length(separation);
-            Some(Self::place_axis_text(
-                plan,
-                side,
-                panel,
-                anchor,
-                &mut gutter,
-                scope,
-            )?)
+            let mut reserved = gutter.add_length(separation);
+            let title =
+                Self::place_axis_text(plan, side, panel, anchor, &mut reserved, false, scope)?;
+            if title.0.lines.is_empty() {
+                None
+            } else {
+                gutter = reserved;
+                Some(title)
+            }
         } else {
             None
         };
@@ -1260,6 +1260,7 @@ impl Axis {
                     panel,
                     anchor,
                     &mut gutter,
+                    false,
                     scope,
                 )?)
             } else {

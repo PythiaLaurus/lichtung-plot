@@ -259,6 +259,7 @@ fn finish_selected_interior(
         source,
         context.registered,
         &mut result,
+        context.assignment.local.dimensions,
         context.assignment.local.body,
         crate::layout::PixelRect::new(0.0, root_w, 0.0, root_h),
         &context.registered.appearance,

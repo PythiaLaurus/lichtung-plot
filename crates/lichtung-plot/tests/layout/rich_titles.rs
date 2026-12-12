@@ -209,7 +209,7 @@ fn root_trials_freeze_the_selected_style_marker_transform_and_clip() -> Result<(
 }
 
 #[test]
-fn only_visible_real_sources_require_fonts_and_unwired_slots_still_refuse() -> Result<()> {
+fn only_visible_real_sources_require_fonts() -> Result<()> {
     let missing = FontStack::new([FontFamily::named("Missing title span")?])?;
     let hidden = Text::runs(vec![
         TextRun::from("Invisible").style(TextRunStyle::default().family(missing.clone()))
@@ -237,9 +237,11 @@ fn only_visible_real_sources_require_fonts_and_unwired_slots_still_refuse() -> R
         .caption(hidden.layout(TextLayout::default().visibility(TextVisibility::hidden())));
     let svg = selectable(&plot.render()?)?;
     assert!(svg.contains("Visible") && !svg.contains("Invisible"));
-    assert!(plot
+    let plot = plot.x_label(heading()?);
+    plot.preflight()?;
+    assert!(scatter()
         .x_label(heading()?)
-        .preflight()
+        .get_recipe()
         .unwrap_err()
         .to_string()
         .contains("x-axis title"));
@@ -497,5 +499,482 @@ fn row_title_fit_and_column_elision_use_the_authored_header_runs() -> Result<()>
             assert_eq!(tail, "MMMMMMMMMMMMMMMM");
         }
     }
+    Ok(())
+}
+
+#[test]
+fn axis_titles_keep_their_tree_across_native_and_shared_owners() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisOptions, AxisRef},
+        elements::ViewTarget,
+    };
+
+    let x = heading()?.alt_text("measured ratio");
+    let y = Text::from_markup("Yield $1_2$", TextSyntax::Mathtext)?.alt_text("measured index");
+    let heatmap = Plot::heatmap(
+        CategoryValues::new("a", ["A", "A", "B", "B"])?,
+        CategoryValues::new("b", ["C", "D", "C", "D"])?,
+        NumericValues::new("v", [0., 1., 2., 3.]),
+    );
+    let steps = CategoryValues::new("step", ["A", "B", "C"])?;
+    let values = NumericValues::new("value", [1., 3., 2.]);
+    let beeswarm = Plot::beeswarm(steps.clone(), values.clone());
+    let waterfall = Plot::waterfall(steps, values.clone(), 0.);
+    let marginal = Plot::marginal(NumericValues::new("time", [1., 2., 3.]), values);
+    let drawing = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])?
+        .x_limits(0., 1.)
+        .y_limits(0., 1.);
+    let facet = scatter()
+        .facet(FacetSpec::column(CategoryValues::new(
+            "cell",
+            ["A", "A", "B", "B"],
+        )?))
+        .axis_in(
+            ViewTarget::facet("A"),
+            AxisRef::X,
+            AxisOptions::new().label(x.clone().alt_text("cell A")),
+        )?;
+    for (plot, local) in [
+        (scatter().erase(), false),
+        (heatmap.erase(), false),
+        (beeswarm.erase(), false),
+        (waterfall.erase(), false),
+        (marginal.erase(), false),
+        (drawing.erase(), false),
+        (facet.erase(), true),
+    ] {
+        let plot = plot.size(860, 560).x_label(x.clone()).y_label(y.clone());
+        assert!(plot.get_recipe().is_err());
+        let out = plot.render()?;
+        let svg = selectable(&out)?;
+        assert!(!svg.contains("\\frac") && !svg.contains("$1_2$"));
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        for (alt, body) in [
+            ("measured ratio", "Yield 1234"),
+            ("measured index", "Yield 12"),
+        ] {
+            let mut groups = doc
+                .descendants()
+                .filter(|n| n.attribute("aria-label") == Some(alt));
+            let group = groups.next().unwrap();
+            assert!(groups.next().is_none());
+            let text: String = group
+                .descendants()
+                .filter(|n| n.has_tag_name("text"))
+                .filter_map(|n| n.text())
+                .collect();
+            assert_eq!(text, body);
+        }
+        assert_eq!(
+            svg.matches("aria-label=\"cell A\"").count(),
+            usize::from(local)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn axis_fit_and_clipping_use_effective_panel_text() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisOptions, AxisRef},
+        elements::ViewTarget,
+    };
+    let missing = FontStack::new([FontFamily::named("Replaced axis span")?])?;
+    let base = Text::runs(vec![
+        TextRun::from("ABCD").style(TextRunStyle::default().family(missing))
+    ]);
+    let label = |size, color, alt| -> Result<Text> {
+        Ok(Text::runs(vec![
+            TextRun::from("ABCD").style(TextRunStyle::default().font_size(size)?.color(color))
+        ])
+        .alt_text(alt))
+    };
+    let a = scatter().x_label(base).axis_in(
+        ViewTarget::each(),
+        AxisRef::X,
+        AxisOptions::new().label(label(24., Color::rgb(1, 77, 203), "first axis")?),
+    )?;
+    let b = scatter()
+        .y_label(label(15., Color::rgb(7, 133, 38), "second axis")?)
+        .x_label(
+            heading()?.layout(
+                TextLayout::default()
+                    .rotation(TextRotation::degrees(30.)?)
+                    .bounds(TextBounds::new(Some(19.), None, None)?)
+                    .overflow(TextOverflow::clip()),
+            ),
+        );
+    let canvas = Canvas::grid(1, 2)?.panel(0, 0, a)?.panel(0, 1, b)?;
+    canvas.preflight()?;
+    let out = canvas.render()?;
+    let svg = selectable(&out)?;
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    for (name, size, color) in [
+        ("first axis", "24", "#014DCB"),
+        ("second axis", "15", "#078526"),
+    ] {
+        let group = doc
+            .descendants()
+            .find(|n| n.attribute("aria-label") == Some(name))
+            .unwrap();
+        assert!(group.descendants().any(|n| n.has_tag_name("text")
+            && n.text() == Some("ABCD")
+            && n.attribute("font-size") == Some(size)
+            && n.attribute("fill") == Some(color)));
+    }
+    let rule = doc
+        .descendants()
+        .find(|n| n.has_tag_name("rect") && n.attribute("fill") == Some("#034CCE"))
+        .unwrap();
+    assert!(rule.ancestors().any(|n| n.has_attribute("clip-path")));
+    assert!(rule
+        .attribute("transform")
+        .unwrap()
+        .starts_with("rotate(30,"));
+    let outline = out.encode(Format::svg())?;
+    let paths = roxmltree::Document::parse(std::str::from_utf8(&outline).unwrap()).unwrap();
+    assert!(paths
+        .descendants()
+        .any(|n| n.has_tag_name("path") && n.attribute("fill") == Some("#014DCB")));
+    assert!(!out.pixels()?.as_bytes().is_empty());
+    Ok(())
+}
+
+#[test]
+fn axis_extra_titles_keep_explanations_outside_scripts_and_alt() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisOptions, AxisRef, AxisSide, FloatingAxis, SecondaryAxis},
+        elements::ViewTarget,
+        formatting::NumericExplanation,
+        NumericFormat,
+    };
+    let title = Text::runs(vec![TextRun::scripts("X").superscript("2")]).alt_text("squared");
+    let format = |note| NumericFormat::default().explanation(NumericExplanation::text(note));
+    let plot = scatter()
+        .secondary_axis(
+            SecondaryAxis::independent(AxisSide::Top)
+                .limits(0., 10.)?
+                .label("replaced")
+                .format(Some(format("secondary units"))),
+        )?
+        .axis_in(
+            ViewTarget::each(),
+            AxisRef::secondary(AxisSide::Top, 0),
+            AxisOptions::new().label(title.clone()),
+        )?
+        .floating_axis(
+            FloatingAxis::at(AxisRef::Y, 2.)?
+                .name("mid")
+                .format(Some(format("floating units")))
+                .label(title.alt_text("floating squared")),
+        )?
+        .size(840, 580);
+    assert!(plot.get_recipe().is_err());
+    let out = plot.render()?;
+    let svg = selectable(&out)?;
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    for (alt, note) in [
+        ("squared", "secondary units"),
+        ("floating squared", "floating units"),
+    ] {
+        let group = doc
+            .descendants()
+            .find(|n| n.attribute("aria-label") == Some(alt))
+            .unwrap();
+        let text: String = group
+            .descendants()
+            .filter(|n| n.has_tag_name("text"))
+            .filter_map(|n| n.text())
+            .collect();
+        assert_eq!(text, "X2");
+        let units = doc
+            .descendants()
+            .find(|n| n.has_tag_name("text") && n.text() == Some(note))
+            .unwrap();
+        assert!(!units.ancestors().any(|n| n == group));
+        assert_ne!(
+            units.attribute("y"),
+            group
+                .descendants()
+                .find(|n| n.has_tag_name("text"))
+                .unwrap()
+                .attribute("y")
+        );
+    }
+    assert!(!svg.contains("replaced"));
+    Ok(())
+}
+
+#[test]
+fn axis_overlay_inherits_title_without_changing_verbatim_ticks() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisSide, AxisTick},
+        elements::Overlay,
+    };
+    let layer = scatter()
+        .y_limits(0., 5.)
+        .y_label(heading()?)
+        .y_ticks(vec![AxisTick::new(0., "LOW"), AxisTick::new(5., "HIGH")]);
+    let plot = scatter()
+        .overlay_with(layer, Overlay::default().y_axis(AxisSide::Right))?
+        .size(780, 460);
+    assert!(plot.get_recipe().is_err());
+    let out = plot.render()?;
+    let svg = selectable(&out)?;
+    assert_eq!(svg.matches("aria-label=\"yield ratio\"").count(), 1);
+    assert!(svg.contains(">LOW<") && svg.contains(">HIGH<"));
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let rule = doc
+        .descendants()
+        .find(|n| n.has_tag_name("rect") && n.attribute("fill") == Some("#034CCE"))
+        .unwrap();
+    assert!(rule
+        .attribute("transform")
+        .unwrap()
+        .starts_with("rotate(90,"));
+    Ok(())
+}
+
+#[test]
+fn axis_direction_and_fit_follow_the_assigned_scientific_panel() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{DataCoordinate, DataPosition},
+        text::TextOrientation,
+    };
+    let point = |y| -> Result<_> {
+        Ok(DataPosition::new(
+            DataCoordinate::numeric(2.)?,
+            DataCoordinate::numeric(y)?,
+        ))
+    };
+    let direction = TextOrientation::data_direction(point(1.)?, point(3.)?);
+    let title = Text::new("MMMMMMMMMMMMM")
+        .alt_text("projected axis")
+        .layout(
+            TextLayout::default()
+                .orientation(direction)
+                .bounds(TextBounds::new(Some(72.), None, None)?)
+                .fit(TextFit::shrink_to(3.)?),
+        );
+    let svg = selectable(&scatter().size(620, 380).y_label(title).render()?)?;
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let run = doc
+        .descendants()
+        .find(|n| n.has_tag_name("text") && n.text() == Some("MMMMMMMMMMMMM"))
+        .unwrap();
+    assert!(run
+        .attribute("transform")
+        .unwrap()
+        .starts_with("rotate(-90,"));
+    assert!(run.attribute("font-size").unwrap().parse::<f64>().unwrap() < 10.);
+    Ok(())
+}
+
+#[test]
+fn axis_hidden_and_replaced_titles_do_not_admit_unused_spans() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisOptions, AxisRef, AxisSide, FloatingAxis, SecondaryAxis},
+        elements::ViewTarget,
+        formatting::NumericExplanation,
+        NumericFormat,
+    };
+    let missing = FontStack::new([FontFamily::named("Unused extra axis")?])?;
+    let unused = Text::runs(vec![
+        TextRun::from("absent").style(TextRunStyle::default().family(missing))
+    ]);
+    let plot = scatter()
+        .secondary_axis(
+            SecondaryAxis::independent(AxisSide::Top)
+                .visible(false)
+                .label(unused.clone()),
+        )?
+        .secondary_axis(
+            SecondaryAxis::independent(AxisSide::Top)
+                .limits(0., 10.)?
+                .label(
+                    unused
+                        .clone()
+                        .layout(TextLayout::default().visibility(TextVisibility::hidden())),
+                )
+                .format(Some(
+                    NumericFormat::default().explanation(NumericExplanation::text("visible note")),
+                )),
+        )?
+        .floating_axis(
+            FloatingAxis::at(AxisRef::Y, 2.)?
+                .name("local")
+                .format(Some(
+                    NumericFormat::default().explanation(
+                        NumericExplanation::text("hidden units")
+                            .layout(TextLayout::default().visibility(TextVisibility::hidden())),
+                    ),
+                ))
+                .label(unused),
+        )?
+        .axis_in(
+            ViewTarget::each(),
+            AxisRef::Floating("local".into()),
+            AxisOptions::new().label(heading()?),
+        )?;
+    let svg = selectable(&plot.render()?)?;
+    assert!(
+        svg.contains("visible note") && !svg.contains("absent") && !svg.contains("hidden units")
+    );
+    assert_eq!(svg.matches("aria-label=\"yield ratio\"").count(), 1);
+    Ok(())
+}
+
+#[test]
+fn axis_local_title_keeps_projected_exact_log_ticks() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisOptions, AxisRef, AxisScale, AxisTick},
+        data::Bounds,
+        elements::ViewTarget,
+    };
+    let plot = Plot::forest(
+        CategoryValues::new("term", ["ratio"])?,
+        NumericValues::new("estimate", [1.]),
+        Bounds::new(
+            NumericValues::new("lower", [0.2]),
+            NumericValues::new("upper", [5.]),
+        ),
+        1.,
+    )
+    .x_scale(AxisScale::Log10)
+    .x_limits(0.1, 10.)
+    .x_ticks(vec![
+        AxisTick::new(0.1, "LOW"),
+        AxisTick::new(1., "MID"),
+        AxisTick::new(10., "HIGH"),
+    ])
+    .size(720, 420);
+    let reference = selectable(&plot.clone().x_label(heading()?).render()?)?;
+    let edited = plot.axis_in(
+        ViewTarget::each(),
+        AxisRef::X,
+        AxisOptions::new().label(heading()?),
+    )?;
+    let svg = selectable(&edited.render()?)?;
+    let tick_origins = |source: &str| {
+        let doc = roxmltree::Document::parse(source).unwrap();
+        ["LOW", "MID", "HIGH"].map(|s| {
+            doc.descendants()
+                .find(|n| n.has_tag_name("text") && n.text() == Some(s))
+                .unwrap()
+                .attribute("x")
+                .unwrap()
+                .to_owned()
+        })
+    };
+    assert_eq!(tick_origins(&svg), tick_origins(&reference));
+    assert!(svg.contains("aria-label=\"yield ratio\""));
+    Ok(())
+}
+
+#[test]
+fn axis_floating_title_clears_the_nearby_ticks_on_a_curved_spine() -> Result<()> {
+    use lichtung_plot::coordinates::{
+        AxisOptions, AxisRef, AxisTick, Coordinates, Domain2D, FloatingAxis,
+    };
+    let coords =
+        Coordinates::curvilinear_forward_only(Domain2D::rect((-1., 1.), (0., 2.))?, |[u, v]| {
+            Ok([u, v - u * u])
+        })?;
+    let plot = Plot::scatter(
+        NumericValues::new("u", [-1., 0., 1.]),
+        NumericValues::new("v", [0., 1., 2.]),
+    )
+    .coordinates(coords)
+    .x_limits(-1., 1.)
+    .y_limits(0., 2.)
+    .floating_axis(
+        FloatingAxis::at(AxisRef::Y, 1.)?.options(
+            AxisOptions::new()
+                .ticks(vec![
+                    AxisTick::new(-1., "LEFT"),
+                    AxisTick::new(0., "CENTER"),
+                    AxisTick::new(1., "RIGHT"),
+                ])
+                .label(Text::math("T").alt_text("local normal")),
+        ),
+    )?
+    .size(720, 560);
+    let svg = selectable(&plot.render()?)?;
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let y = |s: &str| {
+        doc.descendants()
+            .find(|n| n.has_tag_name("text") && n.text() == Some(s))
+            .unwrap()
+            .attribute("y")
+            .unwrap()
+            .parse::<f64>()
+            .unwrap()
+    };
+    assert!(y("CENTER") < y("T") && y("T") < y("LEFT").min(y("RIGHT")));
+    Ok(())
+}
+
+#[test]
+fn axis_intrinsics_expand_for_an_unbreakable_run_at_its_authored_size() -> Result<()> {
+    use lichtung_plot::coordinates::{AxisSide, SecondaryAxis};
+    let label = Text::runs(vec![
+        TextRun::from("W".repeat(34)).style(TextRunStyle::default().font_size(26.)?)
+    ])
+    .alt_text("wide atom");
+    let facet = scatter().facet(FacetSpec::column(CategoryValues::new(
+        "cell",
+        ["A", "A", "B", "B"],
+    )?));
+    let extra = scatter()
+        .secondary_axis(SecondaryAxis::independent(AxisSide::Top).label(label.clone()))?
+        .secondary_axis(SecondaryAxis::independent(AxisSide::Right).label("right"))?;
+    for plot in [
+        scatter().x_label(label.clone()).erase(),
+        facet.x_label(label.clone()).erase(),
+        extra.erase(),
+    ] {
+        assert!(selectable(&plot.render()?)?.contains("aria-label=\"wide atom\""));
+        assert!(plot
+            .width(320)
+            .render()
+            .unwrap_err()
+            .to_string()
+            .contains("layout fit"));
+    }
+    Ok(())
+}
+
+#[test]
+fn axis_rich_secondary_preserves_exact_endpoint_clamping() -> Result<()> {
+    use lichtung_plot::coordinates::{AxisSide, AxisTick, SecondaryAxis};
+    let positions = |label: Text| -> Result<_> {
+        let plot = scatter()
+            .secondary_axis(
+                SecondaryAxis::independent(AxisSide::Right)
+                    .limits(0., 10.)?
+                    .ticks(vec![
+                        AxisTick::new(0., "MIN"),
+                        AxisTick::new(5., "CENTER"),
+                        AxisTick::new(10., "MAX"),
+                    ])
+                    .label(label),
+            )?
+            .size(760, 480);
+        let svg = selectable(&plot.render()?)?;
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        Ok(["MIN", "CENTER", "MAX"].map(|s| {
+            doc.descendants()
+                .find(|n| n.has_tag_name("text") && n.text() == Some(s))
+                .unwrap()
+                .attribute("y")
+                .unwrap()
+                .to_owned()
+        }))
+    };
+    assert_eq!(
+        positions(Text::new("Value"))?,
+        positions(Text::new("Value").alt_text("value axis"))?
+    );
     Ok(())
 }

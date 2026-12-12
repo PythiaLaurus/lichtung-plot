@@ -165,54 +165,60 @@ impl PreparedAxesOwner {
         self.sources()[side].categories.as_ref()
     }
 
-    pub(crate) fn label(
-        &self,
-        registered: &super::PlotRegistration<'_>,
-        side: usize,
-    ) -> Option<&Text> {
-        axis_label(registered, &self.sources()[side], side)
+    pub(crate) fn label(&self, side: usize) -> Option<&Text> {
+        self.sources()[side].label.get().and_then(Text::provided)
     }
 
-    pub(crate) fn copy_label(
-        &self,
-        registered: &super::PlotRegistration<'_>,
-        side: usize,
-    ) -> Result<Option<Text>, Error> {
-        self.label(registered, side).map(Text::try_copy).transpose()
+    pub(crate) fn copy_label(&self, side: usize) -> Result<Option<Text>, Error> {
+        self.label(side).map(Text::try_copy).transpose()
     }
+}
 
+impl super::PlotRegistration<'_> {
+    /// Resolve the title once per scientific occurrence. Facets own their
+    /// shared pair separately; only an explicit local title belongs to a cell.
     pub(crate) fn retain_axis_labels(&self, labels: [Option<&Text>; 2]) -> Result<(), Error> {
-        for (source, label) in self.sources().iter().zip(labels) {
-            if source.label.get().is_none() {
-                let label = label.map_or(Ok(Text::UNSET), Text::try_copy)?;
-                let _ = source.label.set(label);
-            }
+        let panel = self.scope.panel_path();
+        let facet = self.scope.numeric_owner.original_facet.as_ref();
+        for (side, (source, base)) in self.axes.sources().iter().zip(labels).enumerate() {
+            let (local, visible) = if self.source.local_axis_overrides_spec().is_empty() {
+                (None, true)
+            } else {
+                let (_, local, visible, _) =
+                    self.source.effective_primary_axis_spec(side, facet, &panel);
+                (local, visible)
+            };
+            let declared = self.source.kind() != crate::plots::PlotKind::Drawing
+                || self.source.drawing_axes_spec().contains(
+                    &[
+                        crate::coordinates::AxisRef::X,
+                        crate::coordinates::AxisRef::Y,
+                    ][side],
+                );
+            let title = if !visible || !declared {
+                Text::UNSET
+            } else if let Some(local) = local {
+                local
+            } else if self.policy.axis_text.titles[side] {
+                base.map_or(Ok(Text::UNSET), Text::try_copy)?
+            } else {
+                Text::UNSET
+            };
+            source
+                .label
+                .set(title)
+                .map_err(|_| Error::Render("axis title already prepared".into()))?;
         }
         Ok(())
     }
 }
 
-pub(crate) fn axis_label<'v>(
-    registered: &super::PlotRegistration<'_>,
-    source: &'v PreparedAxisSource,
-    side: usize,
-) -> Option<&'v Text> {
-    if !registered.policy.axis_text.titles[side] {
-        return None;
-    }
-    source.label.get().and_then(Text::provided)
-}
-
 pub(crate) fn prepare_axis_labels(
     registered: &super::PlotRegistration<'_>,
 ) -> Result<[Option<Text>; 2], Error> {
-    let labels = registered
-        .source
-        .prepare_axis_labels(Some(&registered.policy.labels))?;
     registered
-        .axes
-        .retain_axis_labels(labels.each_ref().map(Option::as_ref))?;
-    Ok(labels)
+        .source
+        .prepare_axis_labels(Some(&registered.policy.labels))
 }
 
 #[derive(Debug, Clone)]
@@ -254,7 +260,6 @@ pub(crate) fn prepare_axis_source(
     seed: Option<DisplayExtent>,
     range_policy: RangePolicy,
     categories: Option<PreparedCategorySource>,
-    label: Option<Text>,
 ) -> Result<PreparedAxisSource, Error> {
     let authored = match slot {
         AxisSlot::Pair(side) | AxisSlot::MarginalCentral(side) => match side {
@@ -286,7 +291,7 @@ pub(crate) fn prepare_axis_source(
     } else {
         seed
     };
-    let source = PreparedAxisSource {
+    Ok(PreparedAxisSource {
         witness: AxisSourceWitness {
             plot_id: build.scope.id.clone(),
             slot,
@@ -311,11 +316,7 @@ pub(crate) fn prepare_axis_source(
         projected_exact_positions: None,
         temporal,
         label: std::sync::OnceLock::new(),
-    };
-    if let Some(label) = label {
-        let _ = source.label.set(label);
-    }
-    Ok(source)
+    })
 }
 
 #[derive(Clone, Copy)]

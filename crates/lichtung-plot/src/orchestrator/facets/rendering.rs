@@ -199,75 +199,13 @@ pub(super) fn plan_shared_facet_axis_labels(
         &mut plans,
         usize::from(horizontal_label.is_some()) + usize::from(vertical_label.is_some()),
     )?;
-    if let Some(label) = horizontal_label {
-        let appearance = label.appearance(&theme.typography.axes.axis_title);
-        let lengths = theme.axes.get_spacing().lengths(
-            theme.typography.axes.tick_label.get_font_size(),
-            appearance.theme.get_font_size(),
-        )?;
-        let plan = crate::layout::fit::measured(crate::layout::fit::single_text(
-            theme,
-            label.as_str(),
-            appearance,
-            grid.width(),
-            label
-                .resolved_alignment(crate::text::TextAlignment::Center)
-                .into(),
-            "shared facet x-axis title",
-            &crate::layout::fit::FitScope::root()
-                .child(crate::layout::AddressRole::AxisBottom, 0)?,
-        ))?;
-        let middle_y = crate::theme::AxisLengths::before(
-            &lengths
-                .x_title_without_tick_labels_gap
-                .add_pixels(plan.height() / 2.0)?,
-            axis_origin.1,
-        )?;
-        let placement = crate::layout::Axis::title_placement(
-            &plan,
-            Point2D::new(f64::midpoint(grid.x0, grid.x1), middle_y),
-            crate::layout::AxisSide::Bottom,
-        )?;
-        plans.push(PlacedText { plan, placement });
-    }
-    if let Some(label) = vertical_label {
-        let appearance = label.appearance(&theme.typography.axes.axis_title);
-        let lengths = theme.axes.get_spacing().lengths(
-            theme.typography.axes.tick_label.get_font_size(),
-            appearance.theme.get_font_size(),
-        )?;
-        let plan = crate::layout::fit::measured(crate::layout::fit::single_text(
-            theme,
-            label.as_str(),
-            appearance,
-            grid.height(),
-            label
-                .resolved_alignment(crate::text::TextAlignment::Center)
-                .into(),
-            "shared facet y-axis title",
-            &crate::layout::fit::FitScope::root().child(crate::layout::AddressRole::AxisLeft, 0)?,
-        ))?;
-        let middle_x = crate::theme::AxisLengths::before(
-            &lengths
-                .y_title_edge_padding
-                .add_pixels(plan.height() / 2.0)?,
-            axis_origin.0,
-        )?;
-        let placement = crate::layout::Axis::title_placement(
-            &plan,
-            Point2D::new(middle_x, f64::midpoint(grid.y0, grid.y1)),
-            crate::layout::AxisSide::Left,
-        )?;
-        let reverse = plan
-            .request
-            .as_ref()
-            .is_none_or(|request| request.instructions().orientation.is_none());
-        let text = PlacedText { plan, placement };
-        plans.push(if reverse {
-            text.with_reversed_lines()
-        } else {
-            text
-        });
+    for (source, side) in [
+        (horizontal_label, crate::layout::AxisSide::Bottom),
+        (vertical_label, crate::layout::AxisSide::Left),
+    ] {
+        if let Some(source) = source {
+            plans.extend(super::planning::shared_title(source, side, theme, grid, axis_origin)?.1);
+        }
     }
     Ok(plans)
 }

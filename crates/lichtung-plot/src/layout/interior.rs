@@ -267,6 +267,37 @@ pub(crate) fn intrinsic_body_minimum_for_ranges(
 }
 
 impl PlotDescription {
+    fn intrinsic_axes_minimum(
+        &self,
+        registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
+        intrinsic: &crate::orchestrator::root::PlotIntrinsics,
+        operation: &crate::font::canonical::OperationContext,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+    ) -> Result<(f64, f64), Error> {
+        if InteriorRoute::classify(self.kind()).is_coordinate() {
+            let axes = crate::orchestrator::root::coordinate_intrinsic(
+                intrinsic,
+                &crate::orchestrator::root::intrinsic_inputs(registered, theme, operation)?,
+            )?;
+            return Ok(
+                axes.minimum(crate::orchestrator::registration::axis_tick_labels_visible(
+                    registered, 1,
+                )),
+            );
+        }
+        // Beeswarm, Waterfall and Marginal include their cached coordinate
+        // intrinsics in the specialized mark minimum below.
+        if matches!(
+            self.kind(),
+            PlotKind::Drawing | PlotKind::Heatmap | PlotKind::Matrix
+        ) {
+            if let Some(registered) = registered {
+                return coordinate::title_minima(registered, theme);
+            }
+        }
+        Ok((1.0 / 1024.0, 1.0 / 1024.0))
+    }
+
     fn intrinsic_body_minimum(
         &self,
         registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
@@ -275,17 +306,7 @@ impl PlotDescription {
         theme: &crate::text::TextRequestContext<'_, '_>,
         ranges: Option<[(f64, f64); 2]>,
     ) -> Result<(f64, f64), Error> {
-        let mut minimum = if InteriorRoute::classify(self.kind()).is_coordinate() {
-            crate::orchestrator::root::coordinate_intrinsic(
-                intrinsic,
-                &crate::orchestrator::root::intrinsic_inputs(registered, theme, operation)?,
-            )?
-            .minimum(crate::orchestrator::registration::axis_tick_labels_visible(
-                registered, 1,
-            ))
-        } else {
-            (1.0 / 1024.0, 1.0 / 1024.0)
-        };
+        let mut minimum = self.intrinsic_axes_minimum(registered, intrinsic, operation, theme)?;
         let mark = match self.kind() {
             PlotKind::Scatter => Some(crate::plots::scatter::intrinsic_body_minimum(
                 self, registered, theme,

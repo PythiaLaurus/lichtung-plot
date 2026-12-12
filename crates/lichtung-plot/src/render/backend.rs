@@ -354,11 +354,6 @@ impl PlacedText {
             placement,
         }
     }
-
-    pub(crate) fn with_reversed_lines(mut self) -> Self {
-        self.placement.reverse_lines = true;
-        self
-    }
 }
 
 impl PlannedTextPlacement {

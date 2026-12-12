@@ -339,7 +339,7 @@ fn real_owner_slots_retain_trees_and_refuse_lossy_string_consumers() -> Result<(
     assert_eq!(plot.get_x_label(), Some(&Text::math("x")));
     assert_eq!(plot.get_caption(), Some(&Text::runs(vec![])));
     assert_eq!(plot.get_title().unwrap().try_copy()?, stored);
-    assert!(plot.preflight().is_err());
+    plot.preflight()?;
     assert!(plot.get_recipe().is_err());
     let updated = plot.title(Text::new("").layout(TextLayout::default()));
     assert_eq!(

@@ -970,3 +970,50 @@ fn temporal_shared_nanosecond_domain_and_ticks() {
         }
     }
 }
+
+#[test]
+fn concise_secondary_rich_title_keeps_a_separate_temporal_owner() {
+    use lichtung_plot::{Text, TextRun};
+    let layer = Plot::line(leap_dates(), ys()).x_limits(
+        Date::new(2024, 2, 28).unwrap(),
+        Date::new(2024, 3, 2).unwrap(),
+    );
+    let title =
+        Text::runs(vec!["Day ".into(), TextRun::Math(r"\frac{1}{2}".into())]).alt_text("half day");
+    let frame = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    )
+    .secondary_axis(
+        SecondaryAxis::independent(AxisSide::Top)
+            .options(AxisOptions::default().time_generation(daily(TimeFormat::concise())))
+            .unwrap()
+            .label(title),
+    )
+    .unwrap()
+    .overlay_with(layer, Overlay::default().x_axis(AxisSide::Top))
+    .unwrap()
+    .size(810, 440)
+    .render_for_picking()
+    .unwrap();
+    let note = context_bounds(&frame, &AxisRef::secondary(AxisSide::Top, 0));
+    let text = svg(frame.output());
+    let doc = roxmltree::Document::parse(&text).unwrap();
+    let group = doc
+        .descendants()
+        .find(|n| n.attribute("aria-label") == Some("half day"))
+        .unwrap();
+    let runs: String = group
+        .descendants()
+        .filter(|n| n.has_tag_name("text"))
+        .filter_map(|n| n.text())
+        .collect();
+    assert_eq!(runs, "Day 12");
+    assert!(text.contains("2024"));
+    let numerator = group
+        .descendants()
+        .find(|n| n.has_tag_name("text") && n.text() == Some("1"))
+        .unwrap();
+    let y = numerator.attribute("y").unwrap().parse::<f64>().unwrap();
+    assert!(note.top() + note.height() < y);
+}

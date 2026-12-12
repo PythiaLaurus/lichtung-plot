@@ -23,7 +23,10 @@ use crate::text::TextRequestContext;
 use crate::theme::ResolvedTheme;
 use crate::{Color, Error, Result};
 
+pub(crate) mod titles;
+
 const SECONDARY_AXIS_STRIDE_PX: f64 = 64.0;
+const MAX_INSET_FRACTION: f64 = 0.6;
 const CHANNEL_GUIDE_WIDTH_PX: f64 = 112.0;
 
 /// Compute extra inner-panel inset margins `(left, right, bottom, top)` in CSS px
@@ -506,13 +509,13 @@ pub(crate) fn inset_panel_box_for_panel(
     let (x0, x1, y0, y1) = panel;
     let w = x1 - x0;
     let h = y1 - y0;
-    let scale_x = if dl + dr > w * 0.6 && (dl + dr) > 0.0 {
-        (w * 0.6) / (dl + dr)
+    let scale_x = if dl + dr > w * MAX_INSET_FRACTION && (dl + dr) > 0.0 {
+        (w * MAX_INSET_FRACTION) / (dl + dr)
     } else {
         1.0
     };
-    let scale_y = if db + dt > h * 0.6 && (db + dt) > 0.0 {
-        (h * 0.6) / (db + dt)
+    let scale_y = if db + dt > h * MAX_INSET_FRACTION && (db + dt) > 0.0 {
+        (h * MAX_INSET_FRACTION) / (db + dt)
     } else {
         1.0
     };
@@ -820,6 +823,7 @@ impl CoordinateExtrasSnapshot {
         source: &PlotDescription,
         registered: &crate::orchestrator::registration::PlotRegistration<'_>,
         result: &mut crate::spec::PlotRenderResult,
+        dimensions: crate::orchestrator::assignment::PlotMeasureDimensions,
         body: PixelRect,
         root_box: PixelRect,
         theme: &ResolvedTheme,
@@ -830,7 +834,8 @@ impl CoordinateExtrasSnapshot {
         original_facet: Option<&FacetCell>,
         panel_path: &PanelPath,
         geometry: &mut GeometrySnapshot,
-    ) -> Result<Option<Self>> {
+    ) -> std::result::Result<Option<Self>, fit::PlanError> {
+        let request = &request.with_text_projection(registered, &result.layout, dimensions);
         let projection = &result.layout.projection;
         let coords = source.coordinates_spec();
         let has_coords = !coords.is_cartesian();
@@ -890,64 +895,71 @@ impl CoordinateExtrasSnapshot {
             );
         }
 
-        // 3. Floating curved axes (host Coordinates or named CoordinateGrid).
-        // Validate even when hidden so invalid grid references or ticks never silently pass.
-        for floating in source.floating_axes_spec() {
-            let eff = source.effective_floating_axis(floating, original_facet, panel_path);
-            emit_floating_axis(
-                source,
-                &eff,
-                projection,
-                theme,
-                request,
-                scope,
-                binding,
-                original_facet,
-                panel_path,
-                spine_color,
-                &mut snap,
-            )?;
-        }
-
-        // 4. Secondary axes (Converted and Independent) stacked cleanly per physical edge.
-        // Separate declaration index (AxisRef identity) from visible stack slot (gutter offset),
-        // and validate hidden axes before skipping rendering.
-        let mut decl_counts = [0_usize; 4];
-        // Clamp placed labels within root box so edge ticks never spill outside `[0, width] x [0, height]`.
+        let mut extra = crate::layout::canvas::EdgeSpaceRequirements::default();
+        let mut reserve = |texts: &[PlacedText]| -> Result<()> {
+            for text in texts {
+                let ink = crate::layout::text::placement::footprint(text.placement, &text.plan)?;
+                extra.left = extra.left.max(body.x0 - ink.x0);
+                extra.right = extra.right.max(ink.x1 - body.x1);
+                extra.bottom = extra.bottom.max(body.y0 - ink.y0);
+                extra.top = extra.top.max(ink.y1 - body.y1);
+            }
+            Ok(())
+        };
         let safe_root = PixelRect::new(
             root_box.x0 + 1.0,
             (root_box.x1 - 1.0).max(root_box.x0 + 1.0),
             root_box.y0 + 1.0,
             (root_box.y1 - 1.0).max(root_box.y0 + 1.0),
         );
-        let mut clamp_from = 0;
+        // 3. Floating curved axes (host Coordinates or named CoordinateGrid).
+        // Validate even when hidden so invalid grid references or ticks never silently pass.
+        for (index, floating) in source.floating_axes_spec().iter().enumerate() {
+            let eff = source.effective_floating_axis(floating, original_facet, panel_path);
+            let start = snap.texts.len();
+            let title_start = emit_floating_axis(
+                source,
+                &eff,
+                projection,
+                theme,
+                request,
+                &scope.child(crate::layout::AddressRole::OtherOverlay, index)?,
+                binding,
+                original_facet,
+                panel_path,
+                spine_color,
+                &mut snap,
+            )?;
+            for tick in &mut snap.texts[start..title_start] {
+                clamp_placed_text(tick, safe_root);
+            }
+            reserve(&snap.texts[title_start..])?;
+        }
+
+        // 4. Secondary axes (Converted and Independent) stacked cleanly per physical edge.
+        // Separate declaration index (AxisRef identity) from visible stack slot (gutter offset),
+        // and validate hidden axes before skipping rendering.
+        let mut decl_counts = [0_usize; 4];
         let mut offsets = [0.0_f64; 4];
         let primary = result
             .axes
             .as_ref()
             .map(crate::layout::AxisSystemPlan::requirements)
             .unwrap_or_default();
-        let mut extra = crate::layout::canvas::EdgeSpaceRequirements::default();
         for sec in source.secondary_axes_spec() {
-            let slot = match sec.side() {
-                AxisSide::Top => 0,
-                AxisSide::Right => 1,
-                AxisSide::Bottom => 2,
-                AxisSide::Left => 3,
-            };
+            let (slot, owner) = titles::side_slot(sec.side());
             let axis_index = decl_counts[slot];
             decl_counts[slot] += 1;
             let eff_sec =
                 source.effective_secondary_axis(sec, axis_index, original_facet, panel_path)?;
             let start = snap.texts.len();
             let opts = eff_sec.get_options();
-            let generated_time = opts.visible
-                && opts.temporal_exact_ticks.is_none()
-                && opts.exact_ticks.is_none()
-                && registered
-                    .secondary_temporal
-                    .contains_key(&AxisRef::secondary(sec.side(), axis_index));
-            if generated_time {
+            let generated_time = titles::generated_time(registered, &eff_sec, axis_index);
+            let measured_stack = generated_time
+                || (opts.visible
+                    && titles::visible(opts.label.as_ref()).is_some()
+                    && !titles::default_literal(opts.label.as_ref()));
+            if measured_stack {
                 let primary_extent = match sec.side() {
                     AxisSide::Left => primary.left,
                     AxisSide::Bottom => primary.bottom,
@@ -955,7 +967,7 @@ impl CoordinateExtrasSnapshot {
                 };
                 offsets[slot] = offsets[slot].max(primary_extent - SECONDARY_AXIS_STRIDE_PX);
             }
-            offsets[slot] += emit_secondary_axis(
+            let (stride, reserve_from) = emit_secondary_axis(
                 source,
                 registered,
                 &eff_sec,
@@ -965,7 +977,7 @@ impl CoordinateExtrasSnapshot {
                 projection,
                 theme,
                 request,
-                scope,
+                &scope.child(owner, decl_counts[slot])?,
                 binding,
                 shared_secondary,
                 original_facet,
@@ -973,23 +985,13 @@ impl CoordinateExtrasSnapshot {
                 spine_color,
                 &mut snap,
             )?;
-            if generated_time {
-                // A provisional root can be too small. Keep the measured stack
-                // intact and ask the parent for only the excess outside the body:
-                // the existing secondary inset is already inside that box.
-                for text in &mut snap.texts[clamp_from..start] {
-                    clamp_placed_text(text, safe_root);
-                }
-                clamp_from = snap.texts.len();
-                for text in &snap.texts[start..] {
-                    let ink =
-                        crate::layout::text::placement::footprint(text.placement, &text.plan)?;
-                    extra.left = extra.left.max(body.x0 - ink.x0);
-                    extra.right = extra.right.max(ink.x1 - body.x1);
-                    extra.bottom = extra.bottom.max(body.y0 - ink.y0);
-                    extra.top = extra.top.max(ink.y1 - body.y1);
-                }
+            offsets[slot] += stride;
+            // Only generated temporal ticks participate in the measured
+            // stack. A rich title must not change exact endpoint geometry.
+            for text in &mut snap.texts[start..reserve_from] {
+                clamp_placed_text(text, safe_root);
             }
+            reserve(&snap.texts[reserve_from..])?;
         }
         if let Some(axes) = &mut result.axes {
             axes.reserve_secondary_text(extra);
@@ -1005,6 +1007,7 @@ impl CoordinateExtrasSnapshot {
 
         // 5. Channel guides (host Primary + visible matching Scientific & Authored overlays),
         // offset only by *visible* right axes and wrapped across columns when vertical space is tight.
+        let clamp_from = snap.texts.len();
         if has_guides {
             emit_channel_guides(
                 source,
@@ -1651,7 +1654,7 @@ fn emit_floating_axis(
     panel_path: &PanelPath,
     spine_color: Color,
     snap: &mut CoordinateExtrasSnapshot,
-) -> Result<()> {
+) -> std::result::Result<usize, fit::PlanError> {
     let overlay_grid = if let Some(grid_name) = &floating.grid {
         Some(
             source
@@ -1747,7 +1750,8 @@ fn emit_floating_axis(
                 extent.0, extent.1
             )
             .into(),
-        ));
+        )
+        .into());
     }
     let _ = eff_scale.validate_range(extent, "floating axis")?;
     let provenance = if opts.window.is_some() || floating.extent.is_some() {
@@ -1765,7 +1769,7 @@ fn emit_floating_axis(
 
     // Hidden floating axes retain full validation above, but emit no geometry.
     if !opts.visible {
-        return Ok(());
+        return Ok(snap.texts.len());
     }
 
     let axis_ref = AxisRef::Floating(floating.name.clone().unwrap_or_else(|| {
@@ -1853,6 +1857,7 @@ fn emit_floating_axis(
             )?
         };
 
+    let first_tick = snap.texts.len();
     let tick_sign = f64::from(if floating.tick_side < 0 { -1 } else { 1 });
     let label_sign = f64::from(if floating.label_side < 0 { -1 } else { 1 });
     let eps = ((extent.1 - extent.0) * 1e-4).max(1e-7);
@@ -1938,22 +1943,11 @@ fn emit_floating_axis(
         }
     }
 
-    let title_owned: Option<String> = match (
-        opts.label
-            .as_ref()
-            .map(crate::Text::as_str)
-            .filter(|s| !s.is_empty()),
-        explanation
-            .as_ref()
-            .map(crate::Text::as_str)
-            .filter(|s| !s.is_empty()),
-    ) {
-        (Some(t), Some(e)) => Some(format!("{t} ({e})")),
-        (Some(t), None) => Some(t.to_owned()),
-        (None, Some(e)) => Some(e.to_owned()),
-        (None, None) => None,
-    };
-    if let Some(title) = title_owned.as_deref() {
+    let title_start = snap.texts.len();
+    let title = titles::visible(opts.label.as_ref());
+    let explanation = titles::visible(explanation.as_ref());
+    let literal = titles::default_literal(title) && explanation.is_none();
+    if title.is_some() || explanation.is_some() {
         let mid = f64::midpoint(extent.0, extent.1);
         let anchor_pt = map_pt(mid).or_else(|| {
             pieces
@@ -1963,23 +1957,30 @@ fn emit_floating_axis(
         });
         if let Some(pt) = anchor_pt {
             let (nx, ny) = local_normal(mid, pt);
-            let title_pt =
-                Point2D::new(pt.x + nx * 24.0 * label_sign, pt.y + ny * 24.0 * label_sign);
-            if let Some(placed) = plan_label(
-                request,
-                theme,
-                scope,
-                title,
-                0.95,
-                title_pt,
-                TextAnchor::Middle,
-                0.0,
-            ) {
-                snap.texts.push(placed);
+            let mut stack = titles::Stack {
+                fixed: literal,
+                origin: pt,
+                normal: (nx * label_sign, ny * label_sign),
+                rotation: 0.,
+                span: projection.panel_box().width(),
+                edge: 0.,
+                minimum_center: 24.,
+            };
+            let style = titles::role(theme, false)?;
+            for text in [title, explanation].into_iter().flatten() {
+                let ticks = &snap.texts[first_tick..title_start];
+                if let Some(placed) = stack.place(request, scope, text, &style, &ctx_name, ticks)? {
+                    crate::render::backend::reserve_text_records(&mut snap.texts, 1)?;
+                    snap.texts.push(placed);
+                }
             }
         }
     }
-    Ok(())
+    Ok(if literal {
+        snap.texts.len()
+    } else {
+        title_start
+    })
 }
 
 #[expect(
@@ -2004,7 +2005,7 @@ fn emit_secondary_axis(
     panel_path: &PanelPath,
     spine_color: Color,
     snap: &mut CoordinateExtrasSnapshot,
-) -> Result<f64> {
+) -> std::result::Result<(f64, usize), fit::PlanError> {
     let (x0, x1, y0, y1) = projection.pixel_box();
     let horiz = sec.side().is_horizontal();
     let opts = sec.get_options();
@@ -2112,7 +2113,7 @@ fn emit_secondary_axis(
 
     // Hidden secondary axes retain full validation above, but emit no geometry.
     if !opts.visible {
-        return Ok(0.);
+        return Ok((0., snap.texts.len()));
     }
 
     let perp_ref = if horiz {
@@ -2251,7 +2252,8 @@ fn emit_secondary_axis(
     {
         return Err(Error::Data(
             format!("{ctx_name}: concise time formatting requires dates or instants").into(),
-        ));
+        )
+        .into());
     }
     let first_tick = snap.texts.len();
     let tick_len = 4.5;
@@ -2490,85 +2492,49 @@ fn emit_secondary_axis(
         }
     }
 
-    // Explicit axis title, appending shared numeric explanation when produced.
-    let title_owned: Option<String> = match (
-        opts.label
-            .as_ref()
-            .map(crate::Text::as_str)
-            .filter(|s| !s.is_empty()),
-        explanation
-            .as_ref()
-            .map(crate::Text::as_str)
-            .filter(|s| !s.is_empty()),
-    ) {
-        (Some(t), Some(e)) => Some(format!("{t} ({e})")),
-        (Some(t), None) => Some(t.to_owned()),
-        (None, Some(e)) => Some(e.to_owned()),
-        (None, None) => None,
+    let title = titles::visible(opts.label.as_ref());
+    let explanation = titles::visible(explanation.as_ref());
+    if !generated_time && title.is_none() && explanation.is_none() {
+        return Ok((SECONDARY_AXIS_STRIDE_PX, snap.texts.len()));
+    }
+    let reserve_from = if generated_time {
+        first_tick
+    } else {
+        snap.texts.len()
     };
-    if generated_time {
-        // Stack title and context after the measured outermost tick ink,
-        // relative to this particular secondary spine, including its side.
-        let mut edge = sign * spine_pos;
-        for tick in &snap.texts[first_tick..] {
-            let bounds = crate::layout::text::placement::footprint(tick.placement, &tick.plan)?;
-            edge = edge.max(match sec.side() {
-                AxisSide::Top => bounds.y1,
-                AxisSide::Right => bounds.x1,
-                AxisSide::Bottom => -bounds.y0,
-                AxisSide::Left => -bounds.x0,
-            });
-        }
-        let tick = &theme.typography.axes.tick_label;
-        let lengths = theme.axes.get_spacing().lengths(
-            tick.get_font_size(),
-            theme.typography.axes.axis_title.get_font_size(),
-        )?;
-        let gap = crate::theme::AxisLengths::hard(if horiz {
-            &lengths.x_title_tick_label_gap
+    let literal = !generated_time && titles::default_literal(title) && explanation.is_none();
+    let mut stack = titles::Stack {
+        fixed: literal,
+        origin: if horiz {
+            Point2D::new(f64::midpoint(x0, x1), spine_pos)
         } else {
-            &lengths.y_title_tick_label_gap
-        })?;
-        let span = if horiz { x1 - x0 } else { y1 - y0 };
-        for (text, is_context) in [
-            (title_owned.as_deref(), false),
-            (temporal_context.as_ref().map(crate::Text::as_str), true),
-        ] {
-            let Some(text) = text else { continue };
-            let style = if is_context {
-                tick
-            } else {
-                &theme.typography.axes.axis_title
-            };
-            let plan = fit::measured(fit::text(
-                request,
-                text,
-                style,
-                span,
-                crate::layout::PhysicalTextAlignment::Center,
-                &ctx_name,
-                scope,
-            ))
-            .map_err(fit::PlanError::into_error)?;
-            let mut placement = PlannedTextPlacement::middle(
-                Point2D::new(0., 0.),
-                TextAnchor::Middle,
-                if horiz { 0. } else { sign * 90. },
-            );
-            let local = crate::layout::text::placement::footprint(placement, &plan)?;
-            let (near, far) = match sec.side() {
-                AxisSide::Top => (local.y0, local.y1),
-                AxisSide::Right => (local.x0, local.x1),
-                AxisSide::Bottom => (-local.y1, -local.y0),
-                AxisSide::Left => (-local.x1, -local.x0),
-            };
-            let center = edge + gap - near;
-            placement.position = if horiz {
-                Point2D::new(f64::midpoint(x0, x1), sign * center)
-            } else {
-                Point2D::new(sign * center, f64::midpoint(y0, y1))
-            };
-            edge = center + far;
+            Point2D::new(spine_pos, f64::midpoint(y0, y1))
+        },
+        normal: if horiz { (0., sign) } else { (sign, 0.) },
+        rotation: if horiz { 0. } else { sign * 90. },
+        span: edge_hi - edge_lo,
+        edge: 0.,
+        minimum_center: if generated_time {
+            0.
+        } else if horiz {
+            34.
+        } else {
+            52.
+        },
+    };
+    if !literal {
+        stack.include_ticks(&snap.texts[first_tick..], None)?;
+    }
+    let title_role = titles::role(theme, generated_time)?;
+    let tick = &theme.typography.axes.tick_label;
+    for (text, style, is_context) in [
+        (title, &title_role, false),
+        (explanation, &title_role, false),
+        (temporal_context.as_ref(), tick, true),
+    ] {
+        let Some(text) = text else { continue };
+        if let Some(placed) = stack.place(request, scope, text, style, &ctx_name, &[])? {
+            crate::render::backend::reserve_text_records(&mut snap.texts, 1)?;
             if is_context {
                 if let Some(owner) = crate::elements::picking::axis_context_owner(
                     binding.operation,
@@ -2578,36 +2544,22 @@ fn emit_secondary_axis(
                     snap.context_owners.insert(snap.texts.len(), owner);
                 }
             }
-            snap.texts.push(PlacedText { plan, placement });
-        }
-        return Ok(SECONDARY_AXIS_STRIDE_PX.max(edge + gap - sign * spine_pos));
-    }
-    if let Some(title) = title_owned.as_deref() {
-        let (pos, rot) = if horiz {
-            (
-                Point2D::new(f64::midpoint(x0, x1), spine_pos + sign * 34.0),
-                0.0,
-            )
-        } else {
-            (
-                Point2D::new(spine_pos + sign * 52.0, f64::midpoint(y0, y1)),
-                if sign > 0.0 { 90.0 } else { -90.0 },
-            )
-        };
-        if let Some(placed) = plan_label(
-            request,
-            theme,
-            scope,
-            title,
-            0.95,
-            pos,
-            TextAnchor::Middle,
-            rot,
-        ) {
             snap.texts.push(placed);
         }
     }
-    Ok(SECONDARY_AXIS_STRIDE_PX)
+    if literal {
+        return Ok((SECONDARY_AXIS_STRIDE_PX, snap.texts.len()));
+    }
+    let lengths = theme
+        .axes
+        .get_spacing()
+        .lengths(tick.get_font_size(), title_role.get_font_size())?;
+    let gap = crate::theme::AxisLengths::hard(if horiz {
+        &lengths.x_title_tick_label_gap
+    } else {
+        &lengths.y_title_tick_label_gap
+    })?;
+    Ok((SECONDARY_AXIS_STRIDE_PX.max(stack.edge + gap), reserve_from))
 }
 
 struct GuideColumnCursor {

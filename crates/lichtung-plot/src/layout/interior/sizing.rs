@@ -268,30 +268,71 @@ pub(crate) fn body_preference(
         }
     }?;
     Ok((
-        preference.0.max(crate::numeric::values::preferred_width(
-            plot, registered, operation, theme,
-        )?),
-        preference.1,
+        preference
+            .0
+            .max(hard.0)
+            .max(crate::numeric::values::preferred_width(
+                plot, registered, operation, theme,
+            )?),
+        preference.1.max(hard.1),
     ))
 }
 
-fn axis_title_style<'a>(
-    registered: Option<&'a crate::orchestrator::registration::PlotRegistration<'_>>,
-    theme: &'a crate::text::TextRequestContext<'_, '_>,
+/// The unwrapped rich box sets the initial perpendicular preference.
+/// A data direction can only be resolved later against the assigned panel.
+fn axis_title_preference(
+    registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
+    theme: &crate::text::TextRequestContext<'_, '_>,
     side: usize,
-) -> &'a crate::theme::TextTheme {
-    registered
-        .and_then(|registered| registered.axes.coordinate())
-        .and_then(|axes| {
-            crate::orchestrator::registration::axis_label(
-                registered.expect("prepared axis occurrence"),
-                &axes.sources()[side],
-                side,
-            )
-        })
-        .map_or(&theme.typography.axes.axis_title, |text| {
-            text.appearance(&theme.typography.axes.axis_title).theme
-        })
+) -> Result<(f64, f64), Error> {
+    let role = &theme.typography.axes.axis_title;
+    let Some(text) = registered
+        .and_then(|r| r.axes.coordinate())
+        .and_then(|axes| axes.label(side))
+    else {
+        return Ok((role.get_font_size(), role.line_pitch_pixels()));
+    };
+    let appearance = text.appearance(role);
+    let style = appearance.theme;
+    if appearance.hidden() {
+        return Ok((style.get_font_size(), 0.));
+    }
+    if !text.needs_prose()
+        || text
+            .get_layout()
+            .and_then(crate::text::TextLayout::get_orientation)
+            .is_some_and(|orientation| orientation.get_data_direction().is_some())
+    {
+        return Ok((style.get_font_size(), style.line_pitch_pixels()));
+    }
+    let (request, display) = theme.authored(text, appearance)?;
+    let plan = request.measure_appearance_text(
+        display,
+        appearance,
+        PhysicalTextAlignment::Center,
+        "natural axis title",
+    )?;
+    if plan.lines.is_empty() {
+        return Ok((style.get_font_size(), 0.));
+    }
+    let axis = [
+        crate::layout::AxisSide::Bottom,
+        crate::layout::AxisSide::Left,
+    ][side];
+    let local = crate::layout::Axis::title_placement(
+        &plan,
+        crate::render::backend::Point2D::new(0., 0.),
+        axis,
+    )?;
+    let bounds = crate::layout::text::placement::footprint(local, &plan)?;
+    Ok((
+        plan.style.font_size,
+        if side == 0 {
+            bounds.height()
+        } else {
+            bounds.width()
+        },
+    ))
 }
 
 /// Intrinsic horizontal axis/chrome preference before a root chooses its width.
@@ -306,11 +347,11 @@ pub(crate) fn horizontal_gutter_preference(
     operation: &crate::font::canonical::OperationContext,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<(f64, f64), Error> {
-    let title = axis_title_style(registered, theme, 1);
-    let lengths = theme.axes.get_spacing().lengths(
-        theme.typography.axes.tick_label.get_font_size(),
-        title.get_font_size(),
-    )?;
+    let (title_size, title_extent) = axis_title_preference(registered, theme, 1)?;
+    let lengths = theme
+        .axes
+        .get_spacing()
+        .lengths(theme.typography.axes.tick_label.get_font_size(), title_size)?;
     let chrome = if plot.kind() == PlotKind::Matrix {
         theme.axes.cell_axis_chrome()
     } else {
@@ -445,7 +486,7 @@ pub(crate) fn horizontal_gutter_preference(
         .y_tick_label_gap
         .add_length(&lengths.y_title_tick_label_gap)
         .add_length(&lengths.y_title_edge_padding)
-        .add_pixels(title.line_pitch_pixels())?
+        .add_pixels(title_extent)?
         .add_length(&chrome.outward(crate::layout::AxisSide::Left, true)?)
         .add_length(&edge.left)
         .add_pixels(label_width + explanation_width)?;
@@ -491,11 +532,11 @@ pub(crate) fn plot_size(
     let registered = Some(occurrence);
     let hard = plot.intrinsic_body_minimum(registered, intrinsic, operation, theme, None)?;
     let preference = body_preference(plot, registered, intrinsic, operation, theme, hard)?;
-    let title = axis_title_style(registered, theme, 0);
-    let lengths = theme.axes.get_spacing().lengths(
-        theme.typography.axes.tick_label.get_font_size(),
-        title.get_font_size(),
-    )?;
+    let (title_size, title_extent) = axis_title_preference(registered, theme, 0)?;
+    let lengths = theme
+        .axes
+        .get_spacing()
+        .lengths(theme.typography.axes.tick_label.get_font_size(), title_size)?;
     let common_chrome = if plot.kind() == PlotKind::Matrix {
         theme.axes.cell_axis_chrome()
     } else {
@@ -585,7 +626,7 @@ pub(crate) fn plot_size(
                 .x_tick_label_gap
                 .add_length(&lengths.x_title_tick_label_gap)
                 .add_pixels(theme.typography.axes.tick_label.line_pitch_pixels())?
-                .add_pixels(title.line_pitch_pixels())?
+                .add_pixels(title_extent)?
                 .add_length(&bottom_outward)
                 .add_length(&panel_edge.bottom),
         )?
