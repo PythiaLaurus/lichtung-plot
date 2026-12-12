@@ -151,6 +151,8 @@ opaque text-position values are available.
 | `TextRun` | `kind`, `source`, `syntax`, `children`, `alt`, `style`, `math_style`, `display`, `macros`, base and named scripts. |
 | `TextLayout` | Optional `alignment`, `fit_priority`, `direction`, `rotation_mode`, `offset`, `bounds`, `wrapping`, `overlap`, `fit`, `orientation`, `anchor`, `overflow`, `visibility`. |
 | `TextOffset` / `TextBounds` | `dx`, `dy`, `frame` / optional `max_width`, `max_height`, `max_lines`. |
+| `TextMetrics` | `lines`, `line_count`, `is_hidden`, `logical_bounds`, `ink_bounds`, `width`, `height`, `first_baseline`, `last_baseline`, `font_size`. |
+| `TextLineMetrics` | `advance`, `logical_bounds`, `ink_bounds`, `baseline`. |
 | `NumericFormat` | `notation`, `precision`, `decimal_scale`, `prefix`, `suffix`, `negative_zero`, `trailing_zeros`. |
 | `TickGeneration` | `is_automatic`, `target_count`, `maximum_count`, `additive_step`, `decade_step`, `interval_parameters`, `multiplicative_parameters`. |
 | `NumericLabels` / `TickPositions` | `labels`, optional `explanation` / `kind`, `positions`. |
@@ -221,6 +223,32 @@ run invalidates the enclosing markup and its positions. A local paint edit
 preserves descriptions, while a change in meaning clears dependent descriptions.
 Use `run.copy_with(font_size=12)` for fixed CSS pixels or `relative_size=1.2`
 for a multiple of the parent size. `run.style` exposes only explicit overrides.
+
+Use `Text.measure(*, style=None, bounds=None, cancel=None)` to measure standalone
+prose. The base `TextTheme` defaults to `Theme.publication().typography.composition.body`
+(the TextPanel body), even with explicit bounds. The text's own style replaces
+the base. Each supplied maximum intersects the corresponding `TextLayout`
+limit. Without a width limit only mandatory breaks start new lines.
+
+```python
+from lichtung_plot import Text
+from lichtung_plot.text import TextBounds, TextRun
+
+note = Text.runs(["Peak: ", TextRun.plain("42", relative_size=1.2), "\nControl"])
+metrics = note.measure(bounds=TextBounds(max_lines=2))
+assert metrics.line_count == 2
+assert metrics.first_baseline == metrics.lines[0].baseline
+```
+
+`text.TextMetrics` and its tuple of `text.TextLineMetrics` are immutable.
+They describe the selected lines after wrapping, fitting and abbreviation,
+before placement, rotation or clipping. Coordinates are CSS pixels from the
+aligned block's top left, right and down. `font_size` is the selected block
+size before run overrides. `width` is the widest ink span; a line's `advance`
+includes whitespace. `height` includes interline spacing. Bounds are `layout.Rect`
+values; `ink_bounds` is `None` without ink. Hidden text has no lines and both
+baselines are `None`; an empty string still has one line. Group fitting,
+automatic tick angles and data directions require their owning layout.
 
 Prose and axis title setters accept
 `style` and `layout`: omission preserves incoming/retained instructions, explicit

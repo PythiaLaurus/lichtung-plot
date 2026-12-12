@@ -9,6 +9,7 @@ use pyo3::types::{PyMapping, PyMappingProxy, PyString, PyTuple};
 use super::theme::PyTextTheme;
 use super::{is_omitted, omitted};
 use crate::native_error;
+use crate::operation::{self, PyCancelToken};
 
 /// Transient owner-slot commands, not state carried by an immutable Text.
 pub(crate) struct TextIntent {
@@ -219,6 +220,40 @@ impl PyText {
         self.native.semantic_text().map_err(native_error)
     }
 
+    /// Measure local CSS geometry before placement, rotation and clipping.
+    /// The base style defaults to Publication's TextPanel body. An authored
+    /// style replaces it; bounds intersect the text's own layout limits.
+    #[pyo3(signature = (*, style=None, bounds=None, cancel=None))]
+    fn measure(
+        &self,
+        py: Python<'_>,
+        style: Option<&PyTextTheme>,
+        bounds: Option<&PyTextBounds>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<metrics::PyTextMetrics> {
+        let bounds = bounds.map(|value| value.native);
+        let native = crate::callbacks::with_operation(
+            py,
+            Vec::new(),
+            None,
+            operation::options(cancel),
+            |options| {
+                let publication;
+                let role = match style {
+                    Some(style) => &style.native,
+                    None if bounds.is_none() => return self.native.measure_with_operation(options),
+                    None => {
+                        publication = core::Theme::publication();
+                        publication.typography().get_composition().get_body()
+                    }
+                };
+                self.native
+                    .measure_with_options_with_operation(role, bounds, options)
+            },
+        )?;
+        Ok(metrics::PyTextMetrics { native })
+    }
+
     #[getter]
     fn alt(&self) -> Option<&str> {
         self.native.get_alt_text()
@@ -377,6 +412,7 @@ string_choice!(offset_frame, offset_frame_name, core::text::TextOffsetFrame, "fr
 
 mod fit;
 mod layout;
+mod metrics;
 mod orientation;
 mod position;
 mod rich;
@@ -871,6 +907,8 @@ fn build_layout(
 pub(super) fn register_components(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<rich::PyTextRun>()?;
     m.add_class::<run_style::PyTextRunStyle>()?;
+    m.add_class::<metrics::PyTextMetrics>()?;
+    m.add_class::<metrics::PyTextLineMetrics>()?;
     m.add_class::<PyTextOffset>()?;
     m.add_class::<PyTextBounds>()?;
     m.add_class::<PyTextFit>()?;

@@ -8,9 +8,12 @@ from lichtung_plot.composition import Composite, ImageAsset, Placement
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation
+from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
 from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
-from lichtung_plot.text import TextLayout, TextPosition, TextRun, TextRunStyle, TextSyntax
+from lichtung_plot.text import (
+    TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition, TextRun, TextRunStyle, TextSyntax,
+)
 from lichtung_plot.layout import TextPanel
 from lichtung_plot.layout import LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, Rect, RectRef
 
@@ -46,6 +49,29 @@ def declaration_contract() -> None:
     TextRun.plain("x", font_style="upright")  # type: ignore[arg-type]
     Text.runs([formula])  # type: ignore[list-item]
     formula.alt = None  # type: ignore[misc]
+
+
+def measurement_contract(text: Text) -> None:
+    assert_type(text.measure(), TextMetrics)
+    body = Theme.publication().typography.composition.body
+    metrics = text.measure(style=body, bounds=TextBounds(max_width=120), cancel=CancelToken())
+    assert_type(metrics.lines, tuple[TextLineMetrics, ...])
+    assert_type(metrics.line_count, int)
+    assert_type(metrics.is_hidden, bool)
+    assert_type(metrics.logical_bounds, Rect)
+    assert_type(metrics.ink_bounds, Rect | None)
+    assert_type(metrics.first_baseline, float | None)
+    assert_type(metrics.last_baseline, float | None)
+    assert_type(metrics.font_size, float)
+    line = metrics.lines[0]
+    assert_type(line.advance, float)
+    assert_type(line.baseline, float)
+    assert_type(line.logical_bounds, Rect)
+    assert_type(line.ink_bounds, Rect | None)
+    metrics.width = 1.0  # type: ignore[misc]
+    line.baseline = 1.0  # type: ignore[misc]
+    text.measure(body)  # type: ignore[misc]
+    text.measure(bounds=TextLayout())  # type: ignore[arg-type]
 
 
 def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap, waterfall: Waterfall) -> None:

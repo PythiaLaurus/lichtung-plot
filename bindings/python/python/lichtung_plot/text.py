@@ -1,4 +1,4 @@
-"""Immutable text declarations, layout and font values."""
+"""Immutable text declarations, layout, metrics and font values."""
 
 from typing import Literal as _Literal, TypeAlias as _TypeAlias
 
@@ -14,6 +14,8 @@ from ._native import (
     TextEllipsis,
     TextFit,
     TextLayout,
+    TextLineMetrics,
+    TextMetrics,
     TextOffset,
     TextOrientation,
     TextOverflow,
@@ -46,6 +48,8 @@ __all__ = [
     "TextEllipsis",
     "TextFit",
     "TextLayout",
+    "TextLineMetrics",
+    "TextMetrics",
     "TextOffset",
     "TextOrientation",
     "TextOverflow",
