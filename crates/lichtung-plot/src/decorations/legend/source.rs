@@ -1,6 +1,8 @@
 //! Producer-owned mapping provenance. Bindings describe actual selected inputs;
 //! they are never inferred from equal RGB, glyphs or displayed labels.
 
+mod series;
+
 use super::identity::GuideEntryIdentity;
 use super::ResolvedGuideKey;
 use crate::alpha::{AlphaEncoding, AlphaTarget, AlphaUnitKind};
@@ -319,16 +321,16 @@ impl GuideSourceKey {
         Self::new(identity, GuideEncoding::Literal(domain))
     }
 
-    pub(crate) fn supplemental(
+    pub(crate) fn layer(
         text: &crate::Text,
         context: LayerLabelContext,
-        source_index: usize,
+        slot: crate::elements::LayerSlot,
     ) -> Result<Self> {
         let mut key = Self::new(
             GuideEntryIdentity::supplemental(text)?,
             GuideEncoding::SupplementalLayer,
         );
-        key.layer_slot = crate::elements::LayerSlot::Added(source_index);
+        key.layer_slot = slot;
         key.mapping.layer_label_context = Some(context);
         Ok(key)
     }

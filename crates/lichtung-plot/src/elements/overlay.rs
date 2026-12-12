@@ -70,14 +70,14 @@ impl DomainUse {
     }
 }
 
-/// Whole-layer legend key directive for an overlaid or added layer (`B04`).
+/// Whole-layer legend directive for a series or attachment.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum LayerKey {
     /// Retain automatic key generation from actual mappings (default).
     #[default]
     Auto,
-    /// Suppress any legend key produced for this layer.
+    /// Hide this series entry. As an explicit attachment policy, suppress the layer’s automatic keys.
     Hidden,
     /// Label the entire layer with one explicit key entry.
     Label(Text),

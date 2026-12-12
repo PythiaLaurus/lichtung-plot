@@ -510,6 +510,14 @@ pub(crate) fn prepare_guide_contribution(
                 operation,
             )?
         };
+        append_series_key(
+            source,
+            scope,
+            family,
+            appearance,
+            &source.payload.series_key,
+            &mut keys,
+        )?;
         append_added_layer_guide_keys(
             source,
             scope,
@@ -542,6 +550,43 @@ pub(crate) fn prepare_guide_contribution(
         )?
     };
     Ok(GuideContribution { descriptor, alpha })
+}
+
+fn append_series_key(
+    source: &crate::builder::PlotDescription,
+    scope: &Scope,
+    family: F<'_>,
+    appearance: &crate::theme::ResolvedTheme,
+    request: &crate::elements::LayerKey,
+    keys: &mut Vec<GuideSourceKey>,
+) -> Result<(), Error> {
+    let crate::elements::LayerKey::Label(label) = request else {
+        return Ok(());
+    };
+    if !source.primary_present_spec() || !source.primary_visible_spec() {
+        return Ok(());
+    }
+    let complete_band = match family {
+        F::Scatter(marks) if marks.checked_primary_mark_count()? > 0 => false,
+        F::Line { marks, .. }
+            if source.kind() == PlotKind::Line && marks.checked_primary_mark_count()? > 0 =>
+        {
+            source.line_band_configured() && marks.complete_band()
+        }
+        _ => return Ok(()),
+    };
+    let panel = scope
+        .numeric_owner
+        .original_facet
+        .as_ref()
+        .map(|_| scope.panel_path());
+    if let Some(key) =
+        GuideSourceKey::series(source, appearance, label, panel.as_ref(), complete_band)?
+    {
+        crate::data::source::reserve_source(keys, 1)?;
+        keys.insert(0, key);
+    }
+    Ok(())
 }
 
 #[expect(
@@ -646,7 +691,7 @@ fn append_added_layer_guide_keys(
                         )
                     }),
                 };
-                let gkey = GuideSourceKey::supplemental(text, label_ctx, entry.slot)?;
+                let gkey = GuideSourceKey::layer(text, label_ctx, LayerSlot::Added(entry.slot))?;
                 let gkey = if is_line_like {
                     let style = crate::render::backend::LineStyle {
                         color: crate::Color::rgb(rgb.0, rgb.1, rgb.2),

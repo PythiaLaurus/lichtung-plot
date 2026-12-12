@@ -1728,6 +1728,9 @@ impl PlotDescription {
                 authored(text, role)?;
             }
         }
+        if let crate::elements::LayerKey::Label(text) = &payload.series_key {
+            authored(text, "series key")?;
+        }
         for layer in &payload.point_layers {
             if let Some(text) = layer.legend_content() {
                 authored(text, "point layer legend label")?;

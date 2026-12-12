@@ -1010,6 +1010,27 @@ impl<K: crate::kind::Marker> Plot<K> {
         Ok(self)
     }
 
+    /// Replace the whole-series legend entry for a Scatter or an ordinary Line.
+    /// `Label` adds one key alongside mapped guides and independent point layers.
+    /// `Hidden` suppresses that entry; `Auto` restores automatic guides.
+    /// An explicit [`crate::elements::Overlay::key`] replaces this request on attachment.
+    #[must_use]
+    pub fn series_key(mut self, key: crate::elements::LayerKey) -> Self
+    where
+        K: crate::kind::SeriesKey,
+    {
+        self.description.payload_mut().series_key = key;
+        self
+    }
+
+    /// Borrow the whole-series request before guide policy and composition.
+    pub fn get_series_key(&self) -> &crate::elements::LayerKey
+    where
+        K: crate::kind::SeriesKey,
+    {
+        &self.description.payload.series_key
+    }
+
     /// Set the legend visibility and placement policy.
     ///
     /// Native Heatmap/Beeswarm keep their right guide track and Matrix its trailing

@@ -175,6 +175,7 @@ capabilities! {
         Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Coefficient,
     ];
 
+    SeriesKey, "Families with a native whole-series legend symbol." => [Scatter, Line];
     Legend, "Plot families that can produce a configurable legend." => [
         Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction,
         Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar,

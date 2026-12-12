@@ -334,6 +334,14 @@ fn subdivide_custom_segment(
 }
 
 impl PreparedLine {
+    pub(crate) fn complete_band(&self) -> bool {
+        !self.groups.is_empty()
+            && self
+                .groups
+                .iter()
+                .all(|g| g.points.iter().all(|p| p.interval.is_some()))
+    }
+
     pub(crate) fn alpha_guide(
         &self,
         chart: &crate::builder::PlotDescription,
@@ -576,14 +584,20 @@ impl PreparedLine {
         for layer in &self.layers {
             let index = layer.source_index;
             let source = &chart.point_layers()[index];
+            if !crate::elements::primary_emit::resolve_aux_layer_visible(chart, &source.identity) {
+                continue;
+            }
             if let Some(label) = source.legend_content() {
                 crate::data::source::reserve_source(&mut entries, 1)?;
                 let style = source.point_style(
                     accent.color(self.primary_accent_slots + index)?,
                     theme.marks.get_points().get_supplemental(),
                 );
-                let key =
-                    GuideSourceKey::supplemental(label, LayerLabelContext::for_plot(chart), index)?;
+                let key = GuideSourceKey::layer(
+                    label,
+                    LayerLabelContext::for_plot(chart),
+                    crate::elements::LayerSlot::Added(chart.payload.point_layer_slots[index]),
+                )?;
                 entries.push(if source.get_color().is_some() {
                     key.with_exact_point(style, PointRole::Supplemental)
                 } else {

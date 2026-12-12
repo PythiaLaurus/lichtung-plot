@@ -730,6 +730,17 @@ impl PlotStyle {
 
 impl PlotDescription {
     pub(crate) fn capture_style(&self, root: bool) -> Result<Value> {
+        if self.payload.series_key != crate::elements::LayerKey::Auto
+            || self.added_layers_spec().iter().any(|layer| {
+                layer
+                    .as_scientific()
+                    .is_some_and(|s| s.source.payload.series_key != crate::elements::LayerKey::Auto)
+            })
+        {
+            return Err(invalid(
+                "series_key cannot be represented in a style recipe",
+            ));
+        }
         if self.has_bound_labels()
             || self.added_layers_spec().iter().any(|layer| {
                 layer

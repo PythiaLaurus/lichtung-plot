@@ -1445,6 +1445,11 @@ impl PlotDescription {
         reason = "explicit portable fields of one native plot owner"
     )]
     pub(crate) fn capture_recipe(&self, context: &mut Capture, path: &str) -> Result<Value> {
+        if self.payload.series_key != crate::elements::LayerKey::Auto {
+            return Err(invalid(format!(
+                "{path}: series_key cannot be represented in a recipe"
+            )));
+        }
         if self.has_bound_labels() {
             return Err(invalid(format!(
                 "{path}: labels_at cannot be represented in a recipe"

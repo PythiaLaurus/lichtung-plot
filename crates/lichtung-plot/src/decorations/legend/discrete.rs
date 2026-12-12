@@ -438,3 +438,44 @@ fn supplemental_entry_retains_the_actual_added_layer_slot() {
     assert_eq!(entries[0].sources.len(), 1);
     assert_eq!(entries[0].sources[0].layer_slot, LayerSlot::Added(1));
 }
+
+#[test]
+fn unmapped_series_uses_the_primary_symbol_and_resets_to_absence() -> Result<()> {
+    use crate::elements::{LayerKey, LayerSlot};
+    use crate::style::PointShape;
+    let appearance = crate::Theme::publication().resolve()?;
+    let service = crate::text::TextService::default();
+    let theme = crate::text::TextRequestContext::new(&appearance, &service);
+    let color = crate::Color::rgba(43, 64, 85, 0.31)?;
+    let plot = crate::Plot::scatter(
+        crate::NumericValues::new("x", [1., 2.]),
+        crate::NumericValues::new("y", [3., 4.]),
+    )
+    .point_color(crate::scales::ColorChannel::fixed(color))
+    .point_shape(PointShape::TriangleUp)
+    .series_key(LayerKey::Label("observed".into()));
+    let guide = PreparedGuide::prepare_for_test(
+        &plot.clone().erase(),
+        &theme,
+        LegendComposition::Combined,
+    )?
+    .unwrap();
+    let entry = &guide.sections[0].entries()[0];
+    assert_eq!(entry.sources[0].layer_slot, LayerSlot::Primary);
+    let point = entry.key.point.as_ref().unwrap();
+    assert_eq!(
+        (point.color, &point.shape),
+        (color, &PointShape::TriangleUp)
+    );
+    assert!(plot.get_recipe().is_err());
+    assert!(plot
+        .get_recipe_with_scope(crate::recipe::PlotRecipeScope::Style)
+        .is_err());
+    let reset = plot.series_key(LayerKey::Auto);
+    reset.get_recipe()?;
+    assert!(
+        PreparedGuide::prepare_for_test(&reset.erase(), &theme, LegendComposition::Combined)?
+            .is_none()
+    );
+    Ok(())
+}
