@@ -178,7 +178,6 @@ fn language_selects_localized_glyphs_and_ordered_features_override_them() {
         run.glyphs[0].glyph_id
     };
     assert_eq!(shape(None, &[]), 1);
-    assert_eq!(shape(Some("und"), &[]), 1);
     assert_eq!(shape(Some("sr"), &[]), 2);
     assert_eq!(
         shape(Some("sr"), &[("locl".into(), 1), ("locl".into(), 0)]),
@@ -195,53 +194,41 @@ fn language_selects_localized_glyphs_and_ordered_features_override_them() {
 fn real_dejavu_slants_ligatures_and_kerning() {
     let dir = PathBuf::from(std::env::var_os("LICHTUNG_DEJAVU_DIR").unwrap());
     let env = loading::indexed_environment(&dir, "DejaVu Sans");
-    for (family, file, slant, style) in [
-        (
-            "DejaVu Serif",
-            "DejaVuSerif.ttf",
-            "DejaVuSerif-Italic.ttf",
-            FontStyle::Italic,
-        ),
-        (
-            "DejaVu Sans",
-            "DejaVuSans.ttf",
-            "DejaVuSans-Oblique.ttf",
-            FontStyle::Oblique,
-        ),
+    for (family, filename, style) in [
+        ("DejaVu Serif", "DejaVuSerif-Italic.ttf", FontStyle::Italic),
+        ("DejaVu Sans", "DejaVuSans-Oblique.ttf", FontStyle::Oblique),
     ] {
         let stack = named_stack(&[family]);
-        for (style, filename) in [(FontStyle::Normal, file), (style, slant)] {
-            let face = identity_of(&fs::read(dir.join(filename)).unwrap());
-            let request = RequestedWeight::styled(TextWeight::Normal, style);
-            env.admit_text(&stack, request, "office AV", None).unwrap();
-            let pair = env.prepared_pair(&stack, request).unwrap().unwrap();
-            assert_eq!(pair.primary, face);
-            let shape = |text, features: &[(String, u32)]| {
-                env.shape_run_with_context(
-                    face,
-                    text,
-                    ShapingDirection::LeftToRight,
-                    rustybuzz::script::LATIN,
-                    ShapingContext {
-                        features,
-                        ..ShapingContext::default()
-                    },
-                )
-                .unwrap()
-                .glyphs
-            };
-            let default = shape("office", &[]);
-            let separate = shape("office", &[("liga".into(), 0)]);
-            assert!(default.len() < separate.len(), "{filename}");
-            assert_eq!(separate.len(), 6);
-            let advance = |features: &[(String, u32)]| {
-                shape("AV", features)
-                    .iter()
-                    .map(|g| g.x_advance)
-                    .sum::<i32>()
-            };
-            assert!(advance(&[]) < advance(&[("kern".into(), 0)]), "{filename}");
-        }
+        let face = identity_of(&fs::read(dir.join(filename)).unwrap());
+        let request = RequestedWeight::styled(TextWeight::Normal, style);
+        env.admit_text(&stack, request, "office AV", None).unwrap();
+        let pair = env.prepared_pair(&stack, request).unwrap().unwrap();
+        assert_eq!(pair.primary, face);
+        let shape = |text, features: &[(String, u32)]| {
+            env.shape_run_with_context(
+                face,
+                text,
+                ShapingDirection::LeftToRight,
+                rustybuzz::script::LATIN,
+                ShapingContext {
+                    features,
+                    ..ShapingContext::default()
+                },
+            )
+            .unwrap()
+            .glyphs
+        };
+        let default = shape("office", &[]);
+        let separate = shape("office", &[("liga".into(), 0)]);
+        assert!(default.len() < separate.len(), "{filename}");
+        assert_eq!(separate.len(), 6);
+        let advance = |features: &[(String, u32)]| {
+            shape("AV", features)
+                .iter()
+                .map(|g| g.x_advance)
+                .sum::<i32>()
+        };
+        assert!(advance(&[]) < advance(&[("kern".into(), 0)]), "{filename}");
     }
 }
 

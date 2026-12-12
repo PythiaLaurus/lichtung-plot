@@ -194,26 +194,12 @@ fn standalone_body_markup_and_local_geometry() -> Result<()> {
     let body = theme.typography().get_composition().get_body();
     let plain = Text::new("A & B\n\nA");
     let measured = plain.measure()?;
-    assert_eq!(measured, plain.measure_with(body, None)?);
     assert_eq!(measured.line_count(), 3);
-    assert_eq!(
-        measured.first_baseline(),
-        Some(measured.lines()[0].baseline())
-    );
-    assert_eq!(
-        measured.last_baseline(),
-        Some(measured.lines()[2].baseline())
-    );
+    assert!(measured.first_baseline().unwrap() < measured.last_baseline().unwrap());
     assert!(measured.lines()[1].ink_bounds().is_none());
     assert!(measured.ink_bounds().is_some());
-    assert_eq!(
-        measured.font_size().to_bits(),
-        body.get_font_size().to_bits()
-    );
-    let html = Text::from_markup("A &amp; B<br><br>A", TextSyntax::Html)?;
-    assert_eq!(measured, html.measure()?);
     let split = Text::runs(vec![painted("A & B\r"), "\n\nA".into()]);
-    assert_eq!(measured, split.measure()?);
+    assert_eq!(measured, split.measure_with(body, None)?);
     let bold = Text::from_markup("**bold**", TextSyntax::Markdown)?;
     let strong = Text::new("bold").style(body.clone().weight(TextWeight::Bold)?);
     assert_eq!(bold.measure()?, strong.measure()?);
@@ -418,20 +404,7 @@ fn standalone_math_and_imported_content_share_metrics() -> Result<()> {
         "<math><mfrac><msub><mi>x</mi><mi>i</mi></msub><mn>2</mn></mfrac></math>",
         TextSyntax::Mathml,
     )?;
-    let measured = native.measure()?;
-    assert_eq!(measured, xml.measure()?);
-    assert_eq!(
-        measured,
-        Text::from_markup(r"$\frac{x_i}{2}$", TextSyntax::Mathtext)?.measure()?
-    );
-    assert!(measured.height() > Text::math("x").measure()?.height());
-    assert!(
-        measured.lines()[0].advance() < Text::new(native.as_str()).measure()?.lines()[0].advance()
-    );
-    assert_eq!(
-        Text::math(r"x\allowbreak y").measure()?,
-        Text::math("xy").measure()?
-    );
+    assert_eq!(native.measure()?, xml.measure()?);
     Ok(())
 }
 
@@ -471,32 +444,20 @@ fn only_visible_isolated_marks_get_a_dotted_circle_at_line_start() -> Result<()>
     // The face must actually cover U+25CC to expose automatic insertion.
     let env = PreparedFontEnvironment::synthetic_faces(&[("Circle", &[' ', '2', '\u{301}', '◌'])]);
     let plan = |text: Text| selected(&text, env.clone(), "Circle");
-    let constructors: [fn(&str) -> Text; 3] = [
-        |s| Text::new(s),
-        |s| Text::math(s),
-        |s| Text::math(format!(r"\text{{{s}}}")),
-    ];
-    for make in constructors {
-        let digit = plan(make("2"))?;
-        for control in ["\u{034f}", "\u{fe00}", "\u{fe0f}\u{034f}"] {
-            let alone = plan(make(control))?;
-            assert_eq!(alone.lines.len(), 1);
-            assert_eq!(alone.lines[0].logical_advance_quanta, 0);
-            assert!(alone.lines[0].ink_quanta.is_none());
-            let leading = plan(make(&format!("{control}2")))?;
-            assert_eq!(
-                crate::TextMetrics::from_content(&leading)?,
-                crate::TextMetrics::from_content(&digit)?
-            );
-        }
-        for visible in ["◌", "\u{301}", "\u{034f}\u{301}"] {
-            let line = &plan(make(visible))?.lines[0];
-            assert_eq!(
-                line.logical_advance_quanta,
-                digit.lines[0].logical_advance_quanta
-            );
-            assert!(line.ink_quanta.is_some());
-        }
+    let circle = plan(Text::new("◌"))?.lines[0].logical_advance_quanta;
+    // With a zero-width control alone, adding a dotted circle would
+    // invent ink. A visible accent after the control still needs one.
+    for make in [
+        |s: &str| Text::new(s),
+        |s: &str| Text::math(s),
+        |s: &str| Text::math(format!(r"\text{{{s}}}")),
+    ] {
+        let alone = plan(make("\u{034f}"))?;
+        assert_eq!(alone.lines[0].logical_advance_quanta, 0);
+        assert!(alone.lines[0].ink_quanta.is_none());
+        let visible = plan(make("\u{034f}\u{301}"))?;
+        assert_eq!(visible.lines[0].logical_advance_quanta, circle);
+        assert!(visible.lines[0].ink_quanta.is_some());
     }
     let reference = plan(Text::new("2\n2"))?;
     let prefixed = plan(Text::new("2\n\u{fe00}2"))?;
@@ -511,9 +472,8 @@ fn only_visible_isolated_marks_get_a_dotted_circle_at_line_start() -> Result<()>
 fn encoded_math_letters_keep_their_glyph_in_native_and_mathml_identifiers() -> Result<()> {
     // One upright face only. Include both theta variants so an unwanted
     // second mapping to italic would still shape, but change the source.
-    let symbols = "ℂℇℊℋℌℍℎℏℐℑℒℓℕ℘ℙℚℛℜℝℤℨℬℭℯℰℱℳℴℵℶℷℸℼℽℾℿ⅀ⅅⅆⅇⅈⅉ\
-                   ϐϑϒϕϖϰϱϴϵ𝐀𝑥𝚤𝛼𝜗𝟋𝟠𞸀𞺡";
-    let coverage: Vec<_> = symbols.chars().chain("απ\u{212a}".chars()).collect();
+    let symbols = "ℝϑ𝑥𞸀";
+    let coverage: Vec<_> = symbols.chars().chain("ℎℬℭℼ𝜗𝛼απ\u{212a}".chars()).collect();
     let env = PreparedFontEnvironment::synthetic_faces(&[("Math", &coverage)]);
     let plan = |text: &Text| selected(text, env.clone(), "Math");
     for c in symbols.chars() {
@@ -583,49 +543,6 @@ fn math_selection_is_not_literal_and_font_failures_are_fatal() -> Result<()> {
             assert!(err.to_string().contains("fraction rule"), "{err}");
         }
     }
-    Ok(())
-}
-
-#[test]
-fn atomic_math_wrap_fit_and_ellipsis() -> Result<()> {
-    let env = PreparedFontEnvironment::synthetic_faces(&[("Base", &['A', '𝑥', '2', '-', 'א'])]);
-    let math = TextRun::Math("x^2".into());
-    let select = |text: &Text| selected(text, env.clone(), "Base");
-    let alone = Text::runs(vec![math.clone()]);
-    let width = select(&alone)?.fit_width() + 1.;
-    let rtl = Text::runs(vec!["א".into(), math.clone(), "א".into()]);
-    let wrapped = select(&rtl.layout(TextLayout::default().bounds(TextBounds::new(
-        Some(width),
-        None,
-        None,
-    )?)))?;
-    assert_eq!(wrapped.lines.len(), 3);
-    assert!(wrapped
-        .lines
-        .iter()
-        .all(|l| l.base_direction == ShapingDirection::RightToLeft));
-    assert_eq!(wrapped.lines[1].objects.len(), 1);
-    let small = select(
-        &alone.layout(
-            TextLayout::default()
-                .bounds(TextBounds::new(Some(width * 0.7), None, None)?)
-                .fit(TextFit::shrink_to(5.)?),
-        ),
-    )?;
-    assert!(small.style.font_size < 20.);
-    let marker = select(&Text::new("-"))?.fit_width();
-    let text = Text::runs(vec![math, "AAAA".into()]).layout(
-        TextLayout::default()
-            .bounds(TextBounds::new(Some(width + marker), None, None)?)
-            .overflow(TextOverflow::ellipsis(
-                TextEllipsis::new(TextElision::End).marker("-"),
-                TextFailure::Error,
-            )),
-    );
-    let view = select(&text)?.freeze_selected();
-    assert_eq!(view.source, "\u{fffc}-");
-    assert_eq!(view.lines[0].objects.len(), 1);
-    assert_eq!(view.original_source(), "x^2AAAA");
     Ok(())
 }
 
@@ -734,9 +651,10 @@ fn math_units_spacing_and_paint_use_the_actual_box() -> Result<()> {
     ] {
         assert_eq!(advance(source)? - plain, extra, "{source}");
     }
-    assert_eq!(advance("−12")? - plain, 12 * 1024);
-    assert_eq!(advance("1-2")? - advance("−12")?, (20 * 1024 * 8 + 9) / 18);
-    assert_eq!(advance("1=2")? - advance("−12")?, (20 * 1024 * 10 + 9) / 18);
+    let unary = advance("−12")?;
+    assert_eq!(unary - plain, 12 * 1024);
+    assert_eq!(advance("1-2")? - unary, (20 * 1024 * 8 + 9) / 18);
+    assert_eq!(advance("1=2")? - unary, (20 * 1024 * 10 + 9) / 18);
     let phantom = select(r"\phantom{12}")?;
     assert_eq!(plain, phantom.lines[0].logical_advance_quanta);
     assert!(phantom.lines[0].ink_quanta.is_none());

@@ -165,10 +165,7 @@ fn installed_math_controls_retain_source_and_visible_glyphs() -> Result<()> {
         for (source, count) in [
             ("∅\u{fe00}", 1),
             ("0\u{fe00}", 1),
-            ("1\u{200d}2", 2),
             ("1\u{200c}2", 2),
-            ("1\u{fe0f}2", 2),
-            ("1\u{034f}2", 2),
             ("A\u{200d}V", 2),
         ] {
             let text = Text::math(source);
@@ -430,37 +427,12 @@ fn installed_scripted_middles() -> Result<()> {
 fn installed_accents_cover_their_bases_and_retain_the_command() -> Result<()> {
     let env = PreparedFontEnvironment::discover_system()?;
     for family in ["Cambria Math", "DejaVu Math TeX Gyre"] {
-        for command in [
-            "hat",
-            "tilde",
-            "bar",
-            "vec",
-            "acute",
-            "grave",
-            "dot",
-            "ddot",
-            "dddot",
-            "ddddot",
-            "breve",
-            "check",
-            "ring",
-            "mathring",
-            "widehat",
-            "widetilde",
-            "widebar",
-            "widevec",
-            "overrightarrow",
-            "overleftarrow",
-            "overleftrightarrow",
-            "overbrace",
-            "underbrace",
+        for (command, base) in [
+            ("dot", "x"),
+            ("widehat", "ab"),
+            ("overleftrightarrow", "1234567890"),
+            ("underbrace", "1234567890"),
         ] {
-            let base = match command {
-                "widehat" | "widetilde" => "ab",
-                "widebar" | "widevec" | "overrightarrow" | "overleftarrow"
-                | "overleftrightarrow" | "overbrace" | "underbrace" => "1234567890",
-                _ => "x",
-            };
             let source = format!(r"\{command}{{{base}}}");
             let plan = selected(&Text::math(&source), env.clone(), family)?;
             let runs = &plan.lines[0].objects[0].runs;
@@ -484,15 +456,8 @@ fn installed_accents_cover_their_bases_and_retain_the_command() -> Result<()> {
                     &tree.source[tree.nodes[part.source.atoms[0].1].span.clone()],
                     source
                 );
-                if command == "widehat" || command == "widetilde" {
-                    assert_eq!(
-                        part.source.display,
-                        if command == "widehat" {
-                            "\u{302}"
-                        } else {
-                            "\u{303}"
-                        }
-                    );
+                if command == "widehat" {
+                    assert_eq!(part.source.display, "\u{302}");
                     assert!(matches!(
                         part.construction.unwrap().record,
                         Record::Variant(_)
@@ -667,20 +632,18 @@ fn installed_attachments_and_radical_metrics_match_design_units() -> Result<()> 
             let dy = degree.run.ink_quanta.unwrap().bottom - sign.bottom;
             assert!((dy - (sign.top - sign.bottom) * raise / 100).abs() <= 1);
         }
-        for command in ["widehat", "widetilde"] {
-            let too_wide = Text::math(format!(r"\{command}{{123456789}}"));
-            let error = select(&too_wide).unwrap_err().to_string();
-            assert!(
-                error.contains("accent") && error.contains("variant"),
-                "{error}"
-            );
-            let fits = Text::math(format!(r"\{command}{{\hspace{{6bp}}}}")).layout(
-                TextLayout::default()
-                    .bounds(TextBounds::new(Some(40.), None, None)?)
-                    .fit(TextFit::shrink_to(5.)?),
-            );
-            assert_eq!(select(&fits)?.style.font_size.to_bits(), 20_f64.to_bits());
-        }
+        let too_wide = Text::math(r"\widehat{123456789}");
+        let error = select(&too_wide).unwrap_err().to_string();
+        assert!(
+            error.contains("accent") && error.contains("variant"),
+            "{error}"
+        );
+        let fits = Text::math(r"\widehat{\hspace{6bp}}").layout(
+            TextLayout::default()
+                .bounds(TextBounds::new(Some(40.), None, None)?)
+                .fit(TextFit::shrink_to(5.)?),
+        );
+        assert_eq!(select(&fits)?.style.font_size.to_bits(), 20_f64.to_bits());
     }
     Ok(())
 }

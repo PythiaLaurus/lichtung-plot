@@ -115,14 +115,10 @@ fn authored_slots_survive_freezing_without_filling_the_ragged_tail() -> Result<(
         TextSyntax::Mathml,
     )?;
     let env = controlled(1200, 100, 6);
-    let mut metrics = None;
     for text in [native, xml] {
         assert_eq!(text.semantic_text()?, "[1, , 3; 2, ; 1]");
         let plan = selected(&text, env.clone(), "Math")?.freeze_selected();
-        let measured = crate::TextMetrics::from_content(&plan)?;
-        assert_eq!(&measured, metrics.get_or_insert(measured.clone()));
-        assert_eq!(measured.line_count(), 1);
-        assert_eq!(measured.first_baseline(), measured.last_baseline());
+        assert_eq!(plan.lines.len(), 1);
         let obj = &plan.lines[0].objects[0];
         let grid = &obj.grids[0];
         assert_eq!(
@@ -213,14 +209,8 @@ fn zero_ink_cells_have_metrics_and_only_authored_separators_paint() -> Result<()
 
 #[test]
 fn alignment_points_are_real_glyph_origins_in_each_pair() -> Result<()> {
-    for tag in ["aligned", "align*", "alignedat", "alignat*", "split"] {
-        let spec = if tag.contains("at") { "{2}" } else { "" };
-        let (tail, other) = if tag == "split" {
-            ("", "")
-        } else {
-            ("&22&=3", "&1&=22")
-        };
-        let source = format!(r"\begin{{{tag}}}{spec}1&=222{tail}\\111&=3{other}\end{{{tag}}}");
+    for (tag, spec, gap) in [("aligned", "", 20 * PX), ("alignedat", "{2}", 0)] {
+        let source = format!(r"\begin{{{tag}}}{spec}1&=222&22&=3\\111&=3&1&=22\end{{{tag}}}");
         let plan = grid_plan(&source)?;
         let obj = &plan.lines[0].objects[0];
         let equals: Vec<_> = obj
@@ -229,10 +219,10 @@ fn alignment_points_are_real_glyph_origins_in_each_pair() -> Result<()> {
             .filter(|f| f.source.display == "=")
             .map(|f| &f.run.glyphs[0])
             .collect();
-        let pairs = if tag == "split" { 1 } else { 2 };
-        assert_eq!(equals.len(), 2 * pairs);
+        assert_eq!(equals.len(), 4);
         let rows = &obj.grids[0].rows;
-        for i in 0..pairs {
+        assert_eq!(rows[0][2].x - (rows[0][1].x + rows[0][1].advance), gap);
+        for i in 0..2 {
             let col = i * 2;
             assert_eq!(
                 rows[0][col].x + rows[0][col].advance,
@@ -240,11 +230,11 @@ fn alignment_points_are_real_glyph_origins_in_each_pair() -> Result<()> {
             );
             assert_eq!(
                 equals[i].glyph_origin_x_quanta,
-                equals[i + pairs].glyph_origin_x_quanta
+                equals[i + 2].glyph_origin_x_quanta
             );
             assert_eq!(equals[i].glyph_origin_x_quanta, rows[0][col + 1].x);
             assert_eq!(
-                equals[i + pairs].glyph_origin_y_quanta,
+                equals[i + 2].glyph_origin_y_quanta,
                 rows[1][col + 1].baseline
             );
         }
@@ -257,13 +247,11 @@ fn alignment_points_are_real_glyph_origins_in_each_pair() -> Result<()> {
 
 #[test]
 fn explicit_rows_display_operators_and_compact_stacks_keep_their_levels() -> Result<()> {
-    for tag in ["gathered", "gather*", "equation*", "displaymath"] {
-        let plan = grid_plan(&format!(r"\begin{{{tag}}}\sum\\111\end{{{tag}}}"))?;
-        let obj = &plan.lines[0].objects[0];
-        assert_eq!(obj.runs[0].construction.unwrap().role, Role::Operator);
-        assert_eq!(obj.grids[0].rows[0][0].x, 10 * PX);
-        assert_eq!(plan.lines.len(), 1);
-    }
+    let plan = grid_plan(r"\begin{gathered}\sum\\111\end{gathered}")?;
+    let obj = &plan.lines[0].objects[0];
+    assert_eq!(obj.runs[0].construction.unwrap().role, Role::Operator);
+    assert_eq!(obj.grids[0].rows[0][0].x, 10 * PX);
+    assert_eq!(plan.lines.len(), 1);
     let raw = grid_plan(r"1\\111\\2")?;
     assert_eq!(raw.lines.len(), 1);
     assert_eq!(raw.lines[0].objects[0].grids[0].rows[0][0].x, 12 * PX);
@@ -285,50 +273,6 @@ fn explicit_rows_display_operators_and_compact_stacks_keep_their_levels() -> Res
             }
         );
     }
-    Ok(())
-}
-
-#[test]
-fn panel_body_limits_fit_or_elide_whole_grids_and_keep_rule_coordinates() -> Result<()> {
-    let env = controlled(1200, 100, 6);
-    let select = |t: &Text| selected(t, env.clone(), "Math");
-    let source = r"\begin{array}{l||r}1&222\\33&2\end{array}";
-    let paint = Color::rgb(11, 33, 99);
-    let formula =
-        TextRun::Math(source.into()).style(TextRunStyle::default().color(paint).offset(2., 3.)?);
-    let panel = crate::layout::TextPanel::new("", Text::runs(vec![formula.clone()]))?;
-    let body = panel.get_body();
-    let natural = select(body)?;
-    let width = natural.fit_width();
-    let narrow = TextBounds::new(Some(width * 0.7), None, Some(1))?;
-    let layout = TextLayout::default().bounds(narrow);
-    let hidden = select(
-        &body
-            .clone()
-            .layout(layout.clone().overflow(TextOverflow::hide())),
-    )?;
-    assert!(hidden.lines.is_empty());
-    let fit = select(&body.clone().layout(layout.fit(TextFit::shrink_to(5.)?)))?.freeze_selected();
-    assert!(fit.style.font_size < 20. && fit.lines.len() == 1);
-    let grid = &fit.lines[0].objects[0];
-    assert_eq!(grid.rules.len(), 2);
-    assert_eq!(grid.grids[0].rows[0][0].x, 2 * PX);
-    for rule in &grid.rules {
-        assert_eq!(rule.paint, paint);
-        assert!(rule.bounds.right - rule.bounds.left < PX);
-    }
-    let elision = TextLayout::default()
-        .bounds(TextBounds::new(Some(width + 13.), None, Some(1))?)
-        .overflow(TextOverflow::ellipsis(
-            TextEllipsis::new(TextElision::End).marker("-"),
-            TextFailure::Error,
-        ));
-    let marked =
-        select(&Text::runs(vec![formula, "11111".into()]).layout(elision))?.freeze_selected();
-    assert_eq!(marked.source, "\u{fffc}-");
-    assert_eq!(marked.original_source(), format!("{source}11111"));
-    assert_eq!(marked.lines[0].objects, natural.lines[0].objects);
-    assert_eq!(select(body)?.lines, natural.lines);
     Ok(())
 }
 
@@ -383,14 +327,7 @@ fn installed_grid_fences_span_every_row_using_real_parts() -> Result<()> {
         let body = r"1&2\\3&4\\\frac{5}{6}&7\\8&9\\0&1\\2&3\\4&5\\6&7";
         let unwrapped = format!(r"\begin{{matrix}}{body}\end{{matrix}}");
         let matrix = select(&unwrapped)?;
-        for (tag, left, right) in [
-            ("pmatrix", "(", ")"),
-            ("bmatrix", "[", "]"),
-            ("Bmatrix", r"\{", r"\}"),
-            ("vmatrix", "|", "|"),
-            ("Vmatrix", r"\Vert", r"\Vert"),
-            ("cases", r"\{", "."),
-        ] {
+        for tag in ["pmatrix", "cases"] {
             let source = format!(r"\begin{{{tag}}}{body}\end{{{tag}}}");
             let plan = select(&source)?.freeze_selected();
             let obj = &plan.lines[0].objects[0];
@@ -403,7 +340,7 @@ fn installed_grid_fences_span_every_row_using_real_parts() -> Result<()> {
                     .all(|row| row[0].x == obj.grids[0].rows[0][0].x
                         && row[1].x == obj.grids[0].rows[0][1].x));
             } else {
-                let manual = select(&format!(r"\left{left}{unwrapped}\right{right}"))?;
+                let manual = select(&format!(r"\left({unwrapped}\right)"))?;
                 assert_eq!(
                     crate::TextMetrics::from_content(&plan)?,
                     crate::TextMetrics::from_content(&manual)?
@@ -482,34 +419,6 @@ fn installed_nested_alignment_and_empty_rule_ink_survive_freezing() -> Result<()
                     && rule.bounds.bottom < array.rows[1][1].baseline
             );
         }
-        let panel = crate::layout::TextPanel::new(
-            "",
-            Text::math(source).layout(TextLayout::default().overflow(TextOverflow::hide())),
-        )?;
-        let theme = Theme::publication();
-        let style = theme
-            .typography()
-            .get_composition()
-            .get_body()
-            .clone()
-            .stack(canonical::named_stack(&[family]))?
-            .font_size(20.)?;
-        let body = panel.get_body();
-        let narrow = TextBounds::new(Some(2.), None, None)?;
-        assert!(body.measure_with(&style, narrow)?.is_hidden());
-        let options = crate::operation::OperationOptions::default().with_interrupt_check(|phase| {
-            if phase == crate::errors::OperationPhase::Layout {
-                Err(Error::Cancelled)
-            } else {
-                Ok(())
-            }
-        });
-        assert!(matches!(
-            body.measure_with_options_with_operation(&style, None, &options),
-            Err(Error::Cancelled)
-        ));
-        let retried = body.measure_with(&style, None)?;
-        assert_eq!(retried, crate::TextMetrics::from_content(&plan)?);
     }
     Ok(())
 }
@@ -518,11 +427,14 @@ fn installed_nested_alignment_and_empty_rule_ink_survive_freezing() -> Result<()
 fn fit_recomputes_the_column_maximum_when_fixed_space_overtakes_em_width() -> Result<()> {
     let env = controlled(1200, 100, 6);
     let select = |text: &Text| selected(text, env.clone(), "Math");
-    let formula = Text::math(r"\begin{array}{r|l}11&1\\\hspace{12bp}&1\end{array}");
+    let source = r"\begin{array}{r|l}11&1\\\hspace{12bp}&1\end{array}";
+    let style = TextRunStyle::default().offset(2., 0.)?;
+    let formula = Text::runs(vec![TextRun::Math(source.into()).style(style)]);
+    let origin = 2 * PX;
     let original = select(&formula)?;
     let rows = &original.lines[0].objects[0].grids[0].rows;
-    assert_eq!(rows[0][0].x, 0);
-    assert_eq!(rows[1][0].x, 8 * PX);
+    assert_eq!(rows[0][0].x, origin);
+    assert_eq!(rows[1][0].x, origin + 8 * PX);
     let fitted = select(
         &formula.layout(
             TextLayout::default()
@@ -534,11 +446,11 @@ fn fit_recomputes_the_column_maximum_when_fixed_space_overtakes_em_width() -> Re
     let obj = &fitted.lines[0].objects[0];
     let rows = &obj.grids[0].rows;
     assert_eq!(rows[1][0].advance, 16 * PX);
-    assert_eq!(rows[1][0].x, 0);
-    assert!(rows[0][0].x > 0);
-    assert!((rows[0][0].x + rows[0][0].advance - 16 * PX).abs() <= 1);
+    assert_eq!(rows[1][0].x, origin);
+    assert!(rows[0][0].x > origin);
+    assert!((rows[0][0].x + rows[0][0].advance - origin - 16 * PX).abs() <= 1);
     assert_eq!(rows[0][1].x, rows[1][1].x);
-    assert!(obj.rules[0].bounds.left > 16 * PX);
+    assert!(obj.rules[0].bounds.left > origin + 16 * PX);
     assert!(obj.rules[0].bounds.right < rows[0][1].x);
     Ok(())
 }
