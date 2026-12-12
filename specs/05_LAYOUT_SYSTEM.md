@@ -886,9 +886,15 @@ occurrence IDs. Distinct projected centers receive nonoverlapping cells bounded 
 neighbor midpoints and panel endpoints minus clearance. Coincident equal labels
 share drawable cells and retain all tick geometry; incompatible painted labels
 are actual text-layout misses, not source-order/uniqueness errors. Endpoints place inward, interior
-center. Exact labels need not be unique; nonempty strings fit whole unless their
-axis TextLayout explicitly admits adaptation. Empty exact labels retain tick/grid
+center. Exact labels need not be unique. Measure the declared text and its
+inline boxes in the actual cell. The label inherits the tick role and can
+override its style and layout. Fit the complete content unless the effective
+layout explicitly admits adaptation. Empty literal labels retain tick/grid
 positions without text baseline/ink/gutter/collision.
+On a standard panel with exact horizontal ticks, the natural frame must also
+allow for the built-in automatic linear y-axis band at the preferred span.
+Combine this with the hard body width before selecting the root width;
+do not preview user callbacks or retry the root at a larger width.
 Candidate/final placement share canonical anchor and actual-ink predicate.
 Vertical numeric labels use the same perpendicular text width in candidate
 selection and final measurement, with authored text bounds still in force.

@@ -231,8 +231,11 @@ Complete immutable appearance, inheritance, eighteen text roles, local spacing,
 scales and contrast are defined in [Theme system](03_THEME_SYSTEM.md). Exact
 styles/data-alpha use the [property contract](04_VISUAL_PROPERTY_OWNERSHIP.md).
 Generated tick choice and numeric spelling are separate policies in
-[numeric presentation](06_NUMERIC_PRESENTATION.md). Exact AxisTick lists stay
-indivisible and verbatim. Neither numeric formatting nor alpha changes scientific
+[numeric presentation](06_NUMERIC_PRESENTATION.md). Exact tick lists stay
+indivisible. Rust `x_ticks` and `y_ticks` accept either `Vec<AxisTick<P>>`
+with literal labels or `Vec<(P, Text)>` with complete declarations. The
+`AxisTick<P = f64>` fields remain `position: P` and `label: String`.
+Neither numeric formatting nor alpha changes scientific
 statistics, domains, source membership or categorical identity.
 
 ### Display Text
@@ -587,7 +590,7 @@ without embedding fonts. Conversion never relayouts or changes the scene.
 Plot and Canvas headings and captions, TextPanel titles and bodies, Canvas
 headers, row titles, axis titles, guide titles, authored legend labels,
 panel notes, fully-null heatmap row annotations, Waterfall totals,
-numeric explanations and authored text elements
+numeric explanations, exact tick labels and authored text elements
 freeze the selected runs, mathematical boxes, decorations and rules.
 Preserve-text SVG emits positioned text in logical order for representable
 tokens; fraction bars and other rules stay geometry. Each block carries its

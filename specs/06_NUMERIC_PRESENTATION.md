@@ -579,7 +579,11 @@ fonts; interval scale-kind mismatch rejects. Counts do not change scientific
 limits, transforms, format or automatic display-range policy.
 
 Exact x_ticks/y_ticks have nonempty finite strictly ascending data positions in
-the resolved display domain and retain verbatim source labels, including empty labels.
+the resolved display domain and retain the original label declaration with each
+position. Literal labels stay verbatim, including an empty label. Rich labels
+retain the run tree, style, layout and description through projection and
+sharing. Temporal positions retain their native integer precision. Label
+selection and diagnostics use the original occurrence, even on a reversed axis.
 They replace all generated sources in either setter order. Never merge/cap/drop
 exact positions to satisfy a generated maximum. Exact labels use their axis
 TextLayout: omission keeps complete strict fit, while explicit rotation, fitting,
