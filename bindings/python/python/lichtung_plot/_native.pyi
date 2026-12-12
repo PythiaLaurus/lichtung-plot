@@ -35,7 +35,7 @@ from .elements import (
 )
 from .coordinates import CalendarUnit
 from .formatting import NumericTarget, TimeGranularity
-from .text import FontDiscovery, FontStyle, FontSupport
+from .text import FontDiscovery, FontStyle, FontSupport, MathStyle, TextRunKind, TextSyntax
 from .plots import PlotKind
 from .scales import Alpha
 from .stats import StatField, ScientificResult, Kernel, FitResponse
@@ -316,6 +316,8 @@ __all__: list[str] = [
     "DivergingGradient",
     "ColorScales",
     "Text",
+    "TextRun",
+    "TextRunStyle",
     "TextLayout",
     "TextOffset",
     "TextBounds",
@@ -4068,23 +4070,195 @@ class ColorScales:
         diverging: DivergingGradient = ...,
     ) -> ColorScales: ...
 
+_RunInput = str | TextRun
+_ScriptInput = _RunInput | Sequence[_RunInput]
+_Features = Mapping[str, int] | Sequence[tuple[str, int]]
+
+@final
+class TextRunStyle:
+    def __new__(
+        cls, *,
+        family: str | list[str] | None = ..., math_family: str | list[str] | None = ...,
+        weight: _Weight | None = ..., font_style: FontStyle | None = ..., color: Color | None = ...,
+        font_size: float | None = ..., relative_size: float | None = ...,
+        underline: bool | None = ..., strikethrough: bool | None = ...,
+        offset: tuple[float, float] | None = ..., language: str | None = ..., features: _Features | None = ...,
+    ) -> TextRunStyle: ...
+    def copy_with(
+        self, *,
+        family: str | list[str] | None = ..., math_family: str | list[str] | None = ...,
+        weight: _Weight | None = ..., font_style: FontStyle | None = ..., color: Color | None = ...,
+        font_size: float | None = ..., relative_size: float | None = ...,
+        underline: bool | None = ..., strikethrough: bool | None = ...,
+        offset: tuple[float, float] | None = ..., language: str | None = ..., features: _Features | None = ...,
+    ) -> TextRunStyle: ...
+    @property
+    def family(self) -> list[str] | None: ...
+    @property
+    def math_family(self) -> list[str] | None: ...
+    @property
+    def font_style(self) -> FontStyle | None: ...
+    @property
+    def weight(self) -> _Weight | None: ...
+    @property
+    def color(self) -> Color | None: ...
+    @property
+    def font_size(self) -> float | None: ...
+    @property
+    def relative_size(self) -> float | None: ...
+    @property
+    def underline(self) -> bool | None: ...
+    @property
+    def strikethrough(self) -> bool | None: ...
+    @property
+    def offset(self) -> tuple[float, float] | None: ...
+    @property
+    def language(self) -> str | None: ...
+    @property
+    def features(self) -> tuple[tuple[str, int], ...] | None: ...
+
+class _ScriptSlot:
+    @overload
+    def __get__(self, instance: None, owner: type[TextRun]) -> _ScriptSlot: ...
+    @overload
+    def __get__(self, instance: TextRun, owner: type[TextRun]) -> TextRun | None: ...
+    def __set__(self, instance: TextRun, value: NoReturn) -> None: ...
+    def __call__(
+        self, value: _ScriptInput, *, alt: str | None = None, style: TextRunStyle | None = None,
+        family: str | list[str] | None = ..., math_family: str | list[str] | None = ...,
+        weight: _Weight | None = ..., font_style: FontStyle | None = ..., color: Color | None = ...,
+        font_size: float | None = ..., relative_size: float | None = ...,
+        underline: bool | None = ..., strikethrough: bool | None = ...,
+        offset: tuple[float, float] | None = ..., language: str | None = ..., features: _Features | None = ...,
+    ) -> TextRun: ...
+
+@final
+class TextRun:
+    def __new__(cls, _unavailable: NoReturn, /) -> TextRun: ...
+    @staticmethod
+    def plain(
+        source: str, *, alt: str | None = None, style: TextRunStyle | None = None,
+        family: str | list[str] | None = ..., math_family: str | list[str] | None = ...,
+        weight: _Weight | None = ..., font_style: FontStyle | None = ..., color: Color | None = ...,
+        font_size: float | None = ..., relative_size: float | None = ...,
+        underline: bool | None = ..., strikethrough: bool | None = ...,
+        offset: tuple[float, float] | None = ..., language: str | None = ..., features: _Features | None = ...,
+    ) -> TextRun: ...
+    @staticmethod
+    def math(
+        source: str, *, display: bool = False, macros: Mapping[str, str] | None = None,
+        alt: str | None = None, style: TextRunStyle | None = None,
+        family: str | list[str] | None = ..., math_family: str | list[str] | None = ...,
+        weight: _Weight | None = ..., font_style: FontStyle | None = ..., color: Color | None = ...,
+        font_size: float | None = ..., relative_size: float | None = ...,
+        underline: bool | None = ..., strikethrough: bool | None = ...,
+        offset: tuple[float, float] | None = ..., language: str | None = ..., features: _Features | None = ...,
+    ) -> TextRun: ...
+    @staticmethod
+    def span(
+        children: Sequence[_RunInput], *, alt: str | None = None, style: TextRunStyle | None = None,
+        family: str | list[str] | None = ..., math_family: str | list[str] | None = ...,
+        weight: _Weight | None = ..., font_style: FontStyle | None = ..., color: Color | None = ...,
+        font_size: float | None = ..., relative_size: float | None = ...,
+        underline: bool | None = ..., strikethrough: bool | None = ...,
+        offset: tuple[float, float] | None = ..., language: str | None = ..., features: _Features | None = ...,
+    ) -> TextRun: ...
+    subscript: _ScriptSlot
+    superscript: _ScriptSlot
+    @staticmethod
+    def scripts(
+        base: _ScriptInput, *,
+        left_subscript: _ScriptInput | None = None, left_superscript: _ScriptInput | None = None,
+        subscript: _ScriptInput | None = None, superscript: _ScriptInput | None = None,
+        alt: str | None = None, style: TextRunStyle | None = None,
+        family: str | list[str] | None = ..., math_family: str | list[str] | None = ...,
+        weight: _Weight | None = ..., font_style: FontStyle | None = ..., color: Color | None = ...,
+        font_size: float | None = ..., relative_size: float | None = ...,
+        underline: bool | None = ..., strikethrough: bool | None = ...,
+        offset: tuple[float, float] | None = ..., language: str | None = ..., features: _Features | None = ...,
+    ) -> TextRun: ...
+    def copy_with(
+        self, *, alt: str | None = ..., style: TextRunStyle | None = ...,
+        display: bool = ..., macros: Mapping[str, str] = ...,
+        family: str | list[str] | None = ..., math_family: str | list[str] | None = ...,
+        weight: _Weight | None = ..., font_style: FontStyle | None = ..., color: Color | None = ...,
+        font_size: float | None = ..., relative_size: float | None = ...,
+        underline: bool | None = ..., strikethrough: bool | None = ...,
+        offset: tuple[float, float] | None = ..., language: str | None = ..., features: _Features | None = ...,
+    ) -> TextRun: ...
+    @property
+    def kind(self) -> TextRunKind: ...
+    @property
+    def source(self) -> str | None: ...
+    @property
+    def syntax(self) -> Literal["math", "mathml"] | None: ...
+    @property
+    def math_style(self) -> MathStyle | None: ...
+    @property
+    def display(self) -> bool | None: ...
+    @property
+    def macros(self) -> Mapping[str, str] | None: ...
+    @property
+    def style(self) -> TextRunStyle | None: ...
+    @property
+    def alt(self) -> str | None: ...
+    @property
+    def children(self) -> tuple[TextRun, ...]: ...
+    @property
+    def base(self) -> TextRun | None: ...
+    @property
+    def left_subscript(self) -> TextRun | None: ...
+    @property
+    def left_superscript(self) -> TextRun | None: ...
+    def semantic_text(self) -> str: ...
+
 @final
 class Text:
     def __new__(
-        cls, source: str, *, style: TextTheme | None = None, layout: TextLayout | None = None
+        cls, source: str, *, alt: str | None = None,
+        style: TextTheme | None = None, layout: TextLayout | None = None,
+    ) -> Text: ...
+    @staticmethod
+    def math(
+        source: str, *, display: bool = False, macros: Mapping[str, str] | None = None,
+        alt: str | None = None, style: TextTheme | None = None, layout: TextLayout | None = None,
+    ) -> Text: ...
+    @staticmethod
+    def runs(
+        parts: Sequence[_RunInput], *, alt: str | None = None,
+        style: TextTheme | None = None, layout: TextLayout | None = None,
+    ) -> Text: ...
+    @staticmethod
+    def from_markup(
+        source: str, *, syntax: TextSyntax, alt: str | None = None,
+        style: TextTheme | None = None, layout: TextLayout | None = None,
     ) -> Text: ...
     @property
     def source(self) -> str: ...
     @property
+    def parts(self) -> tuple[TextRun, ...]: ...
+    @property
     def style(self) -> TextTheme | None: ...
     @property
     def layout(self) -> TextLayout | None: ...
+    @property
+    def alt(self) -> str | None: ...
+    @property
+    def math_style(self) -> MathStyle | None: ...
+    @property
+    def display(self) -> bool | None: ...
+    @property
+    def macros(self) -> Mapping[str, str] | None: ...
+    @property
+    def markup_source(self) -> tuple[TextSyntax, str] | None: ...
+    def get_markup_span(self, path: Sequence[int]) -> TextSpan | None: ...
+    def get_character_span(self, path: Sequence[int], byte: int) -> TextSpan | None: ...
+    def replace_run(self, path: Sequence[int], run: _RunInput) -> Text: ...
+    def semantic_text(self) -> str: ...
     def copy_with(
-        self,
-        *,
-        source: str = ...,
-        style: TextTheme | None = ...,
-        layout: TextLayout | None = ...,
+        self, *, source: str = ..., alt: str | None = ...,
+        style: TextTheme | None = ..., layout: TextLayout | None = ...,
+        display: bool = ..., macros: Mapping[str, str] = ...,
     ) -> Text: ...
 
 @final

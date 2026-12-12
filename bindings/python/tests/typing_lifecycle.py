@@ -3,11 +3,12 @@
 from typing_extensions import assert_type
 from io import BytesIO
 
-from lichtung_plot import Canvas, Output, Theme, compose, scatter
+from lichtung_plot import Canvas, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.output import PixelBuffer
 from lichtung_plot.plots import Scatter
+from lichtung_plot.text import TextLayout, TextRun, TextRunStyle, TextSyntax
 from lichtung_plot.layout import LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, Rect, RectRef
 
 
@@ -20,6 +21,28 @@ def parse_diagnostic_contract(diagnostic: Diagnostic) -> None:
         assert_type(diagnostic.context.span, TextSpan | None)
         details.syntax = "other"  # type: ignore[misc]
         details.span = details.span  # type: ignore[misc]
+
+
+def declaration_contract() -> None:
+    formula = Text.math("x", display=True, alt="x")
+    assert_type(formula.parts, tuple[TextRun, ...])
+    assert_type(formula.alt, str | None)
+    imported = Text.from_markup("a $x$", syntax="mathtext")
+    assert_type(imported.markup_source, tuple[TextSyntax, str] | None)
+    assert_type(imported.get_character_span([1], 0), TextSpan | None)
+    ion = TextRun.scripts("U", left_subscript="92", superscript=TextRun.math("q"))
+    assert_type(ion.superscript, TextRun | None)
+    assert_type(ion.subscript, TextRun | None)
+    assert_type(ion.children, tuple[TextRun, ...])
+    assert_type(ion.style, TextRunStyle | None)
+    sub = TextRun.subscript("2", font_size=12, features={"kern": 0})
+    assert_type(sub, TextRun)
+    group = TextRun.span([ion, sub], relative_size=1.2, font_style="italic")
+    text = Text.runs(["title", group.copy_with(underline=True)])
+    assert_type(text.replace_run([1, 0], sub).copy_with(layout=TextLayout()), Text)
+    TextRun.plain("x", font_style="upright")  # type: ignore[arg-type]
+    Text.runs([formula])  # type: ignore[list-item]
+    formula.alt = None  # type: ignore[misc]
 
 
 def owner_contract(destination: str) -> None:

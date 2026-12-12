@@ -527,7 +527,7 @@ pub(super) fn text_weight(value: &str) -> PyResult<core::text::TextWeight> {
     }
 }
 
-fn text_weight_name(value: core::text::TextWeight) -> &'static str {
+pub(super) fn text_weight_name(value: core::text::TextWeight) -> &'static str {
     match value {
         core::text::TextWeight::Normal => "normal",
         core::text::TextWeight::Semibold => "semibold",

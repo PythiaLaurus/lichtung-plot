@@ -147,7 +147,8 @@ opaque text-position values are available.
 | --- | --- |
 | `Theme` | `typography`, `surfaces`, `axes`, `legend`, `composition`, `marks`, `annotations`, `color_scales`. |
 | `TextTheme` | `family` (ordered list), `color`, `font_size`, `weight`, `line_height`. |
-| `Text` | `source`, optional `style`, optional `layout`. |
+| `Text` | `source`, `parts`, `markup_source`, `alt`, `style`, `layout`, `math_style`, `display`, `macros`. |
+| `TextRun` | `kind`, `source`, `syntax`, `children`, `alt`, `style`, `math_style`, `display`, `macros`, base and named scripts. |
 | `TextLayout` | Optional `alignment`, `fit_priority`, `direction`, `rotation_mode`, `offset`, `bounds`, `wrapping`, `overlap`, `fit`, `orientation`, `anchor`, `overflow`, `visibility`. |
 | `TextOffset` / `TextBounds` | `dx`, `dy`, `frame` / optional `max_width`, `max_height`, `max_lines`. |
 | `NumericFormat` | `notation`, `precision`, `decimal_scale`, `prefix`, `suffix`, `negative_zero`, `trailing_zeros`. |
@@ -196,6 +197,30 @@ required payload nullable. Palette/gradient sequences are snapshotted in order;
 domain-dependent capacity and text-owner eligibility remain native use-time checks.
 `examples/complete_appearance.py` demonstrates nested Theme edits, complete
 Text instructions and publication from one frozen Output.
+
+Plain strings, including dollar signs, are literal. Use `Text.math(source)`
+for one formula body or explicitly import `mathtext`, `math`, `mathml`,
+`markdown` or `html` with `Text.from_markup(source, syntax=...)`.
+These rich declarations support inspection, semantic reading and editing.
+Rich rendering and recipe serialization are separate capabilities.
+
+```python
+from lichtung_plot import Text
+from lichtung_plot.text import TextRun
+
+rate = Text.from_markup("Rate $a$", syntax="mathtext", alt="old rate")
+updated = rate.replace_run([1], TextRun.math("b", alt="new variable"))
+assert updated.source == "Rate b" and updated.alt is None
+assert rate.markup_source == ("mathtext", "Rate $a$")
+water = Text.runs(["H", TextRun.subscript("2"), "O"])
+```
+
+Paths index declaration children from zero. `get_markup_span(path)` and
+`get_character_span(path, byte)` locate original UTF-8 byte ranges; a changed
+run invalidates the enclosing markup and its positions. A local paint edit
+preserves descriptions, while a change in meaning clears dependent descriptions.
+Use `run.copy_with(font_size=12)` for fixed CSS pixels or `relative_size=1.2`
+for a multiple of the parent size. `run.style` exposes only explicit overrides.
 
 Text-taking owner methods accept
 `style` and `layout`: omission preserves incoming/retained instructions, explicit

@@ -62,8 +62,8 @@ native_record!(PyDevicePartial, "DevicePartial", completed_pages: usize, active_
     skip_from_py_object
 )]
 #[derive(PartialEq, Eq)]
-struct PyTextSpan {
-    native: TextSpan,
+pub(crate) struct PyTextSpan {
+    pub(crate) native: TextSpan,
 }
 
 #[pymethods]

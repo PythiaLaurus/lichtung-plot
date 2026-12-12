@@ -1,9 +1,10 @@
 //! Shared Text preparation and read-only native layout values.
 
+use crate::errors::PyTextSpan;
 use lichtung_plot as core;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyString;
+use pyo3::types::{PyMapping, PyMappingProxy, PyString, PyTuple};
 
 use super::theme::PyTextTheme;
 use super::{is_omitted, omitted};
@@ -82,16 +83,16 @@ pub(crate) struct PyText {
     pub(crate) native: core::Text,
 }
 
-#[pymethods]
 impl PyText {
-    #[new]
-    #[pyo3(signature = (source, *, style = None, layout = None))]
-    fn new(
-        source: String,
+    fn authored(
+        mut native: core::Text,
+        alt: Option<String>,
         style: Option<PyRef<'_, PyTextTheme>>,
         layout: Option<PyRef<'_, PyTextLayout>>,
     ) -> Self {
-        let mut native = core::Text::new(source);
+        if let Some(alt) = alt {
+            native = native.alt_text(alt);
+        }
         if let Some(style) = style {
             native = native.style(style.native.clone());
         }
@@ -99,6 +100,142 @@ impl PyText {
             native = native.layout(layout.native.clone());
         }
         Self { native }
+    }
+}
+
+impl From<&core::Text> for PyText {
+    fn from(value: &core::Text) -> Self {
+        Self {
+            native: value.clone(),
+        }
+    }
+}
+
+#[pymethods]
+impl PyText {
+    #[new]
+    #[pyo3(signature = (source, *, alt=None, style=None, layout=None))]
+    fn new(
+        source: String,
+        alt: Option<String>,
+        style: Option<PyRef<'_, PyTextTheme>>,
+        layout: Option<PyRef<'_, PyTextLayout>>,
+    ) -> Self {
+        Self::authored(core::Text::new(source), alt, style, layout)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (source, *, display=false, macros=None, alt=None, style=None, layout=None))]
+    fn math(
+        source: String,
+        display: bool,
+        macros: Option<&Bound<'_, PyMapping>>,
+        alt: Option<String>,
+        style: Option<PyRef<'_, PyTextTheme>>,
+        layout: Option<PyRef<'_, PyTextLayout>>,
+    ) -> PyResult<Self> {
+        let mut native = core::Text::math(source).math_style(rich::math_style(display));
+        if let Some(macros) = macros {
+            native = native
+                .math_macros(rich::definitions(macros)?)
+                .map_err(native_error)?;
+        }
+        Ok(Self::authored(native, alt, style, layout))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (parts, *, alt=None, style=None, layout=None))]
+    fn runs(
+        parts: &Bound<'_, PyAny>,
+        alt: Option<String>,
+        style: Option<PyRef<'_, PyTextTheme>>,
+        layout: Option<PyRef<'_, PyTextLayout>>,
+    ) -> PyResult<Self> {
+        Ok(Self::authored(
+            core::Text::runs(rich::runs(parts)?),
+            alt,
+            style,
+            layout,
+        ))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (source, *, syntax, alt=None, style=None, layout=None))]
+    fn from_markup(
+        source: String,
+        syntax: &str,
+        alt: Option<String>,
+        style: Option<PyRef<'_, PyTextTheme>>,
+        layout: Option<PyRef<'_, PyTextLayout>>,
+    ) -> PyResult<Self> {
+        let native =
+            core::Text::from_markup(source, rich::syntax(syntax)?).map_err(native_error)?;
+        Ok(Self::authored(native, alt, style, layout))
+    }
+
+    #[getter]
+    fn parts<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        rich::children(py, self.native.parts())
+    }
+
+    #[getter]
+    fn markup_source(&self) -> Option<(&'static str, &str)> {
+        self.native
+            .get_markup_source()
+            .map(|(syntax, source)| (syntax.as_str(), source))
+    }
+
+    fn get_markup_span(&self, path: &Bound<'_, PyAny>) -> PyResult<Option<PyTextSpan>> {
+        Ok(self
+            .native
+            .get_markup_span(rich::path(path)?)
+            .map(|native| PyTextSpan { native }))
+    }
+
+    fn get_character_span(
+        &self,
+        path: &Bound<'_, PyAny>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] byte: usize,
+    ) -> PyResult<Option<PyTextSpan>> {
+        Ok(self
+            .native
+            .get_character_span(rich::path(path)?, byte)
+            .map(|native| PyTextSpan { native }))
+    }
+
+    fn replace_run(&self, path: &Bound<'_, PyAny>, run: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let native = self
+            .native
+            .clone()
+            .replace_run(rich::path(path)?, rich::run(run)?)
+            .map_err(native_error)?;
+        Ok(Self { native })
+    }
+
+    fn semantic_text(&self) -> PyResult<String> {
+        self.native.semantic_text().map_err(native_error)
+    }
+
+    #[getter]
+    fn alt(&self) -> Option<&str> {
+        self.native.get_alt_text()
+    }
+
+    #[getter]
+    fn math_style(&self) -> Option<&'static str> {
+        self.native.get_math_style().map(rich::style_name)
+    }
+
+    #[getter]
+    fn display(&self) -> Option<bool> {
+        self.native
+            .get_math_style()
+            .map(|s| s == core::text::MathStyle::Display)
+    }
+
+    #[getter]
+    fn macros<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyMappingProxy>>> {
+        rich::macros(py, self.native.get_math_macros())
     }
 
     #[getter]
@@ -122,19 +259,29 @@ impl PyText {
             .map(|native| PyTextLayout { native })
     }
 
-    #[pyo3(signature = (*, source = omitted(), style = omitted(), layout = omitted()),
-        text_signature = "($self, *, source=..., style=..., layout=...)")]
+    #[pyo3(signature = (*, source = omitted(), alt = omitted(), style = omitted(), layout = omitted(), display = omitted(), macros = omitted()),
+        text_signature = "($self, *, source=..., alt=..., style=..., layout=..., display=..., macros=...)")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each text edit distinguishes omission from an explicit replacement"
+    )]
     fn copy_with(
         &self,
         py: Python<'_>,
         source: Py<PyAny>,
+        alt: Py<PyAny>,
         style: Py<PyAny>,
         layout: Py<PyAny>,
+        display: Py<PyAny>,
+        macros: Py<PyAny>,
     ) -> PyResult<Self> {
+        let alt = &alt.into_bound(py);
         let source = &source.into_bound(py);
+        let display = &display.into_bound(py);
+        let macros = &macros.into_bound(py);
         let style = &style.into_bound(py);
         let layout = &layout.into_bound(py);
-        let native = if is_omitted(source) {
+        let mut native = if is_omitted(source) {
             self.native.clone()
         } else {
             let mut native = core::Text::new(source.extract::<String>()?);
@@ -146,6 +293,23 @@ impl PyText {
             }
             native
         };
+        if !is_omitted(display) {
+            if native.get_math_style().is_none() {
+                return Err(PyTypeError::new_err("display requires a single formula"));
+            }
+            native = native.math_style(rich::math_style(display.extract()?));
+        }
+        if !is_omitted(macros) {
+            native = native
+                .math_macros(rich::definitions(macros.cast()?)?)
+                .map_err(native_error)?;
+        }
+        if !is_omitted(alt) {
+            native = match alt.extract::<Option<String>>()? {
+                Some(value) => native.alt_text(value),
+                None => native.clear_alt_text(),
+            };
+        }
         let intent = prepare_instructions(
             native,
             (!is_omitted(style)).then_some(style),
@@ -212,6 +376,8 @@ mod fit;
 mod layout;
 mod orientation;
 mod position;
+mod rich;
+mod run_style;
 
 use fit::PyTextFit;
 use layout::{PyTextAnchor, PyTextEllipsis, PyTextOverflow, PyTextVisibility};
@@ -700,6 +866,8 @@ fn build_layout(
 }
 
 pub(super) fn register_components(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<rich::PyTextRun>()?;
+    m.add_class::<run_style::PyTextRunStyle>()?;
     m.add_class::<PyTextOffset>()?;
     m.add_class::<PyTextBounds>()?;
     m.add_class::<PyTextFit>()?;
