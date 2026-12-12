@@ -1043,29 +1043,31 @@ impl PiecewiseBreakMap {
 
     /// Map a scaled value into `[0.0, 1.0]`, returning `None` inside an open gap.
     pub(crate) fn project_scaled(&self, scaled: f64) -> Option<f64> {
-        let first = self.segments.first()?;
-        if scaled < first.0 .0 {
-            let span = (first.0 .1 - first.0 .0).max(f64::MIN_POSITIVE);
-            let fspan = first.1 .1 - first.1 .0;
-            return Some(first.1 .0 + ((scaled - first.0 .0) / span) * fspan);
+        let ((lo, hi), (start, end)) = self.piece_at(scaled)?;
+        let span = hi - lo;
+        if scaled > hi {
+            return Some(end + (scaled - hi) / span.max(f64::MIN_POSITIVE) * (end - start));
         }
-        let last = self.segments.last()?;
-        if scaled > last.0 .1 {
-            let span = (last.0 .1 - last.0 .0).max(f64::MIN_POSITIVE);
-            let fspan = last.1 .1 - last.1 .0;
-            return Some(last.1 .1 + ((scaled - last.0 .1) / span) * fspan);
+        let divisor = if scaled < lo {
+            span.max(f64::MIN_POSITIVE)
+        } else {
+            span
+        };
+        Some(start + (scaled - lo) / divisor * (end - start))
+    }
+
+    /// The actual scaled and output intervals, including extrapolation
+    /// outside the ordinary viewing window.
+    pub(crate) fn piece_at(&self, scaled: f64) -> Option<((f64, f64), (f64, f64))> {
+        if !scaled.is_finite() {
+            return None;
         }
-        for &((slo, shi), (flo, fhi)) in &self.segments {
-            if scaled >= slo && scaled <= shi {
-                let t = if (shi - slo).abs() == 0.0 {
-                    0.0
-                } else {
-                    (scaled - slo) / (shi - slo)
-                };
-                return Some(flo + t * (fhi - flo));
-            }
+        let i = self.segments.partition_point(|&((_, hi), _)| hi < scaled);
+        if i == self.segments.len() {
+            return self.segments.last().copied();
         }
-        None
+        let piece = self.segments[i];
+        (i == 0 || scaled >= piece.0 .0).then_some(piece)
     }
 
     /// Invert a unit fraction `[0.0, 1.0]` into scaled space, returning `None` inside a visual gap.

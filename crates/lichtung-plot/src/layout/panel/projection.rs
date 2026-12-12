@@ -655,7 +655,7 @@ pub(crate) struct AxisMapping<'a> {
     pub(crate) scaled_range: (f64, f64),
     pub(super) reversed: bool,
     pub(super) breaks: &'a [crate::coordinates::AxisInterval],
-    map: Option<&'a crate::coordinates::scale::PiecewiseBreakMap>,
+    pub(crate) map: Option<&'a crate::coordinates::scale::PiecewiseBreakMap>,
 }
 
 impl AxisMapping<'_> {
