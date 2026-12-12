@@ -190,23 +190,37 @@ impl Content {
         self.projection = if self.direct_source().is_some() {
             None
         } else {
-            let mut value = String::new();
-            let mut pending = vec![self.parts.iter()];
-            while let Some(iter) = pending.last_mut() {
-                match iter.next() {
-                    None => {
-                        pending.pop();
-                    }
-                    Some(run) if run.children().is_empty() => {
-                        if let Some(source) = run.get_source() {
-                            value.push_str(source);
-                        }
-                    }
-                    Some(run) => pending.push(run.children().iter()),
-                }
-            }
-            Some(value.into())
+            Some(Self::project(&self.parts, || Ok(())).expect("text projection allocation"))
         };
+    }
+
+    // Public value construction is infallible. A render-time composition
+    // also checks cancellation and propagates storage failures to its owner.
+    fn project(
+        parts: &[TextRun],
+        check: impl Fn() -> crate::Result<()>,
+    ) -> crate::Result<Arc<str>> {
+        let mut value = String::new();
+        let mut pending = Vec::new();
+        push(&mut pending, parts.iter())?;
+        while let Some(iter) = pending.last_mut() {
+            check()?;
+            match iter.next() {
+                None => {
+                    pending.pop();
+                }
+                Some(run) if run.children().is_empty() => {
+                    if let Some(source) = run.get_source() {
+                        value.try_reserve(source.len()).map_err(|e| {
+                            crate::Error::Render(format!("text projection storage: {e}").into())
+                        })?;
+                        value.push_str(source);
+                    }
+                }
+                Some(run) => push(&mut pending, run.children().iter())?,
+            }
+        }
+        Ok(value.into())
     }
 }
 
@@ -561,6 +575,36 @@ impl Text {
                 .transpose()?,
             layout: self.layout.clone(),
         })
+    }
+
+    /// Extend this declaration at block scope. The old block description
+    /// covers only the name; a suffix inherits no local run instructions.
+    pub(crate) fn try_append_literal(&self, suffix: String) -> crate::Result<Self> {
+        use crate::data::source::{
+            collect_source, copy_source_string, reserve_source_string, source_arc,
+        };
+        if !self.needs_prose() {
+            let mut literal = copy_source_string(self.required_source("literal prefix")?)?;
+            reserve_source_string(&mut literal, suffix.len())?;
+            literal.push_str(&suffix);
+            return self.try_copy_with_source(literal);
+        }
+        let children = collect_source(self.parts().iter().map(|run| Ok(run.clone())))?;
+        let mut name = TextRun::span(children);
+        if let Some(alt) = self.get_alt_text() {
+            name = name.alt_text(copy_source_string(alt)?);
+        }
+        let mut parts = Vec::new();
+        push(&mut parts, name)?;
+        push(&mut parts, TextRun::from(suffix))?;
+        let mut composed = self.try_copy()?;
+        composed.content = Some(source_arc(Content {
+            projection: Some(Content::project(&parts, crate::operation::check)?),
+            parts,
+            markup: None,
+            alt: None,
+        })?);
+        Ok(composed)
     }
 
     pub(crate) fn appearance<'a>(

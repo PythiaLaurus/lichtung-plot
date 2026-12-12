@@ -184,18 +184,15 @@ impl PreparedWaterfall {
             let number = labels
                 .next()
                 .ok_or_else(|| Error::Render("Waterfall numeric occurrence missing".into()))?;
-            let mut label = String::new();
-            let length = name
-                .as_str()
+            let mut suffix = String::new();
+            let length = number
                 .len()
                 .checked_add(1)
-                .and_then(|length| length.checked_add(number.len()))
                 .ok_or_else(|| Error::Render("Waterfall total source length overflow".into()))?;
-            crate::data::source::reserve_source_string(&mut label, length)?;
-            label.push_str(name.as_str());
-            label.push(' ');
-            label.push_str(number);
-            *source = Some(name.try_copy_with_source(label)?);
+            crate::data::source::reserve_source_string(&mut suffix, length)?;
+            suffix.push(' ');
+            suffix.push_str(number);
+            *source = Some(name.try_append_literal(suffix)?);
         }
         Ok(TotalVariant::Ready(PreparedTotals {
             totals,
@@ -240,6 +237,5 @@ impl PreparedWaterfall {
                             .then_some(text)
                     })
             })
-            .chain(self.total_explanations())
     }
 }

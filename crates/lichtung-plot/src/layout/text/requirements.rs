@@ -1203,19 +1203,27 @@ fn push_deferred_plot_requirements(
             else {
                 continue;
             };
+            let role =
+                crate::text::TextAppearance::from(&theme.typography.annotations.waterfall_total)
+                    .layout(theme.text_layouts.total.as_ref());
             for label in marks.total_font_sources(theme.text_layouts.total.as_ref()) {
+                push_annotation(
+                    requirements,
+                    &body_address,
+                    &mut body_index,
+                    label,
+                    role,
+                    prepared_stage.as_deref_mut(),
+                )?;
+            }
+            for label in marks.total_explanations() {
                 push_deferred_body(
                     requirements,
                     &body_address,
                     &mut body_index,
                     label.as_str(),
                     &[],
-                    label.appearance(
-                        crate::text::TextAppearance::from(
-                            &theme.typography.annotations.waterfall_total,
-                        )
-                        .layout(theme.text_layouts.total.as_ref()),
-                    ),
+                    label.appearance(role),
                     prepared_stage.as_deref_mut(),
                 )?;
             }

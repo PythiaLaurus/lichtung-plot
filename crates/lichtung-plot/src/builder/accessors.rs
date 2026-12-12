@@ -1770,8 +1770,8 @@ impl PlotDescription {
             authored(annotation.get_text(), "heatmap fully-null row annotation")?;
         }
         if let Some(labels) = &payload.waterfall_labels {
-            visit(labels.get_base(), "waterfall base label")?;
-            visit(labels.get_terminal(), "waterfall terminal label")?;
+            authored(labels.get_base(), "waterfall base label")?;
+            authored(labels.get_terminal(), "waterfall terminal label")?;
         }
         for entry in &payload.added_layers {
             if let Some(layer) = entry.as_authored() {

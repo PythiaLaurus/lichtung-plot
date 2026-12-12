@@ -358,7 +358,6 @@ pub(crate) fn intrinsic_body_minimum(
     ));
     let prepared = retained(registered)?;
 
-    let mut height = 0.0_f64;
     let input = registered
         .and_then(|registered| registered.axes.coordinate())
         .ok_or_else(|| Error::Render("Waterfall total axes missing".into()))?;
@@ -384,39 +383,18 @@ pub(crate) fn intrinsic_body_minimum(
         (0.0, 1.0, 0.0, 1.0),
     );
     let totals = &prepared.selected_totals(&projection)?.totals;
-    let eligible = crate::data::source::collect_source(
-        totals
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, text))| text.is_some())
-            .map(|(index, _)| Ok(index)),
-    )?;
-    for (index, text) in totals
+    let plans = measure_totals(totals, theme, None, &crate::layout::fit::ROOT_SCOPE)
+        .map_err(crate::layout::fit::PlanError::into_error)?;
+    let height = plans
         .iter()
-        .enumerate()
-        .filter_map(|(index, (_, text))| Some((index, text.as_ref()?)))
-    {
-        let appearance = text.appearance(
-            crate::text::TextAppearance::from(&theme.typography.annotations.waterfall_total)
-                .layout(theme.text_layouts.total.as_ref()),
-        );
-        if !appearance.includes(index, &eligible) {
-            continue;
-        }
-        let plan = theme.measure_appearance_text(
-            text.as_str(),
-            appearance,
-            text.resolved_alignment(crate::text::TextAlignment::Center)
-                .into(),
-            "Waterfall total shelf intrinsic",
-        )?;
-        height = height.max(plan.occupied_size().1);
-    }
+        .flatten()
+        .map(|plan| plan.occupied_size().1)
+        .fold(0.0_f64, f64::max);
     let shelf = if height > 0.0 {
         theme
             .annotations
             .get_waterfall_shelf()
-            .lengths(total_shelf_size(totals, theme))?
+            .lengths(total_shelf_size(&plans, theme))?
             .padding
             .vertical()
             .add_pixels(height)?
@@ -1257,18 +1235,77 @@ struct ShelfRow {
     below: i64,
 }
 
-fn total_shelf_size(
+const TOTAL_TARGETS: [crate::layout::AddressRole; 2] = [
+    crate::layout::AddressRole::WaterfallBaseLabel,
+    crate::layout::AddressRole::WaterfallTerminalLabel,
+];
+
+// Selected variants already contain exactly the projection's eligible
+// numeric occurrences. Finish group fitting before choosing shelf rows,
+// offsets, spacing or baselines; none can be reused at a different size.
+fn measure_totals(
     candidates: &[(f64, Option<crate::Text>); 2],
     theme: &crate::text::TextRequestContext<'_, '_>,
+    width: Option<f64>,
+    scope: &crate::layout::fit::FitScope,
+) -> Result<[Option<ResolvedTextPlan>; 2], crate::layout::fit::PlanError> {
+    let eligible = crate::data::source::collect_source(
+        candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, text))| text.is_some())
+            .map(|(index, _)| Ok(index)),
+    )?;
+    let mut plans = [None, None];
+    for &index in &eligible {
+        let text = candidates[index].1.as_ref().expect("eligible total");
+        let appearance = text.appearance(
+            crate::text::TextAppearance::from(&theme.typography.annotations.waterfall_total)
+                .layout(theme.text_layouts.total.as_ref()),
+        );
+        let owner = if index == 0 {
+            "waterfall base annotation"
+        } else {
+            "waterfall terminal annotation"
+        };
+        let mut request = *theme;
+        let capacity = if let Some(width) = width.filter(|_| {
+            appearance
+                .layout
+                .is_some_and(|layout| layout.get_fit().is_some())
+        }) {
+            request.trial.padding = Some(theme.annotations.get_waterfall_shelf().get_padding());
+            crate::layout::maximum_width_quanta(width).map_err(Error::from)?
+        } else {
+            i64::MAX
+        };
+        plans[index] = Some(crate::layout::fit::measured(
+            crate::layout::text::request::measure_authored_occurrence(
+                &request,
+                text,
+                appearance,
+                capacity,
+                text.resolved_alignment(crate::text::TextAlignment::Center)
+                    .into(),
+                owner,
+                &scope.child(TOTAL_TARGETS[index], 0)?,
+                (index, &eligible),
+            ),
+        )?);
+    }
+    crate::layout::text::font_fit::uniform_options(theme, &mut plans, scope)?;
+    Ok(plans)
+}
+
+fn total_shelf_size(
+    plans: &[Option<ResolvedTextPlan>; 2],
+    theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> f64 {
-    candidates
+    plans
         .iter()
-        .filter_map(|(_, text)| text.as_ref())
-        .map(|text| {
-            text.appearance(&theme.typography.annotations.waterfall_total)
-                .theme
-                .get_font_size()
-        })
+        .flatten()
+        .filter(|plan| !plan.lines.is_empty())
+        .map(|plan| plan.style.font_size)
         .reduce(f64::max)
         .unwrap_or(theme.typography.annotations.waterfall_total.get_font_size())
 }
@@ -1287,11 +1324,6 @@ fn plan_annotations(
         projection: projection.clone(),
         ..crate::layout::Layout::envelope(panel)
     };
-    let appearance = request.theme.clone();
-    let request = crate::text::TextRequestContext {
-        theme: &appearance,
-        ..*request
-    };
     let directional = request.reproject_text(&frame);
     let theme = &directional;
     let mut rows: Vec<ShelfRow> = Vec::new();
@@ -1299,55 +1331,19 @@ fn plan_annotations(
     let mut miss = None;
     crate::data::source::reserve_source(&mut items, 2)?;
     crate::data::source::reserve_source(&mut rows, 2)?;
+    let plans = measure_totals(candidates, theme, Some(panel.width()), scope)?;
     let metrics = theme
         .annotations
         .get_waterfall_shelf()
-        .lengths(total_shelf_size(candidates, theme))?;
+        .lengths(total_shelf_size(&plans, theme))?;
     let gap = metrics
         .gap
         .round(crate::layout::kernel::SpatialRounding::Ceil)?
         .quanta();
-    let eligible = crate::data::source::collect_source(
-        candidates
-            .iter()
-            .enumerate()
-            .filter(|(_, (value, text))| {
-                text.is_some() && projection.contains_data(*value, source_y)
-            })
-            .map(|(index, _)| Ok(index)),
-    )?;
-    for (index, (value, text)) in candidates.iter().enumerate() {
-        let Some(text) = text else { continue };
-        let target = if index == 0 {
-            crate::layout::AddressRole::WaterfallBaseLabel
-        } else {
-            crate::layout::AddressRole::WaterfallTerminalLabel
-        };
-
-        if !projection.contains_data(*value, source_y) {
-            continue;
-        }
-        let appearance = text.appearance(
-            crate::text::TextAppearance::from(&theme.typography.annotations.waterfall_total)
-                .layout(theme.text_layouts.total.as_ref()),
-        );
-        let owner = if index == 0 {
-            "waterfall base annotation"
-        } else {
-            "waterfall terminal annotation"
-        };
-        let text_plan =
-            crate::layout::fit::measured(crate::layout::text::request::measure_occurrence(
-                theme,
-                text.as_str(),
-                appearance,
-                i64::MAX,
-                text.resolved_alignment(crate::text::TextAlignment::Center)
-                    .into(),
-                owner,
-                scope,
-                (index, &eligible),
-            ))?;
+    for (index, plan) in plans.into_iter().enumerate() {
+        let Some(text_plan) = plan else { continue };
+        let target = TOTAL_TARGETS[index];
+        let value = candidates[index].0;
         let width = text_plan.occupied_size().0;
         let required_width = metrics
             .padding
@@ -1364,15 +1360,15 @@ fn plan_annotations(
             // Debug escaping can expand each source byte; admit both the text
             // diagnostic before allocation; child paths have their own admission.
 
-            crate::layout::fit::FitFailure::retain_least(&mut miss, scope.child(if index == 0 { crate::layout::AddressRole::WaterfallBaseLabel } else { crate::layout::AddressRole::WaterfallTerminalLabel }, 0)?.failure(crate::layout::fit::FitKind::Text, format!(
+            crate::layout::fit::FitFailure::retain_least(&mut miss, scope.child(target, 0)?.failure(crate::layout::fit::FitKind::Text, format!(
                 "waterfall: total annotation {:?} requires {:.0}px but only {:.0}px is available; increase chart width or shorten the configured label",
-                text.as_str(),
+                text_plan.original_source(),
                 required_width,
                 panel.width()
             )));
             continue;
         }
-        let (projected_x, _) = projection.project(*value, source_y);
+        let (projected_x, _) = projection.project(value, source_y);
         let x_quanta = crate::layout::kernel::nearest_spatial_quanta(projected_x)?;
         let half = crate::render::backend::nearest_even_text_half(text_plan.width_quanta)
             .ok_or_else(|| Error::Render("Waterfall text half width overflow".into()))?;
@@ -1494,7 +1490,6 @@ fn plan_annotations(
             item.target == crate::layout::AddressRole::WaterfallTerminalLabel,
         ))
     }))?;
-    crate::layout::text::font_fit::uniform_placed(theme, &mut text, scope)?;
     crate::layout::text::visibility::apply(
         &mut text,
         &indices,

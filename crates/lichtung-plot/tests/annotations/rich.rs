@@ -3,7 +3,7 @@ use lichtung_plot::{
     elements::PlotTextAnnotation,
     layout::FacetSpec,
     output::Format,
-    plots::{HeatmapNullRowAnnotation, LabelEndpoints},
+    plots::{HeatmapNullRowAnnotation, LabelEndpoints, WaterfallLabels},
     scales::{ColorExtremes, ContinuousColorScale},
     text::{
         FontFamily, FontStack, TextBounds, TextCoordinate, TextFit, TextLayout, TextOverflow,
@@ -166,5 +166,151 @@ fn merged_row_rebinds_the_prepared_tree_at_assigned_height() -> Result<()> {
         .unwrap_err()
         .to_string()
         .contains("Missing annotation family"));
+    Ok(())
+}
+
+fn waterfall() -> Result<Plot<lichtung_plot::kind::Waterfall>> {
+    Ok(Plot::waterfall(
+        CategoryValues::new("step", ["A", "B"])?,
+        NumericValues::new("change", [6., -2.]),
+        10.,
+    )
+    .x_limits(6., 18.)
+    .size(800, 400))
+}
+
+#[test]
+fn totals_append_one_literal_number_outside_name_style_and_description() -> Result<()> {
+    use lichtung_plot::{
+        formatting::{NumericIdentity, NumericLabels, NumericOperand, NumericPurpose, NumericRole},
+        text::TextFitGrouping,
+        NumericFormat, TextSyntax,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let layout =
+        TextLayout::default().fit(TextFit::shrink_to(5.)?.grouping(TextFitGrouping::Uniform));
+    let base = Text::runs(vec![
+        TextRun::from("H"),
+        TextRun::Subscript("2".into()).style(TextRunStyle::default().color(Color::rgb(17, 51, 85))),
+    ])
+    .alt_text("initial")
+    .layout(layout.clone());
+    let end = Text::from_markup(r"Final $\frac{1}{2}$", TextSyntax::Mathtext)?
+        .layout(layout.bounds(TextBounds::new(Some(55.), None, Some(1))?));
+    let labels = WaterfallLabels::new(base.clone(), end.clone())?;
+    let plot = waterfall()?.total_labels(labels.clone());
+    assert!(plot.get_recipe().is_err());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&calls);
+    let format = NumericFormat::default().set_function(move |set| {
+        assert_eq!(set.role(), NumericRole::WaterfallTotals);
+        assert_eq!(set.purpose(), NumericPurpose::ActualSet);
+        assert_eq!(set.domain().unwrap().data_limits(), Some((6., 18.)));
+        let [first, last] = set.values() else {
+            panic!("expected both endpoints")
+        };
+        assert!(matches!(first.identity(), NumericIdentity::WaterfallBase));
+        assert!(matches!(
+            last.identity(),
+            NumericIdentity::WaterfallTerminal
+        ));
+        assert!(matches!(first.operand(), NumericOperand::Binary64(10.)));
+        assert!(matches!(last.operand(), NumericOperand::Binary64(14.)));
+        count.fetch_add(1, Ordering::Relaxed);
+        Ok(NumericLabels::new(vec!["$10_0$".into(), "14.00".into()]))
+    });
+    let out = plot.total_format(format).render()?;
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    let display = svg(&out)?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let group = |label| {
+        doc.descendants()
+            .find(|n| n.attribute("aria-label") == Some(label))
+            .unwrap()
+    };
+    let initial = group("initial $10_0$");
+    let last = group("Final (1)/(2) 14.00");
+    let token = |parent: roxmltree::Node<'_, '_>, value: &str, key: &str| {
+        parent
+            .descendants()
+            .find(|n| n.has_tag_name("text") && n.text() == Some(value))
+            .unwrap()
+            .attribute(key)
+            .unwrap()
+            .to_owned()
+    };
+    let number = " $10_0$";
+    assert_eq!(token(initial, "2", "fill"), "#113355");
+    assert_ne!(token(initial, number, "fill"), "#113355");
+    assert_eq!(token(initial, number, "y"), token(initial, "H", "y"));
+    assert_ne!(token(initial, number, "y"), token(initial, "2", "y"));
+    assert_eq!(
+        token(initial, number, "font-size"),
+        token(last, " 14.00", "font-size")
+    );
+    assert!(last.descendants().any(|n| n.has_tag_name("rect")));
+    assert!(!display.contains(r"\frac"));
+    let outlined = out.encode(Format::svg())?;
+    assert!(!std::str::from_utf8(&outlined).unwrap().contains("<text"));
+    out.encode(Format::png())?;
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(labels.get_base(), &base);
+    assert_eq!(labels.get_terminal(), &end);
+    Ok(())
+}
+
+#[test]
+fn totals_keep_empty_names_and_exclude_unreached_fonts() -> Result<()> {
+    let outside = waterfall()?
+        .x_limits(11., 18.)
+        .total_labels(WaterfallLabels::new(missing()?, Text::runs(vec![]))?);
+    let display = svg(&outside.render()?)?;
+    assert!(display.contains("aria-label=\" 14.000\""));
+    assert!(!display.contains("excluded"));
+    let hidden = missing()?.layout(TextLayout::default().visibility(TextVisibility::hidden()));
+    let selected = waterfall()?.total_labels(WaterfallLabels::new(hidden, "$x_2$")?);
+    let display = svg(&selected.render()?)?;
+    assert!(display.contains("$x_2$ 14.000"));
+    assert!(!display.contains("excluded"));
+    Ok(())
+}
+
+#[test]
+fn malformed_math_has_the_actual_annotation_owner_even_when_hidden() -> Result<()> {
+    let bad =
+        Text::math(r"α+\bad").layout(TextLayout::default().visibility(TextVisibility::hidden()));
+    for (role, error) in [
+        (
+            "panel text",
+            PlotTextAnnotation::new(DataAreaCorner::TopLeft, bad.clone()).unwrap_err(),
+        ),
+        (
+            "heatmap fully-null row annotation",
+            HeatmapNullRowAnnotation::new("X", bad.clone()).unwrap_err(),
+        ),
+        (
+            "waterfall base label",
+            WaterfallLabels::new(bad.clone(), "").unwrap_err(),
+        ),
+        (
+            "waterfall terminal label",
+            WaterfallLabels::new(missing()?, bad).unwrap_err(),
+        ),
+    ] {
+        let message = error.to_string();
+        assert!(
+            message.contains(role) && message.contains("text run [0]"),
+            "{message}"
+        );
+        let lichtung_plot::Error::Data(data) = error else {
+            panic!("{message}")
+        };
+        let span = data.context().span().unwrap();
+        assert_eq!((span.start(), span.end(), span.column()), (3, 7, 3));
+    }
     Ok(())
 }
