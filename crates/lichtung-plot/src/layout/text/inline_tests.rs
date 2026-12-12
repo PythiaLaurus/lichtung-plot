@@ -466,6 +466,47 @@ fn side_pairs_share_width_and_preserve_each_child_baseline() -> Result<()> {
 }
 
 #[test]
+fn only_visible_isolated_marks_get_a_dotted_circle_at_line_start() -> Result<()> {
+    // The face must actually cover U+25CC to expose automatic insertion.
+    let env = PreparedFontEnvironment::synthetic_faces(&[("Circle", &[' ', '2', '\u{301}', '◌'])]);
+    let plan = |text: Text| selected(&text, env.clone(), "Circle");
+    let constructors: [fn(&str) -> Text; 3] = [
+        |s| Text::new(s),
+        |s| Text::math(s),
+        |s| Text::math(format!(r"\text{{{s}}}")),
+    ];
+    for make in constructors {
+        let digit = plan(make("2"))?;
+        for control in ["\u{034f}", "\u{fe00}", "\u{fe0f}\u{034f}"] {
+            let alone = plan(make(control))?;
+            assert_eq!(alone.lines.len(), 1);
+            assert_eq!(alone.lines[0].logical_advance_quanta, 0);
+            assert!(alone.lines[0].ink_quanta.is_none());
+            let leading = plan(make(&format!("{control}2")))?;
+            assert_eq!(
+                crate::TextMetrics::from_content(&leading)?,
+                crate::TextMetrics::from_content(&digit)?
+            );
+        }
+        for visible in ["◌", "\u{301}", "\u{034f}\u{301}"] {
+            let line = &plan(make(visible))?.lines[0];
+            assert_eq!(
+                line.logical_advance_quanta,
+                digit.lines[0].logical_advance_quanta
+            );
+            assert!(line.ink_quanta.is_some());
+        }
+    }
+    let reference = plan(Text::new("2\n2"))?;
+    let prefixed = plan(Text::new("2\n\u{fe00}2"))?;
+    assert_eq!(
+        crate::TextMetrics::from_content(&reference)?,
+        crate::TextMetrics::from_content(&prefixed)?
+    );
+    Ok(())
+}
+
+#[test]
 fn encoded_math_letters_keep_their_glyph_in_native_and_mathml_identifiers() -> Result<()> {
     // One upright face only. Include both theta variants so an unwanted
     // second mapping to italic would still shape, but change the source.

@@ -1094,13 +1094,12 @@ impl ResolvedFontPair {
     }
 }
 
+fn is_mark(scalar: char) -> bool {
+    scalar.general_category_group() == unicode_properties::GeneralCategoryGroup::Mark
+}
+
 fn is_visible_mark(scalar: char) -> bool {
-    matches!(
-        scalar.general_category(),
-        unicode_properties::GeneralCategory::NonspacingMark
-            | unicode_properties::GeneralCategory::SpacingMark
-            | unicode_properties::GeneralCategory::EnclosingMark
-    ) && !is_nonpainting_control(scalar)
+    is_mark(scalar) && !is_nonpainting_control(scalar)
 }
 
 /// Narrow base-plus-mark units, never whole emoji sequences or words.
@@ -3404,10 +3403,20 @@ pub(crate) struct ShapingContext<'a> {
 }
 
 impl ShapingContext<'_> {
-    fn buffer_flags(self) -> rustybuzz::BufferFlags {
+    fn buffer_flags(self, text: &str) -> rustybuzz::BufferFlags {
         let mut flags = rustybuzz::BufferFlags::empty();
         if self.pre.is_empty() {
             flags |= rustybuzz::BufferFlags::BEGINNING_OF_TEXT;
+            // rustybuzz inserts a circle before hiding default ignorables.
+            // Keep it for an isolated visible mark, even after a control.
+            if text.starts_with(|c| is_nonpainting_control(c) && is_mark(c))
+                && text
+                    .graphemes(true)
+                    .next()
+                    .is_some_and(|g| g.chars().all(is_nonpainting_control))
+            {
+                flags |= rustybuzz::BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE;
+            }
         }
         if self.post.is_empty() {
             flags |= rustybuzz::BufferFlags::END_OF_TEXT;
@@ -3492,7 +3501,7 @@ fn shape_retained_run(
     }
     buffer.set_pre_context(context.pre);
     buffer.set_post_context(context.post);
-    buffer.set_flags(context.buffer_flags());
+    buffer.set_flags(context.buffer_flags(text));
     buffer.set_direction(direction.into());
     buffer.set_script(script);
     buffer.set_language(
