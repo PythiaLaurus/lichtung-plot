@@ -1,8 +1,20 @@
 //! Typed declaration payloads prevent invalid script arity.
 
 use super::{math, TextRunStyle};
-use crate::{Error, Result};
-use std::sync::{Arc, OnceLock};
+use crate::{operation, Error, Result};
+use std::{
+    fmt,
+    ops::{Deref, DerefMut},
+    sync::{Arc, OnceLock},
+};
+
+pub(super) fn push<T>(items: &mut Vec<T>, item: T) -> Result<()> {
+    items
+        .try_reserve(1)
+        .map_err(|e| Error::Render(format!("text run storage: {e}").into()))?;
+    items.push(item);
+    Ok(())
+}
 
 /// Explicit input grammar. Ordinary strings never request a parser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,8 +61,60 @@ pub enum MathStyle {
 /// A typed immutable run payload with only this node's own instructions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run<T> {
-    value: Arc<T>,
+    value: Arc<Payload<T>>,
     attributes: Attributes,
+}
+
+// Put teardown on the shared payload: even a run taken out of its public
+// enum by value can be the last owner. Implementing Drop on TextRun itself
+// would prevent callers from moving those payloads out.
+#[derive(Clone)]
+struct Payload<T> {
+    value: Option<T>,
+    release: fn(T),
+}
+
+impl<T> Drop for Payload<T> {
+    fn drop(&mut self) {
+        if let Some(value) = self.value.take() {
+            (self.release)(value);
+        }
+    }
+}
+
+impl<T> Payload<T> {
+    // The enclosing release loop now owns the descendants.
+    fn take(mut self) -> T {
+        self.value.take().expect("live run payload")
+    }
+}
+
+impl<T> Deref for Payload<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.value.as_ref().expect("live run payload")
+    }
+}
+
+impl<T> DerefMut for Payload<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.value.as_mut().expect("live run payload")
+    }
+}
+
+impl<T: PartialEq> PartialEq for Payload<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
+}
+
+impl<T: Eq> Eq for Payload<T> {}
+
+impl<T: fmt::Debug> fmt::Debug for Payload<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.deref().fmt(f)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -60,9 +124,12 @@ struct Attributes {
 }
 
 impl<T> Run<T> {
-    fn new(value: T) -> Self {
+    fn new(value: T, release: fn(T)) -> Self {
         Self {
-            value: Arc::new(value),
+            value: Arc::new(Payload {
+                value: Some(value),
+                release,
+            }),
             attributes: Attributes::default(),
         }
     }
@@ -178,6 +245,18 @@ pub struct Scripts {
     slots: u8,
 }
 
+impl Run<Scripts> {
+    fn with_base(base: TextRun) -> Self {
+        Self::new(
+            Scripts {
+                children: vec![base],
+                slots: 0,
+            },
+            |scripts| TextRun::release(scripts.children),
+        )
+    }
+}
+
 impl Scripts {
     fn index(&self, slot: u8) -> usize {
         1 + (self.slots & (slot - 1)).count_ones() as usize
@@ -187,7 +266,7 @@ impl Scripts {
 macro_rules! nodes {
     ($($(#[$doc:meta])* $name:ident($value:ty)),+ $(,)?) => {
         /// Authored content. Only declaration children participate in edit paths.
-        #[derive(Clone, Debug, PartialEq, Eq)]
+        #[derive(Clone, Eq)]
         pub enum TextRun { $($(#[$doc])* $name(Run<$value>)),+ }
         /// Declaration kind, independent of shaping and visual order.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,6 +275,12 @@ macro_rules! nodes {
             /// The actual declaration kind.
             pub const fn kind(&self) -> TextRunKind {
                 match self {$(Self::$name(_)=>TextRunKind::$name),+}
+            }
+            fn shares_value(&self, other: &Self) -> bool {
+                match (self, other) {
+                    $((Self::$name(a), Self::$name(b)) => Arc::ptr_eq(&a.value, &b.value),)+
+                    _ => false,
+                }
             }
             fn attributes(&self) -> &Attributes {
                 match self {$(Self::$name(r)=>&r.attributes),+}
@@ -224,22 +309,22 @@ nodes! {
 
 impl From<String> for Run<String> {
     fn from(source: String) -> Self {
-        Self::new(source)
+        Self::new(source, drop)
     }
 }
 impl From<String> for Run<MathSource> {
     fn from(source: String) -> Self {
-        Self::new(MathSource::new(source.into(), TextSyntax::Math))
+        Self::new(MathSource::new(source.into(), TextSyntax::Math), drop)
     }
 }
 impl From<TextRun> for Run<TextRun> {
     fn from(run: TextRun) -> Self {
-        Self::new(run)
+        Self::new(run, |child| TextRun::release(vec![child]))
     }
 }
 impl From<String> for Run<TextRun> {
     fn from(source: String) -> Self {
-        Self::new(source.into())
+        Self::from(TextRun::from(source))
     }
 }
 impl From<String> for TextRun {
@@ -275,7 +360,7 @@ macro_rules! scripts {
 
 impl TextRun {
     pub(super) fn import_formula(source: &str, syntax: TextSyntax) -> Result<Self> {
-        let mut run = Run::new(MathSource::new(source.into(), syntax));
+        let mut run = Run::new(MathSource::new(source.into(), syntax), drop);
         if let Some(style) = run.formula()?.initial_style {
             Arc::make_mut(&mut run.value).style = style;
         }
@@ -284,15 +369,12 @@ impl TextRun {
 
     /// Group zero or more actual declaration children.
     pub fn span(children: Vec<Self>) -> Self {
-        Self::Span(Run::new(children))
+        Self::Span(Run::new(children, Self::release))
     }
 
     /// Start with a base, then attach only the required named scripts.
     pub fn scripts(base: impl Into<Self>) -> Self {
-        Self::Scripts(Run::new(Scripts {
-            children: vec![base.into()],
-            slots: 0,
-        }))
+        Self::Scripts(Run::with_base(base.into()))
     }
 
     /// Borrow the base of a `Scripts` node.
@@ -315,10 +397,7 @@ impl TextRun {
         let mut run = if let Self::Scripts(run) = self {
             run
         } else {
-            Run::new(Scripts {
-                children: vec![self],
-                slots: 0,
-            })
+            Run::with_base(self)
         };
         let scripts = Arc::make_mut(&mut run.value);
         let index = scripts.index(slot);
@@ -327,7 +406,7 @@ impl TextRun {
             scripts.children.insert(index, value);
             scripts.slots |= slot;
         } else {
-            if !scripts.children[index].same_meaning(&value) {
+            if scripts.children[index].difference(&value) == Difference::Meaning {
                 run.attributes.alt = None;
             }
             scripts.children[index] = value;
@@ -347,34 +426,45 @@ impl TextRun {
     }
 
     pub(super) fn children_mut(&mut self) -> &mut [Self] {
+        self.split_mut().1
+    }
+
+    fn split_mut(&mut self) -> (&mut Attributes, &mut [Self]) {
         match self {
-            Self::Plain(_) | Self::Math(_) => &mut [],
-            Self::Span(run) => Arc::make_mut(&mut run.value).as_mut_slice(),
+            Self::Plain(_) | Self::Math(_) => (self.attributes_mut(), &mut []),
+            Self::Span(run) => (
+                &mut run.attributes,
+                Arc::make_mut(&mut run.value).as_mut_slice(),
+            ),
             Self::Subscript(run) | Self::Superscript(run) => {
-                std::slice::from_mut(Arc::make_mut(&mut run.value))
+                let child = Arc::make_mut(&mut run.value);
+                (&mut run.attributes, std::slice::from_mut(child))
             }
-            Self::Scripts(run) => &mut Arc::make_mut(&mut run.value).children,
+            Self::Scripts(run) => (
+                &mut run.attributes,
+                &mut Arc::make_mut(&mut run.value).children,
+            ),
         }
     }
 
     /// Dismantle the last owner's declaration tree iteratively, including
     /// deep chains of prescripts and spans. Shared children keep their owner.
-    pub(super) fn release(mut pending: Vec<Self>) {
+    fn release(mut pending: Vec<Self>) {
         while let Some(node) = pending.pop() {
             match node {
                 Self::Span(run) => {
                     if let Some(children) = Arc::into_inner(run.value) {
-                        pending.extend(children);
+                        pending.extend(children.take());
                     }
                 }
                 Self::Scripts(run) => {
                     if let Some(scripts) = Arc::into_inner(run.value) {
-                        pending.extend(scripts.children);
+                        pending.extend(scripts.take().children);
                     }
                 }
                 Self::Superscript(run) | Self::Subscript(run) => {
                     if let Some(child) = Arc::into_inner(run.value) {
-                        pending.push(child);
+                        pending.push(child.take());
                     }
                 }
                 Self::Math(_) | Self::Plain(_) => {}
@@ -437,7 +527,42 @@ impl TextRun {
     ) -> Result<bool> {
         let macros = macro_scope(definitions)?;
         let mut found = false;
-        let changed = Self::bind_macros(runs, &macros, &mut Vec::new(), &mut found)?;
+        let mut path = Vec::new();
+        let mut parents = Vec::new();
+        let mut siblings = runs.iter_mut().enumerate();
+        let mut changed = false;
+        loop {
+            operation::check()?;
+            if let Some((index, run)) = siblings.next() {
+                push(&mut path, index)?;
+                match run {
+                    Self::Math(leaf) if leaf.value.syntax == TextSyntax::Math => {
+                        found = true;
+                        changed |= leaf
+                            .bind_macros(&macros)
+                            .map_err(|e| e.with_prefix(&format!("text run {path:?}")))?;
+                    }
+                    Self::Plain(_) | Self::Math(_) => {}
+                    _ => {
+                        let (attrs, children) = run.split_mut();
+                        push(&mut parents, (siblings, attrs, changed))?;
+                        siblings = children.iter_mut().enumerate();
+                        changed = false;
+                        continue;
+                    }
+                }
+            } else if let Some((outer, attrs, prior)) = parents.pop() {
+                // Only changes under this parent invalidate its description.
+                if changed {
+                    attrs.alt = None;
+                }
+                changed |= prior;
+                siblings = outer;
+            } else {
+                break;
+            }
+            path.pop();
+        }
         if !found {
             return Err(Error::Data(
                 "math_macros requires a native math formula".into(),
@@ -446,46 +571,33 @@ impl TextRun {
         Ok(changed)
     }
 
-    fn bind_macros(
-        runs: &mut [Self],
-        macros: &Macros,
-        path: &mut Vec<usize>,
-        found: &mut bool,
-    ) -> Result<bool> {
-        let mut changed = false;
-        for (index, run) in runs.iter_mut().enumerate() {
-            path.push(index);
-            if let Self::Math(leaf) = run {
-                if leaf.value.syntax == TextSyntax::Math {
-                    *found = true;
-                    changed |= leaf
-                        .bind_macros(macros)
-                        .map_err(|e| e.with_prefix(&format!("text run {path:?}")))?;
-                }
-            } else if Self::bind_macros(run.children_mut(), macros, path, found)? {
-                run.invalidate_alt();
-                changed = true;
-            }
-            path.pop();
-        }
-        Ok(changed)
-    }
-
     /// Set the level of formula leaves in this subtree.
     #[must_use]
     pub fn math_style(mut self, style: MathStyle) -> Self {
-        self.set_math_style(style);
+        Self::set_math_style(std::slice::from_mut(&mut self), style);
         self
     }
 
-    pub(super) fn set_math_style(&mut self, style: MathStyle) {
-        if let Self::Math(run) = self {
-            Arc::make_mut(&mut run.value).style = style;
-        } else {
-            for child in self.children_mut() {
-                child.set_math_style(style);
+    pub(super) fn set_math_style(runs: &mut [Self], style: MathStyle) -> bool {
+        let mut changed = false;
+        let mut pending = vec![runs];
+        while let Some(runs) = pending.pop() {
+            let Some((run, rest)) = runs.split_first_mut() else {
+                continue;
+            };
+            if !rest.is_empty() {
+                pending.push(rest);
+            }
+            if let Self::Math(leaf) = run {
+                if leaf.value.style != style {
+                    Arc::make_mut(&mut leaf.value).style = style;
+                    changed = true;
+                }
+            } else {
+                pending.push(run.children_mut());
             }
         }
+        changed
     }
 
     /// Author an independent description for this node.
@@ -530,22 +642,111 @@ impl TextRun {
         self
     }
 
-    pub(super) fn same_meaning(&self, other: &Self) -> bool {
-        if self.get_alt_text() != other.get_alt_text() {
-            return false;
+    // Compare both kinds of identity in one pass. A replace can fail or be
+    // cancelled, while Eq and script builders run outside operation policy.
+    fn difference(&self, other: &Self) -> Difference {
+        self.try_difference(other, || Ok(()))
+            .expect("text comparison storage")
+    }
+
+    pub(super) fn try_difference(
+        &self,
+        other: &Self,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<Difference> {
+        let mut difference = Difference::None;
+        let mut pending = Vec::new();
+        let mut pairs = std::slice::from_ref(self)
+            .iter()
+            .zip(std::slice::from_ref(other));
+        loop {
+            check()?;
+            let Some((a, b)) = pairs.next() else {
+                let Some(outer) = pending.pop() else {
+                    return Ok(difference);
+                };
+                pairs = outer;
+                continue;
+            };
+            if a.kind() != b.kind() || a.get_alt_text() != b.get_alt_text() {
+                return Ok(Difference::Meaning);
+            }
+            if a.get_style() != b.get_style() {
+                difference = Difference::Appearance;
+            }
+            if a.shares_value(b) {
+                continue;
+            }
+            match (a, b) {
+                (Self::Plain(a), Self::Plain(b)) if a.value != b.value => {
+                    return Ok(Difference::Meaning)
+                }
+                (Self::Math(a), Self::Math(b)) => {
+                    if !a.value.same_formula(&b.value) {
+                        return Ok(Difference::Meaning);
+                    }
+                    if a.value.style != b.value.style {
+                        difference = Difference::Appearance;
+                    }
+                }
+                (Self::Scripts(a), Self::Scripts(b)) if a.value.slots != b.value.slots => {
+                    return Ok(Difference::Meaning)
+                }
+                _ => {}
+            }
+            if a.children().len() != b.children().len() {
+                return Ok(Difference::Meaning);
+            }
+            if !a.children().is_empty() {
+                if pairs.len() != 0 {
+                    push(&mut pending, pairs)?;
+                }
+                pairs = a.children().iter().zip(b.children());
+            }
         }
-        match (self, other) {
-            (Self::Plain(a), Self::Plain(b)) => return a.value == b.value,
-            (Self::Math(a), Self::Math(b)) => return a.value.same_formula(&b.value),
-            (Self::Scripts(a), Self::Scripts(b)) if a.value.slots != b.value.slots => return false,
-            _ if self.kind() != other.kind() => return false,
-            _ => {}
+    }
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) enum Difference {
+    None,
+    Appearance,
+    Meaning,
+}
+
+impl PartialEq for TextRun {
+    fn eq(&self, other: &Self) -> bool {
+        self.difference(other) == Difference::None
+    }
+}
+
+impl fmt::Debug for TextRun {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut pending = vec![std::slice::from_ref(self).iter().enumerate()];
+        while let Some(siblings) = pending.last_mut() {
+            let Some((index, node)) = siblings.next() else {
+                pending.pop();
+                if !pending.is_empty() {
+                    f.write_str("])")?;
+                }
+                continue;
+            };
+            if index != 0 {
+                f.write_str(", ")?;
+            }
+            match node {
+                Self::Plain(run) => write!(f, "Plain({run:?})")?,
+                Self::Math(run) => write!(f, "Math({run:?})")?,
+                _ => {
+                    write!(f, "{:?}({:?}, ", node.kind(), node.attributes())?;
+                    if let Self::Scripts(run) = node {
+                        write!(f, "slots: {}, ", run.value.slots)?;
+                    }
+                    f.write_str("[")?;
+                    pending.push(node.children().iter().enumerate());
+                }
+            }
         }
-        self.children().len() == other.children().len()
-            && self
-                .children()
-                .iter()
-                .zip(other.children())
-                .all(|(a, b)| a.same_meaning(b))
+        Ok(())
     }
 }

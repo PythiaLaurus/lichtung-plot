@@ -508,3 +508,136 @@ fn quoted_css_separators_preserve_family_names_and_following_diagnostic_offsets(
     }
     Ok(())
 }
+
+#[test]
+fn deep_run_owners_read_edit_compare_and_release_on_a_small_stack() -> Result<()> {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| -> Result<()> {
+            let nest = |leaf| (0..8_000).fold(leaf, |child, _| TextRun::span(vec![child]));
+            let one = || nest(TextRun::Math("1".into()));
+            let original = Text::runs(vec![one()]);
+            assert_eq!(original.semantic_text()?, "1");
+            assert_eq!(original.parts()[0].semantic_text()?, "1");
+            assert_eq!(original, Text::runs(vec![one()]));
+
+            let described = original.clone().alt_text("one");
+            let display = described.clone().math_style(MathStyle::Display);
+            assert_ne!(display, described);
+            assert_eq!(display.get_alt_text(), Some("one"));
+            let painted = described
+                .clone()
+                .replace_run([0], one().math_style(MathStyle::Display))?;
+            assert_eq!(painted, display);
+            let changed = painted.replace_run([0], nest(TextRun::Math("2".into())))?;
+            assert_eq!(changed.semantic_text()?, "2");
+            assert_eq!(described.semantic_text()?, "one");
+
+            let macro_run = nest(TextRun::Math(r"\one".into())).alt_text("old");
+            let bound = Text::runs(vec![macro_run])
+                .alt_text("block")
+                .math_macros([(r"\one", "1")])?;
+            assert_eq!(bound.semantic_text()?, "1");
+            assert_eq!(bound.parts()[0].get_alt_text(), None);
+            assert!(format!("{bound:?}").contains(r"\\one"));
+
+            // A moved-out public payload can outlive its original Text.
+            let last = original.parts()[0].clone();
+            drop(original);
+            drop(described);
+            let TextRun::Span(payload) = last else {
+                panic!()
+            };
+            drop(payload);
+            Ok(())
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+#[test]
+fn deep_scripts_read_in_logical_order_after_validating_covered_children() -> Result<()> {
+    let deep = |leaf| (0..8_000).fold(leaf, |child: TextRun, _| TextRun::Superscript(child.into()));
+    let scripts = TextRun::scripts(TextRun::from("base").alt_text("B"))
+        .left_subscript(TextRun::from("left").alt_text("L"))
+        .left_superscript("u")
+        .subscript(TextRun::span(vec!["x".into(), "y".into()]).alt_text("R"))
+        .superscript("v");
+    let nested = deep(scripts);
+    let expected = format!(
+        "{}left_sub(L)left_sup(u)B_(R)^(v){}",
+        "^(".repeat(8_000),
+        ")".repeat(8_000)
+    );
+    assert_eq!(nested.semantic_text()?, expected);
+    assert_eq!(Text::runs(vec![nested]).semantic_text()?, expected);
+
+    let covered = deep(TextRun::Math(r"α+\bad".into())).alt_text("");
+    for error in [
+        covered.semantic_text().unwrap_err(),
+        Text::runs(vec![covered])
+            .alt_text("block")
+            .semantic_text()
+            .unwrap_err(),
+    ] {
+        assert_eq!(
+            error
+                .diagnostic()
+                .unwrap()
+                .context()
+                .span()
+                .unwrap()
+                .start(),
+            3
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn macro_changes_only_clear_descriptions_on_the_affected_branch() -> Result<()> {
+    let bound = TextRun::Math(r"\v".into()).math_macros([(r"\v", "x")])?;
+    let original = TextRun::span(vec![
+        TextRun::scripts("A")
+            .subscript(TextRun::Math(r"\v".into()))
+            .alt_text("old"),
+        TextRun::span(vec![bound]).alt_text("unchanged"),
+    ])
+    .alt_text("both");
+    let updated = original.clone().math_macros([(r"\v", "x")])?;
+    assert_eq!(updated.semantic_text()?, "A_(x)unchanged");
+    assert_eq!(original.get_alt_text(), Some("both"));
+    let bad = original.math_macros([(r"\v", r"\v")]).unwrap_err();
+    assert!(bad.to_string().contains("[0, 0, 1]"));
+    Ok(())
+}
+
+#[test]
+fn cancellation_during_run_operations_keeps_the_original_readable() -> Result<()> {
+    use crate::operation::{self, CancelToken, OperationOptions};
+    let token = CancelToken::new();
+    let text = Text::runs(vec![TextRun::span(vec![TextRun::Math("1".into())])]);
+    operation::run(
+        &OperationOptions::default().cancellation(token.clone()),
+        || {
+            token.cancel();
+            assert!(matches!(text.semantic_text(), Err(Error::Cancelled)));
+            assert!(matches!(
+                text.parts()[0].semantic_text(),
+                Err(Error::Cancelled)
+            ));
+            assert!(matches!(
+                text.clone().math_macros([(r"\one", "1")]),
+                Err(Error::Cancelled)
+            ));
+            assert!(matches!(
+                text.clone().replace_run([0], "x".into()),
+                Err(Error::Cancelled)
+            ));
+            Ok(())
+        },
+    )?;
+    assert_eq!(text.semantic_text()?, "1");
+    Ok(())
+}

@@ -1,8 +1,9 @@
 //! Authored text value and its local appearance requests.
 
 use super::{
-    markup::Markup, validate_for, MathStyle, TextAlignment, TextAppearance, TextLayout, TextRun,
-    TextSyntax,
+    markup::Markup,
+    run::{push, Difference},
+    validate_for, MathStyle, TextAlignment, TextAppearance, TextLayout, TextRun, TextSyntax,
 };
 use crate::errors::TextSpan;
 use std::sync::Arc;
@@ -56,19 +57,15 @@ struct Content {
 }
 
 fn validate_run(run: &TextRun, path: &mut Vec<usize>, role: &str) -> crate::Result<()> {
-    use crate::data::source::reserve_source;
     let base = path.len();
     let mut pending = Vec::new();
-    reserve_source(&mut pending, 1)?;
-    pending.push((run, 0));
+    push(&mut pending, (run, 0))?;
     while let Some((node, next)) = pending.pop() {
         crate::operation::check()?;
         if let Some(child) = node.children().get(next) {
-            reserve_source(&mut pending, 2)?;
-            reserve_source(path, 1)?;
-            pending.push((node, next + 1));
-            pending.push((child, 0));
-            path.push(next);
+            push(&mut pending, (node, next + 1))?;
+            push(&mut pending, (child, 0))?;
+            push(path, next)?;
             continue;
         }
         if let TextRun::Math(leaf) = node {
@@ -91,58 +88,79 @@ impl TextRun {
     /// Read the logical content of this subtree including explicit descriptions.
     pub fn semantic_text(&self) -> crate::Result<String> {
         validate_run(self, &mut Vec::new(), "text run semantics")?;
-        let mut text = String::new();
-        self.append_semantics(&mut text)?;
-        Ok(text)
-    }
-
-    fn append_semantics(&self, text: &mut String) -> crate::Result<()> {
-        fn append(out: &mut String, value: &str) -> crate::Result<()> {
-            out.try_reserve(value.len())
-                .map_err(|e| crate::Error::Data(format!("text semantics: {e}").into()))?;
-            out.push_str(value);
-            Ok(())
-        }
-        fn script(out: &mut String, prefix: &str, value: Option<&TextRun>) -> crate::Result<()> {
-            if let Some(value) = value {
-                append(out, prefix)?;
-                value.append_semantics(out)?;
-                append(out, ")")?;
-            }
-            Ok(())
-        }
-        crate::operation::check()?;
-        if let Some(alt) = self.get_alt_text() {
-            return append(text, alt);
-        }
-        match self {
-            Self::Plain(_) => append(text, self.get_source().expect("plain source"))?,
-            Self::Math(run) => append(text, &run.formula()?.linear()?)?,
-            Self::Subscript(_) => script(text, "_(", self.children().first())?,
-            Self::Superscript(_) => script(text, "^(", self.children().first())?,
-            Self::Scripts(_) => {
-                script(text, "left_sub(", self.get_left_subscript())?;
-                script(text, "left_sup(", self.get_left_superscript())?;
-                self.get_base()
-                    .expect("scripts have a base")
-                    .append_semantics(text)?;
-                script(text, "_(", self.get_subscript())?;
-                script(text, "^(", self.get_superscript())?;
-            }
-            Self::Span(_) => {
-                for child in self.children() {
-                    child.append_semantics(text)?;
-                }
-            }
-        }
-        Ok(())
+        read_semantics(std::slice::from_ref(self))
     }
 }
 
-impl Drop for Content {
-    fn drop(&mut self) {
-        TextRun::release(std::mem::take(&mut self.parts));
+// Validation is in declaration order. Only this second pass uses reading
+// order, and an author description replaces the entire covered subtree.
+fn read_semantics(runs: &[TextRun]) -> crate::Result<String> {
+    enum Step<'a> {
+        Runs(&'a [TextRun]),
+        Script(&'static str, &'a TextRun),
+        Close,
     }
+    use Step::{Close, Runs, Script};
+
+    fn append(out: &mut String, value: &str) -> crate::Result<()> {
+        out.try_reserve(value.len())
+            .map_err(|e| crate::Error::Data(format!("text semantics: {e}").into()))?;
+        out.push_str(value);
+        Ok(())
+    }
+
+    let mut text = String::new();
+    let mut pending = Vec::new();
+    push(&mut pending, Runs(runs))?;
+    while let Some(step) = pending.pop() {
+        crate::operation::check()?;
+        let run = match step {
+            Close => {
+                append(&mut text, ")")?;
+                continue;
+            }
+            Script(prefix, child) => {
+                append(&mut text, prefix)?;
+                push(&mut pending, Close)?;
+                child
+            }
+            Runs([]) => continue,
+            Runs([first, rest @ ..]) => {
+                if !rest.is_empty() {
+                    push(&mut pending, Runs(rest))?;
+                }
+                first
+            }
+        };
+        if let Some(alt) = run.get_alt_text() {
+            append(&mut text, alt)?;
+            continue;
+        }
+        match run {
+            TextRun::Plain(_) => append(&mut text, run.get_source().expect("plain source"))?,
+            TextRun::Math(leaf) => append(&mut text, &leaf.formula()?.linear()?)?,
+            TextRun::Span(_) => push(&mut pending, Runs(run.children()))?,
+            TextRun::Subscript(_) => push(&mut pending, Script("_(", &run.children()[0]))?,
+            TextRun::Superscript(_) => push(&mut pending, Script("^(", &run.children()[0]))?,
+            TextRun::Scripts(_) => {
+                // LIFO: left lower, left upper, base, right lower, right upper.
+                if let Some(child) = run.get_superscript() {
+                    push(&mut pending, Script("^(", child))?;
+                }
+                if let Some(child) = run.get_subscript() {
+                    push(&mut pending, Script("_(", child))?;
+                }
+                push(&mut pending, Runs(&run.children()[..1]))?;
+                if let Some(child) = run.get_left_superscript() {
+                    push(&mut pending, Script("left_sup(", child))?;
+                }
+                if let Some(child) = run.get_left_subscript() {
+                    push(&mut pending, Script("left_sub(", child))?;
+                }
+            }
+        }
+    }
+    Ok(text)
 }
 
 impl Content {
@@ -269,13 +287,8 @@ impl Text {
     #[must_use]
     pub fn math_style(mut self, style: MathStyle) -> Self {
         if let Some(c) = &mut self.content {
-            let mut parts = c.parts.clone();
-            for part in &mut parts {
-                part.set_math_style(style);
-            }
-            if parts != c.parts {
-                let c = Arc::make_mut(c);
-                c.parts = parts;
+            let c = Arc::make_mut(c);
+            if TextRun::set_math_style(&mut c.parts, style) {
                 c.refresh_projection();
             }
         }
@@ -333,11 +346,7 @@ impl Text {
         if let Some(alt) = self.get_alt_text() {
             return crate::data::source::copy_source_string(alt);
         }
-        let mut text = String::new();
-        for run in self.parts() {
-            run.append_semantics(&mut text)?;
-        }
-        Ok(text)
+        read_semantics(self.parts())
     }
 
     /// Supply an independent description for this complete block.
@@ -391,11 +400,15 @@ impl Text {
     ) -> crate::Result<Self> {
         let path = path.as_ref();
         let old = self.run_at(path)?;
-        if old == &replacement {
+        let difference = old.try_difference(&replacement, crate::operation::check)?;
+        if difference == Difference::None {
             return Ok(self);
         }
-        validate_run(&replacement, &mut path.to_vec(), "replacement")?;
-        let changed = !old.same_meaning(&replacement);
+        let mut location = Vec::new();
+        crate::data::source::reserve_source(&mut location, path.len())?;
+        location.extend_from_slice(path);
+        validate_run(&replacement, &mut location, "replacement")?;
+        let changed = difference == Difference::Meaning;
         let content = Arc::make_mut(self.content.as_mut().expect("checked path"));
         if changed {
             content.alt = None;
@@ -403,6 +416,7 @@ impl Text {
         let mut runs = content.parts.as_mut_slice();
         let (&index, ancestors) = path.split_last().expect("nonempty path");
         for &i in ancestors {
+            crate::operation::check()?;
             let ancestor = &mut runs[i];
             if changed {
                 ancestor.invalidate_alt();
@@ -570,7 +584,7 @@ impl Text {
         }
         let mut path = Vec::new();
         for (index, run) in self.parts().iter().enumerate() {
-            path.push(index);
+            push(&mut path, index)?;
             validate_run(run, &mut path, role)?;
             path.pop();
         }
