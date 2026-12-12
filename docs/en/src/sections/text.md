@@ -137,6 +137,39 @@ These options also honor explicit breaks. A unary minus creates no break;
 fractions and matrix cells stay together. `NoSoftWrap` disables
 all optional breaks.
 
+### Place a formula image on the baseline
+
+Use `FormulaBox` when the producer supplies a baseline, measured down
+from the image top in CSS pixels. A `viewBox` gives only a ratio, so
+specify `width` or `height`. Omit both for an image with intrinsic dimensions.
+
+```python
+from lichtung_plot import Text, scatter
+from lichtung_plot.composition import ImageAsset
+from lichtung_plot.text import FormulaBox, TextRun, TextTarget
+
+asset = ImageAsset.from_svg_bytes(
+    b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 12">'
+    b'<path d="M1 4h14M1 8h14" stroke="black" stroke-width="2"/></svg>'
+)
+box = FormulaBox.from_asset(asset, width=16, baseline=10)
+label = Text.runs([TextRun.formula(box, alt="equals")])
+assert label.parts[0].formula_box == box
+assert label.source == "" and label.semantic_text() == "equals"
+out = scatter(x=[0, 1], y=[1, 2]).title(label).render()
+assert out.text_metrics(TextTarget.title()).lines[0].advance == 16
+```
+
+The image contributes no source characters. Without `alt` on the run or
+an enclosing node, `semantic_text()` raises `DataError`. The label still
+measures and renders. Even a preserve-text SVG keeps the graphic as an image.
+
+For independent pen metrics, import `Rect` from `lichtung_plot.layout` and
+use `FormulaBox.with_metrics(asset, advance=20, ascent=10, descent=2,
+viewport=Rect(-2, -10, 16, 12))`. The image starts 2 px left of the pen
+and ends 6 px before the next pen position. Rust, ndarray and Polars share
+`FormulaBox::with_metrics` and `TextRun::formula`.
+
 ### Publishing a title with a fraction
 
 Pass the complete label to `title`, `subtitle` or `caption` on a Plot or

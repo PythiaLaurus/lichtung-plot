@@ -115,6 +115,37 @@ Shared 色标标题要求完整 Text 请求相等，包括显式重置。
 显式断点。一元负号不会产生自动断点，分式内部和矩阵格内也不会拆行。
 `NoSoftWrap` 会禁用所有可选断点。
 
+### 让公式图片对齐基线
+
+已知制作者给出的基线时，可用 `FormulaBox`。基线从图片顶边向下量，以 CSS 像素计。
+只有 `viewBox` 时仅知道宽高比，须给 `width` 或 `height` 其中一边。图片有固有尺寸时
+可省略两者。
+
+```python
+from lichtung_plot import Text, scatter
+from lichtung_plot.composition import ImageAsset
+from lichtung_plot.text import FormulaBox, TextRun, TextTarget
+
+asset = ImageAsset.from_svg_bytes(
+    b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 12">'
+    b'<path d="M1 4h14M1 8h14" stroke="black" stroke-width="2"/></svg>'
+)
+box = FormulaBox.from_asset(asset, width=16, baseline=10)
+label = Text.runs([TextRun.formula(box, alt="equals")])
+assert label.parts[0].formula_box == box
+assert label.source == "" and label.semantic_text() == "equals"
+out = scatter(x=[0, 1], y=[1, 2]).title(label).render()
+assert out.text_metrics(TextTarget.title()).lines[0].advance == 16
+```
+
+图片不贡献源字符。若片段和上层节点都没有 `alt`，`semantic_text()` 会报 `DataError`，
+标签仍可测量和绘制。即使 SVG 选择保留文字，图片仍以图像呈现。
+
+要单独指定笔尖推进量和基线上下的距离，从 `lichtung_plot.layout` 导入 `Rect`，使用
+`FormulaBox.with_metrics(asset, advance=20, ascent=10, descent=2,
+viewport=Rect(-2, -10, 16, 12))`。图片左边比起笔位置靠左 2 px，右边与下一次起笔位置
+之间留出 6 px。Rust、ndarray 和 Polars 共用 `FormulaBox::with_metrics` 和 `TextRun::formula`。
+
 ### 发布含分式的标题
 
 把整个标签传给 Plot 或 Canvas 的 `title`、`subtitle` 或 `caption`。
