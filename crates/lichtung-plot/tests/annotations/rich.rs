@@ -63,6 +63,25 @@ fn check_fraction(svg: &str, alt: &str) {
         .any(|n| n.has_tag_name("rect") && n.attribute("fill") == Some("#113355")));
 }
 
+fn panel_note_style() -> Result<Recipe> {
+    let source = Plot::scatter(
+        NumericValues::new("x", [53.]),
+        NumericValues::new("y", [83.]),
+    )
+    .text_annotation(PlotTextAnnotation::new(DataAreaCorner::TopLeft, "donor")?)
+    .text_annotation(PlotTextAnnotation::at(
+        TextPosition::new(
+            TextCoordinate::data(DataCoordinate::numeric(53.)?),
+            TextCoordinate::data(DataCoordinate::numeric(83.)?),
+        ),
+        Text::runs(vec![
+            TextRun::Math("x".into()).style(TextRunStyle::default().color(Color::rgb(17, 51, 85)))
+        ])
+        .alt_text("donor"),
+    )?);
+    annotation_style(&source)
+}
+
 #[test]
 fn panel_notes_keep_their_own_projection_clip_and_reading() -> Result<()> {
     let plot = Plot::scatter(
@@ -107,22 +126,7 @@ fn panel_notes_keep_their_own_projection_clip_and_reading() -> Result<()> {
     let RecipeFigure::Scatter(plot) = plot.get_recipe()?.build_with(&bindings)? else {
         panic!("expected scatter")
     };
-    let source = Plot::scatter(
-        NumericValues::new("x", [53.]),
-        NumericValues::new("y", [83.]),
-    )
-    .text_annotation(PlotTextAnnotation::new(DataAreaCorner::TopLeft, "donor")?)
-    .text_annotation(PlotTextAnnotation::at(
-        TextPosition::new(
-            TextCoordinate::data(DataCoordinate::numeric(53.)?),
-            TextCoordinate::data(DataCoordinate::numeric(83.)?),
-        ),
-        Text::runs(vec![
-            TextRun::Math("x".into()).style(TextRunStyle::default().color(Color::rgb(17, 51, 85)))
-        ])
-        .alt_text("donor"),
-    )?);
-    let style = annotation_style(&source)?;
+    let style = panel_note_style()?;
     let plot = plot.apply_style(&style)?;
     let out = Canvas::grid(1, 2)?
         .size(960, 420)
@@ -291,17 +295,8 @@ fn waterfall() -> Result<Plot<lichtung_plot::kind::Waterfall>> {
     .size(800, 400))
 }
 
-#[test]
-fn totals_append_one_literal_number_outside_name_style_and_description() -> Result<()> {
-    use lichtung_plot::{
-        formatting::{NumericIdentity, NumericLabels, NumericOperand, NumericPurpose, NumericRole},
-        text::TextFitGrouping,
-        NumericFormat, TextSyntax,
-    };
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
+fn waterfall_total_style() -> Result<Recipe> {
+    use lichtung_plot::text::TextFitGrouping;
 
     let layout =
         TextLayout::default().fit(TextFit::shrink_to(5.)?.grouping(TextFitGrouping::Uniform));
@@ -315,7 +310,21 @@ fn totals_append_one_literal_number_outside_name_style_and_description() -> Resu
         ])
         .layout(layout.bounds(TextBounds::new(Some(55.), None, Some(1))?)),
     )?);
-    let style = annotation_style(&donor)?;
+    annotation_style(&donor)
+}
+
+#[test]
+fn totals_append_one_literal_number_outside_name_style_and_description() -> Result<()> {
+    use lichtung_plot::{
+        formatting::{NumericIdentity, NumericLabels, NumericOperand, NumericPurpose, NumericRole},
+        NumericFormat, TextSyntax,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let style = waterfall_total_style()?;
     let base =
         Text::runs(vec![TextRun::from("H"), TextRun::Subscript("2".into())]).alt_text("initial");
     let end = Text::from_markup(r"Final $\frac{1}{2}$", TextSyntax::Mathtext)?;
