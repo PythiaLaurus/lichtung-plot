@@ -461,6 +461,8 @@ impl Recipe {
             };
             document[&name] = item;
         }
+        // Only after sectioning do we know which owners remain inline.
+        super::check_inline_depth(document.as_item(), 0)?;
         let (bindings, _) = Self::inventory(&document)?;
         let names = context.final_names();
         if names.iter().any(|(old, new)| old != new) {

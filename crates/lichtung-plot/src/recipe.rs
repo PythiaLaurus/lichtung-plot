@@ -49,6 +49,33 @@ use codec::{invalid, Codec};
 /// do not depend on the package's patch version.
 pub const RECIPE_VERSION: &str = "0.5.0";
 
+// toml_edit 0.25's RecursionGuard counts only open arrays and inline
+// tables. Section headers, dotted keys and scalar values cost no levels.
+const TOML_INLINE_LIMIT: usize = 80;
+
+fn check_inline_depth(item: &Item, depth: usize) -> Result<()> {
+    let depth = depth
+        + usize::from(
+            item.is_array()
+                || item
+                    .as_inline_table()
+                    .is_some_and(|table| !table.is_dotted()),
+        );
+    if depth > TOML_INLINE_LIMIT {
+        return Err(invalid("recipe exceeds TOML nesting limit"));
+    }
+    if let Some(table) = item.as_table_like() {
+        for (key, child) in table.iter() {
+            check_inline_depth(child, depth).map_err(|e| e.with_prefix(key))?;
+        }
+    } else if item.is_array() || item.is_array_of_tables() {
+        for child in codec::array_items(item)? {
+            check_inline_depth(child, depth)?;
+        }
+    }
+    Ok(())
+}
+
 /// The authored range of a Plot recipe.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PlotRecipeScope {
@@ -207,6 +234,7 @@ impl Recipe {
 
     pub(crate) fn write_document(&self, path: &Path) -> Result<()> {
         let document = self.document_for_path(path)?;
+        check_inline_depth(document.as_item(), 0)?;
         let source = document.to_string();
         operation::checkpoint()?;
         crate::orchestrator::write_atomic(path, source.as_bytes())

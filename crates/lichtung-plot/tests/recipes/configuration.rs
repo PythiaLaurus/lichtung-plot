@@ -524,25 +524,46 @@ fn full_prose_rebuilds_current_trees_and_only_live_imports() -> lichtung_plot::R
 
 #[test]
 fn full_text_limits_nesting_before_publishing() -> lichtung_plot::Result<()> {
-    use lichtung_plot::TextRun;
-    let nested = |count| {
-        (0..count).fold(TextRun::from("x"), |child, _| {
-            TextRun::Subscript(child.into())
-        })
+    use lichtung_plot::{Canvas, TextRun, TextRunStyle};
+
+    let nested = |count, leaf| {
+        Text::runs(vec![
+            (0..count).fold(leaf, |child, _| TextRun::span(vec![child]))
+        ])
     };
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("bounded.toml");
-    let plot = Plot::drawing()
-        .title_alignment(TextAlignment::End)
-        .subtitle(Text::runs(vec![nested(63)]))
-        .caption("");
+    // The runs array and 79 bare spans exactly fill toml_edit's 80 levels.
+    std::fs::write(&path, format!(
+        "recipe_version='0.5.0'\n[plot]\nkind='drawing'\ninput.blank={{}}\nprimary_present=false\nsubtitle.runs={}'x'{}\n",
+        "[".repeat(80), "]".repeat(80)
+    ))?;
+    let RecipeFigure::Drawing(authored) = Recipe::read(&path)?.build()? else {
+        panic!("expected drawing")
+    };
+    assert_eq!(authored.get_subtitle(), Some(&nested(79, "x".into())));
+    let plot = authored.title_alignment(TextAlignment::End).caption("");
     plot.recipe(&path)?;
+    let original = std::fs::read(&path)?;
+
+    // Inside panels=[{plot={title={...}}}], four more containers are
+    // active. The explicitly styled leaf uses a run table and a style table.
+    let panel = |count| {
+        let leaf = TextRun::from("x").style(TextRunStyle::default().underline(false));
+        Canvas::grid(1, 1)?.panel(0, 0, Plot::drawing().title(nested(count, leaf)))
+    };
+    let canvas_path = directory.path().join("canvas.toml");
+    panel(73)?.recipe(&canvas_path)?;
+    Recipe::read(&canvas_path)?.build()?;
+    assert!(panel(74)?.recipe(&path).is_err());
     let error = plot
         .clone()
-        .title(Text::runs(vec![nested(10000)]))
+        .title(nested(10_000, "x".into()))
         .recipe(&path)
         .unwrap_err();
     assert!(error.to_string().contains("plot title"));
+    assert_eq!(std::fs::read(&path)?, original);
+
     let RecipeFigure::Drawing(rebuilt) = Recipe::read(&path)?.build()? else {
         panic!("expected drawing")
     };

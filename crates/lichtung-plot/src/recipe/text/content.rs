@@ -112,32 +112,26 @@ fn node_fields<'a>(
     Ok((fields, kind))
 }
 
-// toml_edit admits 80 nested containers. Leave room for the owner, leaf
-// style, font stacks and feature records. Imports serialize as one source.
-const RUN_BUDGET: usize = 64;
-fn descend(budget: usize, cost: usize) -> Result<usize> {
-    budget
-        .checked_sub(cost)
-        .ok_or_else(|| invalid("text run tree exceeds the recipe nesting limit"))
-}
-
 impl Text {
     pub(crate) fn validate_recipe_text(&self, role: &str) -> Result<()> {
         self.validate_content(role)?;
         if self.get_markup_source().is_some() {
             return Ok(());
         }
-        let mut pending = vec![(self.parts().iter(), RUN_BUDGET)];
-        while let Some((siblings, budget)) = pending.last_mut() {
+        // Every path starts in the runs array and every parent needs at
+        // least one more container, even with the shortest legal spelling.
+        // Bound recursion before encoding; the assembled document accounts
+        // for the actual wrappers, owner and local appearance.
+        let mut pending = vec![self.parts().iter()];
+        while let Some(siblings) = pending.last_mut() {
             if let Some(run) = siblings.next() {
-                let cost = if matches!(run, TextRun::Span(_) | TextRun::Scripts(_)) {
-                    2
-                } else {
-                    1
-                };
-                let remaining = descend(*budget, cost).map_err(|e| e.with_prefix(role))?;
                 if !run.children().is_empty() {
-                    pending.push((run.children().iter(), remaining));
+                    if pending.len() == crate::recipe::TOML_INLINE_LIMIT {
+                        return Err(invalid(format!(
+                            "{role}: text run tree exceeds TOML nesting limit"
+                        )));
+                    }
+                    pending.push(run.children().iter());
                 }
             } else {
                 pending.pop();
@@ -212,7 +206,7 @@ impl Codec for Text {
             Some("plain") => Self::new(field::<String>(fields, "plain", None)?),
             Some("math") => Self::runs(vec![formula::decode(&item["math"], fields)?]),
             Some("markup") => formula::import(&item["markup"])?,
-            Some("runs") => Self::runs(decode_runs(&item["runs"], RUN_BUDGET)?),
+            Some("runs") => Self::runs(decode_runs(&item["runs"])?),
             None if !fields.is_empty() && !fields.contains_key("alt") => Self::UNSET,
             _ => return Err(invalid("expected text content or a local style/layout")),
         };
@@ -237,6 +231,13 @@ fn encode_runs(runs: &[TextRun]) -> Value {
 }
 
 fn encode_run(run: &TextRun) -> Value {
+    if run.get_style().is_none() && run.get_alt_text().is_none() {
+        match run {
+            TextRun::Plain(_) => return run.get_source().expect("literal source").into(),
+            TextRun::Span(_) => return encode_runs(run.children()),
+            _ => {}
+        }
+    }
     let mut fields = InlineTable::new();
     match run {
         TextRun::Plain(_) => {
@@ -277,34 +278,34 @@ fn encode_run(run: &TextRun) -> Value {
     fields.into()
 }
 
-fn decode_runs(item: &Item, budget: usize) -> Result<Vec<TextRun>> {
-    array_items(item)?
-        .enumerate()
-        .map(|(index, child)| {
-            crate::operation::check()?;
-            decode_run(child, budget).map_err(|e| e.with_prefix(&format!("text run [{index}]")))
-        })
-        .collect()
+// The TOML reader already checked the authored containers. In particular,
+// a child array is a span without an additional inline table.
+fn decode_runs(item: &Item) -> Result<Vec<TextRun>> {
+    let children = array_items(item)?;
+    let mut runs = Vec::new();
+    crate::data::source::reserve_source(&mut runs, children.len())?;
+    for (index, child) in children.enumerate() {
+        crate::operation::check()?;
+        runs.push(decode_run(child).map_err(|e| e.with_prefix(&format!("text run [{index}]")))?);
+    }
+    Ok(runs)
 }
 
-fn decode_run(item: &Item, budget: usize) -> Result<TextRun> {
-    let remaining = descend(budget, 1)?;
+fn decode_run(item: &Item) -> Result<TextRun> {
     if let Some(plain) = item.as_str() {
         return Ok(plain.into());
     }
     if item.is_array() || item.is_array_of_tables() {
-        return Ok(TextRun::span(decode_runs(item, descend(remaining, 1)?)?));
+        return Ok(TextRun::span(decode_runs(item)?));
     }
     let (fields, kind) = node_fields(item, RUN, RUN_KINDS)?;
     let mut run = match kind {
         Some("plain") => TextRun::from(field::<String>(fields, "plain", None)?),
         Some("math") => formula::decode(&item["math"], fields)?,
-        Some("span") => TextRun::span(decode_runs(&item["span"], descend(remaining, 1)?)?),
-        Some("subscript") => TextRun::Subscript(decode_run(&item["subscript"], remaining)?.into()),
-        Some("superscript") => {
-            TextRun::Superscript(decode_run(&item["superscript"], remaining)?.into())
-        }
-        Some("scripts") => decode_scripts(&item["scripts"], descend(remaining, 1)?)?,
+        Some("span") => TextRun::span(decode_runs(&item["span"])?),
+        Some("subscript") => TextRun::Subscript(decode_run(&item["subscript"])?.into()),
+        Some("superscript") => TextRun::Superscript(decode_run(&item["superscript"])?.into()),
+        Some("scripts") => decode_scripts(&item["scripts"])?,
         _ => return Err(invalid("missing text run content")),
     };
     if let Some(style) = fields.get("style") {
@@ -316,23 +317,23 @@ fn decode_run(item: &Item, budget: usize) -> Result<TextRun> {
     Ok(run)
 }
 
-fn decode_scripts(item: &Item, budget: usize) -> Result<TextRun> {
+fn decode_scripts(item: &Item) -> Result<TextRun> {
     let fields = grammar::record_fields(item, SCRIPTS)?;
     let base = fields
         .get("base")
         .ok_or_else(|| invalid("scripts require a base"))?;
-    let mut run = TextRun::scripts(decode_run(base, budget)?);
+    let mut run = TextRun::scripts(decode_run(base)?);
     if let Some(child) = fields.get("left_subscript") {
-        run = run.left_subscript(decode_run(child, budget)?);
+        run = run.left_subscript(decode_run(child)?);
     }
     if let Some(child) = fields.get("left_superscript") {
-        run = run.left_superscript(decode_run(child, budget)?);
+        run = run.left_superscript(decode_run(child)?);
     }
     if let Some(child) = fields.get("subscript") {
-        run = run.subscript(decode_run(child, budget)?);
+        run = run.subscript(decode_run(child)?);
     }
     if let Some(child) = fields.get("superscript") {
-        run = run.superscript(decode_run(child, budget)?);
+        run = run.superscript(decode_run(child)?);
     }
     Ok(run)
 }
