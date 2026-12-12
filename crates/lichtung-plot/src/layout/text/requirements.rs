@@ -1405,7 +1405,7 @@ fn push_null_rows(
 
 // Each occurrence owns a separate address: its local indices enumerate
 // prepared spans, even when several labels share the same string view.
-fn push_annotation<'a>(
+pub(crate) fn push_annotation<'a>(
     requirements: &mut Vec<PreparedTextRequirement>,
     body_address: &ComponentAddress,
     body_index: &mut u32,

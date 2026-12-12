@@ -3828,6 +3828,7 @@ pub(crate) fn validate_edit_batch_shape(edits: &[ElementEdit]) -> Result<()> {
         }
         if f == ElementEditField::Text {
             if let ElementEditValue::Text(t) = &edit.value {
+                t.validate_content("element text edit")?;
                 text_has_style = t.get_style().is_some();
                 text_has_layout = t.get_layout().is_some();
             }

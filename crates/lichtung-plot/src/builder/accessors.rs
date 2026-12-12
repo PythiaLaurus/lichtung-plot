@@ -49,24 +49,6 @@ impl crate::Text {
     }
 }
 
-fn visit_element_text(
-    element: &crate::Element,
-    visit: &mut impl FnMut(&crate::Text, &str) -> crate::Result<()>,
-) -> crate::Result<()> {
-    use crate::elements::scene::ElementKind;
-    match &element.kind {
-        ElementKind::Text { text } => visit(text, "text element")?,
-        ElementKind::Group { children } => {
-            for child in children {
-                visit_element_text(child, visit)?;
-            }
-        }
-        ElementKind::Markers { symbol, .. } => visit_element_text(symbol, visit)?,
-        _ => {}
-    }
-    Ok(())
-}
-
 impl PlotDescription {
     pub(crate) fn text_layouts(&self) -> &crate::text::roles::TextRoles {
         &self.payload.text_layouts
@@ -1685,38 +1667,20 @@ impl PlotDescription {
     }
 
     pub(super) fn require_literal_text(&self) -> Result<(), Error> {
-        self.validate_text_slots(true)
-    }
-
-    pub(crate) fn validate_display_text(&self) -> Result<(), Error> {
-        self.validate_text_slots(false)
-    }
-
-    fn validate_text_slots(&self, literal_prose: bool) -> Result<(), Error> {
         let mut unsupported = None;
-        self.visit_display_text(literal_prose, |text, role| {
-            text.validate_display_slot(role, &mut unsupported)
-        })?;
+        self.visit_display_text(|text, role| text.validate_display_slot(role, &mut unsupported))?;
         unsupported.map_or(Ok(()), Err)
     }
 
-    pub(crate) fn validate_text_structure(&self) -> Result<(), Error> {
-        self.visit_display_text(false, crate::Text::validate_content)
+    pub(crate) fn validate_display_text(&self) -> Result<(), Error> {
+        self.visit_display_text(crate::Text::validate_content)
     }
 
     fn visit_display_text(
         &self,
-        literal_prose: bool,
-        mut visit: impl FnMut(&crate::Text, &str) -> crate::Result<()>,
+        mut authored: impl FnMut(&crate::Text, &str) -> crate::Result<()>,
     ) -> Result<(), Error> {
         let payload = &self.payload;
-        let mut authored = |text: &crate::Text, role: &str| {
-            if literal_prose {
-                visit(text, role)
-            } else {
-                text.validate_content(role)
-            }
-        };
         for (value, role) in [
             (&self.title, "plot title"),
             (&self.subtitle, "plot subtitle"),
@@ -1776,13 +1740,13 @@ impl PlotDescription {
         for entry in &payload.added_layers {
             if let Some(layer) = entry.as_authored() {
                 for element in &layer.elements {
-                    visit_element_text(element, &mut visit)?;
+                    element.visit_text(&mut authored)?;
                 }
             }
         }
         for edit in payload.element_overrides.values() {
             if let Some(text) = &edit.text {
-                visit(text, "element text edit")?;
+                authored(text, "element text edit")?;
             }
         }
         Ok(())

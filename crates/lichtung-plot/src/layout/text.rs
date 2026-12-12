@@ -35,8 +35,8 @@ pub(crate) mod metric_tests;
 mod shaping_tests;
 #[allow(unused_imports)]
 pub(crate) use requirements::{
-    foundational_plot_requirements, push_deferred_body, PreparedFontPairRequirement,
-    PreparedTextCensus, PreparedTextRequirement, PreparedTextRole,
+    foundational_plot_requirements, push_annotation, push_deferred_body,
+    PreparedFontPairRequirement, PreparedTextCensus, PreparedTextRequirement, PreparedTextRole,
 };
 
 pub(crate) const CSS_PIXEL_QUANTA: i64 = 1024;

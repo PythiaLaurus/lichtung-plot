@@ -1439,8 +1439,9 @@ pub(crate) struct OperationContext {
     fonts: Arc<Mutex<FontOperation>>,
     pub(crate) numeric_presentations: Arc<Mutex<crate::numeric::table::PresentationTable>>,
     pub(crate) tick_positions: Arc<Mutex<crate::spec::ticks::function::PositionTable>>,
-    pub(crate) custom_elements:
-        Arc<Mutex<std::collections::HashMap<CustomElementCacheKey, Vec<CachedCustomElementUnit>>>>,
+    pub(crate) custom_elements: Arc<
+        Mutex<std::collections::HashMap<CustomElementCacheKey, Arc<[CachedCustomElementUnit]>>>,
+    >,
     pub(crate) pick_collector: Option<Arc<Mutex<crate::elements::picking::PickCollector>>>,
     pub(crate) drawn_collector: Arc<Mutex<crate::elements::drawn::DrawnCollector>>,
 }

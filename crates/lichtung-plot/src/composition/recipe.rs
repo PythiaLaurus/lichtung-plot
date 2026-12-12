@@ -673,6 +673,7 @@ fn validate_element_snapshot_portability(
 ) -> Result<()> {
     match snapshot {
         crate::elements::ElementSnapshot::Element(el) => {
+            el.visit_text(&mut crate::Text::require_literal)?;
             if el.has_custom_callback() {
                 return Err(invalid(format!(
                     "{path}: non-portable Element.custom build callback cannot be exported in a portable recipe"
@@ -681,6 +682,12 @@ fn validate_element_snapshot_portability(
         }
         crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
             crate::elements::LayerDeclaration::Authored(al) => {
+                for element in &al.elements {
+                    element.visit_text(&mut crate::Text::require_literal)?;
+                }
+                if let crate::elements::LayerKey::Label(text) = &al.layer_key {
+                    text.require_literal("layer key")?;
+                }
                 if al.has_custom_callback() {
                     return Err(invalid(format!(
                         "{path}: non-portable custom callback or normalization in authored layer cannot be exported in a portable recipe"

@@ -1898,6 +1898,7 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
         }
         ElementKind::Text { text } => {
             t.insert("kind", Value::from("text"));
+            text.require_literal(path)?;
             t.insert("text", text.encode());
         }
         ElementKind::Group { children } => {
@@ -5412,6 +5413,7 @@ fn encode_local_record(rec: &LocalEditRecord, style_only: bool) -> Result<Inline
     }
     if !style_only {
         if let Some(txt) = &rec.text {
+            txt.require_literal("element text edit")?;
             t.insert("text", txt.encode());
         }
         if let Some(tf) = &rec.transform {

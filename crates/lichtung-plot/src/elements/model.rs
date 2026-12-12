@@ -1760,7 +1760,15 @@ impl LocalEditRecord {
             (F::BracketOffsetPx, V::Clear) => self.bracket_offset_px = None,
             (F::BracketOffsetPx, V::Float(v)) => self.bracket_offset_px = Some(*v),
             (F::Text, V::Clear) => self.text = None,
-            (F::Text, V::Text(t)) => self.text = Some(t.clone()),
+            (F::Text, V::Text(t)) => {
+                if let Some(style) = t.get_style() {
+                    self.apply(&ElementEdit::text_style(style.clone()));
+                }
+                if let Some(layout) = t.get_layout() {
+                    self.apply(&ElementEdit::text_layout(layout.clone()));
+                }
+                self.text = Some(t.clone());
+            }
             (F::TextAnchor, V::Clear) => self.text_anchor = None,
             (F::TextAnchor, V::Anchor(a)) => self.text_anchor = Some(*a),
             (F::TextOffset, V::Clear) => self.text_offset = None,

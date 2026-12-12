@@ -1724,6 +1724,25 @@ impl Element {
         Self::new(ElementKind::Text { text: text.into() })
     }
 
+    /// Visit declared text even in hidden branches. Callback products are
+    /// checked separately, once, when the operation expands them.
+    pub(crate) fn visit_text(
+        &self,
+        visit: &mut impl FnMut(&Text, &str) -> Result<()>,
+    ) -> Result<()> {
+        match &self.kind {
+            ElementKind::Text { text } => visit(text, "text element")?,
+            ElementKind::Group { children } => {
+                for child in children {
+                    child.visit_text(visit)?;
+                }
+            }
+            ElementKind::Markers { symbol, .. } => symbol.visit_text(visit)?,
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// Fixed local [`ImageAsset`] element.
     #[must_use]
     pub fn image_asset(asset: ImageAsset) -> Self {

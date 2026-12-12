@@ -1546,7 +1546,7 @@ impl Canvas {
         if matches!(&error, Error::Data(d) if matches!(d.kind(), crate::errors::DiagnosticKind::Message))
         {
             for plot in remaining {
-                if let Err(problem) = plot.validate_text_structure() {
+                if let Err(problem) = plot.validate_display_text() {
                     return problem;
                 }
             }
