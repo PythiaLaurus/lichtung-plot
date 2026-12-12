@@ -108,14 +108,19 @@ impl FormattedSet {
         }
         Ok(())
     }
+
+    pub(crate) fn copy_labels(&self) -> Result<Vec<String>> {
+        crate::data::source::collect_source(
+            self.labels
+                .iter()
+                .map(|text| crate::data::source::copy_source_string(text)),
+        )
+    }
+
     pub(crate) fn try_copy(&self) -> Result<Self> {
         Ok(Self {
             members: crate::data::source::collect_source(self.members.iter().cloned().map(Ok))?,
-            labels: crate::data::source::collect_source(
-                self.labels
-                    .iter()
-                    .map(|text| crate::data::source::copy_source_string(text)),
-            )?,
+            labels: self.copy_labels()?,
             precision: self.precision,
             scales: crate::data::source::collect_source(
                 self.scales.iter().map(SelectedScale::try_copy),

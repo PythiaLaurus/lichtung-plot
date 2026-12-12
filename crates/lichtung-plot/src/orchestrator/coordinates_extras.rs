@@ -9,6 +9,7 @@ use crate::coordinates::{
 };
 use crate::layout::{fit, FacetCell, PanelPath, PixelRect, Projection, RangeProvenance};
 use crate::numeric::context::{NumericRangeOrigin, NumericRole};
+use crate::numeric::set::FormattedSet;
 use crate::numeric::source::{
     format_axis_tick_set, format_minor_axis_ticks, AxisRequest, NumericBinding,
 };
@@ -23,6 +24,7 @@ use crate::style::LinePattern;
 use crate::text::TextRequestContext;
 use crate::theme::ResolvedTheme;
 use crate::{Color, Error, Result};
+use std::sync::Arc;
 
 pub(crate) mod channel_titles;
 pub(crate) mod titles;
@@ -815,10 +817,39 @@ pub(crate) struct CoordinateExtrasSnapshot {
     unclipped_gradients: Vec<(PixelRect, Point2D, Point2D, Vec<GradientStop>)>,
     unclipped_points: Vec<(Point2D, PointStyle)>,
     texts: Vec<PlacedText>,
+    numeric: Vec<Arc<FormattedSet>>,
     context_owners: std::collections::BTreeMap<usize, u32>,
 }
 
 impl CoordinateExtrasSnapshot {
+    fn retain_set(&mut self, set: Arc<FormattedSet>) -> Result<()> {
+        crate::data::source::reserve_source(&mut self.numeric, 1)?;
+        self.numeric.push(set);
+        Ok(())
+    }
+
+    // Retain the complete selected source even when breaks exclude a tick
+    // or its explanation is hidden. The visible stack borrows just the Text.
+    fn axis_explanation<'a>(
+        &mut self,
+        set: Option<&'a Arc<FormattedSet>>,
+    ) -> Result<Option<&'a crate::Text>> {
+        let Some(set) = set else { return Ok(None) };
+        self.retain_set(set.clone())?;
+        Ok(titles::visible(set.explanation.as_ref()))
+    }
+
+    pub(crate) fn observe_numeric(
+        &self,
+        round: &mut crate::layout::kernel::FeedbackRound,
+    ) -> Result<()> {
+        round.observe_count(self.numeric.len())?;
+        for set in &self.numeric {
+            set.observe_feedback(round)?;
+        }
+        Ok(())
+    }
+
     #[expect(
         clippy::too_many_arguments,
         clippy::too_many_lines,
@@ -867,6 +898,7 @@ impl CoordinateExtrasSnapshot {
             unclipped_gradients: Vec::new(),
             unclipped_points: Vec::new(),
             texts: Vec::new(),
+            numeric: Vec::new(),
             context_owners: std::collections::BTreeMap::new(),
         };
 
@@ -1496,6 +1528,9 @@ fn emit_overlay_grid(
     snap.overlay_grid_batches.push((clip_d, lines));
 }
 
+// Filtered display positions and labels, plus their complete numeric source.
+type MajorTicks = (Vec<f64>, Vec<String>, Option<Arc<FormattedSet>>);
+
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -1515,7 +1550,7 @@ fn generate_major_ticks_for_axis(
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
     binding: NumericBinding<'_>,
-) -> Result<(Vec<f64>, Vec<String>, Option<crate::Text>)> {
+) -> Result<MajorTicks> {
     let origin = match provenance {
         RangeProvenance::Automatic => NumericRangeOrigin::Automatic,
         RangeProvenance::Configured => NumericRangeOrigin::Explicit,
@@ -1604,8 +1639,7 @@ fn generate_major_ticks_for_axis(
                         labs.push(tick.label);
                     }
                 }
-                let explanation = plan.numeric.as_ref().and_then(|s| s.explanation.clone());
-                return Ok((pos, labs, explanation));
+                return Ok((pos, labs, plan.numeric));
             }
             Err(crate::layout::fit::PlanError::Fatal(err)) => return Err(err),
             Err(_) => {
@@ -1651,7 +1685,11 @@ fn generate_major_ticks_for_axis(
             true,
         )?;
         set.admit_explanation(request, &titles::role(request, false)?)?;
-        Ok((pos, set.labels, set.explanation))
+        Ok((
+            pos,
+            set.copy_labels()?,
+            Some(crate::data::source::source_arc(set)?),
+        ))
     } else {
         let labs = pos
             .iter()
@@ -1852,34 +1890,33 @@ fn emit_floating_axis(
     };
 
     // Generate major tick positions & labels along the varying coordinate.
-    let (positions, labels, explanation): (Vec<f64>, Vec<String>, Option<crate::Text>) =
-        if let Some(exact) = &opts.exact_ticks {
-            let filtered: Vec<_> = exact
-                .iter()
-                .filter(|t| !eff_breaks.iter().any(|b| b.contains_open(t.position)))
-                .collect();
-            (
-                filtered.iter().map(|t| t.position).collect(),
-                filtered.iter().map(|t| t.label.clone()).collect(),
-                None,
-            )
-        } else {
-            generate_major_ticks_for_axis(
-                &axis_ref,
-                NumericRole::FloatingAxis,
-                extent,
-                &eff_scale,
-                &eff_generation,
-                eff_format,
-                &eff_breaks,
-                provenance,
-                eff_span,
-                !fix_x,
-                request,
-                scope,
-                binding,
-            )?
-        };
+    let (positions, labels, major_numeric): MajorTicks = if let Some(exact) = &opts.exact_ticks {
+        let filtered: Vec<_> = exact
+            .iter()
+            .filter(|t| !eff_breaks.iter().any(|b| b.contains_open(t.position)))
+            .collect();
+        (
+            filtered.iter().map(|t| t.position).collect(),
+            filtered.iter().map(|t| t.label.clone()).collect(),
+            None,
+        )
+    } else {
+        generate_major_ticks_for_axis(
+            &axis_ref,
+            NumericRole::FloatingAxis,
+            extent,
+            &eff_scale,
+            &eff_generation,
+            eff_format,
+            &eff_breaks,
+            provenance,
+            eff_span,
+            !fix_x,
+            request,
+            scope,
+            binding,
+        )?
+    };
 
     let first_tick = snap.texts.len();
     let tick_sign = f64::from(if floating.tick_side < 0 { -1 } else { 1 });
@@ -1922,7 +1959,7 @@ fn emit_floating_axis(
     }
 
     // Optional minor ticks & formatted minor labels on floating axis.
-    let mut minor_explanation = None;
+    let mut minor_numeric = None;
     if eff_minor.is_enabled() {
         let mpos = eff_minor.generate(&positions, extent, &eff_scale, &eff_breaks)?;
         let origin = match provenance {
@@ -1936,8 +1973,9 @@ fn emit_floating_axis(
                     binding, &axis_ref, extent, &eff_scale, origin, mfmt, &mpos,
                 )?;
                 set.admit_explanation(request, &titles::role(theme, false)?)?;
-                minor_explanation = set.explanation;
-                set.labels
+                let labels = set.copy_labels()?;
+                minor_numeric = Some(crate::data::source::source_arc(set)?);
+                labels
             } else {
                 mpos.iter()
                     .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
@@ -1973,8 +2011,8 @@ fn emit_floating_axis(
 
     let title_start = snap.texts.len();
     let title = titles::visible(opts.label.as_ref());
-    let explanation = titles::visible(explanation.as_ref());
-    let minor_explanation = titles::visible(minor_explanation.as_ref());
+    let explanation = snap.axis_explanation(major_numeric.as_ref())?;
+    let minor_explanation = snap.axis_explanation(minor_numeric.as_ref())?;
     let literal =
         titles::default_literal(title) && explanation.is_none() && minor_explanation.is_none();
     if title.is_some() || explanation.is_some() || minor_explanation.is_some() {
@@ -2356,10 +2394,10 @@ fn emit_secondary_axis(
         }
         Ok(placed)
     };
-    let (positions, labels, explanation, temporal_context): (
+    let (positions, labels, major_numeric, temporal_context): (
         Vec<f64>,
         Vec<String>,
-        Option<crate::Text>,
+        Option<Arc<FormattedSet>>,
         Option<crate::Text>,
     ) = if let Some(exact) = &opts.exact_ticks {
         (
@@ -2452,7 +2490,7 @@ fn emit_secondary_axis(
     }
 
     // Optional minor ticks & formatted labels on secondary axis (exact owner = `sec_axis_ref`!).
-    let mut minor_explanation = None;
+    let mut minor_numeric = None;
     if opts.minor_ticks.is_enabled() {
         let mpos = opts
             .minor_ticks
@@ -2477,8 +2515,9 @@ fn emit_secondary_axis(
                     &mpos,
                 )?;
                 set.admit_explanation(request, &titles::role(theme, generated_time)?)?;
-                minor_explanation = set.explanation;
-                set.labels
+                let labels = set.copy_labels()?;
+                minor_numeric = Some(crate::data::source::source_arc(set)?);
+                labels
             } else {
                 mpos.iter()
                     .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
@@ -2530,8 +2569,8 @@ fn emit_secondary_axis(
     }
 
     let title = titles::visible(opts.label.as_ref());
-    let explanation = titles::visible(explanation.as_ref());
-    let minor_explanation = titles::visible(minor_explanation.as_ref());
+    let explanation = snap.axis_explanation(major_numeric.as_ref())?;
+    let minor_explanation = snap.axis_explanation(minor_numeric.as_ref())?;
     if !generated_time && title.is_none() && explanation.is_none() && minor_explanation.is_none() {
         return Ok((SECONDARY_AXIS_STRIDE_PX, snap.texts.len()));
     }
@@ -3395,7 +3434,7 @@ fn emit_size_guide_block(
     let cursor_y = &mut layout_cursor.cursor_y;
 
     let max_r = size_scale.radius_range().1.max(4.0);
-    for (&val, label) in reps.iter().zip(&numbers.labels) {
+    for (&val, label) in reps.iter().zip(&numbers.set.labels) {
         let r = size_scale.map(val, domain);
         let step = (r * 2.0 + 4.0).max(14.0);
         let cy = *cursor_y - step * 0.5;
@@ -3459,7 +3498,7 @@ fn emit_width_guide_block(
     )?;
     let cursor_y = &mut layout_cursor.cursor_y;
 
-    for (&val, label) in reps.iter().zip(&numbers.labels) {
+    for (&val, label) in reps.iter().zip(&numbers.set.labels) {
         let w = width_scale.map(val, domain);
         let cy = *cursor_y - 7.0;
         #[expect(clippy::cast_possible_truncation, reason = "CSS pixel stroke width")]
@@ -3599,7 +3638,7 @@ fn emit_numeric_colorbar_block(
         ));
     }
 
-    for (label, f) in numbers.labels.iter().zip(fracs.iter().copied()) {
+    for (label, f) in numbers.set.labels.iter().zip(fracs.iter().copied()) {
         let ty = bar_bot + f * bar_h;
         if let Some(placed) = plan_label(
             request,
@@ -3930,7 +3969,7 @@ fn emit_component_color_block(
             ));
         }
         // Independent axis 0 (horizontal) & axis 1 (vertical) formatting!
-        for (idx, lab) in numbers[0].labels.iter().enumerate() {
+        for (idx, lab) in numbers[0].set.labels.iter().enumerate() {
             let tx = if idx == 0 { kx0 } else { kx0 + key_size };
             let anchor = if idx == 0 {
                 TextAnchor::Start
@@ -3962,7 +4001,7 @@ fn emit_component_color_block(
         )? {
             snap.texts.push(placed);
         }
-        for (idx, lab) in numbers[1].labels.iter().enumerate() {
+        for (idx, lab) in numbers[1].set.labels.iter().enumerate() {
             let ty = if idx == 0 { ky0 } else { ky0 + key_size };
             if let Some(placed) = plan_label(
                 request,
@@ -4013,7 +4052,7 @@ fn emit_component_color_block(
         }
         let bar_w = 56.0_f64;
         let bar_h = 8.0_f64;
-        for (k, (cs, set)) in comp_scales.iter().zip(numbers).enumerate() {
+        for (k, (cs, member)) in comp_scales.iter().zip(numbers).enumerate() {
             let dom = domains[k];
             let sel = cs.resolved_in(theme.color_scales())?;
             let rc = crate::theme::ContinuousColors::selected(dom, &sel)?;
@@ -4044,7 +4083,7 @@ fn emit_component_color_block(
                     FillStyle::new(c, c, 0.0),
                 ));
             }
-            for (li, lab) in set.labels.iter().enumerate() {
+            for (li, lab) in member.set.labels.iter().enumerate() {
                 let lx = if li == 0 { base_x } else { base_x + bar_w };
                 let anchor = if li == 0 {
                     TextAnchor::Start
@@ -4065,7 +4104,7 @@ fn emit_component_color_block(
                 }
             }
             layout_cursor.cursor_y = cy - bar_h - 18.0;
-            layout_cursor.finish_numbers(set, snap)?;
+            layout_cursor.finish_numbers(member, snap)?;
             cy = layout_cursor.cursor_y;
         }
         layout_cursor.cursor_y = cy;
@@ -4138,7 +4177,7 @@ fn format_guide_values(
     range: (f64, f64),
     format: Option<&crate::NumericFormat>,
     values: &[f64],
-) -> Result<crate::numeric::set::FormattedSet> {
+) -> Result<FormattedSet> {
     if let Some(fmt) = format {
         format_axis_tick_set(
             binding,
@@ -4152,7 +4191,7 @@ fn format_guide_values(
             false,
         )
     } else {
-        Ok(crate::numeric::set::FormattedSet {
+        Ok(FormattedSet {
             labels: crate::data::source::collect_source(
                 values
                     .iter()

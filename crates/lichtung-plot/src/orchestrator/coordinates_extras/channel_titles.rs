@@ -133,7 +133,7 @@ pub(crate) fn right_overhang(
 /// A complete guide set contributes its own common block below the
 /// representatives. Both fit and column wrapping use the same measured plan.
 pub(super) struct Numbers {
-    pub labels: Vec<String>,
+    pub set: FormattedSet,
     explanation: Option<ExplanationPlan>,
     pub height: f64,
 }
@@ -184,7 +184,7 @@ impl GuideColumnCursor {
             }
         }
         Ok(Numbers {
-            labels: set.labels,
+            set,
             explanation,
             height,
         })
@@ -195,6 +195,9 @@ impl GuideColumnCursor {
         numbers: Numbers,
         snap: &mut CoordinateExtrasSnapshot,
     ) -> Result<()> {
+        if numbers.set.context.is_some() {
+            snap.retain_set(crate::data::source::source_arc(numbers.set)?)?;
+        }
         if let Some(plan) = numbers.explanation {
             let bounds = placement::footprint(plan.text.placement, &plan.text.plan)?;
             let top = self.cursor_y;

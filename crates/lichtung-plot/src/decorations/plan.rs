@@ -1284,6 +1284,13 @@ fn plan_plot_attempt(
     if let Some(presentation) = &result.numeric_presentation {
         presentation.observe_feedback(round)?;
     }
+    if let Some(extras) = result
+        .annotations
+        .as_ref()
+        .and_then(|plan| plan.extras.as_ref())
+    {
+        extras.observe_numeric(round)?;
+    }
     if let Some(text) = &panel_axes {
         text.observe_feedback(round)?;
     }

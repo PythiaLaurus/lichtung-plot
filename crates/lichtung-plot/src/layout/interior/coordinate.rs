@@ -583,11 +583,7 @@ impl InteriorRoute {
                                     &request.typography.axes.tick_label,
                                 )?;
                             }
-                            let labels = crate::data::source::collect_source(
-                                set.labels
-                                    .iter()
-                                    .map(|s| crate::data::source::copy_source_string(s)),
-                            )?;
+                            let labels = set.copy_labels()?;
                             minor_numeric = Some(crate::data::source::source_arc(set)?);
                             labels
                         } else {

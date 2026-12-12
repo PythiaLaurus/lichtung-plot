@@ -407,8 +407,11 @@ impl AxisSystemPlan {
             round.observe_number(range.1)?;
         }
         for axis in [&self.x_axis, &self.y_axis] {
-            for numeric in axis.numeric.iter().flatten() {
-                numeric.observe_feedback(round)?;
+            for set in &axis.numeric {
+                round.observe_count(usize::from(set.is_some()))?;
+                if let Some(numeric) = set {
+                    numeric.observe_feedback(round)?;
+                }
             }
             round.observe_count(axis.source.ordinal)?;
             round.observe_count(axis.eligible_labels.len())?;
