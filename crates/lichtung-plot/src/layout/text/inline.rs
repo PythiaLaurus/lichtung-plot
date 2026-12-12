@@ -219,9 +219,15 @@ impl Prose {
         })
     }
 
+    pub(crate) fn original(&self) -> &Text {
+        self.styles
+            .as_ref()
+            .and_then(|s| s.original.as_deref())
+            .expect("prepared authored prose")
+    }
+
     pub(crate) fn matches(&self, text: &Text, theme: &crate::theme::TextTheme) -> bool {
-        &self.theme == theme
-            && self.styles.as_ref().and_then(|s| s.original.as_deref()) == Some(text)
+        &self.theme == theme && self.original() == text
     }
 
     pub(crate) fn requirements(&self) -> impl Iterator<Item = (&str, &FontStack, RequestedWeight)> {

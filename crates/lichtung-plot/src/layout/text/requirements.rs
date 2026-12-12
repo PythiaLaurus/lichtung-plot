@@ -275,22 +275,23 @@ pub(crate) struct PreparedTextCensus {
 impl PreparedTextCensus {
     pub(crate) fn structural_address_count(
         requirements: &[PreparedTextRequirement],
+        stage: &mut crate::layout::kernel::PreparedStage<'_>,
     ) -> Result<u128, PreparedTextCensusError> {
-        requirements
-            .iter()
-            .enumerate()
-            .filter(|(index, requirement)| {
-                !requirements[..*index]
-                    .iter()
-                    .any(|earlier| earlier.component_address == requirement.component_address)
-            })
-            .try_fold(0_u128, |count, _| {
-                count
-                    .checked_add(1)
-                    .ok_or(PreparedTextCensusError::Arithmetic(
-                        "prepared text structural addresses",
-                    ))
-            })
+        // Literal columns share an address, but each authored row can own
+        // many spans. Count the unsorted topology without a prefix scan per span.
+        let groups = || requirements.chunk_by(|a, b| a.component_address == b.component_address);
+        let mut addresses = Vec::new();
+        reserve_census_vec(
+            &mut addresses,
+            groups().count(),
+            "prepared text addresses",
+            Some(stage),
+        )?;
+        addresses.extend(groups().map(|group| &group[0].component_address));
+        crate::data::source::sort_source_by(&mut addresses, Ord::cmp)
+            .map_err(PreparedTextCensusError::Reservation)?;
+        addresses.dedup();
+        Ok(addresses.len() as u128)
     }
 
     #[expect(
@@ -397,7 +398,10 @@ impl PreparedTextCensus {
                 "prepared font pair count/materialization mismatch",
             ));
         }
-        let structural_addresses = Self::structural_address_count(&requirements)?;
+        // Materialization has already sorted by canonical component address.
+        let structural_addresses = requirements
+            .chunk_by(|a, b| a.component_address == b.component_address)
+            .count() as u128;
         let scalar_occurrences = requirements.iter().try_fold(0_u128, |total, requirement| {
             total
                 .checked_add(u128::from(requirement.scalar_occurrence_count()?))

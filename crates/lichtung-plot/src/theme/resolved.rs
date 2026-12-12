@@ -502,6 +502,27 @@ pub(crate) struct TextService {
     pub(crate) guides: Mutex<crate::decorations::legend::GuideMeasurements>,
 }
 
+// Only narrow the search by the borrowed source view. The full declaration
+// and resolved appearance decide identity, including equal plain/math views.
+fn prose_key(text: &crate::Text) -> (&str, Option<&str>) {
+    (text.as_str(), text.get_alt_text())
+}
+
+fn find_prose(
+    prepared: &[Arc<Prose>],
+    text: &crate::Text,
+    theme: &TextTheme,
+) -> Result<usize, usize> {
+    let key = prose_key(text);
+    let start = prepared.partition_point(|p| prose_key(p.original()) < key);
+    prepared[start..]
+        .iter()
+        .take_while(|p| prose_key(p.original()) == key)
+        .position(|p| p.matches(text, theme))
+        .map(|i| start + i)
+        .ok_or(start)
+}
+
 impl TextService {
     /// Initialize this operation's canonical system-font environment.
     pub(crate) fn prepare_font_environment(&self) -> Result<(), Error> {
@@ -520,16 +541,24 @@ impl TextService {
                 .map_err(|error| Error::from(error).with_prefix("font preflight"))?;
             // Compile actual mathematical components once the span pairs
             // exist, in the same open environment and declaration order.
-            let mut prepared = Vec::new();
-            for prose in census
+            let prose = census
                 .requirements
                 .iter()
-                .filter_map(|item| item.prose.as_ref())
-            {
+                .filter_map(|item| item.prose.as_ref());
+            let mut prepared = Vec::new();
+            prepared_stage.reserve_prepared(
+                &mut prepared,
+                prose.clone().count(),
+                "prepared prose",
+            )?;
+            for prose in prose {
                 prose.admit(&environment, Some(prepared_stage))?;
-                prepared_stage.reserve_prepared(&mut prepared, 1, "prepared prose")?;
                 prepared.push(prose.clone());
             }
+            // Lookup order is independent of canonical font admission order.
+            crate::data::source::sort_source_by(&mut prepared, |a, b| {
+                prose_key(a.original()).cmp(&prose_key(b.original()))
+            })?;
             *self.prepared_prose()? = prepared;
             self.fonts
                 .set(environment)
@@ -544,9 +573,11 @@ impl TextService {
         prepared_stage: &mut crate::layout::kernel::PreparedStage<'_>,
         prefix: &str,
     ) -> Result<crate::layout::PreparedTextCensus, Error> {
-        let text_topology =
-            crate::layout::PreparedTextCensus::structural_address_count(&requirements)
-                .map_err(|error| Error::from(error).with_prefix(prefix))?;
+        let text_topology = crate::layout::PreparedTextCensus::structural_address_count(
+            &requirements,
+            prepared_stage,
+        )
+        .map_err(|error| Error::from(error).with_prefix(prefix))?;
         let mut scalar_presence = prepared_stage.reserve_scalar_presence_map()?;
         let mut census = crate::layout::PreparedTextCensus::materialize(
             requirements,
@@ -617,11 +648,11 @@ impl TextService {
             return Ok(());
         }
         let mut prepared = self.prepared_prose()?;
-        if !prepared.iter().any(|p| p.matches(text, style)) {
+        if let Err(index) = find_prose(&prepared, text, style) {
             let prose = crate::data::source::source_arc(Prose::new(text, style)?)?;
             prose.admit(environment, None)?;
             crate::data::source::reserve_source(&mut prepared, 1)?;
-            prepared.push(prose);
+            prepared.insert(index, prose);
         }
         Ok(())
     }
@@ -659,13 +690,10 @@ impl crate::text::TextRequestContext<'_, '_> {
         if !text.needs_prose() || appearance.hidden() {
             return Ok(AuthoredSource::Literal(text.as_str()));
         }
-        self.text
-            .prepared_prose()?
-            .iter()
-            .find(|p| p.matches(text, appearance.theme))
-            .cloned()
-            .map(AuthoredSource::Inline)
-            .ok_or_else(|| Error::Render("missing prepared prose for authored text".into()))
+        let prepared = self.text.prepared_prose()?;
+        let index = find_prose(&prepared, text, appearance.theme)
+            .map_err(|_| Error::Render("missing prepared prose for authored text".into()))?;
+        Ok(AuthoredSource::Inline(Arc::clone(&prepared[index])))
     }
 
     pub(crate) fn measure_appearance_text<'a>(
