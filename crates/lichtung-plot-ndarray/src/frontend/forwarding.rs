@@ -2,8 +2,7 @@
 use super::PlotAdapter;
 use crate::{
     coordinates::{
-        Aspect, AxisInterval, AxisScale, AxisTick, CategoryLabelSelection, CategoryOrder,
-        MinorTicks,
+        Aspect, AxisInterval, AxisScale, CategoryLabelSelection, CategoryOrder, MinorTicks,
     },
     data::EstimateStatus,
     elements::{
@@ -91,7 +90,7 @@ impl<K: kind::NumericX> PlotAdapter<'_, K> {
     #[must_use]
     pub fn x_ticks<P: Into<lichtung_plot::coordinates::AxisValue>>(
         mut self,
-        ticks: Vec<AxisTick<P>>,
+        ticks: Vec<impl Into<(P, Text)>>,
     ) -> Self {
         self.plot = self.plot.x_ticks(ticks);
         self
@@ -112,7 +111,7 @@ impl<K: kind::NumericY> PlotAdapter<'_, K> {
     #[must_use]
     pub fn y_ticks<P: Into<lichtung_plot::coordinates::AxisValue>>(
         mut self,
-        ticks: Vec<AxisTick<P>>,
+        ticks: Vec<impl Into<(P, Text)>>,
     ) -> Self {
         self.plot = self.plot.y_ticks(ticks);
         self

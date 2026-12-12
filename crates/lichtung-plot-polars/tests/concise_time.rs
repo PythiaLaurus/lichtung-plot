@@ -1,10 +1,10 @@
 use lichtung_plot_polars::{
     coordinates::{CalendarUnit, TimeTicks},
-    data::{AxisValues, DataRole, Date, Duration, TimeZone},
+    data::{AxisValues, DataRole, Date, Duration, TimeZone, Timestamp},
     formatting::TimeFormat,
     output::Format,
     recipe::RecipeFigure,
-    Line,
+    Line, Scatter, Text,
 };
 use polars_core::prelude::{
     Column, DataFrame, Int32Chunked, Int64Chunked, IntoColumn, NamedFrom, TimeUnit,
@@ -38,6 +38,38 @@ fn observations(ns: [i64; 2], zone: &str) -> DataFrame {
         .into_datetime(TimeUnit::Nanoseconds, zone)
         .into_column();
     DataFrame::new_infer_height(vec![ts, Column::new("y".into(), [1., 2.])]).unwrap()
+}
+
+#[test]
+fn exact_ticks_keep_adjacent_nanoseconds_and_nullable_rows() {
+    let start = 1_730_611_800_123_456_789_i64;
+    let ts = Int64Chunked::new("ts".into(), [0, start, start + 1, start + 2])
+        .into_datetime(
+            TimeUnit::Nanoseconds,
+            Some(polars_core::datatypes::TimeZone::UTC),
+        )
+        .into_column();
+    let y = Column::new("y".into(), [Some(0.), Some(1.), None, Some(2.)]);
+    let frame = DataFrame::new_infer_height(vec![ts, y])
+        .unwrap()
+        .slice(1, 3);
+    let at = |ns: i64| Timestamp::from_unix_ns(ns.into()).unwrap();
+    let plot = Scatter::from_data(&frame, "ts", "y")
+        .unwrap()
+        .x_ticks(vec![
+            (at(start), Text::new("start")),
+            (at(start + 1), Text::math("t_1").alt_text("one nanosecond")),
+        ])
+        .y_ticks(vec![(2., Text::math("v_2").alt_text("second value"))]);
+    let values = plot.data(DataRole::Y).unwrap().numeric().unwrap();
+    assert_eq!(
+        values.iter().collect::<Vec<_>>(),
+        [Some(1.), None, Some(2.)]
+    );
+    let svg = plot.encode(Format::svg().preserve_text(true)).unwrap();
+    let text = std::str::from_utf8(&svg).unwrap();
+    assert!(text.contains(">start<") && text.contains(r#"aria-label="one nanosecond""#));
+    assert!(text.contains(r#"aria-label="second value""#));
 }
 
 #[test]
