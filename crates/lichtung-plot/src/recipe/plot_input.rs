@@ -1131,11 +1131,16 @@ pub(crate) fn read_duration_unit(
 }
 
 pub(crate) fn resolve_axis(
-    role: &crate::recipe::declaration::BindingRequirement,
+    role: &BindingRequirement,
     axis_type: &str,
     duration_unit: crate::data::DurationUnit,
     resolver: &mut Resolver<'_>,
 ) -> Result<AxisValues> {
+    let mismatch = |keys: &crate::CategoryValues, slot| {
+        // A wide axis repeats each original row once per selected series.
+        let row = keys.vector_source().slot(slot);
+        role.context(invalid(format!("expected {axis_type} key at row {row}")))
+    };
     match axis_type {
         "numeric" => Ok(AxisValues::Numeric(role.numeric(resolver)?)),
         "category" => Ok(AxisValues::Category(role.category(resolver)?)),
@@ -1143,15 +1148,11 @@ pub(crate) fn resolve_axis(
             let category = role.key_category(resolver)?;
             let name = category.original_name().to_owned();
             let mut out = Vec::with_capacity(category.len());
-            for row in 0..category.len() {
-                match category.key_at(row) {
+            for slot in 0..category.len() {
+                match category.key_at(slot) {
                     None => out.push(None),
                     Some(crate::data::RawKey::Date(date)) => out.push(Some(date)),
-                    Some(other) => {
-                        return Err(invalid(format!(
-                            "expected date key at row {row}, got {other:?}"
-                        )));
-                    }
+                    Some(_) => return Err(mismatch(&category, slot)),
                 }
             }
             let values = crate::data::DateValues::nullable(name, out)?;
@@ -1163,15 +1164,11 @@ pub(crate) fn resolve_axis(
             let category = role.key_category(resolver)?;
             let name = category.original_name().to_owned();
             let mut out = Vec::with_capacity(category.len());
-            for row in 0..category.len() {
-                match category.key_at(row) {
+            for slot in 0..category.len() {
+                match category.key_at(slot) {
                     None => out.push(None),
                     Some(crate::data::RawKey::Instant(ts)) => out.push(Some(ts)),
-                    Some(other) => {
-                        return Err(invalid(format!(
-                            "expected instant key at row {row}, got {other:?}"
-                        )));
-                    }
+                    Some(_) => return Err(mismatch(&category, slot)),
                 }
             }
             let values = crate::data::TimeValues::nullable(name, out)?;
@@ -1183,15 +1180,11 @@ pub(crate) fn resolve_axis(
             let category = role.key_category(resolver)?;
             let name = category.original_name().to_owned();
             let mut out = Vec::with_capacity(category.len());
-            for row in 0..category.len() {
-                match category.key_at(row) {
+            for slot in 0..category.len() {
+                match category.key_at(slot) {
                     None => out.push(None),
                     Some(crate::data::RawKey::Duration(dur)) => out.push(Some(dur)),
-                    Some(other) => {
-                        return Err(invalid(format!(
-                            "expected duration key at row {row}, got {other:?}"
-                        )));
-                    }
+                    Some(_) => return Err(mismatch(&category, slot)),
                 }
             }
             let values = crate::data::DurationValues::nullable(name, duration_unit, out)?;

@@ -452,7 +452,7 @@ image = "{column}.svg"
 image_options = {{device="svg", preserve_text=true}}
 "#
         );
-        let recipe = fixture(root, "clock.toml", &document);
+        let recipe = fixture(root, "clock.toml", document);
         let image = root.join(format!("{column}.svg"));
         assert!(success(&["check", path(&recipe)]).is_empty());
         assert!(!image.exists());
@@ -462,17 +462,77 @@ image_options = {{device="svg", preserve_text=true}}
         for label in labels {
             assert!(svg.contains(label), "missing {label} for {column}");
         }
-        // A real numeric column cannot substitute for either temporal role.
-        std::fs::write(
-            &recipe,
-            document.replace(&format!(r#"x="{column}""#), r#"x="value""#),
-        )
-        .unwrap();
-        failure(
-            &["check", path(&recipe)],
-            &format!("expected {kind} key at row 0"),
-        );
     }
+}
+
+#[test]
+fn temporal_mismatches_report_the_bound_role_and_source_row_without_values() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fixture(
+        root,
+        "clock.parquet",
+        include_bytes!("fixtures/clock.parquet"),
+    );
+    // Each wide source row produces two slots. The first non-null key is row 1.
+    fixture(root, "wide.csv", "t,a,b\nNA,1,2\nprivate-token,3,4\n");
+    let check = |binding: &str, input: &str, role: &str, expected: &str| {
+        let recipe = fixture(
+            root,
+            "input.toml",
+            format!(
+                r#"
+recipe_version = "0.5.0"
+[bindings.obs]
+{binding}
+[plot]
+kind = "line"
+input.{input}
+"#
+            ),
+        );
+        let (status, output, error) = command(&["check", path(&recipe)]);
+        assert_ne!(status, 0);
+        assert!(output.is_empty());
+        assert!(
+            error.contains(role) && error.contains(r#"binding "obs""#),
+            "{error}"
+        );
+        assert!(error.contains(expected), "{error}");
+        for value in [
+            "Float(2.0)",
+            "year: 2024",
+            "America/New_York",
+            "private-token",
+        ] {
+            assert!(!error.contains(value), "{error}");
+        }
+    };
+    let parquet = r#"path="clock.parquet""#;
+    check(
+        parquet,
+        r#"xy={binding="obs", x="value", x_type="date", y="value"}"#,
+        "plot.input.xy.x",
+        "expected date key at row 0",
+    );
+    check(
+        parquet,
+        r#"xy={binding="obs", x="value", y="day", y_type="instant"}"#,
+        "plot.input.xy.y",
+        "expected instant key at row 0",
+    );
+    check(
+        parquet,
+        r#"xy={binding="obs", x="ts", x_type="duration", y="value"}"#,
+        "plot.input.xy.x",
+        "expected duration key at row 0",
+    );
+    check(
+        "path=\"wide.csv\"\nnull_values=[\"NA\"]",
+        r#"wide={binding="obs", x="t", x_type="date", y={keys=["a","b"]}}"#,
+        "plot.input.wide.x",
+        "expected date key at row 1",
+    );
 }
 
 #[test]
