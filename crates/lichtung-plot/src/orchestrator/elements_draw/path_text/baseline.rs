@@ -500,7 +500,9 @@ fn project(guide: &PathTextGuide, tf: &Transform2D, frame: &FrameContext<'_>) ->
         for piece in run.pieces {
             crate::operation::check()?;
             piece
-                .visit(|s| push_source(&mut part, s, &map, piece.command, &native))
+                .visit(&map, |s| {
+                    push_source(&mut part, s, &map, piece.command, &native)
+                })
                 .map_err(|e| {
                     piece
                         .locate(e)

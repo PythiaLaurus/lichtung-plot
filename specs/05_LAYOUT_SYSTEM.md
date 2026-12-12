@@ -558,6 +558,15 @@ intervals across both used axes. Contacts on the retained side do not
 split a part; isolated boundary points do not create one. A boundary
 segment itself is retained. Apply this also to connectors and `Close`.
 
+Round line crossing coordinates from the exact barycentric ratio, not
+from the rounded ordering parameter. Isolate simple polynomial roots
+to `2⁻⁵²` parameter width or an exact dyadic cut. Bound arc phase error
+using the chord to an interval sine/cosine enclosure; allow the same
+4096-radian argument range as for parametrically projected arcs. Check
+the selected cut's position enclosure through the actual scale branch
+against the 1e-7 CSS px target. Fail on unresolved crossings or precision
+loss; there is no cumulative crossing or subdivision quota.
+
 Number maximal retained runs by first encounter. For a cut closed contour
 join the last and first runs through a retained seam, traversing the tail
 then the head as one open run. Only an uncut closed contour can wrap.

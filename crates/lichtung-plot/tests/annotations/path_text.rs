@@ -1127,3 +1127,54 @@ fn repeated_arc_breaks_freeze_the_selected_offset_and_decoration() -> Result<()>
     assert!(err.to_string().contains("5 continuous"), "{err}");
     Ok(())
 }
+
+#[test]
+fn broken_log_line_keeps_the_small_crossing_in_both_directions() -> Result<()> {
+    use lichtung_plot::coordinates::{AxisInterval, AxisScale};
+    let panel = Plot::drawing()
+        .size(400, 200)
+        .x_limits(1e-10, 1.)
+        .y_limits(0., 2.)
+        .x_scale(AxisScale::Log10)
+        .x_reversed(true)
+        .x_breaks([AxisInterval::open(1e-9, 1e-8)?])?;
+    // One retained decade, then a 16px gap and eight retained decades.
+    let short = 384. / 9.;
+    for (a, b, part) in [(1e-10, 1., 0), (1., 1e-10, 1)] {
+        let guide = Path2D::new().move_to(a, 1.)?.line_to(b, 1.)?;
+        let p = path_metrics(
+            &panel.clone().add(
+                Element::pathtext(guide, "A")
+                    .part(part)
+                    .align(PathAlign::Center),
+            )?,
+        )?;
+        assert!((p.length() - short).abs() < 1e-7);
+        assert!((p.page_samples()[1].0 - 400. + short / 2.).abs() < 1e-7);
+    }
+    Ok(())
+}
+
+#[test]
+fn coincident_arc_crossings_do_not_create_a_corner_part() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisInterval,
+        elements::{AngleUnit, ArcEnd},
+    };
+    // Until (3,4) the arc is in the y break; afterwards it's in the x
+    // break. The only continuous part starts at the following MoveTo.
+    let guide = Path2D::arc((0., 0.), 5., 0., ArcEnd::Sweep(90.), AngleUnit::Degree)?
+        .move_to(3., 4.)?
+        .line_to(5., 4.)?;
+    let plot = Plot::drawing()
+        .size(400, 480)
+        .x_limits(-5., 5.)
+        .y_limits(-5., 5.)
+        .x_breaks([AxisInterval::open(-1., 3.)?])?
+        .y_breaks([AxisInterval::open(-1., 4.)?])?
+        .pathtext(guide, "A")?;
+    let p = path_metrics(&plot)?;
+    assert_eq!(p.source_contour(), 1);
+    assert!((p.length() - 128.).abs() < 1e-7);
+    Ok(())
+}

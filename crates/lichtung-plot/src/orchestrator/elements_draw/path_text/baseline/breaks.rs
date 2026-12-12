@@ -3,14 +3,15 @@
 
 mod crossings;
 
-use super::{CurveMap, FrameContext, PathTextGuide, Source, Transform2D};
+use super::{projected, CurveMap, FrameContext, PathTextGuide, Source, Transform2D};
 use crate::coordinates::AxisInterval;
 use crate::elements::{AngleUnit, ArcEnd, ArcSegment};
 use crate::{Error, Result};
-use crossings::Axis;
+use crossings::{Axis, Cut};
 use kurbo::ParamCurve;
 use num_bigint::Sign;
 use std::ops::Range;
+use std::rc::Rc;
 
 fn push<T>(target: &mut Vec<T>, value: T) -> Result<()> {
     target
@@ -28,7 +29,7 @@ struct Boundaries<'a> {
 impl Boundaries<'_> {
     // For each open strip, membership toggles at every odd crossing of
     // either edge. Union the removed intervals before taking the complement.
-    fn hidden(&self, source: Source) -> Result<Vec<Range<f64>>> {
+    fn hidden(&self, source: Source) -> Result<Vec<Range<Cut>>> {
         let mut hidden = Vec::new();
         let mut cuts = Vec::new();
         for (axis, gaps) in self.axes.iter().zip(self.gaps) {
@@ -38,10 +39,12 @@ impl Boundaries<'_> {
                 let lower = axis.crossings(source, gap.lower(), &mut cuts)?;
                 let upper = axis.crossings(source, gap.upper(), &mut cuts)?;
                 let mut inside = lower == Sign::Plus && upper == Sign::Minus;
-                cuts.sort_unstable_by(f64::total_cmp);
-                let mut start = 0.;
+                cuts.sort_unstable_by(|a, b| a.t.total_cmp(&b.t));
+                let mut start = Cut::at(0.);
                 for &end in &cuts {
-                    if end <= start {
+                    if end.t <= start.t
+                        || (start.t > 0. && end.t - start.t <= start.radius + end.radius)
+                    {
                         return Err(crossings::unresolved());
                     }
                     if inside {
@@ -51,11 +54,11 @@ impl Boundaries<'_> {
                     inside = !inside;
                 }
                 if inside {
-                    push(&mut hidden, start..1.)?;
+                    push(&mut hidden, start..Cut::at(1.))?;
                 }
             }
         }
-        hidden.sort_unstable_by(|a, b| a.start.total_cmp(&b.start));
+        hidden.sort_unstable_by(|a, b| a.start.t.total_cmp(&b.start.t));
         Ok(hidden)
     }
 }
@@ -63,20 +66,39 @@ impl Boundaries<'_> {
 pub(super) struct Piece {
     pub command: usize,
     source: Source,
-    t: Range<f64>,
+    span: Range<Cut>,
 }
 
 impl Piece {
-    pub(super) fn visit(&self, mut visit: impl FnMut(Source) -> Result<()>) -> Result<()> {
-        let (lo, hi) = (self.t.start, self.t.end);
+    pub(super) fn visit(
+        &self,
+        map: &Rc<CurveMap>,
+        mut visit: impl FnMut(Source) -> Result<()>,
+    ) -> Result<()> {
+        let (lo, hi) = (self.span.start.t, self.span.end.t);
         if lo <= 0. && hi >= 1. {
             return visit(self.source);
         }
-        if super::projected::traverse_lines(self.source, lo..hi, &mut visit)? {
+        for cut in [self.span.start, self.span.end] {
+            if cut.t > 0. && cut.t < 1. {
+                projected::check_cut(
+                    self.source,
+                    map,
+                    self.command,
+                    cut.t,
+                    cut.radius,
+                    cut.point(self.source),
+                )?;
+            }
+        }
+        if projected::traverse_lines(self.source, lo..hi, &mut visit)? {
             return Ok(());
         }
-        visit(match self.source {
-            Source::Line(..) => Source::Line(self.source.point(lo), self.source.point(hi)),
+        let clipped = match self.source {
+            Source::Line(..) => Source::Line(
+                self.span.start.point(self.source),
+                self.span.end.point(self.source),
+            ),
             Source::Quad(q) => Source::Quad(q.subsegment(lo..hi)),
             Source::Cubic(c) => Source::Cubic(c.subsegment(lo..hi)),
             Source::Arc(s) => Source::Arc(ArcSegment::new(
@@ -86,13 +108,17 @@ impl Piece {
                 ArcEnd::Sweep((hi - lo) * s.sweep_radians()),
                 AngleUnit::Radian,
             )?),
-        })
+        };
+        if clipped.empty() {
+            return Err(crossings::unresolved());
+        }
+        visit(clipped)
     }
 
     pub(super) fn locate(&self, e: Error) -> Error {
         e.with_prefix(&format!(
             "command {} source t={}..{}",
-            self.command, self.t.start, self.t.end
+            self.command, self.span.start.t, self.span.end.t
         ))
     }
 }
@@ -109,9 +135,17 @@ impl Run {
     // identifies the unique affine branch of each broken scale.
     pub(super) fn branch(&self, map: &CurveMap) -> Result<[f64; 2]> {
         let p = self.pieces.first().ok_or_else(super::direction_error)?;
-        let (x, y) = map
-            .before
-            .apply(p.source.point(p.t.start.midpoint(p.t.end)).into());
+        let (x, y) = map.before.apply(
+            match p.source {
+                Source::Line(..) => p
+                    .span
+                    .start
+                    .point(p.source)
+                    .midpoint(p.span.end.point(p.source)),
+                _ => p.source.point(p.span.start.t.midpoint(p.span.end.t)),
+            }
+            .into(),
+        );
         Ok([x, y])
     }
 }
@@ -140,25 +174,27 @@ impl Runs {
         if source.empty() {
             return Ok(());
         }
-        let mut start = 0.;
+        let mut start = Cut::at(0.);
         for gap in bounds.hidden(source)? {
             crate::operation::check()?;
-            if gap.start > start {
+            if gap.start.t > start.t {
                 self.append(Piece {
                     command,
                     source,
-                    t: start..gap.start,
+                    span: start..gap.start,
                 })?;
             }
             self.connected = false;
             self.cut = true;
-            start = start.max(gap.end);
+            if start.t < gap.end.t {
+                start = gap.end;
+            }
         }
-        if start < 1. {
+        if start.t < 1. {
             self.append(Piece {
                 command,
                 source,
-                t: start..1.,
+                span: start..Cut::at(1.),
             })?;
         }
         Ok(())

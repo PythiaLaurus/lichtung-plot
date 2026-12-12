@@ -9,6 +9,51 @@ use kurbo::Point;
 use num_bigint::{BigInt, Sign};
 use std::f64::consts::TAU;
 
+#[derive(Clone, Copy)]
+pub(super) struct Cut {
+    pub t: f64,
+    pub radius: f64,
+    // A rounded parameter can lose most of the significant digits of a
+    // descending line's small endpoint. Round its coordinates just once.
+    point: Option<Point>,
+}
+
+impl Cut {
+    pub(super) fn at(t: f64) -> Self {
+        Self {
+            t,
+            radius: 0.,
+            point: None,
+        }
+    }
+
+    pub(super) fn point(self, source: Source) -> Point {
+        self.point.unwrap_or_else(|| source.point(self.t))
+    }
+
+    fn line(a: Point, b: Point, first: &BigInt, last: &BigInt) -> Result<Self> {
+        // The two signed distances have opposite signs. Barycentric weights
+        // are |last| and |first| in the exact common affine units.
+        let sum = first.magnitude() + last.magnitude();
+        let t = signed_ratio(first.magnitude().clone().into(), sum.clone())?;
+        if t <= 0. || t >= 1. {
+            return Err(unresolved());
+        }
+        let interpolate = |x, y| {
+            signed_ratio(
+                units(x)? * BigInt::from(last.magnitude().clone())
+                    + units(y)? * BigInt::from(first.magnitude().clone()),
+                &sum << 1074_usize,
+            )
+        };
+        Ok(Self {
+            t,
+            radius: 0.,
+            point: Some(Point::new(interpolate(a.x, b.x)?, interpolate(a.y, b.y)?)),
+        })
+    }
+}
+
 pub(super) fn unresolved() -> Error {
     Error::Render("cannot separate pathtext break crossings at binary64 parameter precision".into())
 }
@@ -32,7 +77,7 @@ impl Axis {
         &self,
         source: Source,
         level: f64,
-        cuts: &mut Vec<f64>,
+        cuts: &mut Vec<Cut>,
     ) -> Result<Sign> {
         // One integer unit below is 2^-2148. This retains exact signs even
         // if the transformed controls nearly cancel against a break edge.
@@ -47,7 +92,7 @@ impl Axis {
                     return Ok(last.sign());
                 }
                 if last.sign() != Sign::NoSign && first.sign() != last.sign() {
-                    ratio(&first, &(&first - &last), cuts)?;
+                    push(cuts, Cut::line(a, b, &first, &last)?)?;
                 }
                 return Ok(first.sign());
             }
@@ -59,9 +104,9 @@ impl Axis {
             Source::Arc(s) => {
                 let radius = units(s.radius())?;
                 return arc(
-                    &self.x * &radius,
-                    &self.y * &radius,
-                    value(s.center().into())?,
+                    &(&self.x * &radius),
+                    &(&self.y * &radius),
+                    &value(s.center().into())?,
                     s.start_radians(),
                     s.sweep_radians(),
                     cuts,
@@ -77,13 +122,13 @@ impl Axis {
     }
 }
 
-fn ratio(n: &BigInt, d: &BigInt, cuts: &mut Vec<f64>) -> Result<()> {
+fn ratio(n: &BigInt, d: &BigInt, cuts: &mut Vec<Cut>) -> Result<()> {
     if n.sign() == d.sign() && n.magnitude() < d.magnitude() {
         let t = signed_ratio(n.magnitude().clone().into(), d.magnitude().clone())?;
         if t <= 0. || t >= 1. {
             return Err(unresolved());
         }
-        push(cuts, t)?;
+        push(cuts, Cut::at(t))?;
     }
     Ok(())
 }
@@ -113,7 +158,7 @@ fn variations(values: &[BigInt; 4]) -> usize {
 // Remove even roots exactly, including non-dyadic contacts. For a cubic
 // a t³+b t²+c t+d with a double root r, the only crossing is -b/a-2r;
 // a triple root is itself a crossing.
-fn repeated([p, q, r, s]: &[BigInt; 4], cuts: &mut Vec<f64>) -> Result<bool> {
+fn repeated([p, q, r, s]: &[BigInt; 4], cuts: &mut Vec<Cut>) -> Result<bool> {
     let a: BigInt = s - p + (q - r) * 3;
     let b: BigInt = (p - q * 2 + r) * 3;
     let c: BigInt = (q - p) * 3;
@@ -139,7 +184,7 @@ fn repeated([p, q, r, s]: &[BigInt; 4], cuts: &mut Vec<f64>) -> Result<bool> {
 
 // Bernstein sign variations bound the number of interior roots. Bisect
 // with exact de Casteljau sums (common denominator 8), never by sampling.
-fn isolate(values: &[BigInt; 4], lo: f64, hi: f64, cuts: &mut Vec<f64>) -> Result<()> {
+fn isolate(values: &[BigInt; 4], lo: f64, hi: f64, cuts: &mut Vec<Cut>) -> Result<()> {
     let count = variations(values);
     if count == 0 {
         return Ok(());
@@ -150,7 +195,13 @@ fn isolate(values: &[BigInt; 4], lo: f64, hi: f64, cuts: &mut Vec<f64>) -> Resul
         if count != 1 || mid <= lo || mid >= hi {
             return Err(unresolved());
         }
-        return push(cuts, mid);
+        return push(
+            cuts,
+            Cut {
+                radius: 0.5 * (hi - lo),
+                ..Cut::at(mid)
+            },
+        );
     }
     let [a, b, c, d] = values;
     let u = a + b;
@@ -163,7 +214,7 @@ fn isolate(values: &[BigInt; 4], lo: f64, hi: f64, cuts: &mut Vec<f64>) -> Resul
     let right = [m.clone(), r << 1_usize, w << 2_usize, d << 3_usize];
     isolate(&left, lo, mid, cuts)?;
     if m.sign() == Sign::NoSign && side(left.iter().rev()) != side(right.iter()) {
-        push(cuts, mid)?;
+        push(cuts, Cut::at(mid))?;
     }
     isolate(&right, mid, hi, cuts)
 }
@@ -171,15 +222,15 @@ fn isolate(values: &[BigInt; 4], lo: f64, hi: f64, cuts: &mut Vec<f64>) -> Resul
 // a cos θ + b sin θ + c. The exact squared-amplitude comparison decides
 // whether the line misses, touches or crosses before any angle rounding.
 fn arc(
-    a: BigInt,
-    b: BigInt,
-    c: BigInt,
+    a: &BigInt,
+    b: &BigInt,
+    c: &BigInt,
     start: f64,
     sweep: f64,
-    cuts: &mut Vec<f64>,
+    cuts: &mut Vec<Cut>,
 ) -> Result<Sign> {
-    let square = &a * &a + &b * &b;
-    let disc = &square - &c * &c;
+    let square = a * a + b * b;
+    let disc = &square - c * c;
     if disc.sign() != Sign::Plus {
         return Ok(c.sign());
     }
@@ -188,14 +239,31 @@ fn arc(
             "cannot bound arc break angle reduction".into(),
         ));
     }
-    let norm = (square.magnitude() << 128_usize).sqrt();
-    let unit = |v: BigInt| signed_ratio(v, norm.clone());
-    let phase = unit(b << 64_usize)?.atan2(unit(a << 64_usize)?);
-    let alpha = unit((disc.magnitude() << 128_usize).sqrt().into())?.atan2(unit(-c << 64_usize)?);
+    // Solve for the two unit vectors before converting to angles:
+    // (-c(a,b) ± sqrt(disc)(-b,a)) / (a²+b²). Independent phase
+    // differences can otherwise separate the very same corner crossing
+    // by one ulp on the two axes and manufacture a spurious part.
+    let leg = BigInt::from((disc.magnitude() << 128_usize).sqrt());
+    let denominator = square.magnitude() << 64_usize;
+    let unit = |v: BigInt| signed_ratio(v, denominator.clone());
+    let ray = |q: BigInt| -> Result<_> {
+        let x = unit(((-a * c) << 64_usize) - b * &q)?;
+        let y = unit(((-b * c) << 64_usize) + a * &q)?;
+        Ok(super::super::projected::phase(x, y))
+    };
+    let (minus, em) = ray(-&leg)?;
+    let (plus, ep) = ray(leg)?;
+    // Addition, reduction by whole turns, reconstruction and division.
+    // Each term is bounded by the unwrapped angular extent plus one turn.
+    let error = em.max(ep) + 8. * f64::EPSILON * (TAU + start.abs() + sweep.abs());
+    let separation = (plus - minus).abs();
+    if separation.min(TAU - separation) <= 2. * error {
+        return Err(unresolved());
+    }
     let mut first = f64::INFINITY;
     let mut sign = Sign::NoSign;
-    for dir in [-1., 1.] {
-        let mut travel = ((phase + dir * alpha - start) * sweep.signum()).rem_euclid(TAU);
+    for (dir, angle) in [(-1., minus), (1., plus)] {
+        let mut travel = ((angle - start) * sweep.signum()).rem_euclid(TAU);
         if travel == 0. {
             travel = TAU;
         }
@@ -215,7 +283,13 @@ fn arc(
             if t <= 0. || t >= 1. {
                 return Err(unresolved());
             }
-            push(cuts, t)?;
+            push(
+                cuts,
+                Cut {
+                    radius: error / sweep.abs(),
+                    ..Cut::at(t)
+                },
+            )?;
             turn += 1;
             travel = initial + f64::from(turn) * TAU;
         }

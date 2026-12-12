@@ -125,10 +125,14 @@ fn angle(s: ArcSegment, t: f64) -> f64 {
 // On |r| <= 3.15, the next terms after degree 32/33 are below 1e-20.
 // Extend to the whole interval by the 1-Lipschitz property.
 fn arc_bounds(s: ArcSegment, t: I) -> [I; 2] {
-    use std::f64::consts::TAU;
     let w = s.sweep_radians();
     let mid = t.low.midpoint(t.high);
     let base = exact(s.start_radians()).add(exact(w).mul(exact(mid)));
+    trig_bounds(base, (w.abs() * (t.high - mid).max(mid - t.low)).next_up())
+}
+
+fn trig_bounds(base: I, radius: f64) -> [I; 2] {
+    use std::f64::consts::TAU;
     let turns = (base.low / TAU).round();
     let r = base.add(
         I {
@@ -138,7 +142,7 @@ fn arc_bounds(s: ArcSegment, t: I) -> [I; 2] {
         .mul(exact(-turns)),
     );
     let square = r.mul(r).neg();
-    let pad = ((w.abs() * (t.high - mid).max(mid - t.low)).next_up() + 1e-20).next_up();
+    let pad = (radius + 1e-20).next_up();
     let series = |odd: i32| {
         let mut sum = I::ONE;
         for k in (1..=16).rev() {
@@ -152,6 +156,17 @@ fn arc_bounds(s: ArcSegment, t: I) -> [I; 2] {
         })
     };
     [series(0), series(1)]
+}
+
+// Bound atan2 roundoff by comparing the resulting direction with the
+// supplied unit vector. Angular error <= π/2 times chord length. The
+// normalized integer ratios have one rounding plus 64 guard bits.
+pub(super) fn phase(x: f64, y: f64) -> (f64, f64) {
+    let angle = y.atan2(x);
+    let [c, s] = trig_bounds(exact(angle), 0.);
+    let dx = magnitude(c.add(exact(-x)));
+    let dy = magnitude(s.add(exact(-y)));
+    (angle, 2. * (dx + dy + 2. * f64::EPSILON))
 }
 
 fn linear(m: Affine2D, [x, y]: [Jet; 2]) -> [Jet; 2] {
@@ -309,10 +324,13 @@ impl Trace {
     // endpoint evaluation against the monotone image of the input box.
     fn checked_point(&self, t: f64) -> Result<Point> {
         let p = Point::from(self.map.point(self.source.point(t).into())?);
-        let inputs = self.inputs(exact(t));
+        self.check_position(self.inputs(exact(t)).map(|(x, _)| x.0[0]), p)?;
+        Ok(p)
+    }
+
+    fn check_position(&self, inputs: [I; 2], p: Point) -> Result<()> {
         let scaled = |i: usize| -> Result<I> {
-            let (position, _) = inputs[i];
-            let x = position.0[0];
+            let x = inputs[i];
             let axis = &self.map.scales[i];
             let lo = axis.forward(x.low)?;
             let hi = axis.forward(x.high)?;
@@ -338,7 +356,7 @@ impl Trace {
                 "cannot bound projected position at CSS precision".into(),
             ));
         }
-        Ok(p)
+        Ok(())
     }
 
     fn derivatives(&self, t: f64, offset: f64) -> Result<(Vec2, Vec2)> {
@@ -417,6 +435,42 @@ impl Trace {
         self.split(part, left, first, middle)?;
         self.split(part, right, middle, last)
     }
+}
+
+// A parameter enclosure is not a CSS bound, especially near a log pole.
+// Compare the projected subcurve endpoint to the entire isolating box.
+pub(super) fn check_cut(
+    source: Source,
+    map: &Rc<CurveMap>,
+    command: usize,
+    t: f64,
+    radius: f64,
+    endpoint: Point,
+) -> Result<()> {
+    let trace = Trace {
+        source,
+        map: Rc::clone(map),
+        command,
+    };
+    let inputs = if matches!(source, Source::Line(..)) {
+        // Each line coordinate was rounded once from the exact crossing,
+        // independently of the parameter used to order the events.
+        let [x, y] = [endpoint.x, endpoint.y].map(|v| I {
+            low: v.next_down(),
+            high: v.next_up(),
+        });
+        let [a, b, c, d, e, f] = map.before.coeffs();
+        let row = |u, v, w| x.mul(exact(u)).add(y.mul(exact(v))).add(exact(w));
+        [row(a, c, e), row(b, d, f)]
+    } else {
+        let interval = I {
+            low: (t - radius).next_down().max(0.),
+            high: (t + radius).next_up().min(1.),
+        };
+        trace.inputs(interval).map(|(x, _)| x.0[0])
+    };
+    let p = map.point(endpoint.into())?;
+    trace.check_position(inputs, p.into())
 }
 
 pub(super) fn push(
