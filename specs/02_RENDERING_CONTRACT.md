@@ -390,6 +390,20 @@ of name content. Text defaults to the waterfall_total role and Center line align
 within the scientific endpoint's centered block. Shared shelf spacing uses the
 maximum selected size of its eligible totals.
 
+`Plot<kind::Scatter>::labels_at(values, PointLabels)` binds one optional label
+per original observation. Check length before filtering, grouping or faceting.
+Read the original `DataRole::Labels` through the layer or its `DataLabel`
+child. String columns keep their original strings; `TextValues` keep the
+native trees. Only an explicit syntax imports strings. Report invalid input
+against the original record (stable row ID when supplied), retaining the
+source span. A missing label leaves the point and scientific domain intact.
+
+`Element::get_point_labels` reads the bound options. A display edit on a
+label member does not rewrite its input column; clearing the edit restores
+the bound text. Select and extract labels by the same original row slots and
+IDs as their points, with each layer owning its own records. Neither a
+label nor its style contributes a legend entry.
+
 PointLayer legend_label accepts Text. Its source tree identifies the layer
 independently of block style and layout. For literal categorical names,
 aliases/humanization replace only the display source, retaining exact style/layout.
