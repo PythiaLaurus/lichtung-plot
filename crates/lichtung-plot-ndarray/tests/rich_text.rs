@@ -1,6 +1,11 @@
 use lichtung_plot_ndarray::{
-    data::DataRole, scales::SizeScale, text::TextAlignment, AdapterError, Line, MathStyle,
-    Raincloud, Scatter, Text, TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, Theme,
+    data::DataRole,
+    layout::Rect,
+    scales::SizeScale,
+    text::{TextAlignment, TextBounds},
+    theme::TextTheme,
+    AdapterError, Line, MathStyle, Raincloud, Scatter, Text, TextLineMetrics, TextMetrics, TextRun,
+    TextRunKind, TextRunSize, TextRunStyle, TextSyntax, Theme,
 };
 use ndarray::{array, s};
 
@@ -69,6 +74,38 @@ fn edited_title_preserves_source_lookup_and_the_original_plot() -> Result<(), Ad
     assert_eq!(stored.get_alt_text(), Some("speed"));
     let sizes = updated.data(DataRole::PointSize)?.numeric()?;
     assert_eq!(sizes.iter().collect::<Vec<_>>(), [Some(9.), None]);
+    Ok(())
+}
+
+#[test]
+fn reversed_view_title_wraps_with_its_run_sizes_intact() -> Result<(), AdapterError> {
+    let data = array![[0., 2., 7.], [1., 3., 8.], [2., 4., 9.]];
+    let present = array![[true, true, false], [true, true, true], [true, true, true]];
+    let source = (data.slice(s![..;-1, ..]), present.slice(s![..;-1, ..]));
+    let heading = Text::runs(vec![
+        "speed ".into(),
+        TextRun::from("speed").style(TextRunStyle::default().relative_size(1.5)?),
+    ]);
+    let plot = Scatter::from_data(source, 0, 1)?.title(heading.clone());
+    let stored: &Text = plot.get_title().unwrap();
+    assert_eq!(stored, &heading);
+    let natural: TextMetrics = stored.measure()?;
+    assert_eq!(natural.line_count(), 1);
+
+    let theme = Theme::publication();
+    let body: &TextTheme = theme.typography().get_composition().get_body();
+    let width = natural.width() * 0.8;
+    let wrapped = stored.measure_with(body, TextBounds::new(Some(width), None, None)?)?;
+    let lines: &[TextLineMetrics] = wrapped.lines();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].advance() < lines[1].advance());
+    assert!(lines[0].baseline() < lines[1].baseline());
+    let ink: Rect = wrapped.ink_bounds().unwrap();
+    assert!(ink.width() <= width);
+
+    let plot = plot.point_size(2, SizeScale::default())?;
+    let sizes = plot.data(DataRole::PointSize)?.numeric()?;
+    assert_eq!(sizes.iter().collect::<Vec<_>>(), [Some(9.), Some(8.), None]);
     Ok(())
 }
 

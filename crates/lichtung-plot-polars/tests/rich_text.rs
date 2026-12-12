@@ -1,8 +1,13 @@
 use lichtung_plot_polars::{
-    data::DataRole, scales::SizeScale, text::TextLayout, AdapterError, Line, MathStyle, Raincloud,
-    Scatter, Text, TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, Theme,
+    data::DataRole,
+    layout::Rect,
+    scales::SizeScale,
+    text::{TextBounds, TextLayout, TextOverflow},
+    theme::TextTheme,
+    AdapterError, Line, MathStyle, Raincloud, Scatter, Text, TextLineMetrics, TextMetrics, TextRun,
+    TextRunKind, TextRunSize, TextRunStyle, TextSyntax, Theme,
 };
-use polars_core::prelude::{Column, DataFrame};
+use polars_core::prelude::{Column, DataFrame, IdxCa};
 
 fn observations() -> DataFrame {
     DataFrame::new_infer_height(vec![
@@ -77,6 +82,40 @@ fn edited_title_preserves_source_lookup_and_the_original_plot() -> Result<(), Ad
     assert_eq!(stored.get_alt_text(), Some("speed"));
     let sizes = updated.data(DataRole::PointSize)?.numeric()?;
     assert_eq!(sizes.iter().collect::<Vec<_>>(), [None, Some(9.)]);
+    Ok(())
+}
+
+#[test]
+fn reordered_subset_label_keeps_markup_after_a_line_cap() -> Result<(), AdapterError> {
+    let frame = DataFrame::new_infer_height(vec![
+        Column::new("time".into(), [0., 1., 2.]),
+        Column::new("speed".into(), [2., 3., 4.]),
+        Column::new("mass".into(), [None, Some(8.), Some(9.)]),
+    ])
+    .unwrap()
+    .take(&IdxCa::from_vec("rows".into(), vec![2, 0]))
+    .unwrap();
+    let label = Text::from_markup("Speed<br>m/s", TextSyntax::Html)?
+        .layout(TextLayout::default().overflow(TextOverflow::hide()));
+    let plot = Scatter::from_data(&frame, "time", "speed")?.y_label(label.clone());
+    let stored: &Text = plot.get_y_label().unwrap();
+    let theme = Theme::publication();
+    let body: &TextTheme = theme.typography().get_composition().get_body();
+    let capped: TextMetrics = stored.measure_with(body, TextBounds::new(None, None, Some(1))?)?;
+    assert!(capped.is_hidden());
+    assert_eq!(capped.first_baseline(), None);
+
+    assert_eq!(stored, &label);
+    let natural = stored.measure()?;
+    let lines: &[TextLineMetrics] = natural.lines();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].baseline() < lines[1].baseline());
+    let logical: Rect = natural.logical_bounds();
+    assert!(logical.height() > lines[0].logical_bounds().height());
+
+    let plot = plot.point_size("mass", SizeScale::default())?;
+    let sizes = plot.data(DataRole::PointSize)?.numeric()?;
+    assert_eq!(sizes.iter().collect::<Vec<_>>(), [Some(9.), None]);
     Ok(())
 }
 

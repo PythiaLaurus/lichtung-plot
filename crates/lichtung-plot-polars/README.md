@@ -25,6 +25,10 @@ with `.into()` releases the source context for native Canvas/application consume
 Output methods return native `Result<Output>`; `AdapterError` preserves native
 errors when a combined workflow uses `?`. No public adapter result alias is added.
 
+After `.y_label(...)`, `plot.get_y_label().unwrap()` borrows the native `Text`.
+Call `measure()` or `measure_with(&role, bounds)` on it for local `TextMetrics`
+while keeping the DataFrame available for later field lookup.
+
 The native Recipe API retains the exact selected fields and original data
 relationships. For the main source binding `data`, use
 `plot.get_recipe()?.build_with([("data", &next_frame)])?` to rebuild with a

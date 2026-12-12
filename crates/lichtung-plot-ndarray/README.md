@@ -24,6 +24,10 @@ The latter retains a safe read-only array descriptor for later logical-column
 lookup; `.into()` releases it and moves the owned native plot. Direct vectors and
 matrices are snapshotted immediately and do not become implicit lookup sources.
 
+After `.x_label(...)`, `plot.get_x_label().unwrap()` borrows the native `nd::Text`.
+Call `measure()` or `measure_with(&role, bounds)` on it for local `nd::TextMetrics`
+while keeping the view available for later column lookup.
+
 The native Recipe API retains actual ndarray selectors and collection
 relationships. For a source-bound plot named `data`, rebind a captured
 declaration using `plot.get_recipe()?.build_with([("data", table.view())])?`.
