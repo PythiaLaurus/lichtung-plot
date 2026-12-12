@@ -693,6 +693,20 @@ pub trait Backend {
     /// alignment and optional rotation.
     fn draw_text(&mut self, position: Point2D, text: &str, style: &TextStyle) -> Result<(), Error>;
 
+    /// A role within the active root or panel prose batch. Hidden roles
+    /// have no paint but remain addressable during native capture.
+    fn draw_title_text(
+        &mut self,
+        _target: crate::TextTarget,
+        placement: PlannedTextPlacement,
+        plan: &ResolvedTextPlan,
+    ) -> Result<(), Error> {
+        if plan.lines.is_empty() {
+            return Ok(());
+        }
+        self.draw_planned_text(placement, plan)
+    }
+
     /// Draw one immutable operation-owned text plan.
     #[doc(hidden)]
     #[allow(

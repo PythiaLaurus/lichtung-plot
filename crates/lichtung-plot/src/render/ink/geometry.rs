@@ -484,7 +484,7 @@ fn supported_extreme(
     }
     Ok(false)
 }
-pub(super) fn filled_path(
+pub(crate) fn filled_path(
     path: &BezPath,
     rule: FillRule,
     clip: Rect,
@@ -594,7 +594,7 @@ pub(super) fn convex_polygon(points: &[Point], transform: Affine, clip: Rect) ->
     bounds.extent()
 }
 
-pub(super) fn rectangle(rect: Rect, transform: Affine, clip: Rect) -> Result<InkExtent> {
+pub(crate) fn rectangle(rect: Rect, transform: Affine, clip: Rect) -> Result<InkExtent> {
     convex_polygon(&corners(rect), transform, clip)
 }
 

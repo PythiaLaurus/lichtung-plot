@@ -130,6 +130,7 @@ fn render_scene_captured(
         },
     )?;
     let mut scene = crate::scene::RenderedScene::new(frozen.size(), backend.into_output())?
+        .with_root_texts(frozen.plan().root_texts.clone())
         .with_layout_report(
             frozen
                 .plan()

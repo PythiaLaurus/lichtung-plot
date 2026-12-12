@@ -1,4 +1,6 @@
-//! Readback of selected local text geometry, independent of placement.
+//! Local selected text metrics and optional frozen page geometry.
+
+mod placed;
 
 use super::{TextBounds, TextFitGrouping, TextLayout, TextRequestContext, TextService};
 use crate::errors::OperationPhase;
@@ -18,6 +20,7 @@ pub struct TextLineMetrics {
     logical: Rect,
     ink: Option<Rect>,
     baseline: f64,
+    page_baseline: Option<[(f64, f64); 2]>,
 }
 
 impl TextLineMetrics {
@@ -33,6 +36,11 @@ impl TextLineMetrics {
     pub const fn ink_bounds(&self) -> Option<Rect> {
         self.ink
     }
+    /// Physical pen origin and end of the advance in page CSS pixels,
+    /// before clipping. Standalone measurements have no page baseline.
+    pub const fn page_baseline(&self) -> Option<[(f64, f64); 2]> {
+        self.page_baseline
+    }
     /// Distance down from the top of the measured block to this baseline.
     pub const fn baseline(&self) -> f64 {
         self.baseline
@@ -44,6 +52,10 @@ impl TextLineMetrics {
 /// before anchoring, rotation, placement offsets or clipping. Alignment uses
 /// ink, so a line's pen origin can be negative. Hidden text has no lines;
 /// a present empty string has one line.
+///
+/// [`crate::Output::text_metrics`] additionally supplies page geometry in
+/// CSS pixels from the top left, x right and y down. Standalone measurements
+/// have no page coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextMetrics {
     lines: Vec<TextLineMetrics>,
@@ -51,6 +63,9 @@ pub struct TextMetrics {
     ink: Option<Rect>,
     width: f64,
     font_size: f64,
+    page_logical: Option<Rect>,
+    page_ink: Option<Rect>,
+    visible: Option<Rect>,
 }
 
 impl TextMetrics {
@@ -73,6 +88,20 @@ impl TextMetrics {
     /// Union of all outward ink bounds before clipping, including decorations.
     pub const fn ink_bounds(&self) -> Option<Rect> {
         self.ink
+    }
+    /// Union of the transformed logical line boxes before clipping.
+    /// Absent for standalone measurements and hidden roles.
+    pub const fn page_logical_bounds(&self) -> Option<Rect> {
+        self.page_logical
+    }
+    /// Page envelope of nontransparent glyph ink and rules before clipping.
+    pub const fn page_ink_bounds(&self) -> Option<Rect> {
+        self.page_ink
+    }
+    /// Page ink after the text clip and native viewport, before occlusion
+    /// by other objects. Absent when no ink survives or no page is assigned.
+    pub const fn visible_bounds(&self) -> Option<Rect> {
+        self.visible
     }
     /// Selected alignment width (the widest line's ink span).
     pub const fn width(&self) -> f64 {
@@ -134,6 +163,7 @@ impl TextMetrics {
                 logical: line_box.rect()?,
                 ink: line_ink,
                 baseline: px(y),
+                page_baseline: None,
             });
         }
         Ok(Self {
@@ -142,6 +172,9 @@ impl TextMetrics {
             ink: ink.map(Edges::rect).transpose()?,
             width: px(content.width_quanta),
             font_size: content.style.font_size,
+            page_logical: None,
+            page_ink: None,
+            visible: None,
         })
     }
 }

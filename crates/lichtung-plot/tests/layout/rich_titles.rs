@@ -9,7 +9,7 @@ use lichtung_plot::{
     },
     theme::TextTheme,
     Canvas, CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun,
-    TextRunStyle, TextSyntax, Theme,
+    TextRunStyle, TextSyntax, TextTarget, Theme,
 };
 
 fn scatter() -> Plot<kind::Scatter> {
@@ -59,6 +59,16 @@ fn faceted_root_replays_fractions_and_scripts_in_logical_order() -> Result<()> {
     )?));
     let plot = facet.title(title).subtitle(subtitle).caption(caption);
     let output = plot.render()?;
+    let title = output.text_metrics(TextTarget::title())?;
+    let subtitle = output.text_metrics(TextTarget::subtitle())?;
+    let caption = output.text_metrics(TextTarget::caption())?;
+    assert!(
+        title.page_logical_bounds().unwrap().top() < subtitle.page_logical_bounds().unwrap().top()
+    );
+    assert!(
+        subtitle.page_logical_bounds().unwrap().top()
+            < caption.page_logical_bounds().unwrap().top()
+    );
     let svg = selectable(&output)?;
     assert!(!svg.contains('\u{fffc}') && !svg.contains("\\frac") && !svg.contains("$1_2$"));
     let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -145,6 +155,29 @@ fn sibling_titles_share_a_projection_but_not_style_or_alt() -> Result<()> {
 }
 
 #[test]
+fn root_metrics_distinguish_missing_hidden_and_clipped_roles_from_child_text() -> Result<()> {
+    let child = scatter().title("Same").subtitle("Same").caption("Same");
+    let hidden = TextLayout::default().visibility(TextVisibility::hidden());
+    let clipped = TextLayout::default()
+        .bounds(TextBounds::new(Some(0.), None, None)?)
+        .overflow(TextOverflow::clip());
+    let out = Canvas::grid(1, 1)?
+        .panel(0, 0, child)?
+        .subtitle(Text::new("Same").layout(hidden))
+        .caption(Text::new("Same").layout(clipped))
+        .render()?;
+    let missing = out.text_metrics(TextTarget::title()).unwrap_err();
+    assert!(missing.to_string().contains("Title"), "{missing}");
+    let hidden = out.text_metrics(TextTarget::subtitle())?;
+    assert!(hidden.is_hidden() && hidden.page_logical_bounds().is_none());
+    let clipped = out.text_metrics(TextTarget::caption())?;
+    assert_eq!(clipped.line_count(), 1);
+    assert!(clipped.lines()[0].page_baseline().is_some());
+    assert!(clipped.page_ink_bounds().is_some() && clipped.visible_bounds().is_none());
+    Ok(())
+}
+
+#[test]
 fn root_trials_freeze_the_selected_style_marker_transform_and_clip() -> Result<()> {
     let layout = TextLayout::default().bounds(TextBounds::new(Some(80.), None, None)?);
     let text = Text::runs(vec![
@@ -165,6 +198,8 @@ fn root_trials_freeze_the_selected_style_marker_transform_and_clip() -> Result<(
             .bounds(TextBounds::new(Some(24.), None, None)?)
             .overflow(TextOverflow::clip()),
     );
+    let standalone = caption.measure()?;
+    assert!(standalone.lines()[0].page_baseline().is_none());
     let output = scatter()
         .title(fitted)
         .subtitle(abbreviated)
@@ -180,14 +215,40 @@ fn root_trials_freeze_the_selected_style_marker_transform_and_clip() -> Result<(
                     .any(|a| a.attribute("aria-label") == Some("complete heading"))
         })
         .collect();
-    assert_eq!(
-        runs.iter()
-            .filter(|n| n.text() == Some("A") && n.attribute("font-size") == Some("12"))
-            .count(),
-        2
-    );
-    assert!(runs.iter().any(|n| n.text() == Some("MMMMMMMMMMMMMM")
-        && n.attribute("font-size").unwrap().parse::<f64>().unwrap() < 12.));
+    let title = output.text_metrics(TextTarget::title())?;
+    let subtitle = output.text_metrics(TextTarget::subtitle())?;
+    // Both declarations begin with the same fixed-size run. The frozen
+    // origins must match their own published lines, even after elision.
+    let mut starts = runs.iter().filter(|n| n.text() == Some("A"));
+    for metrics in [&title, &subtitle] {
+        let start = starts.next().unwrap();
+        assert_eq!(start.attribute("font-size"), Some("12"));
+        let coord = |key: &str| start.attribute(key).unwrap().parse::<f64>().unwrap();
+        assert_eq!(
+            metrics.lines()[0].page_baseline().unwrap()[0],
+            (coord("x"), coord("y"))
+        );
+    }
+    assert!(starts.next().is_none());
+    let fitted = runs
+        .iter()
+        .find(|n| n.text() == Some("MMMMMMMMMMMMMM"))
+        .unwrap();
+    let size = fitted
+        .attribute("font-size")
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+    assert!(size < 12.);
+    assert_eq!(title.font_size().to_bits(), size.to_bits());
+    let caption = output.text_metrics(TextTarget::caption())?;
+    assert_eq!(caption.logical_bounds(), standalone.logical_bounds());
+    assert_eq!(caption.ink_bounds(), standalone.ink_bounds());
+    let line = &caption.lines()[0];
+    let [(x, y), (end_x, end_y)] = line.page_baseline().unwrap();
+    assert!((end_y - y - line.advance() * 0.5).abs() < 1e-9);
+    assert!((end_x - x - line.advance() * 30_f64.to_radians().cos()).abs() < 1e-9);
+    assert!(caption.visible_bounds().unwrap().width() < caption.page_ink_bounds().unwrap().width());
     assert!(runs
         .iter()
         .any(|n| n.text().is_some_and(|s| s.ends_with('!'))));

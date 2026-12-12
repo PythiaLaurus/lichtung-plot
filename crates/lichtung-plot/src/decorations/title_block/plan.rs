@@ -5,7 +5,7 @@ use crate::layout::{text::placement, ResolvedInsets};
 use crate::layout::{AddressRole, PixelRect, ResolvedTextPlan};
 use crate::render::backend::{Backend, PlannedTextPlacement};
 use crate::theme::spacing::ExactLength;
-use crate::{text::TextAlignment, Error};
+use crate::{text::TextAlignment, Error, TextTarget};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RootAlignments {
@@ -185,9 +185,9 @@ impl RootTitleBlockPlan {
     }
 
     pub(crate) fn draw_retained(&self, backend: &mut dyn Backend) -> Result<(), Error> {
-        for role in self.roles.iter().flatten() {
-            if !role.text.lines.is_empty() {
-                backend.draw_planned_text(role.placement, &role.text)?;
+        for (role, target) in self.roles.iter().zip(TextTarget::HEADINGS) {
+            if let Some(role) = role {
+                backend.draw_title_text(target, role.placement, &role.text)?;
             }
         }
         Ok(())
@@ -198,11 +198,11 @@ impl RootTitleBlockPlan {
         owner: &crate::layout::PanelPath,
         root_height: f64,
     ) -> Result<Vec<crate::layout::LayoutNode>, Error> {
-        use crate::layout::{LayoutNode, LayoutRole};
+        use crate::layout::LayoutNode;
         crate::data::source::collect_source(
             self.roles
                 .iter()
-                .zip([LayoutRole::Title, LayoutRole::Subtitle, LayoutRole::Caption])
+                .zip(TextTarget::HEADINGS.map(TextTarget::role))
                 .filter_map(|(text, role)| text.as_ref().map(|text| (text, role)))
                 .map(|(text, role)| {
                     LayoutNode::text_decoration(
@@ -487,14 +487,11 @@ impl RootTitleBlockPlan {
         sources: [Option<&crate::Text>; 3],
         backend: &mut dyn Backend,
     ) -> Result<(), Error> {
-        for (role, source) in self.roles.iter().zip(sources) {
+        for ((role, source), target) in self.roles.iter().zip(sources).zip(TextTarget::HEADINGS) {
             match (role, source) {
                 (None, None) => {}
                 (Some(role), Some(source)) if &role.request == source => {
-                    // Baselines live in the retained lines, never in a parallel vector.
-                    if !role.text.lines.is_empty() {
-                        backend.draw_planned_text(role.placement, &role.text)?;
-                    }
+                    backend.draw_title_text(target, role.placement, &role.text)?;
                 }
                 _ => {
                     return Err(Error::Render(

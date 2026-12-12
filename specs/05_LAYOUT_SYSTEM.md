@@ -336,6 +336,33 @@ includes whitespace; block width is the widest ink span. Empty text has a
 line; hidden text has none and neither baseline. Standalone measurements do
 not establish the placed geometry of an output.
 
+### Placed Text Metrics
+
+`Output::text_metrics` accepts `TextTarget::title()`, `TextTarget::subtitle()`
+and `TextTarget::caption()`. It returns `TextMetrics` for the selected root
+display after wrapping, fit and elision. Local fields keep their standalone
+meanings. Page fields use CSS pixels from the top left of the actual output,
+x right and y down, independent of device sizing. Standalone measurement
+has no page fields.
+
+- `TextLineMetrics::page_baseline()` gives the transformed physical pen origin
+  and end of the advance in that order, including whitespace. Use each frozen
+  line origin and the command's rotation about its canonical center.
+- `page_logical_bounds()` encloses the transformed logical boxes of individual
+  lines. `page_ink_bounds()` encloses transformed nontransparent glyph ink
+  boxes and painted rules, including inline decorations. Both precede clips.
+- `visible_bounds()` applies the actual text clip and native viewport to
+  individual painted pieces before union, without subtracting later objects.
+  Retain the outward ink boxes of wholly included glyphs. For partial overlap
+  use the clipped frozen glyph fill or rule polygon; an intersection with a
+  bounding box alone does not prove visible ink. An indeterminate clipped
+  extent is a query error.
+
+A missing role is a target error. A hidden role succeeds with `is_hidden()`
+true, no lines and no page bounds. Fully clipped text keeps its selected
+lines, page baselines and pre-clip bounds but has no visible bounds. Empty
+or whitespace-only lines still have logical metrics even without ink.
+
 ### Inline Mathematics And Paired Scripts
 
 `Text::math`, explicit math imports and Presentation MathML use the same

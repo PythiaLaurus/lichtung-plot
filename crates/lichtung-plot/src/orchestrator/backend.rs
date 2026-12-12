@@ -1,5 +1,6 @@
 //! Capturing and validating backend implementations used by render orchestration.
 
+use crate::text::target::{RootTexts, SelectedText};
 use crate::Error;
 use std::cell::RefCell;
 
@@ -25,6 +26,7 @@ thread_local! {
 }
 
 pub(crate) struct TextReplayPlan {
+    pub(crate) root_texts: RootTexts,
     calls: Vec<PlannedCall>,
     storage: RefCell<PreparedReplayStorage>,
     pub(crate) layout_report: Option<crate::layout::LayoutReport>,
@@ -312,6 +314,7 @@ pub(super) struct TextPlanningBackend<'v, 'env, 'a, 'b> {
     height: f64,
     verifier: &'v SealedTextVerifier<'env>,
     calls: Vec<PlannedCall>,
+    root_texts: RootTexts,
     paint_captures: Vec<paint::PaintCapture>,
     active_paint: Option<paint::PaintCapture>,
     final_stage: &'a mut crate::layout::kernel::FinalStage<'b>,
@@ -327,10 +330,32 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             height,
             verifier,
             calls: Vec::new(),
+            root_texts: RootTexts::default(),
             paint_captures: Vec::new(),
             active_paint: None,
             final_stage,
         }
+    }
+
+    fn capture_text(
+        &mut self,
+        target: Option<crate::TextTarget>,
+        placement: PlannedTextPlacement,
+        plan: &ResolvedTextPlan,
+    ) -> Result<(), Error> {
+        self.verifier
+            .validate_measured(plan)
+            .map_err(|error| Error::from(error).with_prefix("frozen text capture"))?;
+        self.reserve_call()?;
+        let canonical =
+            CanonicalPlannedText::new(placement, plan, self.height, Some(self.final_stage))?;
+        if let Some(target) = target {
+            self.root_texts
+                .record(target, SelectedText::Placed(canonical.clone()))?;
+        }
+        self.calls
+            .push(PlannedCall::PlannedText(PlannedTextCall { canonical }));
+        Ok(())
     }
 
     fn into_plan(
@@ -406,6 +431,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         )?;
         null.recorder.fixed = true;
         Ok(TextReplayPlan {
+            root_texts: self.root_texts,
             calls,
             storage: RefCell::new(PreparedReplayStorage {
                 svg: Some(svg),
@@ -691,20 +717,32 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         ))
     }
 
+    fn draw_title_text(
+        &mut self,
+        target: crate::TextTarget,
+        placement: PlannedTextPlacement,
+        plan: &ResolvedTextPlan,
+    ) -> Result<(), Error> {
+        let root = self.active_paint.as_ref().is_some_and(|batch| {
+            batch.reference.role() == crate::layout::PaintRole::RootProse
+                && batch.reference.owner().is_root()
+        });
+        if plan.lines.is_empty() {
+            if root {
+                self.root_texts
+                    .record(target, SelectedText::Hidden(plan.selected_content()))?;
+            }
+            return Ok(());
+        }
+        self.capture_text(root.then_some(target), placement, plan)
+    }
+
     fn draw_planned_text(
         &mut self,
         placement: PlannedTextPlacement,
         plan: &ResolvedTextPlan,
     ) -> Result<(), Error> {
-        self.verifier
-            .validate_measured(plan)
-            .map_err(|error| Error::from(error).with_prefix("frozen text capture"))?;
-        self.reserve_call()?;
-        let canonical =
-            CanonicalPlannedText::new(placement, plan, self.height, Some(self.final_stage))?;
-        self.calls
-            .push(PlannedCall::PlannedText(PlannedTextCall { canonical }));
-        Ok(())
+        self.capture_text(None, placement, plan)
     }
 
     fn draw_frozen_text(

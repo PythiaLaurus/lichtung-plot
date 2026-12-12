@@ -80,6 +80,25 @@ impl Output {
         self.scene.layout_report()
     }
 
+    /// Read the selected local metrics and page geometry of a native root role.
+    /// An absent role is an error. A hidden role has no lines, while a fully
+    /// clipped role keeps its lines and has no visible bounds. This reads
+    /// the frozen output even if its original configuration has since changed.
+    pub fn text_metrics(
+        &self,
+        target: impl Into<crate::TextTarget>,
+    ) -> crate::Result<crate::TextMetrics> {
+        let (scene, selected, origin) = self.scene.resolve_text(target.into())?;
+        match selected {
+            crate::text::target::SelectedText::Hidden(content) => {
+                crate::TextMetrics::from_content(content)
+            }
+            crate::text::target::SelectedText::Placed(command) => {
+                crate::TextMetrics::from_command(command, scene, origin)
+            }
+        }
+    }
+
     /// Extract one immutable, self-contained frozen vector fragment from this rendered
     /// native [`Output`] strictly by birth identity (`01a`).
     ///

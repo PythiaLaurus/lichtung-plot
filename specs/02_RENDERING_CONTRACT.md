@@ -565,6 +565,21 @@ leaves the original Output usable. No SVG text mode or PNG option is stored.
 Chained calls are independent same-scene publications, not one multi-file
 transaction. A failed later publication leaves earlier successes.
 
+`Output::text_metrics(impl Into<TextTarget>)` reads a native root role from
+this same accepted scene. Plot (including facets) and Canvas bind title,
+subtitle and caption by role in the root prose batch. Panel prose and fixed
+placements never supply a missing root role. A native composition keeps its
+base roles, original viewport clip and the base's actual page translation;
+a flat image has no native text targets.
+
+Capture shares the canonical text command used for publication, including a
+command whose clip suppresses all paint. A hidden role retains its selected
+content without emitting a command. No second plan, shaping, font discovery,
+source lookup, SVG parsing or picking pass is involved. A clip crossing a
+glyph may require its outline from the same frozen face. Queries neither
+change publication nor add layout-report nodes or paint boundaries. See
+[placed text metrics](05_LAYOUT_SYSTEM.md#placed-text-metrics) for coordinates.
+
 `save_with`, `encode` and `write_to` select the same actual device and options
 as the named SVG/PNG terminals. A direct Plot or Canvas call freezes once
 within the publication operation. Output and Composite calls reuse their

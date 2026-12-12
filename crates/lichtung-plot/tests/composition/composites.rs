@@ -427,6 +427,7 @@ fn extending_a_native_chain_preserves_physical_size_until_viewport_changes() {
         NumericValues::new("x", [0., 1.]),
         NumericValues::new("y", [1., 0.]),
     )
+    .title("Base")
     .size_with_unit(180., 120., lichtung_plot::layout::SizeUnit::Millimeter)
     .unwrap()
     .render()
@@ -454,6 +455,17 @@ fn extending_a_native_chain_preserves_physical_size_until_viewport_changes() {
         (base.width() + 20., base.height() + 10.)
     );
     assert!(second.output().physical_size().is_none());
+    let target = lichtung_plot::TextTarget::title();
+    let old = base.text_metrics(target).unwrap();
+    let new = second.output().text_metrics(target).unwrap();
+    assert_eq!(new.logical_bounds(), old.logical_bounds());
+    assert_eq!(
+        new.lines()[0].page_baseline().unwrap(),
+        old.lines()[0]
+            .page_baseline()
+            .unwrap()
+            .map(|(x, y)| (x + 20., y + 10.))
+    );
     assert_eq!(
         second.layout_report().unwrap(),
         base.layout_report().unwrap()

@@ -10,7 +10,9 @@ pub use crate::spec::TextWeight;
 mod fit;
 mod markup;
 mod metrics;
+pub(crate) mod target;
 pub use metrics::{TextLineMetrics, TextMetrics};
+pub use target::TextTarget;
 pub(crate) mod math;
 #[cfg(test)]
 mod rich_tests;
