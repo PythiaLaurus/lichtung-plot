@@ -174,3 +174,28 @@ def test_invalid_edits_leave_the_original_intact():
                     {"font_size": 12, "relative_size": 1.2}, {"unknown": True}):
         with pytest.raises(TypeError):
             TextRun.math("x", **invalid)
+
+
+@pytest.mark.parametrize("owner", [Text, TextRun])
+def test_explicit_alt_is_applied_after_local_macros(owner):
+    t = owner.math(r"\x", macros={r"\x": "a"}, alt="old")
+    assert t.semantic_text() == t.alt == "old"
+    edited = t.copy_with(macros={r"\x": "b"}, alt="new")
+    assert edited.semantic_text() == edited.alt == "new"
+    assert edited.copy_with(alt=None).semantic_text() == "b"
+    assert edited.copy_with(macros={r"\x": "c"}).alt is None
+    with pytest.raises(DataError):
+        t.copy_with(macros={r"\x": r"\x"}, alt="cannot hide a cycle")
+    assert t.macros == {r"\x": "a"} and t.semantic_text() == "old"
+
+
+def test_mathtext_error_points_into_original_multiline_markup():
+    source = "速率\r\n温 $α+" + r"\bad$"
+    with pytest.raises(DataError) as error:
+        Text.from_markup(source, syntax="mathtext")
+    d = error.value.diagnostic
+    assert d.kind is DiagnosticKind.PARSE and d.details.syntax == "mathtext"
+    assert "text run [1]" in d.message
+    span = d.context.span
+    assert span == d.details.span and (span.line, span.column) == (2, 6)
+    assert source.encode()[span.start:span.end] == rb"\bad"
