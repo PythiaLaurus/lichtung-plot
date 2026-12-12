@@ -4,9 +4,9 @@
 use super::super::{self as inline, Pairs, Styles};
 use super::breaks::{Contribution, Edge};
 use super::{
-    alphabet, push, script, text, Alphabet, Attachment, Class, Error, Formula, Glyphs, Id, Kind,
-    Length, Level, Limits, Node, Object, Op, PreparedFontEnvironment, Program, Reference, Result,
-    Source, Style, TextPlanError, TextRun, TextSourceSpan, Q,
+    alphabet, mirror, push, rtl, script, text, Alphabet, Attachment, Class, Error, Formula, Glyphs,
+    Id, Kind, Length, Level, Limits, Node, Object, Op, PreparedFontEnvironment, Program, Reference,
+    Result, Source, Style, TextPlanError, TextRun, TextSourceSpan, Q,
 };
 use super::{
     stretch::{Outline, Role},
@@ -16,7 +16,7 @@ use crate::data::source::reserve_source;
 use crate::font::canonical::{self, ShapingDirection};
 use crate::text::math::{Environment, Pair};
 use std::{ops::Range, sync::Arc};
-use unicode_bidi::ParagraphBidiInfo;
+use unicode_bidi::{BidiClass, BidiDataSource, ParagraphBidiInfo};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
 struct Expression<'a> {
@@ -38,14 +38,19 @@ impl Expression<'_> {
         last: &mut Option<Class>,
     ) -> Result<usize> {
         let mut end = start + 1;
-        if mergeable(&self.tree.nodes[items[start]].kind) {
+        let rtl = rtl(self.run);
+        if mergeable(&self.tree.nodes[items[start]].kind, rtl) {
             for (i, &id) in items.iter().enumerate().skip(end) {
                 crate::operation::check()?;
                 let kind = &self.tree.nodes[id].kind;
                 if matches!(kind, Kind::AllowBreak) {
                     continue;
                 }
-                if !mergeable(kind) {
+                if !mergeable(kind, rtl) {
+                    if rtl && self.ends_number(items[end - 1], kind) {
+                        *last = Some(Class::Number);
+                        end = i + 1;
+                    }
                     break;
                 }
                 let class = self.classes[id].expect("atom");
@@ -57,6 +62,28 @@ impl Expression<'_> {
             }
         }
         Ok(end)
+    }
+
+    // TeX attaches the trailing scripts to the last digit. In RTL, shape
+    // that digit with the preceding number before placing the scripts on
+    // the left, retaining the individual atom IDs and any internal cuts.
+    fn ends_number(&self, previous: Id, kind: &Kind) -> bool {
+        let Kind::Scripts { base, left, .. } = kind else {
+            return false;
+        };
+        let number = |id: Id| {
+            matches!(
+                self.tree.nodes[id].kind,
+                Kind::Atom {
+                    class: Class::Number,
+                    ..
+                }
+            )
+        };
+        *left == Pair::default()
+            && number(*base)
+            && (number(previous)
+                || matches!(&self.tree.nodes[previous].kind, Kind::Atom { text,.. } if text == "."))
     }
 }
 
@@ -254,7 +281,7 @@ impl Builder<'_> {
             let root = Arc::new(parent);
             let styles = Styles::new(root.clone(), spans, &source.display)?;
             let at = self.alloc(reference, root, level, false)?;
-            self.paragraph(at, source, &styles, text::ShapeTarget::Prose(None))?;
+            self.paragraph(at, source, &styles, Flow::Prose)?;
             Ok(at)
         };
         let base = child(run.get_base().expect("script base"), inherited)?;
@@ -272,7 +299,7 @@ impl Builder<'_> {
         self.program.nodes[body].op = Op::Scripts {
             base,
             sides,
-            limits: false,
+            limits: None,
         };
         Ok(())
     }
@@ -339,7 +366,7 @@ impl Builder<'_> {
                     self.program.nodes[at].style = Arc::new(style);
                     self.program.nodes[at].op = Op::Stretch(Box::new(symbol));
                 } else {
-                    self.atoms(at, run, tree, &[id], ctx)?;
+                    self.atoms(at, expression, &[id], ctx, &mut work)?;
                 }
                 continue;
             }
@@ -394,10 +421,12 @@ impl Builder<'_> {
         let right = right
             .map(|c| self.symbol(at, run, id, Role::Right, c))
             .transpose()?;
-        Ok(Op::Fence {
-            body,
-            ends: [left, right],
-        })
+        let ends = if rtl(run) {
+            [right, left]
+        } else {
+            [left, right]
+        };
+        Ok(Op::Fence { body, ends })
     }
 
     fn expression_node(
@@ -439,7 +468,14 @@ impl Builder<'_> {
                     } => Some(Class::Operator(Limits::Always)),
                     _ => classes[*base],
                 };
-                math_scripts(kind, *base, class, ctx, &mut schedule)?
+                math_scripts(
+                    kind,
+                    schedule(*base, ctx)?,
+                    class,
+                    ctx,
+                    rtl(run),
+                    &mut schedule,
+                )?
             }
             Kind::Radical { body, index } => {
                 let body = schedule(*body, ctx.cramped())?;
@@ -572,7 +608,7 @@ impl Builder<'_> {
             let end = expression.group_end(items, start, ctx.level, &mut previous)?;
             let index = self.alloc(reference, style, ctx.level, ctx.cramped)?;
             if end > start + 1 {
-                self.atoms(index, run, tree, &items[start..end], ctx)?;
+                self.atoms(index, expression, &items[start..end], ctx, work)?;
             } else {
                 push(work, (index, next, ctx))?;
             }
@@ -583,13 +619,22 @@ impl Builder<'_> {
                     inside: Vec::new(),
                 };
                 while let Some(edge) = cuts.get(piece).filter(|edge| edge.item < offset + end) {
-                    push(&mut contribution.inside, edge.right)?;
+                    let right = match tree.nodes[edge.right].kind {
+                        Kind::Scripts { base, .. } => base,
+                        _ => edge.right,
+                    };
+                    push(&mut contribution.inside, right)?;
                     piece += 1;
                 }
                 push(&mut self.program.contributions, contribution)?;
             }
             push(&mut row, index)?;
             start = end;
+        }
+        // The slots are now physical, including implicit glue. Break edges,
+        // contributions and the expression remain in logical order.
+        if rtl(run) {
+            row.reverse();
         }
         Ok(Op::Row(row))
     }
@@ -604,12 +649,13 @@ impl Builder<'_> {
 
     fn atoms(
         &mut self,
-        at: usize,
-        run: &TextRun,
-        tree: &Formula,
+        mut at: usize,
+        expression: &Expression<'_>,
         items: &[Id],
         ctx: Context,
+        work: &mut Vec<(usize, Id, Context)>,
     ) -> Result<()> {
+        let Expression { tree, run, .. } = *expression;
         let mut source = Source {
             declaration: run.clone(),
             display: String::new(),
@@ -618,16 +664,38 @@ impl Builder<'_> {
         };
         let mut spans = Vec::new();
         let parent = self.program.nodes[at].style.clone();
-        let mut prose = false;
+        let mut flow = Flow::Token;
         let mut base_style: Option<Arc<Style>> = None;
-        for &id in items {
+        for &item in items {
             crate::operation::check()?;
+            let kind = &tree.nodes[item].kind;
+            let id = if let Kind::Scripts { base, .. } = kind {
+                let reference = self.program.nodes[at].reference;
+                let digits = self.alloc(reference, parent.clone(), ctx.level, ctx.cramped)?;
+                self.program.nodes[at].op = math_scripts(
+                    kind,
+                    digits,
+                    Some(Class::Number),
+                    ctx,
+                    true,
+                    &mut |child, context| {
+                        let index =
+                            self.alloc(reference, parent.clone(), context.level, context.cramped)?;
+                        push(work, (index, child, context))?;
+                        Ok(index)
+                    },
+                )?;
+                at = digits;
+                *base
+            } else {
+                item
+            };
             let Kind::Atom { text, class } = &tree.nodes[id].kind else {
                 // Explicit opportunities are transparent to shaping.
                 debug_assert!(matches!(tree.nodes[id].kind, Kind::AllowBreak));
                 continue;
             };
-            prose = *class == Class::Text;
+            flow = Flow::for_atom(*class, text, rtl(run));
             for (byte, c) in text.char_indices() {
                 crate::operation::check()?;
                 let (c, style) = if let Some(base) = base_style.as_ref().filter(|_| {
@@ -641,6 +709,11 @@ impl Builder<'_> {
                     base_style = Some(style.clone());
                     (c, style)
                 };
+                let c = if flow == Flow::Paired {
+                    mirror::paired(c).unwrap_or(c)
+                } else {
+                    c
+                };
                 push(&mut source.atoms, (source.display.len(), id, byte))?;
                 source
                     .display
@@ -651,16 +724,7 @@ impl Builder<'_> {
             }
         }
         let styles = Styles::new(parent, spans, &source.display)?;
-        self.paragraph(
-            at,
-            source,
-            &styles,
-            if prose {
-                text::ShapeTarget::Prose(None)
-            } else {
-                text::ShapeTarget::Math
-            },
-        )
+        self.paragraph(at, source, &styles, flow)
     }
 
     fn paragraph(
@@ -668,7 +732,7 @@ impl Builder<'_> {
         at: usize,
         mut source: Source,
         styles: &Styles,
-        target: text::ShapeTarget,
+        flow: Flow,
     ) -> Result<()> {
         let value = &source.display;
         if value
@@ -693,8 +757,7 @@ impl Builder<'_> {
                 Op::Empty(self.env.face_metrics(pairs.at(Some(styles), 0).primary)?);
             return Ok(());
         }
-        let base = matches!(target, text::ShapeTarget::Math).then(unicode_bidi::Level::ltr);
-        let bidi = text::ParagraphBidiData::from(ParagraphBidiInfo::new(value, base));
+        let (bidi, target) = flow.paragraph(value);
         let (items, _) = text::selected_paragraph_items(&pairs, value, 0, Some(styles))?;
         source.pairs =
             crate::data::source::collect_source(pairs.pairs.into_iter().map(|p| Ok(p.provenance)))?;
@@ -814,9 +877,10 @@ fn fraction(
 
 fn math_scripts(
     kind: &Kind,
-    base: Id,
+    base: usize,
     class: Option<Class>,
     ctx: Context,
+    rtl: bool,
     schedule: &mut impl FnMut(Id, Context) -> Result<usize>,
 ) -> Result<Op> {
     let (left, right, limits) = match kind {
@@ -832,7 +896,6 @@ fn math_scripts(
         Kind::UnderOver { marks, .. } => (Pair::default(), *marks, true),
         _ => unreachable!(),
     };
-    let base = schedule(base, ctx)?;
     let mut sides = [[None; 2]; 2];
     for (side, pair) in sides.iter_mut().zip([left, right]) {
         for (i, child) in [pair.lower, pair.upper].into_iter().enumerate() {
@@ -848,10 +911,13 @@ fn math_scripts(
             }
         }
     }
+    if rtl {
+        sides.swap(0, 1);
+    }
     Ok(Op::Scripts {
         base,
         sides,
-        limits,
+        limits: limits.then_some(usize::from(!rtl)),
     })
 }
 
@@ -862,14 +928,84 @@ fn reciprocal(factor: &Q) -> Result<Q> {
     Q::new(*d, *n)
 }
 
-fn mergeable(kind: &Kind) -> bool {
-    matches!(
-        kind,
-        Kind::Atom {
-            class: Class::Variable | Class::Ordinary | Class::Number,
-            ..
+// A run of adjacent variables is a product in math order, not a Latin
+// word. Keep normal Unicode handling for numbers, separators, marks and
+// controls. Paired operators are separate, already resolved tokens.
+struct RtlMath;
+
+impl BidiDataSource for RtlMath {
+    fn bidi_class(&self, c: char) -> BidiClass {
+        match unicode_bidi::bidi_class(c) {
+            BidiClass::L if c.general_category_group() == GeneralCategoryGroup::Number => {
+                BidiClass::EN
+            }
+            BidiClass::L => BidiClass::R,
+            class => class,
         }
-    )
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Flow {
+    Prose,
+    Token,
+    Paired,
+    RtlAtoms,
+}
+
+impl Flow {
+    fn for_atom(class: Class, value: &str, rtl: bool) -> Self {
+        if class == Class::Text {
+            return Self::Prose;
+        }
+        if !rtl || matches!(class, Class::Function(_)) {
+            return Self::Token;
+        }
+        // A multi-letter MathML identifier is one name, unlike the
+        // variables in a product. Preserve the name's internal order.
+        if class == Class::Ordinary
+            && value
+                .starts_with(|c: char| c.general_category_group() == GeneralCategoryGroup::Letter)
+            && value.chars().nth(1).is_some()
+        {
+            return Self::Token;
+        }
+        if value.starts_with(|c: char| mirror::paired(c).is_some()) {
+            Self::Paired
+        } else {
+            Self::RtlAtoms
+        }
+    }
+
+    fn paragraph(self, value: &str) -> (text::ParagraphBidiData, text::ShapeTarget) {
+        let info = match self {
+            Self::Prose => ParagraphBidiInfo::new(value, None),
+            Self::RtlAtoms => ParagraphBidiInfo::new_with_data_source(
+                &RtlMath,
+                value,
+                Some(unicode_bidi::Level::rtl()),
+            ),
+            // Paired glyphs were resolved before face admission. Do not
+            // ask the RTL shaper to mirror the substituted scalar again.
+            Self::Token | Self::Paired => {
+                ParagraphBidiInfo::new(value, Some(unicode_bidi::Level::ltr()))
+            }
+        };
+        let target = if self == Self::Prose {
+            text::ShapeTarget::Prose(None)
+        } else {
+            text::ShapeTarget::Math
+        };
+        (text::ParagraphBidiData::from(info), target)
+    }
+}
+
+fn mergeable(kind: &Kind, rtl: bool) -> bool {
+    let Kind::Atom { text, class } = kind else {
+        return false;
+    };
+    matches!(class, Class::Variable | Class::Ordinary | Class::Number)
+        && (!rtl || Flow::for_atom(*class, text, rtl) == Flow::RtlAtoms)
 }
 
 pub(super) fn classify(tree: &Formula) -> Result<Vec<Option<Class>>> {

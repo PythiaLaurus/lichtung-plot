@@ -250,6 +250,7 @@ impl Layout<'_> {
         sign: usize,
         body: usize,
         degree: Option<usize>,
+        rtl: bool,
     ) -> Result<Size> {
         let node = &self.program.nodes[at];
         let font = &self.program.references[node.reference];
@@ -282,6 +283,8 @@ impl Layout<'_> {
         let y = top - radical.top;
         let mut size = Size::empty();
         let mut start = Q::ZERO;
+        let (left, right) = self.span(body);
+        let mut degree_position = None;
         if let Some(index) = degree {
             let degree = &self.slots[index].size;
             let before =
@@ -296,18 +299,30 @@ impl Layout<'_> {
             let raise = (height * i128::from(font.raise) + 50) / 100;
             let dy = radical.bottom + y + raise - degree.bottom;
             size.include(degree, dy);
-            self.set(at, index, q(before), dy)?;
+            degree_position = Some((index, q(before), dy));
         }
-        self.set(at, sign, start.clone(), y)?;
-        let join = add(&start, &radical.width)?;
-        let (left, right) = self.span(body);
-        let x = sub(&join, &left)?;
-        self.set(at, body, x.clone(), 0)?;
-        size.width = add(&x, &content.width)?;
+        // The join clears the ink on the sign side of the radicand.
+        // The far end of the rule covers any opposite overhang.
+        let (sign_x, body_x) = if rtl {
+            size.width = add(&add(&right, &radical.width)?, &start)?;
+            (right.clone(), Q::ZERO)
+        } else {
+            let x = sub(&add(&start, &radical.width)?, &left)?;
+            size.width = add(&x, &content.width)?;
+            (start, x)
+        };
+        if let Some((index, mut x, dy)) = degree_position {
+            if rtl {
+                x = sub(&sub(&size.width, &x)?, &self.slots[index].size.width)?;
+            }
+            self.set(at, index, x, dy)?;
+        }
+        self.set(at, sign, sign_x, y)?;
+        self.set(at, body, body_x.clone(), 0)?;
         size.include(&content, 0);
         size.include(&radical, y);
         size.ascent = size.ascent.max(top + extra);
-        self.rule(at, join, add(&x, &right)?, bottom, top)?;
+        self.rule(at, add(&body_x, &left)?, add(&body_x, &right)?, bottom, top)?;
         Ok(size)
     }
 

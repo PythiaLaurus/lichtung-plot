@@ -106,7 +106,16 @@ impl Symbol {
         let pair = env
             .prepared_pair(&style.stack, style.request())?
             .ok_or(TextPlanError::MissingPreparedPair)?;
-        let (face, ch, gid) = select_base(env, style, &pair, role, c)?;
+        let rtl = super::rtl(run) && !role.horizontal();
+        let mirror = super::mirror::paired(c).filter(|_| rtl);
+        let (face, ch, gid) = select_base(
+            env,
+            style,
+            &pair,
+            role,
+            mirror.unwrap_or(c),
+            rtl && mirror.is_none(),
+        )?;
         if style.native_alphabet.is_some()
             && !env.inspect_face(face, |f| f.is_bold() || f.weight().to_number() >= 700)?
         {
@@ -133,7 +142,11 @@ impl Symbol {
         });
         let template = canonical::ShapedRun {
             identity: face,
-            direction: canonical::ShapingDirection::LeftToRight,
+            direction: if rtl {
+                canonical::ShapingDirection::RightToLeft
+            } else {
+                canonical::ShapingDirection::LeftToRight
+            },
             script: rustybuzz::script::COMMON,
             metrics: env.face_metrics(face)?,
             glyphs: Vec::new(),
@@ -373,7 +386,7 @@ impl Symbol {
             block,
             &x,
             &y,
-            0,
+            u8::from(self.template.direction == canonical::ShapingDirection::RightToLeft),
         )
     }
 }
@@ -547,31 +560,82 @@ fn read_glyph(font: &Face<'_>, gid: GlyphId) -> Option<canonical::ShapedGlyph> {
     })
 }
 
+// Resolve a native alternate before looking for MATH records. Variants
+// and assembly parts are physical glyph IDs and never go through GSUB.
+fn native_base(
+    env: &PreparedFontEnvironment,
+    style: &Style,
+    face: FaceIdentity,
+    role: Role,
+    ch: char,
+) -> Result<Option<GlyphId>> {
+    let shape = |direction| -> Result<GlyphId> {
+        let shaped = env.shape_run_with_context(
+            face,
+            ch.encode_utf8(&mut [0; 4]),
+            direction,
+            rustybuzz::script::COMMON,
+            canonical::ShapingContext {
+                language: style.language.as_ref().map(|lang| lang.as_str()),
+                features: &style.features,
+                ..Default::default()
+            },
+        )?;
+        let [glyph] = &shaped.glyphs[..] else {
+            return Err(Error::Render(
+                format!(
+                    "math {} {ch:?} has no single base glyph in {face:?}",
+                    role.label()
+                )
+                .into(),
+            )
+            .into());
+        };
+        Ok(GlyphId(glyph.glyph_id))
+    };
+    let gid = shape(canonical::ShapingDirection::RightToLeft)?;
+    // A radical must join the rule on its left. A default substitution
+    // common to both directions is not a directional radical.
+    if role == Role::Radical && gid == shape(canonical::ShapingDirection::LeftToRight)? {
+        return Ok(None);
+    }
+    Ok(Some(gid))
+}
+
 fn select_base(
     env: &PreparedFontEnvironment,
     style: &Style,
     pair: &canonical::ResolvedFontPair,
     role: Role,
     c: char,
+    rtl: bool,
 ) -> Result<(FaceIdentity, char, GlyphId)> {
     let mut fallback = None;
     for &face in &pair.provenance.candidates {
         crate::operation::check()?;
-        let found = env.inspect_face(face, |font| {
+        let found = env.inspect_face(face, |font| -> Result<_> {
             for &ch in spellings(role).unwrap_or(std::slice::from_ref(&c)) {
                 let Some(gid) = font.glyph_index(ch).filter(|g| g.0 != 0) else {
                     continue;
+                };
+                let gid = if rtl {
+                    let Some(gid) = native_base(env, style, face, role, ch)? else {
+                        continue;
+                    };
+                    gid
+                } else {
+                    gid
                 };
                 let key = (face, ch, gid);
                 fallback.get_or_insert(key);
                 if matches!(role, Role::Accent(Accent::Short(_)))
                     || construction(font, role, gid).is_some()
                 {
-                    return Some(key);
+                    return Ok(Some(key));
                 }
             }
-            None
-        })?;
+            Ok(None)
+        })??;
         if let Some(selected) = found {
             return Ok(selected);
         }
@@ -580,8 +644,9 @@ fn select_base(
         .ok_or_else(|| {
             Error::Render(
                 format!(
-                    "math {} {c:?} has no glyph in {:?} (primary {:?})",
+                    "math {} {c:?} has no {}glyph in {:?} (primary {:?})",
                     role.label(),
+                    if rtl { "RTL " } else { "" },
                     style.stack,
                     pair.primary
                 )

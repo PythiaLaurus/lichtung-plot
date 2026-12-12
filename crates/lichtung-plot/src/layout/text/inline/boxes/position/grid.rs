@@ -1,12 +1,12 @@
 //! A grid is one atomic box in its paragraph. The table in the formula
 //! owns its shape; the program stores only the roots of authored cells.
-use super::super::{GridPlan, PlacedCell, PlacedGrid};
+use super::super::{rtl, GridPlan, PlacedCell, PlacedGrid};
 use super::{add, half, narrow, q, sub, text, Layout, Result, Size, Slot, Q};
 use crate::data::source::reserve_source;
 use crate::text::math::{Align, Environment, Grid};
 
 struct Column {
-    left: Q,
+    start: Q,
     width: Q,
 }
 
@@ -21,12 +21,22 @@ impl Column {
         Ok(())
     }
 
-    fn position(&self, align: Align, width: &Q) -> Result<Q> {
+    fn position(&self, align: Align, advance: &Q) -> Result<Q> {
         match align {
-            Align::Left => Ok(self.left.clone()),
-            Align::Center => add(&self.left, &half(&sub(&self.width, width)?)?),
-            Align::Right => add(&self.left, &sub(&self.width, width)?),
+            Align::Left => Ok(self.start.clone()),
+            Align::Center => add(&self.start, &half(&sub(&self.width, advance)?)?),
+            Align::Right => add(&self.start, &sub(&self.width, advance)?),
         }
+    }
+}
+
+fn alignment(grid: &Grid, i: usize, rtl: bool) -> Align {
+    // Explicit array l/r are physical. Aligned pairs and cases use the
+    // logical edges of their columns instead.
+    match grid.align[i % grid.align.len()] {
+        Align::Left if rtl && grid.environment == Environment::Array => Align::Right,
+        Align::Right if rtl && grid.environment == Environment::Array => Align::Left,
+        align => align,
     }
 }
 
@@ -70,7 +80,7 @@ impl Layout<'_> {
         let mut columns = Vec::new();
         reserve_source(&mut columns, count)?;
         columns.resize_with(count, || Column {
-            left: Q::ZERO,
+            start: Q::ZERO,
             width: Q::ZERO,
         });
         let mut baselines = Vec::new();
@@ -120,15 +130,19 @@ impl Layout<'_> {
             i128::from(axis) + (height + 1) / 2
         };
         let bottom = top - height;
-        let width = self.grid_columns(at, grid, &mut columns, bottom, top)?;
+        let rtl = rtl(&plan.run);
+        let width = self.grid_columns(at, grid, &mut columns, bottom, top, rtl)?;
         let mut cells = plan.cells.clone();
         for (row, baseline) in grid.rows.iter().zip(baselines) {
             for (i, child) in cells.by_ref().take(row.len()).enumerate() {
                 crate::operation::check()?;
-                let x = columns[i].position(
-                    grid.align[i % grid.align.len()],
-                    &self.slots[child].size.width,
-                )?;
+                let advance = &self.slots[child].size.width;
+                let start = columns[i].position(alignment(grid, i, rtl), advance)?;
+                let x = if rtl {
+                    sub(&sub(&width, &start)?, advance)?
+                } else {
+                    start
+                };
                 self.set(at, child, x, top - baseline)?;
             }
         }
@@ -149,6 +163,7 @@ impl Layout<'_> {
         columns: &mut [Column],
         bottom: i128,
         top: i128,
+        rtl: bool,
     ) -> Result<Q> {
         let node = &self.program.nodes[at];
         let font = &self.program.references[node.reference];
@@ -156,6 +171,8 @@ impl Layout<'_> {
         let em = text::scale_design(1, scale, 1)?;
         let mut x = Q::ZERO;
         let mut rules = grid.rules.iter().copied().peekable();
+        let mut starts = Vec::new();
+        reserve_source(&mut starts, grid.rules.len())?;
         let thickness = if grid.rules.is_empty() {
             Q::ZERO
         } else {
@@ -175,9 +192,9 @@ impl Layout<'_> {
                 }
                 while rules.peek() == Some(&boundary) {
                     rules.next();
-                    let right = add(&x, &thickness)?;
-                    self.rule(at, x, right.clone(), bottom, top)?;
-                    x = right;
+                    crate::operation::check()?;
+                    starts.push(x.clone());
+                    x = add(&x, &thickness)?;
                     if rules.peek() == Some(&boundary) {
                         x = add(&x, &add(&thickness, &thickness)?)?;
                     }
@@ -189,9 +206,17 @@ impl Layout<'_> {
                 x = add(&x, &gap(grid.environment, boundary, &em)?)?;
             }
             if let Some(column) = columns.get_mut(boundary) {
-                column.left = x.clone();
+                column.start = x.clone();
                 x = add(&x, &column.width)?;
             }
+        }
+        for start in starts {
+            let left = if rtl {
+                sub(&sub(&x, &start)?, &thickness)?
+            } else {
+                start
+            };
+            self.rule(at, left.clone(), add(&left, &thickness)?, bottom, top)?;
         }
         Ok(x)
     }

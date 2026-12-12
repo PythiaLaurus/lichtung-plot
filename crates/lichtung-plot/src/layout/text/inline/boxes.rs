@@ -17,6 +17,7 @@ use std::sync::{Arc, OnceLock};
 mod alphabet;
 mod breaks;
 mod metrics;
+mod mirror;
 mod position;
 mod prepare;
 pub(crate) mod stretch;
@@ -25,6 +26,10 @@ use metrics::{Attachment, Reference};
 use stretch::Symbol;
 
 type Result<T> = std::result::Result<T, TextPlanError>;
+
+fn rtl(run: &TextRun) -> bool {
+    run.get_math_direction() == Some(crate::MathDirection::RightToLeft)
+}
 
 fn push<T>(items: &mut Vec<T>, item: T) -> Result<()> {
     crate::operation::check()?;
@@ -285,8 +290,10 @@ enum Op {
     Shift(usize),
     Scripts {
         base: usize,
+        /// Physical left/right slots, each in lower/upper order.
         sides: [[Option<usize>; 2]; 2],
-        limits: bool,
+        /// The trailing pair, when placed above/below the operator.
+        limits: Option<usize>,
     },
     Fraction {
         run: TextRun,

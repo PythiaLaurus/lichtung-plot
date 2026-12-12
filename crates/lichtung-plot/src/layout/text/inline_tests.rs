@@ -1,6 +1,7 @@
 //! Semantic checks on real shaping, plus the public operation boundary.
 
 mod breaks;
+mod direction;
 mod grid;
 mod stretch;
 

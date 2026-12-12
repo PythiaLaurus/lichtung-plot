@@ -24,7 +24,7 @@ pub(super) fn ligating_atoms() -> PreparedFontEnvironment {
     PreparedFontEnvironment::synthetic_shaping_fonts(vec![shaping_tests::sfnt(tables)])
 }
 
-fn math_tables(target: u16, minimum: u16, extender: u16) -> Vec<([u8; 4], Vec<u8>)> {
+pub(super) fn math_tables(target: u16, minimum: u16, extender: u16) -> Vec<([u8; 4], Vec<u8>)> {
     let bytes = canonical::tests::build_test_font_with_coverage(
         "Math",
         &[

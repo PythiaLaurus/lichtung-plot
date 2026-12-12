@@ -264,8 +264,12 @@ impl Layout<'_> {
             Op::Stretch(_) => {} // target is supplied by the enclosing construct
             Op::Fence { body, ends } => return self.fence(at, *body, *ends),
             Op::Radical {
-                sign, body, degree, ..
-            } => return self.radical(at, *sign, *body, *degree),
+                run,
+                sign,
+                body,
+                degree,
+                ..
+            } => return self.radical(at, *sign, *body, *degree, super::rtl(run)),
             Op::Accent {
                 body, mark, symbol, ..
             } => return self.accent(at, *body, *mark, *symbol),
@@ -344,7 +348,15 @@ impl Layout<'_> {
             }
             // Only a native explicit cut can fall inside merged atoms.
             // These atom IDs increase in the parser's postorder arena.
-            let Op::Row(leaves) = &self.program.nodes[part.slot].op else {
+            let mut slot = part.slot;
+            if let Op::Scripts { base, .. } = self.program.nodes[slot].op {
+                // A script attached to the final digit belongs entirely to
+                // the last piece, even if a discretionary cut precedes it.
+                let extra = sub(&self.slots[slot].size.width, &self.slots[base].size.width)?;
+                widths[count - 1] = add(&widths[count - 1], &extra)?;
+                slot = base;
+            }
+            let Op::Row(leaves) = &self.program.nodes[slot].op else {
                 unreachable!("merged atoms")
             };
             for &index in leaves {
@@ -613,7 +625,7 @@ impl Layout<'_> {
         at: usize,
         base: usize,
         mut sides: [[Option<usize>; 2]; 2],
-        limits: bool,
+        limits: Option<usize>,
     ) -> Result<Size> {
         let node = &self.program.nodes[at];
         let scale = node.style.scale(self.block);
@@ -623,11 +635,11 @@ impl Layout<'_> {
         size.edges = [None; 2];
         let mut base_x = Q::ZERO;
         let mut attached = Vec::new();
-        if limits {
+        if let Some(side) = limits {
             let italic = half(&self.italic(&body)?)?;
             let mut left = Q::ZERO;
             let mut right = body.width.clone();
-            for (i, index) in sides[1].iter_mut().enumerate() {
+            for (i, index) in sides[side].iter_mut().enumerate() {
                 if let Some(index) = index.take() {
                     let mark = &self.slots[index].size;
                     let x = half(&sub(&body.width, &mark.width)?)?;
