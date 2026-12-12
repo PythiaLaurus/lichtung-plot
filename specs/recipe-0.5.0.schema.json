@@ -2425,7 +2425,7 @@
       "additionalProperties": false,
       "properties": {
         "caption": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "column_headers": {
           "items": {
@@ -2438,7 +2438,7 @@
                 "$ref": "#/$defs/usize"
               },
               "text": {
-                "$ref": "#/$defs/TextStyle"
+                "$ref": "#/$defs/ProseStyle"
               }
             },
             "required": [
@@ -2671,10 +2671,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "body": {
-                    "$ref": "#/$defs/TextStyle"
+                    "$ref": "#/$defs/ProseStyle"
                   },
                   "title": {
-                    "$ref": "#/$defs/TextStyle"
+                    "$ref": "#/$defs/ProseStyle"
                   }
                 },
                 "required": [],
@@ -2697,7 +2697,7 @@
                 "$ref": "#/$defs/usize"
               },
               "text": {
-                "$ref": "#/$defs/TextStyle"
+                "$ref": "#/$defs/ProseStyle"
               }
             },
             "required": [
@@ -2718,7 +2718,7 @@
                 "$ref": "#/$defs/usize"
               },
               "text": {
-                "$ref": "#/$defs/TextStyle"
+                "$ref": "#/$defs/ProseStyle"
               }
             },
             "required": [
@@ -2738,13 +2738,13 @@
           "type": "array"
         },
         "subtitle": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "theme": {
           "$ref": "#/$defs/Theme"
         },
         "title": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         }
       },
       "required": [
@@ -2763,7 +2763,7 @@
       ],
       "properties": {
         "caption": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "column_headers": {
           "items": {
@@ -2776,7 +2776,7 @@
                 "$ref": "#/$defs/usize"
               },
               "text": {
-                "$ref": "#/$defs/TextStyle"
+                "$ref": "#/$defs/ProseStyle"
               }
             },
             "required": [
@@ -3009,10 +3009,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "body": {
-                    "$ref": "#/$defs/TextStyle"
+                    "$ref": "#/$defs/ProseStyle"
                   },
                   "title": {
-                    "$ref": "#/$defs/TextStyle"
+                    "$ref": "#/$defs/ProseStyle"
                   }
                 },
                 "required": [],
@@ -3035,7 +3035,7 @@
                 "$ref": "#/$defs/usize"
               },
               "text": {
-                "$ref": "#/$defs/TextStyle"
+                "$ref": "#/$defs/ProseStyle"
               }
             },
             "required": [
@@ -3056,7 +3056,7 @@
                 "$ref": "#/$defs/usize"
               },
               "text": {
-                "$ref": "#/$defs/TextStyle"
+                "$ref": "#/$defs/ProseStyle"
               }
             },
             "required": [
@@ -3076,13 +3076,13 @@
           "type": "array"
         },
         "subtitle": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "theme": {
           "$ref": "#/$defs/Theme"
         },
         "title": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         }
       },
       "required": [
@@ -11744,10 +11744,10 @@
           "additionalProperties": false,
           "properties": {
             "body": {
-              "$ref": "#/$defs/TextStyle"
+              "$ref": "#/$defs/ProseStyle"
             },
             "title": {
-              "$ref": "#/$defs/TextStyle"
+              "$ref": "#/$defs/ProseStyle"
             }
           },
           "required": [],
@@ -38484,7 +38484,7 @@
           "$ref": "#/$defs/BarSpacing"
         },
         "caption": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "categorical_color_scale": {
           "$ref": "#/$defs/Option_CategoricalColorScale"
@@ -38496,7 +38496,7 @@
           "$ref": "#/$defs/bool"
         },
         "color_label": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "color_label_format": {
           "$ref": "#/$defs/NumericFormatStyle"
@@ -38851,7 +38851,7 @@
           "$ref": "#/$defs/bool"
         },
         "raincloud_hue_label": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "raw_overlay": {
           "$ref": "#/$defs/RawOverlay"
@@ -38863,7 +38863,7 @@
           "$ref": "#/$defs/Option_SignificanceMarkStyle"
         },
         "subtitle": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "text_layouts": {
           "$ref": "#/$defs/TextRoles"
@@ -38872,7 +38872,7 @@
           "$ref": "#/$defs/Theme"
         },
         "title": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "total_format": {
           "$ref": "#/$defs/NumericFormatStyle"
@@ -38891,10 +38891,10 @@
           "type": "object"
         },
         "x_label": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "y_label": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "zero_line": {
           "$ref": "#/$defs/bool"
@@ -42148,7 +42148,7 @@
           "$ref": "#/$defs/BarSpacing"
         },
         "caption": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "categorical_color_scale": {
           "$ref": "#/$defs/Option_CategoricalColorScale"
@@ -42160,7 +42160,7 @@
           "$ref": "#/$defs/bool"
         },
         "color_label": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "color_label_format": {
           "$ref": "#/$defs/NumericFormatStyle"
@@ -42515,7 +42515,7 @@
           "$ref": "#/$defs/bool"
         },
         "raincloud_hue_label": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "raw_overlay": {
           "$ref": "#/$defs/RawOverlay"
@@ -42527,7 +42527,7 @@
           "$ref": "#/$defs/Option_SignificanceMarkStyle"
         },
         "subtitle": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "text_layouts": {
           "$ref": "#/$defs/TextRoles"
@@ -42536,7 +42536,7 @@
           "$ref": "#/$defs/Theme"
         },
         "title": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "total_format": {
           "$ref": "#/$defs/NumericFormatStyle"
@@ -42555,10 +42555,10 @@
           "type": "object"
         },
         "x_label": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "y_label": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "zero_line": {
           "$ref": "#/$defs/bool"
@@ -42792,6 +42792,28 @@
         },
         "offset": {
           "$ref": "#/$defs/f64"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ProseStyle": {
+      "additionalProperties": false,
+      "properties": {
+        "fragments": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TextRunStyle"
+          },
+          "propertyNames": {
+            "pattern": "^((span|subscript|superscript|scripts\\.(base|left_subscript|left_superscript|subscript|superscript))\\.)*(plain|math|span|scripts|subscript|superscript)$"
+          },
+          "type": "object"
+        },
+        "layout": {
+          "$ref": "#/$defs/TextLayout"
+        },
+        "style": {
+          "$ref": "#/$defs/TextTheme"
         }
       },
       "required": [],

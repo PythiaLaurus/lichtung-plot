@@ -38,6 +38,8 @@ mod content;
 mod formula;
 mod run_style;
 
+pub(super) use content::{read_block, script_children, BLOCK_LAYOUT, BLOCK_STYLE, SCRIPTS};
+
 macro_rules! layout_codec {
     ($($name:ident => $getter:ident : $type:ty),+ $(,)?) => {
         impl Codec for TextLayout {

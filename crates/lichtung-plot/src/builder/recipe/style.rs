@@ -11,11 +11,11 @@ use crate::{
     recipe::{
         codec::{array_items, field, invalid, table, Codec},
         figure::plot_kind,
-        style::{is_style, style_theme, text_field},
+        style::{is_style, style_theme, ProseStyle},
         Recipe,
     },
     spec::{BarSpacing, LegendComposition, LegendPolicy, LinePathStyle, PlotKind, RawOverlay},
-    NumericFormat, Result, Text, Theme,
+    NumericFormat, Result, Theme,
 };
 
 use crate::recipe::schema::{self as grammar, Schema};
@@ -101,7 +101,7 @@ pub(crate) struct PlotStyle {
     overrides: Vec<super::overrides::PortableOverrideEntry>,
 }
 
-fn capture_prose(description: &PlotDescription, fields: &mut InlineTable) {
+fn capture_prose(description: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
     let payload = &description.payload;
     for (key, text) in [
         ("title", &description.title),
@@ -112,11 +112,9 @@ fn capture_prose(description: &PlotDescription, fields: &mut InlineTable) {
         ("color_label", &payload.color_label),
         ("raincloud_hue_label", &payload.raincloud_hue_label),
     ] {
-        let appearance = text.appearance_only();
-        if appearance != Text::UNSET {
-            fields.insert(key, appearance.encode());
-        }
+        ProseStyle::insert(fields, key, text)?;
     }
+    Ok(())
 }
 
 fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
@@ -262,15 +260,15 @@ fn capture_alpha(kind: PlotKind, alpha: &AlphaInputs, fields: &mut InlineTable) 
 }
 
 fn read_prose(fields: &dyn TableLike) -> Result<StyleEdit> {
-    let title = text_field(fields, "title")?;
-    let subtitle = text_field(fields, "subtitle")?;
-    let caption = text_field(fields, "caption")?;
-    let x_label = text_field(fields, "x_label")?;
-    let y_label = text_field(fields, "y_label")?;
-    let color_label = text_field(fields, "color_label")?;
-    let raincloud_hue_label = text_field(fields, "raincloud_hue_label")?;
+    let title = ProseStyle::read(fields, "title")?;
+    let subtitle = ProseStyle::read(fields, "subtitle")?;
+    let caption = ProseStyle::read(fields, "caption")?;
+    let x_label = ProseStyle::read(fields, "x_label")?;
+    let y_label = ProseStyle::read(fields, "y_label")?;
+    let color_label = ProseStyle::read(fields, "color_label")?;
+    let raincloud_hue_label = ProseStyle::read(fields, "raincloud_hue_label")?;
     Ok(Box::new(move |description| {
-        if color_label != Text::UNSET
+        if !color_label.is_empty()
             && description.color_col().is_none()
             && description.point_color_spec().is_none()
         {
@@ -278,16 +276,14 @@ fn read_prose(fields: &dyn TableLike) -> Result<StyleEdit> {
                 "color label style requires an actual color channel role",
             ));
         }
-        description.title.apply_appearance(title);
-        description.subtitle.apply_appearance(subtitle);
+        title.apply(&mut description.title, "title")?;
+        subtitle.apply(&mut description.subtitle, "subtitle")?;
         let payload = description.payload_mut();
-        payload.caption.apply_appearance(caption);
-        payload.x_label.apply_appearance(x_label);
-        payload.y_label.apply_appearance(y_label);
-        payload.color_label.apply_appearance(color_label);
-        payload
-            .raincloud_hue_label
-            .apply_appearance(raincloud_hue_label);
+        caption.apply(&mut payload.caption, "caption")?;
+        x_label.apply(&mut payload.x_label, "x_label")?;
+        y_label.apply(&mut payload.y_label, "y_label")?;
+        color_label.apply(&mut payload.color_label, "color_label")?;
+        raincloud_hue_label.apply(&mut payload.raincloud_hue_label, "raincloud_hue_label")?;
         Ok(())
     }))
 }
@@ -600,7 +596,7 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                     | "x_label"
                     | "y_label"
                     | "color_label"
-                    | "raincloud_hue_label" => crate::recipe::style::text_schema(ctx),
+                    | "raincloud_hue_label" => ctx.reference::<ProseStyle>(),
                     "color_label_format"
                     | "estimate_label_format"
                     | "cell_value_format"
@@ -676,7 +672,7 @@ impl PlotStyle {
         let kind = plot_kind(&field::<String>(fields, "kind", None)?)?;
         super::admission::validate_family(fields, kind, path)?;
         let theme = style_theme(fields, root)?;
-        let basic = read_basic(fields, kind)?;
+        let basic = read_basic(fields, kind).map_err(|e| e.with_prefix(path))?;
         let numbers = numbers::read(fields, kind)?;
         let layers = layers::read(fields)?;
         let mut alpha = Vec::new();
@@ -770,7 +766,7 @@ impl PlotDescription {
         if let Some(theme) = theme {
             fields.insert("theme", theme.encode());
         }
-        capture_prose(self, &mut fields);
+        capture_prose(self, &mut fields)?;
         capture_basic(self, &mut fields)?;
         numbers::capture(self, &mut fields)?;
         layers::capture(self, &mut fields);

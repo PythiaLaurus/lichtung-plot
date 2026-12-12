@@ -14,14 +14,18 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use super::formula;
 
+pub(in crate::recipe) const BLOCK_STYLE: grammar::Field = grammar::optional::<TextTheme>("style");
+pub(in crate::recipe) const BLOCK_LAYOUT: grammar::Field =
+    grammar::optional::<TextLayout>("layout");
+
 const ROOT: &[grammar::Field] = &[
     grammar::optional::<String>("plain"),
     formula::MATH,
     formula::MARKUP,
     grammar::custom("runs", false, runs_schema),
     grammar::optional::<String>("alt"),
-    grammar::optional::<TextTheme>("style"),
-    grammar::optional::<TextLayout>("layout"),
+    BLOCK_STYLE,
+    BLOCK_LAYOUT,
 ];
 const RUN: &[grammar::Field] = &[
     grammar::optional::<String>("plain"),
@@ -33,7 +37,7 @@ const RUN: &[grammar::Field] = &[
     grammar::optional::<String>("alt"),
     grammar::optional::<TextRunStyle>("style"),
 ];
-const SCRIPTS: &[grammar::Field] = &[
+pub(in crate::recipe) const SCRIPTS: &[grammar::Field] = &[
     grammar::custom("base", true, run_schema),
     grammar::custom("left_subscript", false, run_schema),
     grammar::custom("left_superscript", false, run_schema),
@@ -233,18 +237,37 @@ impl Codec for Text {
         if value.is_provided() {
             value.validate_content("text")?;
         }
-        if let Some(style) = fields.get("style") {
-            value = value.style(TextTheme::decode(style, None)?);
-        }
-        if let Some(layout) = fields.get("layout") {
-            value = value.layout(TextLayout::decode(layout, None)?);
-        }
-        Ok(value)
+        read_block(value, fields)
     }
+}
+
+pub(in crate::recipe) fn read_block(mut text: Text, fields: &dyn TableLike) -> Result<Text> {
+    if fields.contains_key("style") {
+        text = text.style(field(fields, "style", None)?);
+    }
+    if fields.contains_key("layout") {
+        text = text.layout(field(fields, "layout", None)?);
+    }
+    Ok(text)
 }
 
 fn encode_runs(runs: &[TextRun]) -> Value {
     Value::Array(runs.iter().map(encode_run).collect())
+}
+
+pub(in crate::recipe) fn script_children(
+    run: &TextRun,
+) -> impl Iterator<Item = (&'static str, &TextRun)> {
+    SCRIPTS
+        .iter()
+        .zip([
+            run.get_base(),
+            run.get_left_subscript(),
+            run.get_left_superscript(),
+            run.get_subscript(),
+            run.get_superscript(),
+        ])
+        .filter_map(|(spec, child)| child.map(|child| (spec.name, child)))
 }
 
 fn encode_run(run: &TextRun) -> Value {
@@ -272,16 +295,8 @@ fn encode_run(run: &TextRun) -> Value {
         }
         TextRun::Scripts(_) => {
             let mut scripts = InlineTable::new();
-            for (spec, child) in SCRIPTS.iter().zip([
-                run.get_base(),
-                run.get_left_subscript(),
-                run.get_left_superscript(),
-                run.get_subscript(),
-                run.get_superscript(),
-            ]) {
-                if let Some(child) = child {
-                    scripts.insert(spec.name, encode_run(child));
-                }
+            for (name, child) in script_children(run) {
+                scripts.insert(name, encode_run(child));
             }
             fields.insert("scripts", scripts.into());
         }

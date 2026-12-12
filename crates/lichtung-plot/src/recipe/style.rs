@@ -1,5 +1,8 @@
 //! A data-independent visual declaration, applied to an existing native owner.
 
+mod prose;
+pub(crate) use prose::ProseStyle;
+
 use std::path::{Path, PathBuf};
 
 use toml_edit::{InlineTable, Item, TableLike, Value};
@@ -69,10 +72,8 @@ pub(crate) fn capture_text(text: &Text) -> Value {
     text.appearance_only().encode()
 }
 
-const STYLE_TEXT_FIELDS: &[super::schema::Field] = &[
-    super::schema::optional::<crate::theme::TextTheme>("style"),
-    super::schema::optional::<crate::text::TextLayout>("layout"),
-];
+const STYLE_TEXT_FIELDS: &[super::schema::Field] =
+    &[super::text::BLOCK_STYLE, super::text::BLOCK_LAYOUT];
 pub(crate) fn text_schema(ctx: &mut super::schema::Schema) -> serde_json::Value {
     ctx.named("TextStyle", |ctx| {
         super::schema::record(ctx, STYLE_TEXT_FIELDS)
@@ -80,10 +81,10 @@ pub(crate) fn text_schema(ctx: &mut super::schema::Schema) -> serde_json::Value 
 }
 
 pub(crate) fn read_text(item: &Item) -> Result<Text> {
-    if super::schema::record_fields(item, STYLE_TEXT_FIELDS)?.is_empty() {
-        return Ok(Text::UNSET);
-    }
-    Text::decode(item, None)
+    super::text::read_block(
+        Text::UNSET,
+        super::schema::record_fields(item, STYLE_TEXT_FIELDS)?,
+    )
 }
 
 pub(crate) fn text_field(fields: &dyn TableLike, name: &str) -> Result<Text> {
@@ -120,7 +121,7 @@ pub(crate) fn project_text(
 ) -> Result<()> {
     for &name in names {
         if let Some(text) = source.get(name) {
-            target.insert(name, capture_text(&Text::decode(text, None)?));
+            ProseStyle::insert(target, name, &Text::decode(text, None)?)?;
         }
     }
     Ok(())

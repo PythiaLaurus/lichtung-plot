@@ -171,6 +171,150 @@ fn style_application_keeps_target_values_prose_units_windows_and_layer_geometry(
 }
 
 #[test]
+fn fragment_styles_follow_roles_without_transferring_formula_content() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        recipe::Recipe,
+        text::{MathBreaks, MathDirection, MathStyle},
+        TextRun, TextRunStyle, TextSyntax,
+    };
+    let ink = TextRunStyle::default()
+        .underline(false)
+        .color(Color::rgb(13, 25, 49));
+    let accent = TextRunStyle::default().relative_size(0.8)?.offset(1., 2.)?;
+    let formula = TextRun::Math(r"\private".into())
+        .math_macros([(r"\private", "123")])?
+        .style(ink.clone())
+        .alt_text("source leaf");
+    let source = Plot::line(series("old x", [1., 2., 3.]), series("old y", [1., 2., 3.]))
+        .title(
+            Text::runs(vec![TextRun::scripts("old base")
+                .superscript(formula)
+                .style(accent.clone())])
+            .alt_text("source block"),
+        )
+        .x_label(Text::runs(vec![
+            TextRun::Math("x".into()).style(ink.clone())
+        ]))
+        .y_label(Text::runs(vec![
+            TextRun::Math("z".into()).style(ink.clone())
+        ]))
+        .caption(Text::new("old caption").alignment(TextAlignment::Start));
+    let receiver = TextRun::Math(r"\target".into())
+        .math_macros([(r"\target", "456")])?
+        .math_direction(MathDirection::RightToLeft)
+        .math_style(MathStyle::Script)
+        .math_breaks(MathBreaks::Relations)
+        .alt_text("target leaf");
+    let heading = |run| {
+        TextRun::scripts("base")
+            .left_subscript("extra")
+            .superscript(run)
+            .alt_text("target group")
+    };
+    let title = |scripts| Text::runs(vec!["prefix".into(), scripts]).alt_text("target block");
+    let axis = Text::from_markup("rate $y$", TextSyntax::Mathtext)?.alt_text("axis");
+    let xml = "<math><mi>z</mi></math>";
+    let xml_axis = Text::from_markup(xml, TextSyntax::Mathml)?.alt_text("actual variable");
+    let target = Plot::line(series("x", [1., 2., 3.]), series("y", [4., 5., 6.]))
+        .title(title(heading(receiver.clone())))
+        .x_label(axis.clone())
+        .y_label(xml_axis)
+        .caption(axis.clone());
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("style.toml");
+    let direct = source.recipe_with_scope(&path, PlotRecipeScope::Style)?;
+    let document = std::fs::read_to_string(&path)?;
+    assert!(document.contains("scripts.superscript.math"));
+    for forbidden in [
+        "private",
+        "source leaf",
+        "source block",
+        "old base",
+        "old caption",
+        "macros",
+        "alt =",
+    ] {
+        assert!(!document.contains(forbidden), "{forbidden}");
+    }
+    let expected = title(heading(receiver.style(ink.clone())).style(accent));
+    let edited_axis = axis
+        .clone()
+        .replace_run([1], axis.parts()[1].clone().style(ink.clone()))?;
+    for recipe in [direct, Recipe::read(&path)?, source.get_recipe()?.style()?] {
+        assert!(recipe.bindings().is_empty());
+        let applied = target.clone().apply_style(&recipe)?;
+        assert_eq!(applied.get_title(), Some(&expected));
+        assert_eq!(applied.get_x_label(), Some(&edited_axis));
+        assert!(applied.get_x_label().unwrap().get_markup_source().is_none());
+        let y = applied.get_y_label().unwrap();
+        assert_eq!(y.get_markup_source(), None);
+        assert_eq!(y.get_alt_text(), Some("actual variable"));
+        assert_eq!(y.parts()[0].get_source(), Some(xml));
+        assert_eq!(y.parts()[0].get_syntax(), Some(TextSyntax::Mathml));
+        assert_eq!(y.parts()[0].get_style(), Some(&ink));
+        assert_eq!(
+            applied.get_caption(),
+            Some(&axis.clone().alignment(TextAlignment::Start))
+        );
+    }
+    assert!(target.get_x_label().unwrap().get_markup_span([1]).is_some());
+    Ok(())
+}
+
+#[test]
+fn fragment_style_rejects_non_unique_roles_and_preserves_unchanged_imports(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{TextRun, TextRunStyle, TextSyntax};
+    let import = Text::from_markup("**same**", TextSyntax::Markdown)?;
+    let source = Plot::drawing().title(import.clone().alignment(TextAlignment::End));
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("style.toml");
+    let style = source.recipe_with_scope(&path, PlotRecipeScope::Style)?;
+    let original = std::fs::read(&path)?;
+    let target = Plot::drawing().title(import.clone());
+    let applied = target.clone().apply_style(&style)?;
+    assert_eq!(
+        applied.get_title().unwrap().get_markup_source(),
+        import.get_markup_source()
+    );
+    let duplicate = Text::runs(vec![
+        import.parts()[0].clone(),
+        TextRun::span(vec!["other".into()]),
+    ]);
+    let ambiguous = Plot::drawing().title(duplicate);
+    for err in [
+        ambiguous
+            .recipe_with_scope(&path, PlotRecipeScope::Style)
+            .unwrap_err(),
+        ambiguous.get_recipe()?.style().unwrap_err(),
+        ambiguous.apply_style(&style).err().unwrap(),
+        Plot::drawing()
+            .title("same")
+            .apply_style(&style)
+            .err()
+            .unwrap(),
+    ] {
+        let message = err.to_string();
+        assert!(
+            message.contains("title") && message.contains("fragments.span"),
+            "{message}"
+        );
+    }
+    assert_eq!(std::fs::read(&path)?, original);
+    let replacement = TextRunStyle::default().underline(true);
+    let different = Plot::drawing().title(Text::runs(vec![
+        TextRun::span(vec!["old".into()]).style(replacement.clone())
+    ]));
+    let applied = target.apply_style(&different.get_recipe()?.style()?)?;
+    let title = applied.get_title().unwrap();
+    assert_eq!(title.parts()[0].get_style(), Some(&replacement));
+    assert_eq!(title.parts()[0].children(), import.parts()[0].children());
+    assert_eq!(title.get_markup_source(), None);
+    Ok(())
+}
+
+#[test]
 fn style_uses_the_target_opacity_values_and_rejects_unrelated_domains() {
     let source = Plot::scatter(series("x", [1., 2., 3.]), series("y", [1., 3., 2.]))
         .point_alpha(AlphaEncoding::observations(
@@ -389,11 +533,18 @@ fn canvas_style_preserves_actual_fixed_frames_and_borrowed_native_content() {
         composition::{ImageAsset, ObjectFit, ObjectPosition, PanelImage, Placement},
         layout::{ReservedSlot, TextPanel},
     };
+    let decorated = |value: &str| {
+        Text::runs(vec![lichtung_plot::TextRun::from(value)
+            .style(lichtung_plot::TextRunStyle::default().underline(true))])
+    };
     let image=ImageAsset::from_svg_bytes(b"<svg xmlns='http://www.w3.org/2000/svg' width='24' height='12'><rect width='24' height='12' fill='red'/></svg>").unwrap();
     let line = || Plot::line(series("x", [1., 2., 3.]), series("y", [2., 3., 4.])).size(700, 400);
     let source = Canvas::grid(2, 2)
         .unwrap()
         .theme(Theme::science())
+        .subtitle(decorated("Winter"))
+        .column_header(0, 2, decorated("Before"))
+        .unwrap()
         .panel(
             0,
             0,
@@ -408,7 +559,7 @@ fn canvas_style_preserves_actual_fixed_frames_and_borrowed_native_content() {
             0,
             TextPanel::new(
                 title("January", 16., Color::rgb(180, 20, 20)),
-                "January notes",
+                decorated("January notes"),
             )
             .unwrap(),
         )
@@ -431,6 +582,9 @@ fn canvas_style_preserves_actual_fixed_frames_and_borrowed_native_content() {
     let target = Canvas::grid(2, 2)
         .unwrap()
         .theme(Theme::chi())
+        .subtitle("Spring")
+        .column_header(0, 2, "After")
+        .unwrap()
         .size(1200, 800)
         .panel(
             0,
@@ -457,6 +611,9 @@ fn canvas_style_preserves_actual_fixed_frames_and_borrowed_native_content() {
     let expected = Canvas::grid(2, 2)
         .unwrap()
         .theme(Theme::science())
+        .subtitle(decorated("Spring"))
+        .column_header(0, 2, decorated("After"))
+        .unwrap()
         .size(1200, 800)
         .panel(
             0,
@@ -473,7 +630,7 @@ fn canvas_style_preserves_actual_fixed_frames_and_borrowed_native_content() {
             0,
             TextPanel::new(
                 title("February", 16., Color::rgb(180, 20, 20)),
-                "February notes",
+                decorated("February notes"),
             )
             .unwrap(),
         )

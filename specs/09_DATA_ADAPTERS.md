@@ -1052,6 +1052,41 @@ Bound opacity styles use the receiving encoding's original values and
 selector relationship, with the declared mapping reapplied to that domain.
 A scalar style cannot take the place of a bound value source.
 
+#### Structured text appearance
+
+Plot and Canvas `title`, `subtitle` and `caption`, Plot `x_label`, `y_label`,
+`color_label` and `raincloud_hue_label`, Canvas header and row-title `text`,
+and TextPanel `title` and `body` accept a `fragments` table alongside the
+existing block `style` and `layout`. Use the same declaration for direct Style
+capture and projection from Full. For example, within a Plot style:
+
+```toml
+title = { fragments = { "scripts.superscript.math" = { color = "#18508C" } } }
+```
+
+Each quoted key is a complete structural path from this Text's root, ending
+at an actual `plain`, `math`, `span`, `subscript`, `superscript` or `scripts`
+run. Descend through a span or unary script by appending the child's kind.
+For paired `scripts`, insert the actual slot name (`base`, `left_subscript`,
+`left_superscript`, `subscript` or `superscript`) before the child's kind.
+The example styles a superscript formula even if other script slots differ.
+The path is a single key; it adds no nested TOML container per ancestor.
+
+Capture only explicit local `TextRunStyle` requests. A referenced path must
+identify exactly one run on the source and on the receiver, counting unstyled
+siblings too. Neither wording nor order resolves ambiguity. Match the owner
+first, including named panels and header start/span. Reject missing or
+ambiguous roles with their path before committing any changes.
+
+Replace the local style at each matched run and leave all other runs alone.
+An omitted fragment table makes no inline changes. The receiver keeps its
+text, alt descriptions, independent formula sources, syntax, direction,
+level, break policy and macros. These are not style fields. An actual inline
+change invalidates whole-input markup and its spans; equal local requests
+or changes limited to block style/layout retain the import.
+
+#### Numeric presentation and application
+
 Numeric presentation preserves the receiving literal unit and authored
 explanation. Explicit color domains and centers require a compatible literal
 unit reference; the style engine does not infer conversions from display

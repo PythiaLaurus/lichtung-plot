@@ -611,6 +611,21 @@ fn full_text_limits_nesting_before_publishing() -> lichtung_plot::Result<()> {
     panel(73)?.recipe(&canvas_path)?;
     Recipe::read(&canvas_path)?.build()?;
     assert!(panel(74)?.recipe(&path).is_err());
+    // The same role path is a single flat Style key, regardless of tree depth.
+    let deep = Plot::drawing().title(nested(
+        10_000,
+        TextRun::from("x").style(TextRunStyle::default().underline(true)),
+    ));
+    deep.recipe_with_scope(&canvas_path, lichtung_plot::recipe::PlotRecipeScope::Style)?;
+    let target = Plot::drawing().title(nested(10_000, "y".into()));
+    let applied = target.apply_style(&canvas_path)?;
+    assert_eq!(
+        applied.get_title(),
+        Some(&nested(
+            10_000,
+            TextRun::from("y").style(TextRunStyle::default().underline(true))
+        ))
+    );
     let error = plot
         .clone()
         .title(nested(10_000, "x".into()))

@@ -132,7 +132,7 @@ impl SourceAppearance {
         let (name, value) = match source {
             Source::Plot(plot) => ("plot", plot.capture_style(false)?),
             Source::Canvas(canvas) => ("canvas", canvas.capture_style(false)?),
-            Source::Text(text) => ("text", TextPanelStyle::capture(text)),
+            Source::Text(text) => ("text", TextPanelStyle::capture(text)?),
             Source::Fixed(source) => (
                 if source.is_frozen() {
                     "frozen"
@@ -152,7 +152,7 @@ impl SourceAppearance {
         match (self, &mut source.0) {
             (Self::Plot(style), Source::Plot(plot)) => style.apply(plot)?,
             (Self::Canvas(style), Source::Canvas(canvas)) => style.apply(canvas)?,
-            (Self::Text(style), Source::Text(text)) => style.apply(text),
+            (Self::Text(style), Source::Text(text)) => style.apply(text)?,
             (Self::Fixed { frozen }, Source::Fixed(target)) if frozen == target.is_frozen() => {
                 return Ok(())
             }
@@ -235,7 +235,7 @@ pub(crate) fn project_placement(item: &Item) -> Result<Value> {
     } else if let Some(text) = source.get("text") {
         style.insert(
             "text",
-            TextPanelStyle::capture(&crate::layout::TextPanel::decode(text, None)?),
+            TextPanelStyle::capture(&crate::layout::TextPanel::decode(text, None)?)?,
         );
     } else if let Some(kind) = ["asset", "frozen", "drawn"]
         .into_iter()

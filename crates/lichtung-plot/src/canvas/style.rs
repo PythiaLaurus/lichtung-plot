@@ -10,11 +10,11 @@ use crate::{
     operation::{self, OperationOptions},
     recipe::{
         codec::{array_items, field, invalid, table, Codec},
-        style::{capture_text, is_style, style_theme, text_field},
+        style::{is_style, style_theme, ProseStyle},
         StyleSource,
     },
     text::{TextAlignment, TextLayout},
-    Result, Text, Theme,
+    Result, Theme,
 };
 
 use crate::recipe::schema::{self as grammar, Schema};
@@ -25,8 +25,8 @@ use super::{
 };
 
 const TEXT_PANEL_STYLE: &[grammar::Field] = &[
-    grammar::custom("title", false, crate::recipe::style::text_schema),
-    grammar::custom("body", false, crate::recipe::style::text_schema),
+    grammar::optional::<ProseStyle>("title"),
+    grammar::optional::<ProseStyle>("body"),
 ];
 
 const PANEL_STYLE_FIELDS: &[grammar::Field] = &[
@@ -44,7 +44,7 @@ const PANEL_STYLE_FIELDS: &[grammar::Field] = &[
 const STYLE_HEADER: &[grammar::Field] = &[
     grammar::mandatory::<usize>("start"),
     grammar::optional::<usize>("span"),
-    grammar::custom("text", false, crate::recipe::style::text_schema),
+    grammar::optional::<ProseStyle>("text"),
 ];
 
 pub(crate) fn text_panel_schema(ctx: &mut Schema) -> serde_json::Value {
@@ -89,28 +89,28 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
 }
 
 pub(crate) struct TextPanelStyle {
-    title: Text,
-    body: Text,
+    title: ProseStyle,
+    body: ProseStyle,
 }
 impl TextPanelStyle {
     pub(crate) fn read(item: &Item) -> Result<Self> {
         let fields = grammar::record_fields(item, TEXT_PANEL_STYLE)?;
         Ok(Self {
-            title: text_field(fields, "title")?,
-            body: text_field(fields, "body")?,
+            title: ProseStyle::read(fields, "title")?,
+            body: ProseStyle::read(fields, "body")?,
         })
     }
 
-    pub(crate) fn capture(panel: &TextPanel) -> Value {
+    pub(crate) fn capture(panel: &TextPanel) -> Result<Value> {
         let mut fields = InlineTable::new();
-        fields.insert("title", capture_text(&panel.title));
-        fields.insert("body", capture_text(&panel.body));
-        fields.into()
+        ProseStyle::insert(&mut fields, "title", &panel.title)?;
+        ProseStyle::insert(&mut fields, "body", &panel.body)?;
+        Ok(fields.into())
     }
 
-    pub(crate) fn apply(self, target: &mut TextPanel) {
-        target.title.apply_appearance(self.title);
-        target.body.apply_appearance(self.body);
+    pub(crate) fn apply(self, target: &mut TextPanel) -> Result<()> {
+        self.title.apply(&mut target.title, "title")?;
+        self.body.apply(&mut target.body, "body")
     }
 }
 
@@ -161,7 +161,9 @@ impl PanelStyle {
                 &format!("{path}.plot"),
                 false,
             )?)),
-            "text" => PanelAppearance::Text(TextPanelStyle::read(item)?),
+            "text" => PanelAppearance::Text(
+                TextPanelStyle::read(item).map_err(|e| e.with_prefix(&format!("{path}.text")))?,
+            ),
             "asset" | "frozen" => {
                 PanelAppearance::Fixed(FixedAppearance::read(item, kind == "frozen")?)
             }
@@ -174,21 +176,26 @@ impl PanelStyle {
 struct HeaderStyle {
     start: usize,
     span: usize,
-    text: Text,
+    text: ProseStyle,
 }
 
-fn capture_headers(headers: &[CanvasHeader]) -> Value {
+fn capture_headers(headers: &[CanvasHeader], name: &str) -> Result<Value> {
     let values: toml_edit::Array = headers
         .iter()
         .map(|header| {
             let mut fields = InlineTable::new();
             fields.insert("start", header.start.encode());
             fields.insert("span", header.span.encode());
-            fields.insert("text", capture_text(&header.text));
-            Value::from(fields)
+            ProseStyle::insert(&mut fields, "text", &header.text).map_err(|e| {
+                e.with_prefix(&format!(
+                    "{name}[start={},span={}]",
+                    header.start, header.span
+                ))
+            })?;
+            Ok(Value::from(fields))
         })
-        .collect();
-    values.into()
+        .collect::<Result<_>>()?;
+    Ok(values.into())
 }
 
 fn read_headers(fields: &dyn TableLike, name: &str) -> Result<Vec<HeaderStyle>> {
@@ -213,7 +220,8 @@ fn read_headers(fields: &dyn TableLike, name: &str) -> Result<Vec<HeaderStyle>> 
             Ok(HeaderStyle {
                 start,
                 span,
-                text: text_field(fields, "text")?,
+                text: ProseStyle::read(fields, "text")
+                    .map_err(|e| e.with_prefix(&format!("{name}[start={start},span={span}]")))?,
             })
         })
         .collect()
@@ -230,7 +238,10 @@ fn apply_headers(styles: Vec<HeaderStyle>, targets: &mut [CanvasHeader], name: &
                     style.start, style.span
                 ))
             })?;
-        target.text.apply_appearance(style.text);
+        style.text.apply(
+            &mut target.text,
+            &format!("{name}[start={},span={}].text", style.start, style.span),
+        )?;
     }
     Ok(())
 }
@@ -245,9 +256,9 @@ pub(crate) struct CanvasStyle {
 }
 
 fn read_config(fields: &dyn TableLike) -> Result<CanvasStyleEdit> {
-    let title = text_field(fields, "title")?;
-    let subtitle = text_field(fields, "subtitle")?;
-    let caption = text_field(fields, "caption")?;
+    let title = ProseStyle::read(fields, "title")?;
+    let subtitle = ProseStyle::read(fields, "subtitle")?;
+    let caption = ProseStyle::read(fields, "caption")?;
     let legend = field(fields, "legend_policy", Some(CanvasLegendPolicy::PerPlot))?;
     let composition = field(
         fields,
@@ -268,9 +279,9 @@ fn read_config(fields: &dyn TableLike) -> Result<CanvasStyleEdit> {
     let columns = read_headers(fields, "column_headers")?;
     let titles = read_headers(fields, "row_titles")?;
     Ok(Box::new(move |canvas| {
-        canvas.title.apply_appearance(title);
-        canvas.subtitle.apply_appearance(subtitle);
-        canvas.caption.apply_appearance(caption);
+        title.apply(&mut canvas.title, "title")?;
+        subtitle.apply(&mut canvas.subtitle, "subtitle")?;
+        caption.apply(&mut canvas.caption, "caption")?;
         canvas.legend_policy = legend;
         canvas.legend_composition = composition;
         canvas.panel_title_alignment = panel_title;
@@ -285,9 +296,9 @@ fn read_config(fields: &dyn TableLike) -> Result<CanvasStyleEdit> {
 const FIELDS: &[grammar::Field] = &[
     grammar::custom("scope", true, |_| grammar::literal("style")),
     grammar::optional::<Theme>("theme"),
-    grammar::custom("title", false, crate::recipe::style::text_schema),
-    grammar::custom("subtitle", false, crate::recipe::style::text_schema),
-    grammar::custom("caption", false, crate::recipe::style::text_schema),
+    grammar::optional::<ProseStyle>("title"),
+    grammar::optional::<ProseStyle>("subtitle"),
+    grammar::optional::<ProseStyle>("caption"),
     grammar::optional::<CanvasLegendPolicy>("legend_policy"),
     grammar::optional::<LegendComposition>("legend_composition"),
     grammar::optional::<Option<TextAlignment>>("panel_title_alignment"),
@@ -408,11 +419,15 @@ impl CanvasStyle {
                 .ok_or_else(|| invalid("missing Canvas style target"))?;
             match (panel.content, target) {
                 (PanelAppearance::Plot(style), Payload::Plot(plot)) => {
-                    style.apply(plot)?;
+                    style
+                        .apply(plot)
+                        .map_err(|e| e.with_prefix(&format!("{:?}.plot", panel.address)))?;
                     placements.set_content_origin(index, None);
                 }
                 (PanelAppearance::Text(style), Payload::Text(text)) => {
-                    style.apply(text);
+                    style
+                        .apply(text)
+                        .map_err(|e| e.with_prefix(&format!("{:?}.text", panel.address)))?;
                     placements.set_content_origin(index, None);
                 }
                 (PanelAppearance::Fixed(style), Payload::Fixed(fixed)) => style.apply(fixed)?,
@@ -456,12 +471,13 @@ impl Canvas {
         if let Some(theme) = theme {
             fields.insert("theme", theme.encode());
         }
-        self.capture_style_config(&mut fields);
+        self.capture_style_config(&mut fields)?;
         let mut panels = toml_edit::Array::new();
-        for slot in self
+        for (ordinal, slot) in self
             .placements
             .slots()
             .filter(super::placement::PanelSlot::is_filled)
+            .enumerate()
         {
             operation::check()?;
             let mut fields = InlineTable::new();
@@ -476,8 +492,16 @@ impl Canvas {
                 .payload(index)
                 .expect("actual populated owner")
             {
-                Payload::Plot(plot) => ("plot", plot.capture_style(false)?),
-                Payload::Text(text) => ("text", TextPanelStyle::capture(text)),
+                Payload::Plot(plot) => (
+                    "plot",
+                    plot.capture_style(false)
+                        .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].plot")))?,
+                ),
+                Payload::Text(text) => (
+                    "text",
+                    TextPanelStyle::capture(text)
+                        .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].text")))?,
+                ),
                 Payload::Fixed(fixed) => (
                     if fixed.is_frozen() { "frozen" } else { "asset" },
                     FixedAppearance::capture(fixed),
@@ -492,23 +516,24 @@ impl Canvas {
             let placements = self
                 .slot_placements
                 .iter()
-                .map(PlacementStyle::capture)
+                .enumerate()
+                .map(|(index, placement)| {
+                    PlacementStyle::capture(placement)
+                        .map_err(|e| e.with_prefix(&format!("slot_placements[{index}]")))
+                })
                 .collect::<Result<toml_edit::Array>>()?;
             fields.insert("slot_placements", placements.into());
         }
         Ok(fields.into())
     }
 
-    fn capture_style_config(&self, fields: &mut InlineTable) {
+    fn capture_style_config(&self, fields: &mut InlineTable) -> Result<()> {
         for (name, text) in [
             ("title", &self.title),
             ("subtitle", &self.subtitle),
             ("caption", &self.caption),
         ] {
-            let appearance = text.appearance_only();
-            if appearance != Text::UNSET {
-                fields.insert(name, appearance.encode());
-            }
+            ProseStyle::insert(fields, name, text)?;
         }
         fields.insert("legend_policy", self.legend_policy.encode());
         fields.insert("legend_composition", self.legend_composition.encode());
@@ -536,9 +561,10 @@ impl Canvas {
             ("row_titles", &self.row_titles),
         ] {
             if !headers.is_empty() {
-                fields.insert(name, capture_headers(headers));
+                fields.insert(name, capture_headers(headers, name)?);
             }
         }
+        Ok(())
     }
 
     /// Apply compatible visual requests to this Canvas and its actual child owners.
@@ -598,7 +624,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
     for name in ["row_headers", "column_headers", "row_titles"] {
         if let Some(item) = source.get(name) {
             let headers = Vec::<CanvasHeader>::decode(item, None)?;
-            style.insert(name, capture_headers(&headers));
+            style.insert(name, capture_headers(&headers, name)?);
         }
     }
     project_contents(source, &mut style)?;
@@ -619,7 +645,10 @@ fn project_contents(source: &dyn TableLike, style: &mut InlineTable) -> Result<(
                 .iter()
                 .any(|name| source.contains_key(name))
             {
-                placements.push(crate::composition::style::project_placement(item)?);
+                placements.push(
+                    crate::composition::style::project_placement(item)
+                        .map_err(|e| e.with_prefix(&format!("panels[{index}]")))?,
+                );
                 continue;
             }
             if source.contains_key("reserve")
@@ -632,12 +661,14 @@ fn project_contents(source: &dyn TableLike, style: &mut InlineTable) -> Result<(
             if let Some(plot) = source.get("plot") {
                 style.insert(
                     "plot",
-                    crate::builder::recipe::style::project(plot, None, false)?,
+                    crate::builder::recipe::style::project(plot, None, false)
+                        .map_err(|e| e.with_prefix(&format!("panels[{index}].plot")))?,
                 );
             } else if let Some(text) = source.get("text") {
                 style.insert(
                     "text",
-                    TextPanelStyle::capture(&TextPanel::decode(text, None)?),
+                    TextPanelStyle::capture(&TextPanel::decode(text, None)?)
+                        .map_err(|e| e.with_prefix(&format!("panels[{index}].text")))?,
                 );
             } else if let Some(kind) = ["asset", "frozen", "drawn"]
                 .into_iter()
