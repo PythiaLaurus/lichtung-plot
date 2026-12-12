@@ -516,6 +516,81 @@ pub(crate) fn horizontal_gutter_preference(
     ))
 }
 
+/// An unbreakable x tick can consume the entire preferred body width.
+/// The low/mid/high y probe may omit a wider fractional label. Compose
+/// the hard body with the built-in locator's band at the preferred span,
+/// independently of the ordinary soft width. Never preview user callbacks.
+fn exact_tick_frame_width(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    preferred: (f64, f64),
+    hard_width: f64,
+    right: f64,
+) -> Result<f64, Error> {
+    use crate::layout::{Axis, AxisSide, Projection};
+    use crate::orchestrator::assignment::{seed_domain, AssignedAxisRef};
+
+    let plot = registered.source;
+    if !matches!(
+        super::InteriorRoute::classify(plot.kind()),
+        super::InteriorRoute::StandardCoordinate(_)
+    ) {
+        return Ok(0.);
+    }
+    let (x, visible) = registered.effective_ticks(0);
+    if !visible || !x.has_exact() || theme.tick_text_appearance(AxisSide::Bottom).hidden() {
+        return Ok(0.);
+    }
+    let (y, visible) = registered.effective_ticks(1);
+    let axes = registered.axes.coordinate().expect("standard coordinates");
+    let base = axes.axis(plot, 1);
+    let tick = theme.tick_text_appearance(AxisSide::Left);
+    // Data-relative directions need the assigned scientific transform.
+    let needs_projection = |layout: &crate::text::TextLayout| {
+        layout
+            .get_orientation()
+            .is_some_and(|o| o.get_data_direction().is_some())
+    };
+    if !visible
+        || y.has_exact()
+        || y.format.is_some()
+        || !y.generation.is_automatic()
+        || base.source.temporal.is_some()
+        || axes.categories(1).is_some()
+        || y.scale.is_nonlinear()
+        || !y.breaks.is_empty()
+        || tick.hidden()
+        || tick.layout.is_some_and(needs_projection)
+        || axes
+            .label(1)
+            .and_then(crate::Text::get_layout)
+            .is_some_and(needs_projection)
+    {
+        return Ok(0.);
+    }
+    let domain = seed_domain(base.source);
+    let assigned = AssignedAxisRef {
+        base,
+        domain: &domain,
+    };
+    let [xr, yr] = axes.ranges();
+    let projection = Projection::new(xr, yr, (0., preferred.0, 0., preferred.1));
+    let measured = Axis::automatic_y_gutter(
+        &projection,
+        axes.copy_label(1)?,
+        assigned.automatic_tick_frame(theme.axes.get_frame()),
+        theme,
+    );
+    let gutter = match fit::outcome(measured)? {
+        fit::FitOutcome::Measured(value) => value,
+        fit::FitOutcome::Miss(_) => return Ok(0.),
+    };
+    // Root axis reserves round each edge outwards after adding clearance.
+    let left =
+        crate::theme::composition::hard(&theme.panel_edge_lengths()?.left.add_pixels(gutter)?)?;
+    Ok(hard_width + left.ceil() + right.ceil())
+}
+
 /// Measure natural outer height after width selection, under consumed root feedback.
 #[expect(
     clippy::too_many_lines,
@@ -572,11 +647,13 @@ pub(crate) fn plot_size(
         };
     let horizontal = guide.as_ref().is_some_and(GuidedPreference::horizontal);
     let width = requested.select_width(if requested_width.is_none() {
+        let preferred_frame = preference.0 + initial_left + initial_right;
+        let hard_frame =
+            exact_tick_frame_width(occurrence, theme, preference, hard.0, initial_right)?;
         outer_width(
             plot,
             theme,
-            preference.0,
-            (initial_left, initial_right),
+            preferred_frame.max(hard_frame),
             guide_width,
             horizontal,
         )?
@@ -655,13 +732,11 @@ pub(crate) fn plot_size(
 fn outer_width(
     plot: &PlotDescription,
     theme: &crate::text::TextRequestContext<'_, '_>,
-    body: f64,
-    gutters: (f64, f64),
+    frame: f64,
     guide: f64,
     horizontal: bool,
 ) -> Result<f64, Error> {
-    let mut width = theme
-        .root_outer_width(body + gutters.0 + gutters.1 + if horizontal { 0.0 } else { guide })?;
+    let mut width = theme.root_outer_width(frame + if horizontal { 0.0 } else { guide })?;
     if horizontal {
         width = width.max(theme.root_outer_width(guide)?);
     }

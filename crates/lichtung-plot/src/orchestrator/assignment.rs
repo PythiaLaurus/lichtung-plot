@@ -856,7 +856,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
     }
 }
 
-fn seed_domain(
+pub(crate) fn seed_domain(
     source: &crate::orchestrator::registration::PreparedAxisSource,
 ) -> AxisDomainAssignment {
     AxisDomainAssignment {

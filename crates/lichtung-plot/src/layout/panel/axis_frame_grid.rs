@@ -813,6 +813,38 @@ impl Axis {
         Ok(labels)
     }
 
+    /// Measure the built-in vertical source at the natural scientific span.
+    /// This is a gutter preference only: assigned panels select their own ticks.
+    pub(crate) fn automatic_y_gutter(
+        projection: &Projection,
+        title: Option<crate::Text>,
+        frame: Option<&crate::theme::FrameTheme>,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+    ) -> Result<f64, PlanError> {
+        let side = AxisSide::Left;
+        let scope = &fit::ROOT_SCOPE;
+        let ticks = super::numeric_tick_plan(
+            projection.y_range(),
+            crate::coordinates::TickGeneration::automatic(),
+            false,
+            projection,
+            side,
+            theme,
+            None,
+            scope,
+            frame,
+        )?;
+        let mut axis = Layout::envelope(projection.panel_box()).y_axis;
+        axis.label = title;
+        axis.ticks = ticks.ticks;
+        axis.source = ticks.source;
+        axis.numeric = ticks.numeric;
+        let standard = super::CoordinateLayoutInputs::new(theme)?;
+        Ok(axis
+            .measure(projection, side, theme, &standard, scope)?
+            .gutter)
+    }
+
     fn vertical_label_width(
         &self,
         panel: crate::layout::PixelRect,

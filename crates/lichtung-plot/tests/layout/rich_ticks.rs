@@ -264,22 +264,65 @@ fn local_edits_replace_the_complete_tick_source_before_font_admission() -> Resul
 }
 
 #[test]
-fn exact_tick_intrinsics_and_auto_rotation_use_the_authored_run_metrics() -> Result<()> {
-    use lichtung_plot::{text::TextOrientation, TextRunStyle, TextSyntax};
+fn wide_exact_tick_reserves_the_automatic_y_band_before_width_selection() -> Result<()> {
+    use lichtung_plot::TextRunStyle;
+    let content = "W".repeat(34);
     let wide = Text::runs(vec![
-        TextRun::from("W".repeat(34)).style(TextRunStyle::default().font_size(26.)?)
+        TextRun::from(content.clone()).style(TextRunStyle::default().font_size(26.)?)
     ])
     .alt_text("wide tick");
-    let plot = scatter()
-        .x_ticks(vec![(1., wide)])
-        .y_ticks(vec![(1., ratio())]);
-    assert!(svg(&plot.render()?)?.contains("aria-label=\"wide tick\""));
-    assert!(plot
-        .width(320)
-        .render()
-        .unwrap_err()
-        .to_string()
-        .contains("layout fit"));
+    let required = wide.measure()?.width();
+    let plot = scatter().x_ticks(vec![(1., wide.clone())]);
+    let manual = plot
+        .clone()
+        .y_ticks(vec![AxisTick::new(1., "1")])
+        .render()?;
+    assert!(svg(&manual)?.contains("aria-label=\"wide tick\""));
+    for x in [1., 1.5] {
+        let plot = scatter().x_ticks(vec![(x, wide.clone())]);
+        let out = plot.render()?;
+        let display = svg(&out)?;
+        let doc = roxmltree::Document::parse(&display).unwrap();
+        let label = doc
+            .descendants()
+            .find(|node| node.attribute("aria-label") == Some("wide tick"))
+            .unwrap();
+        let run = label
+            .descendants()
+            .find(|n| n.has_tag_name("text"))
+            .unwrap();
+        assert_eq!(run.text(), Some(content.as_str()));
+        let size = run.attribute("font-size").unwrap().parse::<f64>().unwrap();
+        assert_eq!(size.to_bits(), 26_f64.to_bits());
+        // The automatic quarter steps require wider labels than 0, 1.5, 3.
+        // Coarsening the locator would hide the original failure.
+        assert!(doc
+            .descendants()
+            .any(|n| n.has_tag_name("text") && n.text() == Some("0.25")));
+        let panel = out
+            .layout_report()?
+            .rect(&RectRef::plot_area(PanelPath::root()))?;
+        assert!(out.width() > manual.width());
+        assert!(panel.width() >= required);
+    }
+    for bounded in [plot.clone().max_width(900), plot.width(320)] {
+        let error = bounded.render().unwrap_err();
+        assert!(error.to_string().contains("layout fit"), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn short_exact_tick_keeps_the_ordinary_natural_width() -> Result<()> {
+    let ordinary = scatter().render()?;
+    let exact = scatter().x_ticks(vec![(1., ratio())]).render()?;
+    assert_eq!(exact.width().to_bits(), ordinary.width().to_bits());
+    Ok(())
+}
+
+#[test]
+fn auto_rotation_uses_the_authored_tick_metrics() -> Result<()> {
+    use lichtung_plot::{text::TextOrientation, TextSyntax};
     let layout = TextLayout::default()
         .wrapping(TextWrapping::NoSoftWrap)
         .orientation(TextOrientation::automatic_ticks(vec![
