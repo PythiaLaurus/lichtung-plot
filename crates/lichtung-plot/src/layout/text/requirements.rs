@@ -1481,10 +1481,6 @@ pub(crate) fn push_deferred_body<'a, 'b>(
     Ok(())
 }
 
-#[expect(
-    clippy::similar_names,
-    reason = "independent x and y limit filters are part of the Canvas shared-range contract"
-)]
 impl PreparedTextRequirement {
     pub(crate) fn push_authored<'a>(
         requirements: &mut Vec<PreparedTextRequirement>,

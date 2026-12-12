@@ -965,9 +965,20 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         content: impl Into<crate::elements::ElementSnapshot>,
     ) -> crate::Result<Self> {
+        let content = content.into();
+        if self.description.kind() == crate::plots::PlotKind::Line {
+            if let crate::elements::ElementSnapshot::Layer(crate::elements::Layer {
+                declaration: crate::elements::LayerDeclaration::Points(snapshot),
+                ..
+            }) = content
+            {
+                let layer = snapshot.attach(&mut self.description);
+                self.description.push_point_layer(layer);
+                return Ok(self);
+            }
+        }
         let ordinal = self.description.added_layers_spec().len();
         let item = content
-            .into()
             .into_added_layer_content(ordinal)?
             .with_fresh_identity();
         self.description.push_added_content(item)?;

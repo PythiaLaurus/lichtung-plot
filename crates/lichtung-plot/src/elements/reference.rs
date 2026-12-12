@@ -250,10 +250,29 @@ pub struct Layer {
     pub(crate) reference: ElementRef,
 }
 
+/// An independent point layer closes over its own edits, not over its host.
+#[derive(Clone)]
+pub(crate) struct PointLayerSnapshot {
+    pub(crate) layer: super::PointLayer,
+    pub(crate) overrides: Vec<(super::model::OverrideKey, super::model::LocalEditRecord)>,
+}
+
+impl PointLayerSnapshot {
+    pub(crate) fn attach(mut self, host: &mut PlotDescription) -> super::PointLayer {
+        self.layer.identity = InstanceId::new();
+        let map = &mut host.payload_mut().element_overrides;
+        for (mut key, record) in self.overrides {
+            key.instance = self.layer.identity.clone();
+            map.insert(key, record);
+        }
+        self.layer
+    }
+}
+
 #[derive(Clone)]
 pub(crate) enum LayerDeclaration {
     Primary(PlotDescription),
-    Points(crate::elements::PointLayer),
+    Points(PointLayerSnapshot),
     BarPoints(crate::elements::BarPointLayer),
     Authored(Box<super::AuthoredLayer>),
 }
@@ -663,7 +682,8 @@ impl Layer {
                 )
                 .into(),
             )),
-            LayerDeclaration::Points(pl) => {
+            LayerDeclaration::Points(snapshot) => {
+                let pl = snapshot.layer;
                 let mut pt = super::Element::point();
                 if let Some(col) = pl.color {
                     let c = match pl.alpha {
@@ -702,7 +722,7 @@ impl Layer {
     /// Original observation-label options on an independent PointLayer.
     pub fn get_point_labels(&self) -> Option<&super::PointLabels> {
         match &self.declaration {
-            LayerDeclaration::Points(layer) => layer.get_point_labels(),
+            LayerDeclaration::Points(snapshot) => snapshot.layer.get_point_labels(),
             _ => None,
         }
     }
@@ -728,8 +748,8 @@ impl Layer {
         let owner = self.reference.declaration();
         match &self.declaration {
             LayerDeclaration::Primary(description) => description.primary_layer_data(&owner),
-            LayerDeclaration::Points(layer) => {
-                crate::builder::data_access::point_layer_data(layer, &owner)
+            LayerDeclaration::Points(snapshot) => {
+                crate::builder::data_access::point_layer_data(&snapshot.layer, &owner)
             }
             LayerDeclaration::BarPoints(layer) => {
                 crate::builder::data_access::bar_point_layer_data(layer, &owner)

@@ -802,6 +802,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
         }
         if let Some((_, id)) = &tag.auxiliary_layer {
             let rec = aux_layer_override(self.source, id, tag.row_slot, tag.group_key.as_ref());
+            if tag.row_slot.is_some() && self.source.kind == crate::spec::PlotKind::Line {
+                // Supplemental text has already been shaped and positioned. Its
+                // overrides (including rotation) do not belong to the marker.
+                return (rec.visible == Some(false)).then_some(rec);
+            }
             return (!rec.is_empty()).then_some(rec);
         }
         let facet_panel = self.ctx.is_facet_panel.then_some(&self.ctx.panel_path);

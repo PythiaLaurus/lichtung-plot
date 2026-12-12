@@ -117,3 +117,38 @@ fn overlaid_line_keeps_supplemental_labels_in_the_shared_frame_and_frozen_layer(
         .contains("aria-label=\"supplemental\""));
     Ok(())
 }
+
+#[test]
+fn reattaching_a_layer_rebases_its_edits_without_converting_labels_to_authored_text() -> Result<()>
+{
+    use crate::elements::ElementEdit;
+    let source = line().point_layer(
+        layer()
+            .alpha(0.4)?
+            .labels_at(["a", "b", "c"], PointLabels::default().alpha(0.7)?)?,
+    );
+    let root = reference(&source)?;
+    let source = source.edit_elements(
+        [root.row_slot(2)],
+        [ElementEdit::text("edited"), ElementEdit::font_size(19.)?],
+    )?;
+    let host = line()
+        .point_layer(layer())
+        .add(source.read_element(&root)?)?;
+    let new = host.element_ref(ElementQuery::root().slot(LayerSlot::Added(1)))?;
+    assert_eq!(
+        host.read_element(&new)?.category(DataRole::Labels)?.get(2),
+        Some(Some("c"))
+    );
+    let bytes = host
+        .render()?
+        .encode(crate::output::Format::svg().preserve_text(true))?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    let run = doc
+        .descendants()
+        .find(|n| n.has_tag_name("text") && n.text() == Some("edited"))
+        .unwrap();
+    assert_eq!(run.attribute("fill-opacity"), Some("0.7"));
+    assert_eq!(run.attribute("font-size"), Some("19"));
+    Ok(())
+}

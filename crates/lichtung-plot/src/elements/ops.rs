@@ -1915,18 +1915,7 @@ fn primary_child_record(
 
     if role == ElementRole::DataLabel {
         if let Some(labels) = &p.point_labels {
-            if rec.text_style.is_none() && rec.text_color.is_none() {
-                rec.text_color = labels.options.get_color().map(ColorChannel::Fixed);
-            }
-            if rec.text_alpha.is_none() {
-                rec.text_alpha = labels
-                    .options
-                    .get_alpha()
-                    .map(|a| AlphaEncoding::fixed(a).expect("checked label alpha"));
-            }
-            if rec.text_layout.is_none() {
-                rec.text_layout = labels.options.get_layout().cloned();
-            }
+            apply_label_defaults(&mut rec, &labels.options);
         }
     }
 
@@ -2159,13 +2148,26 @@ fn copy_field(dst: &mut LocalEditRecord, src: &LocalEditRecord, field: ElementEd
     }
 }
 
+fn apply_label_defaults(rec: &mut LocalEditRecord, options: &super::PointLabels) {
+    if rec.text_style.is_none() && rec.text_color.is_none() {
+        rec.text_color = options.get_color().map(ColorChannel::Fixed);
+    }
+    if rec.text_alpha.is_none() {
+        rec.text_alpha = options
+            .get_alpha()
+            .map(|a| AlphaEncoding::fixed(a).expect("checked label alpha"));
+    }
+    if rec.text_layout.is_none() {
+        rec.text_layout = options.get_layout().cloned();
+    }
+}
+
 fn point_layer_properties(layer: &PointLayer, ov: Option<&LocalEditRecord>) -> ElementProperties {
     use ElementEditField as F;
     let mut rec = ov.cloned().unwrap_or_default();
     rec.point_layer_color = layer.color;
     rec.point_layer_radius = layer.radius;
     rec.point_layer_alpha = layer.alpha;
-    rec.text_layout.clone_from(&layer.label_layout);
     let mut supported = vec![
         F::Visible,
         F::TextLayout,
@@ -2173,6 +2175,25 @@ fn point_layer_properties(layer: &PointLayer, ov: Option<&LocalEditRecord>) -> E
         F::PointLayerRadius,
         F::PointLayerAlpha,
     ];
+    if let Some(options) = layer.get_point_labels() {
+        supported.extend([
+            F::Text,
+            F::TextStyle,
+            F::TextColor,
+            F::TextAlpha,
+            F::FontSize,
+            F::Family,
+            F::Weight,
+            F::LineHeight,
+            F::Rotation,
+            F::TextAnchor,
+            F::TextOffset,
+        ]);
+        apply_label_defaults(&mut rec, options);
+    }
+    if rec.text_layout.is_none() {
+        rec.text_layout.clone_from(&layer.label_layout);
+    }
     sort_fields(&mut supported);
     ElementProperties {
         label: "point layer".to_string(),
@@ -2323,7 +2344,13 @@ pub(crate) fn layer_properties(layer: &Layer) -> ElementProperties {
         LayerDeclaration::Primary(desc) => {
             primary_root_properties(desc, layer.reference.placement_id())
         }
-        LayerDeclaration::Points(pl) => point_layer_properties(pl, None),
+        LayerDeclaration::Points(snapshot) => {
+            let shared = snapshot
+                .overrides
+                .iter()
+                .find(|(key, _)| key.selection.is_none() && key.occurrence.is_none());
+            point_layer_properties(&snapshot.layer, shared.map(|(_, rec)| rec))
+        }
         LayerDeclaration::BarPoints(bpl) => bar_point_layer_properties(bpl, None),
         LayerDeclaration::Authored(al) => authored_root_properties(al, None),
     }
@@ -2640,7 +2667,11 @@ pub(crate) fn element_info(
                 None,
                 None,
                 *order,
-                vec![GeometryKind::Point],
+                if layer.bound_labels().is_some() || layer.literal_labels().is_some() {
+                    vec![GeometryKind::Point, GeometryKind::Text]
+                } else {
+                    vec![GeometryKind::Point]
+                },
                 vis,
                 Vec::new(),
                 Vec::new(),
@@ -2928,7 +2959,17 @@ fn element_properties_resolved(
                 record: LocalEditRecord::default(),
             },
             ResolvedTarget::PointLayer { vec_index, .. } => {
-                point_layer_properties(&desc.payload.point_layers[*vec_index], None)
+                let mut properties =
+                    point_layer_properties(&desc.payload.point_layers[*vec_index], None);
+                properties.supported.retain(|field| {
+                    !matches!(
+                        field,
+                        ElementEditField::PointLayerColor
+                            | ElementEditField::PointLayerAlpha
+                            | ElementEditField::PointLayerRadius
+                    )
+                });
+                properties
             }
             ResolvedTarget::BarPointLayer { vec_index, .. } => {
                 bar_point_layer_properties(&desc.payload.bar_point_layers[*vec_index], None)
@@ -3600,7 +3641,16 @@ pub(crate) fn read_element(
                 }
             }
             Ok(ElementSnapshot::Layer(Layer {
-                declaration: LayerDeclaration::Points(pl),
+                declaration: LayerDeclaration::Points(super::reference::PointLayerSnapshot {
+                    overrides: crate::data::source::collect_source(
+                        desc.payload
+                            .element_overrides
+                            .iter()
+                            .filter(|(key, _)| key.instance == pl.identity)
+                            .map(|(key, record)| Ok((key.clone(), record.clone()))),
+                    )?,
+                    layer: pl,
+                }),
                 reference: canonical,
             }))
         }
@@ -4743,13 +4793,13 @@ pub(crate) fn apply_point_layer_edit(
                 r.point_layer_alpha = None;
             });
         }
-        (F::TextLayout, V::Clear) => {
+        (F::TextLayout, V::Clear) if pl.bound_labels().is_none() => {
             pl.label_layout = None;
             clear_decl_override(&mut p.element_overrides, &id, |r| {
                 clear_record_text_layout_subfields(r);
             });
         }
-        (F::TextLayout, V::TextLayout(tl)) => {
+        (F::TextLayout, V::TextLayout(tl)) if pl.bound_labels().is_none() => {
             pl.label_layout = Some(tl.clone());
             clear_decl_override(&mut p.element_overrides, &id, |r| {
                 clear_record_text_layout_subfields(r);
@@ -5375,14 +5425,26 @@ pub(crate) fn edit_elements(
     // Always validate batch edit syntax/conflicts even when `refs` is empty (`02` invariant).
     validate_edit_batch_shape(edits).map_err(|error| {
         let [reference] = refs else { return error };
-        if reference.role() != ElementRole::DataLabel
-            || !edits.iter().any(|e| e.field == ElementEditField::Text)
-        {
+        if !edits.iter().any(|e| e.field == ElementEditField::Text) {
             return error;
         }
         let Ok((target, _)) = resolve_ref(desc, root, placement, declaring_panel, reference) else {
             return error;
         };
+        if let ResolvedTarget::PointLayer { vec_index, .. } = target {
+            if desc.payload.point_layers[vec_index]
+                .bound_labels()
+                .is_some()
+            {
+                let slot = reference
+                    .selection()
+                    .and_then(|s| selection_row_slot(desc, &target, s));
+                return crate::elements::point_labels::label_error(error, None, slot);
+            }
+        }
+        if reference.role() != ElementRole::DataLabel {
+            return error;
+        }
         let source = match &target {
             ResolvedTarget::PrimaryChild { .. } => desc,
             ResolvedTarget::ScientificChild { vec_index, .. } => {
@@ -5526,6 +5588,11 @@ pub(crate) fn edit_elements(
                         .expect("authored layer entry");
                     let el = element_at_path(layer, path).expect("resolved element");
                     validate_authored_element_edit(layer, el, edit)?;
+                }
+                ResolvedTarget::PointLayer { .. } if edit_is_mapped(edit) => {
+                    return Err(Error::Data(
+                        "a supplemental label requires fixed text paint".into(),
+                    ));
                 }
                 ResolvedTarget::PointLayer { .. } | ResolvedTarget::BarPointLayer { .. } => {}
             }
@@ -5896,8 +5963,8 @@ pub(crate) fn replace_element(
                 ));
             };
             dead_ids.insert(staged.payload.point_layers[vec_index].identity.clone());
-            if let LayerDeclaration::Points(mut pl) = new_layer.declaration {
-                pl.identity = InstanceId::new();
+            if let LayerDeclaration::Points(snapshot) = new_layer.declaration {
+                let pl = snapshot.attach(&mut staged);
                 let new_id = pl.identity.clone();
                 staged.payload_mut().point_layers[vec_index] = pl;
                 ElementRef::layer(
