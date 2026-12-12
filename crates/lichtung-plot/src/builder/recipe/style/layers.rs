@@ -4,7 +4,10 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use crate::{
     elements::{BarPointLayer, GuideGeometry, GuideSpec, PointLayer},
-    recipe::codec::{array_items, field, invalid, Codec},
+    recipe::{
+        codec::{array_items, field, invalid, Codec},
+        style::prose,
+    },
     spec::{PlotTextAnnotation, WaterfallLabels},
     Color, Result,
 };
@@ -43,7 +46,7 @@ const STYLE_POINT: &[grammar::Field] = &[
 
 const LEGEND_LABEL: grammar::Field = grammar::optional::<ProseStyle>("legend_label");
 const LABEL_LAYOUT: grammar::Field =
-    grammar::optional::<Option<crate::text::TextLayout>>("label_text_layout");
+    grammar::custom("label_text_layout", false, prose::optional_layout_schema);
 const LABELS_AT: grammar::Field = grammar::custom("labels_at", false, point_labels::style_schema);
 pub(super) const POINT_TEXT: &[grammar::Field] = &[LEGEND_LABEL, LABEL_LAYOUT, LABELS_AT];
 
@@ -178,10 +181,12 @@ pub(super) struct PointText {
 
 impl PointText {
     pub(super) fn read(fields: &dyn TableLike) -> Result<Self> {
+        let layout = field(fields, "label_text_layout", Some(None))?;
+        prose::check_layout(layout.as_ref(), "label_text_layout")?;
         Ok(Self {
             legend: ProseStyle::read(fields, "legend_label")?,
             labels: point_labels::read_style(fields)?,
-            layout: field(fields, "label_text_layout", Some(None))?,
+            layout,
         })
     }
 
@@ -190,7 +195,9 @@ impl PointText {
         if let Some(options) = layer.get_point_labels() {
             point_labels::capture_style(fields, options);
         }
-        optional(fields, "label_text_layout", layer.label_layout.as_ref());
+        if let Some(layout) = &layer.label_layout {
+            fields.insert("label_text_layout", prose::visual_layout(layout).encode());
+        }
         Ok(())
     }
 
@@ -203,7 +210,7 @@ impl PointText {
         if let Some(layout) =
             field::<Option<crate::text::TextLayout>>(source, "label_text_layout", Some(None))?
         {
-            fields.insert("label_text_layout", layout.encode());
+            fields.insert("label_text_layout", prose::visual_layout(&layout).encode());
         }
         Ok(())
     }
@@ -223,13 +230,16 @@ impl PointText {
             ));
         }
         if let Some(style) = self.labels {
-            point_labels::apply_style(style, layer.bound_labels_mut())?;
+            let fallback = layer.label_layout.clone();
+            point_labels::apply_style(style, layer.bound_labels_mut(), fallback.as_ref())?;
         }
         if !self.legend.is_empty() {
             self.legend.apply(&mut layer.legend_label, "legend_label")?;
         }
         if self.layout.is_some() {
-            layer.label_layout = self.layout;
+            let mut layout = self.layout;
+            prose::preserve_direction(&mut layout, layer.label_layout.as_ref(), None);
+            layer.label_layout = layout;
         }
         Ok(())
     }
@@ -387,7 +397,11 @@ fn apply_waterfall(styles: [ProseStyle; 2], plot: &mut PlotDescription) -> Resul
         .zip(labels.contents_mut())
     {
         if !style.is_empty() {
-            style.apply(name, &format!("waterfall_labels.{role}"))?;
+            style.apply_with_fallback(
+                name,
+                &format!("waterfall_labels.{role}"),
+                payload.text_layouts.total.as_ref(),
+            )?;
         }
     }
     Ok(())

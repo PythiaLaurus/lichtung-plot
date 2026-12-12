@@ -21,6 +21,7 @@ use crate::recipe::schema::{self as grammar, Schema};
 use super::codec::{
     choice, default_field, encode_field, field, invalid, record, retained, table, Codec,
 };
+use super::style::prose;
 
 choice!(TextFitGrouping {Independent=>"independent",Uniform=>"uniform"});
 choice!(TextFitPriority {ContentFirst=>"content_first",PreferredSizeFirst=>"preferred_size_first"});
@@ -605,6 +606,35 @@ impl Codec for TextVisibility {
 
 macro_rules! role_layouts {
     ($($name:ident=>$field:ident $( [$index:expr] )?),+ $(,)?)=>{
+        impl TextRoles {
+            pub(crate) fn visual_schema(ctx: &mut Schema) -> serde_json::Value {
+                ctx.named("VisualTextRoles", |ctx| grammar::object([
+                    $((stringify!($name), prose::optional_layout_schema(ctx)),)+
+                ], &[]))
+            }
+
+            pub(crate) fn capture_visual(&self, fields: &mut InlineTable) {
+                let mut roles = InlineTable::new();
+                $(if let Some(layout) = &self.$field $([$index])? {
+                    roles.insert(stringify!($name), prose::visual_layout(layout).encode());
+                })+
+                if !roles.is_empty() {
+                    fields.insert("text_layouts", roles.into());
+                }
+            }
+
+            pub(crate) fn check_visual(&self) -> Result<()> {
+                $(prose::check_layout(self.$field $([$index])?.as_ref(), stringify!($name))?;)+
+                Ok(())
+            }
+
+            pub(crate) fn apply_visual(mut self, target: &mut Self) {
+                $(if let Some(layout) = &target.$field $([$index])? {
+                    prose::preserve_direction(&mut self.$field $([$index])?, Some(layout), None);
+                })+
+                *target = self;
+            }
+        }
         impl Codec for TextRoles{
             fn schema(ctx:&mut Schema)->serde_json::Value {
                 grammar::object([$( (stringify!($name),ctx.reference::<Option<TextLayout>>()), )+],&[])

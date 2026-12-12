@@ -5720,10 +5720,8 @@ fn decode_local_record(
             }
             "text_layout" => {
                 let layout = TextLayout::decode(v, None)?;
-                if style_only && prose::data_orientation(&layout).is_some() {
-                    return Err(invalid(
-                        "text_layout.orientation: Style cannot carry data positions",
-                    ));
+                if style_only {
+                    prose::check_layout(Some(&layout), "text_layout")?;
                 }
                 rec.text_layout = Some(layout);
                 fields.push(F::TextLayout);
@@ -6235,6 +6233,43 @@ enum OverrideTargetKind {
     },
 }
 
+impl OverrideTargetKind {
+    // The same whole-layout fallback order as display. Never inspect an
+    // individual bound value to construct a declaration-wide instruction.
+    fn layout<'a>(&self, plot: &'a PlotDescription) -> Option<&'a TextLayout> {
+        let payload = &plot.payload;
+        match self {
+            Self::PrimaryChild {
+                role: ElementRole::DataLabel,
+                ..
+            } => payload.point_labels.as_ref()?.options.get_layout(),
+            Self::PrimaryChild {
+                role: ElementRole::Significance,
+                ..
+            } => payload.text_layouts.significance.as_ref(),
+            Self::PrimaryChild {
+                role: ElementRole::MissingRow,
+                ..
+            } => payload.text_layouts.null_row.as_ref(),
+            Self::PointLayer { vec_idx } => {
+                let layer = &payload.point_layers[*vec_idx];
+                layer
+                    .get_point_labels()
+                    .and_then(crate::elements::PointLabels::get_layout)
+                    .or(layer.label_layout.as_ref())
+            }
+            Self::AuthoredElement { vec_idx, path } => {
+                let layer = payload.added_layers[*vec_idx].as_authored()?;
+                match &resolve_element_at_path(&layer.elements, path)?.kind {
+                    ElementKind::Text { text } => text.get_layout(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
 impl PortableSelector {
     fn check_style_target(&self, plot: &PlotDescription) -> Result<()> {
         match &self.layer {
@@ -6324,6 +6359,7 @@ impl PortableOverrideEntry {
         &mut self,
         plot: &mut PlotDescription,
         instance: &InstanceId,
+        kind: &OverrideTargetKind,
     ) -> Result<()> {
         if self.record.text.is_none()
             && self.text_appearance.is_none()
@@ -6337,29 +6373,21 @@ impl PortableOverrideEntry {
             occurrence: None,
             selection: None,
         };
+        let fallback = kind.layout(plot).cloned();
         let target = plot.payload_mut().element_overrides.entry(key).or_default();
         if let Some(style) = &self.text_appearance {
             let text = target.text.as_mut().ok_or_else(|| {
                 invalid("properties.text: missing whole-declaration text override")
             })?;
-            style.apply(text, "properties.text")?;
+            style.apply_with_fallback(text, "properties.text", fallback.as_ref())?;
         } else if let Some(text) = self.record.text.take() {
             target.text = Some(text);
         }
         if let Some(style) = self.record.text_style.take() {
             target.text_style = Some(style);
         }
-        if let Some(mut layout) = self.record.text_layout.take() {
-            if self.style_only {
-                if let Some(orientation) = target
-                    .text_layout
-                    .as_ref()
-                    .and_then(prose::data_orientation)
-                {
-                    layout = layout.orientation(orientation.clone());
-                }
-            }
-            target.text_layout = Some(layout);
+        if self.record.text_layout.is_some() {
+            target.text_layout = self.record.text_layout.take();
         }
         Ok(())
     }
@@ -6815,6 +6843,23 @@ impl PortableOverrideEntry {
             }
         }
 
+        if entry.style_only && entry.record.text_layout.is_some() {
+            let fallback = target_kind.layout(staged_desc);
+            let key = OverrideKey {
+                instance: instance.clone(),
+                occurrence: None,
+                selection: None,
+            };
+            let current = staged_desc.payload.element_overrides.get(&key);
+            let text = current
+                .and_then(|r| r.text.as_ref())
+                .and_then(Text::get_layout);
+            prose::preserve_direction(
+                &mut entry.record.text_layout,
+                current.and_then(|r| r.text_layout.as_ref()),
+                text.or(fallback),
+            );
+        }
         if !is_scoped
             && allowed_fields.contains(&ElementEditField::Text)
             && matches!(
@@ -6822,7 +6867,7 @@ impl PortableOverrideEntry {
                 TargetKind::PointLayer { .. } | TargetKind::PrimaryChild { .. }
             )
         {
-            entry.install_label_blocks(staged_desc, &instance)?;
+            entry.install_label_blocks(staged_desc, &instance, &target_kind)?;
         }
         let edits: Vec<ElementEdit> = entry
             .set_fields

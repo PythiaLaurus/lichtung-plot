@@ -317,8 +317,14 @@ fn apply_axes(source: &mut PlotDescription, styles: [Option<AxisStyle>; 2]) -> R
                         "axes.{key}.tick_label: exact labels superseded by a local axis override"
                     )));
                 }
-                let axis = &mut source.payload_mut().axes[index];
-                axis_text::apply_ticks(axis, &label, key)?;
+                let payload = source.payload_mut();
+                let axis = &mut payload.axes[index];
+                axis_text::apply_ticks(
+                    axis,
+                    &label,
+                    payload.text_layouts.ticks[index].as_ref(),
+                    key,
+                )?;
                 if let Some(style) = minor {
                     axis.minor_ticks.format = apply_format(
                         Some(*style),

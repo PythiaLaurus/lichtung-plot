@@ -638,22 +638,35 @@ fn layout_uses_the_actual_projection_and_filters_before_font_admission() -> Resu
         plots::LabelEndpoints,
         text::{TextFit, TextLayout, TextOrientation, TextVisibility},
     };
-    let point = |y| -> Result<_> {
+    let point = |x, y| -> Result<_> {
         Ok(DataPosition::new(
-            DataCoordinate::numeric(1.)?,
+            DataCoordinate::numeric(x)?,
             DataCoordinate::numeric(y)?,
         ))
     };
-    let layout = TextLayout::default()
-        .orientation(TextOrientation::data_direction(point(0.)?, point(2.)?))
+    let direction = |x, y| -> Result<_> {
+        Ok(
+            TextLayout::default().orientation(TextOrientation::data_direction(
+                point(1., 0.)?,
+                point(x, y)?,
+            )),
+        )
+    };
+    let layout = direction(9876., 0.)?
         .fit(TextFit::range(19., 19.)?)
         .visibility(TextVisibility::every(2, 1, LabelEndpoints::None)?);
-    let opts = PointLabels::default().layout(layout);
+    let style = base()?
+        .labels_at(["a", "b", "c"], PointLabels::default().layout(layout))?
+        .get_recipe()?
+        .style()?;
+    let opts = PointLabels::default().layout(direction(1., 2.)?);
     let configured = base()?
         .size(480, 320)
         .hue(CategoryValues::new("hue", ["b", "a", "b"])?);
     let plain = configured.render_for_picking()?;
-    let plot = configured.labels_at(["\u{10ffff}", "middle", "\u{10ffff}"], opts)?;
+    let plot = configured
+        .labels_at(["\u{10ffff}", "middle", "\u{10ffff}"], opts)?
+        .apply_style(&style)?;
     let frame = plot.render_for_picking()?;
     assert_eq!(frame.project((1., 1.))?, plain.project((1., 1.))?);
     let svg = svg(frame.output())?;

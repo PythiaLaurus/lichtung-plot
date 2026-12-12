@@ -10,7 +10,7 @@ use crate::{
     operation::{self, OperationOptions},
     recipe::{
         codec::{array_items, field, invalid, table, Codec},
-        style::{is_style, style_theme, ProseStyle},
+        style::{is_style, prose, style_theme, ProseStyle},
         StyleSource,
     },
     text::{TextAlignment, TextLayout},
@@ -268,12 +268,10 @@ fn read_config(fields: &dyn TableLike) -> Result<CanvasStyleEdit> {
     let panel_title = field::<Option<TextAlignment>>(fields, "panel_title_alignment", Some(None))?;
     let panel_subtitle =
         field::<Option<TextAlignment>>(fields, "panel_subtitle_alignment", Some(None))?;
-    let mut guides: [Option<TextLayout>; 3] = [None, None, None];
-    if let Some(item) = fields.get("guide_text_layouts") {
-        let fields = table(item, &["title", "entry", "number"])?;
-        for (slot, name) in guides.iter_mut().zip(["title", "entry", "number"]) {
-            *slot = field(fields, name, Some(None))?;
-        }
+    let guides = read_guides(fields)?;
+    for (layout, name) in guides.iter().zip(GUIDE_ROLES) {
+        prose::check_layout(layout.as_ref(), name)
+            .map_err(|e| e.with_prefix("guide_text_layouts"))?;
     }
     let rows = read_headers(fields, "row_headers")?;
     let columns = read_headers(fields, "column_headers")?;
@@ -286,11 +284,39 @@ fn read_config(fields: &dyn TableLike) -> Result<CanvasStyleEdit> {
         canvas.legend_composition = composition;
         canvas.panel_title_alignment = panel_title;
         canvas.panel_subtitle_alignment = panel_subtitle;
-        canvas.guide_text_layouts = guides;
+        for (target, mut layout) in canvas.guide_text_layouts.iter_mut().zip(guides) {
+            prose::preserve_direction(&mut layout, target.as_ref(), None);
+            *target = layout;
+        }
         apply_headers(rows, &mut canvas.row_headers, "row_headers")?;
         apply_headers(columns, &mut canvas.column_headers, "column_headers")?;
         apply_headers(titles, &mut canvas.row_titles, "row_titles")
     }))
+}
+
+const GUIDE_ROLES: [&str; 3] = ["title", "entry", "number"];
+
+fn read_guides(fields: &dyn TableLike) -> Result<[Option<TextLayout>; 3]> {
+    let mut guides = [None, None, None];
+    if let Some(item) = fields.get("guide_text_layouts") {
+        let fields = table(item, &GUIDE_ROLES)?;
+        for (slot, name) in guides.iter_mut().zip(GUIDE_ROLES) {
+            *slot = field(fields, name, Some(None))?;
+        }
+    }
+    Ok(guides)
+}
+
+fn capture_guides(fields: &mut InlineTable, layouts: &[Option<TextLayout>; 3]) {
+    let mut guides = InlineTable::new();
+    for (name, layout) in GUIDE_ROLES.into_iter().zip(layouts) {
+        if let Some(layout) = layout {
+            guides.insert(name, prose::visual_layout(layout).encode());
+        }
+    }
+    if !guides.is_empty() {
+        fields.insert("guide_text_layouts", guides.into());
+    }
 }
 
 const FIELDS: &[grammar::Field] = &[
@@ -303,11 +329,14 @@ const FIELDS: &[grammar::Field] = &[
     grammar::optional::<LegendComposition>("legend_composition"),
     grammar::optional::<Option<TextAlignment>>("panel_title_alignment"),
     grammar::optional::<Option<TextAlignment>>("panel_subtitle_alignment"),
-    grammar::custom(
-        "guide_text_layouts",
-        false,
-        super::recipe::guide_layouts_schema,
-    ),
+    grammar::custom("guide_text_layouts", false, |ctx| {
+        ctx.named("VisualGuideTextLayouts", |ctx| {
+            grammar::object(
+                GUIDE_ROLES.map(|name| (name, prose::optional_layout_schema(ctx))),
+                &[],
+            )
+        })
+    }),
     grammar::custom("row_headers", false, |ctx| {
         grammar::array(grammar::record(ctx, STYLE_HEADER))
     }),
@@ -543,18 +572,7 @@ impl Canvas {
         if let Some(alignment) = self.panel_subtitle_alignment {
             fields.insert("panel_subtitle_alignment", alignment.encode());
         }
-        let mut guides = InlineTable::new();
-        for (name, layout) in ["title", "entry", "number"]
-            .into_iter()
-            .zip(&self.guide_text_layouts)
-        {
-            if let Some(layout) = layout {
-                guides.insert(name, layout.encode());
-            }
-        }
-        if !guides.is_empty() {
-            fields.insert("guide_text_layouts", guides.into());
-        }
+        capture_guides(fields, &self.guide_text_layouts);
         for (name, headers) in [
             ("row_headers", &self.row_headers),
             ("column_headers", &self.column_headers),
@@ -618,9 +636,9 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "legend_composition",
             "panel_title_alignment",
             "panel_subtitle_alignment",
-            "guide_text_layouts",
         ],
     )?;
+    capture_guides(&mut style, &read_guides(source)?);
     for name in ["row_headers", "column_headers", "row_titles"] {
         if let Some(item) = source.get(name) {
             let headers = Vec::<CanvasHeader>::decode(item, None)?;

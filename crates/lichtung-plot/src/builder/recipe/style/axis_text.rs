@@ -47,14 +47,16 @@ fn capture_ticks(spec: &AuthoredAxisSpec, primary: &mut InlineTable, key: &str) 
 pub(super) fn apply_ticks(
     axis: &mut AuthoredAxisSpec,
     style: &ProseStyle,
+    layout: Option<&crate::text::TextLayout>,
     key: &str,
 ) -> Result<()> {
     let mut found = false;
     for (index, label) in axis.exact_labels_mut().enumerate() {
         if !label.empty_tick() {
-            style.apply(
+            style.apply_with_fallback(
                 label,
                 &format!("axes.{key}.tick_label: ticks[{index}].label"),
+                layout,
             )?;
             found = true;
         }

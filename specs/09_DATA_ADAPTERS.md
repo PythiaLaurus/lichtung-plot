@@ -1058,6 +1058,22 @@ Bound opacity styles use the receiving encoding's original values and
 selector relationship, with the declared mapping reapplied to that domain.
 A scalar style cannot take the place of a bound value source.
 
+Every Style `TextLayout` excludes scientific positions. This applies to
+structured text, Plot `text_layouts`, Canvas `guide_text_layouts`,
+`labels_at.layout`, PointLayer `label_text_layout` and local `text_layout`
+edits, including those inside attachments and panels. Direct capture and
+projection from Full omit a data-direction `orientation` as a unit. A
+handwritten Style cannot supply `from` and `to`. Fixed screen rotations,
+ordered tick angles and other visual layout fields remain portable. Full
+retains the complete direction and both typed endpoints.
+
+Keep each receiving data direction when replacing or resetting the visual
+request, even for a color-only style. When a new local layout would mask
+an inherited data direction, retain that direction in the new layout as
+well. For instance, a new bound-label alignment must respect a receiving
+PointLayer fallback direction. If both layers already specify directions,
+preserve each separately. Never infer a group direction from a bound row.
+
 #### Structured text appearance
 
 Plot and Canvas `title`, `subtitle` and `caption`, Plot `x_label`, `y_label`,
@@ -1174,9 +1190,6 @@ after replacement. The example's independent `font_size` instruction
 takes precedence over the text block; clearing it exposes the block's
 size. Clearing required content remains invalid. Element placement anchors,
 coordinates, transforms, placement offsets and clips stay on the receiver.
-Text layout and its independent overrides are visual requests. Scientific
-`orientation` endpoints are excluded from structured appearance and local
-`text_layout`; retain the receiver's data direction.
 
 A whole-label text replacement has its own appearance. For example, in a
 Scatter style:

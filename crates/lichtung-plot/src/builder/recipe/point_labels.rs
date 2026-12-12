@@ -11,6 +11,7 @@ use crate::{
         declaration::{BindingRequirement, BindingValueType, Group},
         resolve::{DataReference, Resolver},
         schema::{self as grammar, Schema},
+        style::prose,
     },
     text::TextLayout,
     Color, Result, TextSyntax,
@@ -22,19 +23,22 @@ const FIELDS: &[grammar::Field] = &[
         grammar::choices(&["category", "text_values"])
     }),
     grammar::optional::<TextSyntax>("syntax"),
-    LAYOUT,
+    grammar::optional::<TextLayout>("layout"),
     COLOR,
     ALPHA,
 ];
 
-const LAYOUT: grammar::Field = grammar::optional::<TextLayout>("layout");
 const COLOR: grammar::Field = grammar::optional::<Color>("color");
 const ALPHA: grammar::Field = grammar::custom(
     "alpha",
     false,
     |_| serde_json::json!({"type":"number","minimum":0,"maximum":1}),
 );
-const APPEARANCE: &[grammar::Field] = &[LAYOUT, COLOR, ALPHA];
+const APPEARANCE: &[grammar::Field] = &[
+    grammar::custom("layout", false, prose::layout_schema),
+    COLOR,
+    ALPHA,
+];
 
 pub(super) fn style_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("PointLabelStyle", |ctx| grammar::record(ctx, APPEARANCE))
@@ -104,14 +108,21 @@ fn appearance(fields: &dyn TableLike) -> Result<PointLabels> {
 pub(super) fn read_style(fields: &dyn TableLike) -> Result<Option<PointLabels>> {
     fields
         .get("labels_at")
-        .map(|item| appearance(grammar::record_fields(item, APPEARANCE)?))
+        .map(|item| -> Result<_> {
+            let options = appearance(grammar::record_fields(item, APPEARANCE)?)?;
+            prose::check_layout(options.get_layout(), "layout")?;
+            Ok(options)
+        })
         .transpose()
         .map_err(|e| e.with_prefix("labels_at"))
 }
 
 pub(super) fn capture_style(fields: &mut InlineTable, options: &PointLabels) {
     let mut style = InlineTable::new();
-    write_appearance(&mut style, options);
+    if let Some(layout) = options.get_layout() {
+        style.insert("layout", prose::visual_layout(layout).encode());
+    }
+    write_paint(&mut style, options);
     if !style.is_empty() {
         fields.insert("labels_at", style.into());
     }
@@ -130,8 +141,17 @@ pub(super) fn project_style(item: &Item, target: &mut InlineTable) -> Result<()>
     Ok(())
 }
 
-pub(super) fn apply_style(mut style: PointLabels, labels: Option<&mut BoundLabels>) -> Result<()> {
+pub(super) fn apply_style(
+    mut style: PointLabels,
+    labels: Option<&mut BoundLabels>,
+    fallback: Option<&TextLayout>,
+) -> Result<()> {
     let labels = labels.ok_or_else(|| invalid("labels_at: missing bound observation labels"))?;
+    let mut layout = style.get_layout().cloned();
+    prose::preserve_direction(&mut layout, labels.options.get_layout(), fallback);
+    if let Some(layout) = layout {
+        style = style.layout(layout);
+    }
     if let Some(syntax) = labels.options.get_syntax() {
         style = style.syntax(syntax);
     }
@@ -179,14 +199,14 @@ pub(super) fn capture(
     if let Some(syntax) = options.get_syntax() {
         fields.insert("syntax", syntax.encode());
     }
-    write_appearance(&mut fields, options);
-    Ok(fields.into())
-}
-
-fn write_appearance(fields: &mut InlineTable, options: &PointLabels) {
     if let Some(layout) = options.get_layout() {
         fields.insert("layout", layout.encode());
     }
+    write_paint(&mut fields, options);
+    Ok(fields.into())
+}
+
+fn write_paint(fields: &mut InlineTable, options: &PointLabels) {
     if let Some(color) = options.get_color() {
         fields.insert("color", color.encode());
     }

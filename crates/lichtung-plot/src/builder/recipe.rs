@@ -926,8 +926,7 @@ fn admitted_axes_schema(ctx: &mut Schema, kind: PlotKind) -> serde_json::Value {
     )
 }
 
-pub(super) fn text_layouts_schema(ctx: &mut Schema, kind: PlotKind) -> serde_json::Value {
-    let shape = ctx.reference::<crate::text::roles::TextRoles>();
+fn text_layouts_schema(kind: PlotKind, shape: serde_json::Value) -> serde_json::Value {
     let forbidden = admission::forbidden_text_fields(kind);
     if forbidden.is_empty() {
         return shape;
@@ -965,7 +964,7 @@ fn family_schema(ctx: &mut Schema, kind: PlotKind, name: &str) -> serde_json::Va
         "kind":grammar::literal(name),
         "input":plot_input::schema(ctx,kind),
         "axes":admitted_axes_schema(ctx,kind),
-        "text_layouts":text_layouts_schema(ctx,kind),
+        "text_layouts":text_layouts_schema(kind,ctx.reference::<crate::text::roles::TextRoles>()),
     });
     if admission::permits(kind, "significance") {
         properties["significance"] = significance::schema(ctx, kind);

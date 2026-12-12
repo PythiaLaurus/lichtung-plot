@@ -1084,7 +1084,7 @@
               "additionalProperties": false,
               "properties": {
                 "label_text_layout": {
-                  "$ref": "#/$defs/Option_TextLayout"
+                  "$ref": "#/$defs/OptionalVisualTextLayout"
                 },
                 "labels_at": {
                   "$ref": "#/$defs/PointLabelStyle"
@@ -3110,7 +3110,7 @@
           "type": "array"
         },
         "guide_text_layouts": {
-          "$ref": "#/$defs/GuideTextLayouts"
+          "$ref": "#/$defs/VisualGuideTextLayouts"
         },
         "legend_composition": {
           "$ref": "#/$defs/LegendComposition"
@@ -3448,7 +3448,7 @@
           "type": "array"
         },
         "guide_text_layouts": {
-          "$ref": "#/$defs/GuideTextLayouts"
+          "$ref": "#/$defs/VisualGuideTextLayouts"
         },
         "legend_composition": {
           "$ref": "#/$defs/LegendComposition"
@@ -11329,6 +11329,16 @@
         },
         {
           "$ref": "#/$defs/usize"
+        }
+      ]
+    },
+    "OptionalVisualTextLayout": {
+      "anyOf": [
+        {
+          "const": false
+        },
+        {
+          "$ref": "#/$defs/VisualTextLayout"
         }
       ]
     },
@@ -36248,7 +36258,7 @@
                   "const": "scatter"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -36374,7 +36384,7 @@
                   "const": "histogram"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -36498,7 +36508,7 @@
                   "const": "density"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -36623,7 +36633,7 @@
                   "const": "qq"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -36737,7 +36747,7 @@
                   "const": "point_interval"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -36873,7 +36883,7 @@
                   "const": "line"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -37021,7 +37031,7 @@
                   "const": "trajectory"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -37167,7 +37177,7 @@
                   "const": "line_path"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -37278,7 +37288,7 @@
                   "const": "interaction"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -37390,7 +37400,7 @@
                   "const": "coefficient"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -37495,7 +37505,7 @@
                   "const": "forest"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -37604,7 +37614,7 @@
                   "const": "dumbbell"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -37706,7 +37716,7 @@
                   "const": "heatmap"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -37808,7 +37818,7 @@
                   "const": "bar"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -37913,7 +37923,7 @@
                   "const": "horizontal_bar"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -38024,7 +38034,7 @@
                   "const": "stacked_bar"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -38134,7 +38144,7 @@
                   "const": "stacked_horizontal_bar"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -38239,7 +38249,7 @@
                   "const": "boxplot"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -38344,7 +38354,7 @@
                   "const": "violin"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -38449,7 +38459,7 @@
                   "const": "raincloud"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -38567,7 +38577,7 @@
                   "const": "regression"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -38691,7 +38701,7 @@
                   "const": "marginal"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -38805,7 +38815,7 @@
                   "const": "matrix"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -38917,7 +38927,7 @@
                   "const": "beeswarm"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -39033,7 +39043,7 @@
                   "const": "waterfall"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -39171,7 +39181,7 @@
                   "const": "drawing"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -39481,7 +39491,7 @@
                 "$ref": "#/$defs/Option_Color"
               },
               "label_text_layout": {
-                "$ref": "#/$defs/Option_TextLayout"
+                "$ref": "#/$defs/OptionalVisualTextLayout"
               },
               "labels_at": {
                 "$ref": "#/$defs/PointLabelStyle"
@@ -39545,7 +39555,7 @@
           "$ref": "#/$defs/ProseStyle"
         },
         "text_layouts": {
-          "$ref": "#/$defs/TextRoles"
+          "$ref": "#/$defs/VisualTextRoles"
         },
         "theme": {
           "$ref": "#/$defs/Theme"
@@ -39685,7 +39695,7 @@
                   "const": "scatter"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -39811,7 +39821,7 @@
                   "const": "histogram"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -39935,7 +39945,7 @@
                   "const": "density"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -40060,7 +40070,7 @@
                   "const": "qq"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -40174,7 +40184,7 @@
                   "const": "point_interval"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -40310,7 +40320,7 @@
                   "const": "line"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -40458,7 +40468,7 @@
                   "const": "trajectory"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -40604,7 +40614,7 @@
                   "const": "line_path"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -40715,7 +40725,7 @@
                   "const": "interaction"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -40827,7 +40837,7 @@
                   "const": "coefficient"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -40932,7 +40942,7 @@
                   "const": "forest"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -41041,7 +41051,7 @@
                   "const": "dumbbell"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -41143,7 +41153,7 @@
                   "const": "heatmap"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -41245,7 +41255,7 @@
                   "const": "bar"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -41350,7 +41360,7 @@
                   "const": "horizontal_bar"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -41461,7 +41471,7 @@
                   "const": "stacked_bar"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -41571,7 +41581,7 @@
                   "const": "stacked_horizontal_bar"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -41676,7 +41686,7 @@
                   "const": "boxplot"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -41781,7 +41791,7 @@
                   "const": "violin"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -41886,7 +41896,7 @@
                   "const": "raincloud"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -42004,7 +42014,7 @@
                   "const": "regression"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -42128,7 +42138,7 @@
                   "const": "marginal"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -42242,7 +42252,7 @@
                   "const": "matrix"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -42354,7 +42364,7 @@
                   "const": "beeswarm"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -42470,7 +42480,7 @@
                   "const": "waterfall"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -42608,7 +42618,7 @@
                   "const": "drawing"
                 },
                 "text_layouts": {
-                  "$ref": "#/$defs/TextRoles",
+                  "$ref": "#/$defs/VisualTextRoles",
                   "allOf": [
                     {
                       "not": {
@@ -42918,7 +42928,7 @@
                 "$ref": "#/$defs/Option_Color"
               },
               "label_text_layout": {
-                "$ref": "#/$defs/Option_TextLayout"
+                "$ref": "#/$defs/OptionalVisualTextLayout"
               },
               "labels_at": {
                 "$ref": "#/$defs/PointLabelStyle"
@@ -42982,7 +42992,7 @@
           "$ref": "#/$defs/ProseStyle"
         },
         "text_layouts": {
-          "$ref": "#/$defs/TextRoles"
+          "$ref": "#/$defs/VisualTextRoles"
         },
         "theme": {
           "$ref": "#/$defs/Theme"
@@ -43112,7 +43122,7 @@
           "$ref": "#/$defs/Color"
         },
         "layout": {
-          "$ref": "#/$defs/TextLayout"
+          "$ref": "#/$defs/VisualTextLayout"
         }
       },
       "required": [],
@@ -46905,6 +46915,22 @@
         }
       ]
     },
+    "VisualGuideTextLayouts": {
+      "additionalProperties": false,
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        },
+        "number": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        },
+        "title": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "VisualTextLayout": {
       "$ref": "#/$defs/TextLayout",
       "allOf": [
@@ -46921,6 +46947,55 @@
           }
         }
       ]
+    },
+    "VisualTextRoles": {
+      "additionalProperties": false,
+      "properties": {
+        "estimate": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        },
+        "facet_column": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        },
+        "facet_row": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        },
+        "guide_entry": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        },
+        "guide_number": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        },
+        "guide_title": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        },
+        "matrix_column": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        },
+        "matrix_row": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        },
+        "null_row": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        },
+        "significance": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        },
+        "total": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        },
+        "value": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        },
+        "x_tick": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        },
+        "y_tick": {
+          "$ref": "#/$defs/OptionalVisualTextLayout"
+        }
+      },
+      "required": [],
+      "type": "object"
     },
     "WaterfallLabels": {
       "additionalProperties": false,

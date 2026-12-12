@@ -15,6 +15,7 @@ use crate::{
         Recipe,
     },
     spec::{BarSpacing, LegendComposition, LegendPolicy, LinePathStyle, PlotKind, RawOverlay},
+    text::roles::TextRoles,
     NumericFormat, Result, Theme,
 };
 
@@ -169,12 +170,7 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
     authored(fields, "markers_visible", &payload.markers_visible, &true);
     authored(fields, "color_by_sign", &payload.color_by_sign, &false);
     authored(fields, "zero_line", &payload.zero_line, &false);
-    authored(
-        fields,
-        "text_layouts",
-        &payload.text_layouts,
-        &crate::text::roles::TextRoles::default(),
-    );
+    payload.text_layouts.capture_visual(fields);
     if let Some(value) = &payload.categorical_color_scale {
         fields.insert("categorical_color_scale", value.encode());
     }
@@ -519,11 +515,10 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
     let markers = field(fields, "markers_visible", Some(true))?;
     let color_by_sign = field(fields, "color_by_sign", Some(false))?;
     let zero_line = field(fields, "zero_line", Some(false))?;
-    let layouts = field(
-        fields,
-        "text_layouts",
-        Some(crate::text::roles::TextRoles::default()),
-    )?;
+    let layouts = field(fields, "text_layouts", Some(TextRoles::default()))?;
+    layouts
+        .check_visual()
+        .map_err(|e| e.with_prefix("text_layouts"))?;
     let categorical = field(fields, "categorical_color_scale", Some(None))?;
     let continuous = field(fields, "continuous_color_scale", Some(None))?;
     let significance = field(fields, "significance_mark_style", Some(None))?;
@@ -567,7 +562,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         payload.markers_visible = markers;
         payload.color_by_sign = color_by_sign;
         payload.zero_line = zero_line;
-        payload.text_layouts = layouts;
+        layouts.apply_visual(&mut payload.text_layouts);
         payload.categorical_color_scale = categorical;
         payload.continuous_color_scale = continuous;
         payload.interaction_styles = interaction;
@@ -625,6 +620,7 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                     }
                     "element_overrides" => super::overrides::element_overrides_schema(ctx, true),
                     "axes" => grammar::primitive("object"),
+                    "text_layouts" => TextRoles::visual_schema(ctx),
                     "local_axis_overrides" => time::local_schema(ctx),
                     axis_text::FIELD => axis_text::schema(ctx),
                     field => layers::schema(ctx, field)
@@ -658,7 +654,7 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                     serde_json::json!({"properties":{
                         "kind":grammar::literal(*name),
                         "axes":numbers::schema(ctx,*kind),
-                        "text_layouts":super::text_layouts_schema(ctx,*kind),
+                        "text_layouts":super::text_layouts_schema(*kind,TextRoles::visual_schema(ctx)),
                     }}),
                     grammar::forbidden(&forbidden),
                 )
@@ -846,7 +842,15 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "markers_visible",
             "color_by_sign",
             "zero_line",
-            "text_layouts",
+        ],
+    )?;
+    if let Some(item) = source.get("text_layouts") {
+        TextRoles::decode(item, None)?.capture_visual(&mut style);
+    }
+    copy_fields(
+        source,
+        &mut style,
+        &[
             "categorical_color_scale",
             "continuous_color_scale",
             "significance_mark_style",

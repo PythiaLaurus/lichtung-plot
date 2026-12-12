@@ -147,6 +147,7 @@ impl Channels {
             point_labels::apply_style(
                 style,
                 plot.payload_mut().point_labels.as_mut().map(Arc::make_mut),
+                None,
             )?;
         }
         Ok(())

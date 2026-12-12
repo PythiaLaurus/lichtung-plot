@@ -22,7 +22,7 @@ pub(crate) struct ProseStyle {
 
 // A projected data direction owns two scientific positions. Only the receiving
 // declaration can supply them, even when its other layout requests change.
-pub(crate) fn data_orientation(layout: &TextLayout) -> Option<&TextOrientation> {
+fn data_orientation(layout: &TextLayout) -> Option<&TextOrientation> {
     layout
         .get_orientation()
         .filter(|o| o.get_data_direction().is_some())
@@ -34,6 +34,42 @@ pub(crate) fn visual_layout(layout: &TextLayout) -> TextLayout {
         visual.edit_instructions().orientation = None;
     }
     visual
+}
+
+pub(crate) fn check_layout(layout: Option<&TextLayout>, name: &str) -> Result<()> {
+    if layout.and_then(data_orientation).is_some() {
+        return Err(invalid(format!(
+            "{name}.orientation: Style cannot carry data positions"
+        )));
+    }
+    Ok(())
+}
+
+// A layout replaces a whole request, even if it is empty. Keep a direction
+// at its owner across resets. A newly installed higher request must also
+// respect the direction it would otherwise hide.
+pub(crate) fn preserve_direction(
+    request: &mut Option<TextLayout>,
+    current: Option<&TextLayout>,
+    fallback: Option<&TextLayout>,
+) {
+    let receiver = if request.is_some() {
+        current.or(fallback)
+    } else {
+        current
+    };
+    if let Some(direction) = receiver.and_then(data_orientation) {
+        request
+            .get_or_insert_default()
+            .edit_instructions()
+            .orientation = Some(direction.clone());
+    }
+}
+
+pub(crate) fn optional_layout_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("OptionalVisualTextLayout", |ctx| {
+        grammar::any_of([grammar::literal(false), layout_schema(ctx)])
+    })
 }
 
 pub(crate) fn layout_schema(ctx: &mut Schema) -> serde_json::Value {
@@ -191,6 +227,15 @@ impl ProseStyle {
     }
 
     pub(crate) fn apply(&self, target: &mut Text, name: &str) -> Result<()> {
+        self.apply_with_fallback(target, name, None)
+    }
+
+    pub(crate) fn apply_with_fallback(
+        &self,
+        target: &mut Text,
+        name: &str,
+        fallback: Option<&TextLayout>,
+    ) -> Result<()> {
         let mut edits = Vec::new();
         self.resolve(target, |location, run, style| {
             if run.get_style() != Some(style) {
@@ -207,9 +252,10 @@ impl ProseStyle {
                 .map_err(|e| e.with_prefix(name))?;
         }
         updated.apply_appearance(self.block.clone());
-        if let Some(direction) = target.get_layout().and_then(data_orientation) {
-            let layout = updated.get_layout().cloned().unwrap_or_default();
-            updated.edit_layout(layout.orientation(direction.clone()));
+        let mut layout = updated.get_layout().cloned();
+        preserve_direction(&mut layout, target.get_layout(), fallback);
+        if let Some(layout) = layout {
+            updated.edit_layout(layout);
         }
         *target = updated;
         Ok(())
@@ -243,16 +289,7 @@ impl Codec for ProseStyle {
             block: read_block(Text::UNSET, fields)?,
             fragments: BTreeMap::new(),
         };
-        if style
-            .block
-            .get_layout()
-            .and_then(data_orientation)
-            .is_some()
-        {
-            return Err(invalid(
-                "layout.orientation: Style cannot carry data positions",
-            ));
-        }
+        check_layout(style.block.get_layout(), "layout")?;
         if let Some(fragments) = fields.get("fragments") {
             let map = fragments
                 .as_table_like()

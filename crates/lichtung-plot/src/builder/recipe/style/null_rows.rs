@@ -84,8 +84,8 @@ impl NullRows {
             if !plot.primary_present_spec() {
                 return Err(invalid(format!("{path}: missing Heatmap primary")));
             }
-            let mut matches = plot
-                .payload_mut()
+            let payload = plot.payload_mut();
+            let mut matches = payload
                 .heatmap_null_row_annotations
                 .iter_mut()
                 .filter(|note| note.row_label() == row);
@@ -95,7 +95,11 @@ impl NullRows {
             if matches.next().is_some() {
                 return Err(invalid(format!("{path}: ambiguous row annotation")));
             }
-            style.apply(note.content_mut(), &format!("{path}.text"))?;
+            style.apply_with_fallback(
+                note.content_mut(),
+                &format!("{path}.text"),
+                payload.text_layouts.null_row.as_ref(),
+            )?;
         }
         Ok(())
     }

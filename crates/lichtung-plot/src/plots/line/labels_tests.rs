@@ -350,6 +350,97 @@ fn mapped_titles_series_and_supplemental_labels_have_independent_targets() -> Re
 }
 
 #[test]
+fn label_style_keeps_data_directions_at_each_layout_owner() -> Result<()> {
+    use crate::{
+        coordinates::{DataCoordinate, DataPosition},
+        elements::{ElementEdit, ElementEditField},
+        recipe::{PlotRecipeScope, Recipe},
+        text::{TextAlignment, TextLayout, TextOrientation},
+        Color,
+    };
+    let point = |x, y| -> Result<_> {
+        Ok(DataPosition::new(
+            DataCoordinate::numeric(x)?,
+            DataCoordinate::numeric(y)?,
+        ))
+    };
+    let layout = |x, y| -> Result<_> {
+        Ok(
+            TextLayout::default().orientation(TextOrientation::data_direction(
+                point(1., 1.)?,
+                point(x, y)?,
+            )),
+        )
+    };
+    let rows = ["a", "b", "c"];
+    let donor = layout(9876., 1.)?.alignment(TextAlignment::End);
+    let ink = PointLabels::default().color(Color::rgb(53, 37, 77));
+    let source = line()
+        .x_tick_text_layout(donor.clone())
+        .point_layer(
+            layer()
+                .label_text_layout(donor.clone())
+                .labels_at(rows, ink.clone().layout(donor.clone()))?,
+        )
+        .point_layer(layer().labels_at(rows, ink.clone())?);
+    let first = reference(&source)?;
+    let source = source.edit_elements(
+        [first],
+        [ElementEdit::text_layout(
+            donor.alignment(TextAlignment::Start),
+        )],
+    )?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("style.toml");
+    source.recipe_with_scope(&path, PlotRecipeScope::Style)?;
+    let bytes = std::fs::read_to_string(&path)?;
+    assert!(!bytes.contains("9876"));
+    source.get_recipe()?.style()?.write(&path)?;
+    assert_eq!(std::fs::read_to_string(&path)?, bytes);
+    let lower = layout(1., 3.)?;
+    let upper = layout(2., 4.)?;
+    let receiver = line()
+        .x_tick_text_layout(upper.clone())
+        .y_tick_text_layout(lower.clone())
+        .point_layer(
+            layer()
+                .label_text_layout(lower.clone())
+                .labels_at(rows, PointLabels::default())?,
+        )
+        .point_layer(
+            layer()
+                .label_text_layout(lower.clone())
+                .labels_at(rows, PointLabels::default().layout(upper.clone()))?,
+        );
+    let first = reference(&receiver)?;
+    let applied = receiver.apply_style(&Recipe::read(&path)?)?;
+    let expected = lower.clone().alignment(TextAlignment::End);
+    assert_eq!(
+        applied.element_properties(&first)?.text_layout()?,
+        Some(lower.clone().alignment(TextAlignment::Start))
+    );
+    let cleared =
+        applied.edit_elements([first], [ElementEdit::clear(ElementEditField::TextLayout)])?;
+    let plot = cleared.description();
+    let points = plot.point_layers();
+    assert_eq!(points[0].label_layout.as_ref(), Some(&expected));
+    assert_eq!(
+        points[0].get_point_labels(),
+        Some(&ink.clone().layout(expected))
+    );
+    assert_eq!(
+        points[1].get_point_labels(),
+        Some(&ink.layout(upper.clone()))
+    );
+    assert_eq!(points[1].label_layout.as_ref(), Some(&lower));
+    assert_eq!(
+        plot.text_layouts().ticks,
+        [Some(upper.alignment(TextAlignment::End)), Some(lower)]
+    );
+    Ok(())
+}
+
+#[test]
 fn bound_label_style_rejects_replaced_slot_without_installing_a_key_edit() -> Result<()> {
     use crate::elements::LayerKey;
     let source = line()
