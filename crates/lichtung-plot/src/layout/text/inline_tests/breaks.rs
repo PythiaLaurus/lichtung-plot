@@ -248,9 +248,115 @@ fn explicit_macro_cuts_share_original_ids_styles_and_script_level() -> Result<()
 }
 
 #[test]
-fn optional_cuts_do_not_split_required_gsub_until_selected() -> Result<()> {
-    let env = stretch::ligating_digits();
+fn only_complete_graphemes_reach_line_selection_and_ellipsis() -> Result<()> {
+    let env = controlled(1200, 100, 6);
     let select = |t: &Text| selected(t, env.clone(), "Math");
+    let narrow = bound(90.)?.overflow(TextOverflow::hide());
+    for mark in [
+        "\u{301}",
+        "\u{308}\u{301}",
+        "\u{20d7}",
+        "\u{fe00}",
+        "\u{fe0f}",
+        "\u{034f}",
+        "\u{200c}",
+        "\u{200d}",
+    ] {
+        let raw = Text::math(format!("11111{mark}22222"));
+        let full = select(&raw)?;
+        assert!(full.fit_width() > 90.);
+        for t in [
+            Text::math(format!(r"11111\allowbreak {mark}22222")),
+            Text::math(r"11111\cut 22222")
+                .math_macros([(r"\cut", format!(r"\allowbreak\allowbreak {mark}"))])?,
+        ] {
+            let wide = select(&t)?;
+            assert_eq!(wide.lines[0].objects[0].pieces, 0..1);
+            assert_eq!(display(&wide.lines[0]), display(&full.lines[0]));
+            assert_eq!(
+                wide.lines[0].objects[0].runs[0].run,
+                full.lines[0].objects[0].runs[0].run
+            );
+            assert_eq!(t.semantic_text()?, raw.semantic_text()?);
+            assert!(select(&t.clone().layout(narrow.clone()))?.lines.is_empty());
+            for position in [TextElision::Start, TextElision::End, TextElision::Middle] {
+                let layout = TextLayout::default()
+                    .bounds(TextBounds::new(Some(90.), None, Some(1))?)
+                    .overflow(TextOverflow::ellipsis(
+                        TextEllipsis::new(position).marker("-"),
+                        TextFailure::Error,
+                    ));
+                let plan = select(&t.clone().layout(layout))?.freeze_selected();
+                assert_eq!(plan.original_source(), t.as_str());
+                assert!(plan.lines[0].objects.is_empty());
+                assert_eq!(plan.lines[0].runs.len(), 1);
+            }
+        }
+        let after = Text::math(format!(r"11111{mark}\allowbreak 22222")).layout(narrow.clone());
+        let plan = select(&after)?;
+        assert_eq!(plan.lines.len(), 2);
+        assert_eq!(display(&plan.lines[0]), format!("11111{mark}"));
+        assert_eq!(display(&plan.lines[1]), "22222");
+    }
+    Ok(())
+}
+
+#[test]
+fn marked_operators_keep_spacing_and_script_bases_through_nested_commands() -> Result<()> {
+    for (op, policy) in [("+", MathBreaks::Binary), ("=", MathBreaks::Relations)] {
+        let whole = Text::math(format!("1111{op}\u{301}22222"));
+        let raw = measure(&whole)?;
+        for text in [
+            whole.math_breaks(policy),
+            Text::math(format!("1111{op}\\allowbreak \u{301}22222"))
+                .math_breaks(MathBreaks::RelationsAndBinary),
+        ] {
+            let full = measure(&text)?;
+            assert_eq!(origins(&full.lines[0]), origins(&raw.lines[0]));
+            assert_eq!(full.lines[0].objects[0].pieces, 0..1);
+            assert!(
+                measure(&text.layout(bound(90.)?.overflow(TextOverflow::hide())))?
+                    .lines
+                    .is_empty()
+            );
+        }
+    }
+    for source in [
+        "1\\allowbreak \u{308}\\allowbreak \u{301}_2",
+        "\\sqrt{1+\\allowbreak \u{301}2}",
+        "1^{2\\allowbreak \u{301}}",
+    ] {
+        let marked = Text::math(source);
+        let plain = Text::math(source.replace("\\allowbreak ", ""));
+        assert_eq!(marked.semantic_text()?, plain.semantic_text()?);
+        let full = measure(&marked)?;
+        let reference = measure(&plain)?;
+        assert_eq!(
+            crate::TextMetrics::from_content(&full)?,
+            crate::TextMetrics::from_content(&reference)?
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn optional_cuts_do_not_split_required_gsub_until_selected() -> Result<()> {
+    let env = stretch::ligating_atoms();
+    let select = |t: &Text| selected(t, env.clone(), "Math");
+    let fi = Text::math(r"f\allowbreak i");
+    let joined = select(&fi)?;
+    let ligature = &joined.lines[0].objects[0].runs[0].run;
+    assert_eq!(
+        *ligature,
+        select(&Text::math("fi"))?.lines[0].objects[0].runs[0].run
+    );
+    assert_eq!(ligature.glyphs.len(), 1);
+    assert_eq!(ligature.glyphs[0].glyph_id, 4);
+    let split = select(&fi.layout(bound(13.)?))?;
+    assert_eq!(
+        split.lines.iter().map(display).collect::<Vec<_>>(),
+        ["𝑓", "𝑖"]
+    );
     let explicit = Text::math(r"1\allowbreak2\allowbreak3");
     let wide = select(&explicit)?;
     let reference = select(&Text::math("123"))?;
@@ -283,12 +389,12 @@ fn optional_cuts_do_not_split_required_gsub_until_selected() -> Result<()> {
 
 #[test]
 fn ellipsis_retains_whole_pieces_and_original_formula_on_both_sides() -> Result<()> {
-    let source = r"1\allowbreak 222\allowbreak 3";
+    let source = "1\\allowbreak \u{034f}\\allowbreak 222\\allowbreak 3\\allowbreak \u{fe0f}";
     let text = Text::math(source);
     for (position, expected, intervals) in [
-        (TextElision::Start, "3", vec![2]),
-        (TextElision::End, "1", vec![0]),
-        (TextElision::Middle, "13", vec![0, 2]),
+        (TextElision::Start, "3\u{fe0f}", vec![2]),
+        (TextElision::End, "1\u{034f}", vec![0]),
+        (TextElision::Middle, "1\u{034f}3\u{fe0f}", vec![0, 2]),
     ] {
         let layout = TextLayout::default()
             .bounds(TextBounds::new(Some(37.), None, Some(1))?)

@@ -463,13 +463,21 @@ impl Parser {
         let mut text = copy(c.encode_utf8(&mut [0; 4]))?;
         // A following mark belongs to this base, including when the base
         // came from a command. Scripts bind to the full unit.
-        while let Some(word) = self.peek() {
-            if !word.starts_with(|c: char| c.general_category_group() == GeneralCategoryGroup::Mark)
+        // Look through discretionary commands without consuming a genuine
+        // opportunity after the last mark. Keep the intervening tokens in
+        // this atom's original range, including macro expansion provenance.
+        let mut look = self.pos;
+        while let Some(token) = self.tree.tokens.get(look) {
+            let word = self.tree.spelling(token);
+            if word.starts_with(|c: char| c.general_category_group() == GeneralCategoryGroup::Mark)
             {
+                append(&mut text, word)?;
+                self.pos = look + 1;
+            } else if word != r"\allowbreak" && !word.trim().is_empty() {
                 break;
             }
-            append(&mut text, word)?;
-            self.pos += 1;
+            super::progress(look)?;
+            look += 1;
         }
         self.emit(start, Kind::Atom { text, class })
     }

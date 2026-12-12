@@ -13,7 +13,7 @@ pub(super) fn controlled(target: u16, minimum: u16, extender: u16) -> PreparedFo
     PreparedFontEnvironment::synthetic_shaping_fonts(vec![shaping_tests::sfnt(tables)])
 }
 
-pub(super) fn ligating_digits() -> PreparedFontEnvironment {
+pub(super) fn ligating_atoms() -> PreparedFontEnvironment {
     let mut tables = math_tables(1200, 100, 6);
     // All covered scalars map to glyph 1. Two inputs compose to glyph 4.
     let ligature = words(&[1, 18, 1, 8, 1, 4, 4, 2, 1, 1, 1, 1]);
@@ -28,8 +28,8 @@ fn math_tables(target: u16, minimum: u16, extender: u16) -> Vec<([u8; 4], Vec<u8
     let bytes = canonical::tests::build_test_font_with_coverage(
         "Math",
         &[
-            '(', ')', '+', '-', '1', '2', '3', '=', '[', ']', 'i', 'n', 's', 'x', '|', 'א', 'ב',
-            '‖', '∑', '−', '√', '⏞', '⏟',
+            '(', ')', '+', '-', '1', '2', '3', '=', '[', ']', 'i', 'n', 's', 'x', '|', '\u{301}',
+            '\u{308}', 'א', 'ב', '‖', '\u{20d7}', '∑', '−', '√', '⏞', '⏟', '𝑓', '𝑖',
         ],
     );
     let raw = ttf_parser::RawFace::parse(&bytes, 0).unwrap();
