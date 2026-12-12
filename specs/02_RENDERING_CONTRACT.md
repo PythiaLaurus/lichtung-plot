@@ -237,6 +237,29 @@ statistics, domains, source membership or categorical identity.
 
 ### Display Text
 
+`Text::new` and plain strings are literal, including `$x_2$`. `Text::math`
+declares a formula body; `Text::runs` takes ordered `TextRun` children. Only
+explicit `Text::from_markup` imports parse mixed Mathtext, static Markdown,
+HTML or Presentation MathML. This entry also accepts a single math body. Import checks syntax immediately. Native formulas
+and MathML share a semantic tree; validating a declaration needs no host fonts.
+An invalid formula remains an error even under an author description. Parse
+diagnostics identify the syntax, half-open UTF-8 byte range and one-based line
+and Unicode character column in the applicable source.
+
+`parts()` is authoritative. `as_str()` borrows an intact markup input when
+available and otherwise projects the current leaf sources in declaration order.
+Use `semantic_text()` for logical reading order and structural descriptions,
+including each explicit `alt` in place of the subtree it describes. Neither
+string is a substitute for measuring the tree or comparing declarations.
+
+`replace_run` addresses actual children by zero-based index. Paired scripts
+enumerate base, left lower, left upper, right lower and right upper, skipping
+absent slots. An edit inside an import drops its complete markup source and
+source map, preserving independent leaf sources. A changed meaning, including
+changed macros or a child description, clears ancestor descriptions. Appearance
+edits retain them. No-op and block-only edits preserve the import. Copies and
+previously borrowed declarations retain their original content.
+
 Free-form display text shares one source-syntax validator in `crates/lichtung-plot/src/text.rs`.
 Plot/Canvas prose, x/y titles, TextPanel title/body, Canvas headers/row titles,
 panel notes, point labels, guide display text and aliases preserve caller bytes,

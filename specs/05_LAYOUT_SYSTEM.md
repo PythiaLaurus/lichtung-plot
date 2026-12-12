@@ -277,8 +277,11 @@ opt-in against explicitly supplied hash-verified official16 data; missing/mismat
 fails, with no downloads or hidden cache lookup. Development policy defines
 regeneration and corpus-history publication boundaries.
 
-Use locked rustybuzz0.20.1, language und, default variations, no caller features,
-required/default OpenType features and compatible Unicode classification.
+Use locked rustybuzz 0.20.1, default variations and compatible Unicode
+classification. The default language is `und` with the shaper's required and
+default OpenType features. Explicit run languages and ordered four-byte
+feature tags with unsigned values apply to the shaped item. A local empty
+feature list resets inherited instructions.
 Resolve Common/Inherited scripts with Script_Extensions, surrounding strong
 script, paired punctuation and inherited base context; prefer compatible preceding
 strong script, otherwise following, leaving unresolved neutrals Common. Do not
@@ -286,6 +289,35 @@ artificially split punctuation/marks or change font selection for script/fit.
 Runs follow resolved script, bidi direction and selected face; shape complete lines
 with paragraph context. Retain face/index/glyph IDs/source clusters/offsets/advances/
 directions/scripts. Selected-face/shaper/metric failure is fatal.
+
+### Styled Prose And Standalone Measurement
+
+Resolve the owning role, replace it with any complete block `TextTheme`, then
+apply sparse `TextRunStyle` overrides from parent to child. Relative sizes use
+the immediate parent's current em. A fixed CSS size is independent of block
+fit, including when a descendant scales it. Inline horizontal and baseline
+offsets accumulate rightwards and upwards without changing advance. Offset ink,
+underlines and strike rules participate in measured bounds.
+
+Analyze the paragraph across declaration boundaries. A run edge neither
+licenses a break nor splits a CRLF. Shape compatible text together across
+paint changes, then partition the resulting glyphs in visual order at actual
+cluster boundaries. Reject conflicting styles within an indivisible grapheme
+or shaping cluster with the affected display span.
+
+`Text::measure()` uses Publication's TextPanel body role. `measure_with` takes
+a base role and optional `TextBounds`; intersect each maximum with the authored
+one. Both use the same font service, line planner and fit program. Uniform
+group fitting, group visibility reductions, distinct abbreviation, automatic
+tick angles and projected directions require an actual owner context.
+
+`TextMetrics` reports the selected block size and line count, first and last
+baselines, logical and optional ink rectangles, and per-line `TextLineMetrics`
+including advances. Coordinates are CSS pixels from the aligned block's top
+left, right and down, before placement, rotation and clipping. Line advance
+includes whitespace; block width is the widest ink span. Empty text has a
+line; hidden text has none and neither baseline. Standalone measurements do
+not establish the placed geometry of an output.
 
 ### Controls And Legal Endpoints
 
@@ -518,8 +550,8 @@ Null, preserved/outlined SVG, PNG and Output replay consume frozen glyphs and by
 ### Canonical Candidate Selection
 
 Discover a fixed operation-local family metadata index, not a complete snapshot
-of the installed library. Before publishing each new (stack,weight) pair, resolve
-its fixed family names, find all matching indexed occurrences, and materialize
+of the installed library. A pair consists of a stack and a weight/slant request.
+Before publishing each new pair, resolve its fixed family names, find all matching indexed occurrences, and materialize
 their complete file union. Hash and retain each such file once; admit its faces
 using locked ttf-parser0.25.1 before candidate counting, reservation, tuple sorting
 or coverage selection. A TTC matching one face still needs its entire file SHA.
@@ -544,9 +576,11 @@ database ID and discovery order. A face is eligible at its first matching stack
 entry. ID16 and ID1 are equally valid matches for named and resolved generic
 entries; neither the record kind nor redundant aliases rank variants. Sort by
 `(stack_entry_index,style_distance,stretch_distance,weight_distance,
-sha256_bytes,face_index)`. Style Normal/Oblique/Italic distances0/1/2; stretch
-distance abs(width class-5) for classes1..9; weight distance abs(face
-weight-request400/600/700). For duplicate identities retain least complete
+sha256_bytes,face_index)`. For ordinary requests Normal/Oblique/Italic have
+distances 0/1/2. Explicit Italic or Oblique admits only real slanted faces:
+the requested slant has distance 0 and the other 1. Never synthesize a slant.
+Stretch distance is the absolute deviation from width class 5 (classes 1..9);
+weight distance is the absolute deviation from the requested 400/600/700. For duplicate identities retain least complete
 tuple then sort. First is primary; fallback scans the same canonical list.
 
 Within one EGC, a narrow selection unit is one visible non-Mark base plus its

@@ -145,8 +145,9 @@ primary scientific layer while enabling direct authored layers and editing.
   Covered nonanchors are occupied but never become independent producers or range
   group aliases; all inventories/capture visit each anchor once.
 - Plot/Canvas prose, x/y titles and TextPanel title/body use the common owned `Text`
-  value from the private text module. Its optional complete TextTheme and TextLayout request
-  resolve locally over the owning roles before font preparation. Optional prose
+  declaration. `text` exposes its run tree, typography requests and local metrics.
+  A source string alone does not identify the declaration. A local TextTheme and
+  TextLayout resolve over the owning roles before font preparation. Optional prose
   slots retain alignment instructions before content exists; plain replacement
   retains instructions and a present layout replaces the whole request. Complete
   content/instruction equality participates in root-frame, child and height reuse.
