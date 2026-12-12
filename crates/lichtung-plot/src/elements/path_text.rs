@@ -35,9 +35,8 @@ pub struct PathText {
 }
 
 impl Element {
-    /// Place one shaped cluster or indivisible inline box on an affine path.
-    /// The default is start alignment on the first contour. Multiple independent
-    /// clusters and multiline labels require separate declarations.
+    /// Place a single shaped line of clusters and inline boxes on an affine path.
+    /// The default is start alignment on the first contour.
     pub fn pathtext(path: Path2D, text: impl Into<Text>) -> PathText {
         PathText {
             guide: PathTextGuide {

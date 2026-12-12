@@ -37,7 +37,8 @@ impl TextLineMetrics {
         self.ink
     }
     /// Physical pen origin and end of the advance in page CSS pixels,
-    /// before clipping. Standalone measurements have no page baseline.
+    /// before clipping. Absent for standalone measurements and bent lines;
+    /// see [`PathTextMetrics::units`] for their individual pen segments.
     pub const fn page_baseline(&self) -> Option<[(f64, f64); 2]> {
         self.page_baseline
     }
@@ -47,11 +48,53 @@ impl TextLineMetrics {
     }
 }
 
-/// Frozen position of one rigid label on its directed offset baseline.
+/// A rigid cluster, connected group or inline object in visual pen order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PathTextUnit {
+    pub(crate) pen: (f64, f64),
+    pub(crate) interval: (f64, f64),
+    pub(crate) middle: (f64, f64),
+    pub(crate) direction: (f64, f64),
+}
+
+impl PathTextUnit {
+    /// Advance in CSS pixels, including whitespace and shaping adjustments.
+    pub const fn advance(&self) -> f64 {
+        self.pen.1 - self.pen.0
+    }
+
+    /// Increasing, unwrapped travel stations occupied by this unit.
+    pub const fn interval(&self) -> (f64, f64) {
+        self.interval
+    }
+
+    /// Direction of the placed pen, including the label's upright choice.
+    pub const fn tangent(&self) -> (f64, f64) {
+        self.direction
+    }
+
+    /// Actual pen segment in page CSS pixels, from leading to trailing edge.
+    pub fn page_baseline(&self) -> [(f64, f64); 2] {
+        let (x, y) = self.middle;
+        let (tx, ty) = self.direction;
+        [-0.5, 0.5].map(|f| (x + f * self.advance() * tx, y + f * self.advance() * ty))
+    }
+
+    // Map a top-down point in the original line to the placed pen frame.
+    pub(crate) fn transform(&self) -> kurbo::Affine {
+        let (c, s) = self.direction;
+        let (x, y) = self.middle;
+        let mid = self.pen.0.midpoint(self.pen.1);
+        kurbo::Affine::new([c, s, -s, c, x - c * mid, y - s * mid])
+    }
+}
+
+/// Frozen position of one label on its directed offset baseline.
 /// Stations increase in the chosen travel direction even when upright
 /// reading flips the text. All distances are CSS pixels.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PathTextMetrics {
+    pub(crate) units: Vec<PathTextUnit>,
     pub(crate) part: usize,
     pub(crate) length: f64,
     pub(crate) closed: bool,
@@ -68,11 +111,21 @@ impl PathTextMetrics {
     // Guide samples share the command pivot so that nested translations
     // and composition move the guide and the paint together.
     fn translated(mut self, dx: f64, dy: f64) -> Self {
+        for unit in &mut self.units {
+            unit.middle.0 += dx;
+            unit.middle.1 += dy;
+        }
         for (x, y) in &mut self.samples {
             *x += dx;
             *y += dy;
         }
         self
+    }
+
+    /// Rigid units in visual pen order, including whitespace. Their station
+    /// intervals run from last to first when upright reading flips the label.
+    pub fn units(&self) -> &[PathTextUnit] {
+        &self.units
     }
 
     /// Selected zero-based contour in the original path.
@@ -96,8 +149,7 @@ impl PathTextMetrics {
     }
 
     /// Page points on the guide at the start, middle and end stations.
-    /// These are samples, not a polyline. The rigid pen baseline is on
-    /// [`TextLineMetrics::page_baseline`].
+    /// These are samples, not a polyline. See [`Self::units`] for pen geometry.
     pub const fn page_samples(&self) -> [(f64, f64); 3] {
         self.samples
     }
@@ -107,7 +159,7 @@ impl PathTextMetrics {
         self.tangent
     }
 
-    /// Whether upright reading reversed the rigid unit.
+    /// Whether upright reading reversed the whole label.
     pub const fn is_flipped(&self) -> bool {
         self.flipped
     }

@@ -547,6 +547,7 @@ fn read_glyph(font: &Face<'_>, gid: GlyphId) -> Option<canonical::ShapedGlyph> {
     Some(canonical::ShapedGlyph {
         glyph_id: gid.0,
         cluster: 0,
+        unsafe_to_break: false,
         x_advance: i32::from(font.glyph_hor_advance(gid)?),
         y_advance: 0,
         x_offset: 0,

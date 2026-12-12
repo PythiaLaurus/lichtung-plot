@@ -1043,6 +1043,31 @@ fn visit_ink(
     } else {
         ANNOTATION_COLLISION_WEIGHT
     };
+    if let Some(path) = plan.path.as_deref().filter(|p| !p.rigid) {
+        let pivot = super::coordinates::canonical_text(
+            position,
+            rotation,
+            super::coordinates::CoordinatePrecision::CssQuantum,
+        )
+        .ok()?
+        .position
+        .value();
+        path.visit_ink(plan, |rect| {
+            let bounds = GeometryBox {
+                left: pivot.x + rect.x0,
+                right: pivot.x + rect.x1,
+                bottom: pivot.y - rect.y1,
+                top: pivot.y - rect.y0,
+                weight,
+            };
+            if let Some(bounds) = bounds.outward().clipped(clip) {
+                visit(bounds);
+            }
+            Ok(())
+        })
+        .ok()?;
+        return Some(());
+    }
     let quanta = CSS_PIXEL_QUANTA as f64;
     let width = plan.width_quanta as f64 / quanta;
     let anchor_offset = match anchor {
@@ -1088,38 +1113,11 @@ fn visit_ink(
             project(ink);
             continue;
         }
-        for run in line.runs.iter().chain(
-            line.objects
-                .iter()
-                .flat_map(|o| o.runs.iter().map(|f| &f.run)),
-        ) {
-            if run
-                .style
-                .as_ref()
-                .map_or(plan.style.paint, |s| s.paint)
-                .get_alpha()
-                > 0.
-            {
-                for glyph in &run.glyphs {
-                    if let Some(bounds) = glyph.ink_quanta {
-                        project(bounds);
-                    }
-                }
-                for &rule in run.rules.iter().flatten() {
-                    project(rule);
-                }
-            }
-        }
-        for object in &line.objects {
-            for bounds in object.images.iter().filter_map(|image| image.support) {
-                project(bounds);
-            }
-        }
-        for rule in line.objects.iter().flat_map(|o| &o.rules) {
-            if rule.paint.get_alpha() > 0. {
-                project(rule.bounds);
-            }
-        }
+        line.visit_ink(plan.style.paint, None, |_, bounds| {
+            project(bounds);
+            Ok(())
+        })
+        .ok()?;
     }
     Some(())
 }

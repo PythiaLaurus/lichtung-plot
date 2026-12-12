@@ -491,9 +491,10 @@ reduction. Positional selection must match the observation revision. Never
 pick the first of multiple declarations, rows or panels; report the ambiguous
 choices. A missing row has no placement, while a hidden row has zero lines.
 
-- `TextLineMetrics::page_baseline()` gives the transformed physical pen origin
-  and end of the advance in that order, including whitespace. Use each frozen
-  line origin and the command's rotation about its canonical center.
+- For a line with a single rigid frame, `TextLineMetrics::page_baseline()`
+  gives the transformed physical pen origin and end of the advance in that
+  order, including whitespace. Bent path labels expose individual pen
+  segments instead.
 - `page_logical_bounds()` encloses the transformed logical boxes of individual
   lines. `page_ink_bounds()` encloses transformed nontransparent glyph ink
   boxes, inline image support and painted rules, including decorations. Both precede clips.
@@ -536,7 +537,7 @@ the left offset baseline is `Q = P + normal_offset * (ty, -tx)`. A
 nonzero offset requires smooth joins and a regular, orientation-preserving
 offset. On a smooth Bézier interval its length is the projected curve
 length plus the signed offset times the unwrapped change in tangent angle.
-Invert this length to place the unit; never interpolate the parameter by
+Invert this length to place each unit; never interpolate the parameter by
 the distance fraction. Numerical length and inversion target 1e-7 CSS px
 per regular piece before canonical placement rounding.
 
@@ -547,17 +548,34 @@ at `s - f*A`, where `s` defaults to `f*L`. `at` accepts CSS pixels or
 one seam crossing on a closed part. `upright(true)` turns a leftward
 reading direction around the same middle station without changing `Q`.
 
-Use one naturally laid-out line containing one shaped cluster or one
-indivisible inline object, including a mathematical expression, paired
-scripts or `FormulaBox`. Place the advance midpoint on `Q` and rotate
-the selected glyphs, rules and images together by the local tangent.
-Reject multiple units, forced lines and conflicting block layout requests.
-The canonical text command supplies painting, picking and metrics with
-normal viewport clipping. `TextMetrics::path()` returns `text::PathTextMetrics`
-for a placed path label: part, length, closure, unwrapped interval, three
-actual page samples of `Q` (start, middle, end), middle tangent and reading
-flip. These samples do not define a polyline. The line's `page_baseline()`
-is the rigid pen segment in reading order.
+Use one naturally laid-out line. Traverse the selected visual bidi runs
+and inline boxes in pen order. Retain glyph clusters (including ligatures
+and combining marks), connected shaping groups and indivisible objects
+such as a fraction, paired scripts or `FormulaBox`. A paint change need
+not start a new unit. Accumulate the selected design advances and exact
+box widths, including kerning and whitespace, rounding the cumulative
+boundaries to CSS quanta. Ink bearings and local shifts do not advance the
+pen. Reject forced lines, negative unit advances and conflicting block
+layout requests including fit, wrapping and overflow.
+
+Choose the interval `[s0,s1]` and upright direction once. For pen interval
+`[a,b]` use stations `[s0+a,s0+b]`, or `[s1-b,s1-a]` when flipped. Place
+the pen midpoint on `Q` at that interval's middle and rotate all associated
+glyphs, rules, shifts and image viewports together by the local reading
+direction. Neither reverse nor upright reverses the source or repeats bidi.
+A missing unit tangent fails placement. A common rigid transform retains
+the unsplit line. Continuous prose underlines and strikes require that
+common transform; a bent line with those decorations fails explicitly.
+
+`TextMetrics::path()` returns `text::PathTextMetrics` for a placed path
+label: part, length, closure, unwrapped interval, actual page samples of
+`Q` (start, middle, end), middle travel tangent and reading flip. Samples
+do not define a polyline. `units()` gives `text::PathTextUnit` values in
+visual pen order: advance, increasing travel interval, reading tangent and
+actual rigid `page_baseline()` segment. `TextLineMetrics::page_baseline()`
+is absent when the line needs multiple transforms. Local line metrics stay
+in the selected line frame. Page logical bounds enclose the transformed
+unit boxes; pre-clip ink and visible bounds use the actual placed marks.
 
 ### Inline Mathematics And Paired Scripts
 

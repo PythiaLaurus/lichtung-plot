@@ -616,8 +616,15 @@ key paint count or the number of surviving labels.
 select the same declaration. Use the winning native element registry's
 birth identity, occurrence and original member spans. A text leaf includes
 an authored `Element::text` inside a group and a [rigid path label](05_LAYOUT_SYSTEM.md#rigid-path-labels).
-The `PathText` leaf owns its frozen station and text command; its guide
-does not create observations or a second pick owner. A layer is shorthand only for
+The `PathText` leaf owns one frozen text command including the unit
+placements defined in `05_LAYOUT_SYSTEM.md`. Its guide and glyphs do not
+create observations or additional pick owners. Collision bounds, picking,
+ink, replay and publication use those same placements. Selectable SVG
+orders positioned tokens by logical source and emits the label description
+once. A connected group split across styled text nodes cannot preserve
+joining in that mode; reject that export alone. The same output can replay
+its shaped outlines, rules and graphics without remeasuring the guide.
+A layer is shorthand only for
 one text declaration; even a hidden sibling counts. Never infer identity
 from draw order, name, spelling, position or an extracted fragment.
 Foreign, removed or reattached declarations and non-text targets fail.

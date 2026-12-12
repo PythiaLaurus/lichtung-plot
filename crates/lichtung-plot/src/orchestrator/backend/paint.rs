@@ -61,7 +61,7 @@ fn stroke(paint: crate::Color, width: f64) -> f64 {
 )]
 fn text_extent(text: &CanonicalPlannedText, clip: Rect) -> Result<InkExtent> {
     let text = &text.0;
-    if text.suppressed || text.text.style.paint.get_alpha() == 0.0 {
+    if text.suppressed {
         return Ok(InkExtent::Empty);
     }
     let clip = if let Some(local) = text.clip {
@@ -73,8 +73,24 @@ fn text_extent(text: &CanonicalPlannedText, clip: Rect) -> Result<InkExtent> {
         clip
     };
     let center = text.center.value();
-    let (sin, cos) = text.rotation_sin_cos;
     let mut ink = InkExtent::Empty;
+    if let Some(path) = text.text.path.as_deref().filter(|p| !p.rigid) {
+        path.visit_ink(&text.text, |rect| {
+            let bounds = Rect::new(
+                center.x + rect.x0,
+                center.y + rect.y0,
+                rect.width(),
+                rect.height(),
+            )?;
+            ink = ink.union(InkExtent::Bounds(bounds).clipped(clip));
+            Ok(())
+        })?;
+        return Ok(ink);
+    }
+    if text.text.style.paint.get_alpha() == 0.0 {
+        return Ok(ink);
+    }
+    let (sin, cos) = text.rotation_sin_cos;
     for (line, placed) in text.text.lines.iter().zip(&text.lines) {
         let Some(extent) = line.ink_quanta else {
             continue;

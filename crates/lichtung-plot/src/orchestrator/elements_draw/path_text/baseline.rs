@@ -183,7 +183,7 @@ impl Part {
     // around it instead can manufacture a reversed subpixel edge.
     fn push_linear(&mut self, curve: CubicBez, [a, b, c]: [f64; 3]) -> Result<()> {
         let mut start = curve.p0;
-        if b * b - a * c > 32. * f64::EPSILON * (b * b + (a * c).abs()) {
+        if a.min(b).min(c) < 0. && b * b - a * c > 32. * f64::EPSILON * (b * b + (a * c).abs()) {
             for t in kurbo::common::solve_quadratic(a, 2. * (b - a), a - 2. * b + c) {
                 if t > 0. && t < 1. {
                     let turn = curve.eval(t);
@@ -200,20 +200,26 @@ impl Part {
         match curve {
             Curve::Line(a, b) if a == b => return Ok(()),
             Curve::Bezier(c) if c.p0 == c.p1 && c.p1 == c.p2 && c.p2 == c.p3 => return Ok(()),
-            Curve::Bezier(c) if !regular(c, self.offset) => {
+            Curve::Bezier(c) => {
+                // Even a regular collinear cubic can have nonuniform speed.
+                // Exact line lookup keeps every station on one pen frame,
+                // instead of comparing independently rounded inversions.
                 if depth == 0 {
                     if let Some(velocity) = linear_velocity(c) {
                         return self.push_linear(c, velocity);
                     }
                 }
-                if depth == 32 {
-                    return Err(Error::Render(
-                        "cannot establish a regular pathtext tangent or offset near a cusp".into(),
-                    ));
+                if !regular(c, self.offset) {
+                    if depth == 32 {
+                        return Err(Error::Render(
+                            "cannot establish a regular pathtext tangent or offset near a cusp"
+                                .into(),
+                        ));
+                    }
+                    let (a, b) = c.subdivide();
+                    self.push(Curve::Bezier(a), depth + 1)?;
+                    return self.push(Curve::Bezier(b), depth + 1);
                 }
-                let (a, b) = c.subdivide();
-                self.push(Curve::Bezier(a), depth + 1)?;
-                return self.push(Curve::Bezier(b), depth + 1);
             }
             _ => (),
         }
@@ -438,12 +444,36 @@ fn project(guide: &PathTextGuide, tf: &Transform2D, frame: &FrameContext<'_>) ->
 }
 
 pub(super) struct Station {
+    part: Part,
     pub(super) length: f64,
     pub(super) closed: bool,
     pub(super) interval: (f64, f64),
     pub(super) samples: [Point; 3],
     pub(super) tangent: Vec2,
     pub(super) flipped: bool,
+}
+
+impl Station {
+    pub(super) fn unit(
+        &self,
+        reverse: bool,
+        start: f64,
+        end: f64,
+    ) -> Result<((f64, f64), Point, Vec2)> {
+        let interval = if self.flipped {
+            (self.interval.1 - end, self.interval.1 - start)
+        } else {
+            (self.interval.0 + start, self.interval.0 + end)
+        };
+        let (point, tangent) = self
+            .part
+            .sample(interval.0.midpoint(interval.1), reverse, true)?;
+        Ok((
+            interval,
+            point,
+            if self.flipped { -tangent } else { tangent },
+        ))
+    }
 }
 
 pub(super) fn locate(
@@ -485,5 +515,6 @@ pub(super) fn locate(
         ],
         tangent,
         flipped,
+        part,
     })
 }

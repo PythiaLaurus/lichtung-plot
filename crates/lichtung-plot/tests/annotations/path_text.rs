@@ -158,3 +158,275 @@ fn pathtext_distinguishes_a_stationary_tangent_from_a_reversal() -> Result<()> {
     assert!((x - 130.).abs() < 1e-7);
     Ok(())
 }
+
+#[test]
+fn bent_mixed_line_freezes_one_owner_and_independent_pen_frames() -> Result<()> {
+    use lichtung_plot::TextRunStyle;
+    let asset = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="6"><rect width="8" height="6" fill="red"/></svg>"#)?;
+    let marker = TextRun::formula(FormulaBox::with_metrics(
+        asset,
+        26.,
+        8.,
+        0.,
+        Rect::new(1., -8., 8., 6.)?,
+    )?)
+    .style(TextRunStyle::default().offset(2., 3.)?);
+    let text = Text::runs(vec![
+        marker.clone(),
+        "AV x\u{301}".into(),
+        TextRun::Math(r"\frac{a}{b}".into()),
+        TextRun::scripts("N").subscript("2").superscript("+"),
+        marker,
+    ])
+    .alt_text("one bent line");
+    let item = Element::pathtext(Path2D::circle(160., 120., 65.)?, text)
+        .transform(Transform2D::figure_px())
+        .align(PathAlign::Center)
+        .normal_offset(5.)?
+        .upright(true)
+        .at(24.)?;
+    let plot = Plot::drawing().size(320, 240).add(item)?;
+    let layer = plot.element_ref(ElementQuery::root())?;
+    let owner = plot.element_ref(ElementQuery::children(&layer).role(ElementRole::PathText))?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let metrics = out.text_metrics(&owner)?;
+    let path = metrics.path().unwrap();
+    let units = path.units();
+    assert!(path.is_flipped() && path.interval().0 < 0.);
+    assert_eq!(units.len(), 8);
+    assert!(metrics.lines()[0].page_baseline().is_none());
+    assert_eq!(metrics.visible_bounds(), metrics.page_ink_bounds());
+    let mut cursor = path.interval().1;
+    for unit in units {
+        let (lo, hi) = unit.interval();
+        assert!((hi - cursor).abs() < 1e-8 && unit.advance() > 0.);
+        let (sin, cos) = (lo.midpoint(hi) / 70.).sin_cos();
+        let [(x, y), (u, v)] = unit.page_baseline();
+        assert!((x.midpoint(u) - (160. + 70. * cos)).abs() < 1e-8);
+        assert!((y.midpoint(v) - (120. + 70. * sin)).abs() < 1e-8);
+        let (tx, ty) = unit.tangent();
+        assert!((tx - sin).abs() < 1e-8 && (ty + cos).abs() < 1e-8);
+        cursor = lo;
+    }
+    assert!((cursor - path.interval().0).abs() < 1e-8);
+    assert!((path.interval().1 - cursor - metrics.lines()[0].advance()).abs() < 1e-8);
+
+    let png = out.encode(Format::png().sizing(PngSizing::Width(640)))?;
+    let pix = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
+    for unit in [units[0], units[7]] {
+        let (tx, ty) = unit.tangent();
+        let (x, y) = unit.page_baseline()[0];
+        // The image's ink center is 7 px along the pen and 8 px above it.
+        let p = (x + 7. * tx + 8. * ty, y + 7. * ty - 8. * tx);
+        assert!(frame
+            .hit_test(p)?
+            .iter()
+            .any(|hit| hit.element().and_then(|e| e.reference()) == Some(&owner)));
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "inside the test canvas"
+        )]
+        let pixel = pix.pixel((2. * p.0) as u32, (2. * p.1) as u32).unwrap();
+        assert_eq!((pixel.red(), pixel.green(), pixel.blue()), (255, 0, 0));
+    }
+
+    let piece = out.drawn_element(&owner)?;
+    let replay = Plot::drawing().size(320, 240).add(piece)?.render()?;
+    verify_mixed_replay(&replay, |p| {
+        Ok(frame
+            .hit_test(p)?
+            .iter()
+            .any(|hit| hit.element().and_then(|e| e.reference()) == Some(&owner)))
+    })?;
+    assert_eq!(out.text_metrics(&owner)?, metrics);
+    Ok(())
+}
+
+fn svg_transform(token: roxmltree::Node<'_, '_>) -> kurbo::Affine {
+    let transform = token.attribute("transform").unwrap();
+    kurbo::Affine::new(
+        transform
+            .strip_prefix("matrix(")
+            .unwrap()
+            .trim_end_matches(')')
+            .split_ascii_whitespace()
+            .map(|s| s.parse().unwrap())
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap(),
+    )
+}
+
+fn verify_mixed_replay(
+    replay: &lichtung_plot::Output,
+    hit: impl Fn((f64, f64)) -> Result<bool>,
+) -> Result<()> {
+    for preserve in [true, false] {
+        let svg = replay.encode(Format::svg().preserve_text(preserve))?;
+        let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+        let mut groups = doc
+            .descendants()
+            .filter(|n| n.attribute("aria-label") == Some("one bent line"));
+        let group = groups.next().unwrap();
+        assert!(groups.next().is_none());
+        assert_eq!(
+            group
+                .descendants()
+                .filter(|n| n.has_tag_name("image"))
+                .count(),
+            2
+        );
+        let rules: Vec<_> = group
+            .descendants()
+            .filter(|n| n.has_tag_name("rect"))
+            .collect();
+        assert_eq!(rules.len(), 1);
+        let rule = rules[0];
+        let coord = |key| rule.attribute(key).unwrap().parse::<f64>().unwrap();
+        let center = svg_transform(rule)
+            * kurbo::Point::new(
+                coord("x") + coord("width") / 2.,
+                coord("y") + coord("height") / 2.,
+            );
+        assert!(hit((center.x, center.y))?);
+        if preserve {
+            let tokens: Vec<_> = group
+                .descendants()
+                .filter(|n| n.has_tag_name("text"))
+                .collect();
+            assert_eq!(
+                tokens
+                    .iter()
+                    .filter_map(roxmltree::Node::text)
+                    .collect::<String>(),
+                "AV x\u{301}abN2+"
+            );
+            assert_eq!(
+                tokens[4].attribute("transform"),
+                rules[0].attribute("transform")
+            );
+            assert_eq!(
+                tokens[5].attribute("transform"),
+                rules[0].attribute("transform")
+            );
+            assert_eq!(
+                tokens[6].attribute("transform"),
+                tokens[8].attribute("transform")
+            );
+        } else {
+            assert!(group.descendants().any(|n| n.has_tag_name("path")));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn straight_path_matches_the_same_ordinary_shaped_line() -> Result<()> {
+    use lichtung_plot::{
+        text::{TextAnchor, TextLayout},
+        TextRunStyle,
+    };
+    let text = Text::runs(vec![
+        " AV ".into(),
+        TextRun::from("office").style(
+            TextRunStyle::default()
+                .font_size(18.25)?
+                .offset(1., 3.)?
+                .underline(true),
+        ),
+        " x\u{301} ".into(),
+    ]);
+    let drawing = Plot::drawing().size(320, 180);
+    let line = text
+        .clone()
+        .layout(TextLayout::default().anchor(TextAnchor::first_baseline(0.)?));
+    let plot = drawing.clone().add(
+        Element::text(line)
+            .transform(Transform2D::figure_px())
+            .offset(30., 90.)?,
+    )?;
+    let ordinary = plot.render()?;
+    let expected = ordinary.text_metrics(plot.element_ref(ElementQuery::root())?)?;
+    let (x, y) = expected.lines()[0].page_baseline().unwrap()[0];
+    // A nonuniform parameterization must retain one exact pen transform.
+    let path = Element::pathtext(
+        Path2D::new().move_to(x, y)?.cubic_to(x, y, x, y, 290., y)?,
+        text.clone(),
+    )
+    .transform(Transform2D::figure_px());
+    let plot = drawing.clone().add(path)?;
+    let on_path = plot.render()?;
+    let m = on_path.text_metrics(plot.element_ref(ElementQuery::root())?)?;
+    assert_eq!(m.lines(), expected.lines());
+    assert_eq!(m.page_ink_bounds(), expected.page_ink_bounds());
+    assert_eq!(
+        on_path.encode(Format::png())?,
+        ordinary.encode(Format::png())?
+    );
+    let curved = Element::pathtext(Path2D::circle(160., 90., 60.)?, text)
+        .transform(Transform2D::figure_px());
+    let error = drawing.add(curved)?.render().unwrap_err().to_string();
+    assert!(error.contains("underline"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn bent_ligatures_and_bidi_keep_logical_tokens_and_visual_positions() -> Result<()> {
+    use lichtung_plot::{
+        text::{font_families, FontFamily, FontStack},
+        Color, TextRunStyle,
+    };
+    // This face supplies the three-letter ligature, Hebrew and Arabic joining.
+    if !font_families()?.iter().any(|name| name == "DejaVu Sans") {
+        return Ok(());
+    }
+    let style =
+        TextRunStyle::default().family(FontStack::new([FontFamily::named("DejaVu Sans")?])?);
+    let plot = |runs| -> Result<_> {
+        let text = Text::runs(vec![TextRun::span(runs).style(style.clone())]);
+        Plot::drawing().size(320, 240).add(
+            Element::pathtext(Path2D::circle(160., 120., 70.)?, text)
+                .transform(Transform2D::figure_px())
+                .reverse(true)
+                .at(30.)?,
+        )
+    };
+    let plot1 = plot(vec!["ffi אב".into()])?;
+    let out = plot1.render()?;
+    let metrics = out.text_metrics(plot1.element_ref(ElementQuery::root())?)?;
+    let units = metrics.path().unwrap().units();
+    assert_eq!(units.len(), 4);
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    let tokens: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("text"))
+        .collect();
+    assert_eq!(
+        tokens
+            .iter()
+            .filter_map(roxmltree::Node::text)
+            .collect::<Vec<_>>(),
+        ["ffi", " ", "א", "ב"]
+    );
+    for (token, i) in tokens.iter().zip([0, 1, 3, 2]) {
+        let matrix = svg_transform(*token);
+        let coord = |name| token.attribute(name).unwrap().parse::<f64>().unwrap();
+        let p = matrix * kurbo::Point::new(coord("x"), coord("y"));
+        assert!(p.distance(units[i].page_baseline()[0].into()) < 0.002);
+    }
+    let joined = plot(vec![
+        "x ب".into(),
+        TextRun::from("ب").style(TextRunStyle::default().color(Color::rgb(0, 0, 255))),
+        "ب".into(),
+    ])?;
+    let out = joined.render()?;
+    let metrics = out.text_metrics(joined.element_ref(ElementQuery::root())?)?;
+    assert_eq!(metrics.path().unwrap().units().len(), 3);
+    assert!(out.encode(Format::svg().preserve_text(true)).is_err());
+    out.encode(Format::svg())?;
+    out.encode(Format::png())?;
+    Ok(())
+}

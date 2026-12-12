@@ -2035,7 +2035,6 @@ impl PickSceneBuilder {
                 },
             );
         }
-        let rotation = payload.rotation_transform();
         for (line, geometry) in payload.text.lines.iter().zip(&payload.lines) {
             // The canonical stream interleaves prose, mathematical fragments
             // and rules. All are owned by the same point/element, but can
@@ -2044,12 +2043,15 @@ impl PickSceneBuilder {
             let mut rules = geometry.rules.iter().peekable();
             for index in 0..=geometry.runs.len() {
                 while let Some(image) = images.next_if(|i| i.before_run == index) {
-                    self.text_image(image, rotation)?;
+                    self.text_image(image, payload.transform(image.unit))?;
                 }
                 while let Some(rule) = rules.next_if(|r| r.before_run == index) {
                     crate::operation::check()?;
                     let rect = canonical_box_to_krect(rule.bounds);
-                    self.text_fill(rotation * rect.to_path(0.), rule.paint.get_alpha());
+                    self.text_fill(
+                        payload.transform(rule.unit) * rect.to_path(0.),
+                        rule.paint.get_alpha(),
+                    );
                 }
                 let Some(geom_run) = geometry.runs.get(index) else {
                     break;
@@ -2065,12 +2067,13 @@ impl PickSceneBuilder {
                 }
                 let scale = geom_run.font_size / f64::from(run.units_per_em);
                 let mut combined = BezPath::new();
-                for (glyph, origin) in run.glyphs.iter().zip(&geom_run.glyphs) {
+                for (glyph, origin) in geom_run.glyph_slice(line).iter().zip(&geom_run.glyphs) {
                     crate::operation::check()?;
                     if glyph.design_ink.is_none() {
                         continue;
                     }
-                    let Ok(path) = payload.glyph_path(&fonts, glyph, *origin, scale) else {
+                    let Ok(path) = payload.glyph_path(geom_run.unit, &fonts, glyph, *origin, scale)
+                    else {
                         continue;
                     };
                     for el in path.elements() {

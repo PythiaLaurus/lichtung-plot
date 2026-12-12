@@ -985,7 +985,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         Ok(self)
     }
 
-    /// Add a rigid single-cluster or inline-box label on an explicit path.
+    /// Place one shaped line along an explicit path using rigid clusters and boxes.
     /// Use [`crate::Element::pathtext`] to customize the station or transform.
     pub fn pathtext(
         self,

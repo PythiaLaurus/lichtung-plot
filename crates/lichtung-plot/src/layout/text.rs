@@ -21,6 +21,7 @@ use crate::theme::Color;
 pub(crate) mod ellipsis;
 pub(crate) mod font_fit;
 pub(crate) mod inline;
+pub(crate) mod path;
 pub(crate) mod placement;
 mod rational;
 pub(crate) mod request;
@@ -133,6 +134,7 @@ pub(crate) struct PlannedGlyph {
     pub(crate) face: FaceIdentity,
     pub(crate) glyph_id: u16,
     pub(crate) cluster: u32,
+    pub(crate) unsafe_to_break: bool,
     pub(crate) design_x_advance: i32,
     pub(crate) design_y_advance: i32,
     pub(crate) design_x_offset: i32,
@@ -188,6 +190,60 @@ pub(crate) struct TextLinePlan {
     pub(crate) base_direction: ShapingDirection,
     pub(crate) runs: Vec<ShapedTextRun>,
     pub(crate) objects: Vec<std::sync::Arc<inline::boxes::Placed>>,
+}
+
+impl TextLinePlan {
+    /// Visit painted support in the original line frame. Ordinary text uses
+    /// a single frame (zero); a bent line supplies a frame per shaped unit.
+    pub(crate) fn visit_ink(
+        &self,
+        paint: Color,
+        path: Option<&path::PathPlan>,
+        mut visit: impl FnMut(usize, TextInkBounds) -> crate::Result<()>,
+    ) -> crate::Result<()> {
+        let mut run_ink = |run: &ShapedTextRun, unit: usize, pieces: Option<&[path::Piece]>| {
+            if run.style.as_ref().map_or(paint, |s| s.paint).get_alpha() <= 0. {
+                return Ok(());
+            }
+            let mut glyphs = |id, glyphs: &[PlannedGlyph]| {
+                for ink in glyphs.iter().filter_map(|g| g.ink_quanta) {
+                    visit(id, ink)?;
+                }
+                Ok::<_, crate::Error>(())
+            };
+            if let Some(pieces) = pieces {
+                for piece in pieces {
+                    glyphs(piece.unit, &run.glyphs[piece.glyphs.clone()])?;
+                }
+            } else {
+                glyphs(unit, &run.glyphs)?;
+            }
+            for &rule in run.rules.iter().flatten() {
+                visit(unit, rule)?;
+            }
+            Ok::<_, crate::Error>(())
+        };
+        for (i, run) in self.runs.iter().enumerate() {
+            run_ink(run, 0, path.map(|p| p.runs[i].as_slice()))?;
+        }
+        for (i, object) in self.objects.iter().enumerate() {
+            for fragment in &object.runs {
+                run_ink(&fragment.run, path.map_or(0, |p| p.objects[i]), None)?;
+            }
+        }
+        for (i, object) in self.objects.iter().enumerate() {
+            let unit = path.map_or(0, |p| p.objects[i]);
+            for bounds in object.images.iter().filter_map(|image| image.support) {
+                visit(unit, bounds)?;
+            }
+            for rule in &object.rules {
+                if rule.paint.get_alpha() > 0. {
+                    visit(unit, rule.bounds)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -289,7 +345,7 @@ pub(crate) struct ResolvedTextPayload {
     pub(crate) request: Option<crate::text::TextLayout>,
     pub(crate) clip_size: Option<(i64, i64)>,
     pub(crate) paint_region: Option<[u64; 4]>,
-    pub(crate) path: Option<std::sync::Arc<crate::text::PathTextMetrics>>,
+    pub(crate) path: Option<std::sync::Arc<path::PathPlan>>,
 }
 
 /// Selected text and pure fit metadata, without operational analysis or fonts.
@@ -305,7 +361,7 @@ pub(crate) struct FrozenText {
     pub(crate) selected_rotation: Option<crate::text::TextRotation>,
     pub(crate) clip_size: Option<(i64, i64)>,
     pub(crate) paint_region: Option<[u64; 4]>,
-    pub(crate) path: Option<std::sync::Arc<crate::text::PathTextMetrics>>,
+    pub(crate) path: Option<std::sync::Arc<path::PathPlan>>,
 }
 
 impl std::ops::Deref for FrozenText {
@@ -585,8 +641,8 @@ impl ResolvedTextPlan {
             None,
         ))
     }
-    pub(crate) fn on_path(mut self, metrics: crate::text::PathTextMetrics) -> Self {
-        self.payload_mut().path = Some(std::sync::Arc::new(metrics));
+    pub(crate) fn on_path(mut self, path: path::PathPlan) -> Self {
+        self.payload_mut().path = Some(std::sync::Arc::new(path));
         self
     }
     pub(crate) fn clip_region(mut self, region: crate::layout::PixelRect) -> Self {
@@ -2584,6 +2640,7 @@ fn scale_run<'a>(
             face: shaped.identity,
             glyph_id: glyph.glyph_id,
             cluster,
+            unsafe_to_break: glyph.unsafe_to_break,
             design_x_advance: glyph.x_advance,
             design_y_advance: glyph.y_advance,
             design_x_offset: glyph.x_offset,

@@ -273,7 +273,6 @@ impl SvgBackend {
         let text = &outline.text.0;
         let line = &text.text.lines[outline.line_index];
         let geometry = &text.lines[outline.line_index];
-        let rotation_center = (text.center.x.value(), text.center.y.value());
         let mut images = geometry.images.iter().enumerate().peekable();
         let mut rules = geometry.rules.iter().peekable();
         for (i, geometry) in geometry.runs.iter().enumerate() {
@@ -290,7 +289,12 @@ impl SvgBackend {
                     .map_or(text.text.style.paint, |s| s.paint),
             )
             .attributes("fill");
-            for (index, (glyph, origin)) in run.glyphs.iter().zip(&geometry.glyphs).enumerate() {
+            for (index, (glyph, origin)) in geometry
+                .glyph_slice(line)
+                .iter()
+                .zip(&geometry.glyphs)
+                .enumerate()
+            {
                 if index % 64 == 0 {
                     crate::operation::checkpoint()?;
                 }
@@ -336,15 +340,10 @@ impl SvgBackend {
                     ));
                 }
                 if builder.data.len() != 0 {
-                    let path_origin = (origin.x.value(), origin.y.value());
                     let scale = geometry.font_size / f64::from(run.units_per_em);
-                    let transform = glyph_transform(
-                        scale,
-                        path_origin.0,
-                        path_origin.1,
-                        text.rotation_sin_cos,
-                        rotation_center,
-                    );
+                    let transform = text
+                        .glyph_transform(geometry.unit, *origin, scale)
+                        .as_coeffs();
                     let _ = outlined.write_str("<path d=\"");
                     outlined.append(&builder.data);
                     let _ = writeln!(
@@ -845,25 +844,6 @@ impl<S: SvgSink> ttf_parser::OutlineBuilder for SvgGlyphPath<S> {
     fn close(&mut self) {
         self.append(format_args!("Z"));
     }
-}
-
-pub(crate) fn glyph_transform(
-    scale: f64,
-    origin_x: f64,
-    origin_y: f64,
-    rotation_sin_cos: (f64, f64),
-    rotation_center: (f64, f64),
-) -> [f64; 6] {
-    let (sin, cos) = rotation_sin_cos;
-    let (center_x, center_y) = rotation_center;
-    [
-        cos * scale,
-        sin * scale,
-        sin * scale,
-        -cos * scale,
-        cos * origin_x - sin * origin_y + center_x - cos * center_x + sin * center_y,
-        sin * origin_x + cos * origin_y + center_y - sin * center_x - cos * center_y,
-    ]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

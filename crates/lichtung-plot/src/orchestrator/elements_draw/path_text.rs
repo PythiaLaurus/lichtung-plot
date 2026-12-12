@@ -7,10 +7,6 @@ use super::{FrameContext, Transform2D};
 use crate::elements::PathTextGuide;
 use crate::{Error, Result};
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "selected text coordinates in canonical CSS quanta"
-)]
 pub(super) fn measure(
     el: &crate::Element,
     text: &crate::Text,
@@ -21,7 +17,6 @@ pub(super) fn measure(
     scope: &crate::layout::fit::FitScope,
 ) -> Result<Option<crate::render::backend::PlacedText>> {
     use crate::layout::{fit, text::request::measure_quanta, PhysicalTextAlignment};
-    use crate::render::backend::{PlacedText, PlannedTextPlacement, Point2D, TextAnchor};
     let appearance = text
         .appearance(&request.typography.axes.tick_label)
         .require_single()?;
@@ -64,22 +59,23 @@ pub(super) fn measure(
         scope,
     ))
     .map_err(fit::PlanError::into_error)?;
+    place(&plan, guide, tf, frame).map(Some)
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "selected text coordinates in canonical CSS quanta"
+)]
+fn place(
+    plan: &crate::layout::ResolvedTextPlan,
+    guide: &PathTextGuide,
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+) -> Result<crate::render::backend::PlacedText> {
+    use crate::render::backend::{PlacedText, PlannedTextPlacement, Point2D, TextAnchor};
     let [line] = plan.lines.as_slice() else {
         return Err(Error::Render("pathtext requires a single line".into()));
     };
-    let atomic = match (line.objects.as_slice(), line.runs.as_slice()) {
-        ([_], []) => true,
-        ([], [run]) => run
-            .glyphs
-            .first()
-            .is_some_and(|first| run.glyphs.iter().all(|g| g.cluster == first.cluster)),
-        _ => false,
-    };
-    if !atomic {
-        return Err(Error::Render(
-            "pathtext requires one shaped cluster or one inline box".into(),
-        ));
-    }
     let advance = line.logical_advance_quanta as f64 / 1024.;
     let station = baseline::locate(guide, tf, frame, advance)?;
     let reading = if station.flipped {
@@ -89,8 +85,8 @@ pub(super) fn measure(
     };
     // The backend rotates about its ink-aligned block anchor. Undo the
     // selected line's bearing so its *advance* midpoint hits the station.
-    let pivot =
-        station.samples[1] - reading * (advance / 2. + line.translation_x_quanta as f64 / 1024.);
+    let bearing = line.translation_x_quanta as f64 / 1024.;
+    let pivot = station.samples[1] - reading * (advance / 2. + bearing);
     let placement = PlannedTextPlacement::baseline(
         Point2D::new(pivot.x, frame.figure_height - pivot.y),
         TextAnchor::Start,
@@ -107,6 +103,7 @@ pub(super) fn measure(
     .inverted(frame.figure_height)?
     .value();
     let metrics = crate::text::PathTextMetrics {
+        units: Vec::new(),
         part: guide.part,
         length: station.length,
         closed: station.closed,
@@ -115,8 +112,39 @@ pub(super) fn measure(
         tangent: (station.tangent.x, station.tangent.y),
         flipped: station.flipped,
     };
-    Ok(Some(PlacedText {
+    let mut rigid = true;
+    let mut path = crate::layout::text::path::PathPlan::new(plan, metrics, |a, b| {
+        crate::operation::check()?;
+        let (interval, middle, tangent) = station.unit(guide.reverse, a, b)?;
+        // Straight lines keep the original unsplit runs and the same
+        // single rounded pivot as ordinary baseline placement.
+        let target = pivot + reading * (bearing + a.midpoint(b));
+        rigid &= middle.distance(target) <= 1e-7 && (reading - tangent).hypot() <= 1e-10;
+        Ok(crate::text::PathTextUnit {
+            pen: (a, b),
+            interval,
+            middle: (middle.x - origin.x, middle.y - origin.y),
+            direction: (tangent.x, tangent.y),
+        })
+    })?;
+    path.rigid = rigid;
+    if rigid {
+        for unit in &mut path.metrics.units {
+            let delta = reading * (bearing + unit.pen.0.midpoint(unit.pen.1));
+            unit.middle = (delta.x, delta.y);
+            unit.direction = (reading.x, reading.y);
+        }
+    } else if line
+        .runs
+        .iter()
+        .any(|r| r.rules.iter().any(Option::is_some))
+    {
+        return Err(Error::Render(
+            "curved pathtext does not support continuous underline or strike decorations".into(),
+        ));
+    }
+    Ok(PlacedText {
         placement,
-        plan: plan.without_analysis().on_path(metrics),
-    }))
+        plan: plan.without_analysis().on_path(path),
+    })
 }

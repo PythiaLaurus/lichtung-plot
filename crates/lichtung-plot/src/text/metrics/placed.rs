@@ -20,7 +20,6 @@ impl TextMetrics {
         let text = &command.0;
         let mut metrics = Self::from_content(&text.text)?;
         metrics.path = path_metrics(command, offset);
-        let rotation = text.rotation_transform();
         let viewport = scene.viewport()?;
         let mut clip = if text.suppressed {
             None
@@ -42,20 +41,11 @@ impl TextMetrics {
             .zip(&text.lines)
         {
             let origin = placed.origin.value();
-            local.page_baseline = Some([0., local.advance()].map(|dx| {
-                let p = rotation * Point::new(origin.x + dx, origin.y);
-                (p.x + offset.0, p.y + offset.1)
-            }));
-            let logical = Rect::new(
-                origin.x,
-                origin.y + (local.logical.top() - local.baseline),
-                local.advance(),
-                local.logical.height(),
-            )?;
-            include(&mut metrics.page_logical, project(logical, rotation)?);
-            ink.images(&placed.images, rotation, clip)?;
+            place_logical(local, &mut metrics.page_logical, text, origin, offset)?;
+            ink.images(&placed.images, text, clip)?;
             for rule in &placed.rules {
                 if rule.paint.get_alpha() > 0. {
+                    let rotation = text.transform(rule.unit);
                     let rect = Rect::from_canonical(rule.bounds)?;
                     ink.add(project(rect, rotation)?, clip, |clip| {
                         geometry::rectangle(rect, rotation, clip)
@@ -73,7 +63,9 @@ impl TextMetrics {
                 {
                     continue;
                 }
-                for (glyph, position) in run.glyphs.iter().zip(&placed_run.glyphs) {
+                let rotation = text.transform(placed_run.unit);
+                for (glyph, position) in placed_run.glyph_slice(line).iter().zip(&placed_run.glyphs)
+                {
                     crate::operation::check()?;
                     let Some(edges) = glyph.ink_quanta else {
                         continue;
@@ -89,7 +81,8 @@ impl TextMetrics {
                             Error::Render("missing frozen fonts for clipped text".into())
                         })?;
                         let scale = placed_run.font_size / f64::from(run.units_per_em);
-                        let path = text.glyph_path(fonts, glyph, *position, scale)?;
+                        let path =
+                            text.glyph_path(placed_run.unit, fonts, glyph, *position, scale)?;
                         let path = geometry::close_for_fill(&path);
                         if path.elements().is_empty() {
                             return Ok(InkExtent::Empty);
@@ -119,13 +112,48 @@ impl TextMetrics {
     }
 }
 
+fn place_logical(
+    local: &mut super::TextLineMetrics,
+    page: &mut Option<Rect>,
+    text: &crate::render::primitives::CanonicalTextPayload,
+    origin: crate::render::backend::Point2D,
+    offset: (f64, f64),
+) -> Result<()> {
+    let rotation = text.transform(None);
+    let logical = |x, width| {
+        Rect::new(
+            origin.x + x,
+            origin.y + (local.logical.top() - local.baseline),
+            width,
+            local.logical.height(),
+        )
+    };
+    if let Some(path) = text.text.path.as_ref().filter(|p| !p.rigid) {
+        for (i, unit) in path.metrics.units.iter().enumerate() {
+            let rect = logical(unit.pen.0, unit.advance())?;
+            include(page, project(rect, text.transform(Some(i)))?);
+        }
+    } else {
+        include(page, project(logical(0., local.advance())?, rotation)?);
+        local.page_baseline = Some([0., local.advance()].map(|dx| {
+            let p = rotation * Point::new(origin.x + dx, origin.y);
+            (p.x + offset.0, p.y + offset.1)
+        }));
+    }
+    Ok(())
+}
+
 fn path_metrics(
     command: &CanonicalPlannedText,
     offset: (f64, f64),
 ) -> Option<crate::text::PathTextMetrics> {
     let path = command.0.text.path.as_deref()?;
     let center = command.0.center.value();
-    Some(path.translated(center.x + offset.0, center.y + offset.1))
+    Some(
+        path.metrics
+            .clone()
+            .translated(center.x + offset.0, center.y + offset.1),
+    )
 }
 
 fn project(rect: Rect, rotation: Affine) -> Result<Rect> {
@@ -151,11 +179,12 @@ impl PageInk {
     fn images(
         &mut self,
         images: &[crate::render::primitives::CanonicalImage],
-        rotation: Affine,
+        text: &crate::render::primitives::CanonicalTextPayload,
         clip: Option<Rect>,
     ) -> Result<()> {
         for image in images {
             if let Some(support) = image.support {
+                let rotation = text.transform(image.unit);
                 let bounds = project(Rect::from_canonical(support)?, rotation)?;
                 self.add(bounds, clip, |clip| {
                     let viewport = Rect::from_canonical(image.viewport)?;

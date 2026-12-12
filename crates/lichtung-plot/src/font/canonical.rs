@@ -1163,6 +1163,7 @@ pub(crate) struct GlyphInk {
 pub(crate) struct ShapedGlyph {
     pub(crate) glyph_id: u16,
     pub(crate) cluster: u32,
+    pub(crate) unsafe_to_break: bool,
     pub(crate) x_advance: i32,
     pub(crate) y_advance: i32,
     pub(crate) x_offset: i32,
@@ -3603,6 +3604,7 @@ fn shape_retained_run(
         glyphs.push(ShapedGlyph {
             glyph_id,
             cluster: info.cluster,
+            unsafe_to_break: info.unsafe_to_break(),
             x_advance: position.x_advance,
             y_advance: position.y_advance,
             x_offset: position.x_offset,

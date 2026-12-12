@@ -14,6 +14,16 @@ fn assembly(fragment: &Fragment) -> bool {
 }
 
 pub(super) fn validate_selectable(outline: &PlannedLineOutline) -> Result<(), Error> {
+    if outline
+        .text
+        .0
+        .text
+        .path
+        .as_ref()
+        .is_some_and(|p| p.split_join)
+    {
+        return Err(Error::Render("preserve_text cannot split a connected pathtext group across styled runs; use outlined SVG or PNG".into()));
+    }
     let line = &outline.text.0.text.lines[outline.line_index];
     for image in &outline.text.0.lines[outline.line_index].images {
         image.graphic.content.validate_preserve_text()?;
@@ -31,8 +41,11 @@ pub(super) fn validate_selectable(outline: &PlannedLineOutline) -> Result<(), Er
     Ok(())
 }
 
-fn rotation<S: SvgSink>(out: &mut S, text: &CanonicalTextPayload) {
-    if text.rotation.is_rotated() {
+fn transform<S: SvgSink>(out: &mut S, text: &CanonicalTextPayload, unit: Option<usize>) {
+    if unit.is_some() {
+        let [xx, yx, xy, yy, dx, dy] = text.transform(unit).as_coeffs();
+        let _ = write!(out, " transform=\"matrix({xx} {yx} {xy} {yy} {dx} {dy})\"");
+    } else if text.rotation.is_rotated() {
         let _ = write!(
             out,
             " transform=\"rotate({},{},{})\"",
@@ -60,7 +73,7 @@ pub(super) fn image<S: SvgSink>(
         r#"<image id="__lichtung_formula_{identity}_{index}" x="{}" y="{}" width="{}" height="{}" preserveAspectRatio="none" href="{}""#,
         bounds.x, bounds.y, bounds.width, bounds.height, href
     );
-    rotation(out, text);
+    transform(out, text, image.unit);
     let _ = writeln!(out, "/>");
     out.check()
 }
@@ -78,7 +91,7 @@ pub(super) fn rule<S: SvgSink>(
         "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" {fill}",
         bounds.x, bounds.y, bounds.width, bounds.height
     );
-    rotation(out, text);
+    transform(out, text, rule.unit);
     let _ = writeln!(out, "/>");
     out.check()
 }
@@ -175,9 +188,12 @@ fn token<S: SvgSink>(
     }
     let display = fragment.map_or(text.text.source.as_str(), |f| f.source.display.as_str());
     let run = geometry.shaped(line);
-    let style = run.style.as_ref().expect("inline run style");
-    let family = EscapedAttribute(geometry.family.as_deref().expect("inline stack"));
-    let fill = SvgPaint::from(style.paint).attributes("fill");
+    let style = run.style.as_deref();
+    let root = &text.text.style;
+    let family = EscapedAttribute(geometry.family.as_deref().unwrap_or(&root.stack_source));
+    let fill = SvgPaint::from(style.map_or(root.paint, |s| s.paint)).attributes("fill");
+    let weight = FontWeight(style.map_or(root.weight, |s| s.weight));
+    let slant = style.map_or("normal", |s| s.slant.as_str());
     let (direction, anchor) = if run.bidi_level.is_multiple_of(2) {
         ("ltr", "start")
     } else {
@@ -185,11 +201,11 @@ fn token<S: SvgSink>(
     };
     let _ = write!(out,
         "<text x=\"{}\" y=\"{}\" font-family=\"{family}\" font-size=\"{}\"{} font-style=\"{}\" xml:space=\"preserve\" {fill} direction=\"{direction}\" unicode-bidi=\"bidi-override\" text-anchor=\"{anchor}\"",
-        origin.x, origin.y, geometry.font_size, FontWeight(style.weight), style.slant.as_str());
-    if let Some(language) = &style.language {
+        origin.x, origin.y, geometry.font_size, weight, slant);
+    if let Some(language) = style.and_then(|s| s.language.as_ref()) {
         let _ = write!(out, " xml:lang=\"{}\"", EscapedAttribute(language));
     }
-    if !style.features.is_empty() {
+    if let Some(style) = style.filter(|s| !s.features.is_empty()) {
         let _ = out.write_str(" style=\"font-feature-settings:");
         for (i, (tag, value)) in style.features.iter().enumerate() {
             if i > 0 {
@@ -204,13 +220,13 @@ fn token<S: SvgSink>(
         }
         let _ = out.write_str("\"");
     }
-    rotation(out, text);
-    let start = run.source_span.start_byte as usize;
-    let end = run.source_span.end_byte as usize;
+    transform(out, text, geometry.unit);
+    let start = geometry.span.start_byte as usize;
+    let end = geometry.span.end_byte as usize;
     if let Some(soft) = line.selected_soft_hyphen.filter(|s| {
         fragment.is_none()
-            && s.start_byte >= run.source_span.start_byte
-            && s.end_byte <= run.source_span.end_byte
+            && s.start_byte >= geometry.span.start_byte
+            && s.end_byte <= geometry.span.end_byte
     }) {
         let _ = writeln!(
             out,

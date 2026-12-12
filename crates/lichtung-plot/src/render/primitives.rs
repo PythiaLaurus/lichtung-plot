@@ -121,6 +121,7 @@ impl CanonicalPlannedText {
             lines.push(CanonicalTextLine::new(
                 line,
                 &plan.style,
+                plan.path.as_deref().filter(|p| !p.rigid),
                 x,
                 baseline,
                 height,
@@ -141,12 +142,18 @@ impl CanonicalPlannedText {
             .transpose()?;
         Ok(Self(
             Arc::new(CanonicalTextPayload {
-                reading: plan
-                    .inline_coverage
-                    .as_ref()
-                    .and_then(|c| c.original())
-                    .map(crate::Text::reading)
-                    .transpose()?,
+                reading: if let Some(original) =
+                    plan.inline_coverage.as_ref().and_then(|c| c.original())
+                {
+                    Some(original.reading()?)
+                } else if plan.path.is_some() {
+                    Some(crate::text::value::Reading {
+                        text: crate::data::source::copy_source_string(&plan.source)?,
+                        missing: false,
+                    })
+                } else {
+                    None
+                },
                 text: plan.freeze_selected(),
                 center: canonical.position.inverted(height)?,
                 rotation: canonical.rotation,
