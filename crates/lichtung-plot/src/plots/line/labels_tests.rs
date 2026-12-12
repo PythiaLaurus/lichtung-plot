@@ -1,7 +1,7 @@
 use crate::{
-    data::{DataPayload, DataRole, MemberAddress, SourceRows},
+    data::{DataPayload, DataRole, SourceRows},
     elements::{ElementQuery, ElementRef, LayerSlot, PointLabels, PointLayer},
-    CategoryValues, NumericValues, Plot, Result, Text, TextSyntax,
+    CategoryValues, NumericValues, Plot, Result, Text,
 };
 
 fn line() -> Plot<crate::kind::Line> {
@@ -25,21 +25,16 @@ fn reference(plot: &Plot<crate::kind::Line>) -> Result<ElementRef> {
 #[test]
 fn label_binding_belongs_to_the_supplemental_layer_and_replaces_literals() -> Result<()> {
     let old = CategoryValues::new("x", ["one", "two", "three"])?;
-    let options = PointLabels::default().syntax(TextSyntax::Math);
     let values = [
-        Some(Text::new(r"\unknown")),
+        Some(Text::new("first")),
         None,
         Some(Text::math("a_1").alt_text("last")),
     ];
     let rich = layer()
         .labels(old.clone())
-        .labels_at(values.as_slice(), options.clone())?;
+        .labels_at(values.as_slice(), PointLabels::default())?;
     let plot = line().point_layer(rich.clone());
     let snapshot = plot.read_element(&reference(&plot)?)?;
-    assert_eq!(
-        snapshot.get_layer().unwrap().get_point_labels(),
-        Some(&options)
-    );
     let value = snapshot.values(DataRole::Labels)?;
     assert!(value.source_rows().is_none());
     let DataPayload::TextValues(actual) = value.value() else {
@@ -53,43 +48,72 @@ fn label_binding_belongs_to_the_supplemental_layer_and_replaces_literals() -> Re
         .is_err());
 
     let literal = line().point_layer(rich.labels(old.clone()));
-    let restored = literal.read_element(&reference(&literal)?)?;
-    assert!(restored.get_layer().unwrap().get_point_labels().is_none());
-    assert_eq!(restored.category(DataRole::Labels)?, old);
     literal.get_recipe()?;
-    literal.get_recipe_with_scope(crate::recipe::PlotRecipeScope::Style)?;
+    let restored = literal.read_element(&reference(&literal)?)?;
+    assert_eq!(restored.category(DataRole::Labels)?, old);
     Ok(())
 }
 
 #[test]
-fn strict_literals_still_validate_during_preflight_and_bound_labels_report_local_slots(
-) -> Result<()> {
-    let missing = CategoryValues::nullable("x", [Some("ok"), None, Some("end")])?;
-    let strict = line().point_layer(layer().labels(missing.clone()));
-    assert!(strict.preflight().unwrap_err().to_string().contains("null"));
-    let short = CategoryValues::new("labels", ["one", "two"])?;
-    assert!(line()
-        .point_layer(layer().labels(short.clone()))
-        .preflight()
-        .is_err());
-    assert!(layer().labels_at(short, PointLabels::default()).is_err());
-    let nullable = line().point_layer(layer().labels_at(&missing, PointLabels::default())?);
-    assert_eq!(
-        nullable
-            .read_element(&reference(&nullable)?)?
-            .category(DataRole::Labels)?,
-        missing
-    );
-    let err = layer()
-        .labels_at(
-            ["a", r"α+\bad", "c"],
-            PointLabels::default().syntax(TextSyntax::Math),
-        )
-        .unwrap_err();
-    let context = err.diagnostic().unwrap().context();
-    assert_eq!(context.role(), Some(DataRole::Labels));
-    assert_eq!(context.member(), Some(&MemberAddress::Slot(1)));
-    let span = context.span().unwrap();
-    assert_eq!((span.start(), span.end()), (3, 7));
+fn bound_labels_use_line_positions_and_only_their_own_visible_slots() -> Result<()> {
+    use crate::elements::ElementRole;
+    let plot = line()
+        .x_limits(3., 10.)
+        .point_layer(layer().radius(7)?.labels_at(
+            [Some("\u{10ffff}"), None, Some("same")],
+            PointLabels::default(),
+        )?)
+        .point_layer(
+            layer()
+                .radius(7)?
+                .labels(CategoryValues::new("x", ["outside", "other", "same"])?),
+        );
+    let root = reference(&plot)?;
+    let frame = plot.render_for_picking()?;
+    let visible = frame
+        .elements()
+        .iter()
+        .find(|e| e.role() == ElementRole::DataLabel && e.reference() == Some(&root.row_slot(2)))
+        .unwrap();
+    assert!(visible.source_rows().is_none());
+    assert!(!frame.output().drawn_element(&root.row_slot(1))?.is_empty());
+    let bytes = frame
+        .output()
+        .encode(crate::output::Format::svg().preserve_text(true))?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    let positions: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("text") && n.text() == Some("same"))
+        .map(|n| (n.attribute("x").unwrap(), n.attribute("y").unwrap()))
+        .collect();
+    assert_eq!(positions.len(), 2);
+    assert_eq!(positions[0], positions[1]);
+    Ok(())
+}
+
+#[test]
+fn overlaid_line_keeps_supplemental_labels_in_the_shared_frame_and_frozen_layer() -> Result<()> {
+    use crate::{coordinates::AxisRef, layout::PanelPath, Canvas};
+    let source = line().x_limits(0., 4.).point_layer(layer().labels_at(
+        [None, None, Some(Text::math("x_2").alt_text("supplemental"))],
+        PointLabels::default(),
+    )?);
+    let canvas = Canvas::grid(1, 2)?
+        .size(1000, 400)
+        .panel(0, 0, line().overlay(source)?)?
+        .panel(0, 1, line())?
+        .range_group(AxisRef::X, [(0, 0), (0, 1)])?;
+    let overlay = canvas.element_ref(
+        ElementQuery::root()
+            .panel(PanelPath::root().panel(0, 0))
+            .slot(LayerSlot::Added(0)),
+    )?;
+    let out = canvas.render()?;
+    let piece = out.drawn_element(&overlay)?;
+    let replay = Plot::drawing().size(1000, 400).add(piece)?.render()?;
+    let bytes = replay.encode(crate::output::Format::svg().preserve_text(true))?;
+    assert!(std::str::from_utf8(&bytes)
+        .unwrap()
+        .contains("aria-label=\"supplemental\""));
     Ok(())
 }

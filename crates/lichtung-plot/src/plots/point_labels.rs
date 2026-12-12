@@ -6,9 +6,9 @@ use crate::{
     data::source::{collect_source, reserve_source, sort_source_by},
     elements::{
         ops::{primary_row_group_key, resolve_primary_observation_override},
-        point_labels::label_error,
+        point_labels::{label_error, BoundLabels, LabelRecord},
         primary_emit::{apply_text_theme_override, with_mark_tag, PrimaryMarkTag},
-        ElementRole,
+        ElementRole, LayerSlot, PointLayer,
     },
     layout::{
         fit::{self, PlanError},
@@ -27,6 +27,7 @@ use crate::{
 pub(crate) fn label_windows(
     host: &PlotRegistration<'_>,
     reg: &PlotRegistration<'_>,
+    filter: [bool; 2],
 ) -> Result<impl Fn(f64, f64) -> bool> {
     use crate::coordinates::{AxisRef, SecondaryAxisKind};
 
@@ -74,7 +75,9 @@ pub(crate) fn label_windows(
                 }
             }
         }
-        if let Some(temporal) = &reg.scope.temporal_axes[i] {
+        if !filter[i] && assigned[i].is_none() {
+            *window = None;
+        } else if let Some(temporal) = &reg.scope.temporal_axes[i] {
             *window = Some(temporal.display_extent()?);
         }
     }
@@ -88,6 +91,8 @@ pub(crate) fn label_windows(
 
 pub(crate) struct LabelGroup<'a> {
     source: &'a PlotDescription,
+    labels: &'a BoundLabels,
+    supplemental: Option<(&'a PointLayer, LayerSlot)>,
     role: &'a TextTheme,
     panel: Option<PanelPath>,
 }
@@ -102,9 +107,11 @@ struct Label {
 impl<'a> LabelGroup<'a> {
     pub(crate) fn new(reg: &'a PlotRegistration<'_>) -> Option<Self> {
         let source = reg.source;
-        source.payload.point_labels.as_ref()?;
+        let labels = source.payload.point_labels.as_deref()?;
         (source.primary_present_spec() && source.primary_visible_spec()).then(|| Self {
             source,
+            labels,
+            supplemental: None,
             role: &reg.appearance.typography.annotations.point_layer_label,
             panel: reg
                 .scope
@@ -115,25 +122,73 @@ impl<'a> LabelGroup<'a> {
         })
     }
 
+    pub(crate) fn supplemental(reg: &'a PlotRegistration<'_>, index: usize) -> Option<Self> {
+        let source = reg.source;
+        let layer = &source.point_layers()[index];
+        let labels = layer.bound_labels()?;
+        let slot = source.payload.point_layer_slots[index];
+        Some(Self {
+            source,
+            labels,
+            supplemental: Some((layer, LayerSlot::Added(slot))),
+            role: &reg.appearance.typography.annotations.point_layer_label,
+            panel: None,
+        })
+    }
+
+    fn rows(&self) -> Option<&crate::data::SourceRows> {
+        if self.supplemental.is_some() {
+            None
+        } else {
+            self.source.source_row_map()
+        }
+    }
+
+    fn tag(&self, slot: usize, data: (f64, f64)) -> Result<PrimaryMarkTag> {
+        if let Some((layer, layer_slot)) = self.supplemental {
+            use crate::coordinates::{DataCoordinate, DataPosition};
+            let mut tag = PrimaryMarkTag::auxiliary(
+                layer_slot,
+                layer.identity.clone(),
+                ElementRole::DataLabel,
+            )
+            .with_row(slot, None);
+            tag.data_pos = Some(DataPosition::new(
+                DataCoordinate::numeric(data.0)?,
+                DataCoordinate::numeric(data.1)?,
+            ));
+            Ok(tag)
+        } else {
+            Ok(PrimaryMarkTag::role(ElementRole::DataLabel)
+                .with_row(slot, self.rows().and_then(|r| r.get(slot)))
+                .with_group(primary_row_group_key(self.source, slot)))
+        }
+    }
+
     fn label(&self, slot: usize) -> Result<Option<Label>> {
-        let labels = self
-            .source
-            .payload
-            .point_labels
-            .as_ref()
-            .expect("bound labels");
+        let labels = self.labels;
         let Some(original) = labels.display.get(slot).flatten() else {
             return Ok(None);
         };
-        let edit = resolve_primary_observation_override(
-            self.source,
-            ElementRole::DataLabel,
-            None,
-            slot,
-            self.source.source_row_map().and_then(|rows| rows.get(slot)),
-            primary_row_group_key(self.source, slot).as_ref(),
-            self.panel.as_ref(),
-        );
+        let layer = self.supplemental.map(|(layer, _)| layer);
+        let edit = if let Some(layer) = layer {
+            crate::elements::primary_emit::aux_layer_override(
+                self.source,
+                &layer.identity,
+                Some(slot),
+                None,
+            )
+        } else {
+            resolve_primary_observation_override(
+                self.source,
+                ElementRole::DataLabel,
+                None,
+                slot,
+                self.rows().and_then(|rows| rows.get(slot)),
+                primary_row_group_key(self.source, slot).as_ref(),
+                self.panel.as_ref(),
+            )
+        };
         if edit.visible == Some(false) {
             return Ok(None);
         }
@@ -142,7 +197,11 @@ impl<'a> LabelGroup<'a> {
             text.replace_from(replacement.try_copy()?)?;
         }
         if text.get_layout().is_none() {
-            if let Some(layout) = labels.options.get_layout() {
+            if let Some(layout) = labels
+                .options
+                .get_layout()
+                .or_else(|| layer.and_then(|l| l.label_layout.as_ref()))
+            {
                 text.edit_layout(layout.clone());
             }
         }
@@ -155,11 +214,18 @@ impl<'a> LabelGroup<'a> {
         if text.appearance(self.role).hidden() {
             return Ok(None);
         }
-        let options = &labels.options;
+        let color = labels
+            .options
+            .get_color()
+            .or_else(|| layer.and_then(PointLayer::get_color));
+        let alpha = labels
+            .options
+            .get_alpha()
+            .or_else(|| layer.and_then(PointLayer::get_alpha));
         // Preserve role inheritance (including the theme's fit policy) unless
         // this declaration really supplies a local appearance.
-        if options.get_color().is_some()
-            || options.get_alpha().is_some()
+        if color.is_some()
+            || alpha.is_some()
             || edit.text_style.is_some()
             || edit.text_color.is_some()
             || edit.text_alpha.is_some()
@@ -169,12 +235,12 @@ impl<'a> LabelGroup<'a> {
             || edit.line_height.is_some()
         {
             let mut base = text.get_style().unwrap_or(self.role).try_copy()?;
-            if let Some(color) = options.get_color() {
+            if let Some(color) = color {
                 base.paint = color;
             }
             let mut style = apply_text_theme_override(&base, &edit);
             if edit.text_alpha.is_none() {
-                if let Some(alpha) = options.get_alpha() {
+                if let Some(alpha) = alpha {
                     style.paint = style.paint.with_alpha(alpha);
                 }
             }
@@ -211,7 +277,7 @@ impl<'a> LabelGroup<'a> {
             crate::operation::check()?;
             visit(slot, anchor, label, &eligible).map_err(|error| match error {
                 PlanError::Fatal(error) => {
-                    PlanError::Fatal(label_error(error, self.source.source_row_map(), Some(slot)))
+                    PlanError::Fatal(label_error(error, self.rows(), Some(slot)))
                 }
                 miss @ PlanError::Fit(_) => miss,
             })?;
@@ -222,11 +288,11 @@ impl<'a> LabelGroup<'a> {
     pub(crate) fn census(
         &self,
         entries: Vec<(usize, ())>,
-        mut push: impl FnMut(usize, &Text, &TextTheme) -> Result<()>,
+        mut push: impl FnMut(LabelRecord, &Text, &TextTheme) -> Result<()>,
     ) -> Result<()> {
         self.visit(entries, |slot, (), label, eligible| {
             if label.text.appearance(self.role).includes(slot, eligible) {
-                push(slot, &label.text, self.role)?;
+                push(LabelRecord::new(self.rows(), slot), &label.text, self.role)?;
             }
             Ok(())
         })
@@ -272,31 +338,38 @@ impl<'a> LabelGroup<'a> {
             }
             let explicit = label.local_anchor.is_some()
                 || appearance.layout.is_some_and(|layout| {
-                    layout.get_anchor().is_some() || layout.get_offset().is_some()
+                    (self.supplemental.is_none() && layout.get_anchor().is_some())
+                        || layout.get_offset().is_some()
                 });
             let placed = PlacedText::middle(plan, point, TextAnchor::Start, 0.)?;
-            let tag = PrimaryMarkTag::role(ElementRole::DataLabel)
-                .with_row(slot, self.source.source_row_map().and_then(|r| r.get(slot)))
-                .with_group(primary_row_group_key(self.source, slot));
             plans.push(placed);
             indices.push(slot);
             metadata.push((
-                tag,
+                self.tag(slot, anchor.data)?,
                 label.visible_clip,
-                (!explicit).then_some(anchor.radius),
+                (!explicit).then_some((anchor.radius, point)),
             ));
             Ok(())
         })?;
         font_fit::uniform_placed(request, &mut plans, scope)?;
         for (placed, (_, _, radius)) in plans.iter_mut().zip(&metadata) {
             crate::operation::check()?;
-            if let Some(radius) = radius {
+            if let Some((radius, point)) = radius {
                 // Resolve em-relative gaps at the selected size, after uniform fitting.
                 let gap = request
                     .annotations
                     .point_label_gap_length(placed.plan.style.font_size)?
                     .pixels_rounded(crate::layout::kernel::SpatialRounding::NearestEven)?;
                 let offset = radius + gap;
+                if self.supplemental.is_some() {
+                    // Line's nominal position is rounded before text anchoring,
+                    // even when the result requires automatic domain expansion.
+                    *placed = placed.shifted(
+                        (point.x + offset).round() - point.x,
+                        (point.y + offset).round() - point.y,
+                    );
+                    continue;
+                }
                 let bounds =
                     crate::layout::text::placement::footprint(placed.placement, &placed.plan)?;
                 let dx = if bounds.x1 + offset > panel.x1 {
@@ -365,6 +438,19 @@ pub(crate) struct PlacedLabel {
 }
 
 impl PlacedLabel {
+    pub(crate) fn row(&self) -> usize {
+        self.tag.row_slot.expect("observation label")
+    }
+
+    pub(crate) fn text(&self) -> &PlacedText {
+        &self.placed
+    }
+
+    pub(crate) fn draw_in_panel(&self, backend: &mut dyn Backend) -> Result<()> {
+        crate::operation::check()?;
+        with_mark_tag(backend, &self.tag, |b| self.placed.draw(b))
+    }
+
     pub(crate) fn record(
         &self,
         geometry: &mut crate::render::geometry::GeometrySnapshot,
@@ -387,8 +473,7 @@ impl PlacedLabel {
         for run in labels.chunk_by(|a, b| a.visible_clip == b.visible_clip) {
             let draw = |backend: &mut dyn Backend| {
                 for label in run {
-                    crate::operation::check()?;
-                    with_mark_tag(backend, &label.tag, |b| label.placed.draw(b))?;
+                    label.draw_in_panel(backend)?;
                 }
                 Ok(())
             };

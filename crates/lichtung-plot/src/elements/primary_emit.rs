@@ -261,6 +261,36 @@ pub(crate) fn resolve_body_width_override(
     .body_width
 }
 
+/// Supplemental observations have local slots and never inherit primary IDs.
+pub(crate) fn aux_layer_override(
+    source: &PlotDescription,
+    id: &InstanceId,
+    slot: Option<usize>,
+    group: Option<&GroupKey>,
+) -> LocalEditRecord {
+    let mut rec = LocalEditRecord::default();
+    let map = &source.payload.element_overrides;
+    if !map.is_empty() {
+        let mut apply = |selection| {
+            if let Some(r) = map.get(&OverrideKey {
+                instance: id.clone(),
+                occurrence: None,
+                selection,
+            }) {
+                rec.merge_from(r);
+            }
+        };
+        apply(None);
+        if let Some(key) = group {
+            apply(Some(crate::elements::ElementSelection::Group(key.clone())));
+        }
+        if let Some(row) = slot {
+            apply(Some(crate::elements::ElementSelection::RowSlot(row)));
+        }
+    }
+    rec
+}
+
 /// Resolve visibility override for a legacy `PointLayer` or `BarPointLayer`.
 #[must_use]
 pub(crate) fn resolve_aux_layer_visible(desc: &PlotDescription, identity: &InstanceId) -> bool {
@@ -771,33 +801,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             return None;
         }
         if let Some((_, id)) = &tag.auxiliary_layer {
-            let mut rec = LocalEditRecord::default();
-            let map = &self.source.payload.element_overrides;
-            if let Some(r) = map.get(&OverrideKey {
-                instance: id.clone(),
-                occurrence: None,
-                selection: None,
-            }) {
-                rec.merge_from(r);
-            }
-            if let Some(gk) = &tag.group_key {
-                if let Some(r) = map.get(&OverrideKey {
-                    instance: id.clone(),
-                    occurrence: None,
-                    selection: Some(crate::elements::ElementSelection::Group(gk.clone())),
-                }) {
-                    rec.merge_from(r);
-                }
-            }
-            if let Some(slot) = tag.row_slot {
-                if let Some(r) = map.get(&OverrideKey {
-                    instance: id.clone(),
-                    occurrence: None,
-                    selection: Some(crate::elements::ElementSelection::RowSlot(slot)),
-                }) {
-                    rec.merge_from(r);
-                }
-            }
+            let rec = aux_layer_override(self.source, id, tag.row_slot, tag.group_key.as_ref());
             return (!rec.is_empty()).then_some(rec);
         }
         let facet_panel = self.ctx.is_facet_panel.then_some(&self.ctx.panel_path);
@@ -947,6 +951,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
         self.ops.push(op);
         self.op_scopes.push(scope);
         if let Some((slot, id)) = tag.auxiliary_layer.clone() {
+            if self.ctx.is_overlay() {
+                self.primary_root_capture.push_op_index(idx);
+            }
             let cap = self.aux_captures.entry((slot, id)).or_default();
             cap.push_op_index(idx);
             cap.push_member_index(
@@ -999,7 +1006,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .push_hidden(&tag);
     }
 
-    fn record_scatter_batch(&mut self, batch: CompactScatterBatch) {
+    fn record_scatter_batch(&mut self, mut batch: CompactScatterBatch) {
+        batch.before_op = self.ops.len();
         let Some(tag) = self.tag_stack.last().cloned() else {
             return;
         };
@@ -1007,6 +1015,22 @@ impl<'a> PrimaryOverrideBackend<'a> {
             return;
         }
         if let Some((slot, id)) = tag.auxiliary_layer {
+            if self.ctx.is_overlay() {
+                // The whole overlay includes this batch, but its primary
+                // observations must never select supplemental row slots.
+                self.primary_root_capture
+                    .scatter_batches
+                    .push(CompactScatterBatch {
+                        scope: batch.scope,
+                        style: batch.style.clone(),
+                        points: Arc::clone(&batch.points),
+                        before_op: batch.before_op,
+                        row_slots: None,
+                        row_ids: None,
+                        group_ids: None,
+                        member_ids: None,
+                    });
+            }
             self.aux_captures
                 .entry((slot, id))
                 .or_default()
@@ -1105,8 +1129,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
             }
         });
         let source_rows = tag.row_id.and_then(|id| SourceRows::new([id]).ok());
-        let data_position =
-            resolve_exact_tag_data_position(self.source, tag.row_slot, tag.data_pos.as_ref());
+        let data_position = if tag.auxiliary_layer.is_some() {
+            tag.data_pos.clone()
+        } else {
+            resolve_exact_tag_data_position(self.source, tag.row_slot, tag.data_pos.as_ref())
+        };
         let el = PickedElement {
             frame_id: FrameId::new(),
             panel: panel.clone(),

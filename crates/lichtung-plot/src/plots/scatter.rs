@@ -128,7 +128,12 @@ pub(crate) fn intrinsic_body_minimum(
 pub(crate) fn label_census(
     host: &crate::orchestrator::registration::PlotRegistration<'_>,
     reg: &crate::orchestrator::registration::PlotRegistration<'_>,
-    push: impl FnMut(usize, &crate::Text, &crate::theme::TextTheme) -> crate::Result<()>,
+    filter: [bool; 2],
+    push: impl FnMut(
+        crate::elements::point_labels::LabelRecord,
+        &crate::Text,
+        &crate::theme::TextTheme,
+    ) -> crate::Result<()>,
 ) -> crate::Result<()> {
     let Some(group) = LabelGroup::new(reg) else {
         return Ok(());
@@ -136,7 +141,7 @@ pub(crate) fn label_census(
     let crate::orchestrator::registration::PreparedFamily::Scatter(marks) = &reg.family else {
         return Ok(());
     };
-    let contains = super::point_labels::label_windows(host, reg)?;
+    let contains = super::point_labels::label_windows(host, reg, filter)?;
     let mut rows = Vec::new();
     for point in marks.groups.iter().flat_map(|g| &g.points) {
         crate::operation::check()?;

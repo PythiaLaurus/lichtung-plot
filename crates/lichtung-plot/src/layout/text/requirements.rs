@@ -1120,9 +1120,13 @@ fn push_deferred_plot_requirements(
             use crate::orchestrator::coordinates_extras::{
                 channel_titles, collect_channel_guide_census_texts,
             };
+            let filter = [
+                filter_point_label_x_to_limits,
+                filter_point_label_y_to_limits,
+            ];
             let mut collect_labels =
                 |owner: &crate::orchestrator::registration::PlotRegistration<'_>| {
-                    crate::plots::scatter::label_census(registered, owner, |slot, text, role| {
+                    let mut push = |record, text: &crate::Text, role: &crate::theme::TextTheme| {
                         let start = requirements.len();
                         push_annotation(
                             requirements,
@@ -1132,15 +1136,13 @@ fn push_deferred_plot_requirements(
                             role,
                             prepared_stage.as_deref_mut(),
                         )?;
-                        let record = crate::elements::point_labels::LabelRecord::new(
-                            owner.source.source_row_map(),
-                            slot,
-                        );
                         for item in &mut requirements[start..] {
                             item.label_record = Some(record);
                         }
                         Ok(())
-                    })
+                    };
+                    crate::plots::scatter::label_census(registered, owner, filter, &mut push)?;
+                    crate::plots::line::label_census(registered, owner, filter, push)
                 };
             collect_labels(registered)?;
             for overlay in registered
@@ -1203,59 +1205,6 @@ fn push_deferred_plot_requirements(
             })?;
         }
     }
-    for layer in plot.point_layers() {
-        if layer
-            .label_layout
-            .as_ref()
-            .is_some_and(crate::text::TextLayout::hidden)
-        {
-            continue;
-        }
-        if let Some(labels) = layer.literal_labels() {
-            let appearance =
-                layer.label_appearance(&theme.typography.annotations.point_layer_label)?;
-            let eligible = crate::data::source::collect_source(
-                (0..labels.len())
-                    .filter(|&row| {
-                        point_layer_row_is_visible(
-                            plot,
-                            layer,
-                            row,
-                            filter_point_label_x_to_limits,
-                            filter_point_label_y_to_limits,
-                        )
-                    })
-                    .map(Ok),
-            )?;
-            for row in 0..labels.len() {
-                let Some(Some(label)) = labels.get(row) else {
-                    continue;
-                };
-                if crate::text::TextAppearance::from(&appearance)
-                    .layout(layer.label_layout.as_ref())
-                    .includes(row, &eligible)
-                    && point_layer_row_is_visible(
-                        plot,
-                        layer,
-                        row,
-                        filter_point_label_x_to_limits,
-                        filter_point_label_y_to_limits,
-                    )
-                {
-                    push_deferred_body(
-                        requirements,
-                        &body_address,
-                        &mut body_index,
-                        label,
-                        &[],
-                        &appearance,
-                        prepared_stage.as_deref_mut(),
-                    )?;
-                }
-            }
-        }
-    }
-
     if kind == PlotKind::Matrix {
         for variable in plot
             .matrix_variables()
@@ -1536,34 +1485,6 @@ pub(crate) fn push_deferred_body<'a, 'b>(
     clippy::similar_names,
     reason = "independent x and y limit filters are part of the Canvas shared-range contract"
 )]
-fn point_layer_row_is_visible(
-    plot: &PlotDescription,
-    layer: &crate::elements::PointLayer,
-    row: usize,
-    filter_x_to_limits: bool,
-    filter_y_to_limits: bool,
-) -> bool {
-    let x = layer.x_values().get(row).flatten();
-    let y = layer.y_values().get(row).flatten();
-    x.is_some_and(|x| {
-        x.is_finite()
-            && (!filter_x_to_limits
-                || plot
-                    .x_axis_spec()
-                    .window
-                    .map(crate::layout::RawWindow::pair)
-                    .is_none_or(|limits| x >= limits.0 && x <= limits.1))
-    }) && y.is_some_and(|y| {
-        y.is_finite()
-            && (!filter_y_to_limits
-                || plot
-                    .y_axis_spec()
-                    .window
-                    .map(crate::layout::RawWindow::pair)
-                    .is_none_or(|limits| y >= limits.0 && y <= limits.1))
-    })
-}
-
 impl PreparedTextRequirement {
     pub(crate) fn push_authored<'a>(
         requirements: &mut Vec<PreparedTextRequirement>,

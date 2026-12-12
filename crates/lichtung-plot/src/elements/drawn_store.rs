@@ -356,6 +356,9 @@ pub(crate) type MemberSpanParts = (
 /// without allocating `Path2D` or `svg_d: String` during ordinary `Output` renders.
 #[derive(Debug, Clone)]
 pub(crate) struct CompactScatterBatch {
+    /// Insertion boundary in the shared operation arena. A supplemental
+    /// marker batch must replay before its own observation labels.
+    pub(crate) before_op: usize,
     pub(crate) scope: Option<u32>,
     pub(crate) style: PointStyle,
     pub(crate) points: Arc<[Point2D]>,
@@ -486,6 +489,7 @@ impl CompactScatterBatch {
         };
 
         Ok(Self {
+            before_op: usize::MAX,
             scope,
             style,
             points: pts.into(),
@@ -506,6 +510,7 @@ impl CompactScatterBatch {
             .map_err(|_| Error::Render("unable to allocate compact scatter point buffer".into()))?;
         pts.extend_from_slice(points);
         Ok(Self {
+            before_op: usize::MAX,
             scope,
             style,
             points: pts.into(),
@@ -634,19 +639,8 @@ impl IndexedDrawnOps {
             return wrap_with_scope_chain(&self.scopes, self.ancestor_scope, inner);
         }
         let mut emitter = ScopedOpEmitter::new(&self.scopes);
-        for range in &self.op_ranges {
-            let s = range.start as usize;
-            let e = (range.end as usize).min(self.ops.len());
-            for idx in s..e {
-                let scope = if use_per_op_scopes {
-                    self.op_scopes.get(idx).copied().flatten()
-                } else {
-                    self.ancestor_scope
-                };
-                emitter.push(scope, self.ops[idx].clone());
-            }
-        }
-        for batch in &self.scatter_batches {
+        let mut batches = self.scatter_batches.iter().peekable();
+        let push_batch = |emitter: &mut ScopedOpEmitter<'_>, batch: &CompactScatterBatch| {
             let st_outline = scatter_outline_stroke(&batch.style);
             let r_f = f64::from(batch.style.radius);
             for &pt in batch.points.iter() {
@@ -660,6 +654,24 @@ impl IndexedDrawnOps {
                     emitter.push(batch.scope, op);
                 }
             }
+        };
+        for range in &self.op_ranges {
+            let s = range.start as usize;
+            let e = (range.end as usize).min(self.ops.len());
+            for idx in s..e {
+                while let Some(batch) = batches.next_if(|b| b.before_op <= idx) {
+                    push_batch(&mut emitter, batch);
+                }
+                let scope = if use_per_op_scopes {
+                    self.op_scopes.get(idx).copied().flatten()
+                } else {
+                    self.ancestor_scope
+                };
+                emitter.push(scope, self.ops[idx].clone());
+            }
+        }
+        for batch in batches {
+            push_batch(&mut emitter, batch);
         }
         emitter.finish()
     }
@@ -808,13 +820,18 @@ impl IndexedDrawnOps {
                 if t32 == u32::MAX {
                     return None;
                 }
-                for span in &self.member_spans {
-                    if span.row_slot == Some(t32) {
+                let mut spans = self
+                    .member_spans
+                    .iter()
+                    .filter(|s| s.row_slot == Some(t32))
+                    .peekable();
+                for batch in &self.scatter_batches {
+                    while let Some(span) =
+                        spans.next_if(|span| (span.start as usize) < batch.before_op)
+                    {
                         push_span(&mut emitter, span);
                         matched = true;
                     }
-                }
-                for batch in &self.scatter_batches {
                     let Some(slots) = &batch.row_slots else {
                         continue;
                     };
@@ -836,6 +853,10 @@ impl IndexedDrawnOps {
                             }
                         }
                     }
+                }
+                for span in spans {
+                    push_span(&mut emitter, span);
+                    matched = true;
                 }
             }
             ElementSelection::Group(target) => {
