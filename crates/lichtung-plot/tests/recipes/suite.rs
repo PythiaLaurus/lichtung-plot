@@ -1,6 +1,7 @@
 mod bindings;
 mod canvas;
 mod composition;
+mod concise_time;
 mod configuration;
 mod definitions;
 mod run;

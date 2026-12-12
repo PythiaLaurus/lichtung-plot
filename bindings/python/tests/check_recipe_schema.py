@@ -26,6 +26,16 @@ kind = "line"
 input.xy = {binding="data", x="day", y="rain"}
 '''
 NAMED = '[bindings.data]\npath = "measurements.csv"\n'
+DATE_LINE = '''
+[bindings.data]
+path = "clock.parquet"
+[plot]
+kind = "line"
+input.xy = {binding="data", x="day", x_type="date", y="value"}
+[plot.axes.x.time_generation]
+kind = "calendar"
+unit = "day"
+'''
 
 
 def cases():
@@ -374,6 +384,55 @@ use="second"
          NAMED + LINE
          + '[plot.axes.x.time_generation]\nkind = "calendar"\nunit = "fortnight"\n',
          False, False, False),
+        ("concise-calendar", DATE_LINE + '''
+[plot.axes.x.time_generation.format]
+kind = "concise"
+locale = "fr"
+show_context = true
+formats = {day="j%d"}
+zero_formats = {day="%d %b"}
+context_formats = {day="An %Y", month=""}
+''', True, True, True),
+        ("concise-elapsed", '''
+[bindings.data]
+path = "clock.parquet"
+[plot]
+kind = "line"
+input.xy = {binding="data", x="ts", x_type="instant", y="value"}
+axes.x.time_generation = {kind="elapsed", elapsed_ns="1", zone="Asia/Shanghai", format={kind="concise", locale="zh-CN", show_context=false, formats={subsecond="%T.%f"}}}
+''', True, True, True),
+        ("concise-style", '''
+[plot]
+scope = "style"
+kind = "line"
+theme = {preset="chi"}
+axes.x.time_generation = {format={kind="concise", formats={day="%d"}}}
+''', True, True, True),
+        ("concise-style-with-locator", '''
+[plot]
+scope = "style"
+kind = "line"
+theme = {preset="chi"}
+axes.x.time_generation = {kind="calendar", unit="day", format={kind="concise"}}
+''', False, False, False),
+        ("concise-missing-kind", DATE_LINE + 'format = {locale="fr"}\n',
+         False, False, False),
+        ("concise-mixed-pattern", DATE_LINE + 'format = {kind="concise", pattern="%Y"}\n',
+         False, False, False),
+        ("concise-invalid-context-flag", DATE_LINE + 'format = {kind="concise", show_context="true"}\n',
+         False, False, False),
+        ("concise-invalid-slot", DATE_LINE + 'format = {kind="concise", formats={week="%d"}}\n',
+         False, False, False),
+        ("concise-empty-zero-format", DATE_LINE + 'format = {kind="concise", zero_formats={day=""}}\n',
+         False, False, False),
+        ("concise-invalid-context-format", DATE_LINE + 'format = {kind="concise", context_formats={year=1}}\n',
+         False, False, False),
+        ("concise-invalid-pattern", DATE_LINE + 'format = {kind="concise", formats={day="%Q"}}\n',
+         True, False, False),
+        ("concise-invalid-locale", DATE_LINE + 'format = {kind="concise", locale="und"}\n',
+         True, False, False),
+        ("concise-nontemporal-source", DATE_LINE.replace('x="day"', 'x="value"')
+         + 'format = {kind="concise"}\n', True, True, False),
         ("nonlinear-scale-breaks-minor-and-guides",
          NAMED + '\n[plot]\nkind = "line"\ninput.xy = {binding="data", x="day", y="rain_mm"}\naspect = "equal"\n'
          + '[plot.axes.x]\nscale = { kind = "symlog", linthresh = 1.0, linscale = 1.0, base = 10.0 }\n'
@@ -729,6 +788,8 @@ def verify(schema_path: Path, cli: Path):
 
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
+        clock = Path(__file__).resolve().parents[3] / "crates/lichtung-plot-cli/tests/fixtures/clock.parquet"
+        (root / "clock.parquet").write_bytes(clock.read_bytes())
         (root / "measurements.csv").write_text(
             "day,rain_mm,id,site\n1,3,9007199254740993,A\n2,4,9007199254740994,A\n",
             encoding="utf-8",

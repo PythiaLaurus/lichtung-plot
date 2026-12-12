@@ -413,6 +413,69 @@ image_options={scale=1}
 }
 
 #[test]
+fn concise_time_check_and_run_read_parquet_logical_types() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    // Polars, uncompressed: Date spanning leap day, Datetime(ns, America/New_York)
+    // one nanosecond apart at the first 01:30 on 2024-11-03, and Float64 values.
+    fixture(
+        root,
+        "clock.parquet",
+        include_bytes!("fixtures/clock.parquet"),
+    );
+    for (column, kind, locator, labels) in [
+        (
+            "day",
+            "date",
+            r#"kind="calendar", unit="day", format={kind="concise", locale="fr"}"#,
+            ["28 févr.", ">29<", "1 mars", ">2024<"],
+        ),
+        (
+            "ts",
+            "instant",
+            r#"kind="elapsed", elapsed_ns="1", format={kind="concise"}"#,
+            ["01:30", ".123456789", ".123456790", "America/New_York"],
+        ),
+    ] {
+        let document = format!(
+            r#"
+recipe_version = "0.5.0"
+[bindings.data]
+path = "clock.parquet"
+[plot]
+kind = "line"
+input.xy = {{binding="data", x="{column}", x_type="{kind}", y="value"}}
+axes.x.time_generation = {{{locator}}}
+[output]
+action = "image"
+image = "{column}.svg"
+image_options = {{device="svg", preserve_text=true}}
+"#
+        );
+        let recipe = fixture(root, "clock.toml", &document);
+        let image = root.join(format!("{column}.svg"));
+        assert!(success(&["check", path(&recipe)]).is_empty());
+        assert!(!image.exists());
+        assert!(success(&["run", path(&recipe)]).is_empty());
+        let svg = std::fs::read_to_string(image).unwrap();
+        assert!(svg.contains("<svg") && svg.contains("<text"));
+        for label in labels {
+            assert!(svg.contains(label), "missing {label} for {column}");
+        }
+        // A real numeric column cannot substitute for either temporal role.
+        std::fs::write(
+            &recipe,
+            document.replace(&format!(r#"x="{column}""#), r#"x="value""#),
+        )
+        .unwrap();
+        failure(
+            &["check", path(&recipe)],
+            &format!("expected {kind} key at row 0"),
+        );
+    }
+}
+
+#[test]
 fn a_failed_output_stream_is_a_command_failure() {
     struct Closed;
     impl std::io::Write for Closed {
