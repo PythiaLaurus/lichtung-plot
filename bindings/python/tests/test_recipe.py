@@ -868,6 +868,7 @@ def test_style_application_releases_replaced_callback_roots_and_keeps_failed_edi
     import gc
     import weakref
     import lichtung_plot as lp
+    from lichtung_plot.text import TextRun
 
     class Formatter:
         def __call__(self, context):
@@ -875,19 +876,26 @@ def test_style_application_releases_replaced_callback_roots_and_keeps_failed_edi
 
     callback = Formatter()
     reference = weakref.ref(callback)
+    title = lp.Text.from_markup("Rate $v$", syntax="mathtext")
     target = (lp.line(x=[1., 2., 3.], y=[3., 2., 4.]).size(900, 600)
+              .title(title).subtitle(lp.Text.from_markup("$a$ and $b$", syntax="mathtext"))
               .x_tick_format(lp.NumericFormat.value_function(callback)))
     del callback
-    source = lp.line(x=[1., 2.], y=[2., 3.]).get_recipe(scope="style")
-    wrong = lp.scatter(x=[1., 2.], y=[2., 3.]).get_recipe(scope="style")
+    accent = lp.Text.runs([TextRun.math("x", color=Color(24, 80, 140))])
+    source = lp.line(x=[1., 2.], y=[2., 3.]).title(accent).subtitle(accent).get_recipe().style()
     with pytest.raises(DataError):
         target.get_recipe(scope="style")
-    with pytest.raises(DataError):
-        target.apply_style(wrong)
+    # The title matches first. The ambiguous subtitle must roll back that edit too.
+    with pytest.raises(DataError, match=r"subtitle.*fragments\.math"):
+        target.apply_style(source)
+    assert target.get_title() == title
+    assert target.get_title().markup_source == title.markup_source
     assert reference() is not None
     target.render()
     copied = target.copy()
-    target.apply_style(source)
+    target.subtitle(lp.Text.math("a")).apply_style(source)
+    assert target.get_title().markup_source is None
+    assert target.get_title().parts[1].style == accent.parts[0].style
     gc.collect()
     assert reference() is not None
     copied.render()

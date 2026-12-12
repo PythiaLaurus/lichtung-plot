@@ -226,3 +226,38 @@ lichtung-plot fonts check "Noto Sans" --json
 CSV、TSV、JSON、NPY、NPZ 和 Parquet 均由原生核心从本地读取。
 明给内存绑定会跳过该绑定的默认文件及读取选项。`check` 验证实际科学输入，
 不出图。完整语法参见共用[配方合同](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/09_DATA_ADAPTERS.md)。
+
+### 复用公式片段的外观
+
+要让第二个标题中的指数沿用第一个标题的颜色，可以只给上标公式设色。
+目标标题可以多出前缀和下标：
+
+```python
+from lichtung_plot import Color, Text, line
+from lichtung_plot.text import TextRun
+
+blue = Color(24, 80, 140)
+exponent = TextRun.math("n", color=blue)
+model = line(x=[1, 2], y=[2, 4]).title(
+    Text.runs([TextRun.scripts("x", superscript=exponent)])
+)
+target = line(x=[3, 4], y=[9, 16]).title(
+    Text.runs(["Fit: ", TextRun.scripts("y", subscript="i",
+                                        superscript=TextRun.math("2"))])
+)
+direct = model.get_recipe(scope="style")
+projected = model.get_recipe().style()
+target.apply_style(direct)
+power = target.get_title().parts[1].superscript
+assert power.source == "2" and power.style.color == blue
+```
+
+改用 `target.apply_style(projected)` 结果相同。Rust、ndarray 和 Polars 可用
+`model.get_recipe_with_scope(PlotRecipeScope::Style)?` 或 `model.get_recipe()?.style()?`
+取得 `style`，再执行 `let target = target.apply_style(&style)?;`。
+样式配方在 `plot.title.fragments` 下用单个键 `"scripts.superscript.math"` 记录颜色。
+应用时替换匹配公式的局部样式，保留目标文字、替代说明和公式源。
+
+每条指定路径在源文字和目标文字中都必须恰好匹配一个片段，未设样式的片段也计入。
+若两个指数都匹配，整次应用失败，目标保留原外观。实际改动内联样式后，整段导入的
+`markup_source` 和原文跨度失效；应用相同的局部样式或仅调整整段布局时仍会保留。

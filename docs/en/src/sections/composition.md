@@ -268,3 +268,42 @@ An explicit replacement memory binding skips its default file and reading
 options. `check` validates the actual scientific inputs without drawing.
 See the shared [recipe contract](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/09_DATA_ADAPTERS.md)
 for the complete grammar.
+
+### Reuse the appearance of a formula
+
+To color the exponent in a second title, style the formula in the first
+one. The receiving title can have a prefix and an extra subscript:
+
+```python
+from lichtung_plot import Color, Text, line
+from lichtung_plot.text import TextRun
+
+blue = Color(24, 80, 140)
+exponent = TextRun.math("n", color=blue)
+model = line(x=[1, 2], y=[2, 4]).title(
+    Text.runs([TextRun.scripts("x", superscript=exponent)])
+)
+target = line(x=[3, 4], y=[9, 16]).title(
+    Text.runs(["Fit: ", TextRun.scripts("y", subscript="i",
+                                        superscript=TextRun.math("2"))])
+)
+direct = model.get_recipe(scope="style")
+projected = model.get_recipe().style()
+target.apply_style(direct)
+power = target.get_title().parts[1].superscript
+assert power.source == "2" and power.style.color == blue
+```
+
+`target.apply_style(projected)` gives the same result. In Rust, ndarray
+and Polars, use `model.get_recipe_with_scope(PlotRecipeScope::Style)?`
+or `model.get_recipe()?.style()?`, then `let target = target.apply_style(&style)?;`.
+The Style recipe records the color under the single key
+`"scripts.superscript.math"` in `plot.title.fragments`. It replaces the
+local style of the matching formula and keeps the receiver’s wording,
+description and formula source.
+
+Each requested path must identify one run in each text, counting unstyled
+runs too. If two exponents match, the whole edit fails and the target
+keeps its previous appearance. An actual inline change clears the original
+block’s `markup_source` and source spans. Applying the same inline style
+or changing only block layout keeps them.
