@@ -1,0 +1,222 @@
+//! Resolve text directly in the existing winning declaration and member arena.
+//! No fragment materialization: empty paint and isolated children still own text.
+
+use super::{
+    DrawOp, DrawnEntry, DrawnPayload, DrawnRegistry, ElementRef, ElementRole, ElementSelection,
+    Error, HiddenMember, PanelPath, Result,
+};
+use crate::elements::drawn_store::{IndexedDrawnOps, MemberSpan};
+use crate::text::target::{SelectedText, TextOccurrence};
+
+impl DrawnRegistry {
+    pub(crate) fn resolve_text(
+        &self,
+        reference: &ElementRef,
+        panel: Option<&PanelPath>,
+    ) -> Result<TextOccurrence<'_>> {
+        let restricted = reference
+            .is_occurrence_restricted()
+            .then(|| reference.panel());
+        if matches!((restricted, panel), (Some(a), Some(b)) if a != b) {
+            return Err(Error::Data(
+                format!(
+                    "text reference is restricted to panel {:?}",
+                    reference.panel()
+                )
+                .into(),
+            ));
+        }
+        let panel = restricted.or(panel);
+        let mut entries = self
+            .entries
+            .iter()
+            .filter(|e| e.reference.same_declaration(reference))
+            .peekable();
+        if entries.peek().is_none() {
+            let foreign = self
+                .panels
+                .iter()
+                .all(|p| &p.root_id != reference.root_id());
+            let reason = if foreign {
+                "foreign"
+            } else {
+                "stale or absent"
+            };
+            return Err(Error::Data(
+                format!(
+                    "{reason} {:?} reference in {:?}: no such declaration in this Output",
+                    reference.role(),
+                    reference.layer_slot()
+                )
+                .into(),
+            ));
+        }
+        if !matches!(
+            reference.role(),
+            ElementRole::Text | ElementRole::DataLabel | ElementRole::Layer
+        ) {
+            return Err(Error::Data(
+                format!("{:?} is not a text element", reference.role()).into(),
+            ));
+        }
+        let mut found = None;
+        let mut available = Vec::new();
+        for entry in entries {
+            available.push(&entry.panel);
+            if panel.is_some_and(|p| p != &entry.panel) {
+                continue;
+            }
+            if matches!(reference.selection(), Some(ElementSelection::RowSlot(_)))
+                && reference.domain_revision() != entry.reference.domain_revision()
+            {
+                return Err(Error::Data(
+                    "stale text row_slot: observation domain has changed".into(),
+                ));
+            }
+            let leaf = if reference.role() == ElementRole::Layer {
+                self.text_leaf(entry)?
+            } else {
+                entry
+            };
+            if let Some(text) = leaf.text_occurrence(reference.selection())? {
+                if let Some((prior, _)) = found {
+                    return Err(Error::Data(format!("text has multiple panel occurrences ({prior:?}, {:?}); specify a PanelPath with text_metrics_in", entry.panel).into()));
+                }
+                found = Some((&entry.panel, text));
+            }
+        }
+        found.map(|(_, text)| text).ok_or_else(|| Error::Data(format!(
+            "no text placement for {:?} {:?} in panel {panel:?}; declaration panels: {available:?}", reference.role(), reference.selection()
+        ).into()))
+    }
+
+    fn text_leaf<'a>(&'a self, layer: &'a DrawnEntry) -> Result<&'a DrawnEntry> {
+        let owner = &layer.reference;
+        let mut leaves = self.entries.iter().filter(|e| {
+            let r = &e.reference;
+            matches!(r.role(), ElementRole::Text | ElementRole::DataLabel)
+                && r.root_id() == owner.root_id()
+                && r.placement_id() == owner.placement_id()
+                && r.layer_slot() == owner.layer_slot()
+                && r.declaring_panel() == owner.declaring_panel()
+                && e.panel == layer.panel
+        });
+        let Some(first) = leaves.next() else {
+            // Supplemental point layers own their labels directly, without a
+            // separate child declaration. Only tagged text spans are eligible.
+            return Ok(layer);
+        };
+        if let Some(second) = leaves.next() {
+            return Err(Error::Data(format!(
+                "multiple text declarations in {:?} panel {:?}: {:?} at {:?}, {:?} at {:?}; select a text leaf",
+                owner.layer_slot(), layer.panel, first.name, first.element_path, second.name, second.element_path
+            ).into()));
+        }
+        Ok(first)
+    }
+}
+
+impl DrawnEntry {
+    fn text_occurrence(
+        &self,
+        selection: Option<&ElementSelection>,
+    ) -> Result<Option<TextOccurrence<'_>>> {
+        let mut found = None;
+        let mut add = |slot: Option<usize>, id: Option<usize>, value| {
+            if let Some((first, first_id, _)) = found {
+                return Err(Error::Data(format!(
+                    "multiple text placements in panel {:?}: row_slot {first:?} row_id {first_id:?}, row_slot {slot:?} row_id {id:?}; select an original row",
+                    self.panel
+                ).into()));
+            }
+            found = Some((slot, id, value));
+            Ok(())
+        };
+        if let DrawnPayload::Indexed(index) = &self.payload {
+            if index.member_spans.is_empty()
+                && selection.is_none()
+                && self.reference.role() != ElementRole::Layer
+            {
+                for range in &index.op_ranges {
+                    for i in range.clone() {
+                        if let Some(text) = index.text_at(i)? {
+                            add(None, None, text)?;
+                        }
+                    }
+                }
+            } else {
+                for span in &index.member_spans {
+                    if !index.matches_text_span(span, selection) {
+                        continue;
+                    }
+                    for i in span.start..span.end {
+                        if let Some(text) = index.text_at(i)? {
+                            add(span.row_slot.map(|v| v as usize), span.row_id, text)?;
+                        }
+                    }
+                }
+            }
+        }
+        for hidden in self.hidden_members.iter().flat_map(|s| s.iter()) {
+            if let HiddenMember::Text { slot, id, size } = hidden {
+                if selection.is_none_or(|s| hidden.matches(s)) {
+                    add(*slot, *id, TextOccurrence::new(SelectedText::Hidden(*size)))?;
+                }
+            }
+        }
+        if found.is_none() && self.reference.role() == ElementRole::Layer && selection.is_none() {
+            return Err(Error::Data(
+                format!(
+                    "layer {:?} has no native text declaration",
+                    self.reference.layer_slot()
+                )
+                .into(),
+            ));
+        }
+        Ok(found.map(|(_, _, text)| text))
+    }
+}
+
+impl IndexedDrawnOps {
+    fn matches_text_span(&self, span: &MemberSpan, selection: Option<&ElementSelection>) -> bool {
+        match selection {
+            None => true,
+            Some(ElementSelection::RowSlot(n)) => {
+                span.row_slot.is_some_and(|slot| slot as usize == *n)
+            }
+            Some(ElementSelection::RowId(n)) => span.row_id == Some(*n),
+            Some(ElementSelection::Group(g)) => span
+                .group_id
+                .is_some_and(|i| self.group_palette[i as usize] == *g),
+            Some(ElementSelection::Member(m)) => span
+                .member_id
+                .is_some_and(|i| self.member_palette[i as usize] == *m),
+        }
+    }
+
+    fn text_at(&self, index: u32) -> Result<Option<TextOccurrence<'_>>> {
+        let i = index as usize;
+        let DrawOp::Text {
+            capture: Some(capture),
+            ..
+        } = &self.ops[i]
+        else {
+            return Ok(None);
+        };
+        let command = capture
+            .get()
+            .ok_or_else(|| Error::Render("missing final command for native text".into()))?;
+        let mut text = TextOccurrence::new(SelectedText::Placed(command.clone()));
+        let mut head = self
+            .op_scopes
+            .get(i)
+            .copied()
+            .unwrap_or(self.ancestor_scope);
+        while let Some(id) = head {
+            let node = &self.scopes[id as usize];
+            text.scopes.push(&node.kind);
+            head = node.parent;
+        }
+        Ok(Some(text))
+    }
+}

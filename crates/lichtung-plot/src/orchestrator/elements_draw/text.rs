@@ -4,7 +4,11 @@ use super::{
     authored_row_meta, axis_coord, axis_value_present, is_text_template, AuthoredLayer, DrawOp,
     Element, ElementKind, FrameContext, MemberOverrides, Transform2D,
 };
-use crate::elements::drawn_store::MemberSpanRecorder;
+use crate::elements::{
+    drawn::DrawnEntry,
+    drawn_store::{HiddenMember, MemberSpanRecorder},
+    ElementRef, LayerSlot,
+};
 use crate::layout::{
     fit,
     text::{font_fit, placement, visibility},
@@ -47,11 +51,9 @@ pub(super) fn eligible_rows(
 pub(super) fn labels<'a>(
     column: &'a CategoryValues,
     mask: Option<&'a [bool]>,
-    appearance: TextAppearance<'a>,
-    eligible: &'a [usize],
 ) -> impl Iterator<Item = (usize, &'a str)> {
     (0..column.len()).filter_map(move |i| {
-        if mask.is_some_and(|m| m.get(i) != Some(&true)) || !appearance.includes(i, eligible) {
+        if mask.is_some_and(|m| m.get(i) != Some(&true)) {
             return None;
         }
         column
@@ -160,6 +162,35 @@ fn measure(
     }))
 }
 
+fn append(
+    ops: &mut Vec<DrawOp>,
+    recorder: Option<&mut MemberSpanRecorder>,
+    member: Option<(&AuthoredLayer, usize)>,
+    placed: Option<PlacedText>,
+    size: f64,
+) -> Result<()> {
+    if let Some(placed) = placed.filter(|p| !p.plan.lines.is_empty()) {
+        let start = ops.len();
+        ops.push(DrawOp::Text {
+            placed,
+            capture: recorder.is_some().then(Default::default),
+            fonts: None,
+        });
+        if let (Some(rec), Some((layer, index))) = (recorder, member) {
+            if let Some(meta) = authored_row_meta(Some(layer), index) {
+                rec.push_range(start, ops.len(), &meta)?;
+            }
+        }
+    } else if let Some(rec) = recorder {
+        rec.hidden_members.push(HiddenMember::Text {
+            slot: member.map(|(_, index)| index),
+            id: member.and_then(|(layer, index)| layer.source_rows.as_ref()?.get(index)),
+            size,
+        });
+    }
+    Ok(())
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "one element's transform, layer membership, text request and output spans"
@@ -179,9 +210,6 @@ pub(super) fn emit(
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
     let appearance = text.appearance(&request.typography.axes.tick_label);
-    if appearance.hidden() {
-        return Ok(());
-    }
     if !is_text_template(text) {
         let point = if let Some((point, at)) = &el.at {
             let (dx, dy) = el.offset.unwrap_or_default();
@@ -190,12 +218,14 @@ pub(super) fn emit(
             transform.resolve_css((0., 0.), frame)
         };
         if let Some(point) = point {
-            if let Some(placed) = measure(el, text, None, point, frame, request, scope)? {
-                ops.push(DrawOp::Text {
-                    placed,
-                    fonts: None,
-                });
-            }
+            let placed = measure(el, text, None, point, frame, request, scope)?;
+            append(
+                ops,
+                recorder,
+                None,
+                placed,
+                appearance.theme.get_font_size(),
+            )?;
         }
         return Ok(());
     }
@@ -204,22 +234,14 @@ pub(super) fn emit(
         return Ok(());
     };
     let eligible = eligible_rows(layer, mask, appearance)?;
-    let mut append = |placed: Option<PlacedText>, index: usize| -> Result<()> {
-        if let Some(placed) = placed.filter(|p| !p.plan.lines.is_empty()) {
-            let start = ops.len();
-            ops.push(DrawOp::Text {
-                placed,
-                fonts: None,
-            });
-            if let Some(rec) = recorder.as_deref_mut() {
-                if let Some(meta) = authored_row_meta(Some(layer), index) {
-                    rec.push_range(start, ops.len(), &meta)?;
-                }
-            }
-        } else if let Some(rec) = recorder.as_deref_mut() {
-            rec.record_hidden_row(index, layer.source_rows.as_ref().and_then(|r| r.get(index)));
-        }
-        Ok(())
+    let mut append_row = |idx, placed, size| {
+        append(
+            ops,
+            recorder.as_deref_mut(),
+            Some((layer, idx)),
+            placed,
+            size,
+        )
     };
     let grouped =
         appearance.layout.is_some() || members.is_some_and(|m| !m.member_overrides.is_empty());
@@ -229,7 +251,7 @@ pub(super) fn emit(
         crate::data::source::reserve_source(&mut plans, column.len())?;
         crate::data::source::reserve_source(&mut indices, column.len())?;
     }
-    for (idx, label) in labels(column, mask, appearance, &eligible) {
+    for (idx, label) in labels(column, mask) {
         crate::operation::check()?;
         let Some(point) = axis_coord(x, idx, frame, true)
             .zip(axis_coord(y, idx, frame, false))
@@ -237,20 +259,31 @@ pub(super) fn emit(
         else {
             continue;
         };
+        if appearance.hidden() || !appearance.includes(idx, &eligible) {
+            append_row(idx, None, appearance.theme.get_font_size())?;
+            continue;
+        }
         let edited = members.and_then(|m| edited_row(m, el, layer, idx, request.theme));
         let row = edited.as_ref().unwrap_or(el);
         let ElementKind::Text { text } = &row.kind else {
             unreachable!()
         };
         let Some(placed) = measure(row, text, Some(label), point, frame, request, scope)? else {
-            append(None, idx)?;
+            append_row(
+                idx,
+                None,
+                text.appearance(&request.typography.axes.tick_label)
+                    .theme
+                    .get_font_size(),
+            )?;
             continue;
         };
         if grouped {
             plans.push(placed);
             indices.push(idx);
         } else {
-            append(Some(placed), idx)?;
+            let size = placed.plan.style.font_size;
+            append_row(idx, Some(placed), size)?;
         }
     }
     if !plans.is_empty() {
@@ -258,8 +291,143 @@ pub(super) fn emit(
         visibility::apply(&mut plans, &indices, panel, false, scope)
             .map_err(fit::PlanError::into_error)?;
         for (placed, idx) in plans.into_iter().zip(indices) {
-            append(Some(placed), idx)?;
+            let size = placed.plan.style.font_size;
+            append_row(idx, Some(placed), size)?;
         }
     }
     Ok(())
+}
+
+/// Visibility on an ancestor bypasses emission altogether. Retain only real
+/// text declarations and eligible original keys; never expand custom nodes.
+pub(super) struct HiddenCapture<'a> {
+    layer: &'a AuthoredLayer,
+    slot: LayerSlot,
+    context: super::PickRefContext<'a>,
+    height: f64,
+    mask: Option<&'a [bool]>,
+    role: &'a crate::theme::TextTheme,
+}
+
+impl<'a> HiddenCapture<'a> {
+    pub(super) fn new(
+        layer: &'a AuthoredLayer,
+        slot: usize,
+        context: super::PickRefContext<'a>,
+        height: f64,
+        mask: Option<&'a [bool]>,
+        theme: &'a crate::theme::ResolvedTheme,
+    ) -> Self {
+        Self {
+            layer,
+            slot: LayerSlot::Added(slot),
+            context,
+            height,
+            mask,
+            role: &theme.typography.axes.tick_label,
+        }
+    }
+
+    fn entry(&self, reference: ElementRef, path: &[usize]) -> DrawnEntry {
+        let mut entry = DrawnEntry::owned(
+            reference,
+            None,
+            self.context.3.clone(),
+            None,
+            path.to_vec(),
+            Vec::new(),
+            None,
+            self.height,
+            None,
+        );
+        entry.metadata_only = true;
+        entry
+    }
+
+    pub(super) fn record(
+        &self,
+        element: &Element,
+        parent: &crate::data::InstanceId,
+        path: &[usize],
+        entries: &mut Vec<DrawnEntry>,
+    ) -> Result<()> {
+        let text = match &element.kind {
+            ElementKind::Group { children } => {
+                for (i, child) in children.iter().enumerate() {
+                    let mut next = path.to_vec();
+                    next.push(i);
+                    self.record(child, &element.id, &next, entries)?;
+                }
+                return Ok(());
+            }
+            ElementKind::Text { text } => text,
+            _ => return Ok(()),
+        };
+        let (root, placement, declaring, panel) = self.context;
+        let reference = ElementRef::child(
+            root,
+            placement,
+            parent,
+            &element.id,
+            self.slot,
+            element.role(),
+            None,
+            panel,
+            declaring,
+            Some(self.layer.id.clone()),
+        );
+        let mut entry = self.entry(reference, path);
+        entry.name = element.name.as_deref().map(Into::into);
+        let size = text.appearance(self.role).theme.get_font_size();
+        let mut hidden = Vec::new();
+        if is_text_template(text) {
+            if let (Some(column), Some(x), Some(y)) =
+                (&self.layer.text, &self.layer.x, &self.layer.y)
+            {
+                for (i, _) in labels(column, self.mask) {
+                    crate::operation::check()?;
+                    if axis_value_present(x, i) && axis_value_present(y, i) {
+                        hidden.push(HiddenMember::Text {
+                            slot: Some(i),
+                            id: self.layer.source_rows.as_ref().and_then(|rows| rows.get(i)),
+                            size,
+                        });
+                    }
+                }
+            }
+        } else {
+            hidden.push(HiddenMember::Text {
+                slot: None,
+                id: None,
+                size,
+            });
+        }
+        entry.hidden_members = Some(hidden.into());
+        entries.push(entry);
+        Ok(())
+    }
+}
+
+pub(super) fn hidden_layer(
+    layer: &AuthoredLayer,
+    slot: usize,
+    context: super::PickRefContext<'_>,
+    height: f64,
+    cell: Option<&crate::layout::FacetCell>,
+    theme: &crate::theme::ResolvedTheme,
+) -> Result<Vec<DrawnEntry>> {
+    let mask = super::build_split_mask(layer, cell);
+    let capture = HiddenCapture::new(layer, slot, context, height, mask.as_deref(), theme);
+    let mut entries = Vec::new();
+    for (i, element) in layer.elements.iter().enumerate() {
+        capture.record(element, &layer.id, &[i], &mut entries)?;
+    }
+    if !entries.is_empty() {
+        let (root, placement, declaring, panel) = context;
+        let reference =
+            ElementRef::layer(root, placement, &layer.id, capture.slot, panel, declaring)
+                .with_domain_revision(Some(layer.id.clone()));
+        entries.push(capture.entry(reference, &[]));
+    }
+    Ok(entries)
 }

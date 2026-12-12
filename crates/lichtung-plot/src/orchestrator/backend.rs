@@ -339,23 +339,19 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
 
     fn capture_text(
         &mut self,
-        target: Option<crate::TextTarget>,
         placement: PlannedTextPlacement,
         plan: &ResolvedTextPlan,
-    ) -> Result<(), Error> {
+    ) -> Result<CanonicalPlannedText, Error> {
         self.verifier
             .validate_measured(plan)
             .map_err(|error| Error::from(error).with_prefix("frozen text capture"))?;
         self.reserve_call()?;
         let canonical =
             CanonicalPlannedText::new(placement, plan, self.height, Some(self.final_stage))?;
-        if let Some(target) = target {
-            self.root_texts
-                .record(target, SelectedText::Placed(canonical.clone()))?;
-        }
-        self.calls
-            .push(PlannedCall::PlannedText(PlannedTextCall { canonical }));
-        Ok(())
+        self.calls.push(PlannedCall::PlannedText(PlannedTextCall {
+            canonical: canonical.clone(),
+        }));
+        Ok(canonical)
     }
 
     fn into_plan(
@@ -719,7 +715,7 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
 
     fn draw_title_text(
         &mut self,
-        target: crate::TextTarget,
+        target: crate::layout::LayoutRole,
         placement: PlannedTextPlacement,
         plan: &ResolvedTextPlan,
     ) -> Result<(), Error> {
@@ -730,11 +726,28 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         if plan.lines.is_empty() {
             if root {
                 self.root_texts
-                    .record(target, SelectedText::Hidden(plan.selected_content()))?;
+                    .record(target, SelectedText::Hidden(plan.style.font_size))?;
             }
             return Ok(());
         }
-        self.capture_text(root.then_some(target), placement, plan)
+        let command = self.capture_text(placement, plan)?;
+        if root {
+            self.root_texts
+                .record(target, SelectedText::Placed(command))?;
+        }
+        Ok(())
+    }
+
+    fn draw_element_text(
+        &mut self,
+        placement: PlannedTextPlacement,
+        plan: &ResolvedTextPlan,
+        capture: &crate::text::target::TextCapture,
+    ) -> Result<(), Error> {
+        let command = self.capture_text(placement, plan)?;
+        capture
+            .set(command)
+            .map_err(|_| Error::Render("duplicate native text capture".into()))
     }
 
     fn draw_planned_text(
@@ -742,7 +755,7 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         placement: PlannedTextPlacement,
         plan: &ResolvedTextPlan,
     ) -> Result<(), Error> {
-        self.capture_text(None, placement, plan)
+        self.capture_text(placement, plan).map(drop)
     }
 
     fn draw_frozen_text(

@@ -80,7 +80,9 @@ impl Output {
         self.scene.layout_report()
     }
 
-    /// Read the selected local metrics and page geometry of a native root role.
+    /// Read the selected local metrics and page geometry of a native root role,
+    /// text element or layer with one unambiguous text placement. Narrow
+    /// repeated labels by original row and panel as needed.
     /// An absent role is an error. A hidden role has no lines, while a fully
     /// clipped role keeps its lines and has no visible bounds. This reads
     /// the frozen output even if its original configuration has since changed.
@@ -88,13 +90,30 @@ impl Output {
         &self,
         target: impl Into<crate::TextTarget>,
     ) -> crate::Result<crate::TextMetrics> {
-        let (scene, selected, origin) = self.scene.resolve_text(target.into())?;
-        match selected {
-            crate::text::target::SelectedText::Hidden(content) => {
-                crate::TextMetrics::from_content(content)
-            }
-            crate::text::target::SelectedText::Placed(command) => {
-                crate::TextMetrics::from_command(command, scene, origin)
+        self.read_text_metrics(&target.into(), None)
+    }
+
+    /// Restrict a text query to one actual panel occurrence. An existing
+    /// occurrence restriction on an element reference must agree.
+    pub fn text_metrics_in(
+        &self,
+        panel: &crate::layout::PanelPath,
+        target: impl Into<crate::TextTarget>,
+    ) -> crate::Result<crate::TextMetrics> {
+        self.read_text_metrics(&target.into(), Some(panel))
+    }
+
+    fn read_text_metrics(
+        &self,
+        target: &crate::TextTarget,
+        panel: Option<&crate::layout::PanelPath>,
+    ) -> crate::Result<crate::TextMetrics> {
+        use crate::text::target::SelectedText;
+        let (scene, occurrence, origin) = self.scene.resolve_text(target, panel)?;
+        match occurrence.selected {
+            SelectedText::Hidden(size) => crate::TextMetrics::hidden(size),
+            SelectedText::Placed(command) => {
+                crate::TextMetrics::from_command(&command, scene, origin, &occurrence.scopes)
             }
         }
     }

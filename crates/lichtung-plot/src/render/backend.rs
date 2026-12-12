@@ -697,13 +697,23 @@ pub trait Backend {
     /// have no paint but remain addressable during native capture.
     fn draw_title_text(
         &mut self,
-        _target: crate::TextTarget,
+        _target: crate::layout::LayoutRole,
         placement: PlannedTextPlacement,
         plan: &ResolvedTextPlan,
     ) -> Result<(), Error> {
         if plan.lines.is_empty() {
             return Ok(());
         }
+        self.draw_planned_text(placement, plan)
+    }
+
+    /// Bind the final command to an existing native declaration's draw op.
+    fn draw_element_text(
+        &mut self,
+        placement: PlannedTextPlacement,
+        plan: &ResolvedTextPlan,
+        _capture: &crate::text::target::TextCapture,
+    ) -> Result<(), Error> {
         self.draw_planned_text(placement, plan)
     }
 

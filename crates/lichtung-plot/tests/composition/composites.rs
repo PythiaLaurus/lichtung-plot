@@ -456,7 +456,7 @@ fn extending_a_native_chain_preserves_physical_size_until_viewport_changes() {
     );
     assert!(second.output().physical_size().is_none());
     let target = lichtung_plot::TextTarget::title();
-    let old = base.text_metrics(target).unwrap();
+    let old = base.text_metrics(target.clone()).unwrap();
     let new = second.output().text_metrics(target).unwrap();
     assert_eq!(new.logical_bounds(), old.logical_bounds());
     assert_eq!(

@@ -339,11 +339,20 @@ not establish the placed geometry of an output.
 ### Placed Text Metrics
 
 `Output::text_metrics` accepts `TextTarget::title()`, `TextTarget::subtitle()`
-and `TextTarget::caption()`. It returns `TextMetrics` for the selected root
-display after wrapping, fit and elision. Local fields keep their standalone
+and `TextTarget::caption()` or an actual text element reference. It returns
+`TextMetrics` for the selected display after wrapping, fit and elision.
+Local fields keep their standalone
 meanings. Page fields use CSS pixels from the top left of the actual output,
 x right and y down, independent of device sizing. Standalone measurement
 has no page fields.
+
+`Output::text_metrics_in(&panel, target)` restricts resolution to an exact
+`PanelPath`; it cannot redirect an occurrence-restricted reference. A repeated
+declaration requires a unique occurrence after selection. Template labels
+use their original `row_slot` or `row_id`, before masking or visibility
+reduction. Positional selection must match the observation revision. Never
+pick the first of multiple declarations, rows or panels; report the ambiguous
+choices. A missing row has no placement, while a hidden row has zero lines.
 
 - `TextLineMetrics::page_baseline()` gives the transformed physical pen origin
   and end of the advance in that order, including whitespace. Use each frozen
@@ -351,8 +360,9 @@ has no page fields.
 - `page_logical_bounds()` encloses the transformed logical boxes of individual
   lines. `page_ink_bounds()` encloses transformed nontransparent glyph ink
   boxes and painted rules, including inline decorations. Both precede clips.
-- `visible_bounds()` applies the actual text clip and native viewport to
-  individual painted pieces before union, without subtracting later objects.
+- `visible_bounds()` applies the actual text clip, enclosing clip and opacity
+  scopes and native viewport to individual painted pieces before union,
+  without subtracting later objects.
   Retain the outward ink boxes of wholly included glyphs. For partial overlap
   use the clipped frozen glyph fill or rule polygon; an intersection with a
   bounding box alone does not prove visible ink. An indeterminate clipped

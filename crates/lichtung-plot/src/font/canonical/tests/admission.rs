@@ -785,6 +785,7 @@ fn frozen_text_validation_rejects_unsealed_wrong_registry_and_tampered_plans() {
         None,
         bounds,
         vec![DrawOp::Text {
+            capture: None,
             placed: PlacedText {
                 plan: plan_v1.clone(),
                 placement,
@@ -801,6 +802,7 @@ fn frozen_text_validation_rejects_unsealed_wrong_registry_and_tampered_plans() {
         None,
         bounds,
         vec![DrawOp::Text {
+            capture: None,
             placed: PlacedText {
                 plan: plan_v2.clone(),
                 placement,
@@ -821,6 +823,7 @@ fn frozen_text_validation_rejects_unsealed_wrong_registry_and_tampered_plans() {
         None,
         bounds,
         vec![DrawOp::Text {
+            capture: None,
             placed: PlacedText {
                 plan: plan_v1.without_analysis(),
                 placement,

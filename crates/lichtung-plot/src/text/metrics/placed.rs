@@ -2,24 +2,26 @@
 //! incorporate anchoring, offsets, alignment and final coordinate rounding.
 
 use super::{px, TextMetrics};
+use crate::elements::drawn_store::ScopeKind;
 use crate::layout::{InkExtent, Rect};
 use crate::render::ink::{geometry, Precision};
 use crate::render::primitives::CanonicalPlannedText;
 use crate::scene::RenderedScene;
 use crate::{Error, Result};
-use kurbo::{Affine, Point};
+use kurbo::{Affine, BezPath, Point, Shape};
 
 impl TextMetrics {
     pub(crate) fn from_command(
         command: &CanonicalPlannedText,
         scene: &RenderedScene,
         offset: (f64, f64),
+        scopes: &[&ScopeKind],
     ) -> Result<Self> {
         let text = &command.0;
         let mut metrics = Self::from_content(&text.text)?;
         let rotation = text.rotation_transform();
         let viewport = scene.viewport()?;
-        let clip = if text.suppressed {
+        let mut clip = if text.suppressed {
             None
         } else if let Some(local) = text.clip {
             viewport.intersection(Rect::from_canonical(local)?)
@@ -31,6 +33,7 @@ impl TextMetrics {
             .cloned()
             .or_else(|| scene.native_frozen_fonts());
         let mut ink = PageInk::default();
+        ink.apply_scopes(scopes, viewport.height(), &mut clip)?;
         for ((local, line), placed) in metrics
             .lines
             .iter_mut()
@@ -128,11 +131,50 @@ fn include(bounds: &mut Option<Rect>, rect: Rect) {
 
 #[derive(Default)]
 struct PageInk {
+    paths: Vec<(BezPath, geometry::FillRule)>,
     full: Option<Rect>,
     visible: Option<Rect>,
 }
 
 impl PageInk {
+    fn apply_scopes(
+        &mut self,
+        scopes: &[&ScopeKind],
+        height: f64,
+        clip: &mut Option<Rect>,
+    ) -> Result<()> {
+        use crate::render::{backend::validate_clip_region, coordinates::CanonicalBox};
+        for scope in scopes {
+            let Some(region) = *clip else { break };
+            let bounds = match scope {
+                ScopeKind::RectClip(rect) => Rect::from_canonical(CanonicalBox::from_bottom_up(
+                    validate_clip_region(*rect)?,
+                    height,
+                )?)?,
+                ScopeKind::Group { opacity, .. } => {
+                    if *opacity == 0. {
+                        *clip = None;
+                    }
+                    continue;
+                }
+                ScopeKind::PathClip { svg_d, fill_rule } => {
+                    let path = BezPath::from_svg(svg_d)
+                        .map_err(|_| Error::Render("invalid native text clip path".into()))?;
+                    let path = geometry::close_for_fill(&path);
+                    let bounds = path.bounding_box();
+                    let rule = match fill_rule {
+                        crate::style::FillRule::NonZero => geometry::FillRule::NonZero,
+                        crate::style::FillRule::EvenOdd => geometry::FillRule::EvenOdd,
+                    };
+                    self.paths.push((path, rule));
+                    Rect::new(bounds.x0, bounds.y0, bounds.width(), bounds.height())?
+                }
+            };
+            *clip = region.intersection(bounds);
+        }
+        Ok(())
+    }
+
     // Never intersect a union box: the clip may lie in whitespace or
     // even in a counter. Only boundary glyphs need their frozen outlines.
     fn add(
@@ -143,9 +185,23 @@ impl PageInk {
     ) -> Result<()> {
         include(&mut self.full, bounds);
         let Some(clip) = clip else { return Ok(()) };
+        let Some(piece) = clip.intersection(bounds) else {
+            return Ok(());
+        };
+        for (path, rule) in &self.paths {
+            match geometry::covers_rect(path, *rule, piece)? {
+                Some(true) => {}
+                Some(false) => return Ok(()),
+                None => {
+                    return Err(Error::Render(
+                        "cannot establish text ink across a nonrectangular clip boundary".into(),
+                    ))
+                }
+            }
+        }
         if clip.contains(bounds) {
             include(&mut self.visible, bounds);
-        } else if clip.intersection(bounds).is_some() {
+        } else {
             match clipped(clip)? {
                 InkExtent::Bounds(rect) => include(&mut self.visible, rect),
                 InkExtent::Empty => {}

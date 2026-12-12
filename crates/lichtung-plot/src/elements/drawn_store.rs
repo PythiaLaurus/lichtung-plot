@@ -252,13 +252,38 @@ pub(crate) struct MemberSpan {
     pub(crate) member_id: Option<u32>,
 }
 
+/// Hidden text may never reach font admission. Keep its effective size and
+/// both original keys together so it still counts as exactly one occurrence.
+#[derive(Debug, Clone)]
+pub(crate) enum HiddenMember {
+    Selection(ElementSelection),
+    Text {
+        slot: Option<usize>,
+        id: Option<usize>,
+        size: f64,
+    },
+}
+
+impl HiddenMember {
+    pub(crate) fn matches(&self, selection: &ElementSelection) -> bool {
+        match self {
+            Self::Selection(key) => key == selection,
+            Self::Text { slot, id, .. } => match selection {
+                ElementSelection::RowSlot(n) => slot == &Some(*n),
+                ElementSelection::RowId(n) => id == &Some(*n),
+                _ => false,
+            },
+        }
+    }
+}
+
 /// One-pass recorder accumulating [`MemberSpan`]s and interned group/member palettes.
 #[derive(Debug, Default)]
 pub(crate) struct MemberSpanRecorder {
     spans: Vec<MemberSpan>,
     groups: PaletteInterner<GroupKey>,
     members: PaletteInterner<MemberKey>,
-    pub(crate) hidden_members: Vec<ElementSelection>,
+    pub(crate) hidden_members: Vec<HiddenMember>,
 }
 
 impl MemberSpanRecorder {
@@ -320,9 +345,10 @@ impl MemberSpanRecorder {
 
     pub(crate) fn record_hidden_row(&mut self, row_slot: usize, row_id: Option<usize>) {
         self.hidden_members
-            .push(ElementSelection::RowSlot(row_slot));
+            .push(HiddenMember::Selection(ElementSelection::RowSlot(row_slot)));
         if let Some(id) = row_id {
-            self.hidden_members.push(ElementSelection::RowId(id));
+            self.hidden_members
+                .push(HiddenMember::Selection(ElementSelection::RowId(id)));
         }
     }
 
@@ -349,7 +375,7 @@ pub(crate) type MemberSpanParts = (
     Box<[MemberSpan]>,
     Arc<[GroupKey]>,
     Arc<[MemberKey]>,
-    Option<Arc<[ElementSelection]>>,
+    Option<Arc<[HiddenMember]>>,
 );
 
 /// Compact already-projected scatter batch retaining pixel centers and compact index arrays

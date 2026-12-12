@@ -59,6 +59,7 @@ pub(crate) enum DrawOp {
     Image(CanonicalInlineImage),
     Text {
         placed: PlacedText,
+        capture: Option<Arc<crate::text::target::TextCapture>>,
         /// Source-owned sealed font registry when carried by a frozen [`DrawnElement`];
         /// `None` while captured during its originating operation prior to sealing.
         fonts: Option<Arc<FrozenFontRegistry>>,
@@ -293,13 +294,28 @@ impl AuthoredElementsSnapshot {
                 owned_layer = patched;
                 &owned_layer
             };
-            if !layer.visible {
-                continue;
-            }
             if let Some(target) = &layer.facet_target {
                 if !target.matches_panel(facet_cell, active_panel) {
                     continue;
                 }
+            }
+            if !layer.visible {
+                if let (Some(op), Some(context)) = (operation, pick_ref) {
+                    let entries = text::hidden_layer(
+                        layer,
+                        entry.slot,
+                        context,
+                        root_size.1,
+                        facet_cell,
+                        theme,
+                    )?;
+                    if let Ok(mut guard) = op.drawn_collector.lock() {
+                        for entry in entries {
+                            guard.push(entry);
+                        }
+                    }
+                }
+                continue;
             }
             let mut layer_ops: Vec<DrawOp> = Vec::new();
             let target_ops = &mut layer_ops;
@@ -1105,7 +1121,9 @@ impl AuthoredTextCensus<'_, '_> {
             return Ok(());
         };
         let eligible = text::eligible_rows(layer, row_mask, appearance)?;
-        for (idx, label) in text::labels(column, row_mask, appearance, &eligible) {
+        for (idx, label) in
+            text::labels(column, row_mask).filter(|(i, _)| appearance.includes(*i, &eligible))
+        {
             crate::operation::check()?;
             let Some((x, y)) = layer.x.as_ref().zip(layer.y.as_ref()) else {
                 break;
@@ -1558,6 +1576,7 @@ fn prepare_standalone_authored_layer(
                     if let DrawOp::Text {
                         placed,
                         fonts: None,
+                        ..
                     } = op
                     {
                         verifier.validate_measured(&placed.plan).map_err(|error| {
@@ -1641,8 +1660,14 @@ pub(crate) fn replay_draw_ops(ops: &[DrawOp], backend: &mut dyn Backend) -> Resu
             DrawOp::EndGroup => backend.end_composite_group()?,
             DrawOp::Path(path) => backend.draw_vector_path(path)?,
             DrawOp::Image(img) => backend.draw_inline_image(img)?,
-            DrawOp::Text { placed, fonts } => {
-                if let Some(source_fonts) = fonts {
+            DrawOp::Text {
+                placed,
+                fonts,
+                capture,
+            } => {
+                if let Some(capture) = capture {
+                    backend.draw_element_text(placed.placement, &placed.plan, capture)?;
+                } else if let Some(source_fonts) = fonts {
                     backend.draw_frozen_text(placed.placement, &placed.plan, source_fonts)?;
                 } else {
                     placed.draw(backend)?;
@@ -2237,6 +2262,14 @@ fn emit_element_captured(
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
     if el.visible == Some(false) {
+        if let Some(context) = pick_ref {
+            text::HiddenCapture::new(layer, slot, context, root_h, row_mask, theme).record(
+                el,
+                parent_id,
+                el_path,
+                drawn_entries,
+            )?;
+        }
         return Ok(());
     }
     let invisible_opacity = el.opacity.is_some_and(|o| o <= 0.0);
@@ -2474,7 +2507,7 @@ fn emit_element_captured(
         };
         let pick_groups = capturing_picks.then(|| Arc::clone(&group_palette));
 
-        if invisible_opacity {
+        if invisible_opacity && !matches!(el.kind, ElementKind::Text { .. }) {
             let el_ops =
                 crate::elements::drawn::wrap_with_scopes(ancestor_clip_ops, &ops[start..end]);
             drawn_entries.push(crate::elements::drawn::DrawnEntry::owned(
@@ -4035,7 +4068,7 @@ fn emit_element(
                                 }
                                 ops.push(DrawOp::Image(next));
                             }
-                            DrawOp::Text { placed, fonts } => {
+                            DrawOp::Text { placed, fonts, .. } => {
                                 let source_fonts = fonts.clone().ok_or_else(|| {
                                     Error::Render(
                                         "frozen text capture: frozen text fragment is missing its retained font registry"
@@ -4044,6 +4077,7 @@ fn emit_element(
                                 })?;
                                 ops.push(DrawOp::Text {
                                     placed: placed.shifted(dx, y_shift - dy),
+                                    capture: None,
                                     fonts: Some(source_fonts),
                                 });
                             }
@@ -5136,6 +5170,7 @@ fn emit_default_layer_text(
             .map_err(|e| Error::Render(format!("layer text layout: {e:?}").into()))?;
             let pos_up = Point2D::new(ax, (frame.figure_height - ay) + 0.5 * plan.height() + 4.0);
             ops.push(DrawOp::Text {
+                capture: None,
                 placed: PlacedText {
                     plan: plan.without_analysis(),
                     placement: PlannedTextPlacement::middle(pos_up, TextAnchor::Middle, 0.0),

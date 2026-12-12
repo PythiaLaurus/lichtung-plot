@@ -124,6 +124,20 @@ impl TextMetrics {
         self.font_size
     }
 
+    /// Visibility may exclude an occurrence before shaping or font admission.
+    pub(crate) fn hidden(font_size: f64) -> Result<Self> {
+        Ok(Self {
+            lines: Vec::new(),
+            logical: Edges::default().rect()?,
+            ink: None,
+            width: 0.,
+            font_size,
+            page_logical: None,
+            page_ink: None,
+            visible: None,
+        })
+    }
+
     /// Both a selected plan and a frozen text command dereference to this
     /// same immutable geometry. No font service is needed for readback.
     pub(crate) fn from_content(content: &ResolvedTextContent) -> Result<Self> {

@@ -565,17 +565,27 @@ leaves the original Output usable. No SVG text mode or PNG option is stored.
 Chained calls are independent same-scene publications, not one multi-file
 transaction. A failed later publication leaves earlier successes.
 
-`Output::text_metrics(impl Into<TextTarget>)` reads a native root role from
-this same accepted scene. Plot (including facets) and Canvas bind title,
+`Output::text_metrics(impl Into<TextTarget>)` reads native text from this
+same accepted scene. Plot (including facets) and Canvas bind title,
 subtitle and caption by role in the root prose batch. Panel prose and fixed
 placements never supply a missing root role. A native composition keeps its
 base roles, original viewport clip and the base's actual page translation;
 a flat image has no native text targets.
 
+`TextTarget::Element(reference)`, an owned `ElementRef` and `&ElementRef`
+select the same declaration. Use the winning native element registry's
+birth identity, occurrence and original member spans. A text leaf includes
+an authored `Element::text` inside a group. A layer is shorthand only for
+one text declaration; even a hidden sibling counts. Never infer identity
+from draw order, name, spelling, position or an extracted fragment.
+Foreign, removed or reattached declarations and non-text targets fail.
+Only the native base of a composition supplies declaration identities.
+
 Capture shares the canonical text command used for publication, including a
-command whose clip suppresses all paint. A hidden role retains its selected
-content without emitting a command. No second plan, shaping, font discovery,
-source lookup, SVG parsing or picking pass is involved. A clip crossing a
+command whose clip suppresses all paint. Hidden text retains its effective
+size and identity without emitting a command. No second plan, shaping, font
+discovery, source lookup, publication parsing or picking pass is involved.
+A clip crossing a
 glyph may require its outline from the same frozen face. Queries neither
 change publication nor add layout-report nodes or paint boundaries. See
 [placed text metrics](05_LAYOUT_SYSTEM.md#placed-text-metrics) for coordinates.

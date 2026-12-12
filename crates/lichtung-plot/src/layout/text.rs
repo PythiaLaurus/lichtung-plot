@@ -417,13 +417,9 @@ impl ResolvedTextPlan {
         Self(std::sync::Arc::new(payload), None)
     }
 
-    pub(crate) fn selected_content(&self) -> std::sync::Arc<ResolvedTextContent> {
-        std::sync::Arc::clone(&self.content)
-    }
-
     pub(crate) fn freeze_selected(&self) -> FrozenText {
         FrozenText {
-            content: self.selected_content(),
+            content: std::sync::Arc::clone(&self.content),
             original_source: self.original_source.clone(),
             display_map: self.display_map.clone(),
             request: self.request.clone(),

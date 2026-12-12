@@ -5,7 +5,10 @@ use crate::layout::{text::placement, ResolvedInsets};
 use crate::layout::{AddressRole, PixelRect, ResolvedTextPlan};
 use crate::render::backend::{Backend, PlannedTextPlacement};
 use crate::theme::spacing::ExactLength;
-use crate::{text::TextAlignment, Error, TextTarget};
+use crate::{
+    text::{target::HEADINGS, TextAlignment},
+    Error,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RootAlignments {
@@ -185,7 +188,7 @@ impl RootTitleBlockPlan {
     }
 
     pub(crate) fn draw_retained(&self, backend: &mut dyn Backend) -> Result<(), Error> {
-        for (role, target) in self.roles.iter().zip(TextTarget::HEADINGS) {
+        for (role, target) in self.roles.iter().zip(HEADINGS) {
             if let Some(role) = role {
                 backend.draw_title_text(target, role.placement, &role.text)?;
             }
@@ -202,7 +205,7 @@ impl RootTitleBlockPlan {
         crate::data::source::collect_source(
             self.roles
                 .iter()
-                .zip(TextTarget::HEADINGS.map(TextTarget::role))
+                .zip(HEADINGS)
                 .filter_map(|(text, role)| text.as_ref().map(|text| (text, role)))
                 .map(|(text, role)| {
                     LayoutNode::text_decoration(
@@ -487,7 +490,7 @@ impl RootTitleBlockPlan {
         sources: [Option<&crate::Text>; 3],
         backend: &mut dyn Backend,
     ) -> Result<(), Error> {
-        for ((role, source), target) in self.roles.iter().zip(sources).zip(TextTarget::HEADINGS) {
+        for ((role, source), target) in self.roles.iter().zip(sources).zip(HEADINGS) {
             match (role, source) {
                 (None, None) => {}
                 (Some(role), Some(source)) if &role.request == source => {

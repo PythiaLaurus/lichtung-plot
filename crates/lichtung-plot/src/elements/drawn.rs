@@ -6,11 +6,14 @@
 //! [`crate::Output::drawn_element`] / [`crate::Output::drawn_element_in`] and
 //! compose them without re-running user callbacks, statistics, or font discovery.
 
+mod text;
+
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use crate::coordinates::AxisRef;
 use crate::data::{GroupKey, InstanceId};
+use crate::elements::drawn_store::HiddenMember;
 use crate::elements::{
     ElementRef, ElementRole, ElementSelection, ElementSide, LayerSlot, MemberKey, Path2D,
 };
@@ -237,8 +240,10 @@ impl DrawnElement {
             if let DrawOp::Text {
                 placed,
                 fonts: op_fonts,
+                capture,
             } = op
             {
+                *capture = None;
                 placed.plan = placed.plan.without_analysis();
                 if op_fonts.is_none() {
                     *op_fonts = fonts.cloned();
@@ -427,6 +432,7 @@ pub(crate) fn render_ops_to_output(
             DrawOp::Text {
                 placed,
                 fonts: op_fonts,
+                ..
             } => {
                 let shifted = placed.shifted(0.0, y_shift);
                 let source_fonts = op_fonts.as_ref().or(fonts).ok_or_else(|| {
@@ -466,6 +472,8 @@ pub(crate) enum DrawnPayload {
 #[derive(Debug, Clone)]
 pub(crate) struct DrawnEntry {
     pub(crate) reference: ElementRef,
+    /// A declaration excluded before emission owns no extractable fragment.
+    pub(crate) metadata_only: bool,
     pub(crate) name: Option<Arc<str>>,
     pub(crate) panel: PanelPath,
     pub(crate) axis: Option<AxisRef>,
@@ -477,7 +485,7 @@ pub(crate) struct DrawnEntry {
     /// overlapping siblings) and must direct the caller to the enclosing group.
     pub(crate) blocked_by_group: Option<(ElementRef, Option<Arc<str>>)>,
     /// Optional member selections explicitly suppressed by `visible = false` overrides.
-    pub(crate) hidden_members: Option<Arc<[ElementSelection]>>,
+    pub(crate) hidden_members: Option<Arc<[HiddenMember]>>,
 }
 
 impl DrawnEntry {
@@ -498,6 +506,7 @@ impl DrawnEntry {
     ) -> Self {
         Self {
             reference,
+            metadata_only: false,
             name,
             panel,
             axis,
@@ -522,10 +531,11 @@ impl DrawnEntry {
         indexed: Arc<super::drawn_store::IndexedDrawnOps>,
         source_root_height: f64,
         blocked_by_group: Option<(ElementRef, Option<Arc<str>>)>,
-        hidden_members: Option<Arc<[ElementSelection]>>,
+        hidden_members: Option<Arc<[HiddenMember]>>,
     ) -> Self {
         Self {
             reference,
+            metadata_only: false,
             name,
             panel,
             axis,
@@ -540,7 +550,7 @@ impl DrawnEntry {
     fn is_member_hidden(&self, sel: &ElementSelection) -> bool {
         self.hidden_members
             .as_ref()
-            .is_some_and(|list| list.contains(sel))
+            .is_some_and(|list| list.iter().any(|member| member.matches(sel)))
     }
 
     /// Wrap this entry's captured operations inside an outer compositing group scope without
@@ -781,7 +791,8 @@ impl DrawnRegistry {
             .entries
             .iter()
             .filter(|entry| {
-                entry.reference.same_declaration(reference)
+                !entry.metadata_only
+                    && entry.reference.same_declaration(reference)
                     && target_panel.is_none_or(|tp| &entry.panel == tp)
                     && match target_sel {
                         None => entry.reference.selection().is_none(),
@@ -1000,7 +1011,8 @@ impl DrawnRegistry {
             .entries
             .iter()
             .filter(|entry| {
-                selector.panel.as_ref().is_none_or(|p| &entry.panel == p)
+                !entry.metadata_only
+                    && selector.panel.as_ref().is_none_or(|p| &entry.panel == p)
                     && selector
                         .slot
                         .is_none_or(|s| entry.reference.layer_slot() == s)
@@ -1031,7 +1043,7 @@ impl DrawnRegistry {
                         .entries
                         .iter()
                         .filter(|entry| {
-                            entry.reference.role() == ElementRole::Layer
+                            !entry.metadata_only && entry.reference.role() == ElementRole::Layer
                                 && entry.reference.selection().is_none()
                                 && selector.panel.as_ref().is_none_or(|p| &entry.panel == p)
                                 && selector

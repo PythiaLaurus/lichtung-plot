@@ -59,8 +59,17 @@ fn native_rich_element_survives_edit_placement_and_reextraction() -> Result<()> 
     let drawing = Plot::drawing().size(320, 180).add(fresh.clone())?;
     let owner = drawing.element_ref(ElementQuery::root())?;
     let reference = drawing.element_ref(ElementQuery::children(&owner).role(ElementRole::Text))?;
-    let drawing = drawing.edit_elements([owner], [ElementEdit::opacity(0.6)?])?;
+    let drawing = drawing.edit_elements([owner.clone()], [ElementEdit::opacity(0.6)?])?;
     let original = drawing.render()?;
+    let metrics = original.text_metrics(&reference)?;
+    assert_eq!(
+        metrics,
+        original.text_metrics(lichtung_plot::TextTarget::Element(owner))?
+    );
+    assert_eq!(
+        metrics,
+        original.compose([])?.output().text_metrics(&reference)?
+    );
     ratio_svg(&original, "original")?;
     let panel = Canvas::grid(1, 1)?
         .size(320, 180)
@@ -117,6 +126,21 @@ fn native_rich_element_survives_edit_placement_and_reextraction() -> Result<()> 
         ],
     )?;
     let out = edited.get_recipe()?.build()?.render()?;
+    // Rebuilding creates a new owner even when the declaration is identical.
+    assert!(out
+        .text_metrics(&reference)
+        .unwrap_err()
+        .to_string()
+        .contains("foreign"));
+    let replaced = edited
+        .clone()
+        .replace_element(&reference, label(ratio("replacement"))?)?;
+    assert!(replaced
+        .render()?
+        .text_metrics(&reference)
+        .unwrap_err()
+        .to_string()
+        .contains("stale"));
     let display = ratio_svg(&out, "replacement")?;
     assert!(display.contains("#010203") && !display.contains("original"));
     let snapshot = edited.read_element(&reference)?;
@@ -216,12 +240,37 @@ fn template_row_edits_use_the_same_source_row_for_preparation_and_capture() -> R
         panic!("expected drawing")
     };
     let root = drawing.element_ref(ElementQuery::root())?;
-    let first = drawing
-        .element_ref(ElementQuery::children(&root).role(ElementRole::Text))?
-        .row_id(23);
+    let reference = drawing.element_ref(ElementQuery::children(&root).role(ElementRole::Text))?;
+    let first = reference.row_id(23);
     let frame = drawing.render_for_picking()?;
     let display = ratio_svg(frame.output(), "row")?;
     assert!(display.contains("$x_2$") && !display.contains("old") && !display.contains("skipped"));
+    let output = frame.output();
+    let hidden = drawing
+        .clone()
+        .edit_elements([root.clone()], [ElementEdit::visible(false)])?
+        .render()?;
+    assert!(hidden.text_metrics(&first)?.is_hidden());
+    assert!(hidden.drawn_element(&reference).is_err());
+    assert!(output
+        .text_metrics(&reference)
+        .unwrap_err()
+        .to_string()
+        .contains("row_slot"));
+    assert_eq!(
+        output.text_metrics(&first)?,
+        output.text_metrics(root.row_slot(0))?
+    );
+    assert!(output.text_metrics(reference.row_id(17))?.is_hidden());
+    assert!(output.text_metrics(reference.row_slot(3)).is_err());
+    assert!(
+        output
+            .text_metrics(reference.row_slot(2))?
+            .visible_bounds()
+            .unwrap()
+            .left()
+            > 180.
+    );
     let piece = frame.output().drawn_element(&first)?;
     let out = Plot::drawing().size(320, 180).add(piece)?.render()?;
     assert!(!ratio_svg(&out, "row")?.contains("$x_2$"));
@@ -254,13 +303,31 @@ fn plot_uses_selected_axes_and_excludes_hidden_inline_families() -> Result<()> {
         )?])?),
     )])
     .layout(TextLayout::default().visibility(TextVisibility::hidden()));
-    let out = Plot::scatter(
+    let plot = Plot::scatter(
         NumericValues::new("x", [1., 3.]),
         NumericValues::new("y", [1., 3.]),
     )
     .size(420, 300)
-    .add(Element::group([projected, label(hidden)?]))?
-    .render()?;
+    .add(Element::group([projected, label(hidden)?]))?;
+    let layer = plot.element_ref(lichtung_plot::elements::LayerSlot::Added(0))?;
+    let group = plot.element_ref(ElementQuery::children(&layer))?;
+    let children = plot.elements(ElementQuery::children(&group))?;
+    let out = plot.render()?;
+    assert!(out
+        .text_metrics(&layer)
+        .unwrap_err()
+        .to_string()
+        .contains("multiple text"));
+    assert!(out
+        .text_metrics(&group)
+        .unwrap_err()
+        .to_string()
+        .contains("not a text"));
+    assert!(out.text_metrics(&children[1])?.is_hidden());
+    let [(x, y), (u, v)] = out.text_metrics(&children[0])?.lines()[0]
+        .page_baseline()
+        .unwrap();
+    assert!((x - u).abs() < 1e-9 && y > v);
     let display = ratio_svg(&out, "on axes")?;
     let doc = roxmltree::Document::parse(&display).unwrap();
     let run = doc
@@ -361,6 +428,15 @@ fn local_bounds_clip_the_actual_rotated_text_and_survive_frozen_translation() ->
         .add(label(ratio("clip").layout(layout))?)?;
     let reference = drawing.element_ref(ElementQuery::root())?;
     let original = drawing.render()?;
+    let metrics = original.text_metrics(&reference)?;
+    let clipped = drawing
+        .clone()
+        .edit_elements([reference.clone()], [ElementEdit::text_offset((500., 0.))?])?
+        .render()?
+        .text_metrics(&reference)?;
+    assert!(clipped.page_ink_bounds().is_some() && clipped.visible_bounds().is_none());
+    assert!(metrics.visible_bounds().unwrap().height() <= 12.);
+    assert!(metrics.page_ink_bounds().unwrap().height() > 12.);
     let piece = original.drawn_element(&reference)?;
     let bounds = piece.ink_bounds().unwrap();
     assert!(bounds.top() >= 90. && bounds.top() + bounds.height() <= 102.);

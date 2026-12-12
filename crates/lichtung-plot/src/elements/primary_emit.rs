@@ -27,7 +27,8 @@ use crate::coordinates::{DataClip, DataPosition};
 use crate::data::{GroupKey, InstanceId, SourceRows};
 use crate::elements::drawn::{DrawnCollector, DrawnEntry};
 use crate::elements::drawn_store::{
-    CompactScatterBatch, IndexedDrawnOps, MemberSpan, PaletteInterner, ScatterPointMeta, ScopeTable,
+    CompactScatterBatch, HiddenMember, IndexedDrawnOps, MemberSpan, PaletteInterner,
+    ScatterPointMeta, ScopeTable,
 };
 use crate::elements::model::{
     ElementRole, ElementSelection, ElementSide, GeometryKind, LocalEditRecord, MemberKey,
@@ -408,7 +409,7 @@ struct ChildCapture {
     op_ranges: Vec<std::ops::Range<u32>>,
     scatter_batches: Vec<CompactScatterBatch>,
     member_spans: Vec<MemberSpan>,
-    hidden_members: Vec<ElementSelection>,
+    hidden_members: Vec<HiddenMember>,
 }
 
 impl ChildCapture {
@@ -459,17 +460,20 @@ impl ChildCapture {
 
     fn push_hidden(&mut self, tag: &PrimaryMarkTag) {
         if let Some(s) = tag.row_slot {
-            self.hidden_members.push(ElementSelection::RowSlot(s));
+            self.hidden_members
+                .push(HiddenMember::Selection(ElementSelection::RowSlot(s)));
         }
         if let Some(id) = tag.row_id {
-            self.hidden_members.push(ElementSelection::RowId(id));
+            self.hidden_members
+                .push(HiddenMember::Selection(ElementSelection::RowId(id)));
         }
         if let Some(g) = &tag.group_key {
-            self.hidden_members.push(ElementSelection::Group(g.clone()));
+            self.hidden_members
+                .push(HiddenMember::Selection(ElementSelection::Group(g.clone())));
         }
         if let Some(m) = &tag.member_key {
             self.hidden_members
-                .push(ElementSelection::Member(m.clone()));
+                .push(HiddenMember::Selection(ElementSelection::Member(m.clone())));
         }
     }
 
@@ -626,7 +630,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         let group_palette = self.group_interner.into_arc();
         let member_palette = self.member_interner.into_arc();
         let build_indexed =
-            |cap: ChildCapture| -> (Arc<IndexedDrawnOps>, Option<Arc<[ElementSelection]>>) {
+            |cap: ChildCapture| -> (Arc<IndexedDrawnOps>, Option<Arc<[HiddenMember]>>) {
                 let hidden = (!cap.hidden_members.is_empty()).then(|| cap.hidden_members.into());
                 let idx = Arc::new(IndexedDrawnOps::new(
                     Arc::clone(&scopes),
@@ -2720,6 +2724,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     modified.weight = w;
                 }
                 self.record_drawn_op(DrawOp::Text {
+                    capture: None,
                     placed: PlacedText {
                         placement,
                         plan: plan.without_analysis(),
@@ -2731,6 +2736,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 })
             } else {
                 self.record_drawn_op(DrawOp::Text {
+                    capture: None,
                     placed: PlacedText {
                         placement,
                         plan: plan.without_analysis(),
@@ -2750,6 +2756,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
         }
         if self.current_tag().is_some_and(|t| !t.is_chrome) {
             self.record_drawn_op(DrawOp::Text {
+                capture: None,
                 placed: PlacedText {
                     placement,
                     plan: plan.without_analysis(),
@@ -2771,6 +2778,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
         }
         if self.current_tag().is_some_and(|t| !t.is_chrome) {
             self.record_drawn_op(DrawOp::Text {
+                capture: None,
                 placed: PlacedText {
                     placement,
                     plan: plan.without_analysis(),

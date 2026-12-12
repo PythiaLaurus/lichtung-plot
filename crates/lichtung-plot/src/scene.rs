@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::layout::RootSize;
 use crate::render::svg_backend::{FinalizedSvgOutput, SvgOutlinePlan};
-use crate::text::target::{RootTexts, SelectedText};
+use crate::text::target::{RootTexts, TextOccurrence};
 use crate::{
     output::{PixelBuffer, PixelOptions, PngSizing},
     Error,
@@ -87,8 +87,10 @@ impl RenderedScene {
     /// paint after a placement expands the page around it.
     pub(crate) fn resolve_text(
         &self,
-        target: crate::TextTarget,
-    ) -> Result<(&Self, &SelectedText, (f64, f64)), Error> {
+        target: &crate::TextTarget,
+        panel: Option<&crate::layout::PanelPath>,
+    ) -> Result<(&Self, TextOccurrence<'_>, (f64, f64)), Error> {
+        use crate::{layout::LayoutRole, TextTarget};
         let (scene, origin) = if let Some(composition) = self.composition() {
             let crate::composition::FrozenBase::Native(base) = &composition.base else {
                 return Err(Error::Data("flat output has no native text roles".into()));
@@ -97,7 +99,25 @@ impl RenderedScene {
         } else {
             (self, (0., 0.))
         };
-        Ok((scene, scene.root_texts.resolve(target)?, origin))
+        let role = match target {
+            TextTarget::Element(reference) => {
+                let registry = scene.drawn_registry().ok_or_else(|| {
+                    Error::Data("output has no native element declarations".into())
+                })?;
+                return Ok((scene, registry.resolve_text(reference, panel)?, origin));
+            }
+            TextTarget::Title => LayoutRole::Title,
+            TextTarget::Subtitle => LayoutRole::Subtitle,
+            TextTarget::Caption => LayoutRole::Caption,
+        };
+        if panel.is_some_and(|p| !p.is_root()) {
+            return Err(Error::Data("root prose requires the root panel".into()));
+        }
+        Ok((
+            scene,
+            TextOccurrence::new(scene.root_texts.resolve(role)?.clone()),
+            origin,
+        ))
     }
 
     pub(crate) fn with_layout_report(mut self, report: crate::layout::LayoutReport) -> Self {
