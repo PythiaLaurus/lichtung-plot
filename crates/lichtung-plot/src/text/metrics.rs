@@ -96,6 +96,7 @@ impl PathTextUnit {
 pub struct PathTextMetrics {
     pub(crate) units: Vec<PathTextUnit>,
     pub(crate) part: usize,
+    pub(crate) source_contour: usize,
     pub(crate) length: f64,
     pub(crate) closed: bool,
     pub(crate) interval: (f64, f64),
@@ -128,9 +129,14 @@ impl PathTextMetrics {
         &self.units
     }
 
-    /// Selected zero-based contour in the original path.
+    /// Selected zero-based continuous part in declaration order, before reversal.
     pub const fn part(&self) -> usize {
         self.part
+    }
+
+    /// Original zero-based contour, before splitting at axis breaks.
+    pub const fn source_contour(&self) -> usize {
+        self.source_contour
     }
 
     /// Length of this continuous offset part.

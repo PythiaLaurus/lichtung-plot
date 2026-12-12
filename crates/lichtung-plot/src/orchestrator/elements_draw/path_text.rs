@@ -105,6 +105,7 @@ fn place(
     let metrics = crate::text::PathTextMetrics {
         units: Vec::new(),
         part: guide.part,
+        source_contour: station.source_contour,
         length: station.length,
         closed: station.closed,
         interval: station.interval,

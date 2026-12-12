@@ -55,9 +55,13 @@ struct Component {
 }
 
 impl Transform2D {
-    pub(crate) fn curve_map(&self, frame: &FrameContext<'_>) -> Result<CurveMap> {
-        let x = self.component(frame, false)?;
-        let y = self.component(frame, true)?;
+    pub(crate) fn curve_map(
+        &self,
+        frame: &FrameContext<'_>,
+        branch: Option<[f64; 2]>,
+    ) -> Result<CurveMap> {
+        let x = self.component(frame, false, branch.map(|p| p[0]))?;
+        let y = self.component(frame, true, branch.map(|p| p[1]))?;
         Ok(CurveMap {
             before: compose(&self.before)?.then(blend(x.before, y.before)?)?,
             scales: [x.scale, y.scale],
@@ -66,7 +70,12 @@ impl Transform2D {
         })
     }
 
-    fn component(&self, frame: &FrameContext<'_>, vertical: bool) -> Result<Component> {
+    fn component(
+        &self,
+        frame: &FrameContext<'_>,
+        vertical: bool,
+        branch: Option<f64>,
+    ) -> Result<Component> {
         let i = usize::from(vertical);
         let name = ["x", "y"][i];
         let error =
@@ -82,7 +91,7 @@ impl Transform2D {
         }
         if let Some((x, y)) = self.blended_parts() {
             let child = [x, y][i];
-            let mut c = child.component(frame, vertical)?;
+            let mut c = child.component(frame, vertical, branch)?;
             c.before = compose(&child.before)?.then(c.before)?;
             c.after = c.after.then(compose(&child.after)?)?;
             return Ok(c);
@@ -102,15 +111,18 @@ impl Transform2D {
                 if p.has_slot_remap(i) {
                     return Err(error("piecewise category remap"));
                 }
-                if ![p.x_breaks(), p.y_breaks()][i].is_empty() {
-                    return Err(error("broken axis requires domain splitting"));
-                }
                 let mapping = p.axis_mapping([AxisSide::Bottom, AxisSide::Left][i]);
                 if matches!(mapping.scale, AxisScale::Function(_)) {
                     return Err(error("custom scale has no derivative bounds"));
                 }
                 scale = mapping.scale.clone();
-                let (lo, hi) = mapping.scaled_range;
+                let ((lo, hi), (start, end)) =
+                    if let (Some(map), Some(value)) = (mapping.map, branch) {
+                        map.piece_at(scale.forward(value)?)
+                            .ok_or_else(|| error("cannot resolve continuous break branch"))?
+                    } else {
+                        (mapping.scaled_range, (0., 1.))
+                    };
                 origin = lo;
                 let (x0, x1, y0, y1) = p.pixel_box();
                 let (a, b) = [
@@ -125,7 +137,7 @@ impl Transform2D {
                 if !(hi - lo).is_finite() || hi <= lo {
                     return Err(error("unrepresentable scale span"));
                 }
-                (a, (b - a) / (hi - lo))
+                (a + start * (b - a), (b - a) * (end - start) / (hi - lo))
             }
             CoordSpace::Panel if vertical => (left + size, -size),
             CoordSpace::Panel => (left, size),

@@ -522,8 +522,9 @@ The default frame is inherited; `transform(Transform2D::figure_px())`
 specifies top-down page pixels. Full and style recipe export of a path
 label is unsupported.
 
-Select the original zero-based `part` (default 0) before reversing.
-`MoveTo` starts a new part; a label never bridges parts. Project the
+Select the zero-based continuous `part` (default 0) in declaration order
+before reversing. Without axis breaks this is the original contour index.
+`MoveTo` starts a new contour; a label never bridges parts. Project the
 source line, quadratic/cubic Bézier or directed circular arc, including
 arc connectors and closing lines. An affine line or Bézier keeps its
 native representation. A similarity keeps the exact circle; unequal
@@ -543,9 +544,29 @@ analytically. Projecting control points or connecting projected endpoints
 does not define a nonlinear image. A control need not be in the scale
 domain if the entire curve is. Measure the whole selected part before
 ordinary clipping, including projectable portions outside the window.
-Reject a used broken axis, category remap, secondary axis, custom scale
+Reject a used category remap, secondary axis, custom scale
 or joint projection. Reject unresolved domain boundaries and branch
 changes; never bridge them. Identify the part and command on failure.
+
+On a broken primary data axis, intersect the source after the pre-affines
+with every raw open break strip. Use exact binary signs for lines and
+Bézier controls, Bernstein root isolation and exact repeated-root tests.
+For directed arcs solve the transformed sinusoid at each edge, including
+every turn; compare squared amplitude exactly to distinguish contact.
+Only odd interior roots toggle membership. Union the removed parameter
+intervals across both used axes. Contacts on the retained side do not
+split a part; isolated boundary points do not create one. A boundary
+segment itself is retained. Apply this also to connectors and `Close`.
+
+Number maximal retained runs by first encounter. For a cut closed contour
+join the last and first runs through a retained seam, traversing the tail
+then the head as one open run. Only an uncut closed contour can wrap.
+`PathTextMetrics::part()` reports the selected run and `source_contour()`
+its original contour. Diagnostics use original command indices. Fit,
+offsets, frozen stations, decoration and picking use just that run. Map
+it with the panel's actual `PiecewiseBreakMap` scaled and output intervals,
+including outer extrapolation, axis reversal and subsequent CSS affines.
+Neither excluded travel nor the display gap contributes length.
 
 Before nonlinear projection, test Bézier control-edge collinearity with
 exact binary determinants. A collinear quadratic or cubic is a sequence

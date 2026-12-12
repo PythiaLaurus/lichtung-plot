@@ -80,7 +80,7 @@ impl PathText {
         Ok(self)
     }
 
-    /// Select the original zero-based contour, before reversing.
+    /// Select the zero-based continuous part after axis breaks, before reversing.
     pub fn part(mut self, part: usize) -> Self {
         self.guide.part = part;
         self

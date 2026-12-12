@@ -1,6 +1,7 @@
 //! One selected contour in page CSS coordinates. Keep exact curve primitives:
 //! distance is never a fraction of the Bézier parameter or a screen chord.
 
+mod breaks;
 mod decoration;
 mod projected;
 
@@ -188,6 +189,7 @@ struct Edge {
 
 #[derive(Default)]
 struct Part {
+    source_contour: usize,
     edges: Vec<Edge>,
     length: f64,
     // Carry low-order bits across the adaptive quadrature panels.
@@ -350,33 +352,40 @@ fn circle(segment: ArcSegment, map: &CurveMap) -> Result<Option<Curve>> {
     }))
 }
 
-// Select in declaration order, before reverse or projection. A bare arc
-// starts a contour, but one inside an open contour includes its connector.
-fn contour(guide: &PathTextGuide) -> Result<&[PathCommand]> {
-    let commands = guide.path.commands();
+// A bare arc starts a contour, but one inside an open contour includes
+// its connector. Keep indices in the original command array.
+fn contours(commands: &[PathCommand]) -> impl Iterator<Item = Result<std::ops::Range<usize>>> + '_ {
     let mut start = 0;
-    let mut ordinal = 0;
-    for (index, command) in commands.iter().enumerate() {
-        crate::operation::check()?;
-        if matches!(command, PathCommand::MoveTo(..)) && index != start {
-            if ordinal == guide.part {
-                return Ok(&commands[start..index]);
-            }
-            ordinal += 1;
-            start = index;
+    std::iter::from_fn(move || {
+        if start == commands.len() {
+            return None;
         }
-        if matches!(command, PathCommand::Close) {
-            if ordinal == guide.part {
-                return Ok(&commands[start..=index]);
+        let first = start;
+        while start < commands.len() {
+            if let Err(e) = crate::operation::check() {
+                return Some(Err(e));
             }
-            ordinal += 1;
-            start = index + 1;
+            let cmd = commands[start];
+            if start > first && matches!(cmd, PathCommand::MoveTo(..)) {
+                break;
+            }
+            start += 1;
+            if matches!(cmd, PathCommand::Close) {
+                break;
+            }
         }
-    }
-    if start < commands.len() && ordinal == guide.part {
-        Ok(&commands[start..])
-    } else {
-        Err(Error::Render("missing pathtext part".into()))
+        Some(Ok(first..start))
+    })
+}
+
+impl Source {
+    fn empty(self) -> bool {
+        match self {
+            Self::Line(a, b) => a == b,
+            Self::Quad(q) => q.p0 == q.p1 && q.p1 == q.p2,
+            Self::Cubic(c) => c.p0 == c.p1 && c.p1 == c.p2 && c.p2 == c.p3,
+            Self::Arc(s) => s.radius() == 0. || s.sweep_radians() == 0.,
+        }
     }
 }
 
@@ -388,14 +397,12 @@ fn push_source(
     native: &impl Fn(Point) -> Result<Point>,
 ) -> Result<()> {
     match source {
-        Source::Line(a, b) if a == b => Ok(()),
-        Source::Cubic(c) if c.p0 == c.p1 && c.p1 == c.p2 && c.p2 == c.p3 => Ok(()),
+        s if s.empty() => Ok(()),
         Source::Line(a, b) if map.affine() => part.push(Curve::Line(native(a)?, native(b)?), 0),
         Source::Quad(q) if map.affine() => part.push(
             Curve::Bezier(kurbo::QuadBez::new(native(q.p0)?, native(q.p1)?, native(q.p2)?).raise()),
             0,
         ),
-        Source::Quad(q) if q.p0 == q.p1 && q.p1 == q.p2 => Ok(()),
         Source::Cubic(c) if map.affine() => part.push(
             Curve::Bezier(CubicBez::new(
                 native(c.p0)?,
@@ -405,7 +412,6 @@ fn push_source(
             )),
             0,
         ),
-        Source::Arc(s) if s.radius() == 0. || s.sweep_radians() == 0. => Ok(()),
         Source::Arc(s) if map.affine() => {
             if let Some(c) = circle(s, map)? {
                 part.push(c, 0)
@@ -417,21 +423,12 @@ fn push_source(
     }
 }
 
-fn project(guide: &PathTextGuide, tf: &Transform2D, frame: &FrameContext<'_>) -> Result<Part> {
+fn walk(
+    commands: &[PathCommand],
+    base: usize,
+    mut visit: impl FnMut(usize, Source) -> Result<()>,
+) -> Result<bool> {
     use PathCommand::{Arc, Close, CubicTo, LineTo, MoveTo, QuadTo};
-    let commands = contour(guide)?;
-    let map = Rc::new(
-        tf.curve_map(frame)
-            .map_err(|e| e.with_prefix("command 0"))?,
-    );
-    let mut part = Part {
-        offset: if guide.reverse {
-            -guide.normal_offset
-        } else {
-            guide.normal_offset
-        },
-        ..Default::default()
-    };
     let first: Point = match commands[0] {
         MoveTo(x, y) => (x, y).into(),
         Arc(s) => Source::Arc(s).point(0.),
@@ -442,32 +439,11 @@ fn project(guide: &PathTextGuide, tf: &Transform2D, frame: &FrameContext<'_>) ->
         }
     };
     let mut start = first;
-    // Preserve the native affine line/Bezier path. On an arc contour
-    // joins must use the same continuous map as its analytic arc endpoints.
-    let mut continuous = false;
-    for cmd in commands {
+    for (i, &cmd) in commands.iter().enumerate() {
         crate::operation::check()?;
-        if let Arc(s) = cmd {
-            if s.radius() > 0. && s.sweep_radians() != 0. {
-                continuous = true;
-                break;
-            }
-        }
-    }
-    let native = |p: Point| -> Result<Point> {
-        if continuous {
-            return map.point(p.into()).map(Point::from);
-        }
-        tf.resolve_css(p.into(), frame)
-            .map(Point::from)
-            .ok_or_else(|| Error::Render("cannot project pathtext coordinate".into()))
-    };
-    for (index, &cmd) in commands.iter().enumerate() {
-        crate::operation::check()?;
-        let mut push = |source| {
-            push_source(&mut part, source, &map, index, &native)
-                .map_err(|e| e.with_prefix(&format!("command {index}")))
-        };
+        let index = base + i;
+        let mut push =
+            |source| visit(index, source).map_err(|e| e.with_prefix(&format!("command {index}")));
         let source = match cmd {
             MoveTo(..) => continue,
             LineTo(x, y) => Source::Line(start, (x, y).into()),
@@ -493,9 +469,75 @@ fn project(guide: &PathTextGuide, tf: &Transform2D, frame: &FrameContext<'_>) ->
         start = source.point(1.);
         push(source)?;
         if matches!(cmd, Close) {
-            part.closed = true;
-            break;
+            return Ok(true);
         }
+    }
+    Ok(false)
+}
+
+fn project(guide: &PathTextGuide, tf: &Transform2D, frame: &FrameContext<'_>) -> Result<Part> {
+    let map = tf
+        .curve_map(frame, None)
+        .map_err(|e| e.with_prefix("command 0"))?;
+    let mut part = Part {
+        offset: if guide.reverse {
+            -guide.normal_offset
+        } else {
+            guide.normal_offset
+        },
+        source_contour: guide.part,
+        ..Default::default()
+    };
+    if let Some(run) = breaks::select(guide, tf, frame, &map)? {
+        part.source_contour = run.contour;
+        part.closed = run.closed;
+        let branch = run.branch(&map)?;
+        let map = Rc::new(
+            tf.curve_map(frame, Some(branch))
+                .map_err(|e| run.pieces[0].locate(e))?,
+        );
+        let native = |p: Point| map.point(p.into()).map(Point::from);
+        for piece in run.pieces {
+            crate::operation::check()?;
+            piece
+                .visit(|s| push_source(&mut part, s, &map, piece.command, &native))
+                .map_err(|e| {
+                    piece
+                        .locate(e)
+                        .with_prefix(&format!("source contour {}", run.contour))
+                })?;
+        }
+    } else {
+        let all = guide.path.commands();
+        let mut ranges = contours(all);
+        let mut next = || {
+            ranges
+                .next()
+                .transpose()?
+                .ok_or_else(|| Error::Render("missing pathtext part".into()))
+        };
+        for _ in 0..guide.part {
+            next()?;
+        }
+        let range = next()?;
+        let commands = &all[range.clone()];
+        let map = Rc::new(map);
+        // Preserve the native affine line/Bezier path. On an arc contour
+        // joins must use the same continuous map as its analytic arc endpoints.
+        let continuous = commands
+            .iter()
+            .any(|c| matches!(c,PathCommand::Arc(s) if !Source::Arc(*s).empty()));
+        let native = |p: Point| -> Result<Point> {
+            if continuous {
+                return map.point(p.into()).map(Point::from);
+            }
+            tf.resolve_css(p.into(), frame)
+                .map(Point::from)
+                .ok_or_else(|| Error::Render("cannot project pathtext coordinate".into()))
+        };
+        part.closed = walk(commands, range.start, |index, source| {
+            push_source(&mut part, source, &map, index, &native)
+        })?;
     }
     let Some((first, last)) = part.edges.first().zip(part.edges.last()) else {
         return Err(direction_error());
@@ -507,6 +549,7 @@ fn project(guide: &PathTextGuide, tf: &Transform2D, frame: &FrameContext<'_>) ->
 }
 
 pub(super) struct Station {
+    pub(super) source_contour: usize,
     part: Part,
     pub(super) length: f64,
     pub(super) closed: bool,
@@ -567,11 +610,12 @@ pub(super) fn locate(
         || advance > length
         || (!part.closed && (start < 0. || end > length))
     {
-        return Err(Error::Render(format!("pathtext advance {advance} at {anchor} does not fit available length {length} CSS px").into()));
+        return Err(Error::Render(format!("source contour {}: pathtext advance {advance} at {anchor} does not fit available length {length} CSS px",part.source_contour).into()));
     }
     let (middle, tangent) = part.sample(start.midpoint(end), guide.reverse, true)?;
     let flipped = guide.upright && tangent.x < -1e-12;
     Ok(Station {
+        source_contour: part.source_contour,
         length,
         closed: part.closed,
         interval: (start, end),

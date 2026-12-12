@@ -425,9 +425,28 @@ pub(super) fn push(
     map: &Rc<CurveMap>,
     command: usize,
 ) -> Result<()> {
+    if !traverse_lines(source, 0.0..1.0, |segment| {
+        project(part, segment, map, command)
+    })? {
+        project(part, source, map, command)?;
+    }
+    Ok(())
+}
+
+// Test the original controls: rounding a subsegment can change the
+// collinearity or turn a repeated velocity root into two simple roots.
+pub(super) fn traverse_lines(
+    source: Source,
+    range: std::ops::Range<f64>,
+    mut visit: impl FnMut(Source) -> Result<()>,
+) -> Result<bool> {
     if let Some(turns) = line::turns(source)? {
-        let mut start = source.point(0.);
-        for t in turns.into_iter().take_while(|t| *t < 1.).chain([1.]) {
+        let mut start = source.point(range.start);
+        for t in turns
+            .into_iter()
+            .filter(|t| *t > range.start && *t < range.end)
+            .chain([range.end])
+        {
             let end = source.point(t);
             if end == start {
                 return Err(Error::Render(
@@ -435,12 +454,12 @@ pub(super) fn push(
                 ));
             }
             // These are source lines, still subject to the full nonlinear map.
-            project(part, Source::Line(start, end), map, command)?;
+            visit(Source::Line(start, end))?;
             start = end;
         }
-        return Ok(());
+        return Ok(true);
     }
-    project(part, source, map, command)
+    Ok(false)
 }
 
 fn project(part: &mut Part, source: Source, map: &Rc<CurveMap>, command: usize) -> Result<()> {

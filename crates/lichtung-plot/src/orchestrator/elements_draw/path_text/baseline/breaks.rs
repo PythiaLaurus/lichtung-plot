@@ -1,0 +1,228 @@
+//! Select continuous source runs before mapping any control point to CSS.
+//! A run stays in one rectangle of the two piecewise axis maps.
+
+mod crossings;
+
+use super::{CurveMap, FrameContext, PathTextGuide, Source, Transform2D};
+use crate::coordinates::AxisInterval;
+use crate::elements::{AngleUnit, ArcEnd, ArcSegment};
+use crate::{Error, Result};
+use crossings::Axis;
+use kurbo::ParamCurve;
+use num_bigint::Sign;
+use std::ops::Range;
+
+fn push<T>(target: &mut Vec<T>, value: T) -> Result<()> {
+    target
+        .try_reserve(1)
+        .map_err(|_| Error::Render("pathtext break allocation failed".into()))?;
+    target.push(value);
+    Ok(())
+}
+
+struct Boundaries<'a> {
+    axes: [Axis; 2],
+    gaps: [&'a [AxisInterval]; 2],
+}
+
+impl Boundaries<'_> {
+    // For each open strip, membership toggles at every odd crossing of
+    // either edge. Union the removed intervals before taking the complement.
+    fn hidden(&self, source: Source) -> Result<Vec<Range<f64>>> {
+        let mut hidden = Vec::new();
+        let mut cuts = Vec::new();
+        for (axis, gaps) in self.axes.iter().zip(self.gaps) {
+            for gap in gaps {
+                crate::operation::checkpoint()?;
+                cuts.clear();
+                let lower = axis.crossings(source, gap.lower(), &mut cuts)?;
+                let upper = axis.crossings(source, gap.upper(), &mut cuts)?;
+                let mut inside = lower == Sign::Plus && upper == Sign::Minus;
+                cuts.sort_unstable_by(f64::total_cmp);
+                let mut start = 0.;
+                for &end in &cuts {
+                    if end <= start {
+                        return Err(crossings::unresolved());
+                    }
+                    if inside {
+                        push(&mut hidden, start..end)?;
+                    }
+                    start = end;
+                    inside = !inside;
+                }
+                if inside {
+                    push(&mut hidden, start..1.)?;
+                }
+            }
+        }
+        hidden.sort_unstable_by(|a, b| a.start.total_cmp(&b.start));
+        Ok(hidden)
+    }
+}
+
+pub(super) struct Piece {
+    pub command: usize,
+    source: Source,
+    t: Range<f64>,
+}
+
+impl Piece {
+    pub(super) fn visit(&self, mut visit: impl FnMut(Source) -> Result<()>) -> Result<()> {
+        let (lo, hi) = (self.t.start, self.t.end);
+        if lo <= 0. && hi >= 1. {
+            return visit(self.source);
+        }
+        if super::projected::traverse_lines(self.source, lo..hi, &mut visit)? {
+            return Ok(());
+        }
+        visit(match self.source {
+            Source::Line(..) => Source::Line(self.source.point(lo), self.source.point(hi)),
+            Source::Quad(q) => Source::Quad(q.subsegment(lo..hi)),
+            Source::Cubic(c) => Source::Cubic(c.subsegment(lo..hi)),
+            Source::Arc(s) => Source::Arc(ArcSegment::new(
+                s.center(),
+                s.radius(),
+                s.start_radians() + lo * s.sweep_radians(),
+                ArcEnd::Sweep((hi - lo) * s.sweep_radians()),
+                AngleUnit::Radian,
+            )?),
+        })
+    }
+
+    pub(super) fn locate(&self, e: Error) -> Error {
+        e.with_prefix(&format!(
+            "command {} source t={}..{}",
+            self.command, self.t.start, self.t.end
+        ))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Run {
+    pub pieces: Vec<Piece>,
+    pub closed: bool,
+    pub contour: usize,
+}
+
+impl Run {
+    // Topology was established by crossings. Any interior point now
+    // identifies the unique affine branch of each broken scale.
+    pub(super) fn branch(&self, map: &CurveMap) -> Result<[f64; 2]> {
+        let p = self.pieces.first().ok_or_else(super::direction_error)?;
+        let (x, y) = map
+            .before
+            .apply(p.source.point(p.t.start.midpoint(p.t.end)).into());
+        Ok([x, y])
+    }
+}
+
+#[derive(Default)]
+struct Runs {
+    list: Vec<Run>,
+    starts_visible: bool,
+    connected: bool,
+    cut: bool,
+}
+
+impl Runs {
+    fn append(&mut self, piece: Piece) -> Result<()> {
+        if !self.connected {
+            if self.list.is_empty() {
+                self.starts_visible = !self.cut;
+            }
+            push(&mut self.list, Run::default())?;
+        }
+        self.connected = true;
+        push(&mut self.list.last_mut().expect("open run").pieces, piece)
+    }
+
+    fn add(&mut self, bounds: &Boundaries<'_>, command: usize, source: Source) -> Result<()> {
+        if source.empty() {
+            return Ok(());
+        }
+        let mut start = 0.;
+        for gap in bounds.hidden(source)? {
+            crate::operation::check()?;
+            if gap.start > start {
+                self.append(Piece {
+                    command,
+                    source,
+                    t: start..gap.start,
+                })?;
+            }
+            self.connected = false;
+            self.cut = true;
+            start = start.max(gap.end);
+        }
+        if start < 1. {
+            self.append(Piece {
+                command,
+                source,
+                t: start..1.,
+            })?;
+        }
+        Ok(())
+    }
+
+    fn finish(mut self, closed: bool) -> Result<Vec<Run>> {
+        if closed && self.starts_visible && self.connected {
+            if self.cut {
+                // The first encounter determines the ordinal. Travel begins
+                // at the last re-entry and continues through the old seam.
+                let mut tail = self.list.pop().expect("connected tail");
+                let head = &mut self.list[0];
+                tail.pieces
+                    .try_reserve(head.pieces.len())
+                    .map_err(|_| Error::Render("pathtext seam allocation failed".into()))?;
+                tail.pieces.append(&mut head.pieces);
+                *head = tail;
+            } else {
+                self.list[0].closed = true;
+            }
+        }
+        Ok(self.list)
+    }
+}
+
+pub(super) fn select(
+    guide: &PathTextGuide,
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    map: &CurveMap,
+) -> Result<Option<Run>> {
+    let Some(p) = frame.projection else {
+        return Ok(None);
+    };
+    let gaps = [
+        if tf.uses_data_x() { p.x_breaks() } else { &[] },
+        if tf.uses_data_y() { p.y_breaks() } else { &[] },
+    ];
+    if gaps.iter().all(|g| g.is_empty()) {
+        return Ok(None);
+    }
+    let [a, b, c, d, x, y] = map.before.coeffs();
+    let bounds = Boundaries {
+        axes: [Axis::new(a, c, x)?, Axis::new(b, d, y)?],
+        gaps,
+    };
+    let commands = guide.path.commands();
+    let mut ordinal = 0;
+    for (contour, range) in super::contours(commands).enumerate() {
+        let range = range?;
+        let mut runs = Runs::default();
+        let closed = super::walk(&commands[range.clone()], range.start, |index, source| {
+            runs.add(&bounds, index, source)
+        })
+        .map_err(|e| e.with_prefix(&format!("source contour {contour}")))?;
+        for mut run in runs.finish(closed)? {
+            if ordinal == guide.part {
+                run.contour = contour;
+                return Ok(Some(run));
+            }
+            ordinal += 1;
+        }
+    }
+    Err(Error::Render(
+        format!("missing pathtext part; {ordinal} continuous parts after axis breaks").into(),
+    ))
+}

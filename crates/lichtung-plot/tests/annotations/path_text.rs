@@ -747,22 +747,25 @@ fn log_bezier_bounds_the_source_including_unsampled_domain_excursions() -> Resul
         "{err}"
     );
 
-    for (drawing, why) in [
-        (
-            plot.clone().x_breaks([AxisInterval::open(20., 30.)?])?,
-            "broken axis",
-        ),
-        (
-            plot.x_scale(AxisScale::Function(ScaleFunction::new(Ok, Ok))),
-            "custom scale",
-        ),
-    ] {
-        let err = drawing.add(item.clone())?.render().unwrap_err().to_string();
-        assert!(
-            err.contains("part 0") && err.contains("command") && err.contains(why),
-            "{err}"
-        );
-    }
+    // This cubic enters and leaves the same strip twice. Both exterior
+    // arms agree by symmetry and the middle run passes through x=8.75.
+    let broken = plot.clone().x_breaks([AxisInterval::open(20., 30.)?])?;
+    let measure = |part| path_metrics(&broken.clone().add(item.clone().part(part))?);
+    assert!((measure(0)?.length() - measure(2)?.length()).abs() < 1e-7);
+    let (x, y) = measure(1)?.page_samples()[1];
+    let scale = 320. * 0.96 / (4_f64.ln() + (100_f64 / 30.).ln());
+    assert!((x - scale * 1.75_f64.ln()).hypot(y - 90.) < 2e-7);
+    assert!(measure(3).unwrap_err().to_string().contains("3 continuous"));
+    let err = plot
+        .x_scale(AxisScale::Function(ScaleFunction::new(Ok, Ok)))
+        .add(item)?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("part 0") && err.contains("command") && err.contains("custom scale"),
+        "{err}"
+    );
     Ok(())
 }
 
@@ -910,5 +913,217 @@ fn steep_oblique_log_line_meets_the_same_arc_length_bound() -> Result<()> {
     let primitive = |x| log_line_primitive(x, 400. / (1. / lo).ln(), 260. / (1. - lo));
     let expected = primitive(1.) - primitive(lo);
     assert!((m.path().unwrap().length() - expected).abs() < 1e-7);
+    Ok(())
+}
+
+fn path_metrics(
+    plot: &Plot<lichtung_plot::kind::Drawing>,
+) -> Result<lichtung_plot::text::PathTextMetrics> {
+    let m = plot
+        .render()?
+        .text_metrics(plot.element_ref(ElementQuery::root())?)?;
+    Ok(m.path().unwrap().clone())
+}
+
+#[test]
+fn broken_axes_select_source_runs_before_reverse_and_viewport_clipping() -> Result<()> {
+    use lichtung_plot::coordinates::AxisInterval;
+    let panel = Plot::drawing()
+        .size(400, 400)
+        .x_limits(0., 10.)
+        .y_limits(0., 10.)
+        .x_breaks([AxisInterval::open(2., 3.)?, AxisInterval::open(7., 8.)?])?
+        .y_breaks([AxisInterval::open(4., 6.)?])?
+        .y_reversed(true);
+    // Shear sends (0,t) to (t,t). The first run starts outside the viewport.
+    // A hidden MoveTo contour consumes no part; x=7 is still projectable.
+    let guide = Path2D::new()
+        .move_to(0., -1.)?
+        .line_to(0., 10.)?
+        .move_to(2.25, 0.)?
+        .line_to(2.25, 0.25)?
+        .move_to(7., 0.)?
+        .line_to(5., 2.)?;
+    let transform = Transform2D::data()
+        .before(Affine2D::matrix(1., 0., 1., 1., 0., 0.)?)
+        .after(Affine2D::translate(7., 4.)?);
+    let item = Element::pathtext(guide, "A")
+        .transform(transform)
+        .align(PathAlign::Center)
+        .reverse(true);
+    let measure = |i| path_metrics(&panel.clone().add(item.clone().part(i))?);
+    for (i, (x, y, n)) in [
+        (23., 24., 3.),
+        (131., 168., 1.),
+        (269., 232., 1.),
+        (354., 352., 2.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let m = measure(i)?;
+        assert_eq!((m.part(), m.source_contour()), (i, 0));
+        assert!((m.length() - n * 46_f64.hypot(48.)).abs() < 1e-7);
+        let (u, v) = m.page_samples()[1];
+        assert!((u - x - 7.).hypot(v - y - 4.) < 1e-7, "{m:?}");
+        assert!(m.tangent().0 < 0. && m.tangent().1 < 0.);
+    }
+    let m = measure(4)?;
+    assert_eq!((m.part(), m.source_contour()), (4, 2));
+    assert!((m.length() - 96.).abs() < 1e-7);
+    let err = path_metrics(&panel.add(item.part(1).at(80.)?)?)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("part 1") && err.contains("contour 0") && err.contains("available length 66."),
+        "{err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn broken_contour_keeps_close_travel_and_only_joins_a_visible_seam() -> Result<()> {
+    use lichtung_plot::coordinates::AxisInterval;
+    let plot = Plot::drawing()
+        .size(400, 240)
+        .x_limits(0., 10.)
+        .y_limits(0., 5.)
+        .x_breaks([AxisInterval::open(4., 6.)?])?;
+    // Close crosses the gap back to the starting side. Part 0 runs
+    // through the MoveTo seam but has two distinct, open break ends.
+    let rect = Path2D::new()
+        .move_to(1., 1.)?
+        .line_to(1., 4.)?
+        .line_to(9., 4.)?
+        .line_to(9., 1.)?
+        .close();
+    for (part, x, ty) in [(0, 48., -1.), (1, 352., 1.)] {
+        let p = path_metrics(
+            &plot.clone().add(
+                Element::pathtext(rect.clone(), "A")
+                    .part(part)
+                    .align(PathAlign::Center),
+            )?,
+        )?;
+        assert!(!p.is_closed());
+        assert!((p.length() - 432.).abs() < 1e-7);
+        let (u, v) = p.page_samples()[1];
+        assert!((u - x).hypot(v - 120.) < 1e-7);
+        assert!((p.tangent().1 - ty).abs() < 1e-9);
+    }
+    let err = path_metrics(&plot.add(Element::pathtext(rect, "A").part(2))?).unwrap_err();
+    assert!(err.to_string().contains("2 continuous"), "{err}");
+    Ok(())
+}
+
+#[test]
+fn break_contacts_do_not_split_or_create_a_part() -> Result<()> {
+    use kurbo::ParamCurveArclen;
+    use lichtung_plot::coordinates::AxisInterval;
+    let panel = Plot::drawing()
+        .size(400, 480)
+        .x_limits(0., 10.)
+        .y_limits(0., 10.)
+        .x_breaks([AxisInterval::open(4., 6.)?])?;
+    // x=4-(3t-1)^2 touches the edge at 1/3. The next contour
+    // touches from inside and contributes only an isolated point.
+    let guide = Path2D::new()
+        .move_to(3., 0.)?
+        .quad_to(6., 5., 0., 10.)?
+        .move_to(5., 0.)?
+        .quad_to(3., 5., 5., 10.)?
+        .move_to(6., 0.)?
+        .line_to(6., 10.)?;
+    let item = Element::pathtext(guide, "A");
+    let p = path_metrics(&panel.clone().add(item.clone())?)?;
+    let expected = kurbo::QuadBez::new((144., 480.), (288., 240.), (0., 0.)).arclen(1e-10);
+    assert!((p.length() - expected).abs() < 1e-7);
+    let p = path_metrics(&panel.add(item.part(1))?)?;
+    assert_eq!(p.source_contour(), 2);
+    assert!((p.length() - 480.).abs() < 1e-7);
+    Ok(())
+}
+
+#[test]
+fn cubic_repeated_break_crossings_cut_the_actual_subcurve() -> Result<()> {
+    use kurbo::{ParamCurve, ParamCurveArclen};
+    use lichtung_plot::coordinates::AxisInterval;
+    // x-4 = 3(4t-1)(2t-1)(4t-3): three crossings of the same edge.
+    let panel = Plot::drawing()
+        .size(500, 320)
+        .x_limits(-6., 16.)
+        .y_limits(0., 1.)
+        .x_breaks([AxisInterval::open(4., 14.)?])?;
+    let guide = Path2D::new()
+        .move_to(-5., 0.)?
+        .cubic_to(17., 0.25, -9., 0.75, 13., 1.)?;
+    let css = kurbo::CubicBez::new((40., 320.), (920., 240.), (-120., 80.), (760., 0.));
+    for (i, t) in [0.0..0.25, 0.5..0.75].into_iter().enumerate() {
+        let m = path_metrics(
+            &panel
+                .clone()
+                .add(Element::pathtext(guide.clone(), "A").part(i))?,
+        )?;
+        let expected = css.subsegment(t);
+        assert!((m.length() - expected.arclen(1e-10)).abs() < 1e-7);
+        let (x, y) = m.page_samples()[0];
+        assert!((x - expected.p0.x).hypot(y - expected.p0.y) < 1e-7);
+    }
+    Ok(())
+}
+
+#[test]
+fn repeated_arc_breaks_freeze_the_selected_offset_and_decoration() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisInterval,
+        elements::{AngleUnit, ArcEnd},
+        TextRunStyle,
+    };
+    use std::f64::consts::PI;
+    let panel = Plot::drawing()
+        .size(400, 480)
+        .x_limits(0., 10.)
+        .y_limits(0., 10.)
+        .x_breaks([AxisInterval::open(4., 6.)?])?;
+    let arc = Path2D::arc((5., 5.), 2., 0., ArcEnd::Sweep(-720.), AngleUnit::Degree)?;
+    let style = TextRunStyle::default().font_size(32.)?.underline(true);
+    let spaces = Text::runs(vec![TextRun::from("      ").style(style)]);
+    let item = Element::pathtext(arc, spaces)
+        .part(3)
+        .reverse(true)
+        .align(PathAlign::Center)
+        .normal_offset(6.)?;
+    let plot = panel.clone().add(item.clone())?;
+    let root = plot.element_ref(ElementQuery::root())?;
+    let leaf = plot.element_ref(ElementQuery::children(&root).role(ElementRole::PathText))?;
+    let frame = plot.render_for_picking()?;
+    let output = frame.output();
+    let metrics = output.text_metrics(&root)?;
+    let p = metrics.path().unwrap();
+    assert!(!p.is_closed());
+    assert!((p.length() - 90. * 2. * PI / 3.).abs() < 1e-7);
+    let (x, y) = p.page_samples()[1];
+    assert!((x - 150.).hypot(y - 240.) < 1e-7);
+    assert!(p.tangent().1 > 0.999);
+    // Underline runs along the outer parallel (r=93..95), not a chord.
+    for a in [-0.2_f64, 0., 0.2] {
+        for (r, inside) in [(92.99, false), (93.01, true), (94.99, true), (95.01, false)] {
+            let hits = frame.hit_test((240. - r * a.cos(), 240. + r * a.sin()))?;
+            assert_eq!(
+                hits.iter()
+                    .any(|h| h.element().and_then(|e| e.reference()) == Some(&leaf)),
+                inside,
+                "{a} {r}"
+            );
+        }
+    }
+    let replay = Plot::drawing()
+        .size(400, 480)
+        .add(output.drawn_element(&leaf)?)?
+        .render()?;
+    let png = Format::png();
+    assert_eq!(output.encode(png.clone())?, replay.encode(png)?);
+    let err = path_metrics(&panel.add(item.part(5))?).unwrap_err();
+    assert!(err.to_string().contains("5 continuous"), "{err}");
     Ok(())
 }
