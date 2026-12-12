@@ -1,8 +1,47 @@
-//! Read-only local geometry selected by the native paragraph planner.
+//! Read-only local and placed geometry from native text metrics.
 
 use crate::values::layout_report::PyRect;
-use lichtung_plot::{TextLineMetrics, TextMetrics};
+use lichtung_plot::{TextLineMetrics, TextMetrics, TextTarget};
 use pyo3::{prelude::*, types::PyTuple};
+
+/// A text role on the root Plot or Canvas of a frozen Output.
+#[pyclass(
+    name = "TextTarget",
+    module = "lichtung_plot.text",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(PartialEq)]
+pub(crate) struct PyTextTarget {
+    pub(crate) native: TextTarget,
+}
+
+#[pymethods]
+impl PyTextTarget {
+    #[staticmethod]
+    fn title() -> Self {
+        Self {
+            native: TextTarget::title(),
+        }
+    }
+
+    #[staticmethod]
+    fn subtitle() -> Self {
+        Self {
+            native: TextTarget::subtitle(),
+        }
+    }
+
+    #[staticmethod]
+    fn caption() -> Self {
+        Self {
+            native: TextTarget::caption(),
+        }
+    }
+}
+
+type PageBaseline = ((f64, f64), (f64, f64));
 
 /// One line in the aligned block's local CSS coordinates.
 #[pyclass(
@@ -37,9 +76,14 @@ impl PyTextLineMetrics {
     fn baseline(&self) -> f64 {
         self.native.baseline()
     }
+    /// Pen origin and end of advance on the page, before clipping.
+    #[getter]
+    fn page_baseline(&self) -> Option<PageBaseline> {
+        self.native.page_baseline().map(Into::into)
+    }
 }
 
-/// Local geometry of the selected text after wrapping, fitting and abbreviation.
+/// Selected text geometry, including page coordinates when read from Output.
 #[pyclass(
     name = "TextMetrics",
     module = "lichtung_plot.text",
@@ -48,8 +92,8 @@ impl PyTextLineMetrics {
     skip_from_py_object
 )]
 #[derive(PartialEq)]
-pub(super) struct PyTextMetrics {
-    pub(super) native: TextMetrics,
+pub(crate) struct PyTextMetrics {
+    pub(crate) native: TextMetrics,
 }
 
 #[pymethods]
@@ -82,6 +126,22 @@ impl PyTextMetrics {
     #[getter]
     fn ink_bounds(&self) -> Option<PyRect> {
         self.native.ink_bounds().map(|native| PyRect { native })
+    }
+    #[getter]
+    fn page_logical_bounds(&self) -> Option<PyRect> {
+        self.native
+            .page_logical_bounds()
+            .map(|native| PyRect { native })
+    }
+    #[getter]
+    fn page_ink_bounds(&self) -> Option<PyRect> {
+        self.native
+            .page_ink_bounds()
+            .map(|native| PyRect { native })
+    }
+    #[getter]
+    fn visible_bounds(&self) -> Option<PyRect> {
+        self.native.visible_bounds().map(|native| PyRect { native })
     }
     #[getter]
     fn width(&self) -> f64 {

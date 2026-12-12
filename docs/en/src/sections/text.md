@@ -161,6 +161,40 @@ separately positioned text and the bar as a shape. If a tall delimiter needs
 several joined glyphs, preserve-text export reports the token it cannot
 represent. Use the same `Output` for outlined SVG or PNG.
 
+### Locating the rendered title
+
+To align a note with the title, query the `Output` you plan to publish.
+It retains the selected lines after wrapping, fitting and elision, even if
+you later edit the plot. In Rust, import `text::TextTarget` from the core,
+ndarray or Polars crate and call `out.text_metrics(TextTarget::title())?`.
+In Python:
+
+```python
+from lichtung_plot.text import TextTarget
+
+title = out.text_metrics(TextTarget.title())
+for line in title.lines:
+    if line.page_baseline is not None:
+        (x0, y0), (x1, y1) = line.page_baseline
+```
+
+Use `subtitle()` or `caption()` for the other two roles. Each target selects
+the root Plot or Canvas, including a faceted Plot's own heading. A missing
+role raises `DataError` in Python, even if a child panel has that role.
+
+Page coordinates are CSS pixels from the output's top left, increasing
+right and down, independent of export resolution. `page_baseline` runs
+from the pen origin to the end of the advance, including trailing spaces.
+`page_logical_bounds` encloses the transformed line boxes; `page_ink_bounds`
+encloses painted glyphs and rules. Both are `Rect` values before clipping.
+`visible_bounds` accounts for text and viewport clips, before other objects
+cover the text. Use the same names as methods in Rust.
+
+Fully clipped text retains its lines and baselines but has no visible bounds.
+Whitespace can have logical bounds without ink. Hidden text has `is_hidden`
+set, no lines and no page bounds. Standalone `measure()` returns the same
+`TextMetrics` type with all page fields set to `None`.
+
 ### Reading a formula from the right
 
 Putting a formula in a right-to-left paragraph leaves its internal order

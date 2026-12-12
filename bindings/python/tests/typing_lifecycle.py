@@ -13,7 +13,7 @@ from lichtung_plot.output import PixelBuffer
 from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
 from lichtung_plot.text import (
     MathBreaks, MathDirection, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
-    TextRun, TextSyntax,
+    TextRun, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import TextPanel
 from lichtung_plot.layout import LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, Rect, RectRef
@@ -56,13 +56,20 @@ def declaration_contract() -> None:
     formula.alt = None  # type: ignore[misc]
 
 
-def measurement_contract(text: Text) -> None:
+def measurement_contract(text: Text, out: Output) -> None:
     assert_type(text.measure(), TextMetrics)
     body = Theme.publication().typography.composition.body
     metrics = text.measure(style=body, bounds=TextBounds(max_width=120), cancel=CancelToken())
     assert_type(metrics.lines, tuple[TextLineMetrics, ...])
     assert_type(metrics.ink_bounds, Rect | None)
     assert_type(metrics.first_baseline, float | None)
+    placed = out.text_metrics(TextTarget.title())
+    assert_type(placed, TextMetrics)
+    assert_type(placed.page_logical_bounds, Rect | None)
+    assert_type(placed.page_ink_bounds, Rect | None)
+    assert_type(placed.visible_bounds, Rect | None)
+    assert_type(placed.lines[0].page_baseline, tuple[tuple[float, float], tuple[float, float]] | None)
+    out.text_metrics("title")  # type: ignore[arg-type]
     metrics.width = 1.0  # type: ignore[misc]
     metrics.lines[0].baseline = 1.0  # type: ignore[misc]
     text.measure(body)  # type: ignore[misc]

@@ -23,6 +23,7 @@ from ._native import (
     TextRotation,
     TextRun,
     TextRunStyle,
+    TextTarget,
     TextVisibility,
 )
 
@@ -59,6 +60,7 @@ __all__ = [
     "TextRotation",
     "TextRun",
     "TextRunStyle",
+    "TextTarget",
     "TextSyntax",
     "TextRunKind",
     "MathStyle",

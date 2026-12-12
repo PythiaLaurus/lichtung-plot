@@ -4,6 +4,7 @@ pub(crate) mod pixels;
 pub(crate) mod region;
 
 use crate::operation::{self, PyCancelToken};
+use crate::values::{PyTextMetrics, PyTextTarget};
 use lichtung_plot::{
     output::{Format, PngCompression, PngSizing},
     Output,
@@ -196,6 +197,15 @@ impl PyOutput {
     fn copy(&self, py: Python<'_>) -> PyResult<Self> {
         let roots = crate::callbacks::clone_roots(py, &self.roots)?;
         Ok(Self::with_roots(self.native.clone(), roots))
+    }
+
+    /// Read the selected lines and page geometry of a root text role.
+    fn text_metrics(&self, target: &PyTextTarget) -> PyResult<PyTextMetrics> {
+        let native = self
+            .native
+            .text_metrics(Clone::clone(&target.native))
+            .map_err(crate::native_error)?;
+        Ok(PyTextMetrics { native })
     }
 
     fn layout_report(&self) -> PyResult<crate::values::layout_report::PyLayoutReport> {

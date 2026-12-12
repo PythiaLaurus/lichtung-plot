@@ -151,8 +151,8 @@ opaque text-position values are available.
 | `TextRun` | `kind`, `source`, `syntax`, `children`, `alt`, `style`, `math_style`, `display`, `macros`, base and named scripts. |
 | `TextLayout` | Optional `alignment`, `fit_priority`, `direction`, `rotation_mode`, `offset`, `bounds`, `wrapping`, `overlap`, `fit`, `orientation`, `anchor`, `overflow`, `visibility`. |
 | `TextOffset` / `TextBounds` | `dx`, `dy`, `frame` / optional `max_width`, `max_height`, `max_lines`. |
-| `TextMetrics` | `lines`, `line_count`, `is_hidden`, `logical_bounds`, `ink_bounds`, `width`, `height`, `first_baseline`, `last_baseline`, `font_size`. |
-| `TextLineMetrics` | `advance`, `logical_bounds`, `ink_bounds`, `baseline`. |
+| `TextMetrics` | `lines`, `line_count`, `is_hidden`, `logical_bounds`, `ink_bounds`, `width`, `height`, `first_baseline`, `last_baseline`, `font_size`, `page_logical_bounds`, `page_ink_bounds`, `visible_bounds`. |
+| `TextLineMetrics` | `advance`, `logical_bounds`, `ink_bounds`, `baseline`, `page_baseline`. |
 | `NumericFormat` | `notation`, `precision`, `decimal_scale`, `prefix`, `suffix`, `negative_zero`, `trailing_zeros`. |
 | `TickGeneration` | `is_automatic`, `target_count`, `maximum_count`, `additive_step`, `decade_step`, `interval_parameters`, `multiplicative_parameters`. |
 | `NumericLabels` / `TickPositions` | `labels`, optional `explanation` / `kind`, `positions`. |
@@ -277,14 +277,22 @@ in left-to-right visual order while keeping `12<345` as the logical reading.
 installed math font with that directional glyph.
 
 `text.TextMetrics` and its tuple of `text.TextLineMetrics` are immutable.
-They describe the selected lines after wrapping, fitting and abbreviation,
-before placement, rotation or clipping. Coordinates are CSS pixels from the
-aligned block's top left, right and down. `font_size` is the selected block
+Their local fields describe the selected lines after wrapping, fitting and
+abbreviation, before placement, rotation or clipping. Local coordinates are
+CSS pixels from the aligned block's top left, right and down. `font_size` is the selected block
 size before run overrides. `width` is the widest ink span; a line's `advance`
 includes whitespace. `height` includes interline spacing. Bounds are `layout.Rect`
 values; `ink_bounds` is `None` without ink. Hidden text has no lines and both
 baselines are `None`; an empty string still has one line. Group fitting,
 automatic tick angles and data directions require their owning layout.
+
+For the rendered title, use `out.text_metrics(text.TextTarget.title())`.
+`subtitle()` and `caption()` select the other root roles. The returned metrics
+include page coordinates in CSS pixels from the output’s top left. Each line's
+`page_baseline` is a pair of `(x, y)` tuples. `page_logical_bounds` and
+`page_ink_bounds` precede clipping; `visible_bounds` encloses surviving ink.
+Standalone `Text.measure()` leaves all four fields `None`. See “Placed Text
+Metrics” in `specs/05_LAYOUT_SYSTEM.md` at the workspace root.
 
 Prose and axis title setters accept
 `style` and `layout`: omission preserves incoming/retained instructions, explicit

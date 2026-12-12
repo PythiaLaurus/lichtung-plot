@@ -461,7 +461,7 @@ string_choice!(offset_frame, offset_frame_name, core::text::TextOffsetFrame, "fr
 
 mod fit;
 mod layout;
-mod metrics;
+pub(super) mod metrics;
 mod orientation;
 mod position;
 mod rich;
@@ -957,6 +957,7 @@ fn build_layout(
 pub(super) fn register_components(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<rich::PyTextRun>()?;
     m.add_class::<run_style::PyTextRunStyle>()?;
+    m.add_class::<metrics::PyTextTarget>()?;
     m.add_class::<metrics::PyTextMetrics>()?;
     m.add_class::<metrics::PyTextLineMetrics>()?;
     m.add_class::<PyTextOffset>()?;

@@ -135,6 +135,34 @@ TextRun::Math(r"\frac{12}{34}".into())]).alt_text("十二除以三十四"))`
 若高定界符需要拼接多个字形，保留文字的导出会指出无法表示的符号。
 此时可以用同一份 `Output` 导出轮廓 SVG 或 PNG。
 
+### 定位渲染后的标题
+
+要把批注与标题对齐，可直接查询准备发布的 `Output`。即使后来修改了图，读到的仍是
+这次换行、适配和省略后选定的各行。Rust 可从核心、ndarray 或 Polars crate 导入
+`text::TextTarget`，调用 `out.text_metrics(TextTarget::title())?`。Python 写法如下：
+
+```python
+from lichtung_plot.text import TextTarget
+
+title = out.text_metrics(TextTarget.title())
+for line in title.lines:
+    if line.page_baseline is not None:
+        (x0, y0), (x1, y1) = line.page_baseline
+```
+
+副标题和图注分别用 `subtitle()` 和 `caption()`。查询只看根 Plot 或 Canvas，
+包括分面图自身的标题。根上缺少该角色时，Python 抛出 `DataError`，即使子面板有同类文字。
+
+页坐标以输出左上角为原点，向右、向下递增，单位为 CSS 像素，与导出分辨率无关。
+`page_baseline` 从落笔起点延伸到行进终点，计入末尾空格。`page_logical_bounds`
+包围变换后的各行逻辑框，`page_ink_bounds` 包围实际绘制的字形和线条，两者都是裁剪前的
+`Rect`。`visible_bounds` 计入文字和视口的裁剪，不扣除其他对象的遮挡。
+Rust 用同名方法读取这些值。
+
+完全裁掉的文字保留各行及基线，但没有可见范围。空白行可以有逻辑框而没有墨迹。
+隐藏文字的 `is_hidden` 为真，没有行和页上范围。独立 `measure()` 返回相同的
+`TextMetrics` 类型，所有页坐标字段均为 `None`。
+
 ### 从右向左读公式
 
 把公式放进从右向左书写的段落，公式内部顺序仍照常。若公式本身也要从右向左读，

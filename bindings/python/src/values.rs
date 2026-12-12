@@ -33,6 +33,7 @@ pub(crate) use scientific::{
     error_bar, PyBootstrap, PyConfidenceInterval, PyPercentileInterval, PyStandardDeviation,
     PyStandardError,
 };
+pub(crate) use text::metrics::{PyTextMetrics, PyTextTarget};
 pub(crate) use text::{text_intent, text_syntax, text_value, PyText, PyTextLayout, TextIntent};
 pub(crate) use theme::{PyColor, PyInsets, PyOpaqueColor, PyTextTheme, PyTheme};
 
