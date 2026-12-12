@@ -1071,8 +1071,12 @@ fn plan_plot_attempt(
                 .ceil();
         }
     }
-    let gutter_request =
-        round.request_axis_gutters(address, address, gutters, selected.content_height)?;
+    let gutter_request = round.request_panel_gutters(
+        address,
+        gutters,
+        selected.content_height,
+        panel_axes.as_ref(),
+    )?;
     if gutter_request.is_some() {
         round.miss(
             address,

@@ -847,3 +847,126 @@ fn temporal_only_automatic_may_reduce_density_for_wide_labels() {
     let fixed = plot.x_tick_generation(daily(format)).render().unwrap_err();
     assert!(fixed.to_string().contains("tick label"), "{fixed}");
 }
+
+const NANO_ORIGIN: i128 = 1_800_000_000_000_000_000;
+
+fn nano_scatter<const N: usize>(
+    offsets: [i128; N],
+    y: [f64; N],
+    concise: bool,
+) -> Plot<lichtung_plot::kind::Scatter> {
+    let times = TimeValues::unix_ns("t", offsets.map(|ns| Some(NANO_ORIGIN + ns))).unwrap();
+    let plot = Plot::scatter(times, NumericValues::new("y", y));
+    if concise {
+        plot.x_tick_generation(TimeTicks::automatic().format(TimeFormat::concise()))
+    } else {
+        plot
+    }
+}
+
+fn clock_labels(output: &lichtung_plot::Output) -> Vec<(String, f64)> {
+    let text = svg(output);
+    let doc = roxmltree::Document::parse(&text).unwrap();
+    doc.descendants()
+        .filter(|node| node.has_tag_name("text"))
+        .filter_map(|node| {
+            let label = node.text()?.trim();
+            label.contains(':').then(|| {
+                (
+                    label.to_owned(),
+                    node.attribute("x").unwrap().parse().unwrap(),
+                )
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn temporal_automatic_density_survives_endpoint_and_precision_changes() {
+    for concise in [false, true] {
+        let plot = nano_scatter([0, 10], [1., 2.], concise);
+        // Switching from 5 ns to 10 ns can also drop a fractional digit.
+        // Both sides of that transition must converge on the assigned span.
+        for width in [549, 550, 551, 585, 587, 589, 680, 900, 1200] {
+            let frame = plot.clone().size(width, 360).render_for_picking().unwrap();
+            let labels = clock_labels(frame.output());
+            assert!(labels.len() >= 2, "{width}: {labels:?}");
+            if width >= 680 {
+                assert!(labels.len() >= 3, "{width}: {labels:?}");
+            }
+            // The automatic domain includes mark padding. Compare against
+            // the final scientific projection, not the entire panel width.
+            let x = |ns| {
+                let t = Timestamp::from_unix_ns(NANO_ORIGIN + ns).unwrap();
+                frame.project((t, 1.5)).unwrap().unwrap().0
+            };
+            let pitch = (x(10) - x(0)) / f64::from(u32::try_from(labels.len() - 1).unwrap());
+            for pair in labels.windows(2) {
+                assert!(
+                    (pair[1].1 - pair[0].1 - pitch).abs() < 2.,
+                    "{width}: {labels:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn temporal_free_x_nanosecond_overlay() {
+    for concise in [false, true] {
+        let host = nano_scatter([0, 10, 1000, 1010], [1., 2., 1., 2.], concise)
+            .facet(
+                FacetSpec::column(CategoryValues::new("f", ["L", "L", "R", "R"]).unwrap())
+                    .scales(lichtung_plot::layout::FacetScales::FreeX),
+            )
+            .overlay_with(
+                nano_scatter([5, 1005], [1.5, 1.5], false),
+                Overlay::split(CategoryValues::new("f", ["L", "R"]).unwrap()),
+            )
+            .unwrap();
+        for width in [1099, 1100, 1101, 1200] {
+            let out = host.clone().size(width, 360).render().unwrap();
+            let labels = clock_labels(&out);
+            for prefix in [".000000", ".000001"] {
+                let xs = labels
+                    .iter()
+                    .filter(|(s, _)| s.contains(prefix))
+                    .map(|(_, x)| *x)
+                    .collect::<Vec<_>>();
+                assert!(
+                    xs.len() >= 2 && xs.windows(2).all(|p| p[1] > p[0]),
+                    "{width}: {labels:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn temporal_shared_nanosecond_domain_and_ticks() {
+    for concise in [false, true] {
+        for share in [RangeShare::Domain, RangeShare::Ticks] {
+            let canvas = Canvas::grid(1, 2)
+                .unwrap()
+                .panel(0, 0, nano_scatter([0, 10], [1., 2.], concise))
+                .unwrap()
+                .panel(0, 1, nano_scatter([90, 100], [1., 2.], concise))
+                .unwrap()
+                .range_group_with(AxisRef::X, share, [(0, 0), (0, 1)])
+                .unwrap();
+            for (width, height) in [(1200, 380), (1360, 360)] {
+                let out = canvas.clone().size(width, height).render().unwrap();
+                let labels = clock_labels(&out);
+                let (first, second) = labels.split_at(labels.len() / 2);
+                assert!(
+                    first.len() >= 2 && first.len() == second.len(),
+                    "{labels:?}"
+                );
+                for ((a, x), (b, y)) in first.iter().zip(second) {
+                    assert_eq!(a, b);
+                    assert!(*y > *x);
+                }
+            }
+        }
+    }
+}

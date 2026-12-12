@@ -1123,6 +1123,10 @@ impl TimeTicks {
         self
     }
 
+    pub(crate) const fn automatic_locator(&self) -> bool {
+        matches!(self.kind, TimeTickKind::Automatic)
+    }
+
     pub(crate) fn uses_concise(&self) -> bool {
         self.format.as_ref().is_some_and(TimeFormat::is_concise)
     }
@@ -1175,7 +1179,7 @@ impl TimeTicks {
     /// Whether this policy carries no explicit rule, zone, or format override.
     #[must_use]
     pub const fn is_automatic(&self) -> bool {
-        matches!(self.kind, TimeTickKind::Automatic) && self.zone.is_none() && self.format.is_none()
+        self.automatic_locator() && self.zone.is_none() && self.format.is_none()
     }
 
     pub(crate) fn observe_feedback(
@@ -2018,7 +2022,7 @@ impl PreparedTemporalAxis {
                 let mut previous = Vec::new();
                 for target in (2..=hint).rev() {
                     let candidate = automatic_positions(self.kind, lo, hi, zone.as_ref(), target)?;
-                    if candidate == previous {
+                    if candidate.is_empty() || candidate == previous {
                         continue;
                     }
                     let set = format_set(&candidate)?;
@@ -2443,10 +2447,12 @@ fn automatic_positions(
                 let intervals = (target_i - 1).max(1);
                 let step = nice_integer_step(span, intervals);
                 let ticks = elapsed_positions(kind, lo, hi, step)?;
-                return Ok(if ticks.len() >= 2 && ticks.len() <= target.max(2) {
+                // A rounded step can exceed this target. Try the next
+                // coarser lattice before falling back to the two bounds.
+                return Ok(if (2..=target).contains(&ticks.len()) {
                     ticks
                 } else {
-                    vec![lo, hi]
+                    Vec::new()
                 });
             }
             let candidates: &[(CalendarUnit, u32, i128)] = &[

@@ -18,7 +18,7 @@ const FACTORS: [f64; 4] = [1.0, 2.0, 3.0, 5.0];
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum SourceKind {
     Supplied,
-    Temporal,
+    Temporal { automatic: bool },
     Exact,
     Adaptive(usize),
     Additive(f64),
@@ -47,10 +47,17 @@ impl TickSource {
         precision: None,
     };
     /// Generated temporal ticks always carry continuous, origin-relative positions.
-    pub(crate) const TEMPORAL: Self = Self {
-        kind: SourceKind::Temporal,
-        ..Self::EXACT
-    };
+    pub(crate) const fn temporal(automatic: bool) -> Self {
+        Self {
+            kind: SourceKind::Temporal { automatic },
+            ..Self::EXACT
+        }
+    }
+
+    pub(super) fn is_temporal(self) -> bool {
+        matches!(self.kind, SourceKind::Temporal { .. })
+    }
+
     pub(crate) const EXACT: Self = Self {
         kind: SourceKind::Exact,
         ordinal: 0,
@@ -509,7 +516,7 @@ impl Sources {
                 }
             }
             SourceKind::Supplied
-            | SourceKind::Temporal
+            | SourceKind::Temporal { .. }
             | SourceKind::Exact
             | SourceKind::ExactCount
             | SourceKind::Multiplicative
@@ -918,8 +925,8 @@ pub(crate) fn labels_fit_for_source(
                 )
                 .map_err(|error| {
                     Error::from(error).with_prefix(match (source.kind, side) {
-                        (SourceKind::Temporal, AxisSide::Bottom) => "x-axis",
-                        (SourceKind::Temporal, AxisSide::Left) => "y-axis",
+                        (SourceKind::Temporal { .. }, AxisSide::Bottom) => "x-axis",
+                        (SourceKind::Temporal { .. }, AxisSide::Left) => "y-axis",
                         _ => "numeric axis candidate text admission",
                     })
                 })?;

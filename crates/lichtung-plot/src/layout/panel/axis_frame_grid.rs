@@ -312,6 +312,26 @@ impl AxisSystemPlan {
         self.requirements
     }
 
+    /// Only exposed endpoint ink can change the horizontal allocation when
+    /// a new temporal lattice changes the digits or the first/last position.
+    pub(crate) fn temporal_endpoint_band(&self, gutters: [f64; 4]) -> [f64; 4] {
+        let axis = &self.x_axis;
+        let mut band = [0.0; 4];
+        if axis.source == TickSource::temporal(true) {
+            // Compare at the same outward rounding as the frozen requirements.
+            let outward = |ink: f64| (ink * 1024.0).ceil() / 1024.0;
+            if axis.start_overhang > self.y_axis.gutter
+                && outward(axis.start_overhang) >= self.requirements.left
+            {
+                band[0] = gutters[0];
+            }
+            if axis.end_overhang > 0.0 && outward(axis.end_overhang) >= self.requirements.right {
+                band[1] = gutters[1];
+            }
+        }
+        band
+    }
+
     pub(crate) fn reserve_secondary_text(&mut self, extra: EdgeSpaceRequirements) {
         self.requirements.left = self.requirements.left.max(extra.left);
         self.requirements.right = self.requirements.right.max(extra.right);
@@ -417,7 +437,7 @@ impl AxisSystemPlan {
                 SourceKind::ExactCount => (8, 0.0),
                 SourceKind::Multiplicative => (9, 0.0),
                 SourceKind::Function => (10, 0.0),
-                SourceKind::Temporal => (11, 0.0),
+                SourceKind::Temporal { automatic } => (11, f64::from(automatic)),
             };
             round.observe_count(kind)?;
             round.observe_number(parameter)?;

@@ -499,6 +499,12 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
             if let Some(policy) = &authored.time_generation {
                 policy.validate_for(temporal.kind, axis_name)?;
             }
+            let source = crate::layout::TickSource::temporal(
+                authored
+                    .time_generation
+                    .as_ref()
+                    .is_none_or(crate::coordinates::TimeTicks::automatic_locator),
+            );
             let generated = temporal.generate_ticks(
                 axis_ref,
                 binding,
@@ -514,7 +520,7 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
                         eff_projection,
                         side,
                         theme,
-                        crate::layout::TickSource::TEMPORAL,
+                        source,
                     )
                 },
             )?;
@@ -523,7 +529,7 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
             }
             return Ok(crate::layout::NumericTickPlan {
                 ticks: generated.ticks,
-                source: crate::layout::TickSource::TEMPORAL,
+                source,
                 numeric: None,
                 temporal_context: generated.context_note,
             });

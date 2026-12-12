@@ -439,8 +439,7 @@ pub(super) fn native_parent(
         round.begin_owner(&address)?;
         round.observe_box(cell)?;
         round.observe_layout(&result.result.layout)?;
-        let measured = round.request_axis_gutters(
-            &address,
+        let measured = round.request_panel_gutters(
             &address,
             [
                 requirement.left,
@@ -449,6 +448,7 @@ pub(super) fn native_parent(
                 requirement.top,
             ],
             content_sizing,
+            result.result.axes.as_ref(),
         )?;
         if measured.is_some() {
             round.miss(

@@ -754,6 +754,30 @@ impl FeedbackRound {
         Self::axis_allocation(&self.state.next, target).map(|value| value as f64 / 1024.0)
     }
 
+    /// A generated time axis may change its endpoint ink when a smaller
+    /// span selects a coarser lattice (including fewer fractional digits).
+    /// Retain only the exposed sides of that measured band. The actual axis
+    /// gutter is still replaced, and the next locator gets the allocated span.
+    pub(crate) fn request_panel_gutters(
+        &mut self,
+        target: &ComponentAddress,
+        values: [f64; 4],
+        automatic_height: bool,
+        axes: Option<&crate::layout::AxisSystemPlan>,
+    ) -> Result<Option<FeedbackRequestId>, Error> {
+        let measured = self.request_axis_gutters(target, target, values, automatic_height)?;
+        if automatic_height {
+            return Ok(measured);
+        }
+        let band = axes.map_or([0.0; 4], |axes| axes.temporal_endpoint_band(values));
+        if band.iter().all(|&extent| extent == 0.0) {
+            return Ok(measured);
+        }
+        let envelope =
+            self.request_insets(target, target, FeedbackKind::AxisHorizontalEnvelope, band)?;
+        Ok(measured.or(envelope))
+    }
+
     /// Publish the current measured gutter separately from the horizontal band
     /// already admitted at this fixed width. Automatic height derives from the
     /// remaining body width, so contracting that band can reselect a wider

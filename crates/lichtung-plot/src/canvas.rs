@@ -3896,7 +3896,7 @@ impl Canvas {
                 )?;
             }
         }
-        for (row, column, requirement) in requirements {
+        for ((row, column, requirement), (_, plan, _)) in requirements.into_iter().zip(&measured) {
             let index = row * self.columns + column;
             let address = grid_address.child(
                 crate::layout::AddressRole::CanvasCell,
@@ -3904,8 +3904,7 @@ impl Canvas {
                     .map_err(|_| Error::Render("canvas grid address overflowed".into()))?,
             )?;
             round.observe_box(cells[index].expect("measured owner assignment"))?;
-            if let Some(request) = round.request_axis_gutters(
-                &address,
+            if let Some(request) = round.request_panel_gutters(
                 &address,
                 [
                     requirement.left,
@@ -3914,6 +3913,7 @@ impl Canvas {
                     requirement.top,
                 ],
                 content_sizing,
+                plan.result.axes.as_ref(),
             )? {
                 round.miss(
                     &address,

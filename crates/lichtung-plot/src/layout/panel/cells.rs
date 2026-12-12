@@ -45,7 +45,7 @@ pub(super) struct LabelCell {
     pub(super) center: f64,
     pub(super) start: f64,
     pub(super) end: f64,
-    /// Preferred in-panel bounds for endpoints. Neighbor limits remain hard.
+    /// Preferred bounds for endpoints. Neighbor limits remain hard.
     pub(super) inward: Option<(f64, f64)>,
 }
 
@@ -169,7 +169,7 @@ pub(super) fn assign(
     scope: &FitScope,
 ) -> Result<Vec<LabelCell>, PlanError> {
     let categorical = source == TickSource::SUPPLIED;
-    let reversed = source == TickSource::TEMPORAL
+    let reversed = source.is_temporal()
         && match side {
             AxisSide::Bottom => projection.x_reversed(),
             AxisSide::Left => projection.y_reversed(),
@@ -300,20 +300,28 @@ fn neighbor_boundaries(
                     .into());
             }
             let cell = &mut cells[index];
-            if !categorical && (ordinal == 0 || end == order.len()) {
-                cell.inward = Some((cell.start, cell.end));
-            }
+            let panel = (cell.start, cell.end);
             cell.start = start_bound;
             cell.end = end_bound;
             // A generated temporal endpoint can use the other half of
             // its neighbor interval outside the panel. The frozen axis
             // reports the actual overhang to the parent, not this allowance.
-            if source == TickSource::TEMPORAL {
+            if source.is_temporal() {
                 if ordinal == 0 && end < order.len() {
                     cell.start = cell.start.min(center - (end_bound - center));
                 } else if ordinal > 0 && end == order.len() {
                     cell.end = cell.end.max(center + (center - start_bound));
                 }
+            }
+            if !categorical && (ordinal == 0 || end == order.len()) {
+                // An automatic endpoint stays on its tick whenever its cell
+                // permits. Clamping to the panel would couple its overhang
+                // to the next midpoint and hence to the selected density.
+                cell.inward = Some(if source == TickSource::temporal(true) {
+                    (cell.start, cell.end)
+                } else {
+                    panel
+                });
             }
         }
         previous = Some(center);
