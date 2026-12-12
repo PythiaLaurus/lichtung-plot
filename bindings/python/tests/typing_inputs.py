@@ -13,14 +13,25 @@ from typing import Literal
 import pandas as pd
 import polars as pl
 
-from lichtung_plot import Canvas, Color, Element, NumericFormat, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter
+from lichtung_plot import Canvas, Color, Element, NumericFormat, Text, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter
 from lichtung_plot.coordinates import CalendarUnit, SecondaryAxis, TimeTicks
 from lichtung_plot.elements import DrawnElement, ElementRef
 from lichtung_plot.formatting import TimeFormat, TimeGranularity
 from lichtung_plot.plots import Beeswarm, Heatmap, LinePath, Matrix
-from lichtung_plot.data import DateValues, Duration, TimeValues, Wide
+from lichtung_plot.data import DateValues, Duration, Timestamp, TimeValues, Wide
 from lichtung_plot.recipe import BindingRequirement
 from lichtung_plot.scales import Alpha, AlphaValues, ColorChannel, ComponentColorScale
+
+
+def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[float, str]]) -> None:
+    plot = scatter(x=times, y=[1., 2.])
+    label = Text.math("v_2")
+    plot.x_ticks([(t, label)]).y_ticks(labels)
+    plot.y_ticks([(1., "one"), (2., label)]).x_ticks(((t, "start"),))
+    plot.x_ticks([("bad", label)])  # type: ignore[list-item]
+    plot.y_ticks([(1., 42)])  # type: ignore[list-item]
+    plot.y_ticks([[1., "one"]])  # type: ignore[list-item]
+    SecondaryAxis.independent("top").ticks([(t, label)])  # type: ignore[list-item]
 
 
 def temporal_tick_boundaries(days: DateValues, times: TimeValues, unit: CalendarUnit) -> None:

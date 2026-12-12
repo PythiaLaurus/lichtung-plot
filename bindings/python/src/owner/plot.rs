@@ -2650,15 +2650,15 @@ owner_api! {
     }
 
     fn x_ticks(slf: &Bound<'_, Self>, ticks: &Bound<'_, PyAny>) -> PyResult<()> {
-        let ticks = input::ticks(ticks)?;
         Self::update(slf, |native| {
+            let ticks = input::display_ticks(ticks)?;
             map_capability!(NumericX, native, plot => plot.x_ticks(ticks))
         })
     }
 
     fn y_ticks(slf: &Bound<'_, Self>, ticks: &Bound<'_, PyAny>) -> PyResult<()> {
-        let ticks = input::ticks(ticks)?;
         Self::update(slf, |native| {
+            let ticks = input::display_ticks(ticks)?;
             map_capability!(NumericY, native, plot => plot.y_ticks(ticks))
         })
     }

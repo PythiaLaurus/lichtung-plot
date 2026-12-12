@@ -57,9 +57,9 @@ pub(crate) use significance::{
 pub(crate) use wide::{boxplot, heatmap, line, line_band, matrix, violin};
 
 use lichtung_plot::{
-    coordinates::AxisTick,
+    coordinates::{AxisTick, AxisValue},
     data::{DataSourceRef, RawKey},
-    CategoryValues, NumericValues,
+    CategoryValues, NumericValues, Text,
 };
 use lichtung_plot::{formatting::Labels, kind, Plot};
 use lichtung_plot_ndarray as nd;
@@ -682,9 +682,23 @@ pub(crate) fn extract_pixel_rgba8_array(
     Ok(None)
 }
 
-pub(crate) fn ticks(
+pub(crate) fn display_ticks(value: &Bound<'_, PyAny>) -> PyResult<Vec<(AxisValue, Text)>> {
+    tick_entries(value, |position, label| {
+        Ok((position, crate::values::text_value(label)?))
+    })
+}
+
+/// Secondary, floating and local axis options still require literal labels.
+pub(crate) fn ticks(value: &Bound<'_, PyAny>) -> PyResult<Vec<AxisTick<AxisValue>>> {
+    tick_entries(value, |position, label| {
+        Ok(AxisTick::new(position, label.extract::<String>()?))
+    })
+}
+
+fn tick_entries<T>(
     value: &Bound<'_, PyAny>,
-) -> PyResult<Vec<AxisTick<lichtung_plot::coordinates::AxisValue>>> {
+    capture: impl Fn(AxisValue, &Bound<'_, PyAny>) -> PyResult<T>,
+) -> PyResult<Vec<T>> {
     entries(value, "ticks")?
         .into_iter()
         .map(|entry| {
@@ -695,10 +709,7 @@ pub(crate) fn ticks(
                 ));
             }
             let position = crate::values::data::capture_axis_value(&pair.get_item(0)?)?;
-            Ok(AxisTick::new(
-                position,
-                pair.get_item(1)?.extract::<String>()?,
-            ))
+            capture(position, &pair.get_item(1)?)
         })
         .collect()
 }

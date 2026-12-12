@@ -242,9 +242,12 @@ if TYPE_CHECKING:
     _ResultMapping: TypeAlias = Mapping[str, _ResultMark] | list[_M] | tuple[_M, ...]
 
 AxisValueInput: TypeAlias = float | _date | _datetime | _native.Timestamp | _timedelta | _native.Duration
-ExactTicks: TypeAlias = list[tuple[AxisValueInput, str]] | tuple[tuple[AxisValueInput, str], ...]
 PathInput: TypeAlias = str | bytes | PathLike[str] | PathLike[bytes]
 TextInput: TypeAlias = str | Text
+_TickPair: TypeAlias = tuple[AxisValueInput, TextInput]
+ExactTicks: TypeAlias = list[_TickPair] | tuple[_TickPair, ...]
+# Contextualize mixed literals, but also accept narrower, invariant list variables.
+_Tick = TypeVar("_Tick", bound=_TickPair)
 LegendPosition: TypeAlias = (
     Literal["auto"]
     | Literal["inside_top_left"]
@@ -1235,7 +1238,13 @@ class _NumericX(_Handle):
         self._owner.x_limits(minimum, maximum)
         return self
 
-    def x_ticks(self: _H, ticks: ExactTicks) -> _H:
+    @overload
+    def x_ticks(self: _H, ticks: ExactTicks) -> _H: ...
+
+    @overload
+    def x_ticks(self: _H, ticks: list[_Tick]) -> _H: ...
+
+    def x_ticks(self: _H, ticks: ExactTicks | list[_Tick]) -> _H:
         self._owner.x_ticks(ticks)
         return self
 
@@ -1275,7 +1284,13 @@ class _NumericY(_Handle):
         self._owner.y_limits(minimum, maximum)
         return self
 
-    def y_ticks(self: _H, ticks: ExactTicks) -> _H:
+    @overload
+    def y_ticks(self: _H, ticks: ExactTicks) -> _H: ...
+
+    @overload
+    def y_ticks(self: _H, ticks: list[_Tick]) -> _H: ...
+
+    def y_ticks(self: _H, ticks: ExactTicks | list[_Tick]) -> _H:
         self._owner.y_ticks(ticks)
         return self
 
