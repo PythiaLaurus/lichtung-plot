@@ -459,6 +459,12 @@ impl Projection {
         self
     }
 
+    pub(crate) fn has_slot_remap(&self, axis: usize) -> bool {
+        self.transforms
+            .as_ref()
+            .is_some_and(|t| t.slot_remap[axis].is_some())
+    }
+
     pub(crate) fn category_counts(&self) -> [Option<usize>; 2] {
         self.category_counts
     }

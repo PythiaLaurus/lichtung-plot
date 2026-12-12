@@ -1,6 +1,7 @@
 //! Mixed coordinate transforms (`Transform2D`, `Affine2D`) and visual path
 //! clipping (`DataClip`) for native elements and layers (`04` / `B04`).
 
+pub(crate) mod curve;
 use crate::coordinates::AxisRef;
 use crate::elements::path::{canon_bits, check_finite_pair, Geometry2D};
 use crate::layout::Projection;

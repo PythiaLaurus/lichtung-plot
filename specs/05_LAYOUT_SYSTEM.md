@@ -523,23 +523,54 @@ specifies top-down page pixels. Full and style recipe export of a path
 label is unsupported.
 
 Select the original zero-based `part` (default 0) before reversing.
-`MoveTo` starts a new part; a label never bridges parts. Project lines
-and quadratic/cubic Béziers through the actual affine frame. Directed
-circular arcs require a circle-preserving projection. Reject nonlinear,
-broken or secondary-axis data projections. Skip zero-length edges; an
-empty part or an undefined middle tangent fails placement. A zero-speed
-station with matching one-sided unit tangents keeps that direction. At
-a true reversal both traversals contribute length, but the turn itself
-cannot orient a label.
+`MoveTo` starts a new part; a label never bridges parts. Project the
+source line, quadratic/cubic Bézier or directed circular arc, including
+arc connectors and closing lines. An affine line or Bézier keeps its
+native representation. A similarity keeps the exact circle; unequal
+scales and shear use the parametrized ellipse. Skip zero-length edges;
+an empty part or an undefined middle tangent fails placement.
+On affine Béziers a zero-speed station with matching one-sided tangents
+keeps that direction. At a true reversal both traversals contribute
+length, but the turn itself cannot orient a label.
+
+For continuous projection apply source affines, the selected separable
+frame components (including blends), and CSS affines in order. Use the
+panel's actual scaled ranges, axis directions and pixel box before point
+quantization. On primary data axes support linear, Log10, general log,
+asinh, logit and a single smooth SymLog branch per command. Use the
+scale's own forward operation for positions and differentiate the chain
+analytically. Projecting control points or connecting projected endpoints
+does not define a nonlinear image. A control need not be in the scale
+domain if the entire curve is. Measure the whole selected part before
+ordinary clipping, including projectable portions outside the window.
+Reject a used broken axis, category remap, secondary axis, custom scale
+or joint projection. Reject unresolved domain boundaries and branch
+changes; never bridge them. Identify the part and command on failure.
 
 After `reverse`, for unit travel direction `(tx, ty)` in page CSS pixels,
 the left offset baseline is `Q = P + normal_offset * (ty, -tx)`. A
 nonzero offset requires smooth joins and a regular, orientation-preserving
-offset. On a smooth Bézier interval its length is the projected curve
+offset. On a smooth interval its length is the projected curve
 length plus the signed offset times the unwrapped change in tangent angle.
 Invert this length to place each unit; never interpolate the parameter by
 the distance fraction. Numerical length and inversion target 1e-7 CSS px
 per regular piece before canonical placement rounding.
+
+For parametrically projected segments, propagate interval Taylor
+coefficients of page velocity `v` through order four. Require the velocity
+box to exclude zero and `|v|³ + d cross(v,v') > 0` throughout a panel,
+where `d` is the signed source-direction offset. This keeps turning
+unambiguous. For parameter width `h`, bound the Simpson truncation error
+by `h⁵ sup |speed''''| / 2880`. Allocate `2.5e-8 * h` CSS px per panel
+on the unit source interval. The same bound covers partial panels during
+inverse bisection. Evaluate the original projection and tangent at the
+recovered parameter. Use a maximum of 36 bisections in depth, 32,768
+accepted panels per primitive and 64 inverse iterations. Parametric arcs
+require `|start| + |sweep| <= 4096` radians. Fail with a parameter interval
+if a bound cannot be established. These are numerical targets, not a
+correct-rounding guarantee for floating-point transforms or transcendental
+functions. Reject unresolved station coordinates (1e-7 CSS px) and point
+velocity enclosures wider than 1e-10 of the speed.
 
 For part length `L` and selected advance `A`, `text::PathAlign::Start` (default),
 `Center` and `End` choose `f = 0, 1/2, 1`. The occupied interval starts
@@ -582,9 +613,12 @@ outside an open curved part, an interior corner or a side whose local
 offset would collapse or reverse fails placement with its station range.
 Check both edges: the offset regularity factor is affine in normal distance.
 Retain line segments and cubic curves, targeting 1e-6 CSS px for the
-parallel edges after station inversion. On Béziers, subdivide until the
+parallel edges after station inversion. On native Béziers, subdivide until the
 interpolated normal's unit length and perpendicularity are bounded over
-the entire piece. Fail if the bound cannot be established.
+the entire piece. On parametric projections, use cubic Hermite edges of
+`E = P + d_edge N` with their actual endpoint derivatives. Bound each
+component's error by `h⁴ sup |E''''| / 384`, testing the combined norm.
+Fail after 24 subdivision levels if the bound cannot be established.
 
 `TextMetrics::path()` returns `text::PathTextMetrics` for a placed path
 label: part, length, closure, unwrapped interval, actual page samples of

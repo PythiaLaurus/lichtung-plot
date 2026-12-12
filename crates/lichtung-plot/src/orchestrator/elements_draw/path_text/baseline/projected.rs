@@ -1,0 +1,508 @@
+//! Parametric projection of one source command. Never differentiate quantized
+//! screen points. Bound derivatives on the entire interval before accepting a
+//! quadrature panel, a regular offset or a cubic edge of a decoration.
+
+mod jet;
+
+use super::{left, Curve, Part, ACCURACY};
+use crate::coordinates::{space::curve::CurveMap, Affine2D};
+use crate::elements::ArcSegment;
+use crate::numeric::interval::Interval as I;
+use crate::{Error, Result};
+use jet::{exact, Jet};
+use kurbo::{BezPath, CubicBez, ParamCurve, Point, Vec2};
+use std::rc::Rc;
+
+#[derive(Clone, Copy)]
+pub(super) enum Source {
+    Line(Point, Point),
+    Quad(kurbo::QuadBez),
+    Cubic(CubicBez),
+    Arc(ArcSegment),
+}
+
+impl Source {
+    pub(super) fn point(self, t: f64) -> Point {
+        match self {
+            Self::Line(_, b) if t >= 1. => b,
+            Self::Line(a, b) => a.lerp(b, t),
+            Self::Quad(q) => q.eval(t),
+            Self::Cubic(c) => c.eval(t),
+            Self::Arc(s) => {
+                let (sin, cos) = angle(s, t).sin_cos();
+                Point::from(s.center()) + Vec2::new(cos, sin) * s.radius()
+            }
+        }
+    }
+
+    // (coordinate, derivative), through fourth order. In particular a cubic
+    // control outside a log domain does not imply an invalid source point.
+    fn jets(self, t: I) -> [(Jet, Jet); 2] {
+        let component = |p: Point, i: usize| [p.x, p.y][i];
+        match self {
+            Self::Line(a, b) => std::array::from_fn(|i| {
+                let x = exact(component(a, i));
+                let v = exact(component(b, i)).add(x.neg());
+                (
+                    Jet([x.add(v.mul(t)), v, I::ZERO, I::ZERO, I::ZERO]),
+                    Jet([v, I::ZERO, I::ZERO, I::ZERO, I::ZERO]),
+                )
+            }),
+            Self::Quad(q) => std::array::from_fn(|i| {
+                let [a, b, c] = [q.p0, q.p1, q.p2].map(|p| exact(component(p, i)));
+                let u = b.add(a.neg());
+                let d2 = c.add(b.neg()).add(u.neg());
+                let x = a.add(u.mul(exact(2.)).add(d2.mul(t)).mul(t));
+                let dx = u.add(d2.mul(t)).mul(exact(2.));
+                (
+                    Jet([x, dx, d2, I::ZERO, I::ZERO]),
+                    Jet([dx, d2.mul(exact(2.)), I::ZERO, I::ZERO, I::ZERO]),
+                )
+            }),
+            Self::Cubic(c) => std::array::from_fn(|i| {
+                let [a, b, c, d] = [c.p0, c.p1, c.p2, c.p3].map(|p| exact(component(p, i)));
+                let diff = |x: I, y: I| y.add(x.neg());
+                let lerp = |x: I, y: I| x.add(diff(x, y).mul(t));
+                let (u, v, w) = (diff(a, b), diff(b, c), diff(c, d));
+                let x = lerp(lerp(lerp(a, b), lerp(b, c)), lerp(lerp(b, c), lerp(c, d)));
+                let dx = lerp(lerp(u, v), lerp(v, w)).mul(exact(3.));
+                let d2 = lerp(diff(u, v), diff(v, w)).mul(exact(3.));
+                let d3 = diff(diff(u, v), diff(v, w));
+                (
+                    Jet([x, dx, d2, d3, I::ZERO]),
+                    Jet([dx, d2.mul(exact(2.)), d3.mul(exact(3.)), I::ZERO, I::ZERO]),
+                )
+            }),
+            Self::Arc(s) => {
+                let w = s.sweep_radians();
+                let [cos, sin] = arc_bounds(s, t);
+                let x = cos.mul(exact(s.radius()));
+                let y = sin.mul(exact(s.radius()));
+                std::array::from_fn(|i| {
+                    let (p, v) = if i == 0 { (x, y.neg()) } else { (y, x) };
+                    let trig = [p, v, p.neg(), v.neg(), p, v];
+                    let mut z = [I::ZERO; 5];
+                    let mut dz = [I::ZERO; 5];
+                    let mut factor = I::ONE;
+                    for k in 0..5 {
+                        z[k] = trig[k].mul(factor);
+                        dz[k] = trig[k + 1].mul(factor).mul(exact(w));
+                        factor = factor
+                            .mul(exact(w))
+                            .div_positive(exact([1., 2., 3., 4., 5.][k]));
+                    }
+                    z[0] = z[0].add(exact(component(s.center().into(), i)));
+                    (Jet(z), Jet(dz))
+                })
+            }
+        }
+    }
+}
+
+fn angle(s: ArcSegment, t: f64) -> f64 {
+    s.start_radians() + (s.sweep_radians() * t) % std::f64::consts::TAU
+}
+
+// Bound sin and cos independently of the accuracy of a libm sample.
+// Reduce the midpoint by whole turns, keeping 2π in an outward interval.
+// On |r| <= 3.15, the next terms after degree 32/33 are below 1e-20.
+// Extend to the whole interval by the 1-Lipschitz property.
+fn arc_bounds(s: ArcSegment, t: I) -> [I; 2] {
+    use std::f64::consts::TAU;
+    let w = s.sweep_radians();
+    let mid = t.low.midpoint(t.high);
+    let base = exact(s.start_radians()).add(exact(w).mul(exact(mid)));
+    let turns = (base.low / TAU).round();
+    let r = base.add(
+        I {
+            low: TAU.next_down(),
+            high: TAU.next_up(),
+        }
+        .mul(exact(-turns)),
+    );
+    let square = r.mul(r).neg();
+    let pad = ((w.abs() * (t.high - mid).max(mid - t.low)).next_up() + 1e-20).next_up();
+    let series = |odd: i32| {
+        let mut sum = I::ONE;
+        for k in (1..=16).rev() {
+            let n = 2 * k + odd;
+            sum = I::ONE.add(sum.mul(square).div_positive(exact(f64::from(n * (n - 1)))));
+        }
+        let center = if odd == 1 { r.mul(sum) } else { sum };
+        center.add(I {
+            low: -pad,
+            high: pad,
+        })
+    };
+    [series(0), series(1)]
+}
+
+fn linear(m: Affine2D, [x, y]: [Jet; 2]) -> [Jet; 2] {
+    let [a, b, c, d, _, _] = m.coeffs();
+    [x.scale(a).add(y.scale(c)), x.scale(b).add(y.scale(d))]
+}
+
+struct Trace {
+    source: Source,
+    map: Rc<CurveMap>,
+    command: usize,
+}
+
+struct Motion {
+    v: [Jet; 2],
+    speed: Jet,
+}
+
+fn magnitude(i: I) -> f64 {
+    i.low.abs().max(i.high.abs())
+}
+
+impl Motion {
+    fn regular(&self, d: f64) -> bool {
+        let [x, y] = self.v.map(|v| v.0);
+        let cross = x[0].mul(y[1]).add(y[0].mul(x[1]).neg());
+        let speed = self.speed.0[0];
+        speed.mul(speed).mul(speed).add(cross.mul(exact(d))).low > 0.
+    }
+
+    // Cubic Hermite error <= h^4 max |Q''''| / 384, componentwise.
+    fn edge_error(&self, h: f64, d: f64) -> Option<f64> {
+        let [x, y] = self.v;
+        let fourth = |v: Jet, n: Jet| -> Option<f64> {
+            let q = v.0[3]
+                .div_positive(exact(4.))
+                .add(n.divide(self.speed)?.0[4].mul(exact(d)));
+            Some(magnitude(q))
+        };
+        Some(h.powi(4) * fourth(x, y)?.hypot(fourth(y, x.scale(-1.))?) / 16.)
+    }
+}
+
+fn interval_error(t: I, why: &str) -> Error {
+    Error::Render(format!("t={}..{}: {why}", t.low, t.high).into())
+}
+
+fn halves(t: I) -> [I; 2] {
+    let mid = t.low.midpoint(t.high);
+    [
+        I {
+            low: t.low,
+            high: mid,
+        },
+        I {
+            low: mid,
+            high: t.high,
+        },
+    ]
+}
+
+const DEPTH: u8 = 36;
+const PANELS: usize = 32_768;
+
+impl Trace {
+    fn inputs(&self, t: I) -> [(Jet, Jet); 2] {
+        let jets = self.source.jets(t);
+        let mut p = linear(self.map.before, jets.map(|(x, _)| x));
+        let v = linear(self.map.before, jets.map(|(_, v)| v));
+        let [_, _, _, _, tx, ty] = self.map.before.coeffs();
+        // Near an extremum, interval evaluation of the control polynomial
+        // loses the cancellation in P'. Use the mean value enclosure.
+        if t.low < t.high && matches!(self.source, Source::Quad(_) | Source::Cubic(_)) {
+            let mid = t.low.midpoint(t.high);
+            let center = linear(
+                self.map.before,
+                self.source.jets(exact(mid)).map(|(x, _)| x),
+            );
+            for i in 0..2 {
+                p[i].0[0] = center[i].0[0].add(v[i].0[0].mul(t.add(exact(-mid))));
+            }
+        }
+        std::array::from_fn(|i| (p[i].add(Jet::constant([tx, ty][i])), v[i]))
+    }
+
+    // Establish the domain before spending the length budget approaching
+    // a singularity from its valid side.
+    fn domain(&self, t: I, depth: u8, budget: &mut usize) -> Result<()> {
+        crate::operation::check()?;
+        if *budget == 0 {
+            return Err(interval_error(
+                t,
+                "scale domain subdivision budget exhausted",
+            ));
+        }
+        *budget -= 1;
+        for (i, (x, v)) in self.inputs(t).into_iter().enumerate() {
+            let scale = &self.map.scales[i];
+            if x.scaled_velocity(v, scale).is_none() {
+                if depth >= DEPTH {
+                    return Err(interval_error(
+                        t,
+                        &format!(
+                            "cannot bound {} {} domain or smooth branch",
+                            ["x", "y"][i],
+                            scale.kind_name()
+                        ),
+                    ));
+                }
+                for half in halves(t) {
+                    self.domain(half, depth + 1, budget)?;
+                }
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn motion(&self, t: I) -> Option<Motion> {
+        let inputs = self.inputs(t);
+        let scale = |i: usize| {
+            inputs[i]
+                .0
+                .scaled_velocity(inputs[i].1, &self.map.scales[i])
+        };
+        let [x, y] = linear(self.map.after, [scale(0)?, scale(1)?]);
+        let speed = x.mul(x).add(y.mul(y)).sqrt()?;
+        if !speed
+            .0
+            .iter()
+            .all(|i| i.low.is_finite() && i.high.is_finite())
+        {
+            return None;
+        }
+        Some(Motion { v: [x, y], speed })
+    }
+
+    fn error(&self, t: I, why: &str) -> Error {
+        Error::Render(format!("command {} at t={}..{}: {why}", self.command, t.low, t.high).into())
+    }
+
+    fn point(&self, t: f64) -> Result<Point> {
+        self.checked_point(t)
+            .map_err(|e| e.with_prefix(&format!("command {} at t={t}", self.command)))
+    }
+
+    // The analytic truncation bound cannot recover digits lost to e.g.
+    // a huge origin and a tiny log window. Check station and Hermite
+    // endpoint evaluation against the monotone image of the input box.
+    fn checked_point(&self, t: f64) -> Result<Point> {
+        let p = Point::from(self.map.point(self.source.point(t).into())?);
+        let inputs = self.inputs(exact(t));
+        let scaled = |i: usize| -> Result<I> {
+            let (position, _) = inputs[i];
+            let x = position.0[0];
+            let axis = &self.map.scales[i];
+            let lo = axis.forward(x.low)?;
+            let hi = axis.forward(x.high)?;
+            Ok(I {
+                low: lo.min(hi).next_down(),
+                high: hi.max(lo).next_up(),
+            }
+            .add(exact(-self.map.origins[i])))
+        };
+        let (x, y) = (scaled(0)?, scaled(1)?);
+        let [xx, yx, xy, yy, tx, ty] = self.map.after.coeffs();
+        let delta = |u, v, shift, target: f64| {
+            magnitude(
+                x.mul(exact(u))
+                    .add(y.mul(exact(v)))
+                    .add(exact(shift))
+                    .add(exact(-target)),
+            )
+        };
+        let error = delta(xx, xy, tx, p.x).hypot(delta(yx, yy, ty, p.y));
+        if !error.is_finite() || error > ACCURACY {
+            return Err(Error::Render(
+                "cannot bound projected position at CSS precision".into(),
+            ));
+        }
+        Ok(p)
+    }
+
+    fn derivatives(&self, t: f64) -> Result<(Vec2, Vec2)> {
+        let m = self
+            .motion(exact(t))
+            .ok_or_else(|| self.error(exact(t), "cannot bound tangent"))?;
+        let vector = |k: usize| {
+            let [x, y] = m.v.map(|j| j.0[k].low.midpoint(j.0[k].high));
+            Vec2::new(x, y)
+        };
+        let velocity = vector(0);
+        let [dx, dy] = m.v.map(|j| j.0[0].high - j.0[0].low);
+        if dx.hypot(dy) > velocity.hypot() * 1e-10 {
+            return Err(self.error(exact(t), "projected velocity loses precision"));
+        }
+        Ok((velocity, vector(1)))
+    }
+
+    fn velocity(&self, t: f64) -> Result<Vec2> {
+        Ok(self.derivatives(t)?.0)
+    }
+
+    fn split(
+        self: &Rc<Self>,
+        part: &mut Part,
+        t: I,
+        depth: u8,
+        remaining: &mut usize,
+    ) -> Result<()> {
+        crate::operation::check()?;
+        let h = t.high - t.low;
+        let motion = self.motion(t);
+        let why = match motion {
+            None => "cannot bound scale domain, branch or nonzero velocity",
+            Some(m) if !m.regular(part.offset) => "cannot establish regular projected offset",
+            // One Simpson panel: remainder <= h^5 max |speed''''| / 2880.
+            // Give each panel its share of one command's integration budget.
+            Some(m) if magnitude(m.speed.0[4]) * h.powi(4) / 120. > ACCURACY / 4. => {
+                "arc length error bound exceeded"
+            }
+            Some(_) => {
+                if *remaining == 0 {
+                    return Err(interval_error(t, "projection subdivision budget exhausted"));
+                }
+                if remaining.is_multiple_of(64) {
+                    crate::operation::checkpoint()?;
+                }
+                *remaining -= 1;
+                let span = Span {
+                    trace: Rc::clone(self),
+                    t,
+                    first: self.velocity(t.low)?,
+                    last: self.velocity(t.high)?,
+                };
+                return part
+                    .push(Curve::Projected(span), 0)
+                    .map_err(|e| e.with_prefix(&format!("t={}..{}", t.low, t.high)));
+            }
+        };
+        if depth >= DEPTH {
+            return Err(interval_error(t, why));
+        }
+        for half in halves(t) {
+            self.split(part, half, depth + 1, remaining)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn push(
+    part: &mut Part,
+    source: Source,
+    map: &Rc<CurveMap>,
+    command: usize,
+) -> Result<()> {
+    if let Source::Arc(s) = source {
+        if s.start_radians().abs() + s.sweep_radians().abs() > 4096. {
+            return Err(Error::Render(
+                "cannot bound projected arc angle reduction at t=0..1".into(),
+            ));
+        }
+    }
+    let trace = Rc::new(Trace {
+        source,
+        map: Rc::clone(map),
+        command,
+    });
+    let mut remaining = PANELS;
+    let full = I { low: 0., high: 1. };
+    if !map.affine() {
+        let mut budget = 2 * PANELS;
+        trace.domain(full, 0, &mut budget)?;
+    }
+    trace.split(part, full, 0, &mut remaining)
+}
+
+pub(super) struct Span {
+    trace: Rc<Trace>,
+    t: I,
+    first: Vec2,
+    last: Vec2,
+}
+
+impl Span {
+    pub(super) fn inverse_error(&self) -> Error {
+        self.trace
+            .error(self.t, "projected inverse arc length did not converge")
+    }
+
+    fn parameter(&self, u: f64) -> f64 {
+        self.t.low + u * (self.t.high - self.t.low)
+    }
+
+    pub(super) fn sample(&self, u: f64) -> Result<(Point, Vec2)> {
+        let t = self.parameter(u);
+        Ok((self.trace.point(t)?, self.trace.velocity(t)?.normalize()))
+    }
+
+    pub(super) fn ends(&self) -> (Vec2, Vec2) {
+        (self.first.normalize(), self.last.normalize())
+    }
+
+    pub(super) fn length(&self, u: f64, d: f64) -> Result<f64> {
+        let t = self.parameter(u);
+        let a = self.first;
+        let b = if u >= 1. {
+            self.last
+        } else {
+            self.trace.velocity(t)?
+        };
+        let mid = self.trace.velocity(self.t.low.midpoint(t))?;
+        let length = (t - self.t.low) * (a.hypot() + 4. * mid.hypot() + b.hypot()) / 6.;
+        // The velocity box excludes zero, hence all velocities lie in an
+        // open half-plane. No branch cut in this panel's tangent change.
+        let angle = a.cross(b).atan2(a.dot(b));
+        if (length + d.abs()) * f64::EPSILON > ACCURACY / 32. {
+            return Err(self.trace.error(self.t, "offset length loses precision"));
+        }
+        Ok(length + d * angle)
+    }
+
+    pub(super) fn append(
+        &self,
+        a: f64,
+        b: f64,
+        d: f64,
+        path: &mut BezPath,
+        tolerance: f64,
+    ) -> Result<()> {
+        self.edge(
+            I {
+                low: self.parameter(a),
+                high: self.parameter(b),
+            },
+            d,
+            path,
+            tolerance,
+            0,
+        )
+    }
+
+    fn edge(&self, t: I, d: f64, path: &mut BezPath, tolerance: f64, depth: u8) -> Result<()> {
+        crate::operation::check()?;
+        let h = t.high - t.low;
+        if self
+            .trace
+            .motion(t)
+            .is_some_and(|m| m.regular(d) && m.edge_error(h, d).is_some_and(|e| e <= tolerance))
+        {
+            let end = |u| -> Result<(Point, Vec2)> {
+                let (v, a) = self.trace.derivatives(u)?;
+                let q = self.trace.point(u)? + left(v.normalize()) * d;
+                Ok((q, v * ((1. + d * v.cross(a) / v.hypot().powi(3)) * h / 3.)))
+            };
+            let (p, v) = end(t.low)?;
+            let (q, w) = end(t.high)?;
+            path.curve_to(p + v, q - w, q);
+            return Ok(());
+        }
+        if depth >= 24 {
+            return Err(self
+                .trace
+                .error(t, "cannot bound decoration curvature or edge error"));
+        }
+        for half in halves(t) {
+            self.edge(half, d, path, tolerance, depth + 1)?;
+        }
+        Ok(())
+    }
+}

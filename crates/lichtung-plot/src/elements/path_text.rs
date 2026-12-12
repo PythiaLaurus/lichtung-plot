@@ -35,7 +35,9 @@ pub struct PathText {
 }
 
 impl Element {
-    /// Place a single shaped line of clusters and inline boxes on an affine path.
+    /// Place a single shaped line of clusters and inline boxes on a projected path.
+    /// The guide is measured in page CSS pixels, including on smooth portions
+    /// of built-in primary scales. A break or unbounded projection fails placement.
     /// The default is start alignment on the first contour.
     pub fn pathtext(path: Path2D, text: impl Into<Text>) -> PathText {
         PathText {

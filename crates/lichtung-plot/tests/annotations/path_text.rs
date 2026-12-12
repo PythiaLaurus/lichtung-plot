@@ -644,3 +644,163 @@ fn bezier_decoration_uses_the_offset_station_not_the_edge_length() -> Result<()>
     }
     Ok(())
 }
+
+#[test]
+fn log_source_line_inverts_the_displaced_arc_before_freezing() -> Result<()> {
+    use lichtung_plot::{coordinates::AxisScale, TextRunStyle};
+
+    // x=20..80, y=(x-20)/60. Integrate sqrt((k/x)^2 + 3^2)
+    // analytically; the screen chord would put y at 1/2 instead of 1/3.
+    let k = 320. / 4_f64.ln();
+    let primitive = |x: f64| {
+        let r = k.hypot(3. * x);
+        r + k * (3. * x / (r + k)).ln()
+    };
+    let angle = |x: f64| (-3_f64).atan2(-k / x);
+    let distance = |x| primitive(x) - primitive(20.) + 6. * (angle(x) - angle(20.));
+    let tf = Transform2D::blend(Transform2D::data(), Transform2D::panel())?
+        .before(Affine2D::translate(20., 0.)?)
+        .after(Affine2D::translate(8., -4.)?);
+    let spaces =
+        Text::runs(vec![TextRun::from("        ")
+            .style(TextRunStyle::default().font_size(32.)?.underline(true))]);
+    let plot = Plot::drawing()
+        .size(320, 180)
+        .x_limits(20., 80.)
+        .x_scale(AxisScale::Log10)
+        .x_reversed(true)
+        .add(
+            Element::pathtext(Path2D::new().move_to(0., 0.)?.line_to(60., 1.)?, spaces)
+                .transform(tf)
+                .normal_offset(6.)?
+                .at(distance(40.))?
+                .align(PathAlign::Center),
+        )?;
+    let root = plot.element_ref(ElementQuery::root())?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let metrics = out.text_metrics(&root)?;
+    let path = metrics.path().unwrap();
+    assert!((path.length() - distance(80.)).abs() < 1e-7);
+    let (ty, tx) = angle(40.).sin_cos();
+    let (x, y) = path.page_samples()[1];
+    assert!((x - 168. - 6. * ty).hypot(y - 116. + 6. * tx) < 2e-7);
+    assert!((path.tangent().0 - tx).hypot(path.tangent().1 - ty) < 1e-8);
+    // Test the actual parallel edges away from the selected midpoint.
+    for value in [36., 40., 45.] {
+        let (sy, sx) = angle(value).sin_cos();
+        for (d, inside) in [(0.995, false), (1.005, true), (2.995, true), (3.005, false)] {
+            let p = (
+                328. - k * (value / 20.).ln() + d * sy,
+                176. - 3. * (value - 20.) - d * sx,
+            );
+            assert_eq!(!frame.hit_test(p)?.is_empty(), inside, "x={value}, d={d}");
+        }
+    }
+    let replay = Plot::drawing()
+        .size(320, 180)
+        .add(out.drawn_element(&root)?)?
+        .render()?;
+    let png = Format::png().sizing(PngSizing::Width(640));
+    assert_eq!(replay.encode(png.clone())?, out.encode(png)?);
+    Ok(())
+}
+
+#[test]
+fn log_bezier_bounds_the_source_including_unsampled_domain_excursions() -> Result<()> {
+    use lichtung_plot::coordinates::{AxisInterval, AxisScale, ScaleFunction};
+    let plot = Plot::drawing()
+        .size(320, 180)
+        .x_limits(5., 100.)
+        .y_limits(0., 1.)
+        .x_scale(AxisScale::Log10);
+    // Symmetry puts half the length at x=8.75, even though neither
+    // interior control can itself be projected.
+    let guide = Path2D::new()
+        .move_to(80., 0.)?
+        .cubic_to(-15., 0.25, -15., 0.75, 80., 1.)?;
+    let item = Element::pathtext(guide, "x").align(PathAlign::Center);
+    let drawing = plot.clone().add(item.clone())?;
+    let metrics = drawing
+        .render()?
+        .text_metrics(drawing.element_ref(ElementQuery::root())?)?;
+    let path = metrics.path().unwrap();
+    let (x, y) = path.page_samples()[1];
+    assert!((x - 320. * 1.75_f64.ln() / 20_f64.ln()).hypot(y - 90.) < 2e-7);
+    assert!(path.tangent().0.abs() < 1e-7 && path.tangent().1 < 0.);
+    // x=100(t-.37)^2-1e-6 goes negative strictly between typical probes.
+    let dip =
+        Path2D::new()
+            .move_to(13.69 - 1e-6, 0.)?
+            .quad_to(-23.31 - 1e-6, 0.5, 39.69 - 1e-6, 1.)?;
+    let err = plot
+        .clone()
+        .add(Element::pathtext(dip, "x"))?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("command 1") && err.contains("t=") && err.contains("domain"),
+        "{err}"
+    );
+
+    for (drawing, why) in [
+        (
+            plot.clone().x_breaks([AxisInterval::open(20., 30.)?])?,
+            "broken axis",
+        ),
+        (
+            plot.x_scale(AxisScale::Function(ScaleFunction::new(Ok, Ok))),
+            "custom scale",
+        ),
+    ] {
+        let err = drawing.add(item.clone())?.render().unwrap_err().to_string();
+        assert!(
+            err.contains("part 0") && err.contains("command") && err.contains(why),
+            "{err}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn nonuniform_arc_uses_ellipse_speed_and_normal() -> Result<()> {
+    use lichtung_plot::TextRunStyle;
+    use std::f64::consts::{FRAC_1_SQRT_2, TAU};
+    // Incomplete and complete elliptic integrals for (90 cos t,45 sin t)
+    // at pi/4 and 2pi, before the offset's signed turning correction.
+    let station = 43.454_868_490_000_22 + 5. * 2_f64.atan();
+    let text = Text::runs(vec![
+        TextRun::from("      ").style(TextRunStyle::default().font_size(32.)?.underline(true))
+    ]);
+    let label = Element::pathtext(Path2D::circle(80., 90., 45.)?, text)
+        .transform(Transform2D::figure_px().after(Affine2D::scale(2., 1.)?))
+        .align(PathAlign::Center)
+        .at(station)?
+        .normal_offset(5.)?;
+    let plot = Plot::drawing().size(320, 180).add(label.clone())?;
+    let frame = plot.render_for_picking()?;
+    let metrics = frame
+        .output()
+        .text_metrics(plot.element_ref(ElementQuery::root())?)?;
+    let path = metrics.path().unwrap();
+    assert!(path.is_closed() && (path.length() - 435.980_169_924_645_45 - 5. * TAU).abs() < 1e-7);
+    let (tx, ty) = path.tangent();
+    let q = 5_f64.sqrt().recip();
+    assert!((tx + 2. * q).hypot(ty - q) < 1e-8);
+    let (x, y) = path.page_samples()[1];
+    let px = 160. + 90. * FRAC_1_SQRT_2;
+    let py = 90. + 45. * FRAC_1_SQRT_2;
+    assert!((x - px - 5. * q).hypot(y - py - 10. * q) < 2e-7);
+    assert!(!frame.hit_test((px + q, py + 2. * q))?.is_empty());
+    assert!(frame.hit_test((px + 3. * q, py + 6. * q))?.is_empty());
+    // Minimum radius of curvature is b²/a=22.5, not the smaller semiaxis.
+    let err = Plot::drawing()
+        .size(320, 180)
+        .add(label.normal_offset(-23.)?)?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("offset") && err.contains("t="), "{err}");
+    Ok(())
+}

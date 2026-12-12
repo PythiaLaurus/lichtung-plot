@@ -112,10 +112,13 @@ fn curvature_error() -> Error {
 
 impl Part {
     fn straight(&self) -> bool {
-        let first = self.edges[0].curve.sample(0.).1;
-        self.edges.iter().all(|e| {
-            matches!(e.curve, Curve::Line(..)) && (e.curve.sample(0.).1 - first).hypot() <= 1e-10
-        })
+        let Curve::Line(a, b) = self.edges[0].curve else {
+            return false;
+        };
+        let first = (b - a).normalize();
+        self.edges.iter().all(
+            |e| matches!(e.curve, Curve::Line(a,b) if ((b-a).normalize() - first).hypot() <= 1e-10),
+        )
     }
 
     fn band(&self, first: f64, width: f64, offsets: [f64; 2]) -> Result<BezPath> {
@@ -153,7 +156,7 @@ impl Part {
                 };
                 let t0 = cut(a.max(edge.start))?;
                 let t1 = cut(b.min(edge.end))?;
-                let (p, t) = edge.curve.sample(t0);
+                let (p, t) = edge.curve.sample(t0)?;
                 if last.is_some_and(|prev| (prev - t).hypot() > 1e-9) {
                     return Err(join_error());
                 }
@@ -164,7 +167,7 @@ impl Part {
                     }
                     edge.curve.append_offset(t0, t1, d, side)?;
                 }
-                last = Some(edge.curve.sample(t1).1);
+                last = Some(edge.curve.sample(t1)?.1);
             }
         }
         let [mut outer, inner] = sides;
@@ -190,10 +193,11 @@ impl Part {
 }
 
 impl Curve {
-    fn append_offset(self, a: f64, b: f64, d: f64, path: &mut BezPath) -> Result<()> {
-        match self {
+    fn append_offset(&self, a: f64, b: f64, d: f64, path: &mut BezPath) -> Result<()> {
+        match *self {
+            Self::Projected(ref span) => span.append(a, b, d, path, TOLERANCE)?,
             Self::Line(..) => {
-                let (p, t) = self.sample(b);
+                let (p, t) = self.sample(b)?;
                 path.line_to(p + left(t) * d);
             }
             Self::Circle {
@@ -229,7 +233,7 @@ impl Curve {
 // positive projection onto the chord lower-bounds |v|. By continuity and
 // the exact initial normal these two bounds select the correct side.
 fn normals(c: CubicBez, d: f64) -> Option<[Vec2; 4]> {
-    let normal = |t| left(Curve::Bezier(c).sample(t).1);
+    let normal = |t| left(super::cubic_direction(c, t));
     let n0 = normal(0.);
     let n3 = normal(1.);
     let a = normal(1. / 3.) * 27. - n0 * 8. - n3;
