@@ -22,6 +22,9 @@
   captions, Canvas headers and row titles, both fields of a TextPanel, and
   primary, secondary and floating axis titles. Guide titles and layer
   legend labels also retain their run styles and descriptions.
+- Use rich panel notes, messages on fully missing Heatmap rows and
+  Waterfall total names. The formatted total stays outside the name's
+  scripts and description.
   Preserve-text SVG keeps selectable tokens where representable
   and identifies any glyph assembly that requires outlined SVG or PNG.
 - Opt into `TimeFormat::concise()` (Python: `TimeFormat.concise()`) for

@@ -380,15 +380,18 @@ intrinsic identity. Existing fully-null/Cartesian/highlight restrictions remain.
 
 WaterfallLabels accepts independent base/terminal Text and retains its name readers
 as `&str`. Prepared total text appends one space and the selected formatted number
-while retaining all local instructions. Ineligible totals are absent, independently
+as a plain sibling of the name. Block appearance and layout apply to the complete
+total. A name's scripts, run style and description cover only the name. The
+authored declaration remains available separately. Ineligible totals are absent, independently
 of name content. Text defaults to the waterfall_total role and Center line alignment
 within the scientific endpoint's centered block. Shared shelf spacing uses the
 maximum selected size of its eligible totals.
 
-PointLayer legend_label accepts Text with source-only layer identity. The source's
-existing categorical/literal display context remains authoritative: categorical
-aliases/humanization replace only display source, retaining exact style/layout;
-literal-series text stays verbatim. Content replacement preserves instructions.
+PointLayer legend_label accepts Text. Its source tree identifies the layer
+independently of block style and layout. For literal categorical names,
+aliases/humanization replace only the display source, retaining exact style/layout.
+Literal-series text stays verbatim; authored runs, markup and formulas keep their
+own content. Content replacement preserves instructions.
 Duplicate identities require equal complete displayed Text and full mark keys,
 including before a Shared guide's font census. Line alignment defaults to Start
 inside the existing left-positioned guide entry; point annotation columns stay
@@ -582,7 +585,8 @@ canonical accessible text, selected line structure and validated CSS stack,
 without embedding fonts. Conversion never relayouts or changes the scene.
 
 Plot and Canvas headings and captions, TextPanel titles and bodies, Canvas
-headers, row titles, axis titles, guide titles and authored legend labels
+headers, row titles, axis titles, guide titles, authored legend labels,
+panel notes, fully-null heatmap row annotations and Waterfall totals
 freeze the selected runs, mathematical boxes, decorations and rules.
 Preserve-text SVG emits positioned text in logical order for representable
 tokens; fraction bars and other rules stay geometry. Each block carries its

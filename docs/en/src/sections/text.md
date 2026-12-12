@@ -177,9 +177,14 @@ ellipsis at the preferred size before shrinking. Uniform grouping applies only t
 the eligible actual role group, not unrelated axes or independent title/body text.
 Visibility every/greedy selects text without deleting marks, ticks or grids.
 
-HeatmapNullRowAnnotation retains a raw row key and a Text explanation. WaterfallLabels
-owns independent base/terminal names, whose styles apply to each complete
-name-plus-number annotation. PointLayer::legend_label has independent Text/style
+Use a `Text` for a `PlotTextAnnotation` or the message in a
+`HeatmapNullRowAnnotation`. The latter still selects the row by its raw key.
+`WaterfallLabels` gives the starting and ending totals separate names.
+The block style applies to the name and value together. If a name ends in
+a subscript, the following space and formatted value return to the main
+baseline. A description on the name leaves the number audible.
+
+PointLayer::legend_label has independent Text/style
 from point annotations; repeated layer identities must agree on complete label
 requests and mark keys. None of these changes scientific membership.
 

@@ -146,8 +146,12 @@ Heatmap 密集标签的默认三点省略也使用同一引擎；显式默认刻
 Uniform 分组只作用于实际符合条件的角色组，不联动无关轴或独立标题／正文。
 可见性 every／greedy 只选择文字，不删除图元、刻度或网格。
 
-HeatmapNullRowAnnotation 持有原始行键及 Text 解释。WaterfallLabels 独立持有起始／
-终止名称，样式作用于完整的名称加数字注释。PointLayer::legend_label 的 Text／样式
+`PlotTextAnnotation` 的标注和 `HeatmapNullRowAnnotation` 的说明都可使用 `Text`。
+热图仍用原始行键选择整行。`WaterfallLabels` 分别设置起始和终止总计的名称。
+块级样式作用于整个总计。若名称以下标结尾，后面的空格和格式化数值回到正文基线。
+为名称提供说明时，读屏仍能读出其后的数值。
+
+PointLayer::legend_label 的 Text／样式
 独立于点注释；重复图层身份须在完整标签请求和图元键上保持一致。
 这些设置都不改变科学成员关系。
 
