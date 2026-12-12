@@ -113,3 +113,47 @@ fn pathtext_stations_follow_the_offset_circle_across_its_seam() -> Result<()> {
     assert!((y.midpoint(v) - (90. + 50. * sin)).abs() < 0.001);
     Ok(())
 }
+
+#[test]
+fn pathtext_distinguishes_a_stationary_tangent_from_a_reversal() -> Result<()> {
+    let label = |path| {
+        Element::pathtext(path, "x")
+            .transform(Transform2D::figure_px())
+            .align(PathAlign::Center)
+    };
+    let drawing = Plot::drawing().size(320, 240);
+    // The speed 180(1 - 3t)² vanishes at t = 1/3 without changing direction.
+    let stop = Path2D::new()
+        .move_to(70., 100.)?
+        .cubic_to(130., 100., 10., 100., 250., 100.)?;
+    let rotation = Affine2D::matrix(0.6, 0.8, -0.8, 0.6, 150., -60.)?;
+    let item = label(stop)
+        .transform(Transform2D::figure_px().after(rotation))
+        .normal_offset(4.)?
+        .at(20.)?;
+    let plot = drawing.clone().add(item)?;
+    let metrics = plot
+        .render()?
+        .text_metrics(plot.element_ref(ElementQuery::root())?)?;
+    let (x, y) = metrics.path().unwrap().page_samples()[1];
+    assert!((x - 127.2).abs() < 1e-7 && (y - 69.6).abs() < 1e-7);
+
+    // A simple zero reverses travel. It still contributes both traversals.
+    let turn = label(
+        Path2D::new()
+            .move_to(120., 100.)?
+            .quad_to(30., 100., 210., 100.)?,
+    );
+    assert!(drawing
+        .clone()
+        .add(turn.clone().at(30.)?)?
+        .render()
+        .is_err());
+    let plot = drawing.add(turn.at(70.)?)?;
+    let metrics = plot
+        .render()?
+        .text_metrics(plot.element_ref(ElementQuery::root())?)?;
+    let (x, _) = metrics.path().unwrap().page_samples()[1];
+    assert!((x - 130.).abs() < 1e-7);
+    Ok(())
+}

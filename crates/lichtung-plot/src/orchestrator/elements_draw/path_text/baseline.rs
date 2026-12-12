@@ -138,6 +138,27 @@ fn regular(c: CubicBez, d: f64) -> bool {
     })
 }
 
+// A cubic can stop without reversing only when its vector derivative has
+// a double root. Then the entire curve is collinear. Work along the longest
+// control edge (the endpoints can coincide), allowing for projection roundoff.
+fn linear_velocity(c: CubicBez) -> Option<[f64; 3]> {
+    let edges = [c.p1 - c.p0, c.p2 - c.p1, c.p3 - c.p2];
+    let longest = edges
+        .into_iter()
+        .max_by(|a, b| a.hypot().total_cmp(&b.hypot()))?;
+    let scale = longest.hypot();
+    let axis = longest / scale;
+    let magnitude = [c.p0, c.p1, c.p2, c.p3]
+        .into_iter()
+        .map(|p| p.x.abs().max(p.y.abs()))
+        .fold(scale, f64::max);
+    let roundoff = (16. * f64::EPSILON * magnitude).min(ACCURACY);
+    edges
+        .iter()
+        .all(|v| axis.cross(*v).abs() <= roundoff)
+        .then(|| edges.map(|v| axis.dot(v) / scale))
+}
+
 struct Edge {
     curve: Curve,
     start: f64,
@@ -155,12 +176,35 @@ struct Part {
 }
 
 impl Part {
+    // The scalar derivative in Bernstein form is proportional to
+    // a(1-t)² + 2b(1-t)t + ct². Only simple interior roots split travel.
+    // A repeated root has the same unit tangent on both sides; bisecting
+    // around it instead can manufacture a reversed subpixel edge.
+    fn push_linear(&mut self, curve: CubicBez, [a, b, c]: [f64; 3]) -> Result<()> {
+        let mut start = curve.p0;
+        if b * b - a * c > 32. * f64::EPSILON * (b * b + (a * c).abs()) {
+            for t in kurbo::common::solve_quadratic(a, 2. * (b - a), a - 2. * b + c) {
+                if t > 0. && t < 1. {
+                    let turn = curve.eval(t);
+                    self.push(Curve::Line(start, turn), 0)?;
+                    start = turn;
+                }
+            }
+        }
+        self.push(Curve::Line(start, curve.p3), 0)
+    }
+
     fn push(&mut self, curve: Curve, depth: u8) -> Result<()> {
         crate::operation::check()?;
         match curve {
             Curve::Line(a, b) if a == b => return Ok(()),
             Curve::Bezier(c) if c.p0 == c.p1 && c.p1 == c.p2 && c.p2 == c.p3 => return Ok(()),
             Curve::Bezier(c) if !regular(c, self.offset) => {
+                if depth == 0 {
+                    if let Some(velocity) = linear_velocity(c) {
+                        return self.push_linear(c, velocity);
+                    }
+                }
                 if depth == 32 {
                     return Err(Error::Render(
                         "cannot establish a regular pathtext tangent or offset near a cusp".into(),

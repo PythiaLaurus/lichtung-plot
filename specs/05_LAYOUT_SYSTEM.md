@@ -526,7 +526,10 @@ Select the original zero-based `part` (default 0) before reversing.
 and quadratic/cubic Béziers through the actual affine frame. Directed
 circular arcs require a circle-preserving projection. Reject nonlinear,
 broken or secondary-axis data projections. Skip zero-length edges; an
-empty part or an undefined middle tangent fails placement.
+empty part or an undefined middle tangent fails placement. A zero-speed
+station with matching one-sided unit tangents keeps that direction. At
+a true reversal both traversals contribute length, but the turn itself
+cannot orient a label.
 
 After `reverse`, for unit travel direction `(tx, ty)` in page CSS pixels,
 the left offset baseline is `Q = P + normal_offset * (ty, -tx)`. A
