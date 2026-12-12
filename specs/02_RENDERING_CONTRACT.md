@@ -586,7 +586,8 @@ without embedding fonts. Conversion never relayouts or changes the scene.
 
 Plot and Canvas headings and captions, TextPanel titles and bodies, Canvas
 headers, row titles, axis titles, guide titles, authored legend labels,
-panel notes, fully-null heatmap row annotations and Waterfall totals
+panel notes, fully-null heatmap row annotations, Waterfall totals,
+numeric explanations and authored text elements
 freeze the selected runs, mathematical boxes, decorations and rules.
 Preserve-text SVG emits positioned text in logical order for representable
 tokens; fraction bars and other rules stay geometry. Each block carries its
@@ -595,6 +596,13 @@ subtrees. A description is not selectable body text. A multi-part glyph
 assembly cannot be replayed as repeated copies of its base character. Reject
 that preserve-text request before publication, identifying the construction
 and token. The same Output remains usable for outlined SVG and PNG.
+
+Direct placement of a text element on an existing Output prepares its
+declaration in the placement operation. A frozen fragment reuses its selected
+fonts and geometry. Both retain the visible runs and rules under the effective
+transform, clip and group opacity. Picking a painted rule identifies its owning
+element and member. Only an empty literal template reads a layer text column;
+an empty string projection of a structured declaration is not a template.
 
 PNG normalizes the outlined native scene with usvg and samples geometric
 coverage with tiny-skia. Its original binary64 opacity operands remain attached

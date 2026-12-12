@@ -194,6 +194,11 @@ re-running callbacks; composition recipes support acyclic `[sources.<name>]`
 graphs, `drawn = { source, selector }`, and direct `frozen = { binding }`
 fragment bindings while rejecting non-portable callbacks on export.
 
+For example, place `Element::text(Text::math(r"\frac{11}{23}"))` to lay out
+a new fraction at the destination. To reuse the exact fraction you already
+rendered, pass its `DrawnElement` to `Element::frozen`. The fragment keeps
+the original glyphs and fraction bar even after you edit the source element.
+
 ### Reuse editable declarations
 
 The same native Recipe grammar serves Rust, Python and the command.

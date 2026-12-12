@@ -27,6 +27,8 @@
   scripts and description.
 - Put a formula in a common numeric explanation, including one returned by
   a set formatter. Individual formatted labels remain literal.
+- Place, edit and extract rich text elements. Formula rules participate in
+  picking and stay with the glyphs in frozen fragments.
   Preserve-text SVG keeps selectable tokens where representable
   and identifies any glyph assembly that requires outlined SVG or PNG.
 - Opt into `TimeFormat::concise()` (Python: `TimeFormat.concise()`) for

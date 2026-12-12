@@ -162,6 +162,10 @@ Composite 的 PNG 出版按链首类型选择默认值：扁平成品底图为 1
 支持无环 `[sources.<name>]` 依赖图、`drawn = { source, selector }` 与直接
 `frozen = { binding }` 片段绑定，导出时拒绝不可移植回调。
 
+例如，放置 `Element::text(Text::math(r"\frac{11}{23}"))` 时，分式在目标位置排版。
+要复用已渲染的分式，可把提取的 `DrawnElement` 传给 `Element::frozen`。
+即使之后编辑源图元，这份片段仍保留原来的字形和分数线。
+
 ### 复用可编辑声明
 
 Rust、Python 和命令共用原生 Recipe 语法。提取实际输入选择及配置后，
