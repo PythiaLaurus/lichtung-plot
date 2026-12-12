@@ -45,7 +45,11 @@ box={role="plot_area"}
 fn native_composition_plan_round_trips_actual_boundary_and_borrowed_slot() {
     let day = NumericValues::new("day", [0., 1., 2.]);
     let rain = NumericValues::new("rain", [2., 4., 3.]);
-    let plot = Plot::line(day.clone(), rain.clone()).size(700, 500);
+    let plot = Plot::line(day.clone(), rain.clone())
+        .size(700, 500)
+        .series_key(lichtung_plot::elements::LayerKey::Label(
+            lichtung_plot::Text::math("r_1").alt_text("rainfall"),
+        ));
     let base = Canvas::grid(1, 2)
         .unwrap()
         .panel(0, 0, &plot)
@@ -130,6 +134,14 @@ fn native_composition_plan_round_trips_actual_boundary_and_borrowed_slot() {
         panic!("composition")
     };
     let output = built.compose().unwrap();
+    let svg = output.encode(Format::svg().preserve_text(true)).unwrap();
+    assert_eq!(
+        std::str::from_utf8(&svg)
+            .unwrap()
+            .matches("aria-label=\"rainfall\"")
+            .count(),
+        2
+    );
     assert_eq!(
         output.layout_report().unwrap(),
         expected.layout_report().unwrap()

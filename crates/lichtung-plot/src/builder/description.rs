@@ -89,7 +89,8 @@ pub(crate) struct ScientificLayer {
 
 impl ScientificLayer {
     pub(crate) fn set_attachment_key(&mut self, key: crate::elements::LayerKey) {
-        self.key_from_overlay = !matches!(key, crate::elements::LayerKey::Auto);
+        // An explicit Auto clears the inherited key and remains a reset on export.
+        self.key_from_overlay = true;
         self.source.payload_mut().series_key = key;
     }
 

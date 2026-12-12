@@ -39,6 +39,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (Cap::Hue, &["hue"]),
         (Cap::Group, &["group"]),
         (Cap::Series, &["series"]),
+        (Cap::SeriesKey, &["series_key"]),
         (
             Cap::ContinuousColor,
             &[

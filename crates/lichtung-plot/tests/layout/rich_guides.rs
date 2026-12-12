@@ -125,6 +125,80 @@ fn layer_keys_use_tree_identity_and_full_mark_compatibility() -> Result<()> {
 }
 
 #[test]
+fn attachment_keys_override_only_the_attached_series_request() -> Result<()> {
+    use lichtung_plot::recipe::{Bindings, Recipe, RecipeFigure};
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("keys.toml");
+    let bindings = Bindings::new()
+        .bind("x", NumericValues::new("x", [1., 2.]))?
+        .bind("y", NumericValues::new("y", [3., 4.]))?
+        .bind("site", CategoryValues::new("site", ["East", "West"])?)?;
+    for (directive, mapped, label) in [
+        ("", true, Some("source")),
+        ("layer_key={kind='auto'}", true, None),
+        ("layer_key={kind='hidden'}", false, None),
+        (
+            "layer_key={kind='label',text='override'}",
+            false,
+            Some("override"),
+        ),
+    ] {
+        std::fs::write(
+            &path,
+            format!(
+                r#"
+recipe_version="0.5.0"
+[bindings.x]
+[bindings.y]
+[bindings.site]
+[plot]
+kind="line"
+input.xy={{x={{binding="x"}},y={{binding="y"}}}}
+series_key={{kind="hidden"}}
+[[plot.added_layers]]
+kind="scientific"
+slot=0
+{directive}
+[plot.added_layers.plot]
+kind="scatter"
+input.xy={{x={{binding="x"}},y={{binding="y"}}}}
+hue={{binding="site"}}
+series_key={{kind="label",text="source"}}
+"#
+            ),
+        )?;
+        let RecipeFigure::Line(plot) = Recipe::read(&path)?.build_with(&bindings)? else {
+            panic!("expected line")
+        };
+        assert_eq!(plot.get_series_key(), &LayerKey::Hidden);
+        let display = svg(&plot.render()?)?;
+        for name in ["East", "West", "source", "override"] {
+            let expected = if matches!(name, "East" | "West") {
+                mapped
+            } else {
+                label == Some(name)
+            };
+            assert_eq!(
+                display.contains(&format!(">{name}<")),
+                expected,
+                "{directive} {name}"
+            );
+        }
+        plot.recipe(&path)?;
+        let doc = std::fs::read_to_string(&path)?
+            .parse::<toml_edit::DocumentMut>()
+            .unwrap();
+        let layer = &doc["plot"]["added_layers"][0];
+        assert_eq!(
+            layer["plot"].get("series_key").is_some(),
+            directive.is_empty()
+        );
+        assert_eq!(layer.get("layer_key").is_some(), !directive.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
 fn shared_series_keeps_mappings_and_independent_point_layers() -> Result<()> {
     let series = line()
         .theme(lichtung_plot::Theme::publication())
@@ -137,6 +211,13 @@ fn shared_series_keeps_mappings_and_independent_point_layers() -> Result<()> {
         .series_key(LayerKey::Label("hidden".into()))
         .series_key(LayerKey::Hidden)
         .overlay(series.clone().point_layer(layer(Text::new("Sample"))))?;
+    let inherited = overlay.clone().series_key(LayerKey::Auto);
+    assert!(inherited
+        .get_recipe()?
+        .style()
+        .unwrap_err()
+        .to_string()
+        .contains("series_key"));
     let page = Canvas::grid(1, 2)?
         .size(1200, 480)
         .legend_policy(CanvasLegendPolicy::Shared)
@@ -211,7 +292,20 @@ fn guide_font_admission_obeys_visibility_and_facets() -> Result<()> {
             line().series_key(LayerKey::Label(missing)),
             Overlay::default().key(LayerKey::Auto),
         )?;
-    check_fraction(&svg(&plot.render()?)?, "facet key", 1);
+    let bindings = lichtung_plot::recipe::Bindings::new()
+        .bind("x", NumericValues::new("x", [1., 2., 3., 4.]))?
+        .bind("y", NumericValues::new("y", [3., 1., 4., 2.]))?
+        .bind(
+            "facet_column",
+            CategoryValues::new("panel", ["a", "a", "b", "b"])?,
+        )?
+        .bind("layer_0_x", NumericValues::new("x", [1., 2.]))?
+        .bind("layer_0_y", NumericValues::new("y", [2., 1.]))?;
+    check_fraction(
+        &svg(&plot.get_recipe()?.build_with(&bindings)?.render()?)?,
+        "facet key",
+        1,
+    );
     Ok(())
 }
 

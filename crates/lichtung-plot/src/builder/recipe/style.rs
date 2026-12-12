@@ -9,7 +9,7 @@ use crate::{
     input::PlotInput,
     kind::{Capability, Marker},
     recipe::{
-        codec::{field, invalid, table, Codec},
+        codec::{array_items, field, invalid, table, Codec},
         figure::plot_kind,
         style::{is_style, style_theme, text_field},
         Recipe,
@@ -827,6 +827,28 @@ fn project_fixed_channels(
     Ok(())
 }
 
+// Full-to-Style projection runs on declarations, before their bindings exist.
+// A supplied attachment key replaces the source's native request, even for Auto.
+fn check_series_keys(plot: &Item, key_from_overlay: bool) -> Result<()> {
+    if !key_from_overlay
+        && plot
+            .get("series_key")
+            .is_some_and(|key| key.get("kind").and_then(Item::as_str) != Some("auto"))
+    {
+        return Err(invalid(
+            "series_key cannot be represented in a style recipe",
+        ));
+    }
+    if let Some(layers) = plot.get("added_layers") {
+        for layer in array_items(layers)? {
+            if let Some(source) = layer.get("plot") {
+                check_series_keys(source, layer.get("layer_key").is_some())?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Project only the actual visual declarations; no bound observations are required.
 pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result<Value> {
     use crate::recipe::style::{
@@ -835,6 +857,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
     if is_style(item) {
         return Ok(project_existing_style(item, parent, root)?.into());
     }
+    check_series_keys(item, false)?;
     let source = item
         .as_table_like()
         .ok_or_else(|| invalid("expected a Plot declaration"))?;

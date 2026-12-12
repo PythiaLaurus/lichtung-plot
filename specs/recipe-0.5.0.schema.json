@@ -8937,6 +8937,41 @@
         }
       ]
     },
+    "LayerKey": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "auto",
+                "hidden"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "label"
+            },
+            "text": {
+              "$ref": "#/$defs/TextContent"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "LayerSlot": {
       "anyOf": [
         {
@@ -12844,6 +12879,7 @@
                         "raincloud_hue_label",
                         "hue",
                         "series",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -13921,6 +13957,7 @@
                         "color_label",
                         "raincloud_hue_label",
                         "series",
+                        "series_key",
                         "highlight_cells",
                         "bar_spacing",
                         "histogram_bins",
@@ -14907,6 +14944,7 @@
                         "raincloud_hue_label",
                         "hue",
                         "series",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -15894,6 +15932,7 @@
                         "raincloud_hue_label",
                         "hue",
                         "series",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -17589,6 +17628,7 @@
                         "color_label",
                         "raincloud_hue_label",
                         "series",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -18627,6 +18667,7 @@
                         "color_label",
                         "raincloud_hue_label",
                         "series",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -19658,6 +19699,7 @@
                         "color_label",
                         "raincloud_hue_label",
                         "series",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -20259,6 +20301,7 @@
                         "raincloud_hue_label",
                         "hue",
                         "series",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -20875,6 +20918,7 @@
                         "raincloud_hue_label",
                         "hue",
                         "series",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -21473,6 +21517,7 @@
                         "raincloud_hue_label",
                         "hue",
                         "series",
+                        "series_key",
                         "highlight_cells",
                         "bar_spacing",
                         "histogram_bins",
@@ -22072,6 +22117,7 @@
                         "raincloud_hue_label",
                         "hue",
                         "series",
+                        "series_key",
                         "group",
                         "bar_spacing",
                         "histogram_bins",
@@ -22271,6 +22317,7 @@
                         "color_label",
                         "raincloud_hue_label",
                         "hue",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "histogram_bins",
@@ -22896,6 +22943,7 @@
                         "color_label",
                         "raincloud_hue_label",
                         "hue",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "histogram_bins",
@@ -23520,6 +23568,7 @@
                         "raincloud_hue_label",
                         "hue",
                         "series",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -24102,6 +24151,7 @@
                         "raincloud_hue_label",
                         "hue",
                         "series",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -24682,6 +24732,7 @@
                         "color_label",
                         "raincloud_hue_label",
                         "hue",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -25312,6 +25363,7 @@
                         "color_label",
                         "raincloud_hue_label",
                         "hue",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -25941,6 +25993,7 @@
                       "enum": [
                         "color_label",
                         "hue",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -26686,6 +26739,7 @@
                         "raincloud_hue_label",
                         "hue",
                         "series",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -27674,6 +27728,7 @@
                         "color_label",
                         "raincloud_hue_label",
                         "series",
+                        "series_key",
                         "highlight_cells",
                         "bar_spacing",
                         "histogram_bins",
@@ -28674,6 +28729,7 @@
                         "color_label",
                         "raincloud_hue_label",
                         "series",
+                        "series_key",
                         "highlight_cells",
                         "bar_spacing",
                         "histogram_bins",
@@ -28831,6 +28887,7 @@
                         "raincloud_hue_label",
                         "hue",
                         "series",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -29434,6 +29491,7 @@
                         "raincloud_hue_label",
                         "hue",
                         "series",
+                        "series_key",
                         "group",
                         "highlight_cells",
                         "bar_spacing",
@@ -30012,6 +30070,7 @@
                       "enum": [
                         "raincloud_hue_label",
                         "series",
+                        "series_key",
                         "highlight_cells",
                         "bar_spacing",
                         "histogram_bins",
@@ -31064,48 +31123,7 @@
                     "const": "scientific"
                   },
                   "layer_key": {
-                    "oneOf": [
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "kind": {
-                            "const": "auto"
-                          }
-                        },
-                        "required": [
-                          "kind"
-                        ],
-                        "type": "object"
-                      },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "kind": {
-                            "const": "hidden"
-                          }
-                        },
-                        "required": [
-                          "kind"
-                        ],
-                        "type": "object"
-                      },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "kind": {
-                            "const": "label"
-                          },
-                          "text": {
-                            "$ref": "#/$defs/TextContent"
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "text"
-                        ],
-                        "type": "object"
-                      }
-                    ]
+                    "$ref": "#/$defs/LayerKey"
                   },
                   "name": {
                     "type": "string"
@@ -31256,48 +31274,7 @@
                     "const": "authored"
                   },
                   "layer_key": {
-                    "oneOf": [
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "kind": {
-                            "const": "auto"
-                          }
-                        },
-                        "required": [
-                          "kind"
-                        ],
-                        "type": "object"
-                      },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "kind": {
-                            "const": "hidden"
-                          }
-                        },
-                        "required": [
-                          "kind"
-                        ],
-                        "type": "object"
-                      },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "kind": {
-                            "const": "label"
-                          },
-                          "text": {
-                            "$ref": "#/$defs/TextContent"
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "text"
-                        ],
-                        "type": "object"
-                      }
-                    ]
+                    "$ref": "#/$defs/LayerKey"
                   },
                   "line_width": {
                     "additionalProperties": false,
@@ -35181,6 +35158,9 @@
         },
         "series": {
           "$ref": "#/$defs/CategoryReference"
+        },
+        "series_key": {
+          "$ref": "#/$defs/LayerKey"
         },
         "significance": {
           "type": "array"

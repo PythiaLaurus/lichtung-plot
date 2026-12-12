@@ -3,6 +3,7 @@
 use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
+    elements::LayerKey,
     layout::{AuthoredAxisSpec, RawWindow, RootRequest, RootSize, SizeUnit},
     recipe::{
         capture::Capture,
@@ -308,6 +309,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::role("source_rows", false),
     grammar::custom("hue", false, CategoryRequest::schema),
     grammar::custom("series", false, CategoryRequest::schema),
+    grammar::optional::<LayerKey>("series_key"),
     grammar::custom("group", false, CategoryRequest::schema),
     grammar::role("highlight_cells", false),
     grammar::optional::<BarSpacing>("bar_spacing"),
@@ -477,6 +479,7 @@ impl Blueprint {
         let rows = group.optional("source_rows", BindingValueType::RecordId)?;
         let mut hue = CategoryRequest::optional(&mut group, "hue")?;
         let mut series = CategoryRequest::optional(&mut group, "series")?;
+        let series_key = field(fields, "series_key", Some(LayerKey::Auto))?;
         let mut groups = CategoryRequest::optional(&mut group, "group")?;
         let highlight = group.optional("highlight_cells", BindingValueType::Boolean)?;
         if matches!(
@@ -656,6 +659,7 @@ impl Blueprint {
                 matrix_numbers::install(description, matrix_tick_formats)?;
                 let payload = description.payload_mut();
                 payload.caption = caption;
+                payload.series_key = series_key;
                 payload.x_label = x_label;
                 payload.y_label = y_label;
                 payload.color_label = color_label;
@@ -1402,19 +1406,19 @@ impl PlotDescription {
     }
 
     pub(crate) fn capture_recipe(&self, context: &mut Capture, path: &str) -> Result<Value> {
-        if self.payload.series_key != crate::elements::LayerKey::Auto {
-            return Err(invalid(format!(
-                "{path}: series_key cannot be represented in a recipe"
-            )));
-        }
-        self.capture_recipe_body(context, path)
+        self.capture_recipe_body(context, path, false)
     }
 
     #[expect(
         clippy::too_many_lines,
         reason = "explicit portable fields of one native plot owner"
     )]
-    fn capture_recipe_body(&self, context: &mut Capture, path: &str) -> Result<Value> {
+    fn capture_recipe_body(
+        &self,
+        context: &mut Capture,
+        path: &str,
+        key_from_overlay: bool,
+    ) -> Result<Value> {
         if self.has_bound_labels() {
             return Err(invalid(format!(
                 "{path}: labels_at cannot be represented in a recipe"
@@ -1427,6 +1431,14 @@ impl PlotDescription {
         fields.insert("kind", Value::from(self.kind.name()));
         fields.insert("input", plot_input::capture(&payload.input, context, path)?);
         authored(&mut fields, "size", &self.root_size, &RootRequest::Natural);
+        if !key_from_overlay {
+            authored(
+                &mut fields,
+                "series_key",
+                &payload.series_key,
+                &LayerKey::Auto,
+            );
+        }
         for (name, text) in [
             ("title", &self.title),
             ("subtitle", &self.subtitle),

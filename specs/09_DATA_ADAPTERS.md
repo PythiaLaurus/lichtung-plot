@@ -918,9 +918,20 @@ generated labels or the result of a callback. The separate `exact_ticks`
 fields of secondary, floating and panel-local axis options stay literal;
 reject an inherited label that cannot be represented there.
 
+Only Scatter and ordinary Line admit Full `series_key`. It uses the same
+closed declaration as `added_layers[].layer_key`: `{kind="auto"}`,
+`{kind="hidden"}` or `{kind="label",text=...}` with required Text content.
+The default source request is Auto. An omitted scientific attachment key
+inherits the source request, preserving automatic mappings. An explicit
+attachment overrides it, including Auto to reset it. When capturing an
+attached instance, write the inherited request on its nested plot or the
+explicit policy on the attachment, never a stale source request alongside
+the override. The [whole-series key rules](08_GUIDE_SYSTEM.md#whole-series-keys)
+apply to rebuilt plots, panels and composition sources.
+
 Category keys, column strings and unit strings stay literal.
-Full and Style capture reject `labels_at` and non-default native `series_key`
-requests; an explicit overlay attachment key uses its own declaration.
+Full and Style capture reject `labels_at`. Style capture and projection
+reject non-default native `series_key` requests, including inherited ones.
 Capture rejects dynamic formatters and custom element callbacks without
 invoking them. Style scope retains its separate appearance-only grammar.
 

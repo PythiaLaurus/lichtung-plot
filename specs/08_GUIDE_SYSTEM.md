@@ -199,10 +199,10 @@ Use literal-series text, the existing layer-label source-tree identity and
 full displayed Text and symbol compatibility. Combined places layer keys
 after mapped keys; Separate uses SupplementalSeries. Facets and Shared
 union actual contributions before font admission and freeze the resulting
-entries in the same guide as automatic explanations. Full and Style
-capture reject non-default `series_key` requests, including inherited ones
-on scientific overlays. Existing explicit attachment keys retain their
-own recipe representation.
+entries in the same guide as automatic explanations. Full recipes retain
+the effective key at its declaring owner, including the difference between
+an inherited source request and an explicit attachment policy. See
+[Full Text Declarations](09_DATA_ADAPTERS.md#full-text-declarations).
 
 ### Truthful Factorization
 

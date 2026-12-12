@@ -39,7 +39,7 @@ use crate::elements::path::{AngleUnit, ArcEnd, CurveShape, Geometry2D, Path2D, P
 use crate::elements::scene::{
     AuthoredLayer, Element, ElementKind, ImageOrigin, ImageSampling, InterpolationStage, PixelData,
 };
-use crate::elements::{LayerSlot, SignificanceMarkStyle};
+use crate::elements::{LayerKey, LayerSlot, SignificanceMarkStyle};
 use crate::layout::{Anchor, FacetCell, PanelPath};
 use crate::numeric::format::NumericFormat;
 use crate::recipe::capture::{portable_key, Capture};
@@ -3476,34 +3476,6 @@ pub(super) fn plot_line_width_schema(ctx: &mut Schema) -> serde_json::Value {
     })
 }
 
-fn layer_key_schema(ctx: &mut Schema) -> serde_json::Value {
-    serde_json::json!({
-        "oneOf": [
-            {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["kind"],
-                "properties": { "kind": { "const": "auto" } }
-            },
-            {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["kind"],
-                "properties": { "kind": { "const": "hidden" } }
-            },
-            {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["kind", "text"],
-                "properties": {
-                    "kind": { "const": "label" },
-                    "text": Text::recipe_content_schema(ctx)
-                }
-            }
-        ]
-    })
-}
-
 fn axis_type_schema() -> serde_json::Value {
     grammar::choices(&["numeric", "category", "date", "instant", "duration"])
 }
@@ -3822,7 +3794,7 @@ pub(super) fn added_layers_schema(ctx: &mut Schema) -> serde_json::Value {
             "y_axis": ctx.reference::<AxisRef>(),
             "clip": {},
             "domain_use": domain_use.clone(),
-            "layer_key": layer_key_schema(ctx),
+            "layer_key": ctx.reference::<LayerKey>(),
             "color_offset": { "type": "integer", "minimum": 0 },
             "from_read_element": { "type": "boolean" }
         }
@@ -3906,7 +3878,7 @@ pub(super) fn added_layers_schema(ctx: &mut Schema) -> serde_json::Value {
             ("split", vec_ref.clone()),
             ("split_col", vec_ref),
             ("domain_use", domain_use),
-            ("layer_key", layer_key_schema(ctx)),
+            ("layer_key", ctx.reference::<LayerKey>()),
             ("from_read_element", grammar::primitive("boolean")),
         ],
         &["slot", "elements"],
@@ -3914,42 +3886,47 @@ pub(super) fn added_layers_schema(ctx: &mut Schema) -> serde_json::Value {
     grammar::array(grammar::one_of([sci, authored]))
 }
 
-fn encode_layer_key(key: &crate::elements::LayerKey) -> Value {
-    let mut t = InlineTable::new();
-    match key {
-        crate::elements::LayerKey::Auto => {
-            t.insert("kind", Value::from("auto"));
-        }
-        crate::elements::LayerKey::Hidden => {
-            t.insert("kind", Value::from("hidden"));
-        }
-        crate::elements::LayerKey::Label(text) => {
-            t.insert("kind", Value::from("label"));
-            t.insert("text", text.encode());
-        }
+impl Codec for LayerKey {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::object([("kind", grammar::choices(&["auto", "hidden"]))], &["kind"]),
+            grammar::object(
+                [
+                    ("kind", grammar::literal("label")),
+                    ("text", Text::recipe_content_schema(ctx)),
+                ],
+                &["kind", "text"],
+            ),
+        ])
     }
-    Value::from(t)
-}
 
-fn decode_layer_key(item: &Item) -> Result<crate::elements::LayerKey> {
-    let raw = item
-        .as_table_like()
-        .ok_or_else(|| invalid("layer_key must be a table"))?;
-    match str_field(raw, "kind")? {
-        "auto" => {
-            let _ = table(item, &["kind"])?;
-            Ok(crate::elements::LayerKey::Auto)
+    fn encode(&self) -> Value {
+        let mut fields = InlineTable::new();
+        let kind = match self {
+            Self::Auto => "auto",
+            Self::Hidden => "hidden",
+            Self::Label(_) => "label",
+        };
+        fields.insert("kind", kind.into());
+        if let Self::Label(text) = self {
+            fields.insert("text", text.encode());
         }
-        "hidden" => {
-            let _ = table(item, &["kind"])?;
-            Ok(crate::elements::LayerKey::Hidden)
+        fields.into()
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let fields = table(item, &["kind", "text"])?;
+        match str_field(fields, "kind")? {
+            "auto" | "hidden" if fields.contains_key("text") => {
+                Err(invalid("only a label key accepts text"))
+            }
+            "auto" => Ok(Self::Auto),
+            "hidden" => Ok(Self::Hidden),
+            "label" => Ok(Self::Label(
+                field::<Text>(fields, "text", None)?.require_recipe_content("layer key")?,
+            )),
+            other => Err(invalid(format!("unknown layer key kind {other:?}"))),
         }
-        "label" => {
-            let t = table(item, &["kind", "text"])?;
-            let text = field::<Text>(t, "text", None)?.require_recipe_content("layer key")?;
-            Ok(crate::elements::LayerKey::Label(text))
-        }
-        other => Err(invalid(format!("unknown layer_key kind {other:?}"))),
     }
 }
 
@@ -4041,7 +4018,7 @@ struct PendingScientificLayer {
     y_axis: Option<AxisRef>,
     clip: Option<DataClip>,
     domain_use: DomainUse,
-    layer_key: crate::elements::LayerKey,
+    layer_key: Option<LayerKey>,
     color_offset: usize,
     from_read_element: bool,
 }
@@ -4081,7 +4058,7 @@ struct PendingAuthoredLayer {
     split: Option<BindingRequirement>,
     split_col: Option<BindingRequirement>,
     domain_use: DomainUse,
-    layer_key: crate::elements::LayerKey,
+    layer_key: LayerKey,
     from_read_element: bool,
 }
 
@@ -4226,7 +4203,9 @@ impl PendingAddedLayer {
                     color_offset,
                     from_read_element,
                 };
-                sci.set_attachment_key(layer_key);
+                if let Some(key) = layer_key {
+                    sci.set_attachment_key(key);
+                }
                 if !sci.visible && sci.source.primary_visible_override().is_none() {
                     sci.source.set_primary_visible(Some(false));
                 }
@@ -4252,12 +4231,9 @@ fn encode_added_layer(
         let (plot_val, split_val, split_col_val) = capture.with_nested_plot(|cap| {
             cap.owner(&format!("layer_{idx}"), |cap| {
                 let plot_path = format!("{path}.plot");
-                let plot_val = if sci.key_from_overlay {
-                    // This directive is encoded on the attachment below.
-                    sci.source.capture_recipe_body(cap, &plot_path)?
-                } else {
-                    sci.source.capture_recipe(cap, &plot_path)?
-                };
+                let plot_val =
+                    sci.source
+                        .capture_recipe_body(cap, &plot_path, sci.key_from_overlay)?;
                 let split_val = sci
                     .split
                     .as_ref()
@@ -4303,7 +4279,7 @@ fn encode_added_layer(
             t.insert("domain_use", Value::from(sci.domain_use.as_str()));
         }
         if sci.key_from_overlay {
-            t.insert("layer_key", encode_layer_key(sci.attachment_key()));
+            t.insert("layer_key", sci.attachment_key().encode());
         }
         if sci.color_offset > 0 {
             t.insert("color_offset", sci.color_offset.encode());
@@ -4499,9 +4475,7 @@ fn encode_added_layer(
     if l.domain_use != DomainUse::Include {
         t.insert("domain_use", Value::from(l.domain_use.as_str()));
     }
-    if l.layer_key != crate::elements::LayerKey::Auto {
-        t.insert("layer_key", encode_layer_key(&l.layer_key));
-    }
+    super::authored(&mut t, "layer_key", &l.layer_key, &LayerKey::Auto);
     if l.from_read_element {
         t.insert("from_read_element", Value::from(true));
     }
@@ -4595,9 +4569,8 @@ fn decode_added_layer(
             };
             let layer_key = t
                 .get("layer_key")
-                .map(decode_layer_key)
-                .transpose()?
-                .unwrap_or(crate::elements::LayerKey::Auto);
+                .map(|item| LayerKey::decode(item, None))
+                .transpose()?;
             let color_offset = field(t, "color_offset", Some(0_usize))?;
             let from_read_element = field(t, "from_read_element", Some(false))?;
             return Ok(PendingAddedLayer::Scientific(Box::new(
@@ -4795,11 +4768,7 @@ fn decode_added_layer(
         Some(v) => parse_str_item(v, "domain_use", DomainUse::parse_str)?,
         None => DomainUse::Include,
     };
-    let layer_key = t
-        .get("layer_key")
-        .map(decode_layer_key)
-        .transpose()?
-        .unwrap_or(crate::elements::LayerKey::Auto);
+    let layer_key = field(t, "layer_key", Some(LayerKey::Auto))?;
     let from_read_element = field(t, "from_read_element", Some(false))?;
     Ok(PendingAddedLayer::Authored(Box::new(
         PendingAuthoredLayer {

@@ -467,7 +467,15 @@ fn unmapped_series_uses_the_primary_symbol_and_resets_to_absence() -> Result<()>
         (point.color, &point.shape),
         (color, &PointShape::TriangleUp)
     );
-    assert!(plot.get_recipe().is_err());
+    let recipe = plot.get_recipe()?;
+    assert!(recipe.style().is_err());
+    let bindings = crate::recipe::Bindings::new()
+        .bind("x", crate::NumericValues::new("x", [4., 5.]))?
+        .bind("y", crate::NumericValues::new("y", [7., 8.]))?;
+    let crate::recipe::RecipeFigure::Scatter(restored) = recipe.build_with(&bindings)? else {
+        panic!("expected scatter")
+    };
+    assert_eq!(restored.get_series_key(), plot.get_series_key());
     assert!(plot
         .get_recipe_with_scope(crate::recipe::PlotRecipeScope::Style)
         .is_err());
