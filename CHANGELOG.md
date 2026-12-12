@@ -8,6 +8,15 @@
   (`specs/recipe-0.5.0.schema.json`). Update existing `0.4.0` declarations'
   `recipe_version` to `"0.5.0"`.
 
+### Added
+
+- Opt into `TimeFormat::concise()` (Python: `TimeFormat.concise()`) for
+  generated date and instant ticks. Share date and zone context in a measured
+  axis note, localize labels with a supported BCP 47 tag, and customize
+  ordinary, boundary and context patterns from years to fractional seconds.
+  Portable recipes retain the policy. Existing defaults and handwritten tick
+  labels are unchanged.
+
 ## 0.4.1 — 2026-12-10
 
 ### Fixed

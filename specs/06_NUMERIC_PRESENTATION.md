@@ -481,6 +481,72 @@ Retain actual combined strings for every reachable result, separately from
 actual paint membership. Later domain consequences select already prepared
 numeric/result context, not new font discovery or a new layout loop.
 
+## Generated Temporal Tick Labels
+
+`coordinates::TimeTicks` owns temporal positions and carries an optional
+`formatting::TimeFormat`. Omission keeps the automatic spelling. `pattern`
+applies one explicit pattern per tick (also the Python and recipe string
+shorthand). `concise` is opt-in for Gregorian dates and instants. It is a
+set formatter, independent of `NumericFormat` and `NumericLocale`. A Duration
+axis rejects concise formatting with an axis-specific error; automatic and
+explicit duration patterns remain available. Exact `x_ticks`/`y_ticks` take
+precedence in either setter order: retain authored strings verbatim, including
+empty labels, with no generated context.
+
+For instants, resolve the display zone before locating ticks: an explicit
+`TimeTicks` zone wins, otherwise inherit a single common explicit source zone,
+using UTC for mixed or missing zones. Calendar alignment and local field
+extraction use this zone; changing it can change calendar positions. Dates and
+durations reject zone overrides. Formatting consumes the ordered positions
+from `automatic`, `calendar`, `elapsed` or `function`. Callback positions must
+match the axis type, lie within the exact window and increase strictly. Use
+integer days or Unix nanoseconds, never rounded screen coordinates or a
+machine-local clock. Formatting cannot move fixed positions. Automatic density
+may depend on label size. An empty set has no note.
+
+Select one `TimeGranularity` for the set: `Year`, `Month`, `Day`, `Hour`,
+`Minute`, `Second` or `Subsecond` (lowercase keys in Python and recipes).
+The calendar unit sets a minimum precision, with Quarter mapped to Month and
+Week to Day. Without that hint a singleton starts at Day, other sets at Year.
+Retain any finer significant local fields across all positions. Built-in
+fractional labels use one precision sufficient for the entire set, up to nine
+digits. An ambiguous local instant carries its actual UTC offset, including
+when only one occurrence of a repeated wall time is in view.
+
+With `show_context` true (default), the built-in note takes shared leading
+date fields above the selected precision and the applicable display zone
+(clock ticks or a non-UTC zone). The first label supplies remaining fields.
+Subsequent labels restore changed fields at the first tick across a year,
+month or day boundary. With context disabled, the first built-in label
+supplies the required date and applicable zone. For daily dates from
+2024-02-28 through 2024-03-02, invariant labels are `02-28`, `29`, `03-01`,
+`02` with note `2024`; disabling the note changes the first to `2024-02-28`.
+
+Omitting `locale` selects invariant ISO-like text. Explicit BCP 47 tags are
+canonicalized and validated against bundled ICU4X Gregorian data, independently
+of host locale and display zone. Malformed or unsupported tags and incompatible
+calendar requests fail. In concise pattern overrides, `%b`, `%h`, `%B`, `%a`
+and `%A` use localized month and weekday names when a locale is set.
+
+Three sparse maps replace text by granularity using strftime-style patterns:
+
+- `formats` selects ordinary labels.
+- `zero_formats` takes precedence when a coarser field changes or the first
+  label needs higher date fields. It also applies to the first Year tick,
+  January for Month, day one for Day and a zero value of the selected clock
+  field for Hour through Subsecond. Without a boundary override, a label
+  that needs higher date fields uses built-in text; other boundaries may
+  use `formats`.
+- `context_formats` replaces the whole note using the first tick. An empty
+  pattern here alone disables the note for that granularity. `show_context`
+  false disables it for every granularity. Authors choose the fields retained
+  by their overrides.
+
+Portable recipes store the locator and its `zone` separately from `format`.
+The latter is a pattern string or a table with `kind = "concise"`, optional
+`locale`, `show_context` and the three optional maps. Preserve the policy,
+not a previous view's labels. Function locators are not portable.
+
 ## TickGeneration And Exact Ticks
 
 TickGeneration is opaque Clone/Debug/Default/PartialEq/Eq, not Copy. One private

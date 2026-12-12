@@ -134,6 +134,97 @@ An unlabeled category can still require text in an annotation or guide.
 {{#include ../../../../crates/lichtung-plot/examples/09_category_labels.rs:example}}
 ```
 
+### Concise date and time ticks
+
+Use `TimeTicks` to choose positions and `TimeFormat` to label them. Here two
+observations span leap day. Daily ticks include the intervening dates, and
+`concise()` puts the shared year `2024` in a separate axis note:
+`02-28`, `29`, `03-01`, `02`.
+
+```rust
+use lichtung_plot::{
+    coordinates::{CalendarUnit, TimeTicks},
+    data::{Date, DateValues},
+    formatting::TimeFormat,
+    output::Format,
+    NumericValues, Plot,
+};
+
+fn main() -> lichtung_plot::Result<()> {
+    let days = DateValues::ymd("day", [(2024, 2, 28), (2024, 3, 2)])?;
+    let ticks = TimeTicks::calendar(CalendarUnit::Day).format(TimeFormat::concise());
+    Plot::line(days, NumericValues::new("value", [1.0, 4.0]))
+        .x_limits(Date::new(2024, 2, 28)?, Date::new(2024, 3, 2)?)
+        .x_tick_generation(ticks)
+        .size(640, 360)
+        .save_with("days.svg", Format::svg())?;
+    Ok(())
+}
+```
+
+```python
+from datetime import date
+import lichtung_plot as lp
+from lichtung_plot.coordinates import TimeTicks
+from lichtung_plot.data import DateValues
+from lichtung_plot.formatting import TimeFormat
+
+days = [date(2024, 2, 28), date(2024, 3, 2)]
+ticks = TimeTicks.calendar("day", format=TimeFormat.concise())
+plot = lp.line(x=DateValues("day", days), y=[1.0, 4.0])
+plot.x_limits(*days).x_tick_generation(ticks).size(640, 360).save_with("days.svg", "svg")
+```
+
+**Reading the labels.** The first tick after a change restores the relevant
+year, month or day. For example, monthly ticks across New Year can read
+`2024-11`, `12`, `2025-01`, `02`. The axis reserves space for its note and
+exports it with the labels. To put the year on the first tick instead
+(`2024-02-28` above), use `TimeFormat::concise().show_context(false)` or
+`TimeFormat.concise(show_context=False)`.
+
+**Language and display zone.** Omit `locale` for invariant text. Try
+`TimeFormat::concise().locale("fr")?` or `TimeFormat.concise(locale="fr")`
+for `28 févr.` and `1 mars`. Supported BCP 47 tags such as `zh-CN` use
+bundled Gregorian data. Unsupported tags fail; the host locale is never used.
+Choose a font that covers the localized text.
+
+For `TimeValues`, the display zone controls calendar alignment and local
+labels. Override it on `TimeTicks` with `.zone(TimeZone::iana("America/New_York")?)?`
+in Rust or `zone=TimeZone.iana("America/New_York")` in Python (`TimeZone`
+comes from `data`). Otherwise a common explicit source zone is inherited;
+mixed or missing zones use UTC. Dates and durations reject zone overrides.
+Local input must resolve DST folds and gaps; naive datetimes are rejected.
+
+**Exact positions.** Use typed dates or instants, including on ndarray and
+Polars lines. Integers alone do not select a time axis. Projection uses exact
+integer differences. The formatter reads the ordered ticks from `automatic`,
+`calendar`, `elapsed` or `function` without shifting fixed positions. For
+example, a function returning both New York instants an hour apart during the
+2024-11-03 fall-back gives `01:30-04:00` and `01:30-05:00`. For fixed
+subsecond spacing use `elapsed`; built-in labels keep up to nine fractional
+digits, so instants one nanosecond apart stay distinct.
+
+**Custom patterns.** The seven `TimeGranularity` keys are `Year`, `Month`,
+`Day`, `Hour`, `Minute`, `Second` and `Subsecond` (lowercase in Python).
+Quarter steps use Month and week steps use Day. Finer local fields can
+increase the precision for the whole set. Override just the keys you need
+with strftime-style patterns:
+
+- `formats` controls ordinary labels, `zero_formats` boundary labels such
+  as the first day of a new month. For example, use
+  `.zero_formats([(TimeGranularity::Day, "%Y-%m-%d")])?` in Rust
+  (`formatting::TimeGranularity`) or `zero_formats={"day": "%Y-%m-%d"}`
+  in Python's `concise` call.
+- `context_formats` replaces the note using the first tick. An empty pattern
+  here turns off the note for that granularity. Include any fields needed
+  to interpret your custom labels.
+
+Omitting `format` keeps automatic labels. For a single repeated pattern use
+`TimeFormat::pattern("%Y-%m-%d")?` or Python's `format="%Y-%m-%d"`.
+Handwritten `x_ticks`/`y_ticks` labels stay verbatim and generate no note.
+For `DurationValues`, use automatic labels or a duration pattern such as
+`%H:%M:%S`; `concise` requires dates or instants.
+
 ### Numeric policy reference
 
 NumericFormat supports Decimal/Scientific/Engineering, General significant digits
@@ -192,10 +283,7 @@ Rust uses `point_alpha_label_format(f)` or
 `numeric_format(&f, NumericTarget::POINT_ALPHA_LABEL)?`. Clear the override
 with None, or hide the guide to keep the policy for later use.
 
-Temporal axes accept typed `DateValues`, `TimeValues` (with explicit `TimeZone`
-and DST fold/gap validation; naive datetimes are rejected), and `DurationValues`,
-projecting via exact integer differences and generating calendar, elapsed, or
-callback ticks via `TimeTicks`. Continuous axes support nonlinear `AxisScale`
+Continuous axes support nonlinear `AxisScale`
 variants (`linear`, `log`, `symlog`, `asinh`, `logit`, and non-portable
 `function`), visual reversal, open-interval `AxisInterval` breaks with spine
 slash indicators, `MinorTicks`, `Aspect` constraints, infinite reference lines

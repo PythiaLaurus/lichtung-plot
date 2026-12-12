@@ -116,6 +116,87 @@ stride 为一即 All。x／y 独立，并使用显式、按值或分面局部的
 {{#include ../../../../crates/lichtung-plot/examples/09_category_labels.rs:example}}
 ```
 
+### 简明日期与时间刻度
+
+用 `TimeTicks` 选位置，用 `TimeFormat` 写标签。下例只有两次观测，间隔中包含闰日。
+按日生成刻度时，中间的日期也会出现。`concise()` 把共同的年份 `2024` 单列为轴说明，
+四个标签依次为 `02-28`、`29`、`03-01`、`02`。
+
+```rust
+use lichtung_plot::{
+    coordinates::{CalendarUnit, TimeTicks},
+    data::{Date, DateValues},
+    formatting::TimeFormat,
+    output::Format,
+    NumericValues, Plot,
+};
+
+fn main() -> lichtung_plot::Result<()> {
+    let days = DateValues::ymd("day", [(2024, 2, 28), (2024, 3, 2)])?;
+    let ticks = TimeTicks::calendar(CalendarUnit::Day).format(TimeFormat::concise());
+    Plot::line(days, NumericValues::new("value", [1.0, 4.0]))
+        .x_limits(Date::new(2024, 2, 28)?, Date::new(2024, 3, 2)?)
+        .x_tick_generation(ticks)
+        .size(640, 360)
+        .save_with("days.svg", Format::svg())?;
+    Ok(())
+}
+```
+
+```python
+from datetime import date
+import lichtung_plot as lp
+from lichtung_plot.coordinates import TimeTicks
+from lichtung_plot.data import DateValues
+from lichtung_plot.formatting import TimeFormat
+
+days = [date(2024, 2, 28), date(2024, 3, 2)]
+ticks = TimeTicks.calendar("day", format=TimeFormat.concise())
+plot = lp.line(x=DateValues("day", days), y=[1.0, 4.0])
+plot.x_limits(*days).x_tick_generation(ticks).size(640, 360).save_with("days.svg", "svg")
+```
+
+**怎样读标签。** 跨年、跨月或跨日后，第一个刻度会补出相应的年、月或日。
+例如跨年的月刻度可以是 `2024-11`、`12`、`2025-01`、`02`。坐标轴会为说明留出空间，
+导出时也会保留它。若希望年份写在首个刻度上（上例变为 `2024-02-28`），可用
+`TimeFormat::concise().show_context(false)` 或 `TimeFormat.concise(show_context=False)`。
+
+**语言与显示时区。** 省略 `locale` 时使用固定的数字格式。改用
+`TimeFormat::concise().locale("fr")?` 或 `TimeFormat.concise(locale="fr")`，
+可看到 `28 févr.` 和 `1 mars`。`zh-CN` 等受支持的 BCP 47 标签使用内置公历数据；
+不支持的标签会报错，不读取系统 locale。所选字体需覆盖本地化后的文字。
+
+对于 `TimeValues`，显示时区决定日历刻度如何对齐，也决定标签上的本地时间。
+在 `TimeTicks` 上，Rust 可用 `.zone(TimeZone::iana("America/New_York")?)?`，
+Python 可用 `zone=TimeZone.iana("America/New_York")`（`TimeZone` 来自 `data`）。
+省略时继承所有瞬间共同的显式来源时区；时区混用或缺失时用 UTC。
+日期轴和时长轴不接受时区覆盖。输入本地时间时会校验夏令时折叠和跳空，
+不接受无时区的日期时间。
+
+**精确位置。** 使用带类型的日期或瞬间，ndarray 和 Polars 折线图也一样。
+单凭整数不会推断时间轴。投影使用精确整数差。格式器读取 `automatic`、`calendar`、
+`elapsed` 或 `function` 生成的有序刻度，不移动指定位置。例如，回调若返回纽约
+2024-11-03 时钟回拨时相隔一小时的两个瞬间，标签会分别显示 `01:30-04:00` 和
+`01:30-05:00`。固定的亚秒间距用 `elapsed`；内置标签最多保留九位小数，
+相差一纳秒的瞬间也能区分。
+
+**自定义格式。** `TimeGranularity` 的七种粒度是 `Year`、`Month`、`Day`、`Hour`、
+`Minute`、`Second` 和 `Subsecond`（Python 用对应的小写字符串）。按季度定位用月粒度，
+按周定位用日粒度。实际本地时间若有更细的字段，整组刻度会采用更高精度。
+只需用 strftime 风格的模式覆盖所需粒度：
+
+- `formats` 控制普通标签，`zero_formats` 控制月初等边界标签。例如 Rust 可用
+  `.zero_formats([(TimeGranularity::Day, "%Y-%m-%d")])?`
+  （从 `formatting` 导入 `TimeGranularity`），Python 则给 `concise` 传入
+  `zero_formats={"day": "%Y-%m-%d"}`。
+- `context_formats` 用首个刻度生成整条替代说明。这里的空模式会关闭该粒度的说明。
+  自定义模式时，请保留读懂标签所需的字段。
+
+省略 `format` 仍使用自动标签。若每个刻度都要用同一模式，Rust 可用
+`TimeFormat::pattern("%Y-%m-%d")?`，Python 可用 `format="%Y-%m-%d"`。
+`x_ticks`／`y_ticks` 的手写标签逐字保留，不生成说明。`DurationValues` 时长轴请用
+自动标签或 `%H:%M:%S` 等时长模式；`concise` 只适用于日期或瞬间。
+
 ### 数值策略参考
 
 NumericFormat 支持 Decimal／Scientific／Engineering、有效数字 General，以及
@@ -166,9 +247,7 @@ Rust 使用 `point_alpha_label_format(f)` 或
 `numeric_format(&f, NumericTarget::POINT_ALPHA_LABEL)?`。None 撤销格式覆盖，
 隐藏图例则保留格式供之后使用。
 
-时间轴接受带类型的 `DateValues`、`TimeValues`（显式 `TimeZone` 并校验 DST 折叠／跳空，
-拒绝无时区时间）与 `DurationValues`，以精确整数差投影并通过 `TimeTicks` 生成日历、时长
-或回调刻度。连续轴支持非线性 `AxisScale`（`linear`、`log`、`symlog`、`asinh`、`logit`
+连续轴支持非线性 `AxisScale`（`linear`、`log`、`symlog`、`asinh`、`logit`
 及不可移植 `function`）、视觉反转、带轴脊斜杠的开区间 `AxisInterval` 断轴、`MinorTicks`、
 `Aspect` 纵横比、无限参考线／参考带（`GuideSpec::line`／`x_band`／`y_band`，区分 `data`
 与 `projected` 空间）、换算型与独立型 `SecondaryAxis`、自定义二维 `Coordinates`、叠加

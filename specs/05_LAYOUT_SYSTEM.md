@@ -688,6 +688,15 @@ actual gutters return to root feedback. Parallel-fitting source with larger gutt
 is provisional, not permission to coarsen on stale input. Source/format policies
 and exact precedence are owned by numeric presentation.
 
+For generated temporal ticks, the axis owns the context note separately from
+its title and `NumericExplanation`. Intrinsic probes do not call a custom time
+locator. Admit the actual labels and note for font selection before measuring
+them. A visible note uses tick-label typography and reserves its own space
+outside the primary axis title and labels. Hiding the axis tick labels also
+hides their note. Recompute context with the selected tick set during layout
+feedback; retain the final text and placement for capture and export. Replaying
+an `Output` neither locates ticks nor formats them again.
+
 Categorical axes retain every semantic tick/label and one independent label-eligibility
 policy. At span S/count n, equal band
 edges are exact nearest-even S*i/n, centers S*(2i+1)/(2n), including origin. Native
