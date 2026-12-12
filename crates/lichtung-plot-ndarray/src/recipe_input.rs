@@ -4,8 +4,8 @@
 use ndarray::{ArrayView1, ArrayView2, ArrayView3, Axis};
 
 use crate::{
-    binding::ArrayElement,
-    data::RawKeyValues,
+    binding::{ArrayElement, LabelInput},
+    data::{LabelValues, RawKeyValues},
     recipe::{BindingColumnType, BindingField, BindingInput, BindingObject},
     Error, Result,
 };
@@ -18,6 +18,13 @@ fn native_error(error: crate::AdapterError) -> Error {
     match error {
         crate::AdapterError::Native(error) => error,
         error => Error::Data(error.to_string().into()),
+    }
+}
+
+pub(crate) fn labels<'a>(input: impl LabelInput) -> Result<BindingObject<'a>> {
+    match input.bind_labels(None, None).map_err(native_error)? {
+        LabelValues::Text(values) => Ok(BindingObject::text_values(values)),
+        LabelValues::Strings(values) => Ok(BindingObject::category(values)),
     }
 }
 

@@ -45,7 +45,8 @@ fn selected_labels_keep_original_field_and_report_failures_before_rebinding(
     let short = Column::new("short".into(), ["x"]);
     assert!(matches!(plot.clone().labels_at(&short, options.clone()),
         Err(AdapterError::Length {name, expected: 2, actual: 1, ..}) if name == "short"));
-    let role = plot.labels_at("eq", options)?.data(DataRole::Labels)?;
+    let plot = plot.labels_at("eq", options)?;
+    let role = plot.data(DataRole::Labels)?;
     assert_eq!(
         role.info().selector(),
         Some(&BindingSelector::Key("eq".into()))
@@ -53,6 +54,25 @@ fn selected_labels_keep_original_field_and_report_failures_before_rebinding(
     assert_eq!(
         role.category()?.iter().collect::<Vec<_>>(),
         [Some("x_2"), None]
+    );
+
+    let replacement = DataFrame::new_infer_height(vec![
+        Column::new("eq".into(), [None, Some("y_3")]),
+        Column::new("x".into(), [4., 5.]),
+        Column::new("y".into(), [2., 1.]),
+    ])
+    .unwrap();
+    let recipe = plot.get_recipe()?;
+    let lichtung_plot_polars::recipe::RecipeFigure::Scatter(rebuilt) =
+        recipe.build_with([("data", &replacement)])?
+    else {
+        panic!("expected scatter");
+    };
+    let labels = rebuilt.data(DataRole::Labels)?;
+    assert_eq!(labels.info().selector(), role.info().selector());
+    assert_eq!(
+        labels.category()?.iter().collect::<Vec<_>>(),
+        [None, Some("y_3")]
     );
     Ok(())
 }

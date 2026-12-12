@@ -53,6 +53,16 @@ also accept `data::TextValues`; existing Text trees are never reparsed.
 Read `data::DataRole::Labels` on the owning layer for the original values.
 A supplemental point layer resolves fields and counts rows in its own source.
 
+A Full recipe keeps the label request and selector. To replace a Polars
+table, call `recipe.build_with([("data", &replacement)])?` with the original
+string field names. For a native text binding, use `data::TextValues` or
+bind an ndarray view, for example
+`bindings.bind("labels_at", (words.view(), present.view()))?`. Both views
+follow their own logical strides. A Polars string field supplies `category`,
+not `text_values`. Check `recipe.bindings()` for the actual name: direct
+point-layer labels normally use `points_labels_at` and align with `points_x`
+and `points_y`, independently of the Line.
+
 <a id="text-options"></a>
 ### Text policies and ownership
 

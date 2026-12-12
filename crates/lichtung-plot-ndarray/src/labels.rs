@@ -53,8 +53,21 @@ native_labels!(
 use crate::Text;
 use ndarray::ArrayView1;
 
+macro_rules! recipe_view {
+    ($view:ty) => {
+        impl crate::recipe::BindingInput<crate::NdarrayBinding> for $view {
+            fn binding_object(&self) -> crate::Result<crate::recipe::BindingObject<'_>> {
+                crate::recipe_input::labels(*self)
+            }
+        }
+    };
+}
+
 macro_rules! text_views {
     ($($ty:ty),+) => {$(
+        recipe_view!(ArrayView1<'_, $ty>);
+        recipe_view!((ArrayView1<'_, $ty>, ArrayView1<'_, bool>));
+
         impl LabelInput for ArrayView1<'_, $ty> {
             fn bind_labels(self, _: Option<&dyn crate::binding::ArraySource>, _: Option<&DataSourceRef>) -> BindingResult<LabelValues> {
                 Ok(self.iter().into_label_values()?)

@@ -78,6 +78,32 @@ fn reversed_label_views_capture_native_trees_and_independent_validity() -> Resul
     assert_eq!(values.get(1), Some(None));
     assert_eq!(values.get(2), Some(Some(&Text::new(""))));
     assert_eq!(role.source_rows().unwrap().get(0), Some(17));
+
+    let recipe = plot.get_recipe()?;
+    let rebuilt = {
+        use lichtung_plot_ndarray::recipe::{Bindings, RecipeFigure};
+        let empty = Text::new("");
+        let text = array![Some(&empty), None, Some(&term), None, Some(&term)];
+        let mask = array![true, false, true];
+        let ids = array![29, 17, 4];
+        let registry = Bindings::new()
+            .bind("data", xy.view())?
+            .bind("source_rows", ids.view())?
+            .bind("labels_at", (text.slice(s![..;-2]), mask.view()))?;
+        let RecipeFigure::Scatter(rebuilt) = recipe.build_with(&registry)? else {
+            panic!("expected scatter");
+        };
+        rebuilt
+    };
+    let labels = rebuilt.data(DataRole::Labels)?;
+    let DataPayload::TextValues(values) = labels.value() else {
+        panic!("rebuilt labels lost their native trees");
+    };
+    assert_eq!(
+        values.iter().collect::<Vec<_>>(),
+        [Some(&term), None, Some(&Text::new(""))]
+    );
+    assert_eq!(labels.source_rows().unwrap().get(0), Some(29));
     Ok(())
 }
 

@@ -48,6 +48,13 @@ Polars 可写 `plot.labels_at("equation", PointLabels::default().syntax(TextSynt
 两适配器也接受 `data::TextValues`，已有 Text 树不会被重新解析。
 从所属图层的 `data::DataRole::Labels` 读取原值。附加点层只在自己的数据源中查列并校验行数。
 
+Full 配方保留标签设置与选择器。要换绑 Polars 表，用保留原字符串字段名的新表调用
+`recipe.build_with([("data", &replacement)])?`。原生文字绑定可传 `data::TextValues`，
+也可绑定 ndarray 视图，例如 `bindings.bind("labels_at", (words.view(), present.view()))?`。
+文字和有效位各按自己的逻辑步长读取。Polars 字符串列提供 `category`，不能替代
+`text_values`。实际绑定名以 `recipe.bindings()` 为准。附加点层的直接标签通常名为
+`points_labels_at`，与 `points_x`、`points_y` 对齐，独立于主折线。
+
 <a id="text-options"></a>
 ### 文本策略与归属
 
