@@ -125,18 +125,16 @@ impl Parser {
         }
         self.complete()?;
         self.tree.root = match &self.frame.end {
-            End::Top => {
-                if self.frame.items.is_empty() {
-                    return Err(self.error(self.pos, "empty formula"));
-                }
-                self.row(0, self.pos)?
-            }
+            End::Top => self.row(0, self.pos)?,
             End::Table(table) if table.name.is_empty() => self.finish_table(self.pos)?,
             End::Fence(_) => return Err(self.error(self.frame.start, "missing \\right")),
             End::Index => return Err(self.error(self.frame.start, "missing ] in root index")),
             End::Group => return Err(self.error(self.frame.start, "unclosed math group")),
             End::Table(_) => return Err(self.error(self.frame.start, "unclosed math environment")),
         };
+        if !self.tree.nodes[self.tree.root].has_operand {
+            return Err(self.tree.error(0..self.tree.source.len(), "empty formula"));
+        }
         self.tree.nodes[self.tree.root].span = 0..self.tree.source.len();
         operation::checkpoint()?;
         Ok(self.tree)
@@ -232,10 +230,10 @@ impl Parser {
 
     fn close_index(&mut self, at: usize) -> Result<()> {
         self.complete()?;
-        if self.frame.items.is_empty() {
+        let index = self.row(self.frame.cell_start, at)?;
+        if !self.tree.nodes[index].has_operand {
             return Err(self.error(at, "empty root index"));
         }
-        let index = self.row(self.frame.cell_start, at)?;
         let start = self.frame.start;
         self.frame = self.parents.pop().unwrap();
         self.expect(start, Op::Radical(Some(index)))
@@ -253,9 +251,9 @@ impl Parser {
     fn feed(&mut self, mut id: Id) -> Result<()> {
         while let Some((start, op)) = self.frame.pending.pop() {
             operation::check()?;
-            if matches!(&self.tree.nodes[id].kind, Kind::Row(items) if items.is_empty())
-                && !matches!(op, Op::Prescript(Pair { lower: None, .. }))
-            {
+            let optional_slot = matches!(op, Op::Prescript(Pair { lower: None, .. }))
+                && matches!(&self.tree.nodes[id].kind, Kind::Row(items) if items.is_empty());
+            if !self.tree.nodes[id].has_operand && !optional_slot {
                 return Err(self.error(start, "empty math operand"));
             }
             let kind = match op {
@@ -303,8 +301,8 @@ impl Parser {
                         left.lower = Some(id);
                         return self.expect(start, Op::Prescript(left));
                     }
-                    left.upper = left.upper.filter(|&i| !matches!(&self.tree.nodes[i].kind, Kind::Row(items) if items.is_empty()));
-                    left.lower = left.lower.filter(|&i| !matches!(&self.tree.nodes[i].kind, Kind::Row(items) if items.is_empty()));
+                    left.upper = left.upper.filter(|&i| self.tree.nodes[i].has_operand);
+                    left.lower = left.lower.filter(|&i| self.tree.nodes[i].has_operand);
                     if left == Pair::default() {
                         return Err(self.error(start, "prescript requires at least one script"));
                     }
@@ -333,10 +331,7 @@ impl Parser {
 
     fn push_item(&mut self, id: Id) -> Result<()> {
         if self.frame.awaiting_base {
-            if matches!(
-                self.tree.nodes[id].kind,
-                Kind::Style(_) | Kind::Space(_) | Kind::AllowBreak | Kind::Middle(_)
-            ) {
+            if !self.tree.nodes[id].script_base() {
                 return Err(self.error(self.tree.nodes[id].tokens.start, "expected a script base"));
             }
             self.frame.awaiting_base = false;
@@ -409,10 +404,7 @@ impl Parser {
             self.frame.awaiting_base = true;
         } else if let Some(&base) = self.frame.items.last() {
             let node = &self.tree.nodes[base];
-            if matches!(
-                node.kind,
-                Kind::Style(_) | Kind::AllowBreak | Kind::Space(_) | Kind::Middle(_)
-            ) {
+            if !node.script_base() {
                 return Err(self.error(start, "script requires a base"));
             }
             origin = node.tokens.start;
@@ -697,12 +689,16 @@ impl Parser {
             return Err(self.error(start, "expected matching \\left"));
         };
         self.complete()?;
-        if self.frame.items.is_empty()
-            || self
-                .frame
-                .items
-                .last()
-                .is_some_and(|&i| matches!(self.tree.nodes[i].kind, Kind::Middle(_)))
+        // A bare middle opens a new segment. A scripted visible middle is
+        // itself an evaluation point and may finish the fenced expression.
+        if !self
+            .frame
+            .items
+            .iter()
+            .rev()
+            .map(|&id| &self.tree.nodes[id])
+            .take_while(|node| !matches!(node.kind, Kind::Middle(_)))
+            .any(|node| node.has_operand)
         {
             return Err(self.error(start, "empty delimiter segment"));
         }

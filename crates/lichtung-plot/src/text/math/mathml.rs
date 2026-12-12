@@ -164,6 +164,9 @@ pub(crate) fn parse_mathml(source: impl Into<std::sync::Arc<str>>) -> Result<For
             "expected one MathML expression",
         ));
     };
+    if !tree.nodes[id].has_operand {
+        return Err(error(source, root.range(), "empty MathML expression"));
+    }
     tree.root = id;
     operation::checkpoint()?;
     Ok(tree)
@@ -319,6 +322,20 @@ fn container(
             ));
         }
     }
+    // Fixed-arity elements require an operand in each slot. In contrast,
+    // msqrt has one inferred row and mtd may be an authored empty cell.
+    if matches!(
+        name,
+        "mfrac" | "mroot" | "msub" | "msup" | "msubsup" | "munder" | "mover" | "munderover"
+    ) {
+        if let Some(empty) = children
+            .iter()
+            .map(|&id| &tree.nodes[id])
+            .find(|n| !n.has_operand)
+        {
+            return Err(error(source, empty.span.clone(), "empty MathML operand"));
+        }
+    }
     let kind = match (name, children.as_slice()) {
         ("mtd", _) | ("math" | "mrow", [_, ..]) => Kind::Row(children),
         ("mtr", [_, ..]) => return Ok(Part::Row(children)),
@@ -335,6 +352,9 @@ fn container(
         },
         ("msqrt", [_, ..]) => {
             let body = tree.add(Kind::Row(children), node.range(), 0..0)?;
+            if !tree.nodes[body].has_operand {
+                return Err(error(source, node.range(), "empty MathML radicand"));
+            }
             Kind::Radical { index: None, body }
         }
         ("mroot", &[body, index]) => Kind::Radical {

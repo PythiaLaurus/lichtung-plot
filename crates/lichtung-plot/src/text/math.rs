@@ -71,6 +71,19 @@ pub(crate) struct Node {
     /// for MathML atoms. XML containers use their element span directly.
     pub(crate) tokens: Range<usize>,
     pub(crate) kind: Kind,
+    // Syntactic content, independent of ink or advance. Fold once while
+    // reducing children so validating deep groups never revisits subtrees.
+    has_operand: bool,
+}
+
+impl Node {
+    fn script_base(&self) -> bool {
+        match self.kind {
+            Kind::Middle(delimiter) => delimiter.is_some(),
+            Kind::Space(_) => false,
+            _ => self.has_operand,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -252,7 +265,37 @@ impl Formula {
 
     fn add(&mut self, kind: Kind, span: Span, tokens: Range<usize>) -> Result<Id> {
         let id = self.nodes.len();
-        push(&mut self.nodes, Node { span, tokens, kind })?;
+        let has_operand = match &kind {
+            Kind::Style(_) | Kind::AllowBreak | Kind::Middle(_) => false,
+            Kind::Atom { text, .. } => !text.is_empty(),
+            Kind::Row(items) => items.iter().any(|&i| self.nodes[i].has_operand),
+            Kind::Alphabet { body, .. } => self.nodes[*body].has_operand,
+            Kind::Grid(grid) => {
+                matches!(
+                    grid.environment,
+                    Environment::Matrix
+                        | Environment::SmallMatrix
+                        | Environment::Array
+                        | Environment::Cases
+                ) || grid
+                    .rows
+                    .iter()
+                    .flatten()
+                    .any(|&i| self.nodes[i].has_operand)
+            }
+            // Explicit space, phantom and lap all have layout semantics.
+            // The grammars validate required children before construction.
+            _ => true,
+        };
+        push(
+            &mut self.nodes,
+            Node {
+                span,
+                tokens,
+                kind,
+                has_operand,
+            },
+        )?;
         Ok(id)
     }
 
