@@ -3,6 +3,9 @@
 mod asset;
 mod composite;
 mod fixed;
+mod formula;
+pub use formula::FormulaBox;
+pub(crate) use formula::PreparedImage;
 mod ink;
 mod placement;
 mod plan;

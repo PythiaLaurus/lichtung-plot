@@ -1989,6 +1989,26 @@ impl PickSceneBuilder {
         });
     }
 
+    fn text_image(
+        &mut self,
+        image: &crate::render::primitives::CanonicalImage,
+        rotation: kurbo::Affine,
+    ) -> Result<()> {
+        let rect = canonical_box_to_krect(image.viewport);
+        let transform = rotation * kurbo::Affine::translate((rect.x0, rect.y0));
+        let [xx, yx, xy, yy, dx, dy] = transform.as_coeffs();
+        self.draw_inline_image(&CanonicalInlineImage {
+            data_uri: image.graphic.content.href(true)?.to_owned(),
+            x: 0.,
+            y: 0.,
+            width: rect.width(),
+            height: rect.height(),
+            pixelated: false,
+            transform: Some(Affine2D::matrix(xx, yx, xy, yy, dx, dy)?),
+            deferred: None,
+        })
+    }
+
     fn emit_planned_text(&mut self, canonical: &CanonicalPlannedText) -> Result<()> {
         let payload = &canonical.0;
         if payload.suppressed {
@@ -2020,8 +2040,12 @@ impl PickSceneBuilder {
             // The canonical stream interleaves prose, mathematical fragments
             // and rules. All are owned by the same point/element, but can
             // have independent paint, size and visibility.
+            let mut images = geometry.images.iter().peekable();
             let mut rules = geometry.rules.iter().peekable();
             for index in 0..=geometry.runs.len() {
+                while let Some(image) = images.next_if(|i| i.before_run == index) {
+                    self.text_image(image, rotation)?;
+                }
                 while let Some(rule) = rules.next_if(|r| r.before_run == index) {
                     crate::operation::check()?;
                     let rect = canonical_box_to_krect(rule.bounds);

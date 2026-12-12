@@ -38,7 +38,7 @@ impl CanonicalTextRun {
         }
     }
 
-    fn reading_key(&self, line: &TextLinePlan) -> (u32, usize, usize) {
+    pub(crate) fn reading_key(&self, line: &TextLinePlan) -> (u32, usize, usize) {
         match self.source {
             Source::Prose(i) => (line.runs[i].source_span.start_byte, 0, 0),
             Source::Object(i, j) => (
@@ -58,7 +58,18 @@ pub(crate) struct CanonicalRule {
 }
 
 #[derive(Debug, PartialEq)]
+pub(crate) struct CanonicalImage {
+    pub(crate) before_run: usize,
+    pub(crate) viewport: CanonicalBox,
+    pub(crate) support: Option<CanonicalBox>,
+    pub(crate) graphic: std::sync::Arc<crate::layout::text::inline::boxes::Graphic>,
+    pub(crate) reading: (u32, usize, usize),
+}
+
+#[derive(Debug, PartialEq)]
 pub(crate) struct CanonicalTextLine {
+    pub(crate) images: Vec<CanonicalImage>,
+    pub(crate) image_order: Vec<usize>,
     pub(crate) origin: CanonicalPoint,
     pub(crate) runs: Vec<CanonicalTextRun>,
     pub(crate) rules: Vec<CanonicalRule>,
@@ -106,8 +117,13 @@ impl CanonicalTextLine {
         let rule_count = line.objects.iter().try_fold(rule_count, |count, obj| {
             count.checked_add(obj.rules.len()).ok_or_else(overflow)
         })?;
+        let images = line.objects.iter().try_fold(0usize, |n, o| {
+            n.checked_add(o.images.len()).ok_or_else(overflow)
+        })?;
         let mut result = Self {
             origin,
+            images: storage(images, stage.as_deref_mut(), "prepared text images")?,
+            image_order: storage(images, stage.as_deref_mut(), "text image order")?,
             runs: storage(count, stage.as_deref_mut(), "prepared text runs")?,
             rules: storage(rule_count, stage.as_deref_mut(), "prepared text rules")?,
             order: storage(count, stage.as_deref_mut(), "prepared text run order")?,
@@ -121,6 +137,15 @@ impl CanonicalTextLine {
         let mut objects = line.objects.iter().enumerate().peekable();
         for i in 0..=line.runs.len() {
             while let Some((index, object)) = objects.next_if(|(_, obj)| obj.before_run == i) {
+                for image in &object.images {
+                    result.images.push(CanonicalImage {
+                        before_run: result.runs.len() + image.before_run,
+                        viewport: result.bounds(image.viewport)?,
+                        support: image.support.map(|b| result.bounds(b)).transpose()?,
+                        graphic: image.graphic.clone(),
+                        reading: (object.span.start_byte, image.reading, 0),
+                    });
+                }
                 let mut rules = object.rules.iter().peekable();
                 for j in 0..=object.runs.len() {
                     while let Some(rule) = rules.next_if(|r| r.before_run == j) {
@@ -140,6 +165,10 @@ impl CanonicalTextLine {
                 result.run(run, Source::Prose(i), style, stage.as_deref_mut())?;
             }
         }
+        result.image_order.extend(0..images);
+        result
+            .image_order
+            .sort_unstable_by_key(|&i| result.images[i].reading);
         result.order.extend(0..count);
         result
             .order
@@ -156,23 +185,23 @@ impl CanonicalTextLine {
 
     fn rule(&mut self, bounds: TextInkBounds, paint: Color) -> Result<(), Error> {
         crate::operation::check()?;
-        let start = self.point(bounds.left, bounds.top)?;
-        self.point(bounds.right, bounds.bottom)?;
         self.rules.push(CanonicalRule {
             before_run: self.runs.len(),
             paint,
-            bounds: CanonicalBox {
-                x: start.x,
-                y: start.y,
-                width: Coord::from_quanta(
-                    bounds.right.checked_sub(bounds.left).ok_or_else(overflow)?,
-                ),
-                height: Coord::from_quanta(
-                    bounds.top.checked_sub(bounds.bottom).ok_or_else(overflow)?,
-                ),
-            },
+            bounds: self.bounds(bounds)?,
         });
         Ok(())
+    }
+
+    fn bounds(&self, bounds: TextInkBounds) -> Result<CanonicalBox, Error> {
+        let start = self.point(bounds.left, bounds.top)?;
+        self.point(bounds.right, bounds.bottom)?;
+        Ok(CanonicalBox {
+            x: start.x,
+            y: start.y,
+            width: Coord::from_quanta(bounds.right.checked_sub(bounds.left).ok_or_else(overflow)?),
+            height: Coord::from_quanta(bounds.top.checked_sub(bounds.bottom).ok_or_else(overflow)?),
+        })
     }
 
     fn run(

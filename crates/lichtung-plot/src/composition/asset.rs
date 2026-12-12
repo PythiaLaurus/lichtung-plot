@@ -280,6 +280,38 @@ impl ImageAsset {
         }
     }
 
+    /// When a page clip cuts a rotated image, its inverse need not be a
+    /// rectangle. Clip the actual support on the page, not its local envelope.
+    pub(super) fn projected_ink(
+        &self,
+        source: crate::layout::Rect,
+        placement: kurbo::Affine,
+        clip: crate::layout::Rect,
+        view: &AssetView,
+    ) -> Result<crate::layout::InkExtent> {
+        use crate::layout::InkExtent;
+        use crate::render::ink::{geometry::rectangle, projected_svg_ink};
+        match &*self.0 {
+            Asset::Png { bytes, metadata } => match metadata.coverage {
+                png::Coverage::Empty => Ok(InkExtent::Empty),
+                png::Coverage::Full => rectangle(source, placement, clip),
+                png::Coverage::Partial => super::ink::png_support(
+                    &png::decode(bytes, false)?,
+                    source,
+                    source,
+                    super::ImageRendering::Auto,
+                    |r| rectangle(r, placement, clip),
+                ),
+            },
+            Asset::Svg(_) => {
+                let (_, bytes) = read_data_uri(view.href(true)?)?;
+                let svg = std::str::from_utf8(&bytes)
+                    .map_err(|error| Error::Render(format!("retained SVG: {error}").into()))?;
+                projected_svg_ink(svg, source, placement, clip)
+            }
+        }
+    }
+
     pub(super) fn known_empty(&self) -> bool {
         matches!(&*self.0, Asset::Png { metadata, .. } if metadata.coverage == png::Coverage::Empty)
     }

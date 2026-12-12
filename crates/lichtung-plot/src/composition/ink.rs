@@ -34,6 +34,20 @@ pub(super) fn png_ink(
     let height = f64::from(samples.height);
     let source = Rect::new(0., 0., width, height)?;
     let clip = map_rect(clip, object, source)?;
+    let result = png_support(samples, source, clip, rendering, |b| {
+        Ok(InkExtent::Bounds(b))
+    })?;
+    map_ink(result, source, object)
+}
+
+pub(super) fn png_support(
+    samples: &super::PngSamples,
+    source: Rect,
+    clip: Rect,
+    rendering: ImageRendering,
+    project: impl Fn(Rect) -> Result<InkExtent>,
+) -> Result<InkExtent> {
+    let (width, height) = (source.width(), source.height());
     let margin = if rendering == ImageRendering::CrispEdges {
         0.
     } else {
@@ -61,11 +75,11 @@ pub(super) fn png_ink(
             let right = (x + 1. + margin).min(width);
             let support = Rect::new(left, top, right - left, bottom - top)?;
             if let Some(bounds) = support.intersection(clip) {
-                result = result.union(InkExtent::Bounds(bounds));
+                result = result.union(project(bounds)?);
             }
         }
     }
-    map_ink(result, source, object)
+    Ok(result)
 }
 
 pub(super) fn svg_ink(source: &str, viewport: Rect, clip: Rect) -> Result<InkExtent> {

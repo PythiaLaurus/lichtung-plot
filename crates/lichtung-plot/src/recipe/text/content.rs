@@ -147,6 +147,11 @@ impl Text {
         let mut pending = vec![self.parts().iter()];
         while let Some(siblings) = pending.last_mut() {
             if let Some(run) = siblings.next() {
+                if matches!(run, TextRun::Formula(_)) {
+                    return Err(invalid(format!(
+                        "{role}: recipes do not support FormulaBox assets"
+                    )));
+                }
                 if !run.children().is_empty() {
                     if pending.len() == crate::recipe::TOML_INLINE_LIMIT {
                         return Err(invalid(format!(
@@ -283,6 +288,7 @@ fn encode_run(run: &TextRun) -> Value {
         TextRun::Plain(_) => {
             fields.insert("plain", run.get_source().expect("literal source").into());
         }
+        TextRun::Formula(_) => unreachable!("validated recipe text"),
         TextRun::Math(_) => formula::encode(run, &mut fields),
         TextRun::Span(_) => {
             fields.insert("span", encode_runs(run.children()));

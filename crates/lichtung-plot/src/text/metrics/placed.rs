@@ -52,6 +52,7 @@ impl TextMetrics {
                 local.logical.height(),
             )?;
             include(&mut metrics.page_logical, project(logical, rotation)?);
+            ink.images(&placed.images, rotation, clip)?;
             for rule in &placed.rules {
                 if rule.paint.get_alpha() > 0. {
                     let rect = Rect::from_canonical(rule.bounds)?;
@@ -137,6 +138,25 @@ struct PageInk {
 }
 
 impl PageInk {
+    fn images(
+        &mut self,
+        images: &[crate::render::primitives::CanonicalImage],
+        rotation: Affine,
+        clip: Option<Rect>,
+    ) -> Result<()> {
+        for image in images {
+            if let Some(support) = image.support {
+                let bounds = project(Rect::from_canonical(support)?, rotation)?;
+                self.add(bounds, clip, |clip| {
+                    let viewport = Rect::from_canonical(image.viewport)?;
+                    let transform = rotation * Affine::translate((viewport.left(), viewport.top()));
+                    image.graphic.content.projected_ink(transform, clip)
+                })?;
+            }
+        }
+        Ok(())
+    }
+
     fn apply_scopes(
         &mut self,
         scopes: &[&ScopeKind],

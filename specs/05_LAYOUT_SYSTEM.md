@@ -344,6 +344,33 @@ includes whitespace; block width is the widest ink span. Empty text has a
 line; hidden text has none and neither baseline. Standalone measurements do
 not establish the placed geometry of an output.
 
+### Fixed Inline Formula Graphics
+
+`FormulaBox::from_asset(asset, baseline)` uses the captured `ImageAsset`'s
+reliable intrinsic size, with the baseline in CSS pixels down from its top
+and within its height. A `viewBox` alone supplies no length. Use
+`from_asset_with_width(asset, baseline, width)` or
+`from_asset_with_height(asset, baseline, height)` to infer the missing side
+from a reliable ratio. The pen starts at the left and advances by the width.
+
+`FormulaBox::with_metrics(asset, advance, ascent, descent, viewport)` accepts
+finite nonnegative logical metrics and an independent positive `Rect` in CSS
+pixels from the baseline pen, right and down. The whole asset fills that
+viewport. A negative bearing, tail space, empty ink and overhanging ink are
+distinct. Apply inherited offsets and line alignment to the actual pen;
+advance, nominal metrics and viewport never scale with font fit or script
+level. Treat the object as one indivisible neutral unit in paragraph breaking
+and bidi. Its actual support and any decorations enter the common line
+extents. Neither the analysis placeholder nor the image is a native glyph.
+
+Prepare the image in the reached inline program. Freeze its source viewport,
+device representations, position, logical order and clipping with the selected
+line. Use image alpha and vector support for ink, including at a clip boundary.
+For unsupported effects a conservative viewport may reserve space, but a
+metrics query that cannot establish ink must diagnose uncertainty. Preserve,
+outline and raster capability failures belong to the requesting device.
+Publication and metric readback never reopen the asset or re-enter text layout.
+
 ### Placed Text Metrics
 
 `Output::text_metrics` accepts a `TextTarget` or an actual text element
@@ -430,12 +457,12 @@ choices. A missing row has no placement, while a hidden row has zero lines.
   line origin and the command's rotation about its canonical center.
 - `page_logical_bounds()` encloses the transformed logical boxes of individual
   lines. `page_ink_bounds()` encloses transformed nontransparent glyph ink
-  boxes and painted rules, including inline decorations. Both precede clips.
+  boxes, inline image support and painted rules, including decorations. Both precede clips.
 - `visible_bounds()` applies the actual text clip, enclosing clip and opacity
   scopes and native viewport to individual painted pieces before union,
   without subtracting later objects.
   Retain the outward ink boxes of wholly included glyphs. For partial overlap
-  use the clipped frozen glyph fill or rule polygon; an intersection with a
+  use the clipped frozen glyph fill, image support or rule polygon; an intersection with a
   bounding box alone does not prove visible ink. An indeterminate clipped
   extent is a query error.
 

@@ -561,3 +561,36 @@ fn nested_static_photographs_are_decoded_from_sealed_resources() {
         [0, 0, 255, 255]
     );
 }
+
+#[test]
+fn inline_png_tick_uses_alpha_support_and_keeps_a_sourceless_label() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisRef, output::Format, FormulaBox, Text, TextRun, TextTarget,
+    };
+    let mut samples = [0; 20];
+    samples[8..12].copy_from_slice(&[255, 0, 0, 255]);
+    let png = rgba_png(5, 1, &samples);
+    let asset = ImageAsset::from_png_bytes(&png)?;
+    let run = TextRun::formula(FormulaBox::from_asset_with_height(asset, 8., 10.)?);
+    let label = Text::runs(vec![run]);
+    assert_eq!(label.as_str(), "");
+    let out = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [2., 1.]),
+    )
+    .x_ticks(vec![(1.5, label)])
+    .render()?;
+    let metrics = out.text_metrics(TextTarget::tick_label(AxisRef::X, 0))?;
+    let [(x, y), end] = metrics.lines()[0].page_baseline().unwrap();
+    assert_eq!(end, (x + 50., y));
+    // One colored sample plus the two half-pixel smooth-filter margins.
+    assert_eq!(
+        metrics.visible_bounds(),
+        Some(Rect::new(x + 15., y - 8., 20., 10.)?)
+    );
+    let svg = out.encode(Format::svg())?;
+    assert!(std::str::from_utf8(&svg)
+        .unwrap()
+        .contains("data:image/png;base64,"));
+    Ok(())
+}

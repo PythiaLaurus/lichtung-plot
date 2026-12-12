@@ -267,14 +267,19 @@ impl SvgBackend {
     fn outline_planned_line<S: SvgSink>(
         fonts: &FrozenFontRegistry,
         outline: &PlannedLineOutline,
+        policy: ReplayPolicy<'_>,
         outlined: &mut S,
     ) -> Result<(), Error> {
         let text = &outline.text.0;
         let line = &text.text.lines[outline.line_index];
         let geometry = &text.lines[outline.line_index];
         let rotation_center = (text.center.x.value(), text.center.y.value());
+        let mut images = geometry.images.iter().enumerate().peekable();
         let mut rules = geometry.rules.iter().peekable();
         for (i, geometry) in geometry.runs.iter().enumerate() {
+            while let Some((index, item)) = images.next_if(|(_, img)| img.before_run == i) {
+                prose::image(outlined, text, item, policy, outline.identity, index)?;
+            }
             while let Some(rule) = rules.next_if(|r| r.before_run == i) {
                 prose::rule(outlined, text, rule)?;
             }
@@ -355,6 +360,9 @@ impl SvgBackend {
                     outlined.check()?;
                 }
             }
+        }
+        for (index, item) in images {
+            prose::image(outlined, text, item, policy, outline.identity, index)?;
         }
         for rule in rules {
             prose::rule(outlined, text, rule)?;
@@ -493,6 +501,7 @@ impl<S: SvgSink> SvgSerializer<S> {
                 ReplacementKind::Text((!S::COUNTING).then(|| PlannedLineOutline {
                     text: text.clone(),
                     line_index,
+                    identity: self.replacement_count,
                 })),
             )?;
         }
@@ -580,8 +589,14 @@ impl SvgOutlinePlan {
             Self::Composed(plan) => return plan.font_substitutions(output),
         };
         for replacement in &source.replacements {
-            if let ReplacementKind::Fixed { content, .. } = &replacement.kind {
-                content.font_substitutions(output);
+            match &replacement.kind {
+                ReplacementKind::Fixed { content, .. } => content.font_substitutions(output),
+                ReplacementKind::Text(Some(outline)) => {
+                    for image in &outline.text.0.lines[outline.line_index].images {
+                        image.graphic.content.font_substitutions(output);
+                    }
+                }
+                ReplacementKind::Text(None) => {}
             }
         }
     }
@@ -776,6 +791,7 @@ enum ReplacementKind {
 }
 
 struct PlannedLineOutline {
+    identity: usize,
     text: CanonicalPlannedText,
     line_index: usize,
 }
@@ -2811,7 +2827,7 @@ fn apply_replacements<S: SvgSink>(
                                 .into(),
                         )
                     })?;
-                SvgBackend::outline_planned_line(environment, outline, outlined)?;
+                SvgBackend::outline_planned_line(environment, outline, policy, outlined)?;
             }
             ReplacementKind::Text(_) => {
                 if !policy.outline {

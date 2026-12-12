@@ -16,6 +16,8 @@ use std::sync::{Arc, OnceLock};
 
 mod alphabet;
 mod breaks;
+mod graphic;
+pub(crate) use graphic::Graphic;
 mod metrics;
 mod mirror;
 mod position;
@@ -178,6 +180,7 @@ pub(crate) struct Placed {
     pub(crate) runs: Vec<Fragment>,
     pub(crate) rules: Vec<Rule>,
     pub(crate) grids: Vec<PlacedGrid>,
+    pub(crate) images: Vec<graphic::Image>,
 }
 
 /// Sparse, in authored order. A present empty cell has a position even
@@ -266,6 +269,7 @@ impl GridPlan {
 }
 
 enum Op {
+    Image(Arc<Graphic>),
     Grid(GridPlan),
     Row(Vec<usize>),
     Space(Length),

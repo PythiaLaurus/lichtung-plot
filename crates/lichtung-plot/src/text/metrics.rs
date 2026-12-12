@@ -32,7 +32,7 @@ impl TextLineMetrics {
     pub const fn logical_bounds(&self) -> Rect {
         self.logical
     }
-    /// Outward glyph and decoration bounds, absent when there is no ink.
+    /// Outward glyph, graphic and decoration bounds, absent when there is no ink.
     pub const fn ink_bounds(&self) -> Option<Rect> {
         self.ink
     }
@@ -94,7 +94,7 @@ impl TextMetrics {
     pub const fn page_logical_bounds(&self) -> Option<Rect> {
         self.page_logical
     }
-    /// Page envelope of nontransparent glyph ink and rules before clipping.
+    /// Page envelope of nontransparent glyph ink, graphics and rules before clipping.
     pub const fn page_ink_bounds(&self) -> Option<Rect> {
         self.page_ink
     }
@@ -152,6 +152,16 @@ impl TextMetrics {
         )?;
         for line in &content.lines {
             operation::check()?;
+            if line
+                .objects
+                .iter()
+                .flat_map(|o| &o.images)
+                .any(|image| image.graphic.unknown)
+            {
+                return Err(Error::Render(
+                    "cannot establish actual FormulaBox ink for this image".into(),
+                ));
+            }
             let x = line.translation_x_quanta;
             let y = line.translation_y_quanta;
             let line_box = Edges {

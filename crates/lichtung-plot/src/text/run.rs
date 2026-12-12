@@ -334,6 +334,8 @@ nodes! {
     Plain(String),
     /// A formula body. Internal operators are not text edit paths.
     Math(MathSource),
+    /// A captured graphic with its own baseline and no textual source.
+    Formula(crate::FormulaBox),
     /// Ordered children with optional shared appearance.
     Span(Vec<TextRun>),
     /// One lowered child (possibly a span).
@@ -396,6 +398,20 @@ macro_rules! scripts {
 }
 
 impl TextRun {
+    /// Insert one indivisible, fixed-size graphic at the current pen.
+    pub fn formula(value: crate::FormulaBox) -> Self {
+        Self::Formula(Run::new(value, drop))
+    }
+
+    /// Borrow the authored external formula, if present.
+    pub fn get_formula(&self) -> Option<&crate::FormulaBox> {
+        if let Self::Formula(run) = self {
+            Some(&run.value)
+        } else {
+            None
+        }
+    }
+
     pub(super) fn import_formula(source: &str, syntax: TextSyntax) -> Result<Self> {
         let mut run = Run::new(MathSource::new(source.into(), syntax), drop);
         let tree = run.formula()?;
@@ -460,7 +476,7 @@ impl TextRun {
     /// lower, right upper order for paired scripts. Missing slots are skipped.
     pub fn children(&self) -> &[Self] {
         match self {
-            Self::Plain(_) | Self::Math(_) => &[],
+            Self::Plain(_) | Self::Math(_) | Self::Formula(_) => &[],
             Self::Span(run) => &run.value,
             Self::Subscript(run) | Self::Superscript(run) => std::slice::from_ref(&run.value),
             Self::Scripts(run) => &run.value.children,
@@ -473,7 +489,7 @@ impl TextRun {
 
     fn split_mut(&mut self) -> (&mut Attributes, &mut [Self]) {
         match self {
-            Self::Plain(_) | Self::Math(_) => (self.attributes_mut(), &mut []),
+            Self::Plain(_) | Self::Math(_) | Self::Formula(_) => (self.attributes_mut(), &mut []),
             Self::Span(run) => (
                 &mut run.attributes,
                 Arc::make_mut(&mut run.value).as_mut_slice(),
@@ -509,7 +525,7 @@ impl TextRun {
                         pending.push(child.take());
                     }
                 }
-                Self::Math(_) | Self::Plain(_) => {}
+                Self::Math(_) | Self::Plain(_) | Self::Formula(_) => {}
             }
         }
     }
@@ -522,7 +538,7 @@ impl TextRun {
                 Self::Plain(run) => return Some(&run.value),
                 Self::Math(run) => return Some(&run.value.source),
                 Self::Subscript(run) | Self::Superscript(run) => node = &run.value,
-                Self::Span(_) | Self::Scripts(_) => return None,
+                Self::Formula(_) | Self::Span(_) | Self::Scripts(_) => return None,
             }
         }
     }
@@ -584,7 +600,7 @@ impl TextRun {
                             .bind_macros(&macros)
                             .map_err(|e| e.with_prefix(&format!("text run {path:?}")))?;
                     }
-                    Self::Plain(_) | Self::Math(_) => {}
+                    Self::Plain(_) | Self::Math(_) | Self::Formula(_) => {}
                     _ => {
                         let (attrs, children) = run.split_mut();
                         push(&mut parents, (siblings, attrs, changed))?;
@@ -780,6 +796,12 @@ impl TextRun {
                 (Self::Plain(a), Self::Plain(b)) if a.value != b.value => {
                     return Ok(Difference::Meaning)
                 }
+                (Self::Formula(a), Self::Formula(b)) if a.value != b.value => {
+                    if !a.value.asset().same_asset(b.value.asset()) {
+                        return Ok(Difference::Meaning);
+                    }
+                    difference = Difference::Appearance;
+                }
                 (Self::Math(a), Self::Math(b)) => {
                     if !a.value.same_formula(&b.value) {
                         return Ok(Difference::Meaning);
@@ -835,6 +857,7 @@ impl fmt::Debug for TextRun {
             }
             match node {
                 Self::Plain(run) => write!(f, "Plain({run:?})")?,
+                Self::Formula(run) => write!(f, "Formula({run:?})")?,
                 Self::Math(run) => write!(f, "Math({run:?})")?,
                 _ => {
                     write!(f, "{:?}({:?}, ", node.kind(), node.attributes())?;

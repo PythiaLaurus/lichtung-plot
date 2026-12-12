@@ -1110,6 +1110,11 @@ fn visit_ink(
                 }
             }
         }
+        for object in &line.objects {
+            for bounds in object.images.iter().filter_map(|image| image.support) {
+                project(bounds);
+            }
+        }
         for rule in line.objects.iter().flat_map(|o| &o.rules) {
             if rule.paint.get_alpha() > 0. {
                 project(rule.bounds);

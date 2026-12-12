@@ -142,6 +142,9 @@ fn visit(
         }
         role.push_str(match run {
             TextRun::Plain(_) => "plain",
+            TextRun::Formula(_) => {
+                return Err(invalid("style recipes do not support FormulaBox assets"))
+            }
             TextRun::Math(_) => "math",
             TextRun::Span(_) => "span",
             TextRun::Subscript(_) => "subscript",

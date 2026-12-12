@@ -231,6 +231,10 @@ impl Builder<'_> {
         let body = self.alloc(reference, Arc::new(style.clone()), inherited, false)?;
         self.program.nodes[index].op = Op::Shift(body);
         let run = &object.run;
+        if let Some(value) = run.get_formula() {
+            self.program.nodes[body].op = Op::Image(super::Graphic::prepare(run, value)?);
+            return Ok(());
+        }
         if let TextRun::Math(leaf) = run {
             let level = run.get_math_style().expect("formula");
             let mut parent = style;
@@ -1208,7 +1212,7 @@ fn traversal(nodes: &[Node], logical: bool) -> Result<Vec<usize>> {
                 }
                 push(&mut pending, *body)?;
             }
-            Op::Stretch(_) | Op::Glyphs(_) | Op::Space(_) | Op::Empty(_) => {}
+            Op::Image(_) | Op::Stretch(_) | Op::Glyphs(_) | Op::Space(_) | Op::Empty(_) => {}
         }
         if logical && matches!(nodes[index].op, Op::Row(_)) {
             pending[children..].sort_unstable_by_key(|&i| std::cmp::Reverse(nodes[i].reading));

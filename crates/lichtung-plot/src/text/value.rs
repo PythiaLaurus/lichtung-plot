@@ -87,15 +87,33 @@ fn validate_run(run: &TextRun, path: &mut Vec<usize>, role: &str) -> crate::Resu
 
 impl TextRun {
     /// Read the logical content of this subtree including explicit descriptions.
+    /// An external graphic needs an author description on it or its enclosing subtree.
     pub fn semantic_text(&self) -> crate::Result<String> {
         validate_run(self, &mut Vec::new(), "text run semantics")?;
-        read_semantics(std::slice::from_ref(self))
+        read_semantics(std::slice::from_ref(self))?.complete()
     }
 }
 
 // Validation is in declaration order. Only this second pass uses reading
 // order, and an author description replaces the entire covered subtree.
-fn read_semantics(runs: &[TextRun]) -> crate::Result<String> {
+#[derive(Debug, PartialEq)]
+pub(crate) struct Reading {
+    pub(crate) text: String,
+    pub(crate) missing: bool,
+}
+
+impl Reading {
+    fn complete(self) -> crate::Result<String> {
+        if self.missing {
+            return Err(crate::Error::Data(
+                "FormulaBox has no readable source; supply alt_text on the run or an enclosing node".into(),
+            ));
+        }
+        Ok(self.text)
+    }
+}
+
+fn read_semantics(runs: &[TextRun]) -> crate::Result<Reading> {
     enum Step<'a> {
         Runs(&'a [TextRun]),
         Script(&'static str, &'a TextRun),
@@ -111,6 +129,7 @@ fn read_semantics(runs: &[TextRun]) -> crate::Result<String> {
     }
 
     let mut text = String::new();
+    let mut missing = false;
     let mut pending = Vec::new();
     push(&mut pending, Runs(runs))?;
     while let Some(step) = pending.pop() {
@@ -139,6 +158,7 @@ fn read_semantics(runs: &[TextRun]) -> crate::Result<String> {
         }
         match run {
             TextRun::Plain(_) => append(&mut text, run.get_source().expect("plain source"))?,
+            TextRun::Formula(_) => missing = true,
             TextRun::Math(leaf) => append(&mut text, &leaf.formula()?.linear()?)?,
             TextRun::Span(_) => push(&mut pending, Runs(run.children()))?,
             TextRun::Subscript(_) => push(&mut pending, Script("_(", &run.children()[0]))?,
@@ -161,7 +181,7 @@ fn read_semantics(runs: &[TextRun]) -> crate::Result<String> {
             }
         }
     }
-    Ok(text)
+    Ok(Reading { text, missing })
 }
 
 impl Content {
@@ -287,6 +307,7 @@ impl Text {
 
     /// Borrow the intact markup or the current leaf-source projection.
     /// The projection does not encode structure, appearance or descriptions.
+    /// A `FormulaBox` contributes no characters, even when it has an alt text.
     #[must_use]
     pub fn as_str(&self) -> &str {
         let Some(c) = &self.content else { return "" };
@@ -396,10 +417,18 @@ impl Text {
 
     /// Read logical content in declaration order. Descriptions supersede
     /// their covered subtree only after validating every formula.
+    /// An uncovered `FormulaBox` has no readable source and returns an error.
     pub fn semantic_text(&self) -> crate::Result<String> {
+        self.reading()?.complete()
+    }
+
+    pub(crate) fn reading(&self) -> crate::Result<Reading> {
         self.validate_content("text semantics")?;
         if let Some(alt) = self.get_alt_text() {
-            return crate::data::source::copy_source_string(alt);
+            return Ok(Reading {
+                text: crate::data::source::copy_source_string(alt)?,
+                missing: false,
+            });
         }
         read_semantics(self.parts())
     }

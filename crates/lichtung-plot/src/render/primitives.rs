@@ -18,12 +18,12 @@ use crate::{
 use std::sync::Arc;
 
 mod text;
-pub(crate) use text::{CanonicalRule, CanonicalTextLine};
+pub(crate) use text::{CanonicalImage, CanonicalRule, CanonicalTextLine};
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct CanonicalTextPayload {
     pub(crate) text: crate::layout::text::FrozenText,
-    pub(crate) reading: Option<String>,
+    pub(crate) reading: Option<crate::text::value::Reading>,
     pub(crate) center: CanonicalPoint,
     pub(crate) rotation: coordinates::CanonicalAngle,
     pub(crate) rotation_sin_cos: (f64, f64),
@@ -145,7 +145,7 @@ impl CanonicalPlannedText {
                     .inline_coverage
                     .as_ref()
                     .and_then(|c| c.original())
-                    .map(crate::Text::semantic_text)
+                    .map(crate::Text::reading)
                     .transpose()?,
                 text: plan.freeze_selected(),
                 center: canonical.position.inverted(height)?,

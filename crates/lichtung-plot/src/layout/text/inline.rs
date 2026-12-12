@@ -313,7 +313,7 @@ fn append(
                     push(spans, source.len(), Arc::new(child), None)?;
                 }
             }
-            TextRun::Math(_) | TextRun::Scripts(_) => {
+            TextRun::Formula(_) | TextRun::Math(_) | TextRun::Scripts(_) => {
                 // One neutral U+FFFC per indivisible piece for UAX #14,
                 // one shape span for the entire formula for UAX #9. A line
                 // takes a contiguous subrange before visual reordering.

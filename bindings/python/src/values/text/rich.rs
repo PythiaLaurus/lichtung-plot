@@ -324,6 +324,7 @@ impl PyTextRun {
         match self.native.kind() {
             TextRunKind::Plain => "plain",
             TextRunKind::Math => "math",
+            TextRunKind::Formula => "formula",
             TextRunKind::Span => "span",
             TextRunKind::Subscript => "subscript",
             TextRunKind::Superscript => "superscript",

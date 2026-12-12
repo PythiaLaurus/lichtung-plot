@@ -18,6 +18,7 @@ pub(crate) mod math;
 mod rich_tests;
 mod run;
 mod run_style;
+pub use crate::composition::FormulaBox;
 pub use run::{
     MathBreaks, MathDirection, MathSource, MathStyle, Run, Scripts, TextRun, TextRunKind,
     TextSyntax,

@@ -254,8 +254,22 @@ available and otherwise projects the current leaf sources in declaration order.
 Use `semantic_text()` for logical reading order and structural descriptions,
 including each explicit `alt` in place of the subtree it describes. Neither
 string is a substitute for measuring the tree or comparing declarations.
+
+`TextRun::formula(box_)` declares one `FormulaBox` leaf. `get_formula()`
+borrows that box. The leaf contributes no source characters, syntax or markup
+spans, even with `alt_text`. Its empty string projection does not suppress a
+label. Asset identity and producer geometry participate in equality. Changing
+the asset or a covered child description invalidates ancestor descriptions;
+changing only placement or metrics of the same asset is an appearance edit.
+An enclosing description supersedes child descriptions exactly once.
+`semantic_text()` diagnoses a graphic without a covering description. SVG
+keeps any readable siblings and marks the group `data-missing-semantics`
+instead of inventing text. Preserving native text leaves the graphic an image.
+
 Full Plot and Canvas prose uses the [structured Text grammar](09_DATA_ADAPTERS.md#full-text-declarations)
-to preserve that distinction through capture and reconstruction.
+to preserve that distinction through capture and reconstruction. Recipe
+capture rejects a `FormulaBox` explicitly until the grammar can bind its asset
+and metrics; a projected string is not a serialization of this node.
 
 `replace_run` addresses actual children by zero-based index. Paired scripts
 enumerate base, left lower, left upper, right lower and right upper, skipping

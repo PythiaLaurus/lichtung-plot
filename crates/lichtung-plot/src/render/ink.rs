@@ -867,7 +867,7 @@ impl<'a, 'input> Drawing<'a, 'input> {
     fn admitted(&self, node: Node<'_, '_>, root: bool) -> bool {
         let container = matches!(node.tag_name().name(), "g" | "svg");
         node.attributes().all(|attr| match attr.name() {
-            "class" => self.native,
+            "class" | "aria-label" | "data-missing-semantics" => self.native,
             "style" => {
                 (self.native && attr.value() == "vector-effect:none")
                     || (root && forced_image_size(node, attr.value()))
@@ -1000,7 +1000,14 @@ fn svg_document_ink(
     search: &Search,
     seed: InkExtent,
 ) -> Result<InkExtent> {
-    let Some(clip) = map_rect(viewport, placement)?.intersection(clip) else {
+    let Some(clip) = (if axis_aligned(placement) {
+        map_rect(viewport, placement)?.intersection(clip)
+    } else {
+        match geometry::rectangle(viewport, placement, clip)? {
+            InkExtent::Bounds(bounds) => Some(bounds),
+            other => return Ok(other),
+        }
+    }) else {
         return Ok(InkExtent::Empty);
     };
     let root = document.root_element();
@@ -1029,9 +1036,36 @@ fn svg_document_ink(
     {
         return Ok(InkExtent::Unknown);
     }
+    let source = viewport;
     let Some((transform, viewport)) = view_box(root, viewport) else {
         return Ok(InkExtent::Unknown);
     };
+    // The inverse of an oblique clip is a polygon. Its bounding box
+    // can prove that the source viewport does not cut any contributing
+    // paths; otherwise a second, nonrectangular clip would be required.
+    if !axis_aligned(placement) {
+        let local = placement
+            .inverse()
+            .transform_rect_bbox(kurbo::Rect::from_origin_size(
+                (clip.left(), clip.top()),
+                (clip.width(), clip.height()),
+            ));
+        let region = Rect::new(local.x0, local.y0, local.width(), local.height())?;
+        if !source.contains(region) {
+            match drawing.children(
+                root,
+                Frame {
+                    transform,
+                    viewport,
+                    clip: region,
+                },
+            )? {
+                InkExtent::Empty => return Ok(InkExtent::Empty),
+                InkExtent::Bounds(b) if source.contains(b) => {}
+                _ => return Ok(InkExtent::Unknown),
+            }
+        }
+    }
     drawing.children_with_seed(
         root,
         Frame {
@@ -1040,6 +1074,29 @@ fn svg_document_ink(
             clip,
         },
         seed,
+    )
+}
+
+pub(crate) fn projected_svg_ink(
+    source: &str,
+    viewport: Rect,
+    placement: Affine,
+    clip: Rect,
+) -> Result<InkExtent> {
+    let document = Document::parse(source)
+        .map_err(|error| Error::Render(format!("retained SVG: {error}").into()))?;
+    let search = Search {
+        precision: Precision::Continuous,
+        issue: std::cell::RefCell::new(None),
+    };
+    svg_document_ink(
+        &document,
+        viewport,
+        placement,
+        clip,
+        false,
+        &search,
+        InkExtent::Empty,
     )
 }
 

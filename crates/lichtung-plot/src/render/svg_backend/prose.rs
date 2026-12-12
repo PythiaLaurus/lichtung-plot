@@ -1,7 +1,7 @@
 //! Logical native text and painted rules share a replacement range per line.
 //! Only a preserve-text publication requires a selectable mapping.
 use super::{
-    primitives::{CanonicalRule, CanonicalTextPayload},
+    primitives::{CanonicalImage, CanonicalRule, CanonicalTextPayload},
     CanonicalPlannedText, Error, EscapedAttribute, EscapedText, FontWeight, PlannedLineOutline,
     ReplacementKind, SvgPaint, SvgSerializer, SvgSink,
 };
@@ -15,6 +15,9 @@ fn assembly(fragment: &Fragment) -> bool {
 
 pub(super) fn validate_selectable(outline: &PlannedLineOutline) -> Result<(), Error> {
     let line = &outline.text.0.text.lines[outline.line_index];
+    for image in &outline.text.0.lines[outline.line_index].images {
+        image.graphic.content.validate_preserve_text()?;
+    }
     for fragment in line.objects.iter().flat_map(|object| &object.runs) {
         crate::operation::check()?;
         if assembly(fragment) {
@@ -36,6 +39,30 @@ fn rotation<S: SvgSink>(out: &mut S, text: &CanonicalTextPayload) {
             text.rotation, text.center.x, text.center.y
         );
     }
+}
+
+pub(super) fn image<S: SvgSink>(
+    out: &mut S,
+    text: &CanonicalTextPayload,
+    image: &CanonicalImage,
+    policy: super::ReplayPolicy<'_>,
+    identity: usize,
+    index: usize,
+) -> Result<(), Error> {
+    crate::operation::check()?;
+    let bounds = image.viewport;
+    let href = match image.graphic.content.href(policy.outline) {
+        Err(Error::Render(_)) if policy.unknown_images => image.graphic.content.href(false)?,
+        result => result?,
+    };
+    let _ = write!(
+        out,
+        r#"<image id="__lichtung_formula_{identity}_{index}" x="{}" y="{}" width="{}" height="{}" preserveAspectRatio="none" href="{}""#,
+        bounds.x, bounds.y, bounds.width, bounds.height, href
+    );
+    rotation(out, text);
+    let _ = writeln!(out, "/>");
+    out.check()
 }
 
 pub(super) fn rule<S: SvgSink>(
@@ -60,8 +87,9 @@ impl<S: SvgSink> SvgSerializer<S> {
     pub(super) fn draw_prose(
         &mut self,
         text: &CanonicalPlannedText,
-        reading: &str,
+        description: &crate::text::value::Reading,
     ) -> Result<(), Error> {
+        let reading = &description.text;
         if let Some(ch) = reading
             .chars()
             .find(|&ch| matches!(ch, '\0'..='\u{8}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}'))
@@ -74,23 +102,41 @@ impl<S: SvgSink> SvgSerializer<S> {
                 .into(),
             ));
         }
-        let _ = writeln!(
-            self.buf(),
-            "<g role=\"img\" aria-label=\"{}\">",
-            EscapedAttribute(reading)
-        );
+        let _ = write!(self.buf(), "<g role=\"img\"");
+        if description.missing {
+            let _ = write!(self.buf(), " data-missing-semantics=\"true\"");
+        }
+        if !description.missing || !reading.is_empty() {
+            let _ = write!(self.buf(), " aria-label=\"{}\"", EscapedAttribute(reading));
+        }
+        let _ = writeln!(self.buf(), ">");
         for (line_index, geometry) in text.0.lines.iter().enumerate() {
+            let identity = self.replacement_count;
+            let policy = super::ReplayPolicy::new(false);
             let preserve = self.buf();
             let start = preserve.len();
             // The range must also exist for a rule-only line or an assembly
             // whose individual parts have no selectable text.
             let _ = writeln!(preserve, "<g>");
             let mut rules = geometry.rules.iter().peekable();
+            let mut images = geometry
+                .image_order
+                .iter()
+                .map(|&i| (i, &geometry.images[i]))
+                .peekable();
+            let line = &text.0.text.lines[line_index];
             for (slot, &index) in geometry.order.iter().enumerate() {
+                let key = geometry.runs[index].reading_key(line);
+                while let Some((i, item)) = images.next_if(|(_, item)| item.reading < key) {
+                    image(preserve, &text.0, item, policy, identity, i)?;
+                }
                 while let Some(r) = rules.next_if(|r| r.before_run == slot) {
                     rule(preserve, &text.0, r)?;
                 }
                 token(preserve, &text.0, line_index, index)?;
+            }
+            for (i, item) in images {
+                image(preserve, &text.0, item, policy, identity, i)?;
             }
             for r in rules {
                 rule(preserve, &text.0, r)?;
@@ -102,6 +148,7 @@ impl<S: SvgSink> SvgSerializer<S> {
                 ReplacementKind::Text((!S::COUNTING).then(|| PlannedLineOutline {
                     text: text.clone(),
                     line_index,
+                    identity,
                 })),
             )?;
         }

@@ -179,6 +179,46 @@ impl Placed {
         Ok(())
     }
 
+    fn image(
+        &mut self,
+        image: &std::sync::Arc<super::Graphic>,
+        slot: &Slot,
+        node: &super::Node,
+        block: FontScale<'_>,
+        reference: &Reference,
+    ) -> Result<()> {
+        let placed = image.place(&slot.x, slot.y, node.reading, self.runs.len())?;
+        if let Some(bounds) = placed.support {
+            self.include(bounds);
+        }
+        push(&mut self.images, placed)?;
+        for (strike, active) in [(false, node.style.underline), (true, node.style.strike)] {
+            if active {
+                if let Some(bounds) = text::decoration(
+                    node.style.scale(block),
+                    &slot.x,
+                    &q(slot.y),
+                    &image.advance,
+                    strike,
+                )? {
+                    self.include(bounds);
+                    push(
+                        &mut self.rules,
+                        Rule {
+                            before_run: self.runs.len(),
+                            formula: image.declaration.clone(),
+                            node: node.reading,
+                            face: reference.face,
+                            paint: node.style.paint,
+                            bounds,
+                        },
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn fragment(&mut self, fragment: Fragment) -> Result<()> {
         if let Some(bounds) = fragment.run.ink_quanta {
             self.include(bounds);
@@ -222,6 +262,18 @@ impl Layout<'_> {
         let scale = node.style.scale(self.block);
         let mut size = Size::empty();
         match &node.op {
+            Op::Image(image) => {
+                size.width = image.advance.clone();
+                size.ascent = image.ascent.into();
+                size.descent = image.descent.into();
+                size.top = size.ascent;
+                size.bottom = -size.descent;
+                if let Some(ink) = image.support {
+                    self.extend(at, ink.left, ink.right);
+                    size.top = size.top.max(ink.top.into());
+                    size.bottom = size.bottom.min(ink.bottom.into());
+                }
+            }
             Op::Empty(metrics) => {
                 let (a, d) = text::scaled_metrics(*metrics, scale)?;
                 size.ascent = a.into();
@@ -402,6 +454,7 @@ impl Layout<'_> {
             runs: Vec::new(),
             rules: Vec::new(),
             grids: Vec::new(),
+            images: Vec::new(),
         };
         self.slots[0].x = x.clone();
         self.slots[0].y = y.nearest_even_i64("math baseline")?;
@@ -427,6 +480,15 @@ impl Layout<'_> {
             }
             placed.paint_rules(node, slot, &self.program.references[node.reference])?;
             match &node.op {
+                Op::Image(image) => {
+                    placed.image(
+                        image,
+                        slot,
+                        node,
+                        self.block,
+                        &self.program.references[node.reference],
+                    )?;
+                }
                 Op::Glyphs(glyphs) => {
                     let run = glyphs
                         .scale(&node.style, self.block, &slot.x, &q(slot.y))?
