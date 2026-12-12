@@ -2,7 +2,8 @@
 
 import pytest
 
-from lichtung_plot import DataError, RenderError, Text, Theme, scatter
+from lichtung_plot import DataError, RenderError, Text, Theme, coefficient, scatter
+from lichtung_plot.elements import ElementRole, MemberKey
 from lichtung_plot.errors import CancelledError, DiagnosticKind, OperationPhase
 from lichtung_plot.layout import Rect
 from lichtung_plot.operation import CancelToken
@@ -46,6 +47,16 @@ def test_output_reads_native_metrics_with_typed_targets_and_immutable_baselines(
     with pytest.raises(TypeError):
         out.text_metrics("title")
     assert out.text_metrics(target) == title
+
+
+def test_significance_index_does_not_alias_a_boolean_to_a_declaration():
+    plot = coefficient(term=["A", "B"], estimate=[1., 2.]).source_rows([42, 17])
+    plot.significance_attached(target_value="B", mark="*")
+    marks = plot.element_ref(parent=plot.element_ref(), role=ElementRole.SIGNIFICANCE)
+    out = plot.render()
+    assert out.text_metrics(marks.member(MemberKey.index([0]))) == out.text_metrics(marks.row_id(17))
+    with pytest.raises(TypeError, match="Boolean"):
+        MemberKey.index([False])
 
 
 def test_hidden_baselines_are_absent_rather_than_zero():

@@ -609,9 +609,7 @@ impl PyMemberKey {
     fn index(indices: &Bound<'_, PyAny>) -> PyResult<Self> {
         let mut vals = Vec::new();
         for item in indices.try_iter()? {
-            let item = item?;
-            let i: usize = item.extract()?;
-            vals.push(i);
+            vals.push(crate::input::numeric_argument::<usize>(&item?)?);
         }
         Ok(Self {
             native: MemberKey::index(vals).map_err(native_error)?,
