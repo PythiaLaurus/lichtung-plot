@@ -2,9 +2,10 @@
 use lichtung_plot::{
     composition::ImageAsset,
     coordinates::{Affine2D, Transform2D},
-    elements::{ElementQuery, ElementRole, Path2D, PathAlign},
+    elements::{ElementQuery, ElementRole, Path2D},
     layout::Rect,
     output::{Format, PngSizing},
+    text::{PathAlign, PathStation},
     Element, FormulaBox, Plot, Result, Text, TextRun,
 };
 
@@ -95,7 +96,7 @@ fn pathtext_stations_follow_the_offset_circle_across_its_seam() -> Result<()> {
         .transform(Transform2D::figure_px())
         .align(PathAlign::Center)
         .normal_offset(5.)?
-        .at(1.)?;
+        .at(PathStation::Px(1.))?;
     let plot = Plot::drawing().size(320, 180).add(item)?;
     let owner = plot.element_ref(ElementQuery::root())?;
     let out = plot.render()?;

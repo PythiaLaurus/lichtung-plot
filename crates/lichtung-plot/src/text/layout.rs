@@ -83,6 +83,33 @@ macro_rules! anchors {
 }
 anchors! {top_left:(0.0,0.0),top_center:(0.5,0.0),top_right:(1.0,0.0),center_left:(0.0,0.5),center:(0.5,0.5),center_right:(1.0,0.5),bottom_left:(0.0,1.0),bottom_center:(0.5,1.0),bottom_right:(1.0,1.0)}
 
+/// Which point of the selected advance meets the anchor station.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PathAlign {
+    /// First pen position; defaults to the start of the part.
+    #[default]
+    Start,
+    /// Advance midpoint; defaults to halfway along the part.
+    Center,
+    /// Final pen position; defaults to the end of the part.
+    End,
+}
+
+/// Distance along the directed, offset baseline.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PathStation {
+    /// CSS pixels from the start of the part.
+    Px(f64),
+    /// Fraction of the part's length, from zero to one.
+    Fraction(f64),
+}
+
+impl From<f64> for PathStation {
+    fn from(value: f64) -> Self {
+        Self::Px(value)
+    }
+}
+
 /// Coordinate frame for a signed CSS-pixel displacement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextOffsetFrame {

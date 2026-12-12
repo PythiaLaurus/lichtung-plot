@@ -33,8 +33,9 @@ pub use orientation::{TextOrientation, TextRotation, TextRotationMode};
 pub(crate) mod roles;
 mod service;
 pub use layout::{
-    TextAnchor, TextBounds, TextDirection, TextElision, TextEllipsis, TextFailure, TextOffset,
-    TextOffsetFrame, TextOverflow, TextOverlap, TextVisibility, TextWrapping,
+    PathAlign, PathStation, TextAnchor, TextBounds, TextDirection, TextElision, TextEllipsis,
+    TextFailure, TextOffset, TextOffsetFrame, TextOverflow, TextOverlap, TextVisibility,
+    TextWrapping,
 };
 pub use position::{TextCoordinate, TextPosition};
 pub(crate) use service::{TextRequestContext, TextService};

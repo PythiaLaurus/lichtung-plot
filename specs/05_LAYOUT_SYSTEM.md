@@ -513,9 +513,9 @@ or whitespace-only lines still have logical metrics even without ink.
 ### Rigid Path Labels
 
 Rust `Plot::pathtext(path, text)?` adds a native `ElementRole::PathText`
-leaf. `Element::pathtext(path, text)` builds a `PathText` accepted by `add`
+leaf. `Element::pathtext(path, text)` builds an `elements::PathText` accepted by `add`
 and `add_with`, convertible into `Element`. The `ElementKind::PathText`
-snapshot retains the supplied `Text` and `PathTextGuide`. The explicit
+snapshot retains the supplied `Text` and `elements::PathTextGuide`. The explicit
 `Path2D` guides placement only: it neither paints nor trains the axes.
 The default frame is inherited; `transform(Transform2D::figure_px())`
 specifies top-down page pixels. Full and style recipe export of a path
@@ -540,10 +540,10 @@ Invert this length to place the unit; never interpolate the parameter by
 the distance fraction. Numerical length and inversion target 1e-7 CSS px
 per regular piece before canonical placement rounding.
 
-For part length `L` and selected advance `A`, `PathAlign::Start` (default),
+For part length `L` and selected advance `A`, `text::PathAlign::Start` (default),
 `Center` and `End` choose `f = 0, 1/2, 1`. The occupied interval starts
 at `s - f*A`, where `s` defaults to `f*L`. `at` accepts CSS pixels or
-`PathStation::Fraction` of `L`. Require the whole advance to fit, allowing
+`text::PathStation::Fraction` of `L`. Require the whole advance to fit, allowing
 one seam crossing on a closed part. `upright(true)` turns a leftward
 reading direction around the same middle station without changing `Q`.
 
@@ -553,7 +553,7 @@ scripts or `FormulaBox`. Place the advance midpoint on `Q` and rotate
 the selected glyphs, rules and images together by the local tangent.
 Reject multiple units, forced lines and conflicting block layout requests.
 The canonical text command supplies painting, picking and metrics with
-normal viewport clipping. `TextMetrics::path()` returns `PathTextMetrics`
+normal viewport clipping. `TextMetrics::path()` returns `text::PathTextMetrics`
 for a placed path label: part, length, closure, unwrapped interval, three
 actual page samples of `Q` (start, middle, end), middle tangent and reading
 flip. These samples do not define a polyline. The line's `page_baseline()`

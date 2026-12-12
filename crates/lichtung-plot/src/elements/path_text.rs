@@ -2,34 +2,8 @@
 
 use super::{Element, ElementKind, ElementSnapshot, GuideRangeEffect, Path2D};
 use crate::coordinates::Transform2D;
+use crate::text::{PathAlign, PathStation};
 use crate::{Error, Result, Text};
-
-/// Which point of the selected advance meets the anchor station.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum PathAlign {
-    /// First pen position; defaults to the start of the part.
-    #[default]
-    Start,
-    /// Advance midpoint; defaults to halfway along the part.
-    Center,
-    /// Final pen position; defaults to the end of the part.
-    End,
-}
-
-/// Distance along the directed, offset baseline.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum PathStation {
-    /// CSS pixels from the start of the part.
-    Px(f64),
-    /// Fraction of the part's length, from zero to one.
-    Fraction(f64),
-}
-
-impl From<f64> for PathStation {
-    fn from(value: f64) -> Self {
-        Self::Px(value)
-    }
-}
 
 /// Original path and placement instructions, before page projection.
 #[derive(Debug, Clone, PartialEq, Default)]

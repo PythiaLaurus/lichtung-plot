@@ -289,7 +289,7 @@ pub(crate) struct ResolvedTextPayload {
     pub(crate) request: Option<crate::text::TextLayout>,
     pub(crate) clip_size: Option<(i64, i64)>,
     pub(crate) paint_region: Option<[u64; 4]>,
-    pub(crate) path: Option<std::sync::Arc<crate::PathTextMetrics>>,
+    pub(crate) path: Option<std::sync::Arc<crate::text::PathTextMetrics>>,
 }
 
 /// Selected text and pure fit metadata, without operational analysis or fonts.
@@ -305,7 +305,7 @@ pub(crate) struct FrozenText {
     pub(crate) selected_rotation: Option<crate::text::TextRotation>,
     pub(crate) clip_size: Option<(i64, i64)>,
     pub(crate) paint_region: Option<[u64; 4]>,
-    pub(crate) path: Option<std::sync::Arc<crate::PathTextMetrics>>,
+    pub(crate) path: Option<std::sync::Arc<crate::text::PathTextMetrics>>,
 }
 
 impl std::ops::Deref for FrozenText {
@@ -585,7 +585,7 @@ impl ResolvedTextPlan {
             None,
         ))
     }
-    pub(crate) fn on_path(mut self, metrics: crate::PathTextMetrics) -> Self {
+    pub(crate) fn on_path(mut self, metrics: crate::text::PathTextMetrics) -> Self {
         self.payload_mut().path = Some(std::sync::Arc::new(metrics));
         self
     }

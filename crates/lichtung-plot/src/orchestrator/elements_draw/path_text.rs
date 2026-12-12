@@ -106,7 +106,7 @@ pub(super) fn measure(
     .position
     .inverted(frame.figure_height)?
     .value();
-    let metrics = crate::PathTextMetrics {
+    let metrics = crate::text::PathTextMetrics {
         part: guide.part,
         length: station.length,
         closed: station.closed,

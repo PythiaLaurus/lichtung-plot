@@ -3,7 +3,8 @@
 
 use super::{FrameContext, Transform2D};
 use crate::coordinates::AxisRef;
-use crate::elements::{ArcSegment, PathAlign, PathCommand, PathStation, PathTextGuide};
+use crate::elements::{ArcSegment, PathCommand, PathTextGuide};
+use crate::text::{PathAlign, PathStation};
 use crate::{Error, Result};
 use kurbo::{CubicBez, ParamCurve, ParamCurveArclen, ParamCurveDeriv, Point, Vec2};
 
