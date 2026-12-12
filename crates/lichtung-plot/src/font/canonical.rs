@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use unicode_properties::UnicodeGeneralCategory;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::text::{is_nonpainting_control, is_nonrendering_mandatory_break};
+use crate::text::{is_nonpainting_control, is_nonrendering_mandatory_break, TextWeight};
 
 mod admission;
 mod query;
@@ -188,7 +188,7 @@ pub(crate) enum FontError {
     #[error("{context}: {source}")]
     Admission {
         context: String,
-        stack: Option<FontStack>,
+        stack: FontStack,
         #[source]
         source: Box<Self>,
     },
@@ -251,11 +251,7 @@ impl FontError {
                 context,
                 stack,
                 source,
-            } => {
-                return source
-                    .into_native(stack.or(requested))
-                    .with_prefix(&context)
-            }
+            } => return source.into_native(Some(stack)).with_prefix(&context),
             Self::MissingFamily { pair_ordinal } => MissingResource::FontFamily {
                 pair_ordinal,
                 requested,
@@ -457,24 +453,64 @@ pub(crate) enum RequestedWeight {
     Normal,
     Semibold,
     Bold,
+    Italic(TextWeight),
+    Oblique(TextWeight),
 }
 
 impl RequestedWeight {
-    const fn value(self) -> u16 {
+    /// Include the requested slant in the pair key even if two requests
+    /// ultimately use the same physical face.
+    pub(crate) fn styled(weight: TextWeight, style: FontStyle) -> Self {
+        match style {
+            FontStyle::Normal => weight.into(),
+            FontStyle::Italic => Self::Italic(weight),
+            FontStyle::Oblique => Self::Oblique(weight),
+        }
+    }
+
+    const fn style(self) -> FontStyle {
         match self {
-            Self::Normal => 400,
-            Self::Semibold => 600,
-            Self::Bold => 700,
+            Self::Normal | Self::Semibold | Self::Bold => FontStyle::Normal,
+            Self::Italic(_) => FontStyle::Italic,
+            Self::Oblique(_) => FontStyle::Oblique,
+        }
+    }
+
+    /// Ordinary requests retain the historical ordering. An explicit slant
+    /// can use the other native slant, never an upright face (even for marks).
+    fn candidate(self, face: &FaceMetadata, names: &[String]) -> Option<(usize, u8)> {
+        let distance = match (self.style(), face.style) {
+            (FontStyle::Normal, Style::Normal)
+            | (FontStyle::Italic, Style::Italic)
+            | (FontStyle::Oblique, Style::Oblique) => 0,
+            (FontStyle::Normal, Style::Italic) => 2,
+            (_, Style::Normal) => return None,
+            _ => 1,
+        };
+        Some((first_matching_stack_entry(&face.names, names)?, distance))
+    }
+
+    const fn value(self) -> u16 {
+        let weight = match self {
+            Self::Normal => TextWeight::Normal,
+            Self::Semibold => TextWeight::Semibold,
+            Self::Bold => TextWeight::Bold,
+            Self::Italic(weight) | Self::Oblique(weight) => weight,
+        };
+        match weight {
+            TextWeight::Normal => 400,
+            TextWeight::Semibold => 600,
+            TextWeight::Bold => 700,
         }
     }
 }
 
-impl From<crate::text::TextWeight> for RequestedWeight {
-    fn from(weight: crate::text::TextWeight) -> Self {
+impl From<TextWeight> for RequestedWeight {
+    fn from(weight: TextWeight) -> Self {
         match weight {
-            crate::text::TextWeight::Normal => Self::Normal,
-            crate::text::TextWeight::Semibold => Self::Semibold,
-            crate::text::TextWeight::Bold => Self::Bold,
+            TextWeight::Normal => Self::Normal,
+            TextWeight::Semibold => Self::Semibold,
+            TextWeight::Bold => Self::Bold,
         }
     }
 }
@@ -1623,7 +1659,7 @@ impl PreparedFontEnvironment {
         }
         let index = core
             .admit_scalars_in(ordinal, stack, weight, &scalars, stage.as_deref_mut())
-            .map_err(|error| core.admission_error(error, Some(stack)))?;
+            .map_err(|error| core.admission_error(error, stack, weight))?;
         core.prepare_source_units(ordinal, source, stage.as_deref_mut())?;
         let mut retained = String::new();
         reserve_string_prepared_or_local(
@@ -1750,7 +1786,6 @@ impl PreparedFontEnvironment {
     ) -> Result<(), FontError> {
         let mut core = self.core.write().map_err(|_| FontError::Synchronization)?;
         core.prepare_pairs_with_stage(requests, prepared_stage)
-            .map_err(|error| core.admission_error(error, None))
     }
 
     #[cfg(test)]
@@ -2129,16 +2164,19 @@ impl CanonicalFontCore {
             self.materialize_matching(&preparation.resolved_names, prepared_stage.as_deref_mut())?;
         }
         for preparation in &mut preparations {
-            preparation.raw_candidate_count =
-                count_candidate_occurrences(&self.fonts.faces, &preparation.resolved_names);
-            preparation.candidate_count =
-                count_unique_candidate_survivors(&self.fonts.faces, &preparation.resolved_names)?;
+            let request = preparation.request;
+            (preparation.raw_candidate_count, preparation.candidate_count) = candidate_counts(
+                &self.fonts.faces,
+                &preparation.resolved_names,
+                request.weight,
+            );
             if preparation.candidate_count == 0 {
                 return Err(self.admission_error(
                     FontError::MissingFamily {
-                        pair_ordinal: preparation.request.pair_ordinal,
+                        pair_ordinal: request.pair_ordinal,
                     },
-                    Some(preparation.request.stack),
+                    request.stack,
+                    request.weight,
                 ));
             }
             let (scalar_count, rendering_scalar_count) = scalar_selection_capacities(
@@ -2259,7 +2297,8 @@ impl CanonicalFontCore {
                         })?;
                     Ok(parsed.glyph_index(scalar).is_some())
                 },
-            )?;
+            )
+            .map_err(|error| self.admission_error(error, request.stack, request.weight))?;
             fill_reserved_family_stack(&mut preparation.retained_stack, request.stack)?;
             self.prepared_pairs.push(PreparedPair {
                 stack: FontStack {
@@ -2589,14 +2628,19 @@ impl CanonicalFontCore {
         clippy::unnecessary_debug_formatting,
         reason = "diagnostics preserve escaped lossless native paths"
     )]
-    fn admission_error(&self, error: FontError, stack: Option<&FontStack>) -> FontError {
+    fn admission_error(
+        &self,
+        error: FontError,
+        stack: &FontStack,
+        weight: RequestedWeight,
+    ) -> FontError {
         if !matches!(
             error,
             FontError::MissingFamily { .. } | FontError::MissingGlyph { .. }
         ) {
             return error;
         }
-        let mut error = self.fonts.admission_error(error, stack);
+        let mut error = self.fonts.admission_error(error, stack, weight);
         if let FontError::Admission { context, .. } = &mut error {
             for indexed in self.index.iter().filter(|file| !file.is_materialized()) {
                 if let Some(failure) = &indexed.failure {
@@ -2703,7 +2747,12 @@ impl FrozenFontRegistry {
         clippy::unnecessary_debug_formatting,
         reason = "diagnostics preserve escaped lossless native paths"
     )]
-    fn admission_error(&self, error: FontError, stack: Option<&FontStack>) -> FontError {
+    fn admission_error(
+        &self,
+        error: FontError,
+        stack: &FontStack,
+        weight: RequestedWeight,
+    ) -> FontError {
         if !matches!(
             error,
             FontError::MissingFamily { .. } | FontError::MissingGlyph { .. }
@@ -2711,8 +2760,15 @@ impl FrozenFontRegistry {
             return error;
         }
         let context = (|| {
-            let mut context =
-                admission::format_diagnostic(format_args!("requested stack {stack:?}"))?;
+            let mut context = match weight.style() {
+                FontStyle::Normal => {
+                    admission::format_diagnostic(format_args!("requested stack {stack:?}"))?
+                }
+                style => admission::format_diagnostic(format_args!(
+                    "requested stack {stack:?}, style {} requires a native italic or oblique face",
+                    style.as_str()
+                ))?,
+            };
             for issue in &self.issues {
                 let file = self
                     .files
@@ -2735,7 +2791,7 @@ impl FrozenFontRegistry {
         match context {
             Ok(context) => FontError::Admission {
                 context,
-                stack: stack.cloned(),
+                stack: stack.clone(),
                 source: Box::new(error),
             },
             Err(error) => error,
@@ -3039,7 +3095,8 @@ fn materialize_candidate_occurrences(
     candidates: &mut Vec<CandidateFace>,
 ) -> Result<(), FontError> {
     for (face_ordinal, face) in faces.iter().enumerate() {
-        let Some(stack_entry_index) = first_matching_stack_entry(&face.names, resolved_names)
+        let Some((stack_entry_index, style_distance)) =
+            requested_weight.candidate(face, resolved_names)
         else {
             continue;
         };
@@ -3050,7 +3107,7 @@ fn materialize_candidate_occurrences(
         candidates.push(CandidateFace {
             occurrence: CandidateOccurrence {
                 stack_entry_index,
-                style_distance: style_distance(face.style),
+                style_distance,
                 stretch_distance,
                 weight_distance: face.weight.abs_diff(requested_weight.value()),
                 identity: face.identity,
@@ -3061,39 +3118,26 @@ fn materialize_candidate_occurrences(
     Ok(())
 }
 
-fn count_candidate_occurrences(faces: &[FaceMetadata], resolved_names: &[String]) -> usize {
-    faces
-        .iter()
-        .filter(|face| first_matching_stack_entry(&face.names, resolved_names).is_some())
-        .count()
-}
-
-fn count_unique_candidate_survivors(
+fn candidate_counts(
     faces: &[FaceMetadata],
     resolved_names: &[String],
-) -> Result<usize, FontError> {
-    let mut count = 0_usize;
+    weight: RequestedWeight,
+) -> (usize, usize) {
+    // Both counts are bounded by the length of the materialized face slice.
+    let mut occurrences = 0;
+    let mut unique = 0;
     for (face_index, face) in faces.iter().enumerate() {
-        if first_matching_stack_entry(&face.names, resolved_names).is_none() {
+        if weight.candidate(face, resolved_names).is_none() {
             continue;
         }
-        let mut duplicate = false;
-        for earlier in &faces[..face_index] {
-            if earlier.identity == face.identity
-                && first_matching_stack_entry(&earlier.names, resolved_names).is_some()
-            {
-                duplicate = true;
-                break;
-            }
+        occurrences += 1;
+        if !faces[..face_index].iter().any(|earlier| {
+            earlier.identity == face.identity && weight.candidate(earlier, resolved_names).is_some()
+        }) {
+            unique += 1;
         }
-        if duplicate {
-            continue;
-        }
-        count = count
-            .checked_add(1)
-            .ok_or(FontError::Arithmetic("canonical font candidates"))?;
     }
-    Ok(count)
+    (occurrences, unique)
 }
 
 fn first_matching_stack_entry(
@@ -3118,14 +3162,6 @@ fn canonicalize_candidate_occurrences(candidates: &mut Vec<CandidateFace>) {
     candidates.dedup_by(|right, left| right.occurrence.identity == left.occurrence.identity);
 
     candidates.sort_by(|left, right| left.occurrence.canonical_cmp(&right.occurrence));
-}
-
-const fn style_distance(style: Style) -> u8 {
-    match style {
-        Style::Normal => 0,
-        Style::Oblique => 1,
-        Style::Italic => 2,
-    }
 }
 
 fn select_scalar_faces<F>(
@@ -3336,8 +3372,39 @@ where
 pub(crate) struct ShapingContext<'a> {
     pub(crate) pre: &'a str,
     pub(crate) post: &'a str,
+    pub(crate) language: Option<&'a str>,
+    pub(crate) features: &'a [(String, u32)],
     /// Run-local source byte of a selected U+00AD, rendered as U+002D.
     pub(crate) soft_hyphen: Option<usize>,
+}
+
+impl ShapingContext<'_> {
+    /// Each instruction covers the entire shaped item. Preserve declaration
+    /// order, including repeated tags, for rustybuzz's override semantics.
+    fn open_type_features(
+        self,
+        identity: FaceIdentity,
+    ) -> Result<Vec<rustybuzz::Feature>, FontError> {
+        let mut features = Vec::new();
+        try_reserve_exact(
+            &mut features,
+            self.features.len(),
+            "OpenType shaping features",
+        )?;
+        for (tag, value) in self.features {
+            crate::operation::check().map_err(FontError::Reservation)?;
+            let bytes = tag.as_bytes().try_into().map_err(|_| FontError::Shape {
+                identity,
+                reason: "invalid OpenType feature tag length",
+            })?;
+            features.push(rustybuzz::Feature::new(
+                ttf_parser::Tag::from_bytes(bytes),
+                *value,
+                ..,
+            ));
+        }
+        Ok(features)
+    }
 }
 
 fn shape_retained_run(
@@ -3395,14 +3462,17 @@ fn shape_retained_run(
     buffer.set_direction(direction.into());
     buffer.set_script(script);
     buffer.set_language(
-        rustybuzz::Language::from_str("und").map_err(|_| FontError::Shape {
-            identity: metadata.identity,
-            reason: "invalid fixed shaping language",
+        rustybuzz::Language::from_str(context.language.unwrap_or("und")).map_err(|_| {
+            FontError::Shape {
+                identity: metadata.identity,
+                reason: "invalid shaping language",
+            }
         })?,
     );
+    let features = context.open_type_features(metadata.identity)?;
     #[cfg(test)]
     FONT_SHAPE_CALLS.with(|calls| calls.set(calls.get() + 1));
-    let shaped = rustybuzz::shape(&face, &[], buffer);
+    let shaped = rustybuzz::shape(&face, &features, buffer);
 
     let mut glyphs = Vec::new();
     try_reserve_exact(&mut glyphs, shaped.len(), "shaped glyphs")?;
@@ -4664,6 +4734,7 @@ pub(crate) mod tests {
     mod admission;
     mod loading;
     mod query;
+    mod styled;
     mod svg;
 
     struct Outline(usize);

@@ -44,7 +44,7 @@ pub(super) fn assert_two_operations(first: &LoadObservations, total: &LoadObserv
     assert_eq!(total.frozen_files, first.frozen_files);
 }
 
-fn indexed_environment(root: &Path, generic: &str) -> PreparedFontEnvironment {
+pub(super) fn indexed_environment(root: &Path, generic: &str) -> PreparedFontEnvironment {
     let roots = ordinal_roots(vec![root.to_path_buf()], None).unwrap();
     let index = discover_indexed_files(&roots, None).unwrap();
     PreparedFontEnvironment::for_core(
