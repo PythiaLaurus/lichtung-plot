@@ -6,7 +6,7 @@ use super::{
     append, commands, copy, operation, push, Alphabet, Class, Formula, Fraction, Id, Kind, Level,
     Pair, Result, Span, Token,
 };
-use crate::{errors::parse_error, Error};
+use crate::{errors::parse_error, Error, MathDirection};
 use roxmltree::{Document, Node as Xml};
 
 fn error(source: &str, span: Span, message: impl Into<String>) -> Error {
@@ -135,6 +135,19 @@ pub(crate) fn parse_mathml(source: impl Into<std::sync::Arc<str>>) -> Result<For
         let mut alphabet = None;
         for attr in node.attributes() {
             match (name, attr.namespace(), attr.name(), attr.value()) {
+                ("math", None, "dir", value) => {
+                    tree.initial_direction = match value {
+                        "ltr" => MathDirection::LeftToRight,
+                        "rtl" => MathDirection::RightToLeft,
+                        _ => {
+                            return Err(error(
+                                source,
+                                attr.range(),
+                                "expected MathML dir to be ltr or rtl",
+                            ))
+                        }
+                    };
+                }
                 ("math", None, "display", "block") => tree.initial_style = Some(Level::Display),
                 ("math", None, "display", "inline") => tree.initial_style = Some(Level::Inline),
                 ("mi" | "mn" | "mo" | "mtext", None, "mathvariant", value) => {

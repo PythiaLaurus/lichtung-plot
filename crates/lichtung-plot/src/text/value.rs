@@ -3,8 +3,8 @@
 use super::{
     markup::Markup,
     run::{push, Difference},
-    validate_for, MathBreaks, MathStyle, TextAlignment, TextAppearance, TextLayout, TextRun,
-    TextSyntax,
+    validate_for, MathBreaks, MathDirection, MathStyle, TextAlignment, TextAppearance, TextLayout,
+    TextRun, TextSyntax,
 };
 use crate::errors::TextSpan;
 use std::sync::Arc;
@@ -300,6 +300,26 @@ impl Text {
     pub fn get_math_breaks(&self) -> Option<MathBreaks> {
         match self.parts() {
             [one] => one.get_math_breaks(),
+            _ => None,
+        }
+    }
+
+    /// Set the row direction of every formula in this declaration.
+    #[must_use]
+    pub fn math_direction(mut self, direction: MathDirection) -> Self {
+        if let Some(c) = &mut self.content {
+            let c = Arc::make_mut(c);
+            if TextRun::set_math_direction(&mut c.parts, direction) {
+                c.refresh_projection();
+            }
+        }
+        self
+    }
+
+    /// Inspect the direction of a single formula.
+    pub fn get_math_direction(&self) -> Option<MathDirection> {
+        match self.parts() {
+            [one] => one.get_math_direction(),
             _ => None,
         }
     }

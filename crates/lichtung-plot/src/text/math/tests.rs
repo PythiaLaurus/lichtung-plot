@@ -598,6 +598,73 @@ fn import_errors_rebase_formula_offsets_to_the_original_document() {
 }
 
 #[test]
+fn direction_is_an_importable_leaf_appearance_and_keeps_meaning() -> crate::Result<()> {
+    use crate::{
+        MathDirection::{LeftToRight, RightToLeft},
+        MathStyle, Text, TextRun, TextSyntax,
+    };
+    assert_eq!(Text::math("1").get_math_direction(), Some(LeftToRight));
+    for (dir, expected) in [("rtl", RightToLeft), ("ltr", LeftToRight)] {
+        let xml = format!(
+            r#"<math dir="{dir}" display="block"><mi>a</mi><mo>&lt;</mo><mn>12</mn></math>"#
+        );
+        let text = Text::from_markup(&xml, TextSyntax::Mathml)?.alt_text("less");
+        assert_eq!(text.get_math_style(), Some(MathStyle::Display));
+        assert_eq!(text.get_math_direction(), Some(expected));
+        assert_eq!(
+            text.clone().math_direction(expected).get_markup_source(),
+            Some((TextSyntax::Mathml, xml.as_str()))
+        );
+        let other = if expected == RightToLeft {
+            LeftToRight
+        } else {
+            RightToLeft
+        };
+        let edited = text.clone().math_direction(other);
+        assert_eq!(edited.get_markup_source(), None);
+        assert_eq!(edited.get_alt_text(), Some("less"));
+        assert_eq!(edited.semantic_text()?, text.semantic_text()?);
+        let leaf = text.parts()[0].clone().math_direction(other);
+        assert_eq!(edited, text.clone().replace_run([0], leaf.clone())?);
+        assert_ne!(edited, text);
+        let (TextRun::Math(a), TextRun::Math(b)) = (&text.parts()[0], &leaf) else {
+            panic!()
+        };
+        assert!(std::ptr::eq(a.formula()?, b.formula()?));
+    }
+    let leaf = Text::math(r"\v").math_macros([(r"\v", "12")])?.parts()[0].clone();
+    let nested = TextRun::span(vec!["plain".into(), leaf.clone()]).alt_text("span");
+    let text = Text::runs(vec![nested]).math_direction(RightToLeft);
+    let span = &text.parts()[0];
+    assert_eq!(span.get_alt_text(), Some("span"));
+    assert_eq!(text.get_math_direction(), None);
+    assert_eq!(span.get_math_direction(), None);
+    assert_eq!(span.children()[0].get_math_direction(), None);
+    assert_eq!(span.children()[1].get_math_direction(), Some(RightToLeft));
+    assert_eq!(span.children()[1].get_math_macros(), leaf.get_math_macros());
+    Ok(())
+}
+
+#[test]
+fn mathml_direction_is_exact_and_only_on_the_math_root() {
+    for xml in [
+        "<math\n dir='auto'><mn>1</mn></math>",
+        "<math dir='RTL'><mn>1</mn></math>",
+        "<math><mi>α</mi><mrow dir='rtl'><mn>1</mn></mrow></math>",
+    ] {
+        let span = location(
+            &crate::Text::from_markup(xml, crate::TextSyntax::Mathml).unwrap_err(),
+            "mathml",
+        );
+        assert_eq!(span.start(), xml.find("dir=").unwrap());
+        assert_eq!(
+            span.end(),
+            xml[span.start()..].find('>').unwrap() + span.start()
+        );
+    }
+}
+
+#[test]
 fn mathml_leaf_survives_detachment_and_remains_a_formula() -> crate::Result<()> {
     use crate::{MathStyle, Text, TextRun, TextSyntax};
     assert_eq!(

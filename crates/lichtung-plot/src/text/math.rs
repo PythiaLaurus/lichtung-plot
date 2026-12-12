@@ -29,6 +29,7 @@ type Span = Range<usize>;
 pub(crate) struct Formula {
     pub(crate) source: Arc<str>,
     pub(crate) initial_style: Option<Level>,
+    pub(crate) initial_direction: super::MathDirection,
     pub(crate) definitions: Vec<Definition>,
     pub(crate) expansions: Vec<Expansion>,
     pub(crate) tokens: Vec<Token>,
@@ -255,6 +256,7 @@ impl Formula {
         Ok(Self {
             source,
             initial_style: None,
+            initial_direction: super::MathDirection::default(),
             definitions: Vec::new(),
             expansions: Vec::new(),
             tokens: Vec::new(),

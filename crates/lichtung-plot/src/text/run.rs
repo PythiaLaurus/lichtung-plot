@@ -59,6 +59,16 @@ pub enum MathBreaks {
     RelationsAndBinary,
 }
 
+/// Row direction within a formula, independent of surrounding prose.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MathDirection {
+    /// Lay out mathematical operands from the left.
+    #[default]
+    LeftToRight,
+    /// Lay out mathematical operands from the right.
+    RightToLeft,
+}
+
 /// Requested mathematical level.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MathStyle {
@@ -157,6 +167,7 @@ pub struct MathSource {
     syntax: TextSyntax,
     style: MathStyle,
     breaks: MathBreaks,
+    direction: MathDirection,
     macros: Macros,
     parsed: Arc<OnceLock<math::Formula>>,
 }
@@ -167,7 +178,7 @@ type Macros = Arc<[(String, String)]>;
 // can populate the cache without changing equality or debug output.
 impl PartialEq for MathSource {
     fn eq(&self, other: &Self) -> bool {
-        self.style == other.style && self.breaks == other.breaks && self.same_formula(other)
+        self.same_appearance(other) && self.same_formula(other)
     }
 }
 
@@ -180,6 +191,7 @@ impl std::fmt::Debug for MathSource {
             .field("syntax", &self.syntax)
             .field("style", &self.style)
             .field("breaks", &self.breaks)
+            .field("direction", &self.direction)
             .field("macros", &self.macros)
             .finish_non_exhaustive()
     }
@@ -192,9 +204,16 @@ impl MathSource {
             syntax,
             style: MathStyle::Inline,
             breaks: MathBreaks::Explicit,
+            direction: MathDirection::default(),
             macros: Arc::default(),
             parsed: Arc::default(),
         }
+    }
+
+    fn same_appearance(&self, other: &Self) -> bool {
+        self.style == other.style
+            && self.breaks == other.breaks
+            && self.direction == other.direction
     }
 
     fn same_formula(&self, other: &Self) -> bool {
@@ -379,9 +398,14 @@ macro_rules! scripts {
 impl TextRun {
     pub(super) fn import_formula(source: &str, syntax: TextSyntax) -> Result<Self> {
         let mut run = Run::new(MathSource::new(source.into(), syntax), drop);
-        if let Some(style) = run.formula()?.initial_style {
-            Arc::make_mut(&mut run.value).style = style;
-        }
+        let tree = run.formula()?;
+        let (style, direction) = (
+            tree.initial_style.unwrap_or_default(),
+            tree.initial_direction,
+        );
+        let leaf = Arc::make_mut(&mut run.value);
+        leaf.style = style;
+        leaf.direction = direction;
         Ok(Self::Math(run))
     }
 
@@ -614,6 +638,31 @@ impl TextRun {
         })
     }
 
+    /// Set the row direction of all formula leaves in this subtree.
+    #[must_use]
+    pub fn math_direction(mut self, direction: MathDirection) -> Self {
+        Self::set_math_direction(std::slice::from_mut(&mut self), direction);
+        self
+    }
+
+    /// Direction of this formula, absent on non-formula nodes.
+    pub fn get_math_direction(&self) -> Option<MathDirection> {
+        match self {
+            Self::Math(run) => Some(run.value.direction),
+            _ => None,
+        }
+    }
+
+    pub(super) fn set_math_direction(runs: &mut [Self], direction: MathDirection) -> bool {
+        Self::edit_formulas(runs, |leaf| {
+            if leaf.value.direction == direction {
+                return false;
+            }
+            Arc::make_mut(&mut leaf.value).direction = direction;
+            true
+        })
+    }
+
     /// Set the level of formula leaves in this subtree.
     #[must_use]
     pub fn math_style(mut self, style: MathStyle) -> Self {
@@ -735,7 +784,7 @@ impl TextRun {
                     if !a.value.same_formula(&b.value) {
                         return Ok(Difference::Meaning);
                     }
-                    if a.value.style != b.value.style || a.value.breaks != b.value.breaks {
+                    if !a.value.same_appearance(&b.value) {
                         difference = Difference::Appearance;
                     }
                 }
