@@ -1,7 +1,7 @@
 //! Continuous-color content inside the single sectioned guide envelope.
 
 use super::descriptor::ContinuousDescriptor;
-use super::{LegendCall, LegendMetrics};
+use super::{GuideText, GuideTextRole, LegendCall, LegendMetrics};
 use crate::layout::fit::{self, FitKind, FitScope, PlanError};
 use crate::layout::kernel::{SpatialRounding, TrackSpec};
 use crate::layout::{AddressRole, PhysicalTextAlignment, PixelRect, ResolvedTextPlan};
@@ -584,7 +584,7 @@ pub(super) struct MeasuredColorBody {
     horizontal: bool,
     labels: Vec<PlacedText>,
     missing: Option<(PixelRect, FillStyle, PlacedText)>,
-    explanation: Option<PlacedText>,
+    pub(super) explanation: Option<PlacedText>,
 }
 
 impl MeasuredColorBody {
@@ -619,16 +619,17 @@ impl MeasuredColorBody {
     )]
     pub(super) fn visit_calls(
         &self,
+        section: usize,
         x: f64,
         y: f64,
         mut emit: impl FnMut(LegendCall) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let translate = |point: Point2D| Point2D::new(point.x + x, point.y + y);
-        let text = |text: &PlacedText| {
+        let text = |role, text: &PlacedText| {
             let mut text = text.clone();
             text.placement.position = translate(text.placement.position);
             text.plan = text.plan.translate_paint_region(x, y);
-            LegendCall::Text(text)
+            LegendCall::text(section, role, text)
         };
         let bounds = self.gradient;
         let gradient = PixelRect::new(bounds.x0 + x, bounds.x1 + x, bounds.y0 + y, bounds.y1 + y);
@@ -714,11 +715,11 @@ impl MeasuredColorBody {
             };
             emit(LegendCall::Fill(quad, fill))?;
         }
-        for label in &self.labels {
-            emit(text(label))?;
+        for (index, label) in self.labels.iter().enumerate() {
+            emit(text(GuideText::Label(GuideTextRole::Number, index), label))?;
         }
         if let Some(explanation) = &self.explanation {
-            emit(text(explanation))?;
+            emit(text(GuideText::Explanation, explanation))?;
         }
         if let Some((bounds, fill, label)) = &self.missing {
             emit(LegendCall::Fill(
@@ -730,7 +731,7 @@ impl MeasuredColorBody {
                 ],
                 fill.clone(),
             ))?;
-            emit(text(label))?;
+            emit(text(GuideText::Missing, label))?;
         }
         Ok(())
     }

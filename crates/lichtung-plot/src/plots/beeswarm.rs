@@ -809,7 +809,7 @@ pub(crate) fn measure(
     )?);
     if let Some(bar) = &payload.colorbar {
         for call in &bar.calls {
-            if let crate::decorations::legend::LegendCall::Text(text) = call {
+            if let crate::decorations::legend::LegendCall::Text(_, _, text) = call {
                 crate::data::source::reserve_source(&mut result.producer_text, 1)?;
                 result.producer_text.push(text.clone());
             }

@@ -1,14 +1,14 @@
 use lichtung_plot::{
     elements::{LayerKey, Overlay, PointLayer},
-    guides::{CanvasLegendPolicy, LegendPolicy},
+    guides::{CanvasLegendPolicy, GuideTextRole, LegendComposition, LegendPolicy},
     kind,
-    layout::FacetSpec,
+    layout::{FacetSpec, PanelPath},
     output::Format,
     text::{
         FontFamily, FontStack, TextBounds, TextFit, TextFitGrouping, TextLayout, TextVisibility,
     },
     Canvas, CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun,
-    TextRunStyle, TextSyntax,
+    TextRunStyle, TextSyntax, TextTarget,
 };
 
 fn line() -> Plot<kind::Line> {
@@ -59,19 +59,43 @@ fn check_fraction(svg: &str, alt: &str, count: usize) {
 fn continuous_titles_use_the_consuming_guide_and_reject_incompatible_shared_text() -> Result<()> {
     let vertical = TextLayout::default().rotation(lichtung_plot::text::TextRotation::degrees(90.)?);
     let heat = Plot::heatmap(
-        CategoryValues::new("a", ["A", "B"])?,
-        CategoryValues::new("b", ["C", "C"])?,
-        NumericValues::new("color", [1., 2.]),
+        CategoryValues::new("a", ["A", "B", "D"])?,
+        CategoryValues::new("b", ["C", "C", "C"])?,
+        NumericValues::nullable("color", [Some(1.), Some(2.), None]),
     )
     .color_label(fraction("value").layout(vertical.clone()));
     heat.get_recipe()?;
     let page = Canvas::grid(1, 2)?.size(1200, 540).panel(0, 0, &heat)?;
     let local = page.clone().panel(0, 1, &heat)?;
-    check_fraction(&svg(&local.render()?)?, "value", 2);
+    let out = local.render()?;
+    check_fraction(&svg(&out)?, "value", 2);
+    let title = TextTarget::guide_title(0);
+    let left = PanelPath::root().panel(0, 0);
+    let right = PanelPath::root().panel(0, 1);
+    assert!(out.text_metrics(title.clone()).is_err());
+    let a = out.text_metrics_in(&left, title.clone())?;
+    let b = out.text_metrics_in(&right, title.clone())?;
+    assert!(a.page_logical_bounds().unwrap().left() < b.page_logical_bounds().unwrap().left());
     let shared = local.legend_policy(CanvasLegendPolicy::Shared);
-    let display = svg(&shared.render()?)?;
+    let out = shared.render()?;
+    assert!(out.text_metrics_in(&left, title.clone()).is_err());
+    let [start, end] = out.text_metrics(title)?.lines()[0].page_baseline().unwrap();
+    assert!((end.0 - start.0).abs() < 1e-9);
+    let display = svg(&out)?;
     check_fraction(&display, "value", 1);
     let doc = roxmltree::Document::parse(&display).unwrap();
+    let missing = doc
+        .descendants()
+        .find(|n| n.has_tag_name("text") && n.text() == Some("Missing"))
+        .unwrap();
+    let coord = |attr| missing.attribute(attr).unwrap().parse::<f64>().unwrap();
+    assert_eq!(
+        out.text_metrics(TextTarget::guide_missing(0))?.lines()[0]
+            .page_baseline()
+            .unwrap()[0],
+        (coord("x"), coord("y"))
+    );
+    assert!(out.text_metrics(TextTarget::guide_entry(0, 0)).is_err());
     assert!(doc.descendants().any(|n| n.has_tag_name("rect")
         && n.attribute("fill") == Some("#113355")
         && n.attribute("transform")
@@ -222,7 +246,8 @@ fn shared_series_keeps_mappings_and_independent_point_layers() -> Result<()> {
         .size(1200, 480)
         .legend_policy(CanvasLegendPolicy::Shared)
         .panel(0, 0, overlay)?;
-    let display = svg(&page.clone().panel(0, 1, &series)?.render()?)?;
+    let out = page.clone().panel(0, 1, &series)?.render()?;
+    let display = svg(&out)?;
     check_fraction(&display, "model", 1);
     let doc = roxmltree::Document::parse(&display).unwrap();
     let labels: Vec<_> = doc
@@ -237,6 +262,42 @@ fn shared_series_keeps_mappings_and_independent_point_layers() -> Result<()> {
             1,
             "{labels:?}"
         );
+    }
+    // The supplemental series is merged once, alongside its independent
+    // point layer. Separate restarts entry indices after the hue section.
+    let separate = page
+        .clone()
+        .legend_composition(LegendComposition::Separate)
+        .panel(0, 1, &series)?
+        .render()?;
+    for (output, section, first) in [(&out, 0, 2), (&separate, 1, 0)] {
+        let data = svg(output)?;
+        let doc = roxmltree::Document::parse(&data).unwrap();
+        for (target, source) in [
+            (TextTarget::guide_title(0), "Site"),
+            (TextTarget::guide_entry(0, 0), "East"),
+            (TextTarget::guide_entry(0, 1), "West"),
+            (TextTarget::guide_entry(section, first + 1), "Sample"),
+        ] {
+            let text = doc
+                .descendants()
+                .find(|n| n.has_tag_name("text") && n.text() == Some(source))
+                .unwrap();
+            let coord = |attr| text.attribute(attr).unwrap().parse::<f64>().unwrap();
+            assert_eq!(
+                output.text_metrics(target)?.lines()[0]
+                    .page_baseline()
+                    .unwrap()[0],
+                (coord("x"), coord("y"))
+            );
+        }
+        assert!(output
+            .text_metrics(TextTarget::guide_entry(section, first))?
+            .visible_bounds()
+            .is_some());
+        assert!(output
+            .text_metrics(TextTarget::guide_entry(section, first + 2))
+            .is_err());
     }
     // A real Line key includes its markers, also when contributed by an overlay.
     assert!(page
@@ -269,7 +330,8 @@ fn guide_font_admission_obeys_visibility_and_facets() -> Result<()> {
         )?])?),
     )]);
     let plot = line().point_layer(layer(missing.clone()));
-    assert!(plot.clone().legend(LegendPolicy::Hidden).render().is_ok());
+    let absent = plot.clone().legend(LegendPolicy::Hidden).render()?;
+    assert!(absent.text_metrics(TextTarget::guide_entry(0, 0)).is_err());
     assert!(plot
         .preflight()
         .unwrap_err()
@@ -281,7 +343,23 @@ fn guide_font_admission_obeys_visibility_and_facets() -> Result<()> {
     let plot = line()
         .point_layer(layer(hidden))
         .point_layer(layer(fraction("visible key")));
-    check_fraction(&svg(&plot.render()?)?, "visible key", 1);
+    let out = plot
+        .point_layer(layer(
+            Text::new("cut").layout(
+                TextLayout::default()
+                    .bounds(TextBounds::new(Some(0.), None, None)?)
+                    .overflow(lichtung_plot::text::TextOverflow::clip()),
+            ),
+        ))
+        .render()?;
+    assert!(out.text_metrics(TextTarget::guide_entry(0, 0))?.is_hidden());
+    assert!(out
+        .text_metrics(TextTarget::guide_entry(0, 1))?
+        .visible_bounds()
+        .is_some());
+    let clipped = out.text_metrics(TextTarget::guide_entry(0, 2))?;
+    assert!(clipped.page_ink_bounds().is_some() && clipped.visible_bounds().is_none());
+    check_fraction(&svg(&out)?, "visible key", 1);
     let plot = line()
         .facet(FacetSpec::column(CategoryValues::new(
             "panel",
@@ -301,11 +379,13 @@ fn guide_font_admission_obeys_visibility_and_facets() -> Result<()> {
         )?
         .bind("layer_0_x", NumericValues::new("x", [1., 2.]))?
         .bind("layer_0_y", NumericValues::new("y", [2., 1.]))?;
-    check_fraction(
-        &svg(&plot.get_recipe()?.build_with(&bindings)?.render()?)?,
-        "facet key",
-        1,
-    );
+    let out = plot.get_recipe()?.build_with(&bindings)?.render()?;
+    let key = TextTarget::guide_entry(0, 0);
+    assert!(out.text_metrics(key.clone())?.visible_bounds().is_some());
+    assert!(out
+        .text_metrics_in(&PanelPath::root().facet("a"), key)
+        .is_err());
+    check_fraction(&svg(&out)?, "facet key", 1);
     Ok(())
 }
 
@@ -464,10 +544,18 @@ fn different_run_trees_survive_shared_guides_and_skipped_runs_need_no_font() -> 
         .size(1200, 540)
         .panel(0, 0, line().point_layer(layer(first.clone())))?
         .legend_policy(CanvasLegendPolicy::Shared);
-    let display = svg(&shared
+    let out = shared
         .clone()
         .panel(0, 1, line().point_layer(layer(second)))?
-        .render()?)?;
+        .render()?;
+    let display = svg(&out)?;
+    let widths = [0, 1].map(|i| {
+        out.text_metrics(TextTarget::guide_entry(0, i))
+            .unwrap()
+            .lines()[0]
+            .advance()
+    });
+    assert_ne!(widths[0].to_bits(), widths[1].to_bits());
     assert_eq!(display.matches("aria-label=\"same\"").count(), 2);
     let conflict = first
         .clone()
@@ -491,7 +579,12 @@ fn different_run_trees_survive_shared_guides_and_skipped_runs_need_no_font() -> 
         .point_layer(layer(first.layout(layout.clone())))
         .point_layer(layer(missing.layout(layout.clone())))
         .point_layer(layer(fraction("third").layout(layout)));
-    check_fraction(&svg(&every.render()?)?, "third", 1);
+    let out = every.render()?;
+    assert!(out.text_metrics(TextTarget::guide_entry(0, 1))?.is_hidden());
+    assert!(!out
+        .text_metrics(TextTarget::Guide(0, GuideTextRole::Entry, 2))?
+        .is_hidden());
+    check_fraction(&svg(&out)?, "third", 1);
     Ok(())
 }
 
@@ -529,6 +622,13 @@ fn shared_guide_freezes_the_font_selected_at_parent_width() -> Result<()> {
             .parse::<f64>()
             .unwrap();
         assert!(!display.contains("$1_2$"));
+        assert_eq!(
+            size.to_bits(),
+            output
+                .text_metrics(TextTarget::guide_entry(0, 0))?
+                .font_size()
+                .to_bits()
+        );
         Ok(size)
     };
     assert!(selected(500)? < selected(1100)?);

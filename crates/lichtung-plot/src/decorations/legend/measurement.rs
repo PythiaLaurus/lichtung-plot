@@ -1074,6 +1074,10 @@ fn measure_uncached(
         Err(PlanError::Fatal(error)) => return Err(error),
     };
     let legend = Legend {
+        number_font_size: theme
+            .guide_text_appearance(crate::guides::GuideTextRole::Number)
+            .theme
+            .get_font_size(),
         descriptor,
         metrics: Arc::new(metrics),
         available_width: assignment.width,

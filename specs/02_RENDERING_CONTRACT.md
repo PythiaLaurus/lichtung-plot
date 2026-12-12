@@ -592,6 +592,12 @@ the actual variable-pair cell. Numeric explanations and time context notes use
 the selected set, never a probe. Queries reuse the frozen commands without
 calling a locator, formatter or label callback, or changing pick owners.
 
+Legend text binds the final translated operand to its descriptor section
+and role within the consuming paint owner. Keep hidden slots without paint,
+geometry or font admission. Local contributors do not own copies of shared
+commands. Never derive membership from displayed aliases, column flow,
+key paint count or the number of surviving labels.
+
 `TextTarget::Element(reference)`, an owned `ElementRef` and `&ElementRef`
 select the same declaration. Use the winning native element registry's
 birth identity, occurrence and original member spans. A text leaf includes

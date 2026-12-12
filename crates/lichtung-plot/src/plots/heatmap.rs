@@ -1529,7 +1529,7 @@ pub(crate) fn measure(
         .filter_map(|cell| cell.text.as_ref())
         .chain(payload.colorbar.iter().flat_map(|bar| {
             bar.calls.iter().filter_map(|call| match call {
-                crate::decorations::legend::LegendCall::Text(text) => Some(text),
+                crate::decorations::legend::LegendCall::Text(_, _, text) => Some(text),
                 _ => None,
             })
         }));

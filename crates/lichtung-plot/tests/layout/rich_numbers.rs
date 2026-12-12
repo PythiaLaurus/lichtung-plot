@@ -258,12 +258,36 @@ fn shared_color_and_local_values_keep_separate_blocks() -> Result<()> {
         observed.fetch_add(1, Ordering::SeqCst);
         Ok(ctx.format_builtin()?.explanation(ratio("shared")))
     });
+    let hidden = heatmap("local")?
+        .color_label_format(format(
+            missing()?.layout(TextLayout::default().visibility(TextVisibility::hidden())),
+        ))
+        .guide_text_layout(
+            lichtung_plot::guides::GuideTextRole::Number,
+            TextLayout::default().visibility(TextVisibility::hidden()),
+        )
+        .render()?;
+    assert!(hidden
+        .text_metrics(TextTarget::guide_number(0, 0))?
+        .is_hidden());
+    assert!(hidden
+        .text_metrics(TextTarget::guide_explanation(0))?
+        .is_hidden());
     let canvas = Canvas::grid(1, 2)?
         .size(1200, 540)
         .legend_policy(CanvasLegendPolicy::Shared)
         .panel(0, 0, heatmap("first")?.color_label_format(color.clone()))?
         .panel(0, 1, heatmap("second")?.color_label_format(color))?;
-    let display = selectable(&canvas.render()?)?;
+    let out = canvas.render()?;
+    let display = selectable(&out)?;
+    let note = out.text_metrics(TextTarget::guide_explanation(0))?;
+    let first = out.text_metrics(TextTarget::guide_number(0, 0))?;
+    assert_ne!(
+        first.lines()[0].page_baseline(),
+        note.lines()[0].page_baseline()
+    );
+    assert!(out.text_metrics(TextTarget::guide_entry(0, 0)).is_err());
+    assert!(out.text_metrics(TextTarget::guide_number(0, 2)).is_err());
     for alt in ["shared", "first", "second"] {
         check_ratio(&display, alt);
     }
@@ -295,7 +319,19 @@ fn estimates_totals_and_alpha_use_their_own_census_and_geometry() -> Result<()> 
         (totals.erase(), "totals"),
         (scatter.erase(), "opacity"),
     ] {
-        check_ratio(&selectable(&figure.size(900, 500).render()?)?, alt);
+        let out = figure.size(900, 500).render()?;
+        if alt == "opacity" {
+            assert!(out
+                .text_metrics(TextTarget::guide_entry(0, 0))?
+                .visible_bounds()
+                .is_some());
+            assert!(out
+                .text_metrics(TextTarget::guide_explanation(0))?
+                .visible_bounds()
+                .is_some());
+            assert!(out.text_metrics(TextTarget::guide_number(0, 0)).is_err());
+        }
+        check_ratio(&selectable(&out)?, alt);
     }
     Ok(())
 }

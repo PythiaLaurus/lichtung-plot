@@ -2,6 +2,7 @@
 
 use crate::coordinates::AxisRef;
 use crate::elements::ElementRef;
+use crate::guides::GuideTextRole;
 use crate::layout::{LayoutRole, PanelPath};
 use crate::render::primitives::CanonicalPlannedText;
 use crate::{Error, Result};
@@ -41,6 +42,12 @@ pub enum TextTarget {
     MinorTickExplanation(AxisRef),
     /// The context note of a generated time axis.
     TimeContext(AxisRef),
+    /// An ordered guide section's title (index zero), entry or numeric label.
+    Guide(usize, GuideTextRole, usize),
+    /// The separate common numeric explanation of a guide section.
+    GuideExplanation(usize),
+    /// The missing-value key of a continuous color section.
+    GuideMissing(usize),
     /// An actual text declaration or its unique owning layer, optionally
     /// narrowed to an original member and panel occurrence.
     Element(ElementRef),
@@ -117,6 +124,39 @@ impl TextTarget {
         Self::TimeContext(axis)
     }
 
+    /// Title of a zero-based section in the consuming legend, after
+    /// composition and shared union. A shared legend belongs to the root.
+    #[must_use]
+    pub const fn guide_title(section: usize) -> Self {
+        Self::Guide(section, GuideTextRole::Title, 0)
+    }
+
+    /// A discrete key (including series, supplemental and alpha keys).
+    /// The zero-based entry is local to the final section, before visibility
+    /// and flow. Several sources may contribute to the same key.
+    #[must_use]
+    pub const fn guide_entry(section: usize, entry: usize) -> Self {
+        Self::Guide(section, GuideTextRole::Entry, entry)
+    }
+
+    /// A continuous color label by zero-based index in the final numeric set.
+    #[must_use]
+    pub const fn guide_number(section: usize, index: usize) -> Self {
+        Self::Guide(section, GuideTextRole::Number, index)
+    }
+
+    /// The continuous color or alpha section's separate common explanation.
+    #[must_use]
+    pub const fn guide_explanation(section: usize) -> Self {
+        Self::GuideExplanation(section)
+    }
+
+    /// The separate missing-value key of a continuous color section.
+    #[must_use]
+    pub const fn guide_missing(section: usize) -> Self {
+        Self::GuideMissing(section)
+    }
+
     /// Select by zero-based starting column, as in
     /// [`Canvas::get_column_header`](crate::Canvas::get_column_header).
     #[must_use]
@@ -184,9 +224,17 @@ impl TextOccurrence<'_> {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum LayoutTextSlot {
     Axis(AxisRef, AxisText),
+    Guide(usize, GuideText),
     Decoration(LayoutRole, usize),
     TextPanelTitle,
     TextPanelBody,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum GuideText {
+    Label(GuideTextRole, usize),
+    Explanation,
+    Missing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

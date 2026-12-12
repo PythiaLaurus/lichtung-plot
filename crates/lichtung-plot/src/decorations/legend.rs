@@ -16,10 +16,12 @@
     clippy::cast_precision_loss
 )]
 
+use crate::guides::GuideTextRole;
 use crate::layout::{PixelRect, ResolvedInsets, TextBlock};
 use crate::render::backend::{
     Backend, FillStyle, LineStyle, PlannedTextPlacement, Point2D, PointStyle, TextAnchor,
 };
+use crate::text::target::{GuideText, LayoutTextSlot};
 use crate::theme::spacing::{ExactLength, LocalMetric};
 use crate::Error;
 
@@ -47,10 +49,19 @@ pub(crate) enum LegendCall {
     Fill([Point2D; 4], FillStyle),
     Line([Point2D; 2], LineStyle),
     Point([Point2D; 1], PointStyle),
-    Text(crate::render::backend::PlacedText),
+    Text(usize, GuideText, crate::render::backend::PlacedText),
+    Hidden(usize, GuideText, f64),
 }
 
 impl LegendCall {
+    fn text(section: usize, role: GuideText, text: crate::render::backend::PlacedText) -> Self {
+        if text.plan.lines.is_empty() {
+            Self::Hidden(section, role, text.plan.style.font_size)
+        } else {
+            Self::Text(section, role, text)
+        }
+    }
+
     fn geometry(
         &self,
         geometry: &mut crate::render::geometry::GeometrySnapshot,
@@ -63,7 +74,8 @@ impl LegendCall {
             Self::Fill(points, style) => geometry.polygon(points, style, None),
             Self::Line(points, style) => geometry.line(points, style, None),
             Self::Point(points, style) => geometry.scatter_with_clip(points, style, None),
-            Self::Text(text) => geometry.text(text.placement, &text.plan, None),
+            Self::Hidden(..) => Ok(()),
+            Self::Text(_, _, text) => geometry.text(text.placement, &text.plan, None),
         }
     }
 
@@ -78,7 +90,14 @@ impl LegendCall {
             Self::Fill(points, style) => backend.draw_polygon(points, style),
             Self::Line(points, style) => backend.draw_line(points, style),
             Self::Point(points, style) => backend.draw_scatter(points, style),
-            Self::Text(text) => text.draw(backend),
+            Self::Text(section, role, text) => backend.draw_layout_text(
+                LayoutTextSlot::Guide(*section, *role),
+                text.placement,
+                &text.plan,
+            ),
+            Self::Hidden(section, role, size) => {
+                backend.hidden_layout_text(LayoutTextSlot::Guide(*section, *role), *size)
+            }
         }
     }
 }
@@ -546,6 +565,8 @@ pub(crate) struct Legend {
     descriptor: std::sync::Arc<PreparedGuide>,
     /// Resolved theme-owned metrics retained for selection and frozen drawing.
     pub(crate) metrics: std::sync::Arc<LegendMetrics>,
+    // Unfitted role size for suppressed explanations without a text plan.
+    number_font_size: f64,
     available_width: i64,
     available_height: Option<i64>,
     layout: std::sync::Arc<LegendLayout>,
@@ -572,6 +593,26 @@ struct SectionLayout {
     body_top: i64,
     color: Option<continuous::MeasuredColorBody>,
     symbol_explanation: Option<crate::render::backend::PlacedText>,
+}
+
+impl SectionLayout {
+    fn hidden_explanation<'a>(
+        &self,
+        section: &'a discrete::PreparedGuideSection,
+    ) -> Option<&'a crate::Text> {
+        match &section.body {
+            discrete::GuideSectionBody::ContinuousColor(color) => {
+                color.numeric.explanation.as_ref().filter(|_| {
+                    self.color
+                        .as_ref()
+                        .is_some_and(|body| body.explanation.is_none())
+                })
+            }
+            _ => section
+                .symbol_explanation()
+                .filter(|_| self.symbol_explanation.is_none()),
+        }
+    }
 }
 
 pub(crate) struct GuideWidths {
@@ -631,7 +672,6 @@ impl Legend {
         descriptor: &PreparedGuide,
         theme: &crate::text::TextRequestContext<'_, '_>,
     ) -> Result<f64, Error> {
-        use crate::guides::GuideTextRole;
         use crate::layout::fit;
         let default = theme.typography.guides.legend_label.get_font_size();
         let mut size = if descriptor.continuous().is_some() {
@@ -973,10 +1013,10 @@ impl Legend {
         .and_then(|count| count.checked_add(color_calls))
         .and_then(|count| {
             count.checked_add(
-                self.layout
+                self.descriptor
                     .sections
                     .iter()
-                    .filter(|section| section.symbol_explanation.is_some())
+                    .filter(|section| section.symbol_explanation().is_some())
                     .count(),
             )
         })
@@ -995,11 +1035,6 @@ impl Legend {
         bounds: LegendBox,
         mut emit: impl FnMut(LegendCall) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        // A hidden occurrence owns no glyphs and has no admitted font pair.
-        let mut emit = |call| match &call {
-            LegendCall::Text(text) if text.plan.lines.is_empty() => Ok(()),
-            _ => emit(call),
-        };
         let m = &self.metrics;
         let (x, y) = bounds.anchor();
         if let Some((frame, style)) = m.background(
@@ -1015,7 +1050,13 @@ impl Legend {
             x: x + measurement::pixels(position[0]),
             y: y + measurement::pixels(position[1]),
         };
-        for (section, layout) in self.descriptor.sections.iter().zip(&self.layout.sections) {
+        for (ordinal, (section, layout)) in self
+            .descriptor
+            .sections
+            .iter()
+            .zip(&self.layout.sections)
+            .enumerate()
+        {
             let title = layout.title.plan();
             let (title_offset, title_anchor) = label_anchor(title)?;
             let title_placement = crate::layout::text::placement::resolve(
@@ -1027,11 +1068,16 @@ impl Legend {
                 title,
                 None,
             )?;
-            emit(LegendCall::Text(crate::render::backend::PlacedText {
-                placement: title_placement,
-                plan: title.clone(),
-            }))?;
-            for (entry, slot) in section.entries().iter().zip(&layout.entries) {
+            emit(LegendCall::text(
+                ordinal,
+                GuideText::Label(GuideTextRole::Title, 0),
+                crate::render::backend::PlacedText {
+                    placement: title_placement,
+                    plan: title.clone(),
+                },
+            ))?;
+            for (index, (entry, slot)) in section.entries().iter().zip(&layout.entries).enumerate()
+            {
                 entry.key.visit_calls(m, translate(slot.key), &mut emit)?;
                 let label = slot.block.plan();
                 let (offset, anchor) = label_anchor(label)?;
@@ -1047,20 +1093,35 @@ impl Legend {
                     label,
                     None,
                 )?;
-                emit(LegendCall::Text(crate::render::backend::PlacedText {
-                    placement,
-                    plan: label.clone().translate_paint_region(x, y),
-                }))?;
+                emit(LegendCall::text(
+                    ordinal,
+                    GuideText::Label(GuideTextRole::Entry, index),
+                    crate::render::backend::PlacedText {
+                        placement,
+                        plan: label.clone().translate_paint_region(x, y),
+                    },
+                ))?;
             }
             if let Some(color) = &layout.color {
-                color.visit_calls(x, y - measurement::pixels(layout.body_top), &mut emit)?;
+                color.visit_calls(
+                    ordinal,
+                    x,
+                    y - measurement::pixels(layout.body_top),
+                    &mut emit,
+                )?;
             }
             if let Some(explanation) = &layout.symbol_explanation {
                 let mut text = explanation.clone();
                 text.placement.position.x += x;
                 text.placement.position.y += y;
                 text.plan = text.plan.translate_paint_region(x, y);
-                emit(LegendCall::Text(text))?;
+                emit(LegendCall::text(ordinal, GuideText::Explanation, text))?;
+            } else if let Some(text) = layout.hidden_explanation(section) {
+                let size = text.get_style().map_or(
+                    self.number_font_size,
+                    crate::theme::TextTheme::get_font_size,
+                );
+                emit(LegendCall::Hidden(ordinal, GuideText::Explanation, size))?;
             }
         }
 

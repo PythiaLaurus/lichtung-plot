@@ -492,6 +492,25 @@ they do not consult Plot/Theme/provenance, factor mappings, regenerate labels,
 read sources, discover fonts or rebuild layout. Preserve-text uses retained line
 structure; outlined SVG/PNG use retained glyph geometry from the same operation.
 
+## Placed Guide Text
+
+For [placed text metrics](05_LAYOUT_SYSTEM.md#placed-text-metrics), use the
+consumed `LegendSection` ordinal and its own `LegendEntry` ordinal. Count
+sections after composition and shared union: Combined or GroupStyle, Joint,
+HueColor, Literal, SupplementalSeries, ContinuousColor, then Point/Line/Fill
+alpha, stable within each class. Skip absent sections. Entries follow the
+prepared domain and stable contribution order above, including hidden labels.
+Whole-series and added-layer keys are actual entries, not layer indices:
+a merged key occupies one slot; a suppressed contribution occupies none.
+
+Continuous numbers use final set order, not screen order. Alpha examples
+are symbol entries even with numeric labels. Their common explanation and
+the continuous color explanation use Number typography but have dedicated
+targets. A continuous missing key uses Entry typography and a separate
+missing block. An absent guide, section or block has no target. Visibility
+suppression of an existing slot returns hidden metrics; explicit empty
+prose and fully clipped text retain their selected lines.
+
 ## Aesthetic Channel And Multi-Component Guides
 
 Active numeric channel scales (`SizeScale`, `WidthScale`, `ColorChannel::Numeric`)

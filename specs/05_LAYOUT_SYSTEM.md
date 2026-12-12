@@ -378,6 +378,13 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   refer to the major and minor formatted sets' own numeric explanations.
   `time_context(axis)` addresses the generated time context note. None of
   these roles aliases an axis title, another set or an individual tick.
+- `TextTarget::guide_title(s)`, `guide_entry(s, i)` and `guide_number(s, i)`
+  select `GuideTextRole::Title` (index zero), `Entry` and `Number` in
+  [the consuming guide](08_GUIDE_SYSTEM.md#placed-guide-text). Indices are
+  zero-based within the final descriptor, before visibility and column flow.
+  `guide_explanation(s)` and `guide_missing(s)` identify distinct blocks;
+  neither consumes a number or entry index. Shared legends belong to the
+  root even when routed through a child. A local legend uses its own panel.
 
 A repeated declaration requires a unique occurrence after selection. Template
 labels use their original `row_slot` or `row_id`, before masking or visibility

@@ -93,7 +93,7 @@ impl RenderedScene {
         use crate::{
             layout::LayoutRole,
             text::target::{
-                AxisText,
+                AxisText, GuideText,
                 LayoutTextSlot::{self, Decoration},
             },
             TextTarget,
@@ -135,6 +135,15 @@ impl RenderedScene {
             }
             TextTarget::TimeContext(axis) => {
                 LayoutTextSlot::Axis(axis.clone(), AxisText::TimeContext)
+            }
+            TextTarget::Guide(section, role, index) => {
+                LayoutTextSlot::Guide(*section, GuideText::Label(*role, *index))
+            }
+            TextTarget::GuideExplanation(section) => {
+                LayoutTextSlot::Guide(*section, GuideText::Explanation)
+            }
+            TextTarget::GuideMissing(section) => {
+                LayoutTextSlot::Guide(*section, GuideText::Missing)
             }
             TextTarget::Title => Decoration(LayoutRole::Title, 0),
             TextTarget::Subtitle => Decoration(LayoutRole::Subtitle, 0),

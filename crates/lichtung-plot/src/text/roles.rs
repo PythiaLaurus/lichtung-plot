@@ -3,7 +3,7 @@
 use crate::text::TextLayout;
 
 /// An actual guide text role, independent of its shared Theme appearance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GuideTextRole {
     /// Section titles.
     Title,
