@@ -2,10 +2,11 @@ use lichtung_plot_polars::{
     data::DataRole,
     layout::Rect,
     scales::SizeScale,
-    text::{self, TextBounds, TextLayout, TextOverflow},
+    text::{self, TextBounds, TextDirection, TextLayout, TextOverflow},
     theme::TextTheme,
-    AdapterError, Line, MathBreaks, MathStyle, Raincloud, Scatter, Text, TextLineMetrics,
-    TextMetrics, TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, Theme,
+    AdapterError, Line, MathBreaks, MathDirection, MathStyle, Raincloud, Scatter, Text,
+    TextLineMetrics, TextMetrics, TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax,
+    Theme,
 };
 use polars_core::prelude::{Column, DataFrame, IdxCa};
 
@@ -55,6 +56,7 @@ fn edited_title_preserves_source_lookup_and_the_original_plot() -> Result<(), Ad
     let stored: &Text = original.get_title().unwrap();
     let replacement = TextRun::Math("v_2".into())
         .math_breaks(text::MathBreaks::Binary)
+        .math_direction(text::MathDirection::RightToLeft)
         .alt_text("second velocity")
         .style(TextRunStyle::default().relative_size(1.25)?);
     let edited = stored.clone().replace_run([0, 0], replacement)?;
@@ -77,6 +79,7 @@ fn edited_title_preserves_source_lookup_and_the_original_plot() -> Result<(), Ad
     let run = &span.children()[0];
     assert_eq!(run.kind(), TextRunKind::Math);
     assert_eq!(run.get_math_breaks(), Some(MathBreaks::Binary));
+    assert_eq!(run.get_math_direction(), Some(MathDirection::RightToLeft));
     assert_eq!(run.get_alt_text(), Some("second velocity"));
     assert_eq!(
         run.get_style().unwrap().get_font_size(),
@@ -123,6 +126,38 @@ fn reordered_subset_label_keeps_markup_after_a_line_cap() -> Result<(), AdapterE
     let plot = plot.point_size("mass", SizeScale::default())?;
     let sizes = plot.data(DataRole::PointSize)?.numeric()?;
     assert_eq!(sizes.iter().collect::<Vec<_>>(), [Some(9.), None]);
+    Ok(())
+}
+
+#[test]
+fn editing_mathml_label_direction_preserves_paragraph_direction() -> Result<(), AdapterError> {
+    let frame = observations();
+    let xml = r#"<math dir="rtl"><mi>t</mi><mo>&lt;</mo><mn>12</mn></math>"#;
+    let label = Text::from_markup(xml, TextSyntax::Mathml)?
+        .layout(TextLayout::default().direction(TextDirection::LeftToRight));
+    let original = Scatter::from_data(&frame, "time", "speed")?.x_label(label);
+    let stored = original.get_x_label().unwrap();
+    assert_eq!(
+        stored.get_math_direction(),
+        Some(MathDirection::RightToLeft)
+    );
+    assert_eq!(
+        stored.get_layout().unwrap().get_direction(),
+        Some(TextDirection::LeftToRight)
+    );
+
+    let updated = original
+        .clone()
+        .x_label(stored.clone().math_direction(MathDirection::LeftToRight));
+    let edited = updated.get_x_label().unwrap();
+    assert_eq!(
+        edited.get_math_direction(),
+        Some(MathDirection::LeftToRight)
+    );
+    assert_eq!(edited.get_layout(), stored.get_layout());
+    assert_eq!(edited.semantic_text()?, stored.semantic_text()?);
+    assert_eq!(edited.get_markup_source(), None);
+    assert_eq!(stored.get_markup_source(), Some((TextSyntax::Mathml, xml)));
     Ok(())
 }
 

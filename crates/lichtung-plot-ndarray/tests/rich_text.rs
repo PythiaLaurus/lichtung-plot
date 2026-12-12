@@ -2,10 +2,11 @@ use lichtung_plot_ndarray::{
     data::DataRole,
     layout::Rect,
     scales::SizeScale,
-    text::{self, TextAlignment, TextBounds},
+    text::{self, TextAlignment, TextBounds, TextDirection, TextLayout},
     theme::TextTheme,
-    AdapterError, Line, MathBreaks, MathStyle, Raincloud, Scatter, Text, TextLineMetrics,
-    TextMetrics, TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, Theme,
+    AdapterError, Line, MathBreaks, MathDirection, MathStyle, Raincloud, Scatter, Text,
+    TextLineMetrics, TextMetrics, TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax,
+    Theme,
 };
 use ndarray::{array, s};
 
@@ -46,6 +47,7 @@ fn edited_title_preserves_source_lookup_and_the_original_plot() -> Result<(), Ad
     let stored: &Text = original.get_title().unwrap();
     let replacement = TextRun::Math("v_2".into())
         .math_breaks(text::MathBreaks::Binary)
+        .math_direction(text::MathDirection::RightToLeft)
         .alt_text("second velocity")
         .style(TextRunStyle::default().relative_size(1.25)?);
     let edited = stored.clone().replace_run([1], replacement)?;
@@ -69,6 +71,7 @@ fn edited_title_preserves_source_lookup_and_the_original_plot() -> Result<(), Ad
     let run = &title.parts()[1];
     assert_eq!(run.kind(), TextRunKind::Math);
     assert_eq!(run.get_math_breaks(), Some(MathBreaks::Binary));
+    assert_eq!(run.get_math_direction(), Some(MathDirection::RightToLeft));
     assert_eq!(run.get_alt_text(), Some("second velocity"));
     assert_eq!(
         run.get_style().unwrap().get_font_size(),
@@ -113,6 +116,38 @@ fn reversed_view_title_wraps_with_its_run_sizes_intact() -> Result<(), AdapterEr
     let plot = plot.point_size(2, SizeScale::default())?;
     let sizes = plot.data(DataRole::PointSize)?.numeric()?;
     assert_eq!(sizes.iter().collect::<Vec<_>>(), [Some(9.), Some(8.), None]);
+    Ok(())
+}
+
+#[test]
+fn editing_mathml_label_direction_preserves_paragraph_direction() -> Result<(), AdapterError> {
+    let data = array![[1., 3.], [0., 2.]];
+    let xml = r#"<math dir="rtl"><mi>t</mi><mo>&lt;</mo><mn>12</mn></math>"#;
+    let label = Text::from_markup(xml, TextSyntax::Mathml)?
+        .layout(TextLayout::default().direction(TextDirection::LeftToRight));
+    let original = Scatter::from_data(data.view(), 0, 1)?.x_label(label);
+    let stored = original.get_x_label().unwrap();
+    assert_eq!(
+        stored.get_math_direction(),
+        Some(MathDirection::RightToLeft)
+    );
+    assert_eq!(
+        stored.get_layout().unwrap().get_direction(),
+        Some(TextDirection::LeftToRight)
+    );
+
+    let updated = original
+        .clone()
+        .x_label(stored.clone().math_direction(MathDirection::LeftToRight));
+    let edited = updated.get_x_label().unwrap();
+    assert_eq!(
+        edited.get_math_direction(),
+        Some(MathDirection::LeftToRight)
+    );
+    assert_eq!(edited.get_layout(), stored.get_layout());
+    assert_eq!(edited.semantic_text()?, stored.semantic_text()?);
+    assert_eq!(edited.get_markup_source(), None);
+    assert_eq!(stored.get_markup_source(), Some((TextSyntax::Mathml, xml)));
     Ok(())
 }
 
