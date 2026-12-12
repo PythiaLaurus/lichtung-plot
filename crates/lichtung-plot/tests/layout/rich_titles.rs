@@ -1,7 +1,7 @@
 //! Root titles use the selected display, never the declaration's string view.
 use lichtung_plot::{
     kind,
-    layout::FacetSpec,
+    layout::{FacetSpec, PanelPath},
     output::Format,
     text::{
         FontFamily, FontStack, TextBounds, TextElision, TextEllipsis, TextFailure, TextFit,
@@ -62,6 +62,14 @@ fn faceted_root_replays_fractions_and_scripts_in_logical_order() -> Result<()> {
     let title = output.text_metrics(TextTarget::title())?;
     let subtitle = output.text_metrics(TextTarget::subtitle())?;
     let caption = output.text_metrics(TextTarget::caption())?;
+    assert_eq!(
+        output.text_metrics_in(&PanelPath::root(), TextTarget::title())?,
+        title
+    );
+    // Facet strips belong to their cells, not to the Plot title slot.
+    assert!(output
+        .text_metrics_in(&PanelPath::root().facet("A"), TextTarget::title())
+        .is_err());
     assert!(
         title.page_logical_bounds().unwrap().top() < subtitle.page_logical_bounds().unwrap().top()
     );
@@ -117,13 +125,14 @@ fn sibling_titles_share_a_projection_but_not_style_or_alt() -> Result<()> {
     let panel = Plot::scatter(x.clone(), y.clone());
     let canvas = Canvas::grid(1, 2)?
         .panel(0, 0, panel.clone().title(left))?
+        .name_panel(0, 0, "first")?
         .panel(0, 1, panel.title(right))?
         .title(heading()?)
         .subtitle(Text::new("TEST").alt_text("third"))
         .caption(Text::from_markup("<span>Source</span>", TextSyntax::Html)?);
     let bindings = Bindings::new()
-        .bind("panel_0_0_x", &x)?
-        .bind("panel_0_0_y", &y)?
+        .bind("first_x", &x)?
+        .bind("first_y", &y)?
         .bind("panel_0_1_x", &x)?
         .bind("panel_0_1_y", &y)?;
     let RecipeFigure::Canvas(canvas) = canvas.get_recipe()?.build_with(&bindings)? else {
@@ -136,14 +145,33 @@ fn sibling_titles_share_a_projection_but_not_style_or_alt() -> Result<()> {
         assert_eq!(svg.matches(&format!("aria-label=\"{alt}\"")).count(), 1);
     }
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    for (color, size) in [("#077B14", "28"), ("#C90E41", "16")] {
+    for (column, color, size) in [(0, "#077B14", "28"), (1, "#C90E41", "16")] {
         let run = doc
             .descendants()
             .find(|n| n.has_tag_name("text") && n.attribute("fill") == Some(color))
             .unwrap();
         assert_eq!(run.text(), Some("TEST"));
         assert_eq!(run.attribute("font-size"), Some(size));
+        let metrics =
+            out.text_metrics_in(&PanelPath::root().panel(0, column), TextTarget::title())?;
+        let coord = |attr| run.attribute(attr).unwrap().parse::<f64>().unwrap();
+        assert_eq!(
+            metrics.lines()[0].page_baseline().unwrap()[0],
+            (coord("x"), coord("y"))
+        );
     }
+    let named = PanelPath::root().panel_named("first");
+    assert_eq!(
+        out.text_metrics_in(&named, TextTarget::title())?,
+        out.text_metrics_in(&PanelPath::root().panel(0, 0), TextTarget::title())?
+    );
+    assert!(out.text_metrics_in(&named, TextTarget::subtitle()).is_err());
+    assert!(out
+        .text_metrics_in(
+            &PanelPath::root().panel_named("second"),
+            TextTarget::title()
+        )
+        .is_err());
     let pixels = out.pixels()?;
     for color in [[7, 123, 20], [201, 14, 65]] {
         assert!(pixels
@@ -166,6 +194,17 @@ fn root_metrics_distinguish_missing_hidden_and_clipped_roles_from_child_text() -
         .subtitle(Text::new("Same").layout(hidden))
         .caption(Text::new("Same").layout(clipped))
         .render()?;
+    let panel = PanelPath::root().panel(0, 0);
+    for target in [
+        TextTarget::title(),
+        TextTarget::subtitle(),
+        TextTarget::caption(),
+    ] {
+        assert!(out
+            .text_metrics_in(&panel, target)?
+            .visible_bounds()
+            .is_some());
+    }
     let missing = out.text_metrics(TextTarget::title()).unwrap_err();
     assert!(missing.to_string().contains("Title"), "{missing}");
     let hidden = out.text_metrics(TextTarget::subtitle())?;

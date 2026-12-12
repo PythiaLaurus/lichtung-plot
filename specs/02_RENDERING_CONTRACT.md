@@ -566,11 +566,13 @@ Chained calls are independent same-scene publications, not one multi-file
 transaction. A failed later publication leaves earlier successes.
 
 `Output::text_metrics(impl Into<TextTarget>)` reads native text from this
-same accepted scene. Plot (including facets) and Canvas bind title,
-subtitle and caption by role in the root prose batch. Panel prose and fixed
-placements never supply a missing root role. A native composition keeps its
-base roles, original viewport clip and the base's actual page translation;
-a flat image has no native text targets.
+same accepted scene. Capture binds each layout text slot to the exact owner
+of its native paint batch, including slots with no paint. Root Plot (including
+facets), Canvas and embedded Plot prose use their own title, subtitle and
+caption slots. Panel prose and fixed placements never supply a missing root
+role. A native composition keeps the base's layout and declaration identities,
+original viewport clip and actual page translation; a flat image has no
+native text targets.
 
 `TextTarget::Element(reference)`, an owned `ElementRef` and `&ElementRef`
 select the same declaration. Use the winning native element registry's

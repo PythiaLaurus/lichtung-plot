@@ -1,19 +1,22 @@
 //! Identity of selected text in an accepted native scene.
 
 use crate::elements::ElementRef;
-use crate::layout::LayoutRole;
+use crate::layout::{LayoutRole, PanelPath};
 use crate::render::primitives::CanonicalPlannedText;
 use crate::{Error, Result};
 
-/// An actual native declaration or a root prose role in an [`Output`](crate::Output).
+/// An actual native declaration or a layout slot in an [`Output`](crate::Output).
+///
+/// Layout slots select the root by default. Use [`Output::text_metrics_in`](crate::Output::text_metrics_in)
+/// for the slot of a specific owner.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TextTarget {
-    /// The root title.
+    /// The selected Plot or Canvas title.
     Title,
-    /// The root subtitle.
+    /// The selected Plot or Canvas subtitle.
     Subtitle,
-    /// The root caption.
+    /// The selected Plot or Canvas caption.
     Caption,
     /// An actual text declaration or its unique owning layer, optionally
     /// narrowed to an original member and panel occurrence.
@@ -33,19 +36,19 @@ impl From<&ElementRef> for TextTarget {
 }
 
 impl TextTarget {
-    /// The root Plot or Canvas title, including a faceted Plot's own title.
+    /// The selected Plot or Canvas title, including a faceted Plot's own title.
     #[must_use]
     pub const fn title() -> Self {
         Self::Title
     }
 
-    /// The root Plot or Canvas subtitle.
+    /// The selected Plot or Canvas subtitle.
     #[must_use]
     pub const fn subtitle() -> Self {
         Self::Subtitle
     }
 
-    /// The root Plot or Canvas caption.
+    /// The selected Plot or Canvas caption.
     #[must_use]
     pub const fn caption() -> Self {
         Self::Caption
@@ -79,33 +82,50 @@ impl TextOccurrence<'_> {
     }
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct RootTexts([Option<SelectedText>; 3]);
+/// The same role and declaration ordinal used by the accepted layout.
+/// Ownership comes from the open paint batch, even for empty paint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum LayoutTextSlot {
+    Decoration(LayoutRole, usize),
+}
 
-impl RootTexts {
-    fn index(role: LayoutRole) -> usize {
-        HEADINGS
-            .iter()
-            .position(|&r| r == role)
-            .expect("root heading")
-    }
+#[derive(Default)]
+pub(crate) struct LayoutTexts(std::collections::HashMap<(PanelPath, LayoutTextSlot), SelectedText>);
 
+impl LayoutTexts {
     pub(crate) fn len(&self) -> usize {
-        self.0.iter().flatten().count()
+        self.0.len()
     }
 
-    pub(crate) fn record(&mut self, target: LayoutRole, text: SelectedText) -> Result<()> {
-        if self.0[Self::index(target)].replace(text).is_some() {
+    pub(crate) fn record(
+        &mut self,
+        owner: &PanelPath,
+        slot: LayoutTextSlot,
+        text: SelectedText,
+    ) -> Result<()> {
+        self.0
+            .try_reserve(1)
+            .map_err(|error| Error::Render(format!("layout text reservation: {error}").into()))?;
+        if self.0.insert((owner.clone(), slot), text).is_some() {
             return Err(Error::Render(
-                format!("duplicate root text role {target:?}").into(),
+                format!("duplicate layout text {slot:?} at {owner:?}").into(),
             ));
         }
         Ok(())
     }
 
-    pub(crate) fn resolve(&self, target: LayoutRole) -> Result<&SelectedText> {
-        self.0[Self::index(target)].as_ref().ok_or_else(|| {
-            Error::Data(format!("root text role {target:?} not found in this output").into())
-        })
+    pub(crate) fn resolve(
+        &self,
+        owner: PanelPath,
+        slot: LayoutTextSlot,
+    ) -> Result<TextOccurrence<'_>> {
+        let key = (owner, slot);
+        self.0
+            .get(&key)
+            .cloned()
+            .map(TextOccurrence::new)
+            .ok_or_else(|| {
+                Error::Data(format!("layout text {slot:?} not found at {:?}", key.0).into())
+            })
     }
 }

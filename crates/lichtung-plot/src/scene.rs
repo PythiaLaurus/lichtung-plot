@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::layout::RootSize;
 use crate::render::svg_backend::{FinalizedSvgOutput, SvgOutlinePlan};
-use crate::text::target::{RootTexts, TextOccurrence};
+use crate::text::target::{LayoutTexts, TextOccurrence};
 use crate::{
     output::{PixelBuffer, PixelOptions, PngSizing},
     Error,
@@ -30,7 +30,7 @@ pub(crate) struct RenderedScene {
     svg: Arc<[u8]>,
     outline_plan: SvgOutlinePlan,
     outlined_svg: OnceLock<Arc<[u8]>>,
-    root_texts: RootTexts,
+    layout_texts: Arc<LayoutTexts>,
     layout_report: Option<crate::layout::LayoutReport>,
     drawn_registry: Option<Arc<crate::elements::drawn::DrawnRegistry>>,
 }
@@ -46,7 +46,7 @@ impl fmt::Debug for RenderedScene {
                 &self.outline_plan.replacement_count(),
             )
             .field("outlined_svg_cached", &self.outlined_svg.get().is_some())
-            .field("root_text_count", &self.root_texts.len())
+            .field("layout_text_count", &self.layout_texts.len())
             .field("has_layout_report", &self.layout_report.is_some())
             .field("has_drawn_registry", &self.drawn_registry.is_some())
             .finish()
@@ -72,25 +72,25 @@ impl RenderedScene {
             svg: svg.into(),
             outline_plan,
             outlined_svg: OnceLock::new(),
-            root_texts: RootTexts::default(),
+            layout_texts: Arc::default(),
             layout_report: None,
             drawn_registry: None,
         })
     }
 
-    pub(crate) fn with_root_texts(mut self, texts: RootTexts) -> Self {
-        self.root_texts = texts;
+    pub(crate) fn with_layout_texts(mut self, texts: Arc<LayoutTexts>) -> Self {
+        self.layout_texts = texts;
         self
     }
 
-    /// Only the native base owns root roles. Its viewport still clips its
+    /// Only the native base owns queryable text. Its viewport still clips its
     /// paint after a placement expands the page around it.
     pub(crate) fn resolve_text(
         &self,
         target: &crate::TextTarget,
         panel: Option<&crate::layout::PanelPath>,
     ) -> Result<(&Self, TextOccurrence<'_>, (f64, f64)), Error> {
-        use crate::{layout::LayoutRole, TextTarget};
+        use crate::{layout::LayoutRole, text::target::LayoutTextSlot, TextTarget};
         let (scene, origin) = if let Some(composition) = self.composition() {
             let crate::composition::FrozenBase::Native(base) = &composition.base else {
                 return Err(Error::Data("flat output has no native text roles".into()));
@@ -99,25 +99,29 @@ impl RenderedScene {
         } else {
             (self, (0., 0.))
         };
+        let panel = panel
+            .map(|path| scene.layout_report()?.canonical_panel(path))
+            .transpose()?;
         let role = match target {
             TextTarget::Element(reference) => {
                 let registry = scene.drawn_registry().ok_or_else(|| {
                     Error::Data("output has no native element declarations".into())
                 })?;
-                return Ok((scene, registry.resolve_text(reference, panel)?, origin));
+                return Ok((
+                    scene,
+                    registry.resolve_text(reference, panel.as_ref())?,
+                    origin,
+                ));
             }
             TextTarget::Title => LayoutRole::Title,
             TextTarget::Subtitle => LayoutRole::Subtitle,
             TextTarget::Caption => LayoutRole::Caption,
         };
-        if panel.is_some_and(|p| !p.is_root()) {
-            return Err(Error::Data("root prose requires the root panel".into()));
-        }
-        Ok((
-            scene,
-            TextOccurrence::new(scene.root_texts.resolve(role)?.clone()),
-            origin,
-        ))
+        let occurrence = scene.layout_texts.resolve(
+            panel.unwrap_or_default(),
+            LayoutTextSlot::Decoration(role, 0),
+        )?;
+        Ok((scene, occurrence, origin))
     }
 
     pub(crate) fn with_layout_report(mut self, report: crate::layout::LayoutReport) -> Self {

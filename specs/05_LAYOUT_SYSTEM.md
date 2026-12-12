@@ -346,8 +346,14 @@ from the top left of the actual output, x right and y down, independent of
 device sizing. Standalone measurement has no page fields.
 
 `Output::text_metrics_in(&panel, target)` restricts resolution to an exact
-`PanelPath`; it cannot redirect an occurrence-restricted reference. A repeated
-declaration requires a unique occurrence after selection. Template labels
+`PanelPath`; it cannot redirect an occurrence-restricted reference. Layout
+slots default to the root. Explicit root selection is equivalent. A faceted
+Plot owns its headings, not the individual facet cells. A Canvas child Plot
+owns its own headings at its anchor. Resolve a named path against the frozen
+grid as for `LayoutReport::rect`; reject a covered cell with its anchor.
+Missing roles never fall back to another owner.
+
+A repeated declaration requires a unique occurrence after selection. Template labels
 use their original `row_slot` or `row_id`, before masking or visibility
 reduction. Positional selection must match the observation revision. Never
 pick the first of multiple declarations, rows or panels; report the ambiguous

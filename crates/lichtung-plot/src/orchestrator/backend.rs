@@ -1,6 +1,6 @@
 //! Capturing and validating backend implementations used by render orchestration.
 
-use crate::text::target::{RootTexts, SelectedText};
+use crate::text::target::{LayoutTexts, SelectedText};
 use crate::Error;
 use std::cell::RefCell;
 
@@ -26,7 +26,7 @@ thread_local! {
 }
 
 pub(crate) struct TextReplayPlan {
-    pub(crate) root_texts: RootTexts,
+    pub(crate) layout_texts: std::sync::Arc<LayoutTexts>,
     calls: Vec<PlannedCall>,
     storage: RefCell<PreparedReplayStorage>,
     pub(crate) layout_report: Option<crate::layout::LayoutReport>,
@@ -314,7 +314,7 @@ pub(super) struct TextPlanningBackend<'v, 'env, 'a, 'b> {
     height: f64,
     verifier: &'v SealedTextVerifier<'env>,
     calls: Vec<PlannedCall>,
-    root_texts: RootTexts,
+    layout_texts: LayoutTexts,
     paint_captures: Vec<paint::PaintCapture>,
     active_paint: Option<paint::PaintCapture>,
     final_stage: &'a mut crate::layout::kernel::FinalStage<'b>,
@@ -330,7 +330,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             height,
             verifier,
             calls: Vec::new(),
-            root_texts: RootTexts::default(),
+            layout_texts: LayoutTexts::default(),
             paint_captures: Vec::new(),
             active_paint: None,
             final_stage,
@@ -427,7 +427,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         )?;
         null.recorder.fixed = true;
         Ok(TextReplayPlan {
-            root_texts: self.root_texts,
+            layout_texts: std::sync::Arc::new(self.layout_texts),
             calls,
             storage: RefCell::new(PreparedReplayStorage {
                 svg: Some(svg),
@@ -713,29 +713,23 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         ))
     }
 
-    fn draw_title_text(
+    fn draw_layout_text(
         &mut self,
-        target: crate::layout::LayoutRole,
+        slot: crate::text::target::LayoutTextSlot,
         placement: PlannedTextPlacement,
         plan: &ResolvedTextPlan,
     ) -> Result<(), Error> {
-        let root = self.active_paint.as_ref().is_some_and(|batch| {
-            batch.reference.role() == crate::layout::PaintRole::RootProse
-                && batch.reference.owner().is_root()
-        });
-        if plan.lines.is_empty() {
-            if root {
-                self.root_texts
-                    .record(target, SelectedText::Hidden(plan.style.font_size))?;
-            }
-            return Ok(());
-        }
-        let command = self.capture_text(placement, plan)?;
-        if root {
-            self.root_texts
-                .record(target, SelectedText::Placed(command))?;
-        }
-        Ok(())
+        let selected = if plan.lines.is_empty() {
+            SelectedText::Hidden(plan.style.font_size)
+        } else {
+            SelectedText::Placed(self.capture_text(placement, plan)?)
+        };
+        let batch = self
+            .active_paint
+            .as_ref()
+            .ok_or_else(|| Error::Render("layout text has no active paint owner".into()))?;
+        self.layout_texts
+            .record(batch.reference.owner(), slot, selected)
     }
 
     fn draw_element_text(

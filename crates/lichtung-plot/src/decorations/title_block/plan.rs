@@ -6,7 +6,10 @@ use crate::layout::{AddressRole, PixelRect, ResolvedTextPlan};
 use crate::render::backend::{Backend, PlannedTextPlacement};
 use crate::theme::spacing::ExactLength;
 use crate::{
-    text::{target::HEADINGS, TextAlignment},
+    text::{
+        target::{LayoutTextSlot, HEADINGS},
+        TextAlignment,
+    },
     Error,
 };
 
@@ -190,7 +193,11 @@ impl RootTitleBlockPlan {
     pub(crate) fn draw_retained(&self, backend: &mut dyn Backend) -> Result<(), Error> {
         for (role, target) in self.roles.iter().zip(HEADINGS) {
             if let Some(role) = role {
-                backend.draw_title_text(target, role.placement, &role.text)?;
+                backend.draw_layout_text(
+                    LayoutTextSlot::Decoration(target, 0),
+                    role.placement,
+                    &role.text,
+                )?;
             }
         }
         Ok(())
@@ -494,7 +501,11 @@ impl RootTitleBlockPlan {
             match (role, source) {
                 (None, None) => {}
                 (Some(role), Some(source)) if &role.request == source => {
-                    backend.draw_title_text(target, role.placement, &role.text)?;
+                    backend.draw_layout_text(
+                        LayoutTextSlot::Decoration(target, 0),
+                        role.placement,
+                        &role.text,
+                    )?;
                 }
                 _ => {
                     return Err(Error::Render(

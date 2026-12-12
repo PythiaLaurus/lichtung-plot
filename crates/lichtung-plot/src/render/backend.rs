@@ -703,11 +703,11 @@ pub trait Backend {
     /// alignment and optional rotation.
     fn draw_text(&mut self, position: Point2D, text: &str, style: &TextStyle) -> Result<(), Error>;
 
-    /// A role within the active root or panel prose batch. Hidden roles
+    /// A slot within the active layout paint batch. Hidden roles
     /// have no paint but remain addressable during native capture.
-    fn draw_title_text(
+    fn draw_layout_text(
         &mut self,
-        _target: crate::layout::LayoutRole,
+        _slot: crate::text::target::LayoutTextSlot,
         placement: PlannedTextPlacement,
         plan: &ResolvedTextPlan,
     ) -> Result<(), Error> {

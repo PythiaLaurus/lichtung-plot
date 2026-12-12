@@ -93,8 +93,10 @@ impl Output {
         self.read_text_metrics(&target.into(), None)
     }
 
-    /// Restrict a text query to one actual panel occurrence. An existing
-    /// occurrence restriction on an element reference must agree.
+    /// Restrict a text query to one actual owner, including a Plot's own
+    /// title, subtitle or caption. Canvas names resolve to their frozen
+    /// anchors; covered cells are not owners. An existing occurrence
+    /// restriction on an element reference must agree.
     pub fn text_metrics_in(
         &self,
         panel: &crate::layout::PanelPath,

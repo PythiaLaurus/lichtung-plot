@@ -779,7 +779,7 @@ impl LayoutReport {
         Ok(())
     }
 
-    fn canonical_panel(&self, panel: &PanelPath) -> Result<PanelPath> {
+    pub(crate) fn canonical_panel(&self, panel: &PanelPath) -> Result<PanelPath> {
         if let Some(PanelStep::Cell(row, column)) = panel.steps().first() {
             self.check_coverage(*row, *column)?;
         }
