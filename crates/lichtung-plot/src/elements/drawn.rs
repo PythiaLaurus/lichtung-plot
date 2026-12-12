@@ -1210,8 +1210,16 @@ pub(crate) fn compute_clipped_ink_bounds(
         });
     };
 
+    let mut suppressed_depth = 0_usize;
     for op in ops {
         match op {
+            DrawOp::BeginGroup { opacity, .. } if suppressed_depth > 0 || *opacity <= 0. => {
+                suppressed_depth += 1;
+            }
+            DrawOp::EndGroup if suppressed_depth > 0 => {
+                suppressed_depth -= 1;
+            }
+            _ if suppressed_depth > 0 => {}
             DrawOp::BeginRectClip(r) => {
                 let top = source_root_height - r.y1;
                 let w = r.x1 - r.x0;
@@ -1307,50 +1315,15 @@ pub(crate) fn compute_clipped_ink_bounds(
                 }
             }
             DrawOp::Text { placed, .. } => {
-                if placed.plan.source.trim().is_empty() {
-                    continue;
-                }
-                let w = placed.plan.width();
-                let h = placed.plan.height();
-                if w <= 0.0 || h <= 0.0 {
-                    continue;
-                }
-                let ax = placed.placement.position.x;
-                let ay = source_root_height - placed.placement.position.y;
-                let lx0 = match placed.placement.anchor {
-                    crate::render::backend::TextAnchor::Start => 0.0,
-                    crate::render::backend::TextAnchor::Middle => -0.5 * w,
-                    crate::render::backend::TextAnchor::End => -w,
-                };
-                let ly0 = match placed.placement.origin {
-                    crate::render::backend::PlannedTextOrigin::Middle => -0.5 * h,
-                    crate::render::backend::PlannedTextOrigin::Baseline => -h,
-                };
-                let corners = [
-                    (lx0, ly0),
-                    (lx0 + w, ly0),
-                    (lx0 + w, ly0 + h),
-                    (lx0, ly0 + h),
-                ];
-                let rot = placed.placement.rotation;
-                if rot.abs() > 1e-12 {
-                    let (s, c) = rot.to_radians().sin_cos();
-                    let mut x0 = f64::INFINITY;
-                    let mut y0 = f64::INFINITY;
-                    let mut x1 = f64::NEG_INFINITY;
-                    let mut y1 = f64::NEG_INFINITY;
-                    for (dx, dy) in corners {
-                        let rx = ax + dx * c - dy * s;
-                        let ry = ay + dx * s + dy * c;
-                        x0 = x0.min(rx);
-                        y0 = y0.min(ry);
-                        x1 = x1.max(rx);
-                        y1 = y1.max(ry);
-                    }
-                    include_box(x0, y0, x1, y1, &clip_stack);
-                } else {
-                    include_box(ax + lx0, ay + ly0, ax + lx0 + w, ay + ly0 + h, &clip_stack);
-                }
+                crate::render::geometry::visit_text_ink(placed, |ink| {
+                    include_box(
+                        ink.left,
+                        source_root_height - ink.top,
+                        ink.right,
+                        source_root_height - ink.bottom,
+                        &clip_stack,
+                    );
+                });
             }
             DrawOp::BeginGroup { .. }
             | DrawOp::EndGroup
@@ -1394,16 +1367,19 @@ pub(crate) fn clip_op_rect(op: &DrawOp, source_root_height: f64) -> Option<Rect>
     }
 }
 
-/// Wrap `inner` ops inside `ancestor_clips` (`BeginRectClip` / `BeginPathClip`) with balanced `EndClip`.
-pub(crate) fn wrap_with_clips(ancestor_clips: &[DrawOp], inner: &[DrawOp]) -> Vec<DrawOp> {
+/// Close each inherited clip and compositing scope in reverse paint order.
+pub(crate) fn wrap_with_scopes(ancestor_clips: &[DrawOp], inner: &[DrawOp]) -> Vec<DrawOp> {
     if ancestor_clips.is_empty() {
         return inner.to_vec();
     }
     let mut out = Vec::with_capacity(ancestor_clips.len() * 2 + inner.len());
     out.extend(ancestor_clips.iter().cloned());
     out.extend(inner.iter().cloned());
-    for _ in ancestor_clips {
-        out.push(DrawOp::EndClip);
+    for scope in ancestor_clips.iter().rev() {
+        out.push(match scope {
+            DrawOp::BeginGroup { .. } => DrawOp::EndGroup,
+            _ => DrawOp::EndClip,
+        });
     }
     out
 }

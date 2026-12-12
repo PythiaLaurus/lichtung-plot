@@ -1121,13 +1121,7 @@ pub(crate) fn draw_op_eq(a: &DrawOp, b: &DrawOp) -> bool {
         (DrawOp::Path(p1), DrawOp::Path(p2)) => vector_path_eq(p1, p2),
         (DrawOp::Image(i1), DrawOp::Image(i2)) => inline_image_eq(i1, i2),
         (DrawOp::Text { placed: t1, .. }, DrawOp::Text { placed: t2, .. }) => {
-            t1.plan.source == t2.plan.source
-                && t1.plan.style == t2.plan.style
-                && t1.plan.pair_provenance.weight == t2.plan.pair_provenance.weight
-                && t1.plan.pair_provenance.candidates == t2.plan.pair_provenance.candidates
-                && t1.plan.lines == t2.plan.lines
-                && t1.plan.width_quanta == t2.plan.width_quanta
-                && t1.plan.height_quanta == t2.plan.height_quanta
+            t1.plan == t2.plan
                 && canon_bits(t1.placement.position.x) == canon_bits(t2.placement.position.x)
                 && canon_bits(t1.placement.position.y) == canon_bits(t2.placement.position.y)
                 && t1.placement.anchor == t2.placement.anchor

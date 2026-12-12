@@ -58,6 +58,7 @@ fn native_rich_element_survives_edit_placement_and_reextraction() -> Result<()> 
     let drawing = Plot::drawing().size(320, 180).add(fresh.clone())?;
     let owner = drawing.element_ref(ElementQuery::root())?;
     let reference = drawing.element_ref(ElementQuery::children(&owner).role(ElementRole::Text))?;
+    let drawing = drawing.edit_elements([owner], [ElementEdit::opacity(0.6)?])?;
     let original = drawing.render()?;
     assert_ratio(&original, "original")?;
     assert!(drawing.get_recipe().is_err());
@@ -197,5 +198,108 @@ fn template_row_edits_use_the_same_source_row_for_preparation_and_capture() -> R
         .elements()
         .iter()
         .any(|el| el.reference() == Some(&first)));
+    Ok(())
+}
+
+#[test]
+fn marker_rule_picks_the_original_row_even_with_transparent_block_paint() -> Result<()> {
+    use lichtung_plot::{
+        data::SourceRows,
+        text::{TextFit, TextRotation},
+        Theme,
+    };
+    let style = Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone()
+        .color(Color::rgba(0, 0, 0, 0.)?)?
+        .font_size(36.)?;
+    let symbol = Element::text(
+        ratio("marker").style(style).layout(
+            TextLayout::default()
+                .rotation(TextRotation::vertical_down())
+                .fit(TextFit::range(16., 18.)?),
+        ),
+    );
+    let marker = Element::markers(
+        NumericValues::new("x", [150.]),
+        NumericValues::new("y", [90.]),
+        symbol,
+    )?
+    .marker_source_rows(SourceRows::new([42])?)?
+    .transform(Transform2D::figure_px());
+    let drawing = Plot::drawing().size(320, 180).add(marker)?;
+    let root = drawing.element_ref(ElementQuery::root())?;
+    let row = drawing
+        .element_ref(ElementQuery::children(&root).role(ElementRole::Point))?
+        .row_id(42);
+    let frame = drawing.render_for_picking()?;
+    let display = svg(frame.output())?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let group = doc
+        .descendants()
+        .find(|n| n.attribute("aria-label") == Some("marker"))
+        .unwrap();
+    let rule = group
+        .descendants()
+        .find(|n| n.has_tag_name("rect"))
+        .unwrap();
+    let value = |name| rule.attribute(name).unwrap().parse::<f64>().unwrap();
+    let text = group
+        .descendants()
+        .find(|n| n.has_tag_name("text"))
+        .unwrap();
+    assert_eq!(text.attribute("font-size"), Some("18"));
+    let x = value("x") + value("width") / 2.;
+    let y = value("y") + value("height") / 2.;
+    let point = (150. - (y - 90.), 90. + (x - 150.));
+    let hits = frame.hit_test(point)?;
+    assert!(hits
+        .iter()
+        .any(|hit| hit.element().and_then(|e| e.reference()) == Some(&row)));
+    let piece = frame.output().drawn_element(&row)?;
+    let bounds = piece.ink_bounds().unwrap();
+    assert!(
+        bounds.top() > 90. && bounds.top() < point.1 && bounds.top() + bounds.height() > point.1
+    );
+    let replay = Plot::drawing()
+        .size(320, 180)
+        .add(piece)?
+        .render_for_picking()?;
+    assert_ratio(replay.output(), "marker")?;
+    assert!(replay.hit_test(point)?.iter().any(|hit| hit
+        .element()
+        .is_some_and(|e| e.role() == ElementRole::Frozen)));
+    Ok(())
+}
+
+#[test]
+fn local_bounds_clip_the_actual_rotated_text_and_survive_frozen_translation() -> Result<()> {
+    use lichtung_plot::text::{TextAnchor, TextBounds, TextOverflow, TextRotation};
+    let layout = TextLayout::default()
+        .anchor(TextAnchor::top_left())
+        .bounds(TextBounds::new(Some(12.), None, None)?)
+        .rotation(TextRotation::vertical_down())
+        .overflow(TextOverflow::clip());
+    let drawing = Plot::drawing()
+        .size(320, 180)
+        .add(label(ratio("clip").layout(layout))?)?;
+    let reference = drawing.element_ref(ElementQuery::root())?;
+    let original = drawing.render()?;
+    let piece = original.drawn_element(&reference)?;
+    let bounds = piece.ink_bounds().unwrap();
+    assert!(bounds.top() >= 90. && bounds.top() + bounds.height() <= 102.);
+    let shifted = Plot::drawing()
+        .size(320, 240)
+        .add(Element::frozen(piece).offset(0., 40.)?)?;
+    let out = shifted.render()?;
+    let moved = out
+        .drawn_element(&shifted.element_ref(ElementQuery::root())?)?
+        .ink_bounds()
+        .unwrap();
+    assert!((moved.top() - bounds.top() - 40.).abs() < 0.01);
+    assert!((moved.height() - bounds.height()).abs() < 0.01);
+    assert_ratio(&out, "clip")?;
     Ok(())
 }

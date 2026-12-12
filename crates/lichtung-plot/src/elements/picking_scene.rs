@@ -1971,23 +1971,37 @@ impl PickSceneBuilder {
         }
     }
 
-    fn emit_planned_text(&mut self, canonical: &CanonicalPlannedText) {
-        let payload = &canonical.0;
-        if payload.suppressed {
+    fn text_fill(&mut self, path: BezPath, alpha: f64) {
+        if path.elements().is_empty() || alpha <= ALPHA_EPS {
             return;
         }
-        let alpha = payload.text.style.paint.get_alpha().clamp(0.0, 1.0);
-        if alpha <= ALPHA_EPS {
-            return;
+        let bounds = path.bounding_box();
+        self.push_leaf(PickLeaf {
+            op_order: 0,
+            owner: self.current_owner(),
+            bounds,
+            geom: PickLeafGeom::PathFill {
+                bez: Arc::new(path),
+                closed: OnceLock::new(),
+                rule: FillRule::NonZero,
+                paint: Box::new(CompiledPaint::Solid(alpha)),
+                object_bbox: bounds,
+            },
+        });
+    }
+
+    fn emit_planned_text(&mut self, canonical: &CanonicalPlannedText) -> Result<()> {
+        let payload = &canonical.0;
+        if payload.suppressed {
+            return Ok(());
         }
         let Some(fonts) = canonical
             .retained_fonts()
             .or(self.fonts.as_ref())
             .map(Arc::clone)
         else {
-            return;
+            return Ok(());
         };
-        let owner = self.current_owner();
         let clip = payload.clip.map(canonical_box_to_krect);
         if let Some(cr) = clip {
             self.push_group(
@@ -2003,11 +2017,43 @@ impl PickSceneBuilder {
             );
         }
         let rotation_center = (payload.center.x.value(), payload.center.y.value());
-        let mut combined = BezPath::new();
-        for (line, geom_line) in payload.text.lines.iter().zip(&payload.lines) {
-            for (run, geom_run) in line.runs.iter().zip(&geom_line.runs) {
-                let scale = payload.text.style.font_size / f64::from(run.units_per_em);
+        let (sin, cos) = payload.rotation_sin_cos;
+        let (cx, cy) = rotation_center;
+        let rotation = Affine::new([
+            cos,
+            sin,
+            -sin,
+            cos,
+            cx - cx * cos + cy * sin,
+            cy - cx * sin - cy * cos,
+        ]);
+        for (line, geometry) in payload.text.lines.iter().zip(&payload.lines) {
+            // The canonical stream interleaves prose, mathematical fragments
+            // and rules. All are owned by the same point/element, but can
+            // have independent paint, size and visibility.
+            let mut rules = geometry.rules.iter().peekable();
+            for index in 0..=geometry.runs.len() {
+                while let Some(rule) = rules.next_if(|r| r.before_run == index) {
+                    crate::operation::check()?;
+                    let rect = canonical_box_to_krect(rule.bounds);
+                    self.text_fill(rotation * rect.to_path(0.), rule.paint.get_alpha());
+                }
+                let Some(geom_run) = geometry.runs.get(index) else {
+                    break;
+                };
+                let run = geom_run.shaped(line);
+                let alpha = run
+                    .style
+                    .as_ref()
+                    .map_or(payload.text.style.paint, |s| s.paint)
+                    .get_alpha();
+                if alpha <= ALPHA_EPS {
+                    continue;
+                }
+                let scale = geom_run.font_size / f64::from(run.units_per_em);
+                let mut combined = BezPath::new();
                 for (glyph, origin) in run.glyphs.iter().zip(&geom_run.glyphs) {
+                    crate::operation::check()?;
                     if glyph.design_ink.is_none() {
                         continue;
                     }
@@ -2032,26 +2078,13 @@ impl PickSceneBuilder {
                         combined.push(*el);
                     }
                 }
+                self.text_fill(combined, alpha);
             }
-        }
-        if !combined.elements().is_empty() {
-            let bbox = combined.bounding_box();
-            self.push_leaf(PickLeaf {
-                op_order: 0,
-                owner,
-                bounds: bbox,
-                geom: PickLeafGeom::PathFill {
-                    bez: Arc::new(combined),
-                    closed: OnceLock::new(),
-                    rule: FillRule::NonZero,
-                    paint: Box::new(CompiledPaint::Solid(alpha)),
-                    object_bbox: bbox,
-                },
-            });
         }
         if clip.is_some() {
             self.pop_group();
         }
+        Ok(())
     }
 }
 
@@ -2677,8 +2710,7 @@ impl Backend for PickSceneBuilder {
     }
 
     fn draw_canonical_text(&mut self, text: &CanonicalPlannedText) -> Result<()> {
-        self.emit_planned_text(text);
-        Ok(())
+        self.emit_planned_text(text)
     }
 
     fn draw_planned_text(
@@ -2687,8 +2719,7 @@ impl Backend for PickSceneBuilder {
         plan: &crate::layout::ResolvedTextPlan,
     ) -> Result<()> {
         let canonical = CanonicalPlannedText::new(placement, plan, self.height, None)?;
-        self.emit_planned_text(&canonical);
-        Ok(())
+        self.emit_planned_text(&canonical)
     }
 
     fn draw_frozen_text(
@@ -2704,8 +2735,7 @@ impl Backend for PickSceneBuilder {
             None,
             Some(Arc::clone(fonts)),
         )?;
-        self.emit_planned_text(&canonical);
-        Ok(())
+        self.emit_planned_text(&canonical)
     }
 
     fn draw_text(&mut self, _position: Point2D, _text: &str, _style: &TextStyle) -> Result<()> {
@@ -2745,8 +2775,7 @@ impl Backend for PickSceneBuilder {
                 },
             });
         }
-        self.emit_planned_text(&bracket.text);
-        Ok(())
+        self.emit_planned_text(&bracket.text)
     }
 
     fn draw_planned_bracket(&mut self, call: PlannedSignificanceCall<'_>) -> Result<()> {

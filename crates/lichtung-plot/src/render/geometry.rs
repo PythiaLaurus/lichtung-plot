@@ -978,10 +978,6 @@ fn line_bounds(
     Ok(())
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "planned text retains exact integer quanta until collision conversion"
-)]
 pub(crate) fn planned_text_ink_bounds(
     plan: &ResolvedTextPlan,
     position: Point2D,
@@ -990,6 +986,55 @@ pub(crate) fn planned_text_ink_bounds(
     vertical_origin: PlannedTextOrigin,
     reverse_lines: bool,
 ) -> Option<GeometryBox> {
+    let placement = PlannedTextPlacement {
+        position,
+        anchor,
+        rotation,
+        origin: vertical_origin,
+        reverse_lines,
+    };
+    let mut bounds: Option<GeometryBox> = None;
+    visit_ink(plan, placement, false, |ink| {
+        bounds = Some(bounds.map_or(ink, |prior| prior.union(ink)));
+    })?;
+    bounds?.clipped(crate::layout::text::placement::paint_clip(placement, plan).ok()?)
+}
+
+/// Extract painted fragments individually: a clip can lie entirely between
+/// two glyphs or admit just a rule, and a child can override transparent ink.
+pub(crate) fn visit_text_ink(placed: &backend::PlacedText, visit: impl FnMut(GeometryBox)) {
+    let _ = visit_ink(&placed.plan, placed.placement, true, visit);
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "planned text retains exact integer quanta until collision conversion"
+)]
+fn visit_ink(
+    plan: &ResolvedTextPlan,
+    placement: PlannedTextPlacement,
+    individual: bool,
+    mut visit: impl FnMut(GeometryBox),
+) -> Option<()> {
+    let PlannedTextPlacement {
+        position,
+        anchor,
+        rotation,
+        origin: vertical_origin,
+        ..
+    } = placement;
+    let clip = if individual {
+        crate::layout::text::placement::paint_clip(placement, plan).ok()?
+    } else {
+        None
+    };
+    let weight = if plan.request.as_ref().is_some_and(|request| {
+        request.instructions().overlap == Some(crate::text::TextOverlap::Allow)
+    }) {
+        0.
+    } else {
+        ANNOTATION_COLLISION_WEIGHT
+    };
     let quanta = CSS_PIXEL_QUANTA as f64;
     let width = plan.width_quanta as f64 / quanta;
     let anchor_offset = match anchor {
@@ -1009,63 +1054,61 @@ pub(crate) fn planned_text_ink_bounds(
         90.0 => (1.0, 0.0),
         _ => rotation.to_radians().sin_cos(),
     };
-    let mut bounds: Option<GeometryBox> = None;
-
     for line in &plan.lines {
-        let Some(ink) = line.ink_quanta else {
-            continue;
-        };
+        let Some(ink) = line.ink_quanta else { continue };
         let line_x = line.translation_x_quanta as f64 / quanta;
-        let left = anchor_offset + line_x + ink.left as f64 / quanta;
-        let right = anchor_offset + line_x + ink.right as f64 / quanta;
-        let placement = PlannedTextPlacement {
-            position,
-            anchor,
-            rotation,
-            origin: vertical_origin,
-            reverse_lines,
-        };
         let baseline = vertical_reference
             - placement.line_y(plan, line.translation_y_quanta).ok()? as f64 / quanta;
-        let bottom = baseline + ink.bottom as f64 / quanta;
-        let top = baseline + ink.top as f64 / quanta;
-        let corners = [(left, bottom), (left, top), (right, bottom), (right, top)].map(|(x, y)| {
-            Point2D::new(
-                position.x + x * cosine + y * sine,
-                position.y - x * sine + y * cosine,
-            )
-        });
-        let line_bounds = GeometryBox::from_points(&corners, 0.0).map(|bounds| GeometryBox {
-            weight: ANNOTATION_COLLISION_WEIGHT,
-            ..bounds
-        });
-        bounds = match (bounds, line_bounds) {
-            (Some(current), Some(line)) => Some(current.union(line)),
-            (current, line) => current.or(line),
-        };
-    }
-    let clip = crate::layout::text::placement::paint_clip(
-        PlannedTextPlacement {
-            position,
-            anchor,
-            rotation,
-            origin: vertical_origin,
-            reverse_lines,
-        },
-        plan,
-    )
-    .ok()?;
-    bounds
-        .map(|bounds| {
-            let mut bounds = GeometryBox::outward(bounds);
-            if plan.request.as_ref().is_some_and(|request| {
-                request.instructions().overlap == Some(crate::text::TextOverlap::Allow)
-            }) {
-                bounds.weight = 0.0;
+        let mut project = |ink: crate::layout::text::TextInkBounds| {
+            let left = anchor_offset + line_x + ink.left as f64 / quanta;
+            let right = anchor_offset + line_x + ink.right as f64 / quanta;
+            let bottom = baseline + ink.bottom as f64 / quanta;
+            let top = baseline + ink.top as f64 / quanta;
+            let corners =
+                [(left, bottom), (left, top), (right, bottom), (right, top)].map(|(x, y)| {
+                    Point2D::new(
+                        position.x + x * cosine + y * sine,
+                        position.y - x * sine + y * cosine,
+                    )
+                });
+            let bounds = GeometryBox::from_points(&corners, 0.0).expect("four corners");
+            if let Some(bounds) = bounds.outward().clipped(clip) {
+                visit(GeometryBox { weight, ..bounds });
             }
-            bounds
-        })
-        .and_then(|bounds| bounds.clipped(clip))
+        };
+        if !individual {
+            project(ink);
+            continue;
+        }
+        for run in line.runs.iter().chain(
+            line.objects
+                .iter()
+                .flat_map(|o| o.runs.iter().map(|f| &f.run)),
+        ) {
+            if run
+                .style
+                .as_ref()
+                .map_or(plan.style.paint, |s| s.paint)
+                .get_alpha()
+                > 0.
+            {
+                for glyph in &run.glyphs {
+                    if let Some(bounds) = glyph.ink_quanta {
+                        project(bounds);
+                    }
+                }
+                for &rule in run.rules.iter().flatten() {
+                    project(rule);
+                }
+            }
+        }
+        for rule in line.objects.iter().flat_map(|o| &o.rules) {
+            if rule.paint.get_alpha() > 0. {
+                project(rule.bounds);
+            }
+        }
+    }
+    Some(())
 }
 
 fn polygon_ring(points: &[CanonicalPoint]) -> Result<Vec<CanonicalPoint>, Error> {

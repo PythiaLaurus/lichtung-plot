@@ -2082,10 +2082,11 @@ fn emit_authored_layer_captured(
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
     let base_tf = layer_base_transform(layer, frame.projection.is_some());
+    // The per-layer buffer already contains its compositing scope and any
+    // viewport clip. Extracted declarations and individual rows need both.
     let layer_start = ops.len();
-    let clip_start = ops.len();
     let clipped = push_clip(&layer.clip, &base_tf, frame, panel_clip, ops);
-    let ancestor_clip_ops: Vec<DrawOp> = ops[clip_start..].to_vec();
+    let ancestor_clip_ops = ops.clone();
     let ancestor_clip_rects: Vec<crate::layout::Rect> = ancestor_clip_ops
         .iter()
         .filter_map(|op| crate::elements::drawn::clip_op_rect(op, root_h))
@@ -2139,9 +2140,11 @@ fn emit_authored_layer_captured(
         let layer_ops: Arc<[DrawOp]> = strip_pick_ops(&ops[layer_start..], capturing_picks).into();
         let layer_len = u32::try_from(layer_ops.len())
             .map_err(|_| Error::Render("authored layer draw operation count overflow".into()))?;
+        let (scopes, ancestor) =
+            crate::elements::drawn_store::ScopeTable::from_open_ops(&ops[..layer_start]);
         let layer_indexed = Arc::new(crate::elements::drawn_store::IndexedDrawnOps::new(
-            Arc::from([]),
-            None,
+            scopes,
+            ancestor,
             layer_ops,
             Arc::from([]),
             std::iter::once(0..layer_len).collect(),
@@ -2372,16 +2375,9 @@ fn emit_element_captured(
             }
             let clean_group_ops = strip_pick_ops(&ops[group_start..], capturing_picks);
             let group_ops =
-                crate::elements::drawn::wrap_with_clips(ancestor_clip_ops, &clean_group_ops);
-            let group_ink = if invisible_opacity {
-                None
-            } else {
-                crate::elements::drawn::compute_clipped_ink_bounds(
-                    &clean_group_ops,
-                    ancestor_clip_rects,
-                    root_h,
-                )
-            };
+                crate::elements::drawn::wrap_with_scopes(ancestor_clip_ops, &clean_group_ops);
+            let group_ink =
+                crate::elements::drawn::compute_clipped_ink_bounds(&group_ops, &[], root_h);
             drawn_entries.push(crate::elements::drawn::DrawnEntry::owned(
                 group_ref,
                 group_name,
@@ -2473,7 +2469,7 @@ fn emit_element_captured(
 
         if invisible_opacity {
             let el_ops =
-                crate::elements::drawn::wrap_with_clips(ancestor_clip_ops, &ops[start..end]);
+                crate::elements::drawn::wrap_with_scopes(ancestor_clip_ops, &ops[start..end]);
             drawn_entries.push(crate::elements::drawn::DrawnEntry::owned(
                 decl_ref.clone(),
                 el_name,
