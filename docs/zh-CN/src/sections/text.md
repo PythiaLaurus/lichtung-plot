@@ -38,6 +38,16 @@ Canvas 将 Plot 与 TextPanel 组合起来。保留文字的发布与图库中�
 [可选择文字 SVG](gallery/text-layout/text_layout.svg) ·
 [TextLayout API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.TextLayout.html) · [返回图库](#gallery)
 
+### 逐点标签
+
+`Scatter` 与 `elements::PointLayerAdapter` 都可用 `elements::PointLabels` 绑定
+`labels_at`。ndarray 可写 `plot.labels_at((words.view(), present.view()), PointLabels::default())?`。
+反向视图也按逻辑顺序读取；`false` 或 `None` 仅隐藏该标签。
+Polars 可写 `plot.labels_at("equation", PointLabels::default().syntax(TextSyntax::Math))?`
+将所选字符串按公式导入。省略 `syntax` 时按字面显示。借用的 Series 与 Column 在调用时即被捕获。
+两适配器也接受 `data::TextValues`，已有 Text 树不会被重新解析。
+从所属图层的 `data::DataRole::Labels` 读取原值。附加点层只在自己的数据源中查列并校验行数。
+
 <a id="text-options"></a>
 ### 文本策略与归属
 

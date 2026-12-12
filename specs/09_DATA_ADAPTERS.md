@@ -529,6 +529,16 @@ and explicit presence. Layer conversion ends lookup and moves the native
 layer; PlotAdapter `point_layer(impl Into<NativeLayer>)` also accepts native layers.
 Native Plot setters keep their original exact native arguments and family bounds.
 
+Scatter and PointLayerAdapter bind `labels_at(values, PointLabels)` against
+the receiving owner's original rows. `binding::LabelInput` admits category
+inputs, native `data::TextValues` and `data::LabelValues`. ndarray also accepts
+one-dimensional views of owned or borrowed Text, optionally nullable and/or
+paired with a logical validity view. Polars resolves names in the retained
+frame and snapshots borrowed Series or Column values at the call. Preserve
+the actual field, selector and validity; pass the original strings or native
+trees to the [rendering contract](02_RENDERING_CONTRACT.md) for validation.
+Structural lookup and alignment failures retain the adapter error type.
+
 ## Alpha And Independent Selector Tables
 
 `point_alpha`, `line_alpha`, `fill_alpha` on Rust adapters accept a fixed f64 coefficient,

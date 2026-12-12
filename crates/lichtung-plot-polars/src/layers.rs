@@ -61,6 +61,19 @@ impl<'source> PointLayerAdapter<'source> {
         })
     }
 
+    /// Replace the label slot using only this layer's source and row count.
+    pub fn labels_at(
+        mut self,
+        values: impl crate::binding::LabelInput,
+        options: crate::elements::PointLabels,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::recapture(self.source, self.source_ref.as_ref());
+        let values = capture.labels(values, Some(self.len))?;
+        self.source_ref = capture.reference();
+        self.layer = self.layer.labels_at(values, options)?;
+        Ok(self)
+    }
+
     /// Bind one label per layer point, never against the parent plot's source.
     pub fn labels(mut self, labels: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
         let capture = Capture::recapture(self.source, self.source_ref.as_ref());

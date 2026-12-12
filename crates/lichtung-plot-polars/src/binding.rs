@@ -6,5 +6,6 @@ pub use crate::input::{
     AxisInput, BooleanInput, CategoryInput, ColorSourceInput, ColumnInput, ColumnsInput,
     NumericInput, NumericSeriesInput, SourceRowsInput,
 };
+pub use crate::labels::LabelInput;
 pub use crate::projection::ColumnProjection;
 pub use crate::significance::{SignificanceFacets, SignificanceMarks, SignificanceTargets};

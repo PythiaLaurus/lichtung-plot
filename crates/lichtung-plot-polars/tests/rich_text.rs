@@ -22,3 +22,57 @@ fn borrowed_label_survives_reordered_subset_lookup() -> Result<(), AdapterError>
     assert_eq!(sizes.iter().collect::<Vec<_>>(), [Some(9.), None]);
     Ok(())
 }
+
+#[test]
+fn selected_labels_keep_original_field_and_report_failures_before_rebinding(
+) -> Result<(), AdapterError> {
+    use lichtung_plot_polars::{data::BindingSelector, elements::PointLabels};
+    let frame = DataFrame::new_infer_height(vec![
+        Column::new("x".into(), [1., 2.]),
+        Column::new("y".into(), [2., 3.]),
+        Column::new("eq".into(), [Some("x_2"), None]),
+    ])
+    .unwrap();
+    let plot = Scatter::from_data(&frame, "x", "y")?;
+    let options = PointLabels::default().syntax(TextSyntax::Math);
+    assert!(matches!(
+        plot.clone().labels_at("absent", options.clone()),
+        Err(AdapterError::Lookup {
+            role: "labels_at",
+            ..
+        })
+    ));
+    let short = Column::new("short".into(), ["x"]);
+    assert!(matches!(plot.clone().labels_at(&short, options.clone()),
+        Err(AdapterError::Length {name, expected: 2, actual: 1, ..}) if name == "short"));
+    let role = plot.labels_at("eq", options)?.data(DataRole::Labels)?;
+    assert_eq!(
+        role.info().selector(),
+        Some(&BindingSelector::Key("eq".into()))
+    );
+    assert_eq!(
+        role.category()?.iter().collect::<Vec<_>>(),
+        [Some("x_2"), None]
+    );
+    Ok(())
+}
+
+#[test]
+fn point_layer_borrows_a_series_only_until_capture() -> Result<(), AdapterError> {
+    use lichtung_plot_polars::{
+        elements::{ElementQuery, LayerSlot, PointLabels, PointLayerAdapter},
+        Line,
+    };
+    let x = Column::new("x".into(), [1., 2.]);
+    let layer = {
+        let labels = Column::new("local".into(), [Some(""), None]);
+        PointLayerAdapter::new(&x, &x)?
+            .labels_at(labels.as_materialized_series(), PointLabels::default())?
+    };
+    let plot = Line::new(&x, &x)?.point_layer(layer);
+    let target = plot.element_ref(ElementQuery::root().slot(LayerSlot::Added(0)))?;
+    let labels = plot.read_element(&target)?.category(DataRole::Labels)?;
+    assert_eq!(labels.name(), "local");
+    assert_eq!(labels.iter().collect::<Vec<_>>(), [Some(""), None]);
+    Ok(())
+}

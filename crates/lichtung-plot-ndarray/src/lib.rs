@@ -36,6 +36,7 @@ pub mod elements;
 mod error;
 mod frontend;
 mod input;
+mod labels;
 mod layers;
 mod projection;
 mod recipe_input;

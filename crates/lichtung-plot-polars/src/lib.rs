@@ -24,6 +24,7 @@ pub mod elements;
 mod error;
 mod frontend;
 mod input;
+mod labels;
 mod layers;
 mod numeric;
 mod projection;

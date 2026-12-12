@@ -430,6 +430,19 @@ impl PlotAdapter<'static, kind::Scatter> {
     }
 }
 impl PlotAdapter<'_, kind::Scatter> {
+    /// Bind original strings or typed text in observation order, before filtering.
+    pub fn labels_at(
+        mut self,
+        values: impl crate::binding::LabelInput,
+        options: crate::elements::PointLabels,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let capture = self.capture();
+        let values = capture.labels(values, self.bindings.len)?;
+        self.bindings.source_ref = capture.reference();
+        self.plot = self.plot.labels_at(values, options)?;
+        Ok(self)
+    }
+
     /// Bind `point_size` using native [`crate::NumericValues`] or foreign ndarray/column inputs.
     pub fn point_size(
         mut self,

@@ -40,6 +40,19 @@ Run `cargo run --locked --offline -p lichtung-plot --example 12_text_layout`.
 [Selectable-text SVG](gallery/text-layout/text_layout.svg) ·
 [TextLayout API](https://docs.rs/lichtung-plot/latest/lichtung_plot/struct.TextLayout.html) · [Back to gallery](#gallery)
 
+### Labels on individual points
+
+Both `Scatter` and `elements::PointLayerAdapter` accept `labels_at` with
+`elements::PointLabels`. For an ndarray view use
+`plot.labels_at((words.view(), present.view()), PointLabels::default())?`.
+Logical order includes reversed views; `false` or `None` hides only the label.
+For Polars, `plot.labels_at("equation", PointLabels::default().syntax(TextSyntax::Math))?`
+imports the selected strings as formulas. Without `syntax` they stay literal.
+Borrowed Series and Column values are captured immediately. Both adapters
+also accept `data::TextValues`; existing Text trees are never reparsed.
+Read `data::DataRole::Labels` on the owning layer for the original values.
+A supplemental point layer resolves fields and counts rows in its own source.
+
 <a id="text-options"></a>
 ### Text policies and ownership
 

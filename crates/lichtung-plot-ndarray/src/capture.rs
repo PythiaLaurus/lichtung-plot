@@ -65,6 +65,23 @@ impl<'source> Capture<'source> {
         }
     }
 
+    pub(crate) fn labels(
+        &self,
+        input: impl crate::binding::LabelInput,
+        expected: Option<usize>,
+    ) -> BindingResult<crate::data::LabelValues> {
+        use crate::data::LabelValues;
+        let values = input.bind_labels(self.source, self.reference.as_ref())?;
+        if let Some(expected) = expected {
+            let (name, actual) = match &values {
+                LabelValues::Strings(v) => (v.name(), v.len()),
+                LabelValues::Text(v) => (v.name(), v.len()),
+            };
+            crate::error::length("labels_at", name, expected, actual)?;
+        }
+        Ok(values)
+    }
+
     pub(super) fn alpha_values(
         &self,
         input: impl crate::binding::AlphaValuesInput,
