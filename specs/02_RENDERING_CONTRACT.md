@@ -580,6 +580,16 @@ fonts but loses selectable/searchable/editable text. `svg_preserve_text` keeps
 canonical accessible text, selected line structure and validated CSS stack,
 without embedding fonts. Conversion never relayouts or changes the scene.
 
+Plot and Canvas titles, subtitles and captions, including embedded Plot
+headings, freeze the selected runs, mathematical boxes, decorations and rules.
+Preserve-text SVG emits positioned text in logical order for representable
+tokens; fraction bars and other rules stay geometry. Each block carries its
+logical reading once, with explicit descriptions replacing the corresponding
+subtrees. A description is not selectable body text. A multi-part glyph
+assembly cannot be replayed as repeated copies of its base character. Reject
+that preserve-text request before publication, identifying the construction
+and token. The same Output remains usable for outlined SVG and PNG.
+
 PNG normalizes the outlined native scene with usvg and samples geometric
 coverage with tiny-skia. Its original binary64 opacity operands remain attached
 to the normalized paint identities, independently of usvg's binary32 opacity

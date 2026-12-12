@@ -217,9 +217,12 @@ children start unless a named role specifies otherwise.
 Root prose selects each Text's complete local appearance before census. Natural
 66ch preference uses its preferred size, permitted minima inform hard requirements,
 and measured height/adjacent spacing/capture use the selected fitted size. Root
-padding remains owned by the composition body metric. Its actual source and zero
-preference glyph use the selected font
-pair. Root frame and composed child/height keys retain full Text slot identity,
+padding remains owned by the composition body metric. Admit the actual run
+styles and mathematical constructions in the operation's font environment,
+before sealing it. The zero for a ch preference uses the block metric;
+an overridden run need not use the block font. Intrinsic and constrained
+trials consume the tree, never the markup string or an object placeholder.
+Root frame and composed child/height keys retain full Text slot identity,
 including layout presence; equal strings or dimensions alone do not authorize reuse.
 
 Frames/bodies/panels/interiors/marks/Canvas cells/surfaces fill both axes. Horizontal

@@ -18,6 +18,9 @@
   formulas wrap at `\allowbreak` or selected outer operators with `MathBreaks`
   (Python: `math_breaks`). Set `MathDirection` (Python: `math_direction`)
   independently of paragraph direction. Plain strings remain literal.
+- Use rich text and formulas in Plot and Canvas titles, subtitles and
+  captions. Preserve-text SVG keeps selectable tokens where representable
+  and identifies any glyph assembly that requires outlined SVG or PNG.
 - Opt into `TimeFormat::concise()` (Python: `TimeFormat.concise()`) for
   generated date and instant ticks. Share date and zone context in a measured
   axis note, localize labels with a supported BCP 47 tag, and customize

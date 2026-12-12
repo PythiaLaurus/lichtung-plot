@@ -107,6 +107,19 @@ These options also honor explicit breaks. A unary minus creates no break;
 fractions and matrix cells stay together. `NoSoftWrap` disables
 all optional breaks.
 
+### Publishing a title with a fraction
+
+Pass the complete label to `title`, `subtitle` or `caption` on a Plot or
+Canvas. For example, `plot.title(Text::runs(vec!["Rate ".into(),
+TextRun::Math(r"\frac{12}{34}".into())]).alt_text("twelve over thirty-four"))`
+places the fraction beside the word. The description covers the whole title.
+The title role supplies the base style unless you set one on the label.
+
+Render once. A preserve-text SVG keeps the numerator and denominator as
+separately positioned text and the bar as a shape. If a tall delimiter needs
+several joined glyphs, preserve-text export reports the token it cannot
+represent. Use the same `Output` for outlined SVG or PNG.
+
 ### Reading a formula from the right
 
 Putting a formula in a right-to-left paragraph leaves its internal order
