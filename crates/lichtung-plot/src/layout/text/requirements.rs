@@ -1211,7 +1211,7 @@ fn push_deferred_plot_requirements(
         {
             continue;
         }
-        if let Some(labels) = layer.label_values() {
+        if let Some(labels) = layer.literal_labels() {
             let appearance =
                 layer.label_appearance(&theme.typography.annotations.point_layer_label)?;
             let eligible = crate::data::source::collect_source(

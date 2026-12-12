@@ -1432,12 +1432,20 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
 }
 
 impl PlotDescription {
+    pub(super) fn has_bound_labels(&self) -> bool {
+        self.payload.point_labels.is_some()
+            || self
+                .point_layers()
+                .iter()
+                .any(|p| p.bound_labels().is_some())
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "explicit portable fields of one native plot owner"
     )]
     pub(crate) fn capture_recipe(&self, context: &mut Capture, path: &str) -> Result<Value> {
-        if self.payload.point_labels.is_some() {
+        if self.has_bound_labels() {
             return Err(invalid(format!(
                 "{path}: labels_at cannot be represented in a recipe"
             )));

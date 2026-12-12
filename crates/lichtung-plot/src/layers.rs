@@ -512,11 +512,19 @@ pub struct PointLayer {
     pub(crate) label_layout: Option<crate::text::TextLayout>,
     pub(crate) x: NumericValues,
     pub(crate) y: NumericValues,
-    pub(crate) labels: Option<CategoryValues>,
+    labels: Option<LayerLabels>,
     pub(crate) legend_label: crate::Text,
     pub(crate) color: Option<Color>,
     pub(crate) radius: Option<u32>,
     pub(crate) alpha: Option<f64>,
+}
+
+// Both setters replace this one source. The published literal setter
+// defers its strict null/length checks to Line preparation.
+#[derive(Debug, Clone)]
+enum LayerLabels {
+    Literal(CategoryValues),
+    Bound(std::sync::Arc<crate::elements::point_labels::BoundLabels>),
 }
 
 /// A complete strict point layer positioned at prepared ordinary-bar centers.
@@ -708,8 +716,41 @@ impl PointLayer {
     /// with the layer's x/y coordinates.
     #[must_use]
     pub fn labels(mut self, labels: CategoryValues) -> Self {
-        self.labels = Some(labels);
+        self.labels = Some(LayerLabels::Literal(labels));
         self
+    }
+
+    /// Bind optional strings or typed text to this layer's original coordinates.
+    /// A missing label leaves its marker intact. This replaces any previous
+    /// `labels` or `labels_at` binding without changing the layer legend.
+    pub fn labels_at(
+        mut self,
+        values: impl crate::data::IntoLabelValues,
+        options: crate::elements::PointLabels,
+    ) -> crate::Result<Self> {
+        let labels =
+            crate::elements::point_labels::BoundLabels::bind(values, options, self.x.len(), None)?;
+        if self.x.len() != self.y.len() {
+            return Err(crate::elements::point_labels::label_error(
+                Error::Data("line point layer: labels must align one-to-one with x and y".into()),
+                None,
+                None,
+            ));
+        }
+        self.labels = Some(LayerLabels::Bound(crate::data::source::source_arc(labels)?));
+        Ok(self)
+    }
+
+    /// Original display options supplied to `labels_at`, if present.
+    pub fn get_point_labels(&self) -> Option<&crate::elements::PointLabels> {
+        self.bound_labels().map(|labels| &labels.options)
+    }
+
+    pub(crate) fn bound_labels(&self) -> Option<&crate::elements::point_labels::BoundLabels> {
+        match &self.labels {
+            Some(LayerLabels::Bound(labels)) => Some(labels),
+            _ => None,
+        }
     }
 
     /// Give the complete layer one legend identity.
@@ -748,8 +789,11 @@ impl PointLayer {
         &self.y
     }
 
-    pub(crate) const fn label_values(&self) -> Option<&CategoryValues> {
-        self.labels.as_ref()
+    pub(crate) const fn literal_labels(&self) -> Option<&CategoryValues> {
+        match &self.labels {
+            Some(LayerLabels::Literal(values)) => Some(values),
+            _ => None,
+        }
     }
 
     pub(crate) const fn legend_content(&self) -> Option<&crate::Text> {

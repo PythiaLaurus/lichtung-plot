@@ -141,7 +141,9 @@ pub(crate) fn point_layer_data(
     let mut roles = RoleInventory::added(owner, layer.x_values().len());
     roles.numeric(Role::X, layer.x_values());
     roles.numeric(Role::Y, layer.y_values());
-    if let Some(labels) = layer.label_values() {
+    if let Some(labels) = layer.bound_labels() {
+        roles.labels(&labels.original);
+    } else if let Some(labels) = layer.literal_labels() {
         roles.category(Role::Labels, labels);
     }
     roles.values
@@ -373,6 +375,18 @@ impl<'a> RoleInventory<'a> {
             DataComponentInfo::numeric(vec![], values),
             values.len(),
         );
+    }
+
+    fn labels(&mut self, labels: &data::LabelValues) {
+        match labels {
+            data::LabelValues::Strings(v) => self.category(Role::Labels, v),
+            data::LabelValues::Text(v) => self.simple(
+                Role::Labels,
+                DataPayload::TextValues(v.clone()),
+                DataComponentInfo::text_values(v),
+                v.len(),
+            ),
+        }
     }
 
     fn category(&mut self, role: Role, values: &CategoryValues) {
@@ -636,15 +650,7 @@ impl<'a> RoleInventory<'a> {
         self.primary_input();
         let plot = self.description.expect("actual primary declaration");
         if let Some(labels) = &plot.payload.point_labels {
-            match &labels.original {
-                data::LabelValues::Strings(v) => self.category(Role::Labels, v),
-                data::LabelValues::Text(v) => self.simple(
-                    Role::Labels,
-                    DataPayload::TextValues(v.clone()),
-                    DataComponentInfo::text_values(v),
-                    v.len(),
-                ),
-            }
+            self.labels(&labels.original);
         }
         // These declarations are independent from the closed family inputs and
         // retain their own binding revisions.

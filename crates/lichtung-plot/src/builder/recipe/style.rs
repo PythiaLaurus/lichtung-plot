@@ -730,11 +730,11 @@ impl PlotStyle {
 
 impl PlotDescription {
     pub(crate) fn capture_style(&self, root: bool) -> Result<Value> {
-        if self.payload.point_labels.is_some()
+        if self.has_bound_labels()
             || self.added_layers_spec().iter().any(|layer| {
                 layer
                     .as_scientific()
-                    .is_some_and(|s| s.source.payload.point_labels.is_some())
+                    .is_some_and(|s| s.source.has_bound_labels())
             })
         {
             return Err(invalid("labels_at cannot be represented in a style recipe"));

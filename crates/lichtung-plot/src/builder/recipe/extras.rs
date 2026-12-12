@@ -1064,7 +1064,7 @@ fn capture_point_layer(layer: &PointLayer, capture: &mut Capture, path: &str) ->
             "y",
             capture.numeric(layer.y_values(), "points_y", &format!("{path}.y"))?,
         );
-        if let Some(labels) = layer.label_values() {
+        if let Some(labels) = layer.literal_labels() {
             fields.insert(
                 "labels",
                 capture.category(labels, "point_labels", &format!("{path}.labels"))?,

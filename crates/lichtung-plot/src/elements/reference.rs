@@ -680,7 +680,10 @@ impl Layer {
                 let mut layer = super::AuthoredLayer::new(vec![pt]);
                 layer.x = Some(pl.x.clone().into());
                 layer.y = Some(pl.y.clone().into());
-                layer.text.clone_from(&pl.labels);
+                if pl.bound_labels().is_some() {
+                    return Err(crate::Error::Data("a labeled PointLayer requires a Line host or frozen drawn element".into()));
+                }
+                layer.text = pl.literal_labels().cloned();
                 layer.from_read_element = true;
                 Ok(layer)
             }
@@ -694,6 +697,14 @@ impl Layer {
     /// The actual declaration address of this owning snapshot.
     pub fn reference(&self) -> &ElementRef {
         &self.reference
+    }
+
+    /// Original observation-label options on an independent PointLayer.
+    pub fn get_point_labels(&self) -> Option<&super::PointLabels> {
+        match &self.declaration {
+            LayerDeclaration::Points(layer) => layer.get_point_labels(),
+            _ => None,
+        }
     }
 
     /// Inspect the actual original significance annotations of this declaring layer.

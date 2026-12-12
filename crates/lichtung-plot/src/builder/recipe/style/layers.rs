@@ -212,7 +212,10 @@ impl PointAppearance {
         {
             return Err(invalid("point layer has no target legend-label role"));
         }
-        if self.layout.is_some() && layer.label_values().is_none() {
+        if self.layout.is_some()
+            && layer.literal_labels().is_none()
+            && layer.bound_labels().is_none()
+        {
             return Err(invalid("point layer has no target observation-label role"));
         }
         layer.replace_visual(

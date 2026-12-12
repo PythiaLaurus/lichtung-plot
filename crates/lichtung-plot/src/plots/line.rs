@@ -19,6 +19,8 @@ use crate::Plot;
 use crate::{plots::PlotKind, Error};
 
 #[cfg(test)]
+mod labels_tests;
+#[cfg(test)]
 mod tests;
 
 #[derive(Debug)]
@@ -882,7 +884,7 @@ impl PreparedLine {
                     crate::data::strict_numeric_value(y, row, context)?,
                 ))
             }))?;
-            let labels = layer.label_values();
+            let labels = layer.literal_labels();
             if let Some(values) = labels {
                 for row in 0..values.len() {
                     if values.get(row).flatten().is_none() {
@@ -1498,7 +1500,7 @@ fn project(
         )?;
         let mut text = Vec::new();
         let mut label_indices = Vec::new();
-        if let Some(labels) = source.label_values() {
+        if let Some(labels) = source.literal_labels() {
             let appearance =
                 source.label_appearance(&theme.typography.annotations.point_layer_label)?;
             let label_layout = source.label_layout.as_ref();
