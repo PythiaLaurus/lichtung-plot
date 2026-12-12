@@ -127,8 +127,8 @@ mod tests {
             target.description().y_axis_spec().temporal_window
         );
         assert_eq!(
-            axis.time_generation,
-            Some(TimeTicks::elapsed(step)?.zone(zone)?.format(format))
+            applied.get_y_tick_generation(),
+            TimeTicks::elapsed(step)?.zone(zone)?.format(format).into()
         );
         Ok(())
     }
@@ -148,7 +148,10 @@ mod tests {
             let error = super::super::apply_plot_recipe(&mut target, &style).unwrap_err();
             assert!(error.to_string().contains("axes.y"), "{error}");
             assert!(target.get_theme().is_none());
-            assert!(target.description().x_axis_spec().generation.is_automatic());
+            assert_eq!(
+                target.get_x_tick_generation(),
+                TickGeneration::automatic().into()
+            );
         }
         Ok(())
     }

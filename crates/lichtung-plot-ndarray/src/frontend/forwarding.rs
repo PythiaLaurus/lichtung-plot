@@ -76,6 +76,12 @@ forward!(y_window(window: lichtung_plot::coordinates::AxisWindow)=>NumericY);
 forward!(x_tick_generation(generation: impl Into<lichtung_plot::coordinates::AxisTickPolicy>)=>NumericX);
 forward!(y_tick_generation(generation: impl Into<lichtung_plot::coordinates::AxisTickPolicy>)=>NumericY);
 impl<K: kind::NumericX> PlotAdapter<'_, K> {
+    /// Read the authored primary x-axis generation policy.
+    #[must_use]
+    pub fn get_x_tick_generation(&self) -> lichtung_plot::coordinates::AxisTickPolicy {
+        self.plot.get_x_tick_generation()
+    }
+
     /// Forward native `x_limits` configuration for numeric or temporal bounds.
     #[must_use]
     pub fn x_limits<B: Into<lichtung_plot::coordinates::AxisBound>>(
@@ -97,6 +103,12 @@ impl<K: kind::NumericX> PlotAdapter<'_, K> {
     }
 }
 impl<K: kind::NumericY> PlotAdapter<'_, K> {
+    /// Read the authored primary y-axis generation policy.
+    #[must_use]
+    pub fn get_y_tick_generation(&self) -> lichtung_plot::coordinates::AxisTickPolicy {
+        self.plot.get_y_tick_generation()
+    }
+
     /// Forward native `y_limits` configuration for numeric or temporal bounds.
     #[must_use]
     pub fn y_limits<B: Into<lichtung_plot::coordinates::AxisBound>>(

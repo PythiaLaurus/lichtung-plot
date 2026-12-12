@@ -131,6 +131,12 @@ impl TickGeneration {
         }
     }
 
+    /// Whether positions come from an application callback, with or without a cap.
+    #[must_use]
+    pub fn is_function(&self) -> bool {
+        self.position_function().is_some()
+    }
+
     pub(crate) fn position_function(&self) -> Option<&function::Function> {
         if let Primary::Function(function) = &self.primary {
             Some(function)

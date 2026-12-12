@@ -566,17 +566,25 @@ binding and exact represented step/origin/space/requirement; the additive/decade
 constructor semantics. Default and automatic() reset the entire request.
 is_automatic tests the complete default, including absence of a cap. Additive is
 finite positive f64; Log10Decades positive u32; target/maximum counts and all caps
-are positive usize, without a 10000 ceiling. Getters are is_automatic, additive_step,
+are positive usize, without a 10000 ceiling. Getters are is_automatic, is_function, additive_step,
 decade_step, target_count, get_maximum_count. The consuming maximum_count edit sets
 or clears one positive cap without replacing the primary, rejecting an ExactCount
 contradiction. Consumers explicitly borrow/clone the complete policy through axis
 semantics, feedback, facets and composed child/height dependencies.
 
-x_tick_generation/y_tick_generation use the existing 17 NumericX/15 NumericY gates
+x_tick_generation/y_tick_generation use the existing NumericX/NumericY gates
 in `crates/lichtung-plot/src/kind.rs`. Each replaces that axis's whole instruction. Any/Heatmap/Matrix
 gain no attachment. Actual categorical axes reject non-Automatic choices before
 fonts; interval scale-kind mismatch rejects. Counts do not change scientific
 limits, transforms, format or automatic display-range policy.
+
+`get_x_tick_generation` and `get_y_tick_generation` have the same family
+bounds as their setters. They return the authored primary `AxisTickPolicy`:
+`Time` for an explicit `TimeTicks`, otherwise `Numeric` (automatic by default).
+This snapshot retains the full policy and shares any locator callback. It
+does not resolve a view, run the callback or substitute exact ticks or local
+overrides. Both policy types expose `is_function` independently of the
+numeric cap or temporal presentation.
 
 Exact x_ticks/y_ticks have nonempty finite strictly ascending data positions in
 the resolved display domain and retain the original label declaration with each

@@ -1,4 +1,5 @@
 use super::Plot;
+use crate::coordinates::AxisTickPolicy;
 use crate::formatting::{Labels, NumericTarget};
 use crate::input::PlotInput;
 use crate::layers::{BarPointLayer, GuideSpec, PointLayer};
@@ -608,10 +609,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// }
     /// ```
     #[must_use]
-    pub fn x_tick_generation(
-        mut self,
-        generation: impl Into<crate::coordinates::AxisTickPolicy>,
-    ) -> Self
+    pub fn x_tick_generation(mut self, generation: impl Into<AxisTickPolicy>) -> Self
     where
         K: crate::kind::NumericX,
     {
@@ -620,6 +618,16 @@ impl<K: crate::kind::Marker> Plot<K> {
             generation.into(),
         );
         self
+    }
+
+    /// Read the primary x-axis policy set by [`Self::x_tick_generation`],
+    /// even when exact ticks or local overrides take precedence.
+    #[must_use]
+    pub fn get_x_tick_generation(&self) -> AxisTickPolicy
+    where
+        K: crate::kind::NumericX,
+    {
+        axis_generation(self.description.x_axis_spec())
     }
 
     /// Replace the complete generated y-tick selection, independently of x.
@@ -652,10 +660,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// }
     /// ```
     #[must_use]
-    pub fn y_tick_generation(
-        mut self,
-        generation: impl Into<crate::coordinates::AxisTickPolicy>,
-    ) -> Self
+    pub fn y_tick_generation(mut self, generation: impl Into<AxisTickPolicy>) -> Self
     where
         K: crate::kind::NumericY,
     {
@@ -664,6 +669,16 @@ impl<K: crate::kind::Marker> Plot<K> {
             generation.into(),
         );
         self
+    }
+
+    /// Read the primary y-axis policy set by [`Self::y_tick_generation`],
+    /// even when exact ticks or local overrides take precedence.
+    #[must_use]
+    pub fn get_y_tick_generation(&self) -> AxisTickPolicy
+    where
+        K: crate::kind::NumericY,
+    {
+        axis_generation(self.description.y_axis_spec())
     }
 
     /// Replace generated numeric x-tick presentation; exact tick text takes precedence.
@@ -2045,16 +2060,20 @@ pub(super) fn set_axis_ticks<P: Into<crate::coordinates::AxisValue>>(
     }
 }
 
-fn set_axis_generation(
-    axis: &mut crate::layout::AuthoredAxisSpec,
-    policy: crate::coordinates::AxisTickPolicy,
-) {
+fn axis_generation(axis: &crate::layout::AuthoredAxisSpec) -> AxisTickPolicy {
+    match &axis.time_generation {
+        Some(time) => AxisTickPolicy::Time(time.clone()),
+        None => AxisTickPolicy::Numeric(axis.generation.clone()),
+    }
+}
+
+fn set_axis_generation(axis: &mut crate::layout::AuthoredAxisSpec, policy: AxisTickPolicy) {
     match policy {
-        crate::coordinates::AxisTickPolicy::Numeric(generation) => {
+        AxisTickPolicy::Numeric(generation) => {
             axis.generation = generation;
             axis.time_generation = None;
         }
-        crate::coordinates::AxisTickPolicy::Time(time) => {
+        AxisTickPolicy::Time(time) => {
             axis.generation = crate::coordinates::TickGeneration::automatic();
             axis.time_generation = Some(time);
         }
