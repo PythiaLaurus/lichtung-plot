@@ -1,0 +1,492 @@
+//! Declaration ranges in logical UTF-8 order. Only the paragraph planner
+//! decides bidi, script, shaping and line boundaries.
+
+use super::{
+    canonical, ExactRational as Q, FontScale, FontStack, PreparedFontEnvironment, RequestedWeight,
+    ResolvedFontPair, TextPlanError,
+};
+use crate::data::source::{
+    collect_source, copy_source_string, reserve_source, reserve_source_string,
+};
+use crate::text::{FontStyle, TextRunSize};
+use crate::{Color, Error, Text, TextRun};
+use std::sync::Arc;
+use unicode_segmentation::UnicodeSegmentation;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Style {
+    pub(crate) stack: Arc<FontStack>,
+    weight: crate::text::TextWeight,
+    slant: FontStyle,
+    pub(crate) language: Option<Arc<String>>,
+    pub(crate) features: Arc<Vec<(String, u32)>>,
+    // A multiple of the fitted block size or a fixed number of px.
+    pub(super) size: Q,
+    pub(super) fixed: bool,
+    pub(crate) paint: Color,
+    pub(super) underline: bool,
+    pub(super) strike: bool,
+    dx: Q,
+    rise_px: Q,
+    rise_em: Q,
+}
+
+fn number(value: f64) -> Result<Q, TextPlanError> {
+    if value == 0.0 {
+        return Ok(Q::ZERO);
+    }
+    Q::design(if value < 0.0 { -1 } else { 1 }, value.abs(), 1024)
+}
+
+impl Style {
+    fn root(theme: &crate::theme::TextTheme) -> Result<Self, TextPlanError> {
+        Ok(Self {
+            stack: Arc::new(theme.get_stack().try_copy()?),
+            weight: theme.get_weight(),
+            slant: FontStyle::Normal,
+            language: None,
+            features: Arc::default(),
+            size: Q::Small(1, 1),
+            fixed: false,
+            paint: theme.get_color(),
+            underline: false,
+            strike: false,
+            dx: Q::ZERO,
+            rise_px: Q::ZERO,
+            rise_em: Q::ZERO,
+        })
+    }
+
+    pub(crate) fn request(&self) -> RequestedWeight {
+        RequestedWeight::styled(self.weight, self.slant)
+    }
+
+    fn same_shape(&self, other: &Self) -> bool {
+        self.request() == other.request()
+            && self.stack == other.stack
+            && self.size == other.size
+            && self.fixed == other.fixed
+            && self.language == other.language
+            && self.features == other.features
+    }
+
+    pub(super) fn scale<'a>(&'a self, block: FontScale<'a>) -> FontScale<'a> {
+        FontScale {
+            factor: Some(&self.size),
+            ..if self.fixed { 1.0.into() } else { block }
+        }
+    }
+
+    pub(super) fn offsets(&self, block: FontScale<'_>) -> Result<(i64, i64), TextPlanError> {
+        let px = Q::Small(1024, 1);
+        let rise = super::scale_design(1, block, 1)?
+            .multiply(&self.rise_em)?
+            .add(&self.rise_px.multiply(&px)?, "baseline shift")?;
+        Ok((
+            self.dx.multiply(&px)?.nearest_even_i64("inline shift")?,
+            rise.nearest_even_i64("baseline shift")?,
+        ))
+    }
+
+    fn child(&self, run: &TextRun) -> Result<Self, TextPlanError> {
+        let mut style = self.clone();
+        // Prose scripts default to 71% em with a shift relative to the
+        // immediate parent. Explicit size replaces the script's default.
+        if matches!(run, TextRun::Subscript(_) | TextRun::Superscript(_)) {
+            let shift = if matches!(run, TextRun::Subscript(_)) {
+                -1
+            } else {
+                2
+            };
+            let rise = if style.fixed {
+                &mut style.rise_px
+            } else {
+                &mut style.rise_em
+            };
+            *rise = rise.add(&style.size.multiply(&Q::Small(shift, 5))?, "script shift")?;
+            style.size = style.size.multiply(&Q::Small(71, 100))?;
+        }
+        if let Some(local) = run.get_style() {
+            if let Some(stack) = local.family_ref() {
+                style.stack = Arc::new(stack.try_copy()?);
+            }
+            style.weight = local.get_weight().unwrap_or(style.weight);
+            style.slant = local.get_font_style().unwrap_or(style.slant);
+            style.paint = local.get_color().unwrap_or(style.paint);
+            style.underline = local.get_underline().unwrap_or(style.underline);
+            style.strike = local.get_strikethrough().unwrap_or(style.strike);
+            match local.get_font_size() {
+                Some(TextRunSize::Px(px)) => {
+                    style.size = number(px)?;
+                    style.fixed = true;
+                }
+                Some(TextRunSize::Em(em)) => style.size = self.size.multiply(&number(em)?)?,
+                None => {}
+            }
+            if let Some((x, y)) = local.get_offset() {
+                style.dx = style.dx.add(&number(x)?, "inline offset")?;
+                style.rise_px = style.rise_px.add(&number(y)?, "baseline offset")?;
+            }
+            if let Some(language) = local.get_language() {
+                style.language = if language.eq_ignore_ascii_case("und") {
+                    None
+                } else {
+                    let mut language = copy_source_string(language)?;
+                    language.make_ascii_lowercase();
+                    Some(Arc::new(language))
+                };
+            }
+            if let Some(features) = local.get_features() {
+                style.features = Arc::new(collect_source(
+                    features
+                        .iter()
+                        .map(|(tag, value)| Ok((copy_source_string(tag)?, *value))),
+                )?);
+            }
+        }
+        Ok(style)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Span {
+    end: usize,
+    style: Arc<Style>,
+    shape: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Styles {
+    root: Arc<Style>,
+    spans: Arc<Vec<Span>>,
+}
+
+pub(crate) struct Prose {
+    source: String,
+    styles: Option<Styles>,
+}
+
+impl Prose {
+    pub(crate) fn new(text: &Text, theme: &crate::theme::TextTheme) -> crate::Result<Self> {
+        text.validate_content("text measurement")?;
+        let root = Arc::new(Style::root(theme)?);
+        let mut source = String::new();
+        let mut spans = Vec::new();
+        for run in text.parts() {
+            append(run, &root, &mut source, &mut spans)?;
+        }
+        let styles = if spans.iter().all(|span| span.style == root) {
+            None
+        } else {
+            Some(Styles::new(root, spans, &source)?)
+        };
+        Ok(Self { source, styles })
+    }
+
+    pub(crate) fn admit(
+        &self,
+        environment: &PreparedFontEnvironment,
+        theme: &crate::theme::TextTheme,
+        stage: &mut crate::layout::kernel::PreparedStage<'_>,
+    ) -> crate::Result<()> {
+        if let Some(styles) = &self.styles {
+            styles.admit(&self.source, environment, Some(stage))?;
+        } else {
+            environment.admit_text(
+                theme.get_stack(),
+                theme.get_weight().into(),
+                &self.source,
+                Some(stage),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Keep the range map inseparable from its display bytes when entering
+    /// the ordinary width, fitting and abbreviation program.
+    pub(crate) fn measure(
+        &self,
+        context: &crate::text::TextRequestContext<'_, '_>,
+        appearance: crate::text::TextAppearance<'_>,
+        width: i64,
+        alignment: super::PhysicalTextAlignment,
+        owner: &str,
+        scope: &crate::layout::fit::FitScope,
+    ) -> crate::Result<crate::layout::fit::FitOutcome<super::ResolvedTextPlan>> {
+        let mut request = *context;
+        request.trial.styles = self.styles.as_ref();
+        super::request::measure_quanta(
+            &request,
+            &self.source,
+            appearance,
+            width,
+            alignment,
+            owner,
+            scope,
+        )
+    }
+}
+
+fn append(
+    run: &TextRun,
+    parent: &Style,
+    source: &mut String,
+    spans: &mut Vec<Span>,
+) -> crate::Result<()> {
+    crate::operation::check()?;
+    let child = parent.child(run)?;
+    match run {
+        TextRun::Plain(_) => {
+            let s = run.get_source().expect("literal leaf");
+            reserve_source_string(source, s.len())?;
+            source.push_str(s);
+            if !s.is_empty() || spans.is_empty() {
+                push(spans, source.len(), Arc::new(child))?;
+            }
+        }
+        TextRun::Math(_) | TextRun::Scripts(_) => {
+            return Err(Error::Data(
+                format!(
+                    "text measurement: {:?} requires mathematical box layout",
+                    run.kind()
+                )
+                .into(),
+            ))
+        }
+        _ => {
+            for nested in run.children() {
+                append(nested, &child, source, spans)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn push(spans: &mut Vec<Span>, end: usize, style: Arc<Style>) -> crate::Result<()> {
+    if spans.last().is_some_and(|span| span.end == 0) {
+        spans.pop();
+    }
+    let mut shape = spans.len();
+    if let Some(prev) = spans.last_mut() {
+        if prev.style == style {
+            prev.end = end;
+            return Ok(());
+        }
+        if prev.style.same_shape(&style) {
+            shape = prev.shape;
+        }
+    }
+    reserve_source(spans, 1)?;
+    spans.push(Span { end, style, shape });
+    Ok(())
+}
+
+impl Styles {
+    fn new(root: Arc<Style>, mut spans: Vec<Span>, source: &str) -> crate::Result<Self> {
+        if spans.is_empty() {
+            push(&mut spans, 0, root.clone())?;
+        }
+        let mut index = 0;
+        for (start, grapheme) in source.grapheme_indices(true) {
+            crate::operation::check()?;
+            let end = start + grapheme.len();
+            if spans[index].end < end {
+                if grapheme != "\r\n" {
+                    return Err(conflict(source, start, end, "grapheme"));
+                }
+                // One nonpainting separator, even across two declarations.
+                spans[index].end = end;
+            }
+            while index < spans.len() && spans[index].end == end {
+                index += 1;
+            }
+        }
+        spans.dedup_by_key(|s| s.end);
+        Ok(Self {
+            root,
+            spans: Arc::new(spans),
+        })
+    }
+
+    fn index(&self, byte: usize) -> usize {
+        self.spans
+            .partition_point(|span| span.end <= byte)
+            .min(self.spans.len() - 1)
+    }
+    pub(super) fn style(&self, byte: usize) -> &Arc<Style> {
+        &self.spans[self.index(byte)].style
+    }
+    pub(super) fn shape(&self, byte: usize) -> usize {
+        self.spans[self.index(byte)].shape
+    }
+    pub(super) fn start(&self, byte: usize) -> usize {
+        self.index(byte)
+            .checked_sub(1)
+            .map_or(0, |i| self.spans[i].end)
+    }
+    pub(super) fn end(&self, byte: usize) -> usize {
+        self.spans[self.index(byte)].end
+    }
+
+    /// Synthetic markers inherit the block, not an omitted font or script.
+    pub(super) fn view(&self, source: &str, map: &[super::DisplayFragment]) -> crate::Result<Self> {
+        let mut spans = Vec::new();
+        for part in map.iter().filter(|part| !part.display.is_empty()) {
+            if let Some(range) = &part.original {
+                let mut at = range.start;
+                while at < range.end {
+                    let end = self.end(at).min(range.end);
+                    push(
+                        &mut spans,
+                        part.display.start + (end - range.start),
+                        self.style(at).clone(),
+                    )?;
+                    at = end;
+                }
+            } else {
+                push(&mut spans, part.display.end, self.root.clone())?;
+            }
+        }
+        Self::new(self.root.clone(), spans, source)
+    }
+
+    fn admit(
+        &self,
+        source: &str,
+        environment: &PreparedFontEnvironment,
+        mut stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
+    ) -> Result<(), TextPlanError> {
+        let mut start = 0;
+        for (index, span) in self.spans.iter().enumerate() {
+            // One admission per contiguous font request, independent of
+            // colour, language, decorations and size.
+            if self.spans.get(index + 1).is_some_and(|next| {
+                next.style.stack == span.style.stack && next.style.request() == span.style.request()
+            }) {
+                continue;
+            }
+            let style = &span.style;
+            environment.admit_text(
+                &style.stack,
+                style.request(),
+                &source[start..span.end],
+                stage.as_deref_mut(),
+            )?;
+            start = span.end;
+        }
+        Ok(())
+    }
+}
+
+/// Acquire one completed selection per used pair after admitting all ranges.
+pub(super) struct Pairs {
+    pairs: Vec<ResolvedFontPair>,
+    indices: Vec<usize>,
+}
+
+impl Pairs {
+    pub(super) fn new(
+        environment: &PreparedFontEnvironment,
+        input: &super::TextPlanInput<'_>,
+        styles: Option<&Styles>,
+    ) -> Result<Self, TextPlanError> {
+        let mut pairs = Vec::new();
+        let mut indices = Vec::new();
+        let select = |stack: &FontStack, weight: RequestedWeight| {
+            environment
+                .prepared_pair(stack, weight)?
+                .ok_or(TextPlanError::MissingPreparedPair)
+        };
+        if let Some(styles) = styles {
+            styles.admit(input.source, environment, None)?;
+            reserve_source(&mut indices, styles.spans.len())?;
+            let mut keys: Vec<&Style> = Vec::new();
+            for span in styles.spans.iter() {
+                let style = &span.style;
+                let prior = keys
+                    .iter()
+                    .position(|s| s.request() == style.request() && s.stack == style.stack);
+                let index = if let Some(prior) = prior {
+                    prior
+                } else {
+                    reserve_source(&mut keys, 1)?;
+                    reserve_source(&mut pairs, 1)?;
+                    keys.push(style);
+                    pairs.push(select(&style.stack, style.request())?);
+                    pairs.len() - 1
+                };
+                indices.push(index);
+            }
+        } else {
+            environment.admit_text(input.stack, input.weight.into(), input.source, None)?;
+            reserve_source(&mut pairs, 1)?;
+            pairs.push(select(input.stack, input.weight.into())?);
+        }
+        Ok(Self { pairs, indices })
+    }
+
+    pub(super) fn at(&self, styles: Option<&Styles>, byte: usize) -> &ResolvedFontPair {
+        &self.pairs[styles.map_or(0, |s| self.indices[s.index(byte)])]
+    }
+
+    pub(super) fn finish(
+        self,
+        styles: Option<&Styles>,
+    ) -> crate::Result<(canonical::PairProvenance, Option<Arc<Coverage>>)> {
+        let mut pairs = self.pairs.into_iter();
+        let first = pairs.next().expect("at least one pair").provenance;
+        let coverage = if let Some(styles) = styles {
+            let remaining = collect_source(pairs.map(|pair| Ok(pair.provenance)))?;
+            Some(Arc::new(Coverage {
+                styles: styles.clone(),
+                indices: self.indices,
+                remaining,
+            }))
+        } else {
+            None
+        };
+        Ok((first, coverage))
+    }
+}
+
+/// Retain the exact request and candidate identities for every display span,
+/// including nonpainting separators and empty lines. Pair zero in this local
+/// table lives in the common content, independently of its operation ordinal.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Coverage {
+    styles: Styles,
+    indices: Vec<usize>,
+    remaining: Vec<canonical::PairProvenance>,
+}
+
+impl Coverage {
+    pub(crate) fn segments<'a>(
+        &'a self,
+        primary: &'a canonical::PairProvenance,
+    ) -> impl Iterator<
+        Item = (
+            std::ops::Range<usize>,
+            &'a FontStack,
+            &'a canonical::PairProvenance,
+        ),
+    > {
+        let mut start = 0;
+        self.styles
+            .spans
+            .iter()
+            .zip(&self.indices)
+            .map(move |(span, &index)| {
+                let pair = index.checked_sub(1).map_or(primary, |i| &self.remaining[i]);
+                let range = start..span.end;
+                start = span.end;
+                (range, span.style.stack.as_ref(), pair)
+            })
+    }
+}
+
+pub(super) fn conflict(source: &str, start: usize, end: usize, unit: &str) -> Error {
+    Error::Data(format!(
+        "incompatible text styles in indivisible {unit} {:?} at display bytes {start}..{end}; style the complete cluster",
+        &source[start..end]
+    ).into())
+}

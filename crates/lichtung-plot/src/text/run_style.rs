@@ -52,6 +52,10 @@ impl TextRunStyle {
         strikethrough: bool, get_strikethrough
     }
 
+    pub(crate) fn family_ref(&self) -> Option<&FontStack> {
+        self.family.as_ref()
+    }
+
     /// Set an absolute size in CSS pixels.
     pub fn font_size(self, px: f64) -> Result<Self> {
         self.with_size(px, false)
@@ -82,6 +86,8 @@ impl TextRunStyle {
     }
 
     /// Set horizontal and baseline displacements in text-local CSS pixels.
+    /// Positive values move right and raise the baseline, respectively.
+    /// Nested shifts add without changing the logical advance.
     pub fn offset(mut self, horizontal: f64, baseline: f64) -> Result<Self> {
         self.offset = Some((Finite::new(horizontal)?, Finite::new(baseline)?));
         Ok(self)

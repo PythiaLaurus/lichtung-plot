@@ -88,9 +88,15 @@ pub(crate) fn measure(
         FitOutcome::Measured(plan) => plan,
         FitOutcome::Miss(miss) => return Ok(FitOutcome::Miss(miss)),
     };
-    let evidence = BoundsEvidence::new(&basis, theme.text.prepared_font_environment()?, appearance)
-        .map_err(metric_error)?;
+    let evidence = BoundsEvidence::new(
+        &basis,
+        theme.text.prepared_font_environment()?,
+        appearance,
+        theme.trial.styles.is_some(),
+    )
+    .map_err(metric_error)?;
     let selected = |layout: &crate::text::TextLayout, size: f64| -> Result<_, Error> {
+        crate::operation::checkpoint()?;
         let style = appearance.theme.clone().font_size(size)?;
         let trace = Arc::new(stability::Stability::new(size, minimum));
         let trial_appearance = theme.theme.clone();
@@ -229,10 +235,108 @@ pub(crate) fn measure(
     }
 }
 
+/// In a mixed paragraph the unit-size ink of a fixed run is not a slope.
+/// Retain independent lower bounds from the faces actually used, and exact
+/// affine full-line advances for cases where a soft break is unavailable.
+#[derive(Default)]
+struct InlineEvidence {
+    advances: Vec<Affine>,
+    heights: Vec<Affine>,
+    spans: Vec<Affine>,
+}
+
+struct Affine {
+    em: ExactRational,
+    px: ExactRational,
+}
+
+impl Affine {
+    fn zero() -> Self {
+        Self {
+            em: ExactRational::ZERO,
+            px: ExactRational::ZERO,
+        }
+    }
+
+    fn add(&mut self, value: &ExactRational, fixed: bool) -> Result<(), TextPlanError> {
+        let part = if fixed { &mut self.px } else { &mut self.em };
+        *part = part.add(value, "inline fit evidence")?;
+        Ok(())
+    }
+
+    fn at(&self, factor: &ExactRational) -> Result<ExactRational, TextPlanError> {
+        self.em
+            .multiply(factor)?
+            .add(&self.px, "inline fit evidence")
+    }
+}
+
+impl InlineEvidence {
+    fn new(basis: &ResolvedTextPlan) -> Result<Self, TextPlanError> {
+        let mut evidence = Self::default();
+        for line in &basis.lines {
+            let mut advance = Affine::zero();
+            for run in &line.runs {
+                let scale = run.scale(1.0.into());
+                let fixed = run.style.as_ref().is_some_and(|style| style.fixed);
+                let design = |value| super::scale_design(value, scale, run.units_per_em);
+                advance.add(&design(run.design_x_advance)?, fixed)?;
+                if basis.source[run.source_span.range()]
+                    .chars()
+                    .any(|ch| !crate::text::is_nonpainting_control(ch))
+                {
+                    // Wrapping can change control association, not the selected
+                    // face of an ordinary source unit. Shifts cannot shrink
+                    // the single face's nominal interval.
+                    let height = i64::from(run.design_ascender).max(0)
+                        - i64::from(run.design_descender).min(0);
+                    let mut metric = Affine::zero();
+                    metric.add(&design(height)?, fixed)?;
+                    crate::data::source::reserve_source(&mut evidence.heights, 1)?;
+                    evidence.heights.push(metric);
+                }
+                let mut pen = ExactRational::ZERO;
+                let mut edges: Option<(ExactRational, ExactRational)> = None;
+                for glyph in &run.glyphs {
+                    if let Some(ink) = glyph.design_ink {
+                        let origin =
+                            pen.add(&design(glyph.design_x_offset.into())?, "ideal origin")?;
+                        let left = origin.add(&design(ink.x_min.into())?, "ideal edge")?;
+                        let right = origin.add(&design(ink.x_max.into())?, "ideal edge")?;
+                        edges = Some(match edges {
+                            Some((a, b)) => (a.min(left), b.max(right)),
+                            None => (left, right),
+                        });
+                    }
+                    pen = pen.add(&design(glyph.design_x_advance.into())?, "ideal advance")?;
+                }
+                if let Some((left, right)) = edges {
+                    let mut span = Affine::zero();
+                    span.add(&right.add(&left.negated()?, "ideal span")?, fixed)?;
+                    crate::data::source::reserve_source(&mut evidence.spans, 1)?;
+                    evidence.spans.push(span);
+                }
+            }
+            if !ExactRational::ZERO.greater(&advance.em) {
+                crate::data::source::reserve_source(&mut evidence.advances, 1)?;
+                evidence.advances.push(advance);
+            }
+        }
+        Ok(evidence)
+    }
+
+    fn maximum(values: &[Affine], factor: &ExactRational) -> Result<ExactRational, TextPlanError> {
+        values
+            .iter()
+            .try_fold(ExactRational::ZERO, |a, b| Ok(a.max(b.at(factor)?)))
+    }
+}
+
 /// Optimistic, exact design-space lower bounds prune only proven nonfits.
 /// Rounded glyph origins move an ideal full-line ink span by at most one
 /// quantum. A zero nominal lower bound is valid evidence, not a bad face.
 struct BoundsEvidence {
+    inline: Option<InlineEvidence>,
     width: ExactRational,
     metric: ExactRational,
     paragraphs: usize,
@@ -243,9 +347,11 @@ impl BoundsEvidence {
         basis: &ResolvedTextPlan,
         environment: &crate::font::canonical::PreparedFontEnvironment,
         appearance: TextAppearance<'_>,
+        styled: bool,
     ) -> Result<Self, TextPlanError> {
+        let inline = styled.then(|| InlineEvidence::new(basis)).transpose()?;
         let mut width = ExactRational::ZERO;
-        for line in &basis.lines {
+        for line in basis.lines.iter().filter(|_| !styled) {
             let mut pen_x = ExactRational::ZERO;
             let mut pen_y = ExactRational::ZERO;
             let mut ink: Option<super::ExactInk> = None;
@@ -298,7 +404,11 @@ impl BoundsEvidence {
                 width = width.max(ink.right.add(&ink.left.negated()?, "ideal span")?);
             }
         }
-        let metric = nominal_height_evidence(environment, &basis.source, appearance)?;
+        let metric = if styled {
+            ExactRational::ZERO
+        } else {
+            nominal_height_evidence(environment, &basis.source, appearance)?
+        };
         let mut unbreakable = true;
         if let Some(analysis) = &basis.1 {
             for paragraph in &analysis.paragraphs {
@@ -311,12 +421,26 @@ impl BoundsEvidence {
             }
         }
         Ok(Self {
+            inline,
             width,
             metric,
             paragraphs: basis.lines.len(),
             unbreakable,
         })
     }
+    fn span(&self, factor: &ExactRational, no_wrap: bool) -> Result<ExactRational, TextPlanError> {
+        let ink = if let Some(inline) = &self.inline {
+            InlineEvidence::maximum(&inline.spans, factor)?
+        } else {
+            self.width.multiply(factor)?
+        }
+        .add(&ExactRational::Small(-1, 1), "ideal span error")?;
+        if let Some(inline) = self.inline.as_ref().filter(|_| !no_wrap) {
+            return Ok(ink.max(InlineEvidence::maximum(&inline.advances, factor)?));
+        }
+        Ok(ink)
+    }
+
     fn ceiling(
         &self,
         request: &crate::text::TextLayout,
@@ -339,12 +463,13 @@ impl BoundsEvidence {
             let factor = ExactRational::design(1, size, 1024)?;
             // A reached marker can introduce a different face. Do not admit it
             // early, or use the original source's nominal floor for marked views.
-            let metric = if complete {
-                self.metric.clone()
-            } else {
+            let metric = if !complete {
                 ExactRational::ZERO
+            } else if let Some(inline) = &self.inline {
+                InlineEvidence::maximum(&inline.heights, &factor)?
+            } else {
+                self.metric.multiply(&factor)?
             }
-            .multiply(&factor)?
             .multiply(&ExactRational::new(
                 if complete {
                     i128::try_from(self.paragraphs)
@@ -376,10 +501,10 @@ impl BoundsEvidence {
                     || request.instructions().wrapping
                         == Some(crate::text::TextWrapping::NoSoftWrap))
             {
-                let span = self
-                    .width
-                    .multiply(&factor)?
-                    .add(&ExactRational::new(-1, 1)?, "ideal span error")?;
+                let span = self.span(
+                    &factor,
+                    request.instructions().wrapping == Some(crate::text::TextWrapping::NoSoftWrap),
+                )?;
                 if let Some(bound) = bounds.and_then(|bounds| bounds.width) {
                     let limit = if bound.get() == 0.0 {
                         ExactRational::ZERO

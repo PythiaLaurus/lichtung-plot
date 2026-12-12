@@ -247,6 +247,22 @@ impl ExactRational {
     }
 
     pub(super) fn multiply(&self, other: &Self) -> Result<Self, TextPlanError> {
+        // Multiplication by an inherited em factor must preserve the
+        // certificate of each rounded mixed fixed/relative metric.
+        if let Self::Tracked(value) = self {
+            if matches!(other, Self::Tracked(_)) {
+                return Err(TextPlanError::Arithmetic("nonlinear font fit metric"));
+            }
+            return Ok(Self::Tracked(Arc::new(Tracked {
+                value: value.value.multiply(other)?,
+                slope: value.slope.multiply(other)?,
+                constant: value.constant.multiply(other)?,
+                trace: Arc::clone(&value.trace),
+            })));
+        }
+        if matches!(other, Self::Tracked(_)) {
+            return other.multiply(self);
+        }
         if let (Self::Small(a, b), Self::Small(c, d)) = (self, other) {
             if let (Some(n), Some(d)) = (a.checked_mul(*c), b.checked_mul(*d)) {
                 return Self::new(n, d);

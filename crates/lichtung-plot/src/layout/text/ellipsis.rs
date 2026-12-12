@@ -118,8 +118,16 @@ pub(crate) fn measure(
         };
         let right = count - (kept - left);
         let (view, map) = view(source, boundaries[left], boundaries[right], &policy.marker)?;
+        crate::operation::checkpoint()?;
+        let styles = theme
+            .trial
+            .styles
+            .map(|styles| styles.view(&view, &map))
+            .transpose()?;
+        let mut candidate = *theme;
+        candidate.trial.styles = styles.as_ref();
         match super::request::measure_current(
-            theme,
+            &candidate,
             &view,
             TextAppearance {
                 layout: Some(&request),

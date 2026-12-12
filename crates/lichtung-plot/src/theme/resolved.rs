@@ -786,29 +786,34 @@ impl crate::text::TextRequestContext<'_, '_> {
             exact_override,
         };
         let environment = self.text.prepared_font_environment()?;
-        input.provenance.pair_ordinal = environment
-            .admit_text(
-                appearance.get_stack(),
-                appearance.get_weight().into(),
-                source,
-                None,
-            )
-            .map_err(|error| Error::from(error).with_prefix(&format!("{owner} text admission")))?;
-
-        // Size trials are deliberately not optional-cache entries: failed glyph
-        // arrays and their certificates die with this local candidate.
-        if self.trial.size_trace.is_some() {
-            return environment.plan_text(input).map_err(|error| match error {
-                crate::layout::TextPlanError::Fit(miss) => scope
-                    .failure(
-                        crate::layout::fit::FitKind::Text,
-                        format!("{owner} text planning: {miss}"),
-                    )
-                    .into(),
-                error => crate::layout::fit::PlanError::Fatal(
-                    Error::from(error).with_prefix(&format!("{owner} text planning")),
-                ),
-            });
+        if self.trial.styles.is_none() {
+            input.provenance.pair_ordinal = environment
+                .admit_text(
+                    appearance.get_stack(),
+                    appearance.get_weight().into(),
+                    source,
+                    None,
+                )
+                .map_err(|error| {
+                    Error::from(error).with_prefix(&format!("{owner} text admission"))
+                })?;
+        }
+        // Size trials release failed arrays and certificates immediately.
+        // The literal cache key cannot stand in for an inline style map.
+        if self.trial.size_trace.is_some() || self.trial.styles.is_some() {
+            return environment
+                .plan_with_styles(input, self.trial.styles)
+                .map_err(|error| match error {
+                    crate::layout::TextPlanError::Fit(miss) => scope
+                        .failure(
+                            crate::layout::fit::FitKind::Text,
+                            format!("{owner} text planning: {miss}"),
+                        )
+                        .into(),
+                    error => crate::layout::fit::PlanError::Fatal(
+                        Error::from(error).with_prefix(&format!("{owner} text planning")),
+                    ),
+                });
         }
         let (cached, query_key) = self.cached_text_query(&input, None)?;
 

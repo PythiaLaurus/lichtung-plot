@@ -353,10 +353,16 @@ fn origins_round_exact_cumulative_positions_once_and_ink_uses_those_origins() {
             y_max: 1,
         });
     }
+    let group = ItemGroup {
+        span: TextSourceSpan::new(0, 4).unwrap(),
+        shape: 0,
+        pair_ordinal: 0,
+        face: identity,
+        script: Script::Latin,
+    };
     let run = scale_run(
-        shaped,
-        TextSourceSpan::new(0, 4).unwrap(),
-        Script::Latin,
+        &shaped,
+        paint_piece("AAAA", group, &shaped, None, 0).unwrap(),
         1.0,
         &ExactRational::new(1, 2).unwrap(),
         &ExactRational::new(-1, 2).unwrap(),

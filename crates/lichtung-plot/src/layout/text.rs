@@ -9,7 +9,6 @@ use unicode_bidi::{BidiDataSource, HardcodedBidiData, ParagraphBidiInfo};
 use unicode_script::{Script, UnicodeScript};
 use unicode_segmentation::UnicodeSegmentation;
 
-#[cfg(test)]
 use crate::font::canonical::RequestedWeight;
 use crate::font::canonical::{
     self, DesignMetrics, FaceIdentity, FontError, FontStack, GlyphInk, PairProvenance,
@@ -21,12 +20,15 @@ use crate::theme::Color;
 
 pub(crate) mod ellipsis;
 pub(crate) mod font_fit;
+pub(crate) mod inline;
 pub(crate) mod placement;
 mod rational;
 pub(crate) mod request;
 mod requirements;
 pub(crate) mod visibility;
 use rational::ExactRational;
+#[cfg(test)]
+mod inline_tests;
 #[cfg(test)]
 pub(crate) mod metric_tests;
 #[cfg(test)]
@@ -148,6 +150,11 @@ pub(crate) struct PlannedGlyph {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShapedTextRun {
+    pub(crate) style: Option<std::sync::Arc<inline::Style>>,
+    pub(crate) pair_ordinal: u32,
+    pub(crate) shift_quanta: (i64, i64),
+    /// Underline and strike rectangles, in line-local y-up glyph coordinates.
+    pub(crate) rules: [Option<TextInkBounds>; 2],
     pub(crate) source_span: TextSourceSpan,
     pub(crate) face: FaceIdentity,
     pub(crate) direction: ShapingDirection,
@@ -225,7 +232,7 @@ struct AnalyzedParagraph {
     grapheme_ends: Vec<usize>,
     bidi: Option<ParagraphBidiData>,
     items: Vec<ScalarItem>,
-    hyphen_face: Option<FaceIdentity>,
+    context: LineContext,
     whole_width: i64,
     whole: ParagraphWhole,
     wrapping: std::sync::OnceLock<ParagraphWrapping>,
@@ -339,6 +346,7 @@ pub(crate) struct ResolvedTextContent {
     pub(crate) source: String,
     pub(crate) style: ResolvedTextStyle,
     pub(crate) pair_provenance: PairProvenance,
+    pub(crate) inline_coverage: Option<std::sync::Arc<inline::Coverage>>,
     pub(crate) lines: Vec<TextLinePlan>,
     pub(crate) line_pitch_quanta: i64,
     pub(crate) first_baseline_quanta: Option<i64>,
@@ -535,6 +543,7 @@ impl ResolvedTextPlan {
                         },
                         exact_override: appearance.exact_override,
                     },
+                    inline_coverage: None,
                     pair_provenance: PairProvenance {
                         pair_ordinal: 0,
                         weight: theme.get_weight().into(),
@@ -598,6 +607,7 @@ impl ResolvedTextPlan {
         let content = ResolvedTextContent {
             source: crate::data::source::copy_source_string(&self.source)?,
             style,
+            inline_coverage: self.inline_coverage.clone(),
             pair_provenance: PairProvenance {
                 pair_ordinal: self.pair_provenance.pair_ordinal,
                 weight: self.pair_provenance.weight,
@@ -695,7 +705,7 @@ impl ResolvedTextPlan {
                                 .as_ref()
                                 .ok_or(TextPlanError::Arithmetic("empty intrinsic paragraph"))?,
                             &paragraph.items,
-                            paragraph.hyphen_face,
+                            &paragraph.context,
                         )?;
                         exact_line_width(&line)?
                     };
@@ -785,7 +795,7 @@ impl ResolvedTextPlan {
                             input.font_size,
                             bidi,
                             &paragraph.items,
-                            paragraph.hyphen_face,
+                            &paragraph.context,
                         )
                     },
                 )?;
@@ -808,6 +818,7 @@ impl ResolvedTextPlan {
                 weight: provenance.weight,
                 candidates,
             },
+            original.inline_coverage.clone(),
             line_height,
             lines,
         )?;
@@ -834,7 +845,11 @@ impl ResolvedTextPlan {
             let mut advance = ExactRational::ZERO;
             for run in &line.runs {
                 advance = advance.add(
-                    &scale_design(run.design_x_advance, self.style.font_size, run.units_per_em)?,
+                    &scale_design(
+                        run.design_x_advance,
+                        run.scale(self.style.font_size.into()),
+                        run.units_per_em,
+                    )?,
                     "cached paragraph advance",
                 )?;
             }
@@ -999,7 +1014,11 @@ fn copy_line(
 
         super::unicode16::reserve(&mut glyphs, run.glyphs.len())?;
         glyphs.extend_from_slice(&run.glyphs);
-        runs.push(ShapedTextRun { glyphs, ..*run });
+        runs.push(ShapedTextRun {
+            glyphs,
+            style: run.style.clone(),
+            ..*run
+        });
     }
     Ok(BuiltLine {
         plan: TextLinePlan { runs, ..*line },
@@ -1085,7 +1104,15 @@ impl PreparedFontEnvironment {
         &self,
         input: TextPlanInput<'_>,
     ) -> Result<ResolvedTextPlan, TextPlanError> {
-        match measure_text(self, input, None)? {
+        self.plan_with_styles(input, None)
+    }
+
+    pub(crate) fn plan_with_styles(
+        &self,
+        input: TextPlanInput<'_>,
+        styles: Option<&inline::Styles>,
+    ) -> Result<ResolvedTextPlan, TextPlanError> {
+        match measure_text(self, input, None, styles)? {
             TextMeasurement::Assigned(plan) => Ok(plan),
             TextMeasurement::Intrinsic(_) => unreachable!("assigned text request"),
         }
@@ -1096,7 +1123,7 @@ impl PreparedFontEnvironment {
         input: TextPlanInput<'_>,
         preferred_lines: usize,
     ) -> Result<TextIntrinsicRequirements, TextPlanError> {
-        match measure_text(self, input, Some(preferred_lines))? {
+        match measure_text(self, input, Some(preferred_lines), None)? {
             TextMeasurement::Intrinsic(requirements) => Ok(requirements),
             TextMeasurement::Assigned(_) => unreachable!("intrinsic text request"),
         }
@@ -1127,6 +1154,7 @@ fn measure_text(
     environment: &PreparedFontEnvironment,
     mut input: TextPlanInput<'_>,
     intrinsic_lines: Option<usize>,
+    styles: Option<&inline::Styles>,
 ) -> Result<TextMeasurement, TextPlanError> {
     if !input.font_size.is_finite() || input.font_size <= 0.0 {
         return Err(TextPlanError::InvalidFontSize);
@@ -1139,6 +1167,7 @@ fn measure_text(
     let stack = input.stack;
     let scale = FontScale {
         size: input.font_size,
+        factor: None,
         trace: input.size_trace.as_ref(),
     };
     let line_height_quanta = resolve_line_height(input.line_height, input.font_size)?;
@@ -1148,12 +1177,8 @@ fn measure_text(
         })?;
     }
 
-    let weight = input.weight.into();
-    environment.admit_text(stack, weight, input.source, None)?;
-    let pair = environment
-        .prepared_pair(stack, weight)?
-        .ok_or(TextPlanError::MissingPreparedPair)?;
-    input.provenance.pair_ordinal = pair.provenance.pair_ordinal;
+    let pairs = inline::Pairs::new(environment, &input, styles)?;
+    input.provenance.pair_ordinal = pairs.at(styles, 0).provenance.pair_ordinal;
 
     let paragraph_seeds = mandatory_paragraph_seeds(input.source)?;
     let mut built_lines = Vec::new();
@@ -1167,7 +1192,9 @@ fn measure_text(
     let mut grapheme_start = 0_usize;
 
     for seed in paragraph_seeds {
+        crate::operation::checkpoint()?;
         let paragraph = &input.source[seed.span.range()];
+        let offset = seed.span.start_byte as usize;
 
         let mut grapheme_ends = Vec::new();
         for (start, grapheme) in paragraph.grapheme_indices(true) {
@@ -1184,8 +1211,9 @@ fn measure_text(
                 let whole = empty_line(
                     seed.span,
                     ending,
-                    environment.face_metrics(pair.primary)?,
+                    environment.face_metrics(pairs.at(styles, offset).primary)?,
                     scale,
+                    styles.map(|s| s.style(offset).as_ref()),
                 )?;
                 retain_paragraph(
                     &mut analyzed_paragraphs,
@@ -1195,7 +1223,7 @@ fn measure_text(
                         grapheme_ends,
                         bidi: None,
                         items: Vec::new(),
-                        hyphen_face: None,
+                        context: LineContext::default(),
                         whole_width: 0,
                         whole: ParagraphWhole::OriginalLine {
                             index: built_lines.len(),
@@ -1218,11 +1246,7 @@ fn measure_text(
             crate::text::TextDirection::RightToLeft => Some(unicode_bidi::Level::rtl()),
         };
         let bidi = ParagraphBidiData::from(ParagraphBidiInfo::new(paragraph, level));
-        let items = selected_paragraph_items(&pair, paragraph)?;
-        let hyphen_face = paragraph
-            .contains('\u{ad}')
-            .then(|| selected_face(&pair, "-", '-'))
-            .transpose()?;
+        let (items, context) = selected_paragraph_items(&pairs, paragraph, offset, styles)?;
         let whole = prepare_line(
             environment,
             input.source,
@@ -1232,7 +1256,7 @@ fn measure_text(
             scale,
             &bidi,
             &items,
-            hyphen_face,
+            &context,
         )?;
         let whole_width = exact_line_width(&whole)?;
         if intrinsic_lines.is_none() && whole_width <= input.maximum_width_quanta {
@@ -1244,7 +1268,7 @@ fn measure_text(
                     grapheme_ends,
                     bidi: Some(bidi),
                     items,
-                    hyphen_face,
+                    context,
                     whole_width,
                     whole: ParagraphWhole::OriginalLine {
                         index: built_lines.len(),
@@ -1280,7 +1304,7 @@ fn measure_text(
                 scale,
                 &bidi,
                 &items,
-                hyphen_face,
+                &context,
             )
         };
         if let Some(preferred_lines) = intrinsic_lines {
@@ -1331,7 +1355,7 @@ fn measure_text(
                     grapheme_ends,
                     bidi: Some(bidi),
                     items,
-                    hyphen_face,
+                    context,
                     whole_width,
                     whole: ParagraphWhole::Retained(whole),
                     wrapping: std::sync::OnceLock::from(ParagraphWrapping {
@@ -1351,10 +1375,12 @@ fn measure_text(
         return Ok(TextMeasurement::Intrinsic(requirements));
     }
     let direction = input.direction;
+    let (provenance, coverage) = pairs.finish(styles)?;
     let mut plan = finalize_plan(
         input,
         stack,
-        pair.provenance,
+        provenance,
+        coverage,
         line_height_quanta,
         built_lines,
     )?;
@@ -1540,7 +1566,7 @@ fn proposal_prefixes<'a>(
                 run_order,
                 glyph_order,
                 cluster,
-                scale_design(magnitude, font_size, run.units_per_em)?,
+                scale_design(magnitude, run.scale(font_size), run.units_per_em)?,
             ));
         }
     }
@@ -1697,17 +1723,28 @@ struct BuiltLine {
     descent: i64,
 }
 
-fn empty_line<'a>(
+fn shifted_extents(ascender: i64, descender: i64, rise: i64) -> Result<(i64, i64), TextPlanError> {
+    let ascent = ascender
+        .checked_add(rise)
+        .ok_or(TextPlanError::Arithmetic("shifted ascent"))?;
+    let descent = descender
+        .checked_add(rise)
+        .and_then(i64::checked_neg)
+        .ok_or(TextPlanError::Arithmetic("shifted descent"))?;
+    Ok((ascent.max(0), descent.max(0)))
+}
+
+fn empty_line(
     span: TextSourceSpan,
     ending_grapheme_index: u32,
     primary_metrics: DesignMetrics,
-    font_size: impl Into<FontScale<'a>>,
+    block: FontScale<'_>,
+    style: Option<&inline::Style>,
 ) -> Result<BuiltLine, TextPlanError> {
-    let font_size = font_size.into();
-    let (ascent, descent) = scaled_metrics(primary_metrics, font_size)?;
-    let descent = descent
-        .checked_neg()
-        .ok_or(TextPlanError::Arithmetic("primary face descender"))?;
+    let font_size = style.map_or(block, |s| s.scale(block));
+    let rise = style.map_or(Ok(0), |s| s.offsets(block).map(|(_, y)| y))?;
+    let (ascender, descender) = scaled_metrics(primary_metrics, font_size)?;
+    let (ascent, descent) = shifted_extents(ascender, descender, rise)?;
     Ok(BuiltLine {
         plan: TextLinePlan {
             source_span: span,
@@ -1743,7 +1780,7 @@ fn prepare_line<'a>(
     font_size: impl Into<FontScale<'a>>,
     bidi: &ParagraphBidiData,
     items: &[ScalarItem],
-    hyphen_face: Option<FaceIdentity>,
+    context: &LineContext,
 ) -> Result<BuiltLine, TextPlanError> {
     let font_size = font_size.into();
     let selected_soft_hyphen = (line_span.end_byte < paragraph_span.end_byte
@@ -1789,7 +1826,9 @@ fn prepare_line<'a>(
             {
                 let hyphen = ItemGroup {
                     span: soft,
-                    face: hyphen_face.ok_or(TextPlanError::MissingPreparedScalar('-' as u32))?,
+                    face: context.hyphen(soft.start_byte as usize)?,
+                    shape: groups[index].shape,
+                    pair_ordinal: groups[index].pair_ordinal,
                     script: groups[index].script,
                 };
                 // Keep same-face GSUB/GPOS context intact through the replacement.
@@ -1816,12 +1855,16 @@ fn prepare_line<'a>(
                     work
                 });
             });
+            let styles = context.styles.as_ref();
+            let style = styles.map(|s| s.style(group.span.start_byte as usize));
             let shaped = environment.shape_run_with_context(
                 group.face,
                 text,
                 direction,
                 rustybuzz_script(group.script)?,
                 canonical::ShapingContext {
+                    language: style.and_then(|s| s.language.as_ref().map(|lang| lang.as_str())),
+                    features: style.map_or(&[], |s| s.features.as_slice()),
                     pre: &source[line_span.start_byte as usize..group.span.start_byte as usize],
                     post: if selected_soft_hyphen
                         .is_some_and(|soft| soft.start_byte == group.span.end_byte)
@@ -1843,33 +1886,42 @@ fn prepare_line<'a>(
                 });
             });
 
-            super::unicode16::reserve(&mut runs, 1)?;
-            let built = scale_run(
-                shaped,
-                group.span,
-                group.script,
-                font_size,
-                &pen_x,
-                &pen_y,
-                levels[bidi_run.start].number(),
-            )?;
-            ascent = ascent.max(built.plan.ascender_quanta);
-            descent = descent.max(
-                built
-                    .plan
-                    .descender_quanta
-                    .checked_neg()
-                    .ok_or(TextPlanError::Arithmetic("face descender"))?,
-            );
-            if let Some(ink) = built.ink {
-                exact_ink = Some(match exact_ink {
-                    Some(current) => current.union(ink),
-                    None => ink,
-                });
+            let range = group.span.range();
+            let rtl = direction == ShapingDirection::RightToLeft;
+            let mut at = if rtl { range.end } else { range.start };
+            while at != if rtl { range.start } else { range.end } {
+                super::unicode16::reserve(&mut runs, 1)?;
+                let piece = paint_piece(source, group, &shaped, styles, at)?;
+                at = if rtl {
+                    piece.span.range().start
+                } else {
+                    piece.span.range().end
+                };
+                let built = scale_run(
+                    &shaped,
+                    piece,
+                    font_size,
+                    &pen_x,
+                    &pen_y,
+                    levels[bidi_run.start].number(),
+                )?;
+                let (above, below) = shifted_extents(
+                    built.plan.ascender_quanta,
+                    built.plan.descender_quanta,
+                    built.plan.shift_quanta.1,
+                )?;
+                ascent = ascent.max(above);
+                descent = descent.max(below);
+                if let Some(ink) = built.ink {
+                    exact_ink = Some(match exact_ink {
+                        Some(current) => current.union(ink),
+                        None => ink,
+                    });
+                }
+                pen_x = pen_x.add(&built.advance_x, "line advance")?;
+                pen_y = pen_y.add(&built.advance_y, "line advance")?;
+                runs.push(built.plan);
             }
-            pen_x = pen_x.add(&built.advance_x, "line advance")?;
-            pen_y = pen_y.add(&built.advance_y, "line advance")?;
-            runs.push(built.plan);
         }
     }
 
@@ -1912,6 +1964,8 @@ fn prepare_line<'a>(
 
 #[derive(Debug, Clone, Copy)]
 struct ItemGroup {
+    shape: usize,
+    pair_ordinal: u32,
     span: TextSourceSpan,
     face: FaceIdentity,
     script: Script,
@@ -1919,6 +1973,8 @@ struct ItemGroup {
 
 #[derive(Debug, Clone, Copy)]
 struct ScalarItem {
+    shape: usize,
+    pair_ordinal: u32,
     start: usize,
     end: usize,
     face: FaceIdentity,
@@ -1954,10 +2010,31 @@ fn line_visual_runs(
     Ok(selected.visual_runs(0..selected.text.len()))
 }
 
+#[derive(Debug, Default)]
+struct LineContext {
+    styles: Option<inline::Styles>,
+    hyphens: Vec<(usize, FaceIdentity)>,
+}
+
+impl LineContext {
+    fn hyphen(&self, at: usize) -> Result<FaceIdentity, TextPlanError> {
+        self.hyphens
+            .binary_search_by_key(&at, |(byte, _)| *byte)
+            .map(|i| self.hyphens[i].1)
+            .map_err(|_| TextPlanError::MissingPreparedScalar('-' as u32))
+    }
+}
+
 fn selected_paragraph_items(
-    pair: &ResolvedFontPair,
+    pairs: &inline::Pairs,
     paragraph: &str,
-) -> Result<Vec<ScalarItem>, TextPlanError> {
+    offset: usize,
+    styles: Option<&inline::Styles>,
+) -> Result<(Vec<ScalarItem>, LineContext), TextPlanError> {
+    let mut context = LineContext {
+        styles: styles.cloned(),
+        hyphens: Vec::new(),
+    };
     let mut units = canonical::selection_units(paragraph);
     let mut unit = "";
     let mut unit_end = 0;
@@ -1968,20 +2045,36 @@ fn selected_paragraph_items(
                 .ok_or(TextPlanError::Arithmetic("source unit boundary"))?;
             unit_end += unit.len();
         }
+        let pair = pairs.at(styles, offset + start);
+        if scalar == '\u{ad}' {
+            super::unicode16::reserve(&mut context.hyphens, 1)?;
+            context
+                .hyphens
+                .push((offset + start, selected_face(pair, "-", '-')?));
+        }
         selected_face(pair, unit, scalar)
     })?;
+    for item in &mut items {
+        let at = offset + item.start;
+        item.shape = styles.map_or(0, |s| s.shape(at));
+        item.pair_ordinal = pairs.at(styles, at).provenance.pair_ordinal;
+    }
     // Controls retain their source and shaping context, but do not impose
     // nominal coverage or split a fallback run back onto the primary face.
-    let mut following_face = pair.primary;
+    let mut following_face = None;
     for item in items.iter_mut().rev() {
         let scalar = paragraph[item.start..item.end]
             .chars()
             .next()
             .ok_or(TextPlanError::Arithmetic("source scalar boundary"))?;
         if crate::text::is_nonpainting_control(scalar) {
-            item.face = following_face;
+            if let Some((pair, face)) = following_face {
+                if pair == item.pair_ordinal {
+                    item.face = face;
+                }
+            }
         } else {
-            following_face = item.face;
+            following_face = Some((item.pair_ordinal, item.face));
         }
     }
     let mut preceding_face = None;
@@ -1991,14 +2084,16 @@ fn selected_paragraph_items(
             .next()
             .ok_or(TextPlanError::Arithmetic("source scalar boundary"))?;
         if crate::text::is_nonpainting_control(scalar) {
-            if let Some(face) = preceding_face {
-                item.face = face;
+            if let Some((pair, face)) = preceding_face {
+                if pair == item.pair_ordinal {
+                    item.face = face;
+                }
             }
         } else {
-            preceding_face = Some(item.face);
+            preceding_face = Some((item.pair_ordinal, item.face));
         }
     }
-    Ok(items)
+    Ok((items, context))
 }
 
 fn paragraph_items(
@@ -2031,6 +2126,8 @@ fn paragraph_items(
             segment_script = Some(scalar.script());
         }
         items.push(ScalarItem {
+            shape: 0,
+            pair_ordinal: 0,
             start,
             end: start + scalar.len_utf8(),
             face: face_for(start, scalar)?,
@@ -2118,7 +2215,8 @@ fn itemize_bidi_run(
             .checked_add(item.end)
             .ok_or(TextPlanError::Arithmetic("run source span"))?;
         if let Some(previous) = groups.last_mut() {
-            if previous.face == item.face
+            if previous.shape == item.shape
+                && previous.face == item.face
                 && previous.script == item.script
                 && previous.span.end_byte as usize == absolute_start
             {
@@ -2129,6 +2227,8 @@ fn itemize_bidi_run(
         }
         super::unicode16::reserve(&mut groups, 1)?;
         groups.push(ItemGroup {
+            shape: item.shape,
+            pair_ordinal: item.pair_ordinal,
             span: TextSourceSpan::new(absolute_start, absolute_end)?,
             face: item.face,
             script: item.script,
@@ -2164,6 +2264,124 @@ fn rustybuzz_script(script: Script) -> Result<rustybuzz::Script, TextPlanError> 
         .map_err(|_| TextPlanError::Script(script.short_name().to_owned()))
 }
 
+/// Partition a *shaped* item in visual order. The shaper's monotone clusters
+/// prove which paint transitions can be represented without breaking a join.
+#[derive(Clone, Copy)]
+struct PaintPiece<'a> {
+    group: ItemGroup,
+    span: TextSourceSpan,
+    style: Option<&'a std::sync::Arc<inline::Style>>,
+    glyphs: &'a [canonical::ShapedGlyph],
+}
+
+fn paint_piece<'a>(
+    source: &str,
+    group: ItemGroup,
+    shaped: &'a CanonicalShapedRun,
+    styles: Option<&'a inline::Styles>,
+    at: usize,
+) -> Result<PaintPiece<'a>, TextPlanError> {
+    let range = group.span.range();
+    let rtl = shaped.direction == ShapingDirection::RightToLeft;
+    let (start, end) = if rtl {
+        (
+            styles.map_or(range.start, |s| s.start(at - 1).max(range.start)),
+            at,
+        )
+    } else {
+        (at, styles.map_or(range.end, |s| s.end(at).min(range.end)))
+    };
+    let boundary = |byte: usize| -> Result<usize, TextPlanError> {
+        if byte == range.start {
+            return Ok(if rtl { shaped.glyphs.len() } else { 0 });
+        }
+        if byte == range.end {
+            return Ok(if rtl { 0 } else { shaped.glyphs.len() });
+        }
+        let cluster = |glyph: &canonical::ShapedGlyph| range.start + glyph.cluster as usize;
+        let split = shaped.glyphs.partition_point(|glyph| {
+            if rtl {
+                cluster(glyph) >= byte
+            } else {
+                cluster(glyph) < byte
+            }
+        });
+        let (before, after) = shaped.glyphs.split_at(split);
+        let (left, right) = if rtl {
+            (after.first(), before.last())
+        } else {
+            (before.last(), after.first())
+        };
+        if right.is_none_or(|glyph| cluster(glyph) != byte) {
+            return Err(inline::conflict(
+                source,
+                left.map_or(range.start, cluster),
+                right.map_or(range.end, cluster),
+                "shaping cluster",
+            )
+            .into());
+        }
+        Ok(split)
+    };
+    let a = boundary(start)?;
+    let b = boundary(end)?;
+    Ok(PaintPiece {
+        group,
+        span: TextSourceSpan::new(start, end)?,
+        style: styles.map(|s| s.style(start)),
+        glyphs: &shaped.glyphs[a.min(b)..a.max(b)],
+    })
+}
+
+/// Prose decoration policy: a 1/16 em rule centered 1/8 em below or
+/// 0.3 em above the displaced baseline. Freeze the actual filled rectangles.
+fn decoration(
+    size: FontScale<'_>,
+    x: &ExactRational,
+    y: &ExactRational,
+    advance: &ExactRational,
+    strike: bool,
+) -> Result<Option<TextInkBounds>, TextPlanError> {
+    let a = x.nearest_even_i64("rule start")?;
+    let b = x.add(advance, "rule end")?.nearest_even_i64("rule end")?;
+    if a == b {
+        return Ok(None);
+    }
+    let center = if strike {
+        scale_design(3, size, 10)?
+    } else {
+        scale_design(-1, size, 8)?
+    };
+    let center = y
+        .add(&center, "rule center")?
+        .nearest_even_i64("rule center")?;
+    let thickness = scale_design(1, size, 16)?.nearest_even_i64("rule thickness")?;
+    if thickness <= 0 {
+        return Err(TextPlanError::Arithmetic(
+            "unrepresentable text decoration thickness",
+        ));
+    }
+    let half = thickness / 2 + thickness % 2;
+    Ok(Some(TextInkBounds {
+        left: a.min(b),
+        right: a.max(b),
+        bottom: center
+            .checked_sub(half)
+            .ok_or(TextPlanError::Arithmetic("rule bottom"))?,
+        top: center
+            .checked_add(half)
+            .ok_or(TextPlanError::Arithmetic("rule top"))?,
+    }))
+}
+
+impl ShapedTextRun {
+    fn scale<'a>(&'a self, block: FontScale<'a>) -> FontScale<'a> {
+        self.style
+            .as_ref()
+            .map_or(block, |style| style.scale(block))
+    }
+}
+
 #[derive(Debug)]
 struct BuiltRun {
     plan: ShapedTextRun,
@@ -2177,25 +2395,33 @@ struct BuiltRun {
     reason = "freeze origins and ink in one pass while retaining exact advances for wrapping"
 )]
 fn scale_run<'a>(
-    shaped: CanonicalShapedRun,
-    source_span: TextSourceSpan,
-    script: Script,
+    shaped: &CanonicalShapedRun,
+    piece: PaintPiece<'_>,
     font_size: impl Into<FontScale<'a>>,
     line_pen_x: &ExactRational,
     line_pen_y: &ExactRational,
     bidi_level: u8,
 ) -> Result<BuiltRun, TextPlanError> {
-    let font_size = font_size.into();
+    let block = font_size.into();
+    let font_size = piece.style.map_or(block, |style| style.scale(block));
+    let shift_quanta = piece.style.map_or(Ok((0, 0)), |s| s.offsets(block))?;
+    let line_pen_x = line_pen_x.add(
+        &ExactRational::Small(shift_quanta.0.into(), 1),
+        "displaced pen",
+    )?;
+    let line_pen_y = line_pen_y.add(
+        &ExactRational::Small(shift_quanta.1.into(), 1),
+        "displaced baseline",
+    )?;
     let mut glyphs = Vec::new();
-
-    super::unicode16::reserve(&mut glyphs, shaped.glyphs.len())?;
+    super::unicode16::reserve(&mut glyphs, piece.glyphs.len())?;
     let mut pen_x = ExactRational::ZERO;
     let mut pen_y = ExactRational::ZERO;
     let mut exact_ink: Option<ExactInk> = None;
     let mut design_horizontal_advance = 0_i64;
     let mut design_vertical_advance = 0_i64;
 
-    for glyph in shaped.glyphs {
+    for glyph in piece.glyphs {
         let x_advance = scale_design(
             glyph.x_advance.into(),
             font_size,
@@ -2239,7 +2465,9 @@ fn scale_run<'a>(
                 None => ink.clone(),
             });
         }
-        let cluster = source_span
+        let cluster = piece
+            .group
+            .span
             .start_byte
             .checked_add(glyph.cluster)
             .ok_or(TextPlanError::Arithmetic("glyph cluster"))?;
@@ -2273,14 +2501,38 @@ fn scale_run<'a>(
             .ok_or(TextPlanError::Arithmetic("design run y advance"))?;
     }
 
+    let mut rules = [None; 2];
+    if let Some(style) = piece.style {
+        for (index, enabled) in [style.underline, style.strike].into_iter().enumerate() {
+            if enabled {
+                rules[index] = decoration(font_size, &line_pen_x, &line_pen_y, &pen_x, index == 1)?;
+                if let Some(rule) = rules[index] {
+                    let exact = ExactInk {
+                        left: ExactRational::Small(rule.left.into(), 1),
+                        right: ExactRational::Small(rule.right.into(), 1),
+                        bottom: ExactRational::Small(rule.bottom.into(), 1),
+                        top: ExactRational::Small(rule.top.into(), 1),
+                    };
+                    exact_ink = Some(match exact_ink {
+                        Some(ink) => ink.union(exact),
+                        None => exact,
+                    });
+                }
+            }
+        }
+    }
     let (ascender_quanta, descender_quanta) = scaled_metrics(shaped.metrics, font_size)?;
     Ok(BuiltRun {
         plan: ShapedTextRun {
-            source_span,
+            style: piece.style.cloned(),
+            pair_ordinal: piece.group.pair_ordinal,
+            shift_quanta,
+            rules,
+            source_span: piece.span,
             face: shaped.identity,
             direction: shaped.direction,
             bidi_level,
-            script,
+            script: piece.group.script,
             units_per_em: shaped.metrics.units_per_em,
             design_ascender: shaped.metrics.ascender,
             design_descender: shaped.metrics.descender,
@@ -2386,6 +2638,7 @@ fn finalize_plan(
     input: TextPlanInput<'_>,
     stack: &FontStack,
     pair_provenance: PairProvenance,
+    inline_coverage: Option<std::sync::Arc<inline::Coverage>>,
     line_height_quanta: i64,
     mut built_lines: Vec<BuiltLine>,
 ) -> Result<ResolvedTextPlan, TextPlanError> {
@@ -2517,6 +2770,7 @@ fn finalize_plan(
                     exact_override: input.exact_override,
                 },
                 pair_provenance,
+                inline_coverage,
                 lines,
                 line_pitch_quanta,
                 first_baseline_quanta,
@@ -2571,12 +2825,17 @@ impl ExactInk {
 
 #[derive(Clone, Copy)]
 struct FontScale<'a> {
+    factor: Option<&'a ExactRational>,
     size: f64,
     trace: Option<&'a std::sync::Arc<font_fit::stability::Stability>>,
 }
 impl From<f64> for FontScale<'_> {
     fn from(size: f64) -> Self {
-        Self { size, trace: None }
+        Self {
+            size,
+            trace: None,
+            factor: None,
+        }
     }
 }
 
@@ -2586,10 +2845,14 @@ fn scale_design<'a>(
     units_per_em: u16,
 ) -> Result<ExactRational, TextPlanError> {
     let scale = font_size.into();
-    scale.trace.map_or_else(
+    let value = scale.trace.map_or_else(
         || ExactRational::design(design, scale.size, units_per_em),
         |trace| ExactRational::tracked_design(design, scale.size, units_per_em, trace),
-    )
+    )?;
+    match scale.factor {
+        Some(factor) => value.multiply(factor),
+        None => Ok(value),
+    }
 }
 
 fn resolve_line_height(line_height: TextLineHeight, font_size: f64) -> Result<i64, TextPlanError> {

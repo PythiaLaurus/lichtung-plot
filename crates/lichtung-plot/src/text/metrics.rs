@@ -1,0 +1,319 @@
+//! Readback of selected local text geometry, independent of placement.
+
+use super::{TextBounds, TextFitGrouping, TextLayout, TextRequestContext, TextService};
+use crate::errors::OperationPhase;
+use crate::font::canonical::PreparedFontEnvironment;
+use crate::layout::{
+    fit, kernel,
+    text::{inline::Prose, PhysicalTextAlignment, ResolvedTextContent},
+    Rect,
+};
+use crate::operation::{self, OperationOptions};
+use crate::theme::TextTheme;
+use crate::{Error, Result, Text, Theme};
+
+/// One selected line, in the same local CSS coordinates as [`TextMetrics`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextLineMetrics {
+    logical: Rect,
+    ink: Option<Rect>,
+    baseline: f64,
+}
+
+impl TextLineMetrics {
+    /// Horizontal pen advance including whitespace, independent of ink overhangs.
+    pub const fn advance(&self) -> f64 {
+        self.logical.width()
+    }
+    /// Pen origin through final advance, with the block's common ascent/descent.
+    pub const fn logical_bounds(&self) -> Rect {
+        self.logical
+    }
+    /// Outward glyph and decoration bounds, absent when there is no ink.
+    pub const fn ink_bounds(&self) -> Option<Rect> {
+        self.ink
+    }
+    /// Distance down from the top of the measured block to this baseline.
+    pub const fn baseline(&self) -> f64 {
+        self.baseline
+    }
+}
+
+/// Local geometry of the selected display, after wrapping, fit and abbreviation.
+/// CSS pixels, x right and y down, relative to the top left of the aligned block
+/// before anchoring, rotation, placement offsets or clipping. Alignment uses
+/// ink, so a line's pen origin can be negative. Hidden text has no lines;
+/// a present empty string has one line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextMetrics {
+    lines: Vec<TextLineMetrics>,
+    logical: Rect,
+    ink: Option<Rect>,
+    width: f64,
+    font_size: f64,
+}
+
+impl TextMetrics {
+    /// Selected lines in top-to-bottom order.
+    pub fn lines(&self) -> &[TextLineMetrics] {
+        &self.lines
+    }
+    /// Number of selected lines, counting empty lines.
+    pub fn line_count(&self) -> usize {
+        self.lines.len()
+    }
+    /// Whether eligibility or overflow handling hid this block.
+    pub fn is_hidden(&self) -> bool {
+        self.lines.is_empty()
+    }
+    /// Union of all line logical bounds; empty at the origin if hidden.
+    pub const fn logical_bounds(&self) -> Rect {
+        self.logical
+    }
+    /// Union of all outward ink bounds before clipping, including decorations.
+    pub const fn ink_bounds(&self) -> Option<Rect> {
+        self.ink
+    }
+    /// Selected alignment width (the widest line's ink span).
+    pub const fn width(&self) -> f64 {
+        self.width
+    }
+    /// Full block height including interline leading.
+    pub const fn height(&self) -> f64 {
+        self.logical.height()
+    }
+    /// First local baseline, absent for hidden text.
+    pub fn first_baseline(&self) -> Option<f64> {
+        self.lines.first().map(TextLineMetrics::baseline)
+    }
+    /// Last local baseline, absent for hidden text.
+    pub fn last_baseline(&self) -> Option<f64> {
+        self.lines.last().map(TextLineMetrics::baseline)
+    }
+    /// Selected block size in CSS pixels, before run-local size overrides.
+    pub const fn font_size(&self) -> f64 {
+        self.font_size
+    }
+
+    /// Both a selected plan and a frozen text command dereference to this
+    /// same immutable geometry. No font service is needed for readback.
+    pub(crate) fn from_content(content: &ResolvedTextContent) -> Result<Self> {
+        let mut lines = Vec::new();
+        crate::data::source::reserve_source(&mut lines, content.lines.len())?;
+        let mut ink = None;
+        let mut logical = None;
+        let ascent = content.first_baseline_quanta.unwrap_or(0);
+        let descent = difference(
+            content.height_quanta,
+            content.last_baseline_quanta.unwrap_or(0),
+        )?;
+        for line in &content.lines {
+            operation::check()?;
+            let x = line.translation_x_quanta;
+            let y = line.translation_y_quanta;
+            let line_box = Edges {
+                left: x,
+                right: sum(x, line.logical_advance_quanta)?,
+                top: difference(y, ascent)?,
+                bottom: sum(y, descent)?,
+            };
+            line_box.include_in(&mut logical);
+            let line_ink = if let Some(edges) = line.ink_quanta {
+                let bounds = Edges {
+                    left: sum(x, edges.left)?,
+                    right: sum(x, edges.right)?,
+                    top: difference(y, edges.top)?,
+                    bottom: difference(y, edges.bottom)?,
+                };
+                bounds.include_in(&mut ink);
+                Some(bounds.rect()?)
+            } else {
+                None
+            };
+            lines.push(TextLineMetrics {
+                logical: line_box.rect()?,
+                ink: line_ink,
+                baseline: px(y),
+            });
+        }
+        Ok(Self {
+            lines,
+            logical: logical.unwrap_or_default().rect()?,
+            ink: ink.map(Edges::rect).transpose()?,
+            width: px(content.width_quanta),
+            font_size: content.style.font_size,
+        })
+    }
+}
+
+// Union in signed quanta before converting even very distant pen origins
+// to the public floating-point coordinates.
+#[derive(Default, Clone, Copy)]
+struct Edges {
+    left: i64,
+    top: i64,
+    right: i64,
+    bottom: i64,
+}
+impl Edges {
+    fn include_in(self, bounds: &mut Option<Self>) {
+        *bounds = Some(bounds.map_or(self, |other| Self {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }));
+    }
+    fn rect(self) -> Result<Rect> {
+        Rect::new(
+            px(self.left),
+            px(self.top),
+            px(difference(self.right, self.left)?),
+            px(difference(self.bottom, self.top)?),
+        )
+    }
+}
+fn sum(a: i64, b: i64) -> Result<i64> {
+    a.checked_add(b)
+        .ok_or_else(|| Error::Render("local text extent overflow".into()))
+}
+fn difference(a: i64, b: i64) -> Result<i64> {
+    a.checked_sub(b)
+        .ok_or_else(|| Error::Render("local text extent overflow".into()))
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "public CSS readback of selected signed layout quanta"
+)]
+fn px(value: i64) -> f64 {
+    value as f64 / 1024.0
+}
+
+impl Text {
+    /// Measure using Publication's TextPanel body role and local instructions.
+    /// Without a width limit, only mandatory breaks start a new line.
+    pub fn measure(&self) -> Result<TextMetrics> {
+        self.measure_with_operation(&OperationOptions::default())
+    }
+
+    /// Measure with cancellation and the default standalone role.
+    pub fn measure_with_operation(&self, options: &OperationOptions) -> Result<TextMetrics> {
+        self.measure_local(None, None, options)
+    }
+
+    /// Measure with a base role and optional additional local maxima. A block
+    /// style replaces the role; each supplied maximum intersects the authored
+    /// maximum. Use `None` for no additional constraints.
+    pub fn measure_with(
+        &self,
+        role: &TextTheme,
+        bounds: impl Into<Option<TextBounds>>,
+    ) -> Result<TextMetrics> {
+        self.measure_with_options_with_operation(role, bounds, &OperationOptions::default())
+    }
+
+    /// Like [`Self::measure_with`], with cancellation for this operation.
+    pub fn measure_with_options_with_operation(
+        &self,
+        role: &TextTheme,
+        bounds: impl Into<Option<TextBounds>>,
+        options: &OperationOptions,
+    ) -> Result<TextMetrics> {
+        self.measure_local(Some(role), bounds.into(), options)
+    }
+
+    fn measure_local(
+        &self,
+        role: Option<&TextTheme>,
+        bounds: Option<TextBounds>,
+        options: &OperationOptions,
+    ) -> Result<TextMetrics> {
+        operation::run(options, || {
+            let theme = Theme::publication().resolve()?;
+            let role = role.unwrap_or_else(|| theme.typography.get_composition().get_body());
+            let mut appearance = self.appearance(role);
+            let prose = Prose::new(self, appearance.theme)?;
+            appearance.require_single()?;
+            let layout = local_layout(appearance.layout, bounds)?;
+            appearance.layout = Some(&layout);
+            let service = TextService::default();
+            if !appearance.hidden() {
+                kernel::prepare_only(|stage| {
+                    let environment = PreparedFontEnvironment::discover_for_operation(
+                        stage.reserve_scalar_presence_map()?,
+                        stage,
+                    )?;
+                    prose.admit(&environment, appearance.theme, stage)?;
+                    service
+                        .fonts
+                        .set(environment)
+                        .map_err(|_| Error::Render("font environment already prepared".into()))
+                })?;
+            }
+            operation::phase(OperationPhase::Layout)?;
+            let context = TextRequestContext::new(&theme, &service);
+            let plan = fit::measured(prose.measure(
+                &context,
+                appearance,
+                i64::MAX,
+                PhysicalTextAlignment::Start,
+                "standalone text",
+                &fit::ROOT_SCOPE,
+            ))
+            .map_err(fit::PlanError::into_error)?;
+            let result = TextMetrics::from_content(&plan)?;
+            operation::checkpoint()?;
+            Ok(result)
+        })
+    }
+}
+
+fn local_layout(layout: Option<&TextLayout>, bounds: Option<TextBounds>) -> Result<TextLayout> {
+    let mut layout = layout.cloned().unwrap_or_default();
+    if layout
+        .get_fit()
+        .is_some_and(|fit| fit.get_grouping() == TextFitGrouping::Uniform)
+    {
+        return Err(Error::Data(
+            "uniform font fit requires an actual text group".into(),
+        ));
+    }
+    if layout
+        .get_overflow()
+        .and_then(super::TextOverflow::get_ellipsis)
+        .and_then(super::TextEllipsis::get_distinct)
+        == Some(true)
+    {
+        return Err(Error::Data(
+            "distinct abbreviated views require an actual label group".into(),
+        ));
+    }
+    if let Some(orientation) = layout.get_orientation() {
+        if orientation.get_data_direction().is_some() {
+            return Err(Error::Data(
+                "data text direction requires actual scientific axes".into(),
+            ));
+        }
+        if orientation.get_automatic_angles().is_some() {
+            return Err(Error::Data(
+                "automatic orientation requires an actual tick group".into(),
+            ));
+        }
+    }
+    if let Some(other) = bounds {
+        let local = layout
+            .get_bounds()
+            .unwrap_or(TextBounds::new(None, None, None)?);
+        let intersect = |a: Option<f64>, b: Option<f64>| match (a, b) {
+            (Some(x), Some(y)) => Some(x.min(y)),
+            _ => a.or(b),
+        };
+        layout = layout.bounds(TextBounds::new(
+            intersect(local.get_max_width(), other.get_max_width()),
+            intersect(local.get_max_height(), other.get_max_height()),
+            local.lines.into_iter().chain(other.lines).min(),
+        )?);
+    }
+    Ok(layout)
+}
