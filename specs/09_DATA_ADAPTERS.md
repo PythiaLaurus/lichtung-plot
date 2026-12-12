@@ -886,11 +886,18 @@ a local `macros` table. An independent MathML leaf uses
 `math={syntax="mathml",source="..."}`; preserve overrides to the XML's
 initial level and direction. Validate all formulas even under an alt.
 
-Run nesting is bounded before capture and during decoding: 64 nested
-containers per branch (two for a span or paired scripts, one for other
-nodes), reserving room for owners and appearance under the TOML limit.
-Intact imports use their own parser limits. Owners still limited to
-literal export must reject richer values rather than flatten them.
+The TOML parser limits simultaneously open arrays and inline tables
+(80 with the current `toml_edit`). Read the actual spelling without a
+separate run budget. Capture uses strings and arrays for plain runs and
+spans without local style or alt. For example, a section's `runs` array
+can hold 79 such nested spans around a string. Guard extreme trees before
+recursive encoding, then check the assembled declaration, counting actual
+inline owners, run wrappers and local appearance. Section headers and
+scalar values consume no inline levels. Reject overflow before replacing
+the destination. Intact imports use their own parser limits.
+
+Owners limited to literal export must reject richer values rather than
+flatten them.
 Style scope retains its separate appearance-only grammar.
 
 #### Scientific Configuration
