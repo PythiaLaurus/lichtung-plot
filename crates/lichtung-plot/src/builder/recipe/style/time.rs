@@ -1,6 +1,6 @@
 //! Only the presentation part of TimeTicks crosses a style boundary.
 
-use toml_edit::{InlineTable, Item};
+use toml_edit::Item;
 
 use crate::{
     coordinates::TimeTicks,
@@ -54,20 +54,19 @@ fn with_presentation(mut ticks: TimeTicks, style: &TimeTicks) -> Result<TimeTick
     Ok(ticks)
 }
 
-pub(super) fn capture(axes: &mut InlineTable, key: &str, ticks: &TimeTicks) -> Result<()> {
-    let style = with_presentation(TimeTicks::automatic(), ticks)?;
-    if !style.is_automatic() {
-        let mut value = style.recipe_value()?;
-        value
-            .as_inline_table_mut()
-            .expect("TimeTicks table")
-            .retain(|name, _| FIELDS.contains(&name));
-        let mut fields = InlineTable::new();
-        fields.insert("time_generation", value);
-        axes.insert(key, fields.into());
-    }
-    Ok(())
+fn presentation(ticks: &TimeTicks) -> Result<toml_edit::Value> {
+    let mut value = ticks.recipe_value()?;
+    value
+        .as_inline_table_mut()
+        .expect("TimeTicks table")
+        .retain(|name, _| FIELDS.contains(&name));
+    Ok(value)
 }
+
+#[cfg(test)]
+mod local_tests;
+mod roles;
+pub(super) use roles::{capture, local_schema, prepare_local, project, read_local};
 
 pub(super) fn apply(
     target: &mut PlotDescription,
@@ -75,15 +74,12 @@ pub(super) fn apply(
     key: &str,
     style: &TimeTicks,
 ) -> Result<()> {
-    let path = format!("axes.{key}.time_generation");
-    let kind = target
-        .temporal_axis_kind(index == 0)
-        .ok_or_else(|| invalid(format!("{path}: target has no compatible temporal axis")))?;
-    let axis = &mut target.payload_mut().axes[index];
-    let ticks = with_presentation(axis.time_generation.clone().unwrap_or_default(), style)?;
-    ticks.validate_for(kind, &path)?;
-    axis.time_generation = Some(ticks);
-    Ok(())
+    let axis = [
+        crate::coordinates::AxisRef::X,
+        crate::coordinates::AxisRef::Y,
+    ][index]
+        .clone();
+    roles::apply_default(target, &axis, style, &format!("axes.{key}.time_generation"))
 }
 
 #[cfg(test)]

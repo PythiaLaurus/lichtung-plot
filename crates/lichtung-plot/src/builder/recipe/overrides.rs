@@ -3074,7 +3074,34 @@ fn decode_facet_cell(item: &Item) -> Result<FacetCell> {
     }
 }
 
-fn encode_view_target(vt: &ViewTarget) -> Result<Value> {
+pub(super) type LocalAxisOverride = (ViewTarget, AxisRef, AxisOptions);
+
+pub(super) fn read_local_axis_overrides(fields: &dyn TableLike) -> Result<Vec<LocalAxisOverride>> {
+    Ok(fields
+        .get("local_axis_overrides")
+        .map(|it| {
+            array_items(it)?
+                .map(|row| {
+                    let lt = table(row, &["target", "axis", "options"])?;
+                    let target = decode_view_target(
+                        lt.get("target")
+                            .ok_or_else(|| invalid("local_axis_override missing target"))?,
+                    )?;
+                    let axis: AxisRef = field(lt, "axis", None)?;
+                    let opts = lt
+                        .get("options")
+                        .map(decode_axis_options_portable)
+                        .transpose()?
+                        .unwrap_or_default();
+                    Ok((target, axis, opts))
+                })
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?
+        .unwrap_or_default())
+}
+
+pub(super) fn encode_view_target(vt: &ViewTarget) -> Result<Value> {
     let mut t = InlineTable::new();
     match vt {
         ViewTarget::Each => {
@@ -3092,7 +3119,7 @@ fn encode_view_target(vt: &ViewTarget) -> Result<Value> {
     Ok(Value::from(t))
 }
 
-fn decode_view_target(item: &Item) -> Result<ViewTarget> {
+pub(super) fn decode_view_target(item: &Item) -> Result<ViewTarget> {
     let raw = item
         .as_table_like()
         .ok_or_else(|| invalid("view target must be a table"))?;
@@ -3116,7 +3143,7 @@ fn decode_view_target(item: &Item) -> Result<ViewTarget> {
     }
 }
 
-fn view_target_schema(ctx: &mut crate::recipe::schema::Schema) -> serde_json::Value {
+pub(super) fn view_target_schema(ctx: &mut crate::recipe::schema::Schema) -> serde_json::Value {
     serde_json::json!({
         "oneOf": [
             {
@@ -7717,28 +7744,7 @@ pub(crate) fn read_plot_v04(
         })
         .transpose()?
         .unwrap_or_default();
-    let local_axis_overrides = fields
-        .get("local_axis_overrides")
-        .map(|it| {
-            array_items(it)?
-                .map(|row| {
-                    let lt = table(row, &["target", "axis", "options"])?;
-                    let target = decode_view_target(
-                        lt.get("target")
-                            .ok_or_else(|| invalid("local_axis_override missing target"))?,
-                    )?;
-                    let axis: AxisRef = field(lt, "axis", None)?;
-                    let opts = lt
-                        .get("options")
-                        .map(decode_axis_options_portable)
-                        .transpose()?
-                        .unwrap_or_default();
-                    Ok((target, axis, opts))
-                })
-                .collect::<Result<Vec<_>>>()
-        })
-        .transpose()?
-        .unwrap_or_default();
+    let local_axis_overrides = read_local_axis_overrides(fields)?;
     let scale_groups = fields
         .get("scale_groups")
         .map(decode_scale_groups)

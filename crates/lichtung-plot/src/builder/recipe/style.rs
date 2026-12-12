@@ -55,6 +55,7 @@ const FIELDS: &[&str] = &[
     "zero_line",
     "text_layouts",
     "axes",
+    "local_axis_overrides",
     "color_label_format",
     "estimate_labels",
     "estimate_label_format",
@@ -624,6 +625,7 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                         grammar::object(vec![("fixed", grammar::primitive("number"))], &["fixed"])
                     }
                     "axes" => grammar::primitive("object"),
+                    "local_axis_overrides" => time::local_schema(ctx),
                     field => layers::schema(ctx, field)
                         .unwrap_or_else(|| native["properties"][field].clone()),
                 };

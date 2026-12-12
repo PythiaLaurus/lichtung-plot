@@ -567,27 +567,7 @@ impl Blueprint {
             .map(|it| Codec::decode(it, None))
             .transpose()?
             .unwrap_or_default();
-        let secondary_axes = if let Some(item) = fields.get("secondary_axes") {
-            let mut list = Vec::new();
-            if let Some(arr) = item.as_array() {
-                for entry in arr {
-                    list.push(crate::coordinates::SecondaryAxis::from_recipe_item(
-                        &Item::Value(entry.clone()),
-                    )?);
-                }
-            } else if let Some(aot) = item.as_array_of_tables() {
-                for tbl in aot {
-                    list.push(crate::coordinates::SecondaryAxis::from_recipe_item(
-                        &Item::Table(tbl.clone()),
-                    )?);
-                }
-            } else {
-                return Err(invalid("secondary_axes must be an array of axis tables"));
-            }
-            list
-        } else {
-            Vec::new()
-        };
+        let secondary_axes = read_secondary_axes(fields.get("secondary_axes"))?;
         let coordinates = fields
             .get("coordinates")
             .map(crate::coordinates::Coordinates::from_recipe_item)
@@ -912,6 +892,15 @@ pub(crate) fn labels_schema(ctx: &mut Schema) -> serde_json::Value {
             grammar::at_most_one(&["row_labels", "y_labels"]),
         )
     })
+}
+
+fn read_secondary_axes(item: Option<&Item>) -> Result<Vec<crate::coordinates::SecondaryAxis>> {
+    let Some(item) = item else {
+        return Ok(Vec::new());
+    };
+    crate::recipe::codec::array_items(item)?
+        .map(crate::coordinates::SecondaryAxis::from_recipe_item)
+        .collect()
 }
 
 fn axes_schema(ctx: &mut Schema) -> serde_json::Value {

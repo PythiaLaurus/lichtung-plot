@@ -47,9 +47,6 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
         let temporal = source.temporal_axis_kind(index == 0);
         if temporal.is_some() || axis.time_generation.is_some() {
             source.validate_primary_temporal_spec(index, temporal)?;
-            if let (Some(ticks), None) = (&axis.time_generation, &axis.temporal_exact_ticks) {
-                time::capture(&mut axis_fields, key, ticks)?;
-            }
             continue;
         }
         if !numeric_axis(source, index) {
@@ -80,6 +77,7 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
         )?;
         axis_fields.insert(key, value.into());
     }
+    time::capture(source, &mut axis_fields, fields)?;
     if !axis_fields.is_empty() {
         fields.insert("axes", axis_fields.into());
     }
@@ -270,6 +268,7 @@ fn apply_axes(source: &mut PlotDescription, styles: [Option<AxisStyle>; 2]) -> R
 
 pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Result<StyleEdit> {
     let axes = read_axes(fields.get("axes"), kind)?;
+    let local = time::read_local(fields, kind)?;
     let color = read_format(fields, "color_label_format")?;
     let estimate_labels = field(fields, "estimate_labels", Some(false))?;
     let estimates = read_format(fields, "estimate_label_format")?;
@@ -284,7 +283,9 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
     let matrix =
         super::super::matrix_numbers::read(fields.get(super::super::matrix_numbers::FIELD), true)?;
     Ok(Box::new(move |description| {
+        let overrides = time::prepare_local(description, local)?;
         apply_axes(description, axes)?;
+        overrides(description)?;
         super::super::matrix_numbers::apply_style(description, matrix)?;
         let payload = description.payload_mut();
         payload.color_label_format = apply_format(
@@ -507,9 +508,6 @@ pub(super) fn project(
             } else if !drawing_time {
                 return Err(invalid(format!("{path}: expected a temporal axis")));
             }
-            if !axis.is_some_and(|fields| fields.contains_key("ticks")) {
-                time::capture(&mut axis_fields, key, &ticks)?;
-            }
             continue;
         }
         if temporal.is_some()
@@ -536,6 +534,7 @@ pub(super) fn project(
         }
         axis_fields.insert(key, style.into());
     }
+    time::project(source, &mut axis_fields, target)?;
     if !axis_fields.is_empty() {
         target.insert("axes", axis_fields.into());
     }

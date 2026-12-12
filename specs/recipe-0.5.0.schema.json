@@ -9102,6 +9102,136 @@
         }
       ]
     },
+    "LocalTimeStyles": {
+      "items": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "target": {
+                  "properties": {
+                    "kind": {
+                      "const": "each"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "axis": {
+                  "type": "object"
+                },
+                "options": {
+                  "properties": {
+                    "time_generation": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "properties": {
+          "axis": {
+            "$ref": "#/$defs/AxisRef",
+            "allOf": [
+              {
+                "if": {
+                  "type": "object"
+                },
+                "then": {
+                  "required": [
+                    "side",
+                    "index"
+                  ]
+                }
+              }
+            ]
+          },
+          "options": {
+            "additionalProperties": false,
+            "properties": {
+              "time_generation": {
+                "oneOf": [
+                  {
+                    "const": false
+                  },
+                  {
+                    "$ref": "#/$defs/TimeTickStyle"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "time_generation"
+            ],
+            "type": "object"
+          },
+          "target": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "each"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "cell": {
+                    "type": "object"
+                  },
+                  "kind": {
+                    "const": "facet"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "cell"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "members"
+                  },
+                  "panels": {
+                    "items": {
+                      "$ref": "#/$defs/PanelPath"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "panels"
+                ],
+                "type": "object"
+              }
+            ]
+          }
+        },
+        "required": [
+          "target",
+          "axis",
+          "options"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
     "MappedKind": {
       "enum": [
         "observations",
@@ -38568,6 +38698,9 @@
           ],
           "type": "object"
         },
+        "local_axis_overrides": {
+          "$ref": "#/$defs/LocalTimeStyles"
+        },
         "markers_visible": {
           "$ref": "#/$defs/bool"
         },
@@ -42219,6 +42352,9 @@
             "fixed"
           ],
           "type": "object"
+        },
+        "local_axis_overrides": {
+          "$ref": "#/$defs/LocalTimeStyles"
         },
         "markers_visible": {
           "$ref": "#/$defs/bool"
