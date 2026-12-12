@@ -105,7 +105,12 @@ pub(crate) fn active_primary_children_in(
     }
     let mut out = Vec::new();
     match desc.kind {
-        PlotKind::Scatter => out.push((R::Point, None, 0)),
+        PlotKind::Scatter => {
+            out.push((R::Point, None, 0));
+            if p.point_labels.is_some() {
+                out.push((R::DataLabel, None, 0));
+            }
+        }
         PlotKind::Beeswarm => {
             out.push((R::Point, None, 0));
             if p.zero_line {
@@ -3222,6 +3227,18 @@ fn scope_primary_child_data(
     use crate::data::DataRole as R;
     let keep = |r: R| -> bool {
         match (kind, role) {
+            (PlotKind::Scatter, ElementRole::Point) => r != R::Labels,
+            (PlotKind::Scatter, ElementRole::DataLabel) => matches!(
+                r,
+                R::Labels
+                    | R::X
+                    | R::Y
+                    | R::Group
+                    | R::Hue
+                    | R::FacetRow
+                    | R::FacetColumn
+                    | R::FacetWrap
+            ),
             (PlotKind::Line, ElementRole::Band) => matches!(
                 r,
                 R::X | R::Lower
@@ -3311,6 +3328,7 @@ fn build_closed_primary_child(
 ) -> std::result::Result<(Element, AuthoredLayer), String> {
     let p = &desc.payload;
     match (p.input.as_ref(), role) {
+        (PlotInput::Scatter { .. }, ElementRole::DataLabel) => Err("labels_at requires its scatter observation anchors; reuse the layer or the original label values".into()),
         (PlotInput::Scatter { x, y }, ElementRole::Point) => {
             let mut l = AuthoredLayer::new(Vec::new());
             l.x = Some(x.clone());
@@ -3630,6 +3648,9 @@ pub(crate) fn read_element(
                             ElementRole::Band | ElementRole::DensityFill => {
                                 Element::ribbon_template()
                             }
+                            ElementRole::DataLabel if desc.payload.point_labels.is_some() => {
+                                Element::text("")
+                            }
                             _ => Element::point(),
                         };
                         (placeholder, None, Some(dep_msg))
@@ -3642,6 +3663,12 @@ pub(crate) fn read_element(
             el.closed_env = Some(Arc::new(ClosedElementEnv {
                 data_values,
                 properties: props,
+                point_labels: desc
+                    .payload
+                    .point_labels
+                    .as_ref()
+                    .filter(|_| role == ElementRole::DataLabel)
+                    .map(|labels| labels.options.clone()),
                 authored_layer,
                 role_override: Some(role),
                 dependency_error,
@@ -3712,6 +3739,9 @@ pub(crate) fn read_element(
                             ElementRole::Band | ElementRole::DensityFill => {
                                 Element::ribbon_template()
                             }
+                            ElementRole::DataLabel if sci.source.payload.point_labels.is_some() => {
+                                Element::text("")
+                            }
                             _ => Element::point(),
                         };
                         (placeholder, None, Some(dep_msg))
@@ -3722,6 +3752,13 @@ pub(crate) fn read_element(
             el.closed_env = Some(Arc::new(ClosedElementEnv {
                 data_values,
                 properties: props,
+                point_labels: sci
+                    .source
+                    .payload
+                    .point_labels
+                    .as_ref()
+                    .filter(|_| role == ElementRole::DataLabel)
+                    .map(|labels| labels.options.clone()),
                 authored_layer,
                 role_override: Some(role),
                 dependency_error,
@@ -3794,6 +3831,7 @@ pub(crate) fn read_element(
             el.closed_env = Some(Arc::new(ClosedElementEnv {
                 data_values,
                 properties: props,
+                point_labels: None,
                 authored_layer: Some(closed_layer),
                 role_override: None,
                 dependency_error,

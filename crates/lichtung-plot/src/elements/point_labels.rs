@@ -1,0 +1,154 @@
+//! A binding owns both its original role and validated display declarations.
+use crate::{
+    data::{
+        DataRole, IntoLabelValues, KeyValues, LabelValues, MemberAddress, SourceRows, TextValues,
+    },
+    errors::Diagnostic,
+    text::TextLayout,
+    Color, Error, Result, Text, TextSyntax,
+};
+
+/// Explicit display requests for labels anchored to observations.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[must_use]
+pub struct PointLabels {
+    layout: Option<TextLayout>,
+    color: Option<Color>,
+    alpha: Option<f64>,
+    syntax: Option<TextSyntax>,
+}
+
+impl PointLabels {
+    /// Select the label group's layout.
+    pub fn layout(mut self, layout: TextLayout) -> Self {
+        self.layout = Some(layout);
+        self
+    }
+    /// Override the label color independently of the associated marks.
+    pub const fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+    /// Replace the label opacity with a finite coefficient in 0..=1.
+    pub fn alpha(mut self, alpha: f64) -> Result<Self> {
+        self.alpha = Some(crate::alpha::validated_alpha(alpha)?);
+        Ok(self)
+    }
+    /// Parse string inputs using this syntax. Native text stays typed.
+    pub const fn syntax(mut self, syntax: TextSyntax) -> Self {
+        self.syntax = Some(syntax);
+        self
+    }
+    /// The explicit layout request.
+    pub const fn get_layout(&self) -> Option<&TextLayout> {
+        self.layout.as_ref()
+    }
+    /// The explicit color.
+    pub const fn get_color(&self) -> Option<Color> {
+        self.color
+    }
+    /// The independent opacity.
+    pub const fn get_alpha(&self) -> Option<f64> {
+        self.alpha
+    }
+    /// The explicit string syntax.
+    pub const fn get_syntax(&self) -> Option<TextSyntax> {
+        self.syntax
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct BoundLabels {
+    pub(crate) original: LabelValues,
+    pub(crate) display: TextValues,
+    pub(crate) options: PointLabels,
+}
+
+pub(crate) fn label_error(error: Error, rows: Option<&SourceRows>, slot: Option<usize>) -> Error {
+    let annotate = |diagnostic: Diagnostic| {
+        let mut context = diagnostic.context().clone().with_role(DataRole::Labels);
+        let mut prefix = "labels_at".to_owned();
+        if let Some(index) = slot {
+            let id = rows.and_then(|r| r.get(index));
+            prefix = match id {
+                Some(id) => format!("labels_at[{index}] (row_id {id})"),
+                None => format!("labels_at[{index}]"),
+            };
+            context =
+                context.with_member(id.map_or(MemberAddress::Slot(index), MemberAddress::RowId));
+        }
+        diagnostic.with_context(context).with_prefix(&prefix)
+    };
+    match error {
+        Error::Data(d) => Error::Data(annotate(d)),
+        Error::Render(d) => Error::Render(annotate(d)),
+        other => other,
+    }
+}
+
+impl BoundLabels {
+    pub(crate) fn bind(
+        values: impl IntoLabelValues,
+        options: PointLabels,
+        length: usize,
+        rows: Option<&SourceRows>,
+    ) -> Result<Self> {
+        let original = values
+            .into_label_values()
+            .map_err(|e| label_error(e, rows, None))?;
+        let actual = match &original {
+            LabelValues::Strings(v) => v.len(),
+            LabelValues::Text(v) => v.len(),
+        };
+        if actual != length {
+            return Err(label_error(
+                Error::Data(
+                    format!(
+                        "labels length {actual} does not match original observation count {length}"
+                    )
+                    .into(),
+                ),
+                rows,
+                None,
+            ));
+        }
+        let display = match &original {
+            LabelValues::Text(v) => v.clone(),
+            LabelValues::Strings(v) => {
+                let KeyValues::Strings(strings) = v.key_values() else {
+                    return Err(label_error(
+                        Error::Data(
+                            "labels require original strings, not projected non-string keys".into(),
+                        ),
+                        rows,
+                        None,
+                    ));
+                };
+                TextValues::capture(
+                    strings.name().to_owned(),
+                    strings.iter().enumerate().map(|(i, entry)| {
+                        entry
+                            .map(|source| match options.syntax {
+                                Some(syntax) => Text::from_markup(source, syntax),
+                                None => Ok(Text::new(source)),
+                            })
+                            .transpose()
+                            .map_err(|e| label_error(e, rows, Some(i)))
+                    }),
+                )?
+            }
+        };
+        for (index, text) in display.iter().enumerate() {
+            crate::operation::check()?;
+            if let Some(text) = text {
+                text.validate_content("label")
+                    .map_err(|e| label_error(e, rows, Some(index)))?;
+            }
+        }
+        Ok(Self {
+            original,
+            display,
+            options,
+        })
+    }
+}

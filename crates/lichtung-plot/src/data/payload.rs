@@ -53,6 +53,7 @@ macro_rules! payloads {
 payloads!(
     Numeric(NumericValues) => "numeric",
     Category(CategoryValues) => "category",
+    TextValues(super::TextValues) => "text_values",
     RawKeys(RawKeyValues) => "raw_keys",
     Boolean(BooleanValues) => "boolean",
     Integer(IntegerValues) => "integer",

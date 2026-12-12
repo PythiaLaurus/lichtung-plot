@@ -62,6 +62,8 @@ pub(crate) mod group_key;
 mod identity;
 mod integer;
 mod key;
+mod labels;
+pub use labels::{IntoLabelValues, LabelValues, TextValues};
 mod payload;
 pub use group_key::{GroupDimension, GroupDimensionRef, GroupKey, GroupKeys};
 mod grouped;

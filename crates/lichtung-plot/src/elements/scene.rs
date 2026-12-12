@@ -1356,6 +1356,7 @@ pub enum ElementKind {
 pub(crate) struct ClosedElementEnv {
     pub(crate) data_values: Vec<crate::data::DataValue>,
     pub(crate) properties: crate::elements::ElementProperties,
+    pub(crate) point_labels: Option<crate::elements::PointLabels>,
     pub(crate) authored_layer: Option<AuthoredLayer>,
     pub(crate) role_override: Option<crate::elements::ElementRole>,
     /// When `Some`, this snapshot is a coupled/statistically derived scientific part that
@@ -2228,6 +2229,11 @@ impl Element {
             .as_ref()
             .map(|e| e.data_values.iter().map(|v| v.info().clone()).collect())
             .unwrap_or_default()
+    }
+
+    /// Original display options of a bound observation label declaration.
+    pub fn get_point_labels(&self) -> Option<&crate::elements::PointLabels> {
+        self.closed_env.as_ref()?.point_labels.as_ref()
     }
 
     /// Read the actual original value of a bound role captured with this element snapshot (`02`).

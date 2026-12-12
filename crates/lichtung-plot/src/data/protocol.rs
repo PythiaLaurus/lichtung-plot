@@ -288,6 +288,19 @@ impl DataComponentInfo {
         )
     }
 
+    pub(crate) fn text_values(values: &super::TextValues) -> Self {
+        Self::vector(
+            vec![],
+            Some(values.name()),
+            DataValueType::TextValues,
+            &values.source,
+            None,
+            values.len(),
+            true,
+            values.iter().any(|v| v.is_none()),
+        )
+    }
+
     pub(crate) fn category(path: Vec<ComponentPathPart>, values: &CategoryValues) -> Self {
         let field = values.field_key();
         match values.key_values() {

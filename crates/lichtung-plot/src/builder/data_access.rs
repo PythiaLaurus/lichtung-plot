@@ -635,6 +635,17 @@ impl<'a> RoleInventory<'a> {
     fn primary(&mut self) {
         self.primary_input();
         let plot = self.description.expect("actual primary declaration");
+        if let Some(labels) = &plot.payload.point_labels {
+            match &labels.original {
+                data::LabelValues::Strings(v) => self.category(Role::Labels, v),
+                data::LabelValues::Text(v) => self.simple(
+                    Role::Labels,
+                    DataPayload::TextValues(v.clone()),
+                    DataComponentInfo::text_values(v),
+                    v.len(),
+                ),
+            }
+        }
         // These declarations are independent from the closed family inputs and
         // retain their own binding revisions.
         for (role, values) in [

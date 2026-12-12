@@ -19,6 +19,8 @@ pub(crate) mod overlay;
 pub(crate) mod path;
 pub(crate) mod picking;
 pub(crate) mod picking_scene;
+pub(crate) mod point_labels;
+pub use point_labels::PointLabels;
 pub(crate) mod primary_emit;
 mod reference;
 pub(crate) mod scene;

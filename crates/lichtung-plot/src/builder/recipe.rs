@@ -1437,6 +1437,11 @@ impl PlotDescription {
         reason = "explicit portable fields of one native plot owner"
     )]
     pub(crate) fn capture_recipe(&self, context: &mut Capture, path: &str) -> Result<Value> {
+        if self.payload.point_labels.is_some() {
+            return Err(invalid(format!(
+                "{path}: labels_at cannot be represented in a recipe"
+            )));
+        }
         self.require_literal_text()?;
         context.begin_plot();
         let payload = &self.payload;

@@ -1588,6 +1588,25 @@ impl<K: crate::kind::Marker> Plot<K> {
 }
 
 impl Plot<crate::kind::Scatter> {
+    /// Bind labels to the original scatter observations, before filtering or faceting.
+    /// Missing labels leave the corresponding points intact.
+    pub fn labels_at(
+        mut self,
+        values: impl crate::data::IntoLabelValues,
+        options: crate::elements::PointLabels,
+    ) -> crate::Result<Self> {
+        let labels = crate::elements::point_labels::BoundLabels::bind(
+            values,
+            options,
+            self.description.row_count(),
+            self.description.source_row_map(),
+        )?;
+        self.description.payload_mut().point_labels =
+            Some(crate::data::source::source_arc(labels)?);
+        self.description.renew_role(DataRole::Labels);
+        Ok(self)
+    }
+
     /// Construct a scatter plot by unpacking arbitrary domain point objects into owned numeric columns.
     pub fn scatter_points<T, F>(
         points: impl IntoIterator<Item = T>,

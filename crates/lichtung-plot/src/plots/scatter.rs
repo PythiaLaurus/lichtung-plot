@@ -27,6 +27,8 @@ use crate::theme::{AccentColors, CategoryColors};
 use crate::Plot;
 
 #[cfg(test)]
+mod labels_tests;
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

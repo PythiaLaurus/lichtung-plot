@@ -730,6 +730,9 @@ impl PlotStyle {
 
 impl PlotDescription {
     pub(crate) fn capture_style(&self, root: bool) -> Result<Value> {
+        if self.payload.point_labels.is_some() {
+            return Err(invalid("labels_at cannot be represented in a style recipe"));
+        }
         let mut fields = InlineTable::new();
         fields.insert("scope", "style".into());
         fields.insert("kind", self.kind().name().into());
