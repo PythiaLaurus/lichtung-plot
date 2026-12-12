@@ -24,31 +24,6 @@ use crate::{
     NumericFormat,
 };
 
-// The literal consumer validates a non-literal tree before refusing it. Keep
-// that refusal until the rest of the declarations have been checked. Literal
-// values and subsequent slots go directly through structural validation.
-impl crate::Text {
-    pub(crate) fn validate_display_slot(
-        &self,
-        role: &str,
-        unsupported: &mut Option<Error>,
-    ) -> crate::Result<()> {
-        if unsupported.is_none() {
-            match self.require_literal(role) {
-                Ok(()) => {}
-                Err(Error::Data(d))
-                    if matches!(d.kind(), crate::errors::DiagnosticKind::Message) =>
-                {
-                    *unsupported = Some(Error::Data(d));
-                    return Ok(());
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        self.validate_content(role)
-    }
-}
-
 impl PlotDescription {
     pub(crate) fn text_layouts(&self) -> &crate::text::roles::TextRoles {
         &self.payload.text_layouts
@@ -1667,33 +1642,22 @@ impl PlotDescription {
     }
 
     pub(super) fn validate_recipe_text(&self) -> Result<(), Error> {
-        let mut unsupported = None;
-        self.visit_display_text(crate::Text::validate_recipe_text, |text, role| {
-            text.validate_display_slot(role, &mut unsupported)
-        })?;
-        unsupported.map_or(Ok(()), Err)
+        self.visit_display_text(crate::Text::validate_recipe_text)
     }
 
     pub(crate) fn validate_display_text(&self) -> Result<(), Error> {
-        self.visit_display_text(crate::Text::validate_content, crate::Text::validate_content)
+        self.visit_display_text(crate::Text::validate_content)
     }
 
     fn visit_display_text(
         &self,
-        prose: fn(&crate::Text, &str) -> crate::Result<()>,
         mut authored: impl FnMut(&crate::Text, &str) -> crate::Result<()>,
     ) -> Result<(), Error> {
-        for (value, role) in
-            self.prose()
-                .into_iter()
-                .zip(["plot title", "plot subtitle", "plot caption"])
-        {
-            if let Some(value) = value {
-                prose(value, role)?;
-            }
-        }
         let payload = &self.payload;
         for (value, role) in [
+            (&self.title, "plot title"),
+            (&self.subtitle, "plot subtitle"),
+            (&payload.caption, "plot caption"),
             (&payload.x_label, "x-axis title"),
             (&payload.y_label, "y-axis title"),
             (&payload.raincloud_hue_label, "raincloud hue guide title"),

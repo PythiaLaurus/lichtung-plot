@@ -87,7 +87,7 @@ fn panel_notes_keep_their_own_projection_clip_and_reading() -> Result<()> {
         .unwrap_err()
         .to_string()
         .contains("faceting"));
-    assert!(plot.get_recipe().is_err());
+    plot.get_recipe()?;
     let out = Canvas::grid(1, 2)?
         .size(960, 420)
         .panel(0, 0, plot)?
@@ -152,7 +152,7 @@ fn merged_row_rebinds_the_prepared_tree_at_assigned_height() -> Result<()> {
     let selected = plot
         .clone()
         .heatmap_null_row_annotation(HeatmapNullRowAnnotation::new("B", excluded)?);
-    assert!(selected.get_recipe().is_err());
+    selected.get_recipe()?;
     let display = svg(&selected.render()?)?;
     check_fraction(&display, "absent");
     assert!(!display.contains("excluded"));
@@ -200,7 +200,14 @@ fn totals_append_one_literal_number_outside_name_style_and_description() -> Resu
         .layout(layout.bounds(TextBounds::new(Some(55.), None, Some(1))?));
     let labels = WaterfallLabels::new(base, end)?;
     let plot = waterfall()?.total_labels(labels);
-    assert!(plot.get_recipe().is_err());
+    let bindings = lichtung_plot::recipe::Bindings::new()
+        .bind("labels", CategoryValues::new("step", ["A", "B"])?)?
+        .bind("deltas", NumericValues::new("change", [6., -2.]))?;
+    let lichtung_plot::recipe::RecipeFigure::Waterfall(plot) =
+        plot.get_recipe()?.build_with(&bindings)?
+    else {
+        panic!("expected waterfall")
+    };
     let calls = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&calls);
     let format = NumericFormat::default().set_function(move |set| {

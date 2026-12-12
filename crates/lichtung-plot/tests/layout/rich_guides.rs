@@ -64,7 +64,7 @@ fn continuous_titles_use_the_consuming_guide_and_reject_incompatible_shared_text
         NumericValues::new("color", [1., 2.]),
     )
     .color_label(fraction("value").layout(vertical.clone()));
-    assert!(heat.get_recipe().is_err());
+    heat.get_recipe()?;
     let page = Canvas::grid(1, 2)?.size(1200, 540).panel(0, 0, &heat)?;
     let local = page.clone().panel(0, 1, &heat)?;
     check_fraction(&svg(&local.render()?)?, "value", 2);
@@ -87,12 +87,23 @@ fn continuous_titles_use_the_consuming_guide_and_reject_incompatible_shared_text
 #[test]
 fn layer_keys_use_tree_identity_and_full_mark_compatibility() -> Result<()> {
     let host = line().point_layer(layer(fraction("first")));
-    assert!(host.get_recipe().is_err());
     let with_key = host.clone().overlay_with(
         line().series_key(LayerKey::Label("replaced".into())),
         Overlay::default().key(LayerKey::Label(fraction("second"))),
     )?;
-    assert!(with_key.get_recipe().is_err());
+    use lichtung_plot::recipe::{Bindings, RecipeFigure};
+    let x = NumericValues::new("x", [1., 2.]);
+    let y = NumericValues::new("y", [2., 3.]);
+    let bindings = Bindings::new()
+        .bind("x", &x)?
+        .bind("y", &y)?
+        .bind("points_x", &x)?
+        .bind("points_y", &y)?
+        .bind("layer_0_x", &x)?
+        .bind("layer_0_y", &y)?;
+    let RecipeFigure::Line(with_key) = with_key.get_recipe()?.build_with(&bindings)? else {
+        panic!("expected line")
+    };
     let out = with_key.render()?;
     let display = svg(&out)?;
     check_fraction(&display, "first", 1);
@@ -223,11 +234,11 @@ fn numeric_channel_titles_use_fitted_prose_in_real_panels() -> Result<()> {
         .point_size_label(fraction("area"))
         .point_color(ColorChannel::numeric(channel()))
         .color_label(fraction("colour"));
-    assert!(points.get_recipe().is_err());
+    points.get_recipe()?;
     let lines = line()
         .line_width(channel(), WidthScale::linear(1., 4.)?)
         .line_width_label(fraction("width"));
-    assert!(lines.get_recipe().is_err());
+    lines.get_recipe()?;
     let display = svg(&Canvas::grid(1, 2)?
         .size(1300, 550)
         .panel(0, 0, &points)?

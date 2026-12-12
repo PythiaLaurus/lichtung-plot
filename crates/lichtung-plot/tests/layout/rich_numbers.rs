@@ -105,7 +105,12 @@ fn reached_sets_replace_before_admission_and_replay_the_fitted_tree() -> Result<
         .x_tick_format(policy)
         .y_tick_format(format(ratio("vertical")))
         .size(800, 480);
-    assert!(figure.get_recipe().is_err());
+    assert!(figure
+        .get_recipe()
+        .unwrap_err()
+        .to_string()
+        .contains("callback"));
+    assert_eq!(actual.load(Ordering::SeqCst), 0);
     let out = figure.render()?;
     let count = actual.load(Ordering::SeqCst);
     assert!(count > 0);

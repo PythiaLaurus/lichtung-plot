@@ -295,12 +295,7 @@ fn only_visible_real_sources_require_fonts() -> Result<()> {
         .caption(hidden.layout(TextLayout::default().visibility(TextVisibility::hidden())));
     let svg = selectable(&plot.render()?)?;
     assert!(svg.contains("Visible") && !svg.contains("Invisible"));
-    assert!(scatter()
-        .x_label(heading()?)
-        .get_recipe()
-        .unwrap_err()
-        .to_string()
-        .contains("x-axis title"));
+    scatter().x_label(heading()?).get_recipe()?;
     Ok(())
 }
 
@@ -700,7 +695,14 @@ fn axis_extra_titles_keep_explanations_outside_scripts_and_alt() -> Result<()> {
                 .label(title.alt_text("floating squared")),
         )?
         .size(840, 580);
-    assert!(plot.get_recipe().is_err());
+    let bindings = lichtung_plot::recipe::Bindings::new()
+        .bind("x", NumericValues::new("x", [1., 2., 3., 4.]))?
+        .bind("y", NumericValues::new("y", [3., 1., 4., 2.]))?;
+    let lichtung_plot::recipe::RecipeFigure::Scatter(plot) =
+        plot.get_recipe()?.build_with(&bindings)?
+    else {
+        panic!("expected scatter")
+    };
     let out = plot.render()?;
     let svg = selectable(&out)?;
     let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -749,7 +751,7 @@ fn axis_overlay_inherits_title_without_changing_verbatim_ticks() -> Result<()> {
     let plot = scatter()
         .overlay_with(layer, Overlay::default().y_axis(AxisSide::Right))?
         .size(780, 460);
-    assert!(plot.get_recipe().is_err());
+    plot.get_recipe()?;
     let out = plot.render()?;
     let svg = selectable(&out)?;
     assert_eq!(svg.matches("aria-label=\"yield ratio\"").count(), 1);

@@ -1025,9 +1025,6 @@ fn read_point_layer(
     let radius = field(group.fields, "radius", Some(None))?;
     let alpha = field(group.fields, "alpha", Some(None))?;
     let legend: Option<Text> = field(group.fields, "legend_label", Some(None))?;
-    if let Some(text) = &legend {
-        text.required_source("point layer legend label")?;
-    }
     let layout = field(group.fields, "label_text_layout", Some(None))?;
     Ok(Box::new(move |r| {
         let mut layer = PointLayer::new(x.numeric(r)?, y.numeric(r)?);
@@ -1044,7 +1041,8 @@ fn read_point_layer(
             layer = layer.alpha(alpha)?;
         }
         if let Some(legend) = legend {
-            layer = layer.legend_label(legend);
+            // Restore the slot itself: appearance can precede its content.
+            layer.legend_label = legend;
         }
         if let Some(layout) = layout {
             layer = layer.label_text_layout(layout);
@@ -1079,8 +1077,8 @@ fn capture_point_layer(layer: &PointLayer, capture: &mut Capture, path: &str) ->
         if let Some(alpha) = layer.get_alpha() {
             fields.insert("alpha", alpha.encode());
         }
-        if let Some(legend) = layer.legend_content() {
-            fields.insert("legend_label", legend.encode());
+        if layer.legend_label != Text::UNSET {
+            fields.insert("legend_label", layer.legend_label.encode());
         }
         if let Some(layout) = &layer.label_layout {
             fields.insert("label_text_layout", layout.encode());

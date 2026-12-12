@@ -257,15 +257,25 @@ fn invalid_run_metrics_and_shaping_requests_are_rejected() {
 }
 
 #[test]
-fn static_numeric_explanation_cannot_be_exported_as_its_literal_source() {
-    use crate::{formatting::NumericExplanation, NumericFormat};
-    let explanation = NumericExplanation::text(Text::math("x_2"));
-    let plot = Plot::scatter(
-        NumericValues::new("x", [0., 1.]),
-        NumericValues::new("y", [1., 0.]),
-    )
-    .x_tick_format(NumericFormat::default().explanation(explanation));
-    assert!(plot.get_recipe().is_err());
+fn static_numeric_explanation_retains_its_formula_after_rebinding() -> Result<()> {
+    use crate::{
+        formatting::{NumericExplanation, NumericTarget},
+        recipe::{Bindings, RecipeFigure},
+        NumericFormat,
+    };
+    let format = NumericFormat::default().explanation(NumericExplanation::text(Text::math("x_2")));
+    let x = NumericValues::new("x", [0., 1.]);
+    let y = NumericValues::new("y", [1., 0.]);
+    let plot = Plot::scatter(x.clone(), y.clone()).x_tick_format(format.clone());
+    let bindings = Bindings::new().bind("x", x)?.bind("y", y)?;
+    let RecipeFigure::Scatter(rebuilt) = plot.get_recipe()?.build_with(&bindings)? else {
+        panic!("expected scatter")
+    };
+    assert_eq!(
+        rebuilt.get_numeric_format(NumericTarget::X_TICK)?,
+        Some(&format)
+    );
+    Ok(())
 }
 
 #[test]
