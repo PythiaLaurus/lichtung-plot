@@ -380,6 +380,7 @@ fn spanning_panel_and_header_bands_publish_each_declaration_once() -> Result<()>
     let title = TextTarget::text_panel_title();
     let body = TextTarget::text_panel_body();
     assert!(out.text_metrics(TextTarget::column_header(1)).is_err());
+    assert!(out.text_metrics(TextTarget::row_header(1)).is_err());
     assert!(out
         .text_metrics_in(&notes, TextTarget::row_header(0))
         .is_err());
@@ -636,13 +637,29 @@ fn row_title_fit_and_column_elision_use_the_authored_header_runs() -> Result<()>
             TextEllipsis::new(TextElision::End).marker("!"),
             TextFailure::Error,
         )));
-    let canvas = Canvas::grid(1, 1)?
+    let canvas = Canvas::grid(2, 1)?
         .reserve(0, 0, (40., 80.))?
+        .reserve(1, 0, (40., 80.))?
         .column_header(0, 1, ellipsis)?
+        .row_title(1, "Second")?
         .row_title(0, fit)?
         .width(166);
-    let svg = selectable(&canvas.render()?)?;
+    let out = canvas.render()?;
+    let svg = selectable(&out)?;
     let doc = roxmltree::Document::parse(&svg).unwrap();
+    let check_row = |row, run: roxmltree::Node<'_, '_>| -> Result<()> {
+        let metrics = out.text_metrics(TextTarget::row_title(row))?;
+        let y = metrics.lines()[0].page_baseline().unwrap()[0].1;
+        let published = run.attribute("y").unwrap().parse::<f64>().unwrap();
+        assert_eq!(y.to_bits(), published.to_bits());
+        Ok(())
+    };
+    let second = canvas.get_row_title(1).unwrap().as_str();
+    let run = doc
+        .descendants()
+        .find(|node| node.has_tag_name("text") && node.text() == Some(second))
+        .unwrap();
+    check_row(1, run)?;
     for (name, marked) in [("fitted", false), ("abbreviated", true)] {
         let group = doc
             .descendants()
@@ -657,6 +674,7 @@ fn row_title_fit_and_column_elision_use_the_authored_header_runs() -> Result<()>
             assert!(tail.ends_with('!'));
         } else {
             assert_eq!(tail, "MMMMMMMMMMMMMMMM");
+            check_row(0, fixed)?;
         }
     }
     Ok(())

@@ -272,6 +272,7 @@ fn frozen_layout_report_retains_grid_ownership_and_closed_paint_order() {
             GridCellState, InkExtent, LayoutRole, PaintRole, PanelPath, Rect, RectRef,
             ReservedSlot, TextPanel,
         },
+        TextTarget,
     };
     let plot = Plot::line(
         NumericValues::new("x", [0., 1., 2.]),
@@ -292,6 +293,8 @@ fn frozen_layout_report_retains_grid_ownership_and_closed_paint_order() {
         .column_header(2, 1, "Report header")
         .unwrap()
         .column_header(0, 2, "Report header")
+        .unwrap()
+        .row_header(1, 1, "Detail")
         .unwrap()
         .panel_span(0, 0, 1, 2, plot)
         .unwrap()
@@ -354,17 +357,23 @@ fn frozen_layout_report_retains_grid_ownership_and_closed_paint_order() {
         legend.allocated()
     );
     assert!(legend.allocated().left() > area.left() + area.width());
-    // Same source, reverse spatial order. Declaration 1 spans the first
-    // two columns and still owns exactly one slot.
-    let header_left = |index| {
+    // The report keeps declaration order, while text targets use the
+    // Canvas getters' track anchors even for identical, reversed headers.
+    let bounds = |target| {
         output
-            .text_metrics(lichtung_plot::TextTarget::column_header(index))
+            .text_metrics(target)
             .unwrap()
             .page_logical_bounds()
             .unwrap()
-            .left()
     };
-    assert!(header_left(0) > header_left(1));
+    assert!(
+        bounds(TextTarget::column_header(0)).left() < bounds(TextTarget::column_header(2)).left()
+    );
+    assert!(canvas.get_column_header(1).is_none());
+    assert!(output.text_metrics(TextTarget::column_header(1)).is_err());
+    assert!(canvas.get_row_header(0).is_none());
+    assert!(output.text_metrics(TextTarget::row_header(0)).is_err());
+    assert!(output.text_metrics(TextTarget::row_header(1)).is_ok());
     let header = grid
         .children()
         .iter()

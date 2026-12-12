@@ -353,10 +353,11 @@ covered cell with its anchor. Missing roles never fall back to another owner.
 - `TextTarget::title()`, `subtitle()` and `caption()` select the owning
   Plot or Canvas. A faceted Plot owns its headings, not the individual
   facet cells. A child Plot owns its own headings at its Canvas anchor.
-- `TextTarget::column_header(i)`, `row_header(i)` and `row_title(i)` select
-  the Canvas owner's zero-based declaration within that role. The index
-  follows declaration order, independent of track number, visibility or
-  paint order. A spanning header occupies one slot.
+- `TextTarget::column_header(start_column)`, `row_header(start_row)` and
+  `row_title(row)` use the same zero-based anchors as the Canvas getters
+  `get_column_header`, `get_row_header` and `get_row_title`. Only the start
+  of a span selects its header. Gaps and other tracks in the span are
+  missing, regardless of declaration order, visibility or paint order.
 - `TextTarget::text_panel_title()` and `text_panel_body()` select the two
   authored rows at a TextPanel anchor. The title is distinct from Plot
   prose; wrapping or fitting the body never creates additional slots.

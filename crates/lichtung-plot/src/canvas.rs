@@ -171,7 +171,10 @@ struct CanvasHeaderPlan {
     text: crate::render::backend::PlacedText,
     bounds: PixelRect,
     role: crate::layout::LayoutRole,
+    // Reports identify declarations by ordinal; text queries use the
+    // same track anchor as the Canvas getters.
     declaration: usize,
+    start: usize,
 }
 
 /// Categorical tick-label policy for composed canvas grids.
@@ -4433,7 +4436,7 @@ fn draw_canvas_headers(
     with_layer(backend, layer, |backend| {
         for header in headers {
             backend.draw_layout_text(
-                LayoutTextSlot::Decoration(header.role, header.declaration),
+                LayoutTextSlot::Decoration(header.role, header.start),
                 header.text.placement,
                 &header.text.plan,
             )?;

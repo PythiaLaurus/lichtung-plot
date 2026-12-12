@@ -18,11 +18,11 @@ pub enum TextTarget {
     Subtitle,
     /// The selected Plot or Canvas caption.
     Caption,
-    /// A Canvas column header by declaration ordinal.
+    /// A Canvas column header by zero-based starting column.
     ColumnHeader(usize),
-    /// A Canvas row header by declaration ordinal.
+    /// A Canvas row header by zero-based starting row.
     RowHeader(usize),
-    /// A Canvas row title by declaration ordinal.
+    /// A Canvas row title by zero-based row.
     RowTitle(usize),
     /// The title of the selected TextPanel.
     TextPanelTitle,
@@ -64,24 +64,25 @@ impl TextTarget {
         Self::Caption
     }
 
-    /// A Canvas column header by zero-based column-header declaration order.
-    /// A spanning header occupies one slot, regardless of its start column.
+    /// Select by zero-based starting column, as in
+    /// [`Canvas::get_column_header`](crate::Canvas::get_column_header).
     #[must_use]
-    pub const fn column_header(declaration: usize) -> Self {
-        Self::ColumnHeader(declaration)
+    pub const fn column_header(start_column: usize) -> Self {
+        Self::ColumnHeader(start_column)
     }
 
-    /// A Canvas row header by zero-based row-header declaration order.
-    /// A spanning header occupies one slot, regardless of its start row.
+    /// Select by zero-based starting row, as in
+    /// [`Canvas::get_row_header`](crate::Canvas::get_row_header).
     #[must_use]
-    pub const fn row_header(declaration: usize) -> Self {
-        Self::RowHeader(declaration)
+    pub const fn row_header(start_row: usize) -> Self {
+        Self::RowHeader(start_row)
     }
 
-    /// A Canvas row title by zero-based row-title declaration order.
+    /// Select by zero-based row, as in
+    /// [`Canvas::get_row_title`](crate::Canvas::get_row_title).
     #[must_use]
-    pub const fn row_title(declaration: usize) -> Self {
-        Self::RowTitle(declaration)
+    pub const fn row_title(row: usize) -> Self {
+        Self::RowTitle(row)
     }
 
     /// The title at a [`TextPanel`](crate::layout::TextPanel) anchor.
@@ -124,7 +125,7 @@ impl TextOccurrence<'_> {
     }
 }
 
-/// Decorations use the accepted layout's role and declaration ordinal.
+/// Decorations use their role and public anchor (zero for singleton prose).
 /// TextPanel rows are distinct slots within one layout node. Ownership
 /// comes from the open paint batch, even for empty paint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

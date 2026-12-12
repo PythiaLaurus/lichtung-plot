@@ -1132,6 +1132,7 @@ fn measure(
             bounds,
             role: crate::layout::LayoutRole::ColumnHeader,
             declaration: index,
+            start: header.start,
         });
     }
     for (index, (header, (plan, padding))) in
@@ -1158,6 +1159,7 @@ fn measure(
             bounds,
             role: crate::layout::LayoutRole::RowHeader,
             declaration: index,
+            start: header.start,
         });
     }
     let mut measured_row_titles = Vec::new();
@@ -1186,6 +1188,7 @@ fn measure(
             bounds,
             role: crate::layout::LayoutRole::RowTitle,
             declaration: index,
+            start: row,
         });
     }
     Ok(FitOutcome::Measured(Measurement::Complete(
