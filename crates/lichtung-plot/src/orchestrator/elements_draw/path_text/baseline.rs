@@ -400,17 +400,6 @@ fn push_source(
                 projected::push(part, source, map, index)
             }
         }
-        // Endpoint repetitions can describe a source line with zero
-        // endpoint speed. Reparameterize *before* nonlinear projection.
-        Source::Quad(q) if q.p0 == q.p1 || q.p1 == q.p2 => {
-            projected::push(part, Source::Line(q.p0, q.p2), map, index)
-        }
-        Source::Cubic(c)
-            if (c.p0 == c.p1 && (c.p1 == c.p2 || c.p2 == c.p3))
-                || (c.p1 == c.p2 && c.p2 == c.p3) =>
-        {
-            projected::push(part, Source::Line(c.p0, c.p3), map, index)
-        }
         _ => projected::push(part, source, map, index),
     }
 }

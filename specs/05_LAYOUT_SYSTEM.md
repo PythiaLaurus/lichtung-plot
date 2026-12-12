@@ -547,6 +547,16 @@ Reject a used broken axis, category remap, secondary axis, custom scale
 or joint projection. Reject unresolved domain boundaries and branch
 changes; never bridge them. Identify the part and command on failure.
 
+Before nonlinear projection, test Bézier control-edge collinearity with
+exact binary determinants. A collinear quadratic or cubic is a sequence
+of monotone **source** lines. Split at simple interior roots of the scalar
+velocity, retaining every traversal. Endpoint stops and double roots
+change speed only. Project each traversal through the full chain.
+Only when one scale input is provably constant along a source line after
+the pre-affines, and both scale domains and branches are established,
+may that line use its exact straight image. The varying component is
+monotone; CSS affines preserve the segment and its endpoint order.
+
 After `reverse`, for unit travel direction `(tx, ty)` in page CSS pixels,
 the left offset baseline is `Q = P + normal_offset * (ty, -tx)`. A
 nonzero offset requires smooth joins and a regular, orientation-preserving

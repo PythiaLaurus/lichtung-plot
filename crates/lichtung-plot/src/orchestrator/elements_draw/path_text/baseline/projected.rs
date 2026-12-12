@@ -3,6 +3,7 @@
 //! quadrature panel, a regular offset or a cubic edge of a decoration.
 
 mod jet;
+mod line;
 
 use super::{left, Curve, Part, ACCURACY};
 use crate::coordinates::{space::curve::CurveMap, Affine2D};
@@ -42,9 +43,25 @@ impl Source {
         match self {
             Self::Line(a, b) => std::array::from_fn(|i| {
                 let x = exact(component(a, i));
-                let v = exact(component(b, i)).add(x.neg());
+                let y = exact(component(b, i));
+                let v = y.add(x.neg());
+                // Bound the image by its two ends. In particular the small
+                // end of a descending log interval is y, not x + (y - x).
+                let at = |u: f64| {
+                    if u >= 1. {
+                        y
+                    } else {
+                        x.mul(I::ONE.add(exact(-u))).add(y.mul(exact(u)))
+                    }
+                };
+                let lo = at(t.low);
+                let hi = at(t.high);
+                let range = I {
+                    low: lo.low.min(hi.low),
+                    high: lo.high.max(hi.high),
+                };
                 (
-                    Jet([x.add(v.mul(t)), v, I::ZERO, I::ZERO, I::ZERO]),
+                    Jet([range, v, I::ZERO, I::ZERO, I::ZERO]),
                     Jet([v, I::ZERO, I::ZERO, I::ZERO, I::ZERO]),
                 )
             }),
@@ -391,6 +408,25 @@ pub(super) fn push(
     map: &Rc<CurveMap>,
     command: usize,
 ) -> Result<()> {
+    if let Some(turns) = line::turns(source)? {
+        let mut start = source.point(0.);
+        for t in turns.into_iter().take_while(|t| *t < 1.).chain([1.]) {
+            let end = source.point(t);
+            if end == start {
+                return Err(Error::Render(
+                    format!("unresolvable source reversal at t={t}").into(),
+                ));
+            }
+            // These are source lines, still subject to the full nonlinear map.
+            project(part, Source::Line(start, end), map, command)?;
+            start = end;
+        }
+        return Ok(());
+    }
+    project(part, source, map, command)
+}
+
+fn project(part: &mut Part, source: Source, map: &Rc<CurveMap>, command: usize) -> Result<()> {
     if let Source::Arc(s) = source {
         if s.start_radians().abs() + s.sweep_radians().abs() > 4096. {
             return Err(Error::Render(
@@ -408,6 +444,18 @@ pub(super) fn push(
     if !map.affine() {
         let mut budget = 2 * PANELS;
         trace.domain(full, 0, &mut budget)?;
+    }
+    if let Source::Line(a, b) = source {
+        if line::axial(a, b, map.before)? {
+            // Validated built-in branches are monotone; the final CSS
+            // affine preserves this straight image and its traversal.
+            let start = trace.point(0.)?;
+            let end = trace.point(1.)?;
+            if start == end {
+                return Err(interval_error(full, "unresolvable projected line"));
+            }
+            return part.push(Curve::Line(start, end), 0);
+        }
     }
     trace.split(part, full, 0, &mut remaining)
 }

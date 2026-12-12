@@ -804,3 +804,86 @@ fn nonuniform_arc_uses_ellipse_speed_and_normal() -> Result<()> {
     assert!(err.contains("offset") && err.contains("t="), "{err}");
     Ok(())
 }
+
+#[test]
+fn log_projection_preserves_source_travel_through_stops_and_turns() -> Result<()> {
+    use lichtung_plot::coordinates::AxisScale;
+    let drawing = Plot::drawing()
+        .size(400, 260)
+        .x_scale(AxisScale::Log10)
+        .x_limits(20., 200.)
+        .y_limits(0., 3.);
+    let measure = |guide, offset| -> Result<_> {
+        let plot = drawing.clone().add(
+            Element::pathtext(guide, "A")
+                .align(PathAlign::Center)
+                .normal_offset(offset)?,
+        )?;
+        let metrics = plot
+            .render()?
+            .text_metrics(plot.element_ref(ElementQuery::root())?)?;
+        Ok(metrics.path().unwrap().clone())
+    };
+    let start = Path2D::new().move_to(20., 0.)?;
+    let direct = start.clone().line_to(200., 3.)?;
+    let reference = measure(direct.clone(), 5.)?;
+    // The same traversal with a double velocity root at 1/3 or zero
+    // initial speed. One control is outside the domain, the path isn't.
+    for path in [
+        start.clone().cubic_to(80., 1., -40., -1., 200., 3.)?,
+        start.clone().cubic_to(20., 0., 80., 1., 200., 3.)?,
+    ] {
+        assert_eq!(measure(path, 5.)?, reference);
+    }
+    // A simple root really retraces the projected curve. The midpoint
+    // cannot orient a label, and the two sides have opposite normals.
+    let return_trip = start.quad_to(380., 6., 20., 0.)?;
+    let item = Element::pathtext(return_trip.clone(), "A");
+    let plot = drawing.clone().add(item)?;
+    let metrics = plot
+        .render()?
+        .text_metrics(plot.element_ref(ElementQuery::root())?)?;
+    assert!((metrics.path().unwrap().length() - 2. * measure(direct, 0.)?.length()).abs() < 1e-7);
+    assert!(measure(return_trip, 5.)
+        .unwrap_err()
+        .to_string()
+        .contains("smooth"));
+    Ok(())
+}
+
+#[test]
+fn log_axis_traversal_is_straight_after_source_and_page_affines() -> Result<()> {
+    use lichtung_plot::coordinates::AxisScale;
+    let drawing = Plot::drawing()
+        .size(400, 260)
+        .x_scale(AxisScale::Log10)
+        .x_limits(1e-10, 1.)
+        .y_limits(0., 3.);
+    let measure = |start, end, tf| -> Result<_> {
+        let path = Path2D::from_points([start, end], false)?;
+        let plot = drawing.clone().add(
+            Element::pathtext(path, "A")
+                .transform(tf)
+                .align(PathAlign::Center)
+                .normal_offset(5.)?,
+        )?;
+        let m = plot
+            .render()?
+            .text_metrics(plot.element_ref(ElementQuery::root())?)?;
+        let p = m.path().unwrap();
+        assert!((p.length() - 400.).abs() < 1e-7);
+        Ok(p.page_samples()[1])
+    };
+    for (a, b, dy) in [(1e-10, 1., -5.), (1., 1e-10, 5.)] {
+        let (x, y) = measure((a, 1.), (b, 1.), Transform2D::data())?;
+        assert!((x - 200.).hypot(y - 520. / 3. - dy) < 1e-7);
+    }
+    let tf = Transform2D::data()
+        .before(Affine2D::matrix(0., 1., 1., 0., 0., 0.)?)
+        .after(Affine2D::matrix(0., 1., -1., 0., 260., 0.)?);
+    let (x, y) = measure((1., 1e-10), (1., 1.), tf)?;
+    assert!((x - 260. / 3. - 5.).hypot(y - 200.) < 1e-7);
+    let err = measure((1., 1.), (-1., 1.), Transform2D::data()).unwrap_err();
+    assert!(err.to_string().contains("domain"), "{err}");
+    Ok(())
+}
