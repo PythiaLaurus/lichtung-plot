@@ -361,6 +361,11 @@ covered cell with its anchor. Missing roles never fall back to another owner.
 - `TextTarget::text_panel_title()` and `text_panel_body()` select the two
   authored rows at a TextPanel anchor. The title is distinct from Plot
   prose; wrapping or fitting the body never creates additional slots.
+- `TextTarget::axis_title(axis)` selects the effective title of `AxisRef::X`,
+  `Y`, `secondary(side, index)` or `floating(name)`. Secondary indices count
+  declarations on that side, including hidden axes. Only a declared floating
+  name is addressable. A shared facet title belongs to the root; an explicit
+  local title belongs to its facet. Use the Canvas anchor for an embedded Plot.
 
 A repeated declaration requires a unique occurrence after selection. Template
 labels use their original `row_slot` or `row_id`, before masking or visibility

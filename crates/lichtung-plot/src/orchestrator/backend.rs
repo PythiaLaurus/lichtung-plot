@@ -1,6 +1,6 @@
 //! Capturing and validating backend implementations used by render orchestration.
 
-use crate::text::target::{LayoutTexts, SelectedText};
+use crate::text::target::{LayoutTextSlot, LayoutTexts, SelectedText};
 use crate::Error;
 use std::cell::RefCell;
 
@@ -335,6 +335,19 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             active_paint: None,
             final_stage,
         }
+    }
+
+    fn record_layout_text(
+        &mut self,
+        slot: LayoutTextSlot,
+        selected: SelectedText,
+    ) -> Result<(), Error> {
+        let batch = self
+            .active_paint
+            .as_ref()
+            .ok_or_else(|| Error::Render("layout text has no active paint owner".into()))?;
+        self.layout_texts
+            .record(batch.reference.owner(), slot, selected)
     }
 
     fn capture_text(
@@ -715,7 +728,7 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
 
     fn draw_layout_text(
         &mut self,
-        slot: crate::text::target::LayoutTextSlot,
+        slot: LayoutTextSlot,
         placement: PlannedTextPlacement,
         plan: &ResolvedTextPlan,
     ) -> Result<(), Error> {
@@ -724,12 +737,11 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         } else {
             SelectedText::Placed(self.capture_text(placement, plan)?)
         };
-        let batch = self
-            .active_paint
-            .as_ref()
-            .ok_or_else(|| Error::Render("layout text has no active paint owner".into()))?;
-        self.layout_texts
-            .record(batch.reference.owner(), slot, selected)
+        self.record_layout_text(slot, selected)
+    }
+
+    fn hidden_layout_text(&mut self, slot: LayoutTextSlot, size: f64) -> Result<(), Error> {
+        self.record_layout_text(slot, SelectedText::Hidden(size))
     }
 
     fn draw_element_text(

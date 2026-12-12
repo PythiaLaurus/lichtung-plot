@@ -1,7 +1,7 @@
 //! Secondary and floating titles belong to their effective panel axis. The
 //! numeric explanation and temporal context are independent measured siblings.
 use super::{
-    AxisRef, AxisSide, PixelRect, PlacedText, Point2D, ResolvedTheme, TextAnchor,
+    AxisRef, AxisSide, AxisText, PixelRect, PlacedText, Point2D, ResolvedTheme, TextAnchor,
     TextRequestContext,
 };
 use crate::layout::{fit, text::placement, AddressRole, Axis, PreparedTextRequirement};
@@ -24,6 +24,48 @@ pub(super) fn visible(text: Option<&Text>) -> Option<&Text> {
             .get_layout()
             .is_some_and(crate::text::TextLayout::hidden)
     })
+}
+
+impl super::CoordinateExtrasSnapshot {
+    pub(super) fn retain_hidden_title(
+        &mut self,
+        axis: &AxisRef,
+        options: &crate::coordinates::AxisOptions,
+        theme: &ResolvedTheme,
+        time: bool,
+    ) -> crate::Result<()> {
+        if let Some(text) = options
+            .label
+            .as_ref()
+            .filter(|text| !options.visible || visible(Some(text)).is_none())
+        {
+            let size = text.appearance(&role(theme, time)?).theme.get_font_size();
+            self.hide_axis_text(axis, AxisText::Title, size)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn push_axis_text(
+        &mut self,
+        axis: Option<&AxisRef>,
+        role: Option<AxisText>,
+        text: &Text,
+        style: &TextTheme,
+        placed: Option<PlacedText>,
+    ) -> crate::Result<()> {
+        if let Some((axis, role)) = axis.zip(role) {
+            if placed.is_some() {
+                self.bind_axis_text(axis, role)?;
+            } else {
+                self.hide_axis_text(axis, role, text.appearance(style).theme.get_font_size())?;
+            }
+        }
+        if let Some(placed) = placed {
+            crate::render::backend::reserve_text_records(&mut self.texts, 1)?;
+            self.texts.push(placed);
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn generated_time(

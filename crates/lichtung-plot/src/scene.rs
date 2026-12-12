@@ -92,7 +92,10 @@ impl RenderedScene {
     ) -> Result<(&Self, TextOccurrence<'_>, (f64, f64)), Error> {
         use crate::{
             layout::LayoutRole,
-            text::target::LayoutTextSlot::{self, Decoration},
+            text::target::{
+                AxisText,
+                LayoutTextSlot::{self, Decoration},
+            },
             TextTarget,
         };
         let (scene, origin) = if let Some(composition) = self.composition() {
@@ -117,6 +120,7 @@ impl RenderedScene {
                     origin,
                 ));
             }
+            TextTarget::AxisTitle(axis) => LayoutTextSlot::Axis(axis.clone(), AxisText::Title),
             TextTarget::Title => Decoration(LayoutRole::Title, 0),
             TextTarget::Subtitle => Decoration(LayoutRole::Subtitle, 0),
             TextTarget::Caption => Decoration(LayoutRole::Caption, 0),

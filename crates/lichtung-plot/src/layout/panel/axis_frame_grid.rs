@@ -1,3 +1,5 @@
+use crate::coordinates::AxisRef;
+use crate::text::target::{AxisText, LayoutTextSlot};
 use crate::Error;
 
 use super::sources::SourceKind;
@@ -241,6 +243,7 @@ struct FrozenAxisPlan {
     minor_ticks: Vec<FrozenMinorTick>,
     break_marks: Vec<[Point2D; 2]>,
     title: Option<(ResolvedTextPlan, PlannedTextPlacement)>,
+    hidden_title_size: Option<f64>,
     explanations: Vec<(ResolvedTextPlan, PlannedTextPlacement)>,
     temporal_context: Option<(ResolvedTextPlan, PlannedTextPlacement)>,
     context_owner: Option<u32>,
@@ -257,7 +260,6 @@ impl AxisSystemPlan {
         operation: &crate::font::canonical::OperationContext,
         panel: &crate::layout::PanelPath,
     ) -> Result<(), Error> {
-        use crate::coordinates::AxisRef;
         for (axis, reference) in [
             (&mut self.x_axis, AxisRef::X),
             (&mut self.y_axis, AxisRef::Y),
@@ -359,7 +361,7 @@ impl AxisSystemPlan {
                 backend.draw_line(side, &frame.style)?;
             }
         }
-        for axis in [&self.x_axis, &self.y_axis] {
+        for (axis, reference) in [(&self.x_axis, AxisRef::X), (&self.y_axis, AxisRef::Y)] {
             for tick in &axis.ticks {
                 if let Some(style) = &axis.tick_style {
                     backend.draw_line(&tick.segment, style)?;
@@ -381,8 +383,11 @@ impl AxisSystemPlan {
                     backend.draw_line(mark, style)?;
                 }
             }
+            let slot = LayoutTextSlot::Axis(reference, AxisText::Title);
             if let Some((plan, placement)) = &axis.title {
-                backend.draw_planned_text(*placement, plan)?;
+                backend.draw_layout_text(slot, *placement, plan)?;
+            } else if let Some(size) = axis.hidden_title_size {
+                backend.hidden_layout_text(slot, size)?;
             }
             for (plan, placement) in &axis.explanations {
                 backend.draw_planned_text(*placement, plan)?;
@@ -1521,6 +1526,8 @@ impl Axis {
             ticks,
             minor_ticks,
             break_marks,
+            hidden_title_size: (self.label.is_some() && title.is_none())
+                .then(|| title_appearance.theme.get_font_size()),
             title,
             explanations,
             temporal_context,

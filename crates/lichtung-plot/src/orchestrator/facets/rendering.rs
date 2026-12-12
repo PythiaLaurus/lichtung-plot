@@ -1,5 +1,7 @@
 //! Facet grid, marks, decorations, strips, and shared-label rendering.
 
+use crate::coordinates::AxisRef;
+use crate::text::target::{AxisText, LayoutTextSlot};
 use crate::Error;
 
 use crate::builder::PlotDescription;
@@ -21,7 +23,11 @@ pub(super) fn observe_arranged_chrome(
             geometry.text(strip.text.placement, &strip.text.plan, None)?;
         }
     }
-    for text in &plan.shared_titles {
+    for text in plan
+        .shared_titles
+        .iter()
+        .filter_map(|title| title.placed.as_ref())
+    {
         geometry.text(text.placement, &text.plan, None)?;
     }
     for (_, legend) in plan.parent_guide.iter().chain(
@@ -39,7 +45,7 @@ pub(super) fn render_scene(
     kind: PlotKind,
     children: &[super::OwnedFacetChild],
     parent_guide: Option<&(String, crate::decorations::legend::LegendDrawPlan)>,
-    shared_axis_text: &[PlacedText],
+    shared_axis_text: &[SharedTitle],
     canvas_layout: &crate::layout::RootFramePlan,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
@@ -186,40 +192,70 @@ fn draw_facet_strip(
     })
 }
 
+pub(super) struct SharedTitle {
+    axis: AxisRef,
+    placed: Option<PlacedText>,
+    size: f64,
+}
+
 pub(super) fn plan_shared_facet_axis_labels(
     horizontal_label: Option<&crate::Text>,
     vertical_label: Option<&crate::Text>,
     grid: PixelRect,
     axis_origin: (f64, f64),
     theme: &crate::text::TextRequestContext<'_, '_>,
-) -> Result<Vec<PlacedText>, crate::layout::fit::PlanError> {
+) -> Result<Vec<SharedTitle>, crate::layout::fit::PlanError> {
     let mut plans = Vec::new();
 
     crate::render::backend::reserve_text_records(
         &mut plans,
         usize::from(horizontal_label.is_some()) + usize::from(vertical_label.is_some()),
     )?;
-    for (source, side) in [
-        (horizontal_label, crate::layout::AxisSide::Bottom),
-        (vertical_label, crate::layout::AxisSide::Left),
+    for (source, side, axis) in [
+        (
+            horizontal_label,
+            crate::layout::AxisSide::Bottom,
+            AxisRef::X,
+        ),
+        (vertical_label, crate::layout::AxisSide::Left, AxisRef::Y),
     ] {
         if let Some(source) = source {
-            plans.extend(super::planning::shared_title(source, side, theme, grid, axis_origin)?.1);
+            let placed = super::planning::shared_title(source, side, theme, grid, axis_origin)?.1;
+            plans.push(SharedTitle {
+                axis,
+                placed,
+                size: source
+                    .appearance(&theme.typography.axes.axis_title)
+                    .theme
+                    .get_font_size(),
+            });
         }
     }
     Ok(plans)
 }
 
 fn draw_shared_facet_axis_labels(
-    plans: &[PlacedText],
+    plans: &[SharedTitle],
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
-    if plans.is_empty() {
+    for title in plans.iter().filter(|title| title.placed.is_none()) {
+        backend.hidden_layout_text(
+            LayoutTextSlot::Axis(title.axis.clone(), AxisText::Title),
+            title.size,
+        )?;
+    }
+    if plans.iter().all(|title| title.placed.is_none()) {
         return Ok(());
     }
     crate::render::backend::with_layer(backend, "facet-shared-axis-labels", |backend| {
-        for text in plans {
-            text.draw(backend)?;
+        for title in plans {
+            if let Some(text) = &title.placed {
+                backend.draw_layout_text(
+                    LayoutTextSlot::Axis(title.axis.clone(), AxisText::Title),
+                    text.placement,
+                    &text.plan,
+                )?;
+            }
         }
         Ok(())
     })

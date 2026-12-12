@@ -21,7 +21,10 @@ use crate::render::backend::{
 use crate::render::geometry::GeometrySnapshot;
 use crate::scales::{ColorChannel, ScaleChannel};
 use crate::style::LinePattern;
-use crate::text::TextRequestContext;
+use crate::text::{
+    target::{AxisText, LayoutTextSlot},
+    TextRequestContext,
+};
 use crate::theme::ResolvedTheme;
 use crate::{Color, Error, Result};
 use std::sync::Arc;
@@ -818,10 +821,28 @@ pub(crate) struct CoordinateExtrasSnapshot {
     unclipped_points: Vec<(Point2D, PointStyle)>,
     texts: Vec<PlacedText>,
     numeric: Vec<Arc<FormattedSet>>,
+    // Slots point into the actual text vector, which is clamped in place
+    // after planning. Guide text shares this vector but has no axis slot.
+    axis_slots: Vec<(usize, LayoutTextSlot)>,
+    hidden_slots: Vec<(LayoutTextSlot, f64)>,
     context_owners: std::collections::BTreeMap<usize, u32>,
 }
 
 impl CoordinateExtrasSnapshot {
+    fn bind_axis_text(&mut self, axis: &AxisRef, role: AxisText) -> Result<()> {
+        crate::render::backend::reserve_text_records(&mut self.axis_slots, 1)?;
+        self.axis_slots
+            .push((self.texts.len(), LayoutTextSlot::Axis(axis.clone(), role)));
+        Ok(())
+    }
+
+    fn hide_axis_text(&mut self, axis: &AxisRef, role: AxisText, size: f64) -> Result<()> {
+        crate::render::backend::reserve_text_records(&mut self.hidden_slots, 1)?;
+        self.hidden_slots
+            .push((LayoutTextSlot::Axis(axis.clone(), role), size));
+        Ok(())
+    }
+
     fn retain_set(&mut self, set: Arc<FormattedSet>) -> Result<()> {
         crate::data::source::reserve_source(&mut self.numeric, 1)?;
         self.numeric.push(set);
@@ -899,6 +920,8 @@ impl CoordinateExtrasSnapshot {
             unclipped_points: Vec::new(),
             texts: Vec::new(),
             numeric: Vec::new(),
+            axis_slots: Vec::new(),
+            hidden_slots: Vec::new(),
             context_owners: std::collections::BTreeMap::new(),
         };
 
@@ -953,6 +976,9 @@ impl CoordinateExtrasSnapshot {
         // Validate even when hidden so invalid grid references or ticks never silently pass.
         for (index, floating) in source.floating_axes_spec().iter().enumerate() {
             let eff = source.effective_floating_axis(floating, original_facet, panel_path);
+            if let Some(name) = &eff.name {
+                snap.retain_hidden_title(&AxisRef::floating(name), &eff.options, theme, false)?;
+            }
             let start = snap.texts.len();
             let title_start = emit_floating_axis(
                 source,
@@ -992,6 +1018,12 @@ impl CoordinateExtrasSnapshot {
             let start = snap.texts.len();
             let opts = eff_sec.get_options();
             let generated_time = titles::generated_time(registered, &eff_sec, axis_index);
+            snap.retain_hidden_title(
+                &AxisRef::secondary(sec.side(), axis_index),
+                opts,
+                theme,
+                generated_time,
+            )?;
             let measured_stack = generated_time
                 || (opts.visible
                     && (opts.has_display_ticks()
@@ -1260,8 +1292,14 @@ impl CoordinateExtrasSnapshot {
         for (pt, style) in &self.unclipped_points {
             backend.draw_scatter(&[*pt], style)?;
         }
+        for (slot, size) in &self.hidden_slots {
+            backend.hidden_layout_text(slot.clone(), *size)?;
+        }
+        let mut slots = self.axis_slots.iter().peekable();
         for (index, txt) in self.texts.iter().enumerate() {
-            if let Some(&owner) = self.context_owners.get(&index) {
+            if let Some((_, slot)) = slots.next_if(|(at, _)| *at == index) {
+                backend.draw_layout_text(slot.clone(), txt.placement, &txt.plan)?;
+            } else if let Some(&owner) = self.context_owners.get(&index) {
                 crate::elements::picking::draw_axis_text(
                     backend,
                     Some(owner),
@@ -2038,15 +2076,21 @@ fn emit_floating_axis(
                 minimum_center: 24.,
             };
             let style = titles::role(theme, false)?;
-            for text in [title, explanation, minor_explanation]
-                .into_iter()
-                .flatten()
-            {
+            for (text, role) in [
+                (title, Some(AxisText::Title)),
+                (explanation, None),
+                (minor_explanation, None),
+            ] {
+                let Some(text) = text else { continue };
                 let ticks = &snap.texts[first_tick..title_start];
-                if let Some(placed) = stack.place(request, scope, text, &style, &ctx_name, ticks)? {
-                    crate::render::backend::reserve_text_records(&mut snap.texts, 1)?;
-                    snap.texts.push(placed);
-                }
+                let placed = stack.place(request, scope, text, &style, &ctx_name, ticks)?;
+                snap.push_axis_text(
+                    floating.name.as_ref().map(|_| &axis_ref),
+                    role,
+                    text,
+                    &style,
+                    placed,
+                )?;
             }
         }
     }
@@ -2650,26 +2694,24 @@ fn emit_secondary_axis(
     }
     let title_role = titles::role(theme, generated_time)?;
     let tick = &theme.typography.axes.tick_label;
-    for (text, style, is_context) in [
-        (title, &title_role, false),
-        (explanation, &title_role, false),
-        (minor_explanation, &title_role, false),
-        (temporal_context.as_ref(), tick, true),
+    for (text, style, role, is_context) in [
+        (title, &title_role, Some(AxisText::Title), false),
+        (explanation, &title_role, None, false),
+        (minor_explanation, &title_role, None, false),
+        (temporal_context.as_ref(), tick, None, true),
     ] {
         let Some(text) = text else { continue };
-        if let Some(placed) = stack.place(request, scope, text, style, &ctx_name, &[])? {
-            crate::render::backend::reserve_text_records(&mut snap.texts, 1)?;
-            if is_context {
-                if let Some(owner) = crate::elements::picking::axis_context_owner(
-                    binding.operation,
-                    panel_path,
-                    sec_axis_ref.clone(),
-                )? {
-                    snap.context_owners.insert(snap.texts.len(), owner);
-                }
+        let placed = stack.place(request, scope, text, style, &ctx_name, &[])?;
+        if is_context && placed.is_some() {
+            if let Some(owner) = crate::elements::picking::axis_context_owner(
+                binding.operation,
+                panel_path,
+                sec_axis_ref.clone(),
+            )? {
+                snap.context_owners.insert(snap.texts.len(), owner);
             }
-            snap.texts.push(placed);
         }
+        snap.push_axis_text(Some(&sec_axis_ref), role, text, style, placed)?;
     }
     if literal {
         return Ok((SECONDARY_AXIS_STRIDE_PX, snap.texts.len()));

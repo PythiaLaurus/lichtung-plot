@@ -578,6 +578,13 @@ A native composition keeps the base's layout and declaration
 identities, original viewport clip and actual page translation; a flat
 image has no native text targets.
 
+Axis text belongs to the selected scientific axis and its actual panel.
+Capture the effective title after local overrides, fitting and placement.
+The facet grid owns its shared pair independently of any cell titles.
+Secondary and floating axes bind to the final, possibly clamped command;
+their other text and unrelated guides sharing the batch cannot supply a
+missing title. Suppressed title text retains its slot without font admission.
+
 `TextTarget::Element(reference)`, an owned `ElementRef` and `&ElementRef`
 select the same declaration. Use the winning native element registry's
 birth identity, occurrence and original member spans. A text leaf includes

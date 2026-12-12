@@ -1,5 +1,6 @@
 //! Identity of selected text in an accepted native scene.
 
+use crate::coordinates::AxisRef;
 use crate::elements::ElementRef;
 use crate::layout::{LayoutRole, PanelPath};
 use crate::render::primitives::CanonicalPlannedText;
@@ -28,6 +29,8 @@ pub enum TextTarget {
     TextPanelTitle,
     /// The body of the selected TextPanel.
     TextPanelBody,
+    /// The selected scientific axis title.
+    AxisTitle(AxisRef),
     /// An actual text declaration or its unique owning layer, optionally
     /// narrowed to an original member and panel occurrence.
     Element(ElementRef),
@@ -62,6 +65,13 @@ impl TextTarget {
     #[must_use]
     pub const fn caption() -> Self {
         Self::Caption
+    }
+
+    /// The effective title of the axis at the selected owner. Shared
+    /// facet titles belong to the root; a local title belongs to its cell.
+    #[must_use]
+    pub const fn axis_title(axis: AxisRef) -> Self {
+        Self::AxisTitle(axis)
     }
 
     /// Select by zero-based starting column, as in
@@ -128,11 +138,17 @@ impl TextOccurrence<'_> {
 /// Decorations use their role and public anchor (zero for singleton prose).
 /// TextPanel rows are distinct slots within one layout node. Ownership
 /// comes from the open paint batch, even for empty paint.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum LayoutTextSlot {
+    Axis(AxisRef, AxisText),
     Decoration(LayoutRole, usize),
     TextPanelTitle,
     TextPanelBody,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum AxisText {
+    Title,
 }
 
 #[derive(Default)]
@@ -152,12 +168,15 @@ impl LayoutTexts {
         self.0
             .try_reserve(1)
             .map_err(|error| Error::Render(format!("layout text reservation: {error}").into()))?;
-        if self.0.insert((owner.clone(), slot), text).is_some() {
-            return Err(Error::Render(
-                format!("duplicate layout text {slot:?} at {owner:?}").into(),
-            ));
+        match self.0.entry((owner.clone(), slot)) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(text);
+                Ok(())
+            }
+            std::collections::hash_map::Entry::Occupied(entry) => Err(Error::Render(
+                format!("duplicate layout text {:?} at {owner:?}", entry.key().1).into(),
+            )),
         }
-        Ok(())
     }
 
     pub(crate) fn resolve(
@@ -171,7 +190,7 @@ impl LayoutTexts {
             .cloned()
             .map(TextOccurrence::new)
             .ok_or_else(|| {
-                Error::Data(format!("layout text {slot:?} not found at {:?}", key.0).into())
+                Error::Data(format!("layout text {:?} not found at {:?}", key.1, key.0).into())
             })
     }
 }

@@ -717,6 +717,15 @@ pub trait Backend {
         self.draw_planned_text(placement, plan)
     }
 
+    /// A selected layout slot suppressed before a paint plan was needed.
+    fn hidden_layout_text(
+        &mut self,
+        _slot: crate::text::target::LayoutTextSlot,
+        _size: f64,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// Bind the final command to an existing native declaration's draw op.
     fn draw_element_text(
         &mut self,

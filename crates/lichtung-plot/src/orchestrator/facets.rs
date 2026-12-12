@@ -257,7 +257,7 @@ pub(crate) struct OwnedFacetPlan {
     cells: Vec<crate::layout::PixelRect>,
     shared_axis_origin: (f64, f64),
     children: Vec<OwnedFacetChild>,
-    shared_titles: Vec<crate::render::backend::PlacedText>,
+    shared_titles: Vec<rendering::SharedTitle>,
     parent_guide: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
 }
 

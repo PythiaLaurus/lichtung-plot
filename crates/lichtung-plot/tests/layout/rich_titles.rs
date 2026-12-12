@@ -713,6 +713,21 @@ fn axis_titles_keep_their_tree_across_native_and_shared_owners() -> Result<()> {
     ] {
         let plot = plot.size(860, 560).x_label(x.clone()).y_label(y.clone());
         let out = plot.render()?;
+        let title = TextTarget::axis_title(AxisRef::X);
+        let shared = out.text_metrics(title.clone())?;
+        let vertical = out.text_metrics(TextTarget::axis_title(AxisRef::Y))?;
+        let [start, end] = vertical.lines()[0].page_baseline().unwrap();
+        assert!((end.0 - start.0).abs() < 1e-9);
+        if local {
+            let cell = out.text_metrics_in(&PanelPath::root().facet("A"), title.clone())?;
+            assert_ne!(
+                cell.lines()[0].page_baseline(),
+                shared.lines()[0].page_baseline()
+            );
+            assert!(out
+                .text_metrics_in(&PanelPath::root().facet("B"), title)
+                .is_err());
+        }
         let svg = selectable(&out)?;
         assert!(!svg.contains("\\frac") && !svg.contains("$1_2$"));
         let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -731,6 +746,17 @@ fn axis_titles_keep_their_tree_across_native_and_shared_owners() -> Result<()> {
                 .filter_map(|n| n.text())
                 .collect();
             assert_eq!(text, body);
+            if alt == "measured ratio" {
+                let run = group
+                    .descendants()
+                    .find(|node| node.has_tag_name("text"))
+                    .unwrap();
+                let coord = |attr| run.attribute(attr).unwrap().parse::<f64>().unwrap();
+                assert_eq!(
+                    shared.lines()[0].page_baseline().unwrap()[0],
+                    (coord("x"), coord("y"))
+                );
+            }
         }
         assert_eq!(
             svg.matches("aria-label=\"cell A\"").count(),
@@ -773,6 +799,14 @@ fn axis_fit_and_clipping_use_effective_panel_text() -> Result<()> {
         );
     let canvas = Canvas::grid(1, 2)?.panel(0, 0, a)?.panel(0, 1, b)?;
     let out = canvas.render()?;
+    let target = TextTarget::axis_title(AxisRef::X);
+    assert!(out.text_metrics(target.clone()).is_err());
+    let first = out.text_metrics_in(&PanelPath::root().panel(0, 0), target.clone())?;
+    let clipped = out.text_metrics_in(&PanelPath::root().panel(0, 1), target)?;
+    assert!(
+        first.page_logical_bounds().unwrap().left() < clipped.page_logical_bounds().unwrap().left()
+    );
+    assert!(clipped.visible_bounds().unwrap().width() < clipped.page_ink_bounds().unwrap().width());
     let svg = selectable(&out)?;
     let doc = roxmltree::Document::parse(&svg).unwrap();
     for (name, size, color) in [
@@ -840,9 +874,20 @@ fn axis_extra_titles_keep_explanations_outside_scripts_and_alt() -> Result<()> {
     let out = plot.render()?;
     let svg = selectable(&out)?;
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    for (alt, note) in [
-        ("squared", "secondary units"),
-        ("floating squared", "floating units"),
+    assert!(out
+        .text_metrics(TextTarget::axis_title(AxisRef::floating("unknown")))
+        .is_err());
+    for (alt, note, axis) in [
+        (
+            "squared",
+            "secondary units",
+            AxisRef::secondary(AxisSide::Top, 0),
+        ),
+        (
+            "floating squared",
+            "floating units",
+            AxisRef::floating("mid"),
+        ),
     ] {
         let group = doc
             .descendants()
@@ -854,6 +899,16 @@ fn axis_extra_titles_keep_explanations_outside_scripts_and_alt() -> Result<()> {
             .filter_map(|n| n.text())
             .collect();
         assert_eq!(text, "X2");
+        let metrics = out.text_metrics(TextTarget::axis_title(axis))?;
+        let run = group
+            .descendants()
+            .find(|node| node.has_tag_name("text"))
+            .unwrap();
+        let coord = |attr| run.attribute(attr).unwrap().parse::<f64>().unwrap();
+        assert_eq!(
+            metrics.lines()[0].page_baseline().unwrap()[0],
+            (coord("x"), coord("y"))
+        );
         let units = doc
             .descendants()
             .find(|n| n.has_tag_name("text") && n.text() == Some(note))
@@ -989,7 +1044,15 @@ fn axis_hidden_and_replaced_titles_do_not_admit_unused_spans() -> Result<()> {
             AxisRef::Floating("local".into()),
             AxisOptions::new().label(heading()?),
         )?;
-    let svg = selectable(&plot.render()?)?;
+    let out = plot.render()?;
+    for index in [0, 1] {
+        let target = TextTarget::axis_title(AxisRef::secondary(AxisSide::Top, index));
+        assert!(out.text_metrics(target)?.is_hidden());
+    }
+    assert!(!out
+        .text_metrics(TextTarget::axis_title(AxisRef::floating("local")))?
+        .is_hidden());
+    let svg = selectable(&out)?;
     assert!(
         svg.contains("visible note") && !svg.contains("absent") && !svg.contains("hidden units")
     );
