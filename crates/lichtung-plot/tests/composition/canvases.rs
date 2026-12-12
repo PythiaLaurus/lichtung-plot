@@ -289,6 +289,8 @@ fn frozen_layout_report_retains_grid_ownership_and_closed_paint_order() {
         .unwrap()
         .size(1200, 800)
         .title("Report title")
+        .column_header(2, 1, "Report header")
+        .unwrap()
         .column_header(0, 2, "Report header")
         .unwrap()
         .panel_span(0, 0, 1, 2, plot)
@@ -352,6 +354,17 @@ fn frozen_layout_report_retains_grid_ownership_and_closed_paint_order() {
         legend.allocated()
     );
     assert!(legend.allocated().left() > area.left() + area.width());
+    // Same source, reverse spatial order. Declaration 1 spans the first
+    // two columns and still owns exactly one slot.
+    let header_left = |index| {
+        output
+            .text_metrics(lichtung_plot::TextTarget::column_header(index))
+            .unwrap()
+            .page_logical_bounds()
+            .unwrap()
+            .left()
+    };
+    assert!(header_left(0) > header_left(1));
     let header = grid
         .children()
         .iter()

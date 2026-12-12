@@ -80,9 +80,10 @@ impl Output {
         self.scene.layout_report()
     }
 
-    /// Read the selected local metrics and page geometry of a native root role,
-    /// text element or layer with one unambiguous text placement. Narrow
-    /// repeated labels by original row and panel as needed.
+    /// Read the selected local metrics and page geometry of a native root
+    /// slot (including Canvas headers), text element or layer with one
+    /// unambiguous text placement. Narrow repeated labels by original row
+    /// and panel as needed.
     /// An absent role is an error. A hidden role has no lines, while a fully
     /// clipped role keeps its lines and has no visible bounds. This reads
     /// the frozen output even if its original configuration has since changed.
@@ -94,9 +95,10 @@ impl Output {
     }
 
     /// Restrict a text query to one actual owner, including a Plot's own
-    /// title, subtitle or caption. Canvas names resolve to their frozen
-    /// anchors; covered cells are not owners. An existing occurrence
-    /// restriction on an element reference must agree.
+    /// title, subtitle or caption and a TextPanel's title or body.
+    /// Canvas names resolve to their frozen anchors; covered cells are
+    /// not owners. An existing occurrence restriction on an element
+    /// reference must agree.
     pub fn text_metrics_in(
         &self,
         panel: &crate::layout::PanelPath,

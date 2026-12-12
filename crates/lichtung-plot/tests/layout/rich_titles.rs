@@ -362,6 +362,7 @@ fn spanning_panel_and_header_bands_publish_each_declaration_once() -> Result<()>
     let panel = TextPanel::new(formula.alt_text("panel title"), body)?;
     let canvas = Canvas::grid(2, 2)?
         .panel_span(0, 0, 2, 2, panel)?
+        .name_panel(0, 0, "notes")?
         .column_header(0, 2, column)?
         .row_header(0, 2, row)?
         .row_title(0, row_title)?;
@@ -374,12 +375,25 @@ fn spanning_panel_and_header_bands_publish_each_declaration_once() -> Result<()>
     let svg = selectable(&out)?;
     assert!(!svg.contains(r"\frac") && !svg.contains('\u{fffc}'));
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    for (alt, expected) in [
-        ("columns", "Yield 1234"),
-        ("rows", "Yield 1234"),
-        ("row title", "Index"),
-        ("panel title", "Yield 1234"),
-        ("panel body", "Start X2"),
+    let root = PanelPath::root();
+    let notes = PanelPath::root().panel_named("notes");
+    let title = TextTarget::text_panel_title();
+    let body = TextTarget::text_panel_body();
+    assert!(out.text_metrics(TextTarget::column_header(1)).is_err());
+    assert!(out
+        .text_metrics_in(&notes, TextTarget::row_header(0))
+        .is_err());
+    assert!(out
+        .text_metrics_in(&root.clone().panel(1, 1), TextTarget::text_panel_body())
+        .unwrap_err()
+        .to_string()
+        .contains("anchor (0, 0)"));
+    for (alt, expected, owner, target) in [
+        ("columns", "Yield 1234", &root, TextTarget::column_header(0)),
+        ("rows", "Yield 1234", &root, TextTarget::row_header(0)),
+        ("row title", "Index", &root, TextTarget::row_title(0)),
+        ("panel title", "Yield 1234", &notes, title),
+        ("panel body", "Start X2", &notes, body),
     ] {
         let mut groups = doc
             .descendants()
@@ -392,10 +406,20 @@ fn spanning_panel_and_header_bands_publish_each_declaration_once() -> Result<()>
             .filter_map(|n| n.text())
             .collect();
         assert!(display.starts_with(expected), "{display}");
+        let metrics = out.text_metrics_in(owner, target)?;
+        let [start, end] = metrics.lines()[0].page_baseline().unwrap();
         if alt == "rows" {
+            assert!((end.0 - start.0).abs() < 1e-9 && end.1 < start.1);
             assert!(group.descendants().any(|n| n.has_tag_name("rect")
                 && n.attribute("transform")
                     .is_some_and(|t| t.starts_with("rotate(-90,"))));
+        } else {
+            let first = group
+                .descendants()
+                .find(|n| n.has_tag_name("text"))
+                .unwrap();
+            let coord = |attr| first.attribute(attr).unwrap().parse::<f64>().unwrap();
+            assert_eq!(start, (coord("x"), coord("y")), "{alt}");
         }
     }
     let outline = out.encode(Format::svg())?;
@@ -444,14 +468,18 @@ fn panel_rows_refit_at_assigned_height_and_clip_the_rotated_display() -> Result<
         .descendants()
         .find(|n| n.has_tag_name("text") && n.text() == Some("Value "))
         .unwrap();
-    assert!(
-        value
-            .attribute("font-size")
-            .unwrap()
-            .parse::<f64>()
-            .unwrap()
-            < 32.
-    );
+    let owner = PanelPath::root().panel(0, 0);
+    let title = out.text_metrics_in(&owner, TextTarget::text_panel_title())?;
+    assert!(title.visible_bounds().unwrap().width() < title.page_ink_bounds().unwrap().width());
+    let body = out.text_metrics_in(&owner, TextTarget::text_panel_body())?;
+    let size = value
+        .attribute("font-size")
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+    assert!(size < 32.);
+    assert_eq!(body.font_size().to_bits(), size.to_bits());
+    assert_eq!(body.line_count(), 3);
     for tag in ["rect", "text"] {
         let part = doc
             .descendants()
@@ -470,7 +498,7 @@ fn panel_rows_refit_at_assigned_height_and_clip_the_rotated_display() -> Result<
 #[test]
 fn composition_rebuilds_nested_panel_and_header_trees() -> Result<()> {
     use lichtung_plot::{
-        composition::{CompositionPlan, Placement},
+        composition::{ComposeOptions, CompositionPlan, Placement},
         layout::TextPanel,
     };
 
@@ -487,6 +515,12 @@ fn composition_rebuilds_nested_panel_and_header_trees() -> Result<()> {
         .compose()?;
     let svg = selectable(composed.output())?;
     assert!(svg.contains("$x_2$") && svg.contains("aria-label=\"yield ratio\""));
+    let owner = PanelPath::root().panel(0, 0);
+    // A borrowed reservation paints a placement, not a native TextPanel slot.
+    assert!(composed
+        .output()
+        .text_metrics_in(&owner, TextTarget::text_panel_body())
+        .is_err());
     let header = Canvas::grid(1, 1)?
         .reserve(0, 0, (140., 90.))?
         .row_header(0, 1, heading()?)?;
@@ -496,6 +530,32 @@ fn composition_rebuilds_nested_panel_and_header_trees() -> Result<()> {
     )?;
     let composed = plan.get_recipe()?.composition()?.compose()?;
     assert!(selectable(composed.output())?.contains("aria-label=\"yield ratio\""));
+    assert!(composed
+        .output()
+        .text_metrics(TextTarget::row_header(0))
+        .is_err());
+    let before = composed
+        .output()
+        .text_metrics_in(&owner, TextTarget::text_panel_body())?;
+    let expanded = composed.compose_with_options(
+        [Placement::at(panel, (-40., -30.))?],
+        ComposeOptions {
+            expand_canvas: true,
+        },
+    )?;
+    let (dx, dy) = expanded.base_origin_in_output();
+    assert!(dx > 0. && dy > 0.);
+    let after = expanded
+        .output()
+        .text_metrics_in(&owner, TextTarget::text_panel_body())?;
+    assert_eq!(before.logical_bounds(), after.logical_bounds());
+    assert_eq!(
+        after.lines()[0].page_baseline().unwrap(),
+        before.lines()[0]
+            .page_baseline()
+            .unwrap()
+            .map(|(x, y)| (x + dx, y + dy))
+    );
     Ok(())
 }
 
@@ -529,10 +589,23 @@ fn panel_font_admission_follows_visible_runs_and_real_metric_probes() -> Result<
         .clone()
         .layout(TextLayout::default().visibility(TextVisibility::hidden()));
     let base = Canvas::grid(1, 1)?.column_header(0, 1, hidden.clone())?;
+    let clipped = TextLayout::default()
+        .bounds(TextBounds::new(Some(0.), None, None)?)
+        .overflow(TextOverflow::clip());
     let good = base
         .clone()
+        .row_title(0, Text::new("Clipped").layout(clipped))?
         .panel(0, 0, TextPanel::new(hidden, visible.clone())?)?;
-    let svg = selectable(&good.render()?)?;
+    let out = good.render()?;
+    let svg = selectable(&out)?;
+    assert!(out.text_metrics(TextTarget::column_header(0))?.is_hidden());
+    let clipped = out.text_metrics(TextTarget::row_title(0))?;
+    assert_eq!(clipped.line_count(), 1);
+    assert!(clipped.page_ink_bounds().is_some() && clipped.visible_bounds().is_none());
+    let owner = PanelPath::root().panel(0, 0);
+    let hidden = out.text_metrics_in(&owner, TextTarget::text_panel_title())?;
+    assert!(hidden.is_hidden() && hidden.font_size().to_bits() == 18_f64.to_bits());
+    assert!(out.text_metrics_in(&owner, TextTarget::title()).is_err());
     assert!(svg.contains("Readable") && !svg.contains("Unread"));
     let bad = base.panel(0, 0, TextPanel::new(visible, unused)?)?;
     assert!(bad

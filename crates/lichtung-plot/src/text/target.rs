@@ -18,6 +18,16 @@ pub enum TextTarget {
     Subtitle,
     /// The selected Plot or Canvas caption.
     Caption,
+    /// A Canvas column header by declaration ordinal.
+    ColumnHeader(usize),
+    /// A Canvas row header by declaration ordinal.
+    RowHeader(usize),
+    /// A Canvas row title by declaration ordinal.
+    RowTitle(usize),
+    /// The title of the selected TextPanel.
+    TextPanelTitle,
+    /// The body of the selected TextPanel.
+    TextPanelBody,
     /// An actual text declaration or its unique owning layer, optionally
     /// narrowed to an original member and panel occurrence.
     Element(ElementRef),
@@ -53,6 +63,38 @@ impl TextTarget {
     pub const fn caption() -> Self {
         Self::Caption
     }
+
+    /// A Canvas column header by zero-based column-header declaration order.
+    /// A spanning header occupies one slot, regardless of its start column.
+    #[must_use]
+    pub const fn column_header(declaration: usize) -> Self {
+        Self::ColumnHeader(declaration)
+    }
+
+    /// A Canvas row header by zero-based row-header declaration order.
+    /// A spanning header occupies one slot, regardless of its start row.
+    #[must_use]
+    pub const fn row_header(declaration: usize) -> Self {
+        Self::RowHeader(declaration)
+    }
+
+    /// A Canvas row title by zero-based row-title declaration order.
+    #[must_use]
+    pub const fn row_title(declaration: usize) -> Self {
+        Self::RowTitle(declaration)
+    }
+
+    /// The title at a [`TextPanel`](crate::layout::TextPanel) anchor.
+    #[must_use]
+    pub const fn text_panel_title() -> Self {
+        Self::TextPanelTitle
+    }
+
+    /// The body at a [`TextPanel`](crate::layout::TextPanel) anchor.
+    #[must_use]
+    pub const fn text_panel_body() -> Self {
+        Self::TextPanelBody
+    }
 }
 
 pub(crate) const HEADINGS: [LayoutRole; 3] =
@@ -82,11 +124,14 @@ impl TextOccurrence<'_> {
     }
 }
 
-/// The same role and declaration ordinal used by the accepted layout.
-/// Ownership comes from the open paint batch, even for empty paint.
+/// Decorations use the accepted layout's role and declaration ordinal.
+/// TextPanel rows are distinct slots within one layout node. Ownership
+/// comes from the open paint batch, even for empty paint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum LayoutTextSlot {
     Decoration(LayoutRole, usize),
+    TextPanelTitle,
+    TextPanelBody,
 }
 
 #[derive(Default)]

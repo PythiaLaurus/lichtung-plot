@@ -569,10 +569,13 @@ transaction. A failed later publication leaves earlier successes.
 same accepted scene. Capture binds each layout text slot to the exact owner
 of its native paint batch, including slots with no paint. Root Plot (including
 facets), Canvas and embedded Plot prose use their own title, subtitle and
-caption slots. Panel prose and fixed placements never supply a missing root
-role. A native composition keeps the base's layout and declaration identities,
-original viewport clip and actual page translation; a flat image has no
-native text targets.
+caption slots. Canvas headers and row titles retain the role and ordinal
+of the accepted decoration. A TextPanel has two distinct text slots within
+its single panel node and paint batch. Neither a descendant nor an
+independently placed source supplies missing slots, even when borrowing a
+reservation. A native composition keeps the base's layout and declaration
+identities, original viewport clip and actual page translation; a flat
+image has no native text targets.
 
 `TextTarget::Element(reference)`, an owned `ElementRef` and `&ElementRef`
 select the same declaration. Use the winning native element registry's

@@ -29,6 +29,7 @@ use crate::orchestrator::root::{
 use crate::render::backend::{with_layer, with_paint, Backend};
 use crate::spec::AxisDomain;
 use crate::spec::PlotMeasureContext;
+use crate::text::target::LayoutTextSlot;
 use crate::theme::ResolvedTheme;
 #[cfg(test)]
 use crate::Plot;
@@ -4431,9 +4432,11 @@ fn draw_canvas_headers(
 ) -> Result<(), Error> {
     with_layer(backend, layer, |backend| {
         for header in headers {
-            if !header.text.plan.lines.is_empty() {
-                header.text.draw(backend)?;
-            }
+            backend.draw_layout_text(
+                LayoutTextSlot::Decoration(header.role, header.declaration),
+                header.text.placement,
+                &header.text.plan,
+            )?;
         }
         Ok(())
     })
@@ -4441,14 +4444,15 @@ fn draw_canvas_headers(
 
 fn draw_text_panel(panel: &TextPanelPlan, backend: &mut dyn Backend) -> Result<(), Error> {
     with_layer(backend, &panel.layer, |backend| {
-        for (placement, block) in [
-            (panel.title_placement, &panel.title),
-            (panel.body_placement, &panel.body),
-        ] {
-            if !block.plan().lines.is_empty() {
-                backend.draw_planned_text(placement, block.plan())?;
-            }
-        }
-        Ok(())
+        backend.draw_layout_text(
+            LayoutTextSlot::TextPanelTitle,
+            panel.title_placement,
+            panel.title.plan(),
+        )?;
+        backend.draw_layout_text(
+            LayoutTextSlot::TextPanelBody,
+            panel.body_placement,
+            panel.body.plan(),
+        )
     })
 }

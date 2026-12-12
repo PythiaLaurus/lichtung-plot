@@ -90,7 +90,11 @@ impl RenderedScene {
         target: &crate::TextTarget,
         panel: Option<&crate::layout::PanelPath>,
     ) -> Result<(&Self, TextOccurrence<'_>, (f64, f64)), Error> {
-        use crate::{layout::LayoutRole, text::target::LayoutTextSlot, TextTarget};
+        use crate::{
+            layout::LayoutRole,
+            text::target::LayoutTextSlot::{self, Decoration},
+            TextTarget,
+        };
         let (scene, origin) = if let Some(composition) = self.composition() {
             let crate::composition::FrozenBase::Native(base) = &composition.base else {
                 return Err(Error::Data("flat output has no native text roles".into()));
@@ -102,7 +106,7 @@ impl RenderedScene {
         let panel = panel
             .map(|path| scene.layout_report()?.canonical_panel(path))
             .transpose()?;
-        let role = match target {
+        let slot = match target {
             TextTarget::Element(reference) => {
                 let registry = scene.drawn_registry().ok_or_else(|| {
                     Error::Data("output has no native element declarations".into())
@@ -113,14 +117,18 @@ impl RenderedScene {
                     origin,
                 ));
             }
-            TextTarget::Title => LayoutRole::Title,
-            TextTarget::Subtitle => LayoutRole::Subtitle,
-            TextTarget::Caption => LayoutRole::Caption,
+            TextTarget::Title => Decoration(LayoutRole::Title, 0),
+            TextTarget::Subtitle => Decoration(LayoutRole::Subtitle, 0),
+            TextTarget::Caption => Decoration(LayoutRole::Caption, 0),
+            TextTarget::ColumnHeader(index) => Decoration(LayoutRole::ColumnHeader, *index),
+            TextTarget::RowHeader(index) => Decoration(LayoutRole::RowHeader, *index),
+            TextTarget::RowTitle(index) => Decoration(LayoutRole::RowTitle, *index),
+            TextTarget::TextPanelTitle => LayoutTextSlot::TextPanelTitle,
+            TextTarget::TextPanelBody => LayoutTextSlot::TextPanelBody,
         };
-        let occurrence = scene.layout_texts.resolve(
-            panel.unwrap_or_default(),
-            LayoutTextSlot::Decoration(role, 0),
-        )?;
+        let occurrence = scene
+            .layout_texts
+            .resolve(panel.unwrap_or_default(), slot)?;
         Ok((scene, occurrence, origin))
     }
 
