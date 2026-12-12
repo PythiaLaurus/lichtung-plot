@@ -180,6 +180,13 @@ pub enum MissingResource {
 pub enum DiagnosticKind {
     /// Caller-authored or general message with no additional typed reason.
     Message,
+    /// A syntax error in the original input.
+    Parse {
+        /// The grammar selected by the caller.
+        syntax: String,
+        /// Offending range in the unmodified source.
+        span: TextSpan,
+    },
     /// A required key or declaration could not be found.
     UnknownKey {
         /// Original key when the lookup used a key; other selectors appear in context.
@@ -277,6 +284,7 @@ impl DiagnosticKind {
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Message => "message",
+            Self::Parse { .. } => "parse",
             Self::UnknownKey { .. } => "unknown_key",
             Self::IndexOutOfBounds { .. } => "index_out_of_bounds",
             Self::WrongType { .. } => "wrong_type",
@@ -420,18 +428,46 @@ struct DiagnosticData {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic(Arc<DiagnosticData>);
 
+/// Report a parser's original byte range without guessing a location if it is invalid.
+pub(crate) fn parse_error(
+    syntax: &str,
+    source: &str,
+    start: usize,
+    end: usize,
+    message: impl Into<String>,
+) -> Error {
+    let span = match TextSpan::new(source, start, end) {
+        Ok(span) => span,
+        Err(error) => return error.with_prefix(&message.into()),
+    };
+    Error::Data(Diagnostic::new(
+        DiagnosticKind::Parse {
+            syntax: syntax.to_owned(),
+            span,
+        },
+        message,
+    ))
+}
+
 impl Diagnostic {
     /// Create a diagnostic with a known reason.
     pub fn new(kind: DiagnosticKind, message: impl Into<String>) -> Self {
+        let mut context = ErrorContext::new();
+        if let DiagnosticKind::Parse { span, .. } = &kind {
+            context = context.with_span(*span);
+        }
         Self(Arc::new(DiagnosticData {
             kind,
-            context: ErrorContext::default(),
+            context,
             message: message.into(),
         }))
     }
-    /// Attach known context.
+    /// Attach known context, retaining the original location of a syntax error.
     #[must_use]
-    pub fn with_context(mut self, context: ErrorContext) -> Self {
+    pub fn with_context(mut self, mut context: ErrorContext) -> Self {
+        if let DiagnosticKind::Parse { span, .. } = self.kind() {
+            context = context.with_span(*span);
+        }
         Arc::make_mut(&mut self.0).context = context;
         self
     }
@@ -548,5 +584,47 @@ impl OperationFailure {
     /// Consume this report and return the original error.
     pub fn into_cause(self) -> Error {
         self.cause
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::formatting::TimeFormat;
+
+    #[test]
+    fn parse_diagnostic_locates_first_invalid_strftime_field() {
+        for (pattern, field) in [
+            ("温%%Q%F\nα+%温 next %Q", "%温"),
+            ("温%%Q%F\nα+%.3Q next", "%.3Q"),
+            ("温%%Q%F\nα+%#z", "%#z"),
+            ("温%%Q%F\nα+%", "%"),
+        ] {
+            let Error::Data(diagnostic) = TimeFormat::pattern(pattern).unwrap_err() else {
+                panic!("expected a data error");
+            };
+            let DiagnosticKind::Parse { syntax, span } = diagnostic.kind() else {
+                panic!("expected a parse diagnostic: {diagnostic:?}");
+            };
+            assert_eq!(syntax, "strftime");
+            assert_eq!((span.start(), span.line(), span.column()), (12, 2, 3));
+            assert_eq!(&pattern[span.start()..span.end()], field);
+            assert_eq!(diagnostic.context().span(), Some(*span));
+            let outer = diagnostic
+                .clone()
+                .with_context(ErrorContext::new().with_operation(OperationPhase::Bind));
+            assert_eq!(outer.context().operation(), Some(OperationPhase::Bind));
+            assert_eq!(outer.context().span(), Some(*span));
+        }
+    }
+
+    #[test]
+    fn parse_error_does_not_invent_a_span_for_invalid_parser_offsets() {
+        for (start, end) in [(0, 1), (2, 3), (3, 0), (0, usize::MAX)] {
+            let error = parse_error("strftime", "温", start, end, "invalid directive");
+            let diagnostic = error.diagnostic().unwrap();
+            assert!(diagnostic.message().contains("invalid directive"));
+            assert_eq!(diagnostic.context().span(), None);
+        }
     }
 }

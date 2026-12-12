@@ -6,7 +6,7 @@ from lichtung_plot.data import DataRole, DataValueType, MemberAddressKind
 from lichtung_plot.errors import (
     DiagnosticKind as Kind, OperationPhase, UnknownKey, IndexOutOfBounds,
     ShapeMismatch, WrongType, StaleReference, InvalidValue, MissingResource,
-    LayoutConflict, ResourceKind,
+    LayoutConflict, ResourceKind, Parse, TextSpan,
 )
 from lichtung_plot.elements import LayerSlot
 from lichtung_plot.layout import PanelPath
@@ -136,6 +136,35 @@ def test_text_diagnostic_locates_original_utf8_byte_span():
     span = diagnostic.context.span
     assert (span.start, span.end, span.line, span.column) == (7, 8, 2, 2)
     assert diagnostic.details.value == "\x01"
+
+
+def test_parse_diagnostic_keeps_original_pattern_and_override_context():
+    from lichtung_plot.formatting import TimeFormat
+
+    pattern = "温%%Q%F\nα+%Q tail"
+    with pytest.raises(lp.DataError) as error:
+        TimeFormat.concise(context_formats={"day": pattern})
+    diagnostic = error.value.diagnostic
+    assert diagnostic.kind is Kind.PARSE
+    assert diagnostic.message == str(error.value)
+    assert "time format context_formats.day" in diagnostic.message
+    assert "温%%Q%F\\nα+%Q tail" in diagnostic.message
+    details = diagnostic.details
+    assert isinstance(details, Parse)
+    assert details.syntax == "strftime"
+    span = details.span
+    assert isinstance(span, TextSpan)
+    assert span == diagnostic.context.span
+    assert (span.start, span.end, span.line, span.column) == (12, 14, 2, 3)
+    assert pattern.encode()[span.start:span.end] == b"%Q"
+    with pytest.raises(AttributeError):
+        details.syntax = "other"
+    with pytest.raises(AttributeError):
+        details.span = None
+    with pytest.raises(AttributeError):
+        span.start = 0
+    with pytest.raises(TypeError):
+        Parse()
 
 
 def test_late_numeric_text_keeps_missing_glyph_and_actual_phase():

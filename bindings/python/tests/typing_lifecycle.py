@@ -5,9 +5,21 @@ from io import BytesIO
 
 from lichtung_plot import Canvas, Output, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
+from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.output import PixelBuffer
 from lichtung_plot.plots import Scatter
 from lichtung_plot.layout import LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, Rect, RectRef
+
+
+def parse_diagnostic_contract(diagnostic: Diagnostic) -> None:
+    details = diagnostic.details
+    if diagnostic.kind is DiagnosticKind.PARSE and isinstance(details, Parse):
+        assert_type(details.syntax, str)
+        assert_type(details.span, TextSpan)
+        assert_type(details.span.column, int)
+        assert_type(diagnostic.context.span, TextSpan | None)
+        details.syntax = "other"  # type: ignore[misc]
+        details.span = details.span  # type: ignore[misc]
 
 
 def owner_contract(destination: str) -> None:

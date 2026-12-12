@@ -48,6 +48,7 @@ __all__: list[str] = [
     "Diagnostic",
     "ErrorContext",
     "TextSpan",
+    "Parse",
     "UnknownKey",
     "IndexOutOfBounds",
     "WrongType",
@@ -459,6 +460,14 @@ class TextSpan:
     def line(self) -> int: ...
     @property
     def column(self) -> int: ...
+
+@final
+class Parse:
+    def __new__(cls, _unavailable: NoReturn, /) -> Parse: ...
+    @property
+    def syntax(self) -> str: ...
+    @property
+    def span(self) -> TextSpan: ...
 
 @final
 class UnknownKey:

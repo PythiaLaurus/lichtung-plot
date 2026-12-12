@@ -4,7 +4,7 @@ from enum import Enum as _Enum
 from typing import TypeAlias as _TypeAlias, Union as _Union
 
 from ._native import (
-    Diagnostic, ErrorContext, TextSpan, UnknownKey, IndexOutOfBounds,
+    Diagnostic, ErrorContext, TextSpan, Parse, UnknownKey, IndexOutOfBounds,
     WrongType, Ambiguous, InvalidValue, ShapeMismatch, StaleReference,
     ReentrantOperation, NonConvergence, BudgetExceeded, LayoutConflict,
     Unrepresentable, MissingResource, AddressSegment, MemberReference, Unchanged, StreamPrefix,
@@ -15,6 +15,7 @@ from .elements import ElementRef as _ElementRef
 
 class DiagnosticKind(_Enum):
     MESSAGE = "message"
+    PARSE = "parse"
     UNKNOWN_KEY = "unknown_key"
     INDEX_OUT_OF_BOUNDS = "index_out_of_bounds"
     WRONG_TYPE = "wrong_type"
@@ -157,7 +158,7 @@ class ResourceKind(_Enum):
 
 DiagnosticReference: _TypeAlias = _Union[_ElementRef, _DataRoleRef, _DataDomainRef, MemberReference]
 DiagnosticDetails: _TypeAlias = _Union[
-    UnknownKey, IndexOutOfBounds, WrongType, Ambiguous, InvalidValue, ShapeMismatch,
+    Parse, UnknownKey, IndexOutOfBounds, WrongType, Ambiguous, InvalidValue, ShapeMismatch,
     StaleReference, ReentrantOperation, NonConvergence, BudgetExceeded,
     LayoutConflict, Unrepresentable, MissingResource, None,
 ]
@@ -201,6 +202,7 @@ __all__ = [
     "Diagnostic",
     "ErrorContext",
     "TextSpan",
+    "Parse",
     "UnknownKey",
     "IndexOutOfBounds",
     "WrongType",

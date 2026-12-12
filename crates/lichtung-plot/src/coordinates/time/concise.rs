@@ -143,8 +143,32 @@ pub(crate) fn validate_pattern_string(pattern: &str, allow_empty: bool) -> Resul
     let epoch = chrono::DateTime::from_timestamp(0, 0).expect("epoch valid");
     let mut scratch = String::new();
     fmt::write(&mut scratch, format_args!("{}", epoch.format(pattern)))
-        .map_err(|_| Error::Data(format!("invalid time format pattern {pattern:?}").into()))?;
-    Ok(())
+        .map_err(|_| invalid_pattern_error(pattern))
+}
+
+fn invalid_pattern_error(pattern: &str) -> Error {
+    use chrono::format::{Item, StrftimeItems};
+
+    let message = format!("invalid time format pattern {pattern:?}");
+    let mut fields = pattern.match_indices('%');
+    while let Some((start, _)) = fields.next() {
+        let rest = &pattern[start..];
+        if rest.starts_with("%%") {
+            fields.next();
+            continue;
+        }
+        // Chrono's lenient parser returns the exact source text consumed
+        // by an invalid directive. %#z parses successfully but is input-only.
+        let len = if rest.starts_with("%#z") {
+            "%#z".len()
+        } else if let Some(Item::Literal(field)) = StrftimeItems::new_lenient(rest).next() {
+            field.len()
+        } else {
+            continue;
+        };
+        return crate::errors::parse_error("strftime", pattern, start, start + len, message);
+    }
+    Error::Data(message.into())
 }
 
 /// Locale resolution must find Gregorian data in the installed bundle. ICU also

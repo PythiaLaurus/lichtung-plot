@@ -33,6 +33,7 @@ macro_rules! native_record {
     };
 }
 
+native_record!(PyParse, "Parse", syntax: String, span: Py<PyTextSpan>);
 native_record!(PyUnknownKey, "UnknownKey", key: Option<Py<PyAny>>);
 native_record!(PyIndexOutOfBounds, "IndexOutOfBounds", index: Py<PyTuple>, shape: Option<Py<PyTuple>>);
 native_record!(PyWrongType, "WrongType", expected: Py<PyAny>, actual: Py<PyAny>);
@@ -57,8 +58,10 @@ native_record!(PyDevicePartial, "DevicePartial", completed_pages: usize, active_
     name = "TextSpan",
     module = "lichtung_plot.errors",
     frozen,
+    eq,
     skip_from_py_object
 )]
+#[derive(PartialEq, Eq)]
 struct PyTextSpan {
     native: TextSpan,
 }
@@ -260,6 +263,14 @@ impl PyDiagnostic {
             |values: &[usize]| Ok::<_, PyErr>(PyTuple::new(py, values.iter().copied())?.unbind());
         Ok(match self.native.kind() {
             DiagnosticKind::Message => py.None(),
+            DiagnosticKind::Parse { syntax, span } => Py::new(
+                py,
+                PyParse {
+                    syntax: syntax.clone(),
+                    span: Py::new(py, PyTextSpan { native: *span })?,
+                },
+            )?
+            .into_any(),
             DiagnosticKind::UnknownKey { key } => Py::new(
                 py,
                 PyUnknownKey {
@@ -797,6 +808,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
         .setattr("diagnostic", &property)?;
     py.get_type::<crate::RenderError>()
         .setattr("diagnostic", &property)?;
+    module.add_class::<PyParse>()?;
     module.add_class::<PyUnknownKey>()?;
     module.add_class::<PyIndexOutOfBounds>()?;
     module.add_class::<PyWrongType>()?;
