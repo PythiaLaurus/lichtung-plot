@@ -289,6 +289,7 @@ pub(crate) struct ResolvedTextPayload {
     pub(crate) request: Option<crate::text::TextLayout>,
     pub(crate) clip_size: Option<(i64, i64)>,
     pub(crate) paint_region: Option<[u64; 4]>,
+    pub(crate) path: Option<std::sync::Arc<crate::PathTextMetrics>>,
 }
 
 /// Selected text and pure fit metadata, without operational analysis or fonts.
@@ -304,6 +305,7 @@ pub(crate) struct FrozenText {
     pub(crate) selected_rotation: Option<crate::text::TextRotation>,
     pub(crate) clip_size: Option<(i64, i64)>,
     pub(crate) paint_region: Option<[u64; 4]>,
+    pub(crate) path: Option<std::sync::Arc<crate::PathTextMetrics>>,
 }
 
 impl std::ops::Deref for FrozenText {
@@ -428,6 +430,7 @@ impl ResolvedTextPlan {
             selected_rotation: self.selected_rotation,
             clip_size: self.clip_size,
             paint_region: self.paint_region,
+            path: self.path.clone(),
         }
     }
 
@@ -577,9 +580,14 @@ impl ResolvedTextPlan {
                 request: appearance.layout.cloned(),
                 clip_size: None,
                 paint_region: None,
+                path: None,
             }),
             None,
         ))
+    }
+    pub(crate) fn on_path(mut self, metrics: crate::PathTextMetrics) -> Self {
+        self.payload_mut().path = Some(std::sync::Arc::new(metrics));
+        self
     }
     pub(crate) fn clip_region(mut self, region: crate::layout::PixelRect) -> Self {
         self.payload_mut().paint_region =
@@ -2882,6 +2890,7 @@ fn finalize_plan(
             request: None,
             clip_size: None,
             paint_region: None,
+            path: None,
         }),
         None,
     ))

@@ -985,6 +985,16 @@ impl<K: crate::kind::Marker> Plot<K> {
         Ok(self)
     }
 
+    /// Add a rigid single-cluster or inline-box label on an explicit path.
+    /// Use [`crate::Element::pathtext`] to customize the station or transform.
+    pub fn pathtext(
+        self,
+        path: crate::elements::Path2D,
+        text: impl Into<crate::Text>,
+    ) -> crate::Result<Self> {
+        self.add(crate::Element::pathtext(path, text))
+    }
+
     /// Attach a native element or layer with an explicit sibling `name`.
     pub fn add_named(
         mut self,

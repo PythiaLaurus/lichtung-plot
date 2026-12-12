@@ -142,8 +142,9 @@ pub use error::{Error, Result};
 pub use numeric::format::NumericFormat;
 pub use output::value::Output;
 pub use text::{
-    value::Text, FormulaBox, MathBreaks, MathDirection, MathStyle, TextLineMetrics, TextMetrics,
-    TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, TextTarget,
+    value::Text, FormulaBox, MathBreaks, MathDirection, MathStyle, PathTextMetrics,
+    TextLineMetrics, TextMetrics, TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax,
+    TextTarget,
 };
 pub use theme::paint::Color;
 pub use theme::value::Theme;

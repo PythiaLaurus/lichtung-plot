@@ -7,6 +7,7 @@
 //! arrowhead generation, and canonical vector emission for authored `Layer`
 //! and `Element` declarations (`01` / `03` / `03a` / `04` / `27bk` / `27cb`).
 
+mod path_text;
 mod text;
 
 use std::sync::Arc;
@@ -901,7 +902,7 @@ pub(crate) fn apply_text_record_to_element(
     rec: &crate::elements::model::LocalEditRecord,
     default_theme: Option<&ResolvedTheme>,
 ) {
-    if let ElementKind::Text { ref mut text } = el.kind {
+    if let Some(text) = el.kind.declared_text_mut() {
         if let Some(t) = &rec.text {
             let _ = text.replace_from(t.clone());
         }
@@ -1304,6 +1305,7 @@ fn collect_element_text_requirements(
     let row_allowed = |i: usize| row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false));
 
     match &el.kind {
+        ElementKind::PathText { text, .. } => census.push_element(text)?,
         ElementKind::Text { text } => {
             let role = &census.theme.typography.axes.tick_label;
             let appearance = text.appearance(role);
@@ -2085,7 +2087,7 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
         }
         ElementKind::Rect { .. } => vec![G::Rectangle],
         ElementKind::Polygon { .. } | ElementKind::Ribbon { .. } => vec![G::Polygon],
-        ElementKind::Text { .. } => vec![G::Text],
+        ElementKind::Text { .. } | ElementKind::PathText { .. } => vec![G::Text],
         ElementKind::ImageAsset { .. } | ElementKind::PixelImage { .. } => vec![G::Image],
         ElementKind::Group { .. } | ElementKind::Custom { .. } | ElementKind::Frozen { .. } => {
             Vec::new()
@@ -2507,7 +2509,7 @@ fn emit_element_captured(
         };
         let pick_groups = capturing_picks.then(|| Arc::clone(&group_palette));
 
-        if invisible_opacity && !matches!(el.kind, ElementKind::Text { .. }) {
+        if invisible_opacity && el.kind.declared_text().is_none() {
             let el_ops =
                 crate::elements::drawn::wrap_with_scopes(ancestor_clip_ops, &ops[start..end]);
             drawn_entries.push(crate::elements::drawn::DrawnEntry::owned(
@@ -3755,7 +3757,7 @@ fn emit_element(
                 }
             }
         }
-        ElementKind::Text { text } => {
+        ElementKind::Text { text } | ElementKind::PathText { text, .. } => {
             text::emit(
                 el,
                 text,

@@ -1,4 +1,5 @@
 mod elements;
+mod path_text;
 mod rich;
 mod significance_layout;
 

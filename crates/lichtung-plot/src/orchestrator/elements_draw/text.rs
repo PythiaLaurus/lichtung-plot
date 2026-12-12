@@ -211,6 +211,19 @@ pub(super) fn emit(
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
     let appearance = text.appearance(&request.typography.axes.tick_label);
+    if let ElementKind::PathText { guide, .. } = &el.kind {
+        let placed = super::path_text::measure(el, text, guide, transform, frame, request, scope);
+        let placed = placed.map_err(|e| {
+            e.with_prefix(&format!("pathtext {:?} part {}", text.as_str(), guide.part))
+        })?;
+        return append(
+            ops,
+            recorder,
+            None,
+            placed,
+            appearance.theme.get_font_size(),
+        );
+    }
     if !is_text_template(text) {
         let point = if let Some((point, at)) = &el.at {
             let (dx, dy) = el.offset.unwrap_or_default();
@@ -361,7 +374,7 @@ impl<'a> HiddenCapture<'a> {
                 }
                 return Ok(());
             }
-            ElementKind::Text { text } => text,
+            ElementKind::Text { text } | ElementKind::PathText { text, .. } => text,
             _ => return Ok(()),
         };
         let (root, placement, declaring, panel) = self.context;
@@ -381,7 +394,7 @@ impl<'a> HiddenCapture<'a> {
         entry.name = element.name.as_deref().map(Into::into);
         let size = text.appearance(self.role).theme.get_font_size();
         let mut hidden = Vec::new();
-        if is_text_template(text) {
+        if matches!(element.kind, ElementKind::Text { .. }) && is_text_template(text) {
             if let (Some(column), Some(x), Some(y)) =
                 (&self.layer.text, &self.layer.x, &self.layer.y)
             {

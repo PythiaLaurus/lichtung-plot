@@ -1897,6 +1897,11 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
                 t.insert("upper", vec_f64_encode(v));
             }
         }
+        ElementKind::PathText { .. } => {
+            return Err(invalid(format!(
+                "{path}: pathtext is not supported in recipes"
+            )))
+        }
         ElementKind::Text { text } => {
             t.insert("kind", Value::from("text"));
             text.validate_recipe_text(path)?;

@@ -587,7 +587,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::Transform,
             F::Clip,
         ],
-        R::Text => vec![
+        R::Text | R::PathText => vec![
             F::TextColor,
             F::TextAlpha,
             F::FontSize,
@@ -658,6 +658,14 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
         ],
         R::Custom => vec![F::Visible, F::Opacity, F::Blend, F::Transform, F::Clip],
     };
+    if role == R::PathText {
+        fields.retain(|field| {
+            !matches!(
+                field,
+                F::Rotation | F::TextAnchor | F::TextOffset | F::PlacementAnchor | F::PathEffects
+            )
+        });
+    }
     sort_fields(&mut fields);
     fields
 }
@@ -736,7 +744,7 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
             vec![G::Rectangle]
         }
         R::Polygon | R::ViolinBody | R::Band | R::DensityFill => vec![G::Polygon],
-        R::Text | R::DataLabel | R::StatusLabel => vec![G::Text],
+        R::Text | R::PathText | R::DataLabel | R::StatusLabel => vec![G::Text],
         R::MissingRow => vec![G::Polygon, G::Text],
         R::Significance => vec![G::Path, G::Text],
         R::Image => vec![G::Image],
@@ -1780,13 +1788,12 @@ fn overlay_element_direct_fields(rec: &mut LocalEditRecord, el: &Element) {
     rec.point_size = el.point_radius;
     rec.point_outline.clone_from(&el.point_outline);
     rec.arrow = el.arrow;
-    if !matches!(el.kind, ElementKind::Text { .. }) {
-        rec.rotation = el.rotation;
-    }
-    if let ElementKind::Text { text } = &el.kind {
+    if let Some(text) = el.kind.declared_text() {
         rec.text = Some(text.clone());
         rec.text_style = text.get_style().cloned();
         rec.text_layout = text.get_layout().cloned();
+    } else {
+        rec.rotation = el.rotation;
     }
 }
 
@@ -4479,10 +4486,10 @@ fn validate_authored_element_edit(
             }
             Ok(())
         }
-        (F::Text, V::Clear) if matches!(el.kind, ElementKind::Text { .. }) => Err(Error::Data(
+        (F::Text, V::Clear) if el.kind.declared_text().is_some() => Err(Error::Data(
             "required 'text' content on a Text element cannot be cleared to None".into(),
         )),
-        (F::Text, V::Text(t)) if matches!(el.kind, ElementKind::Text { .. }) => {
+        (F::Text, V::Text(t)) if el.kind.declared_text().is_some() => {
             if !t.is_provided() {
                 return Err(Error::Data(
                     "text replacement requires non-unset display source".into(),
@@ -4875,7 +4882,7 @@ pub(crate) fn apply_authored_element_edit(
             el.id.clone(),
             is_unique_authored_point_owner(layer, el),
             is_unique_authored_line_owner(layer, el),
-            matches!(el.kind, ElementKind::Text { .. }),
+            el.kind.declared_text().is_some(),
             matches!(
                 el.kind,
                 ElementKind::Point { .. } | ElementKind::Markers { .. }
@@ -5147,8 +5154,10 @@ pub(crate) fn apply_authored_element_edit(
         (F::Text, V::Text(t)) if is_text => {
             let has_style = t.get_style().is_some();
             let has_layout = t.get_layout().is_some();
-            if let ElementKind::Text { text } =
-                &mut element_at_path_mut(layer, path).expect("el").kind
+            if let Some(text) = element_at_path_mut(layer, path)
+                .expect("el")
+                .kind
+                .declared_text_mut()
             {
                 text.replace_from(t.clone())?;
             }
@@ -5163,8 +5172,10 @@ pub(crate) fn apply_authored_element_edit(
             });
         }
         (F::TextStyle, V::Clear) if is_text => {
-            if let ElementKind::Text { text } =
-                &mut element_at_path_mut(layer, path).expect("el").kind
+            if let Some(text) = element_at_path_mut(layer, path)
+                .expect("el")
+                .kind
+                .declared_text_mut()
             {
                 text.edit_clear_style();
             }
@@ -5173,8 +5184,10 @@ pub(crate) fn apply_authored_element_edit(
             });
         }
         (F::TextStyle, V::TextStyle(ts)) if is_text => {
-            if let ElementKind::Text { text } =
-                &mut element_at_path_mut(layer, path).expect("el").kind
+            if let Some(text) = element_at_path_mut(layer, path)
+                .expect("el")
+                .kind
+                .declared_text_mut()
             {
                 text.edit_style(ts.clone());
             }
@@ -5183,8 +5196,10 @@ pub(crate) fn apply_authored_element_edit(
             });
         }
         (F::TextLayout, V::Clear) if is_text => {
-            if let ElementKind::Text { text } =
-                &mut element_at_path_mut(layer, path).expect("el").kind
+            if let Some(text) = element_at_path_mut(layer, path)
+                .expect("el")
+                .kind
+                .declared_text_mut()
             {
                 text.edit_clear_layout();
             }
@@ -5193,8 +5208,10 @@ pub(crate) fn apply_authored_element_edit(
             });
         }
         (F::TextLayout, V::TextLayout(tl)) if is_text => {
-            if let ElementKind::Text { text } =
-                &mut element_at_path_mut(layer, path).expect("el").kind
+            if let Some(text) = element_at_path_mut(layer, path)
+                .expect("el")
+                .kind
+                .declared_text_mut()
             {
                 text.edit_layout(tl.clone());
             }

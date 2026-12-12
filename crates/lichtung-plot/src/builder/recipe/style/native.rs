@@ -78,6 +78,9 @@ impl Leaves {
     fn capture(&mut self, step: Step, element: &Element) -> Result<()> {
         self.path.push(step);
         match &element.kind {
+            ElementKind::PathText { .. } => {
+                return Err(invalid("pathtext is not supported in style recipes"))
+            }
             ElementKind::Text { text } => self.text(text)?,
             ElementKind::Group { children } => {
                 for (i, child) in children.iter().enumerate() {

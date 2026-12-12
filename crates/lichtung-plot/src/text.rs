@@ -11,7 +11,7 @@ mod fit;
 mod markup;
 mod metrics;
 pub(crate) mod target;
-pub use metrics::{TextLineMetrics, TextMetrics};
+pub use metrics::{PathTextMetrics, TextLineMetrics, TextMetrics};
 pub use target::TextTarget;
 pub(crate) mod math;
 #[cfg(test)]

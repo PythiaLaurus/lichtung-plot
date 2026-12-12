@@ -615,7 +615,9 @@ key paint count or the number of surviving labels.
 `TextTarget::Element(reference)`, an owned `ElementRef` and `&ElementRef`
 select the same declaration. Use the winning native element registry's
 birth identity, occurrence and original member spans. A text leaf includes
-an authored `Element::text` inside a group. A layer is shorthand only for
+an authored `Element::text` inside a group and a [rigid path label](05_LAYOUT_SYSTEM.md#rigid-path-labels).
+The `PathText` leaf owns its frozen station and text command; its guide
+does not create observations or a second pick owner. A layer is shorthand only for
 one text declaration; even a hidden sibling counts. Never infer identity
 from draw order, name, spelling, position or an extracted fragment.
 Foreign, removed or reattached declarations and non-text targets fail.

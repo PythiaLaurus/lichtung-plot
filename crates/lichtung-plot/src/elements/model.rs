@@ -44,6 +44,8 @@ pub enum ElementRole {
     Polygon,
     /// Explicit author text declaration.
     Text,
+    /// Rigid text positioned along an explicit carrier.
+    PathText,
     /// Local image asset or scientific pixel grid declaration.
     Image,
     /// Preparation-time custom builder declaration (`Element::custom`).
@@ -120,6 +122,7 @@ impl ElementRole {
             Self::Rectangle => "rectangle",
             Self::Polygon => "polygon",
             Self::Text => "text",
+            Self::PathText => "path_text",
             Self::Image => "image",
             Self::Custom => "custom",
             Self::Band => "band",
@@ -166,6 +169,7 @@ impl ElementRole {
             "rectangle" => Self::Rectangle,
             "polygon" => Self::Polygon,
             "text" => Self::Text,
+            "path_text" => Self::PathText,
             "image" => Self::Image,
             "custom" => Self::Custom,
             "band" => Self::Band,

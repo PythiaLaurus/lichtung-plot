@@ -47,6 +47,72 @@ impl TextLineMetrics {
     }
 }
 
+/// Frozen position of one rigid label on its directed offset baseline.
+/// Stations increase in the chosen travel direction even when upright
+/// reading flips the text. All distances are CSS pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PathTextMetrics {
+    pub(crate) part: usize,
+    pub(crate) length: f64,
+    pub(crate) closed: bool,
+    pub(crate) interval: (f64, f64),
+    pub(crate) samples: [(f64, f64); 3],
+    pub(crate) tangent: (f64, f64),
+    pub(crate) flipped: bool,
+}
+
+// Only finite measurements from validated page geometry enter a plan.
+impl Eq for PathTextMetrics {}
+
+impl PathTextMetrics {
+    // Guide samples share the command pivot so that nested translations
+    // and composition move the guide and the paint together.
+    fn translated(mut self, dx: f64, dy: f64) -> Self {
+        for (x, y) in &mut self.samples {
+            *x += dx;
+            *y += dy;
+        }
+        self
+    }
+
+    /// Selected zero-based contour in the original path.
+    pub const fn part(&self) -> usize {
+        self.part
+    }
+
+    /// Length of this continuous offset part.
+    pub const fn length(&self) -> f64 {
+        self.length
+    }
+
+    /// Whether the part has a closing edge or seam.
+    pub const fn is_closed(&self) -> bool {
+        self.closed
+    }
+
+    /// Occupied station interval, unwrapped across a closed seam.
+    pub const fn interval(&self) -> (f64, f64) {
+        self.interval
+    }
+
+    /// Page points on the guide at the start, middle and end stations.
+    /// These are samples, not a polyline. The rigid pen baseline is on
+    /// [`TextLineMetrics::page_baseline`].
+    pub const fn page_samples(&self) -> [(f64, f64); 3] {
+        self.samples
+    }
+
+    /// Unit direction of travel at the middle station, before upright reading.
+    pub const fn tangent(&self) -> (f64, f64) {
+        self.tangent
+    }
+
+    /// Whether upright reading reversed the rigid unit.
+    pub const fn is_flipped(&self) -> bool {
+        self.flipped
+    }
+}
+
 /// Local geometry of the selected display, after wrapping, fit and abbreviation.
 /// CSS pixels, x right and y down, relative to the top left of the aligned block
 /// before anchoring, rotation, placement offsets or clipping. Alignment uses
@@ -66,9 +132,15 @@ pub struct TextMetrics {
     page_logical: Option<Rect>,
     page_ink: Option<Rect>,
     visible: Option<Rect>,
+    path: Option<PathTextMetrics>,
 }
 
 impl TextMetrics {
+    /// Path stations and page geometry for a placed path label only.
+    pub const fn path(&self) -> Option<&PathTextMetrics> {
+        self.path.as_ref()
+    }
+
     /// Selected lines in top-to-bottom order.
     pub fn lines(&self) -> &[TextLineMetrics] {
         &self.lines
@@ -135,6 +207,7 @@ impl TextMetrics {
             page_logical: None,
             page_ink: None,
             visible: None,
+            path: None,
         })
     }
 
@@ -199,6 +272,7 @@ impl TextMetrics {
             page_logical: None,
             page_ink: None,
             visible: None,
+            path: None,
         })
     }
 }

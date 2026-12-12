@@ -51,6 +51,7 @@ class ElementRole(_Enum):
     RECTANGLE = "rectangle"
     POLYGON = "polygon"
     TEXT = "text"
+    PATH_TEXT = "path_text"
     IMAGE = "image"
     CUSTOM = "custom"
     BAND = "band"

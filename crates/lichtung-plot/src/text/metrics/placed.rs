@@ -19,6 +19,7 @@ impl TextMetrics {
     ) -> Result<Self> {
         let text = &command.0;
         let mut metrics = Self::from_content(&text.text)?;
+        metrics.path = path_metrics(command, offset);
         let rotation = text.rotation_transform();
         let viewport = scene.viewport()?;
         let mut clip = if text.suppressed {
@@ -116,6 +117,15 @@ impl TextMetrics {
         metrics.visible = ink.visible.map(shift).transpose()?;
         Ok(metrics)
     }
+}
+
+fn path_metrics(
+    command: &CanonicalPlannedText,
+    offset: (f64, f64),
+) -> Option<crate::PathTextMetrics> {
+    let path = command.0.text.path.as_deref()?;
+    let center = command.0.center.value();
+    Some(path.translated(center.x + offset.0, center.y + offset.1))
 }
 
 fn project(rect: Rect, rotation: Affine) -> Result<Rect> {

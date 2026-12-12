@@ -17,6 +17,8 @@ pub(crate) mod model;
 pub(crate) mod ops;
 pub(crate) mod overlay;
 pub(crate) mod path;
+mod path_text;
+pub use path_text::{PathAlign, PathStation, PathText, PathTextGuide};
 pub(crate) mod picking;
 pub(crate) mod picking_scene;
 pub(crate) mod point_labels;

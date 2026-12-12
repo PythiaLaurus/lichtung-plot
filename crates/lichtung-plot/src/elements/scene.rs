@@ -1305,6 +1305,13 @@ pub enum ElementKind {
         /// Complete text value.
         text: Text,
     },
+    /// A single text unit placed along a non-painting path.
+    PathText {
+        /// Complete text value.
+        text: Text,
+        /// Carrier and placement instructions.
+        guide: Box<super::PathTextGuide>,
+    },
     /// Fixed local [`ImageAsset`] placed at an anchor or local viewport.
     ImageAsset {
         /// Retained image bytes.
@@ -1374,6 +1381,22 @@ impl std::fmt::Debug for ClosedElementEnv {
     }
 }
 
+impl ElementKind {
+    pub(crate) fn declared_text(&self) -> Option<&Text> {
+        match self {
+            ElementKind::Text { text } | ElementKind::PathText { text, .. } => Some(text),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn declared_text_mut(&mut self) -> Option<&mut Text> {
+        match self {
+            ElementKind::Text { text } | ElementKind::PathText { text, .. } => Some(text),
+            _ => None,
+        }
+    }
+}
+
 /// An authorable, immutable-when-shared native vector element (`01` / `03` / `03a` / `04`).
 #[derive(Debug, Clone)]
 pub struct Element {
@@ -1404,7 +1427,7 @@ pub struct Element {
 }
 
 impl Element {
-    fn new(kind: ElementKind) -> Self {
+    pub(super) fn new(kind: ElementKind) -> Self {
         Self {
             id: InstanceId::new(),
             name: None,
@@ -1732,6 +1755,7 @@ impl Element {
         visit: &mut impl FnMut(&Text, &str) -> Result<()>,
     ) -> Result<()> {
         match &self.kind {
+            ElementKind::PathText { text, .. } => visit(text, "path text element")?,
             ElementKind::Text { text } => visit(text, "text element")?,
             ElementKind::Group { children } => {
                 for child in children {
@@ -2166,6 +2190,7 @@ impl Element {
             ElementKind::Polygon { .. } => R::Polygon,
             ElementKind::Ribbon { .. } => R::Band,
             ElementKind::Text { .. } => R::Text,
+            ElementKind::PathText { .. } => R::PathText,
             ElementKind::ImageAsset { .. } | ElementKind::PixelImage { .. } => R::Image,
             ElementKind::Group { .. } => R::Group,
             ElementKind::Custom { .. } => R::Custom,
@@ -2191,24 +2216,29 @@ impl Element {
         }
     }
 
-    /// Inspect the vector [`Path2D`] when this is `Element::path`.
+    /// Inspect the vector [`Path2D`] of a path or path label.
     #[must_use]
     pub const fn get_path(&self) -> Option<&Path2D> {
         match &self.kind {
             ElementKind::Path { path } => Some(path),
+            ElementKind::PathText { guide, .. } => Some(&guide.path),
             _ => None,
         }
     }
 
-    /// Return an updated copy with a new vector [`Path2D`] (valid on `Element::path`).
+    /// Return an updated copy with a new vector [`Path2D`] for a path or path label.
     pub fn with_path(mut self, path: Path2D) -> Result<Self> {
         match &mut self.kind {
+            ElementKind::PathText { guide, .. } => {
+                guide.path = path;
+                Ok(self)
+            }
             ElementKind::Path { path: slot } => {
                 *slot = path;
                 Ok(self)
             }
             _ => Err(Error::Data(
-                "with_path() is only valid on Element::path declarations".into(),
+                "with_path() is only valid on path and pathtext declarations".into(),
             )),
         }
     }
@@ -2862,6 +2892,10 @@ fn kind_eq(a: &ElementKind, b: &ElementKind) -> bool {
                 upper: u2,
             },
         ) => opt_vec_eq(x1, x2) && opt_vec_eq(l1, l2) && opt_vec_eq(u1, u2),
+        (
+            ElementKind::PathText { text: a, guide: g },
+            ElementKind::PathText { text: b, guide: h },
+        ) => a == b && g == h,
         (ElementKind::Text { text: t1 }, ElementKind::Text { text: t2 }) => t1 == t2,
         (
             ElementKind::ImageAsset {
