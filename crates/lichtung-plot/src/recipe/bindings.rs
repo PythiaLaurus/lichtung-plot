@@ -182,6 +182,7 @@ enum Object<'a> {
         fields: Vec<BindingField<'a>>,
     },
     Members(Vec<(RawKey, BindingObject<'a>)>),
+    Indexed(Vec<BindingObject<'a>>),
     Sequence {
         rows: usize,
         vector: BindingObject<'a>,
@@ -576,6 +577,39 @@ impl BindingInput for &crate::FormulaBox {
     }
 }
 
+fn formula_boxes(values: &[crate::FormulaBox]) -> BindingObject<'_> {
+    BindingObject::indexed(
+        values
+            .iter()
+            .map(|value| BindingObject::deferred(move || value.binding_object()))
+            .collect(),
+    )
+}
+
+impl BindingInput for &[crate::FormulaBox] {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(formula_boxes(self))
+    }
+}
+
+impl<const N: usize> BindingInput for &[crate::FormulaBox; N] {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(formula_boxes(self.as_slice()))
+    }
+}
+
+impl BindingInput for Vec<crate::FormulaBox> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(formula_boxes(self))
+    }
+}
+
+impl BindingInput for &Vec<crate::FormulaBox> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(formula_boxes(self))
+    }
+}
+
 impl BindingObject<'_> {
     /// Supply an already measured, sealed inline graphic.
     pub fn formula_box(value: crate::FormulaBox) -> Self {
@@ -760,6 +794,11 @@ impl<'a> BindingObject<'a> {
         Self(Rc::new(Object::Members(fields)))
     }
 
+    /// Ordered independent inputs, without a shared row axis or invented keys.
+    pub fn indexed(values: Vec<Self>) -> Self {
+        Self(Rc::new(Object::Indexed(values)))
+    }
+
     /// An untyped host sequence can denote a vector of complete keys or a
     /// rectangle. Only the actually declared role adopts either interpretation.
     pub fn sequence(rows: usize, vector: Self, rectangle: Self) -> Self {
@@ -885,6 +924,7 @@ impl<'a> BindingObject<'a> {
             Object::Rgba8 { width, height, .. } => Ok(vec![*height, *width, 4]),
             Object::Table { rows, fields } => Ok(vec![*rows, fields.len()]),
             Object::Members(_) | Object::Content(_) | Object::FormulaBox(_) => Ok(Vec::new()),
+            Object::Indexed(values) => Ok(vec![values.len()]),
             Object::Sequence { rows, .. } => Ok(vec![*rows]),
             Object::Deferred { .. } => unreachable!("resolved input"),
         }
@@ -923,6 +963,19 @@ impl<'a> BindingObject<'a> {
         }
         match self.object()? {
             Object::Table { rows, fields } => select_table(*rows, fields, selector),
+            Object::Indexed(values) => {
+                let BindingSelector::Index(index) = selector else {
+                    return Err(invalid("ordered inputs require one index"));
+                };
+                let slot = position(*index, values.len())?;
+                Ok(Selection {
+                    value: values[slot].clone(),
+                    source_shape: vec![values.len()],
+                    keys: None,
+                    names: None,
+                    positions: Some(vec![slot]),
+                })
+            }
             Object::Members(members) => select_members(members, selector),
             Object::Sequence { rectangle, .. } => rectangle.select(selector),
             _ => Err(invalid(

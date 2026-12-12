@@ -154,6 +154,30 @@ fn binding_owns_the_whole_box_and_uses_the_actual_nested_selector() -> Result<()
 }
 
 #[test]
+fn ordered_boxes_keep_the_signed_selector_when_the_collection_changes() -> Result<()> {
+    let boxes = [measured(12.)?, measured(34.)?];
+    let title = Text::runs(vec![TextRun::formula(boxes[0].clone())]);
+    let mut recipe = Plot::drawing().title(title).get_recipe()?;
+    let role = "plot.title.runs[0].formula";
+    recipe.set_selector(role, BindingSelector::index(-1))?;
+    let RecipeFigure::Drawing(plot) = recipe.build_with([("formula", &boxes)])? else {
+        panic!()
+    };
+    assert_eq!(
+        plot.get_title().unwrap().parts()[0].get_formula(),
+        Some(&boxes[1])
+    );
+    let current = plot.get_recipe()?;
+    assert_eq!(
+        current.bindings()[0].requirements()[0].selector(),
+        &BindingSelector::index(-1)
+    );
+    current.check_with([("formula", &boxes[..1])])?;
+    assert!(current.check_with([("formula", &boxes[..0])]).is_err());
+    Ok(())
+}
+
+#[test]
 fn style_matches_only_the_formula_role_without_loading_its_input() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("style.toml");
