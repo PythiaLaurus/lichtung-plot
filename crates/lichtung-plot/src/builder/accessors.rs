@@ -24,16 +24,44 @@ use crate::{
     NumericFormat,
 };
 
-fn require_literal_element(element: &crate::Element) -> crate::Result<()> {
-    use crate::elements::scene::ElementKind;
-    match &element.kind {
-        ElementKind::Text { text } => text.require_literal("text element")?,
-        ElementKind::Group { children } => {
-            for child in children {
-                require_literal_element(child)?;
+// The literal consumer validates a non-literal tree before refusing it. Keep
+// that refusal until the rest of the declarations have been checked. Literal
+// values and subsequent slots go directly through structural validation.
+impl crate::Text {
+    pub(crate) fn validate_display_slot(
+        &self,
+        role: &str,
+        unsupported: &mut Option<Error>,
+    ) -> crate::Result<()> {
+        if unsupported.is_none() {
+            match self.require_literal(role) {
+                Ok(()) => {}
+                Err(Error::Data(d))
+                    if matches!(d.kind(), crate::errors::DiagnosticKind::Message) =>
+                {
+                    *unsupported = Some(Error::Data(d));
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
             }
         }
-        ElementKind::Markers { symbol, .. } => require_literal_element(symbol)?,
+        self.validate_content(role)
+    }
+}
+
+fn visit_element_text(
+    element: &crate::Element,
+    visit: &mut impl FnMut(&crate::Text, &str) -> crate::Result<()>,
+) -> crate::Result<()> {
+    use crate::elements::scene::ElementKind;
+    match &element.kind {
+        ElementKind::Text { text } => visit(text, "text element")?,
+        ElementKind::Group { children } => {
+            for child in children {
+                visit_element_text(child, visit)?;
+            }
+        }
+        ElementKind::Markers { symbol, .. } => visit_element_text(symbol, visit)?,
         _ => {}
     }
     Ok(())
@@ -1645,12 +1673,6 @@ impl PlotDescription {
         self.subtitle.provided().map(crate::Text::as_str)
     }
 
-    /// The chart caption, if any.
-    #[must_use]
-    pub(crate) fn caption_text(&self) -> Option<&str> {
-        self.payload.caption.provided().map(crate::Text::as_str)
-    }
-
     pub(crate) fn prose(&self) -> [Option<&crate::Text>; 3] {
         [&self.title, &self.subtitle, &self.payload.caption].map(crate::Text::provided)
     }
@@ -1675,6 +1697,23 @@ impl PlotDescription {
     }
 
     pub(super) fn require_literal_text(&self) -> Result<(), Error> {
+        let mut unsupported = None;
+        self.visit_display_text(|text, role| text.validate_display_slot(role, &mut unsupported))?;
+        unsupported.map_or(Ok(()), Err)
+    }
+
+    pub(crate) fn validate_display_text(&self) -> Result<(), Error> {
+        self.require_literal_text()
+    }
+
+    pub(crate) fn validate_text_structure(&self) -> Result<(), Error> {
+        self.visit_display_text(crate::Text::validate_content)
+    }
+
+    fn visit_display_text(
+        &self,
+        mut visit: impl FnMut(&crate::Text, &str) -> crate::Result<()>,
+    ) -> Result<(), Error> {
         let payload = &self.payload;
         for (value, role) in [
             (&self.title, "plot title"),
@@ -1687,80 +1726,59 @@ impl PlotDescription {
             (&payload.point_size_label, "point-size guide title"),
             (&payload.line_width_label, "line-width guide title"),
         ] {
-            value.require_literal(role)?;
+            if value.is_provided() {
+                visit(value, role)?;
+            }
         }
-        for options in payload
+        for (options, role) in payload
             .secondary_axes
             .iter()
-            .map(crate::coordinates::SecondaryAxis::get_options)
-            .chain(payload.floating_axes.iter().map(|a| &a.options))
-            .chain(payload.local_axis_overrides.iter().map(|(_, _, a)| a))
+            .map(|a| (a.get_options(), "secondary axis title"))
+            .chain(
+                payload
+                    .floating_axes
+                    .iter()
+                    .map(|a| (&a.options, "floating axis title")),
+            )
+            .chain(
+                payload
+                    .local_axis_overrides
+                    .iter()
+                    .map(|(_, _, a)| (a, "panel axis title")),
+            )
         {
             if let Some(text) = &options.label {
-                text.require_literal("axis title")?;
+                visit(text, role)?;
             }
         }
         for layer in &payload.point_layers {
-            layer
-                .legend_label
-                .require_literal("point layer legend label")?;
+            if let Some(text) = layer.legend_content() {
+                visit(text, "point layer legend label")?;
+            }
         }
         for annotation in &payload.panel_text_annotations {
-            annotation.get_text().require_literal("panel text")?;
+            visit(annotation.get_text(), "panel text")?;
         }
         for annotation in &payload.heatmap_null_row_annotations {
-            annotation
-                .get_text()
-                .require_literal("heatmap fully-null row annotation")?;
+            visit(annotation.get_text(), "heatmap fully-null row annotation")?;
         }
         if let Some(labels) = &payload.waterfall_labels {
-            for name in labels.contents() {
-                name.require_literal("waterfall label")?;
-            }
+            visit(labels.get_base(), "waterfall base label")?;
+            visit(labels.get_terminal(), "waterfall terminal label")?;
         }
         for entry in &payload.added_layers {
             if let crate::elements::LayerKey::Label(text) = entry.content.layer_key() {
-                text.require_literal("layer key")?;
+                visit(text, "layer key")?;
             }
             if let Some(layer) = entry.as_authored() {
                 for element in &layer.elements {
-                    require_literal_element(element)?;
+                    visit_element_text(element, &mut visit)?;
                 }
             }
         }
         for edit in payload.element_overrides.values() {
             if let Some(text) = &edit.text {
-                text.require_literal("element text edit")?;
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn validate_display_text(&self) -> Result<(), Error> {
-        self.require_literal_text()?;
-        for (source, role) in [
-            (self.title_text(), "plot title"),
-            (self.subtitle_text(), "plot subtitle"),
-            (self.caption_text(), "plot caption"),
-            (
-                self.payload.x_label.provided().map(crate::Text::as_str),
-                "x-axis title",
-            ),
-            (
-                self.payload.y_label.provided().map(crate::Text::as_str),
-                "y-axis title",
-            ),
-            (self.color_label_text(), "color guide title"),
-            (
-                self.payload
-                    .raincloud_hue_label
-                    .provided()
-                    .map(crate::Text::as_str),
-                "raincloud hue guide title",
-            ),
-        ] {
-            if let Some(source) = source {
-                crate::text::validate_for(source, role)?;
+                visit(text, "element text edit")?;
             }
         }
         Ok(())

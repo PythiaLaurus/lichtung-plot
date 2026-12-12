@@ -363,6 +363,70 @@ fn real_owner_slots_retain_trees_and_refuse_lossy_string_consumers() -> Result<(
 }
 
 #[test]
+fn owner_diagnostics_keep_the_slot_run_path_and_formula_span() -> Result<()> {
+    fn check(error: &Error, role: &str) {
+        let diagnostic = error.diagnostic().unwrap();
+        let DiagnosticKind::Parse { span, .. } = diagnostic.kind() else {
+            panic!("expected a formula parse error, got {error}");
+        };
+        assert_eq!(
+            (span.start(), span.end(), span.line(), span.column()),
+            (3, 7, 1, 3)
+        );
+        assert_eq!(diagnostic.context().span(), Some(*span));
+        assert!(diagnostic.message().contains(role), "{error}");
+        assert!(diagnostic.message().contains("text run [1, 1]"), "{error}");
+        if role.starts_with("canvas ") {
+            assert!(diagnostic.message().contains("canvas prose"), "{error}");
+        }
+    }
+
+    let bad = Text::runs(vec![
+        "a".into(),
+        TextRun::span(vec!["b".into(), TextRun::Math(r"α+\bad".into())]).alt_text("description"),
+    ]);
+    let valid = Text::math("x_2");
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [1., 0.]),
+    );
+    let canvas = Canvas::grid(1, 1)?.panel(0, 0, plot.clone())?;
+    for (owner, role) in [
+        (canvas.clone().title(bad.clone()), "canvas title"),
+        (canvas.clone().subtitle(bad.clone()), "canvas subtitle"),
+        (canvas.clone().caption(bad.clone()), "canvas caption"),
+        (
+            canvas
+                .title(valid.clone())
+                .subtitle(valid.clone())
+                .caption(bad.clone()),
+            "canvas caption",
+        ),
+    ] {
+        check(&owner.preflight().unwrap_err(), role);
+        check(&owner.get_recipe().unwrap_err(), role);
+    }
+
+    let panel = plot
+        .clone()
+        .title(valid.clone())
+        .caption(valid.clone())
+        .y_label(bad);
+    check(&panel.preflight().unwrap_err(), "y-axis title");
+    check(&panel.get_recipe().unwrap_err(), "y-axis title");
+    let nested = Canvas::grid(1, 1)?
+        .panel(0, 0, panel.clone())?
+        .title(valid.clone());
+    check(&nested.preflight().unwrap_err(), "y-axis title");
+    check(&nested.get_recipe().unwrap_err(), "y-axis title");
+    let siblings = Canvas::grid(1, 2)?
+        .panel(0, 0, plot.title(valid))?
+        .panel(0, 1, panel)?;
+    check(&siblings.preflight().unwrap_err(), "y-axis title");
+    Ok(())
+}
+
+#[test]
 fn html_paragraphs_separate_neighbours_and_map_breaks_to_actual_tags() -> Result<()> {
     for syntax in [TextSyntax::Html, TextSyntax::Markdown] {
         for (source, expected) in [

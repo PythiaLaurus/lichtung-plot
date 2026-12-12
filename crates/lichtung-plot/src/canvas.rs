@@ -1513,22 +1513,56 @@ impl Canvas {
         self.save_with_operation(path, options, operation)
     }
 
-    fn require_literal_text(&self) -> Result<(), Error> {
-        for text in self.prose().into_iter().flatten() {
-            text.require_literal("canvas prose")?;
+    fn validate_canvas_text(&self) -> Result<(), Error> {
+        let mut unsupported = None;
+        for (text, role) in self.prose().into_iter().zip([
+            "canvas prose: canvas title",
+            "canvas prose: canvas subtitle",
+            "canvas prose: canvas caption",
+        ]) {
+            if let Some(text) = text {
+                text.validate_display_slot(role, &mut unsupported)?;
+            }
         }
-        for header in self
-            .column_headers
-            .iter()
-            .chain(&self.row_headers)
-            .chain(&self.row_titles)
-        {
-            header.text.require_literal("canvas header")?;
+        // Headers and text panels checked their trees on insertion.
+        if let Some(error) = unsupported {
+            return Err(error);
+        }
+        for (headers, role) in [
+            (&self.column_headers, "canvas column header"),
+            (&self.row_headers, "canvas row header"),
+            (&self.row_titles, "canvas row title"),
+        ] {
+            for header in headers {
+                header.text.require_literal(role)?;
+            }
         }
         for panel in self.placements.texts().flatten() {
             panel.require_literal_text()?;
         }
         Ok(())
+    }
+
+    // A string-only consumer can stop before child configuration is reached.
+    // Check just the remaining declarations, preserving typed errors as-is.
+    fn prefer_text_diagnostic<'a>(
+        error: Error,
+        remaining: impl Iterator<Item = &'a crate::builder::PlotDescription>,
+    ) -> Error {
+        if matches!(&error, Error::Data(d) if matches!(d.kind(), crate::errors::DiagnosticKind::Message))
+        {
+            for plot in remaining {
+                if let Err(problem) = plot.validate_text_structure() {
+                    return problem;
+                }
+            }
+        }
+        error
+    }
+
+    fn require_literal_text(&self) -> Result<(), Error> {
+        self.validate_canvas_text()
+            .map_err(|error| Self::prefer_text_diagnostic(error, self.placements.plots().flatten()))
     }
 
     fn validate_structure(&self) -> Result<Vec<Vec<usize>>, Error> {
@@ -1538,24 +1572,17 @@ impl Canvas {
         } else {
             Vec::new()
         };
-        for source in [
-            self.title.provided().map(crate::Text::as_str),
-            self.subtitle.provided().map(crate::Text::as_str),
-            self.caption.provided().map(crate::Text::as_str),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            crate::text::validate_for(source, "canvas prose")?;
-        }
         if self.placements.slots().next().is_none() {
             return Err(Error::Data(
                 "canvas requires at least one configured panel or reservation".into(),
             ));
         }
-        for plot in self.placements.plots().flatten() {
+        let mut plots = self.placements.plots().flatten();
+        while let Some(plot) = plots.next() {
             let kind = plot.kind();
-            plot.validate_configuration(kind)?;
+            if let Err(error) = plot.validate_configuration(kind) {
+                return Err(Self::prefer_text_diagnostic(error, plots));
+            }
             crate::layout::interior::CompositionChildPolicy::Canvas.validate_child(plot)?;
             if self.legend_policy == CanvasLegendPolicy::Shared
                 && matches!(
