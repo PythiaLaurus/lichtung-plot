@@ -174,13 +174,16 @@ fn empty_projection_is_not_a_column_template() -> Result<()> {
 
 #[test]
 fn template_row_edits_use_the_same_source_row_for_preparation_and_capture() -> Result<()> {
-    use lichtung_plot::data::SourceRows;
-    let layer = Layer::new([Element::text("")])
-        .transform(Transform2D::figure_px())?
-        .x(NumericValues::new("x", [90., 230.]))?
-        .y(NumericValues::new("y", [60., 110.]))?
-        .source_rows(SourceRows::new([23, 11])?)?
-        .text(CategoryValues::new("label", ["old", "$x_2$"])?)?;
+    use lichtung_plot::{data::SourceRows, plots::LabelEndpoints};
+    let visibility = TextVisibility::every(2, 0, LabelEndpoints::None)?;
+    let layer = Layer::new([Element::text(
+        Text::new("").layout(TextLayout::default().visibility(visibility)),
+    )])
+    .transform(Transform2D::figure_px())?
+    .x(NumericValues::new("x", [90., 170., 230.]))?
+    .y(NumericValues::new("y", [60., 90., 110.]))?
+    .source_rows(SourceRows::new([23, 17, 11])?)?
+    .text(CategoryValues::new("label", ["old", "skipped", "$x_2$"])?)?;
     let drawing = Plot::drawing().size(320, 180).add(layer)?;
     let root = drawing.element_ref(ElementQuery::root())?;
     let reference = drawing.element_ref(ElementQuery::children(&root).role(ElementRole::Text))?;
@@ -189,7 +192,7 @@ fn template_row_edits_use_the_same_source_row_for_preparation_and_capture() -> R
     let frame = drawing.render_for_picking()?;
     let display = svg(frame.output())?;
     assert_ratio(frame.output(), "row")?;
-    assert!(display.contains("$x_2$") && !display.contains("old"));
+    assert!(display.contains("$x_2$") && !display.contains("old") && !display.contains("skipped"));
     let piece = frame.output().drawn_element(&first)?;
     let out = Plot::drawing().size(320, 180).add(piece)?.render()?;
     assert_ratio(&out, "row")?;
@@ -198,6 +201,50 @@ fn template_row_edits_use_the_same_source_row_for_preparation_and_capture() -> R
         .elements()
         .iter()
         .any(|el| el.reference() == Some(&first)));
+    Ok(())
+}
+
+#[test]
+fn plot_uses_selected_axes_and_excludes_hidden_inline_families() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{DataCoordinate, DataPosition},
+        text::TextOrientation,
+    };
+    let point = |y| -> Result<_> {
+        Ok(DataPosition::new(
+            DataCoordinate::numeric(2.)?,
+            DataCoordinate::numeric(y)?,
+        ))
+    };
+    let layout =
+        TextLayout::default().orientation(TextOrientation::data_direction(point(1.)?, point(3.)?));
+    let projected =
+        Element::text(ratio("on axes").layout(layout)).at((2., 2.), Transform2D::data())?;
+    let hidden = Text::runs(vec![TextRun::from("unused").style(
+        TextRunStyle::default().family(FontStack::new([FontFamily::named(
+            "Missing hidden inline family",
+        )?])?),
+    )])
+    .layout(TextLayout::default().visibility(TextVisibility::hidden()));
+    let out = Plot::scatter(
+        NumericValues::new("x", [1., 3.]),
+        NumericValues::new("y", [1., 3.]),
+    )
+    .size(420, 300)
+    .add(Element::group([projected, label(hidden)?]))?
+    .render()?;
+    assert_ratio(&out, "on axes")?;
+    let display = svg(&out)?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let run = doc
+        .descendants()
+        .find(|n| n.has_tag_name("text") && n.text() == Some("Ratio "))
+        .unwrap();
+    assert!(run
+        .attribute("transform")
+        .unwrap()
+        .starts_with("rotate(-90,"));
+    assert!(!display.contains("unused"));
     Ok(())
 }
 

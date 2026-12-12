@@ -120,29 +120,23 @@ fn measure(
     };
     let width = frame.figure_width.max(200.);
     let owner = "authored element text";
-    let plan = fit::measured(
-        if let Some(label) = column.filter(|_| is_text_template(text)) {
-            fit::text(
-                request,
-                label,
-                appearance,
-                width,
-                alignment.into(),
-                owner,
-                scope,
-            )
-        } else {
-            fit::single_authored(
-                request,
-                text,
-                appearance,
-                width,
-                alignment.into(),
-                owner,
-                scope,
-            )
-        },
-    )
+    // A replacement for one column label is still a member of the same
+    // visibility and fit group, even when it brings its own inline tree.
+    if column.is_none() {
+        appearance.require_single()?;
+    }
+    let authored = request.authored(text, appearance)?;
+    let (bound, display) = authored.bind(request);
+    let source = column.filter(|_| is_text_template(text)).unwrap_or(display);
+    let plan = fit::measured(fit::text(
+        &bound,
+        source,
+        appearance,
+        width,
+        alignment.into(),
+        owner,
+        scope,
+    ))
     .map_err(fit::PlanError::into_error)?;
     if plan.lines.is_empty() {
         return Ok(None);
@@ -210,8 +204,8 @@ pub(super) fn emit(
         return Ok(());
     };
     let eligible = eligible_rows(layer, mask, appearance)?;
-    let mut append = |placed: PlacedText, index: usize| -> Result<()> {
-        if !placed.plan.lines.is_empty() {
+    let mut append = |placed: Option<PlacedText>, index: usize| -> Result<()> {
+        if let Some(placed) = placed.filter(|p| !p.plan.lines.is_empty()) {
             let start = ops.len();
             ops.push(DrawOp::Text {
                 placed,
@@ -222,6 +216,8 @@ pub(super) fn emit(
                     rec.push_range(start, ops.len(), &meta)?;
                 }
             }
+        } else if let Some(rec) = recorder.as_deref_mut() {
+            rec.record_hidden_row(index, layer.source_rows.as_ref().and_then(|r| r.get(index)));
         }
         Ok(())
     };
@@ -247,13 +243,14 @@ pub(super) fn emit(
             unreachable!()
         };
         let Some(placed) = measure(row, text, Some(label), point, frame, request, scope)? else {
+            append(None, idx)?;
             continue;
         };
         if grouped {
             plans.push(placed);
             indices.push(idx);
         } else {
-            append(placed, idx)?;
+            append(Some(placed), idx)?;
         }
     }
     if !plans.is_empty() {
@@ -261,7 +258,7 @@ pub(super) fn emit(
         visibility::apply(&mut plans, &indices, panel, false, scope)
             .map_err(fit::PlanError::into_error)?;
         for (placed, idx) in plans.into_iter().zip(indices) {
-            append(placed, idx)?;
+            append(Some(placed), idx)?;
         }
     }
     Ok(())

@@ -375,13 +375,20 @@ fn finish_selected_interior(
                 _ => Vec::new(),
             };
         for (sub_path, sub_proj) in sub_panels {
+            let mut sub_layout = crate::layout::Layout::envelope(sub_proj.panel_box());
+            sub_layout.projection = sub_proj;
+            let sub_request = request.with_text_projection(
+                context.registered,
+                &sub_layout,
+                context.assignment.local.dimensions,
+            );
             if let Some(part) = elements_draw::AuthoredElementsSnapshot::measure(
                 source,
                 Some(context),
-                &sub_proj,
+                &sub_layout.projection,
                 (root_w, root_h),
                 &context.registered.appearance,
-                request,
+                &sub_request,
                 context.fit_scope,
                 context
                     .registered
@@ -411,13 +418,20 @@ fn finish_selected_interior(
             )?)
         }
     } else {
+        // Authored data directions need the selected axes, even when the
+        // request entered through a probe with a provisional projection.
+        let panel_request = request.with_text_projection(
+            context.registered,
+            &result.layout,
+            context.assignment.local.dimensions,
+        );
         elements_draw::AuthoredElementsSnapshot::measure(
             source,
             Some(context),
             &result.layout.projection,
             (root_w, root_h),
             &context.registered.appearance,
-            request,
+            &panel_request,
             context.fit_scope,
             context
                 .registered
