@@ -150,8 +150,9 @@ for line in title.lines:
         (x0, y0), (x1, y1) = line.page_baseline
 ```
 
-副标题和图注分别用 `subtitle()` 和 `caption()`。这三个目标只看根 Plot 或 Canvas，
-包括分面图自身的标题。根上缺少该角色时，Python 抛出 `DataError`，即使子面板有同类文字。
+副标题和图注分别用 `subtitle()` 和 `caption()`。这三个目标默认选择根 Plot 或 Canvas。
+分面图的标题属于整张图。所选对象缺少相应文字时，Python 抛出 `DataError`，
+即使其他面板有同类文字。
 
 页坐标以输出左上角为原点，向右、向下递增，单位为 CSS 像素，与导出分辨率无关。
 `page_baseline` 从落笔起点延伸到行进终点，计入末尾空格。`page_logical_bounds`
@@ -162,6 +163,39 @@ Rust 用同名方法读取这些值。
 完全裁掉的文字保留各行及基线，但没有可见范围。空白行可以有逻辑框而没有墨迹。
 隐藏文字的 `is_hidden` 为真，没有行和页上范围。独立 `measure()` 返回相同的
 `TextMetrics` 类型，所有页坐标字段均为 `None`。
+
+### 选择 Canvas 表头和面板文字
+
+传入 `panel=` 可查询子图的 `title()`、`subtitle()` 和 `caption()`。
+下例中 `root.panel("data")` 与 `root.panel(0, 0)` 指向同一子图。
+说明面板跨两格，查询时用左上角锚点 `(1, 1)`。
+
+```python
+from lichtung_plot import Canvas, scatter
+from lichtung_plot.layout import PanelPath, TextPanel
+from lichtung_plot.text import TextTarget
+
+plot = scatter(x=[1, 2], y=[3, 4]).title("Readings")
+canvas = Canvas.grid(2, 3).panel(0, 0, plot).name_panel(0, 0, "data")
+canvas.panel(1, 1, TextPanel("Notes", "Two readings"), column_span=2)
+canvas.column_header(1, 2, "Details").row_header(0, 2, "Sample").row_title(1, "Series")
+out = canvas.render()
+
+root = PanelPath.root()
+heading = out.text_metrics(TextTarget.title(), panel=root.panel("data"))
+header = out.text_metrics(TextTarget.column_header(1))
+body = out.text_metrics(TextTarget.text_panel_body(), panel=root.panel(1, 1))
+```
+
+`column_header(start_column)`、`row_header(start_row)` 和 `row_title(row)`
+分别与 `get_column_header`、`get_row_header` 和 `get_row_title` 使用相同的零基位置。
+“Details” 从第 1 列起跨两列。第 0 列为空位，第 2 列被覆盖；这两处的 getter
+都返回 `None`，查询度量则抛出 `DataError`。Python 不接受布尔值或负数索引。
+
+`text_panel_title()` 选择“Notes”，`text_panel_body()` 选择整段正文，即使正文换行也只需
+查询一次。Rust 核心、ndarray 和 Polars 都用 `out.text_metrics(TextTarget::column_header(1))?`
+查询列头，用 `out.text_metrics_in(&PanelPath::root().panel(1, 1), TextTarget::text_panel_body())?`
+查询正文。命名子图的路径写作 `PanelPath::root().panel_named("data")`。
 
 ### 按元素和面板定位标签
 

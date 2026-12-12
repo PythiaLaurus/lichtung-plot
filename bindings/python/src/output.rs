@@ -199,7 +199,7 @@ impl PyOutput {
         Ok(Self::with_roots(self.native.clone(), roots))
     }
 
-    /// Read a root role or text element, optionally in one exact panel.
+    /// Read a layout text slot or text element, optionally in one exact panel.
     #[pyo3(signature = (target, *, panel = None))]
     fn text_metrics(
         &self,

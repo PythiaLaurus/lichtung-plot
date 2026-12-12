@@ -287,8 +287,15 @@ baselines are `None`; an empty string still has one line. Group fitting,
 automatic tick angles and data directions require their owning layout.
 
 For the rendered title, use `out.text_metrics(text.TextTarget.title())`.
-`subtitle()` and `caption()` select the other root roles. The returned metrics
-include page coordinates in CSS pixels from the output’s top left. Each line's
+`subtitle()` and `caption()` select the other headings. These targets default
+to the root; pass `panel=PanelPath.root().panel("data")` or a coordinate path
+to select a child Plot. Use `text_panel_title()` and `text_panel_body()` at a
+TextPanel anchor. `column_header(start_column)`, `row_header(start_row)` and
+`row_title(row)` use the same zero-based anchors as the Canvas getters.
+A gap or covered track has no matching header.
+
+The returned metrics include page coordinates in CSS pixels from the
+output’s top left. Each line's
 `page_baseline` is a pair of `(x, y)` tuples. `page_logical_bounds` and
 `page_ink_bounds` precede clipping; `visible_bounds` encloses surviving ink.
 Standalone `Text.measure()` leaves all four fields `None`. See “Placed Text

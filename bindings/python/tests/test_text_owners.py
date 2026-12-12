@@ -5,9 +5,9 @@ import pytest
 import lichtung_plot as lp
 from lichtung_plot.elements import PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation
-from lichtung_plot.layout import TextPanel
+from lichtung_plot.layout import PanelPath, TextPanel
 from lichtung_plot.plots import HeatmapNullRowAnnotation, WaterfallLabels
-from lichtung_plot.text import TextLayout, TextPosition, TextRun
+from lichtung_plot.text import TextLayout, TextPosition, TextRun, TextTarget
 
 
 def scatter():
@@ -70,6 +70,22 @@ def test_header_anchors_and_text_panel():
     with pytest.raises(lp.DataError):
         canvas.panel(1, 1, title=title, body=lp.Text.math(r"\bad"))
     assert canvas.panel(1, 1, title=title, body=body) is canvas
+
+    for target in (TextTarget.column_header, TextTarget.row_header, TextTarget.row_title):
+        with pytest.raises(TypeError):
+            target(True)
+        with pytest.raises(OverflowError):
+            target(-1)
+
+    out = canvas.name_panel(0, 0, "notes").render()
+    assert out.text_metrics(TextTarget.row_title(row=1)).line_count == 1
+    for target in (TextTarget.column_header, TextTarget.row_header):
+        assert out.text_metrics(target(0)).page_ink_bounds is not None
+        with pytest.raises(lp.DataError):
+            out.text_metrics(target(1))
+    notes = PanelPath.root().panel("notes")
+    heading = out.text_metrics(TextTarget.text_panel_title(), panel=notes)
+    assert heading != out.text_metrics(TextTarget.text_panel_body(), panel=notes)
 
 
 def test_native_annotations_and_waterfall_values():

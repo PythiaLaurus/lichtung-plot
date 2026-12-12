@@ -4,7 +4,7 @@ use crate::values::{data::access::PyElementRef, layout_report::PyRect};
 use lichtung_plot::{TextLineMetrics, TextMetrics, TextTarget};
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
 
-/// A root text role or an element reference in a frozen Output.
+/// A layout text slot or an element reference in a frozen Output.
 #[pyclass(
     name = "TextTarget",
     module = "lichtung_plot.text",
@@ -56,6 +56,43 @@ impl PyTextTarget {
     fn caption() -> Self {
         Self {
             native: TextTarget::caption(),
+        }
+    }
+
+    #[staticmethod]
+    fn column_header(
+        #[pyo3(from_py_with = crate::input::numeric_argument)] start_column: usize,
+    ) -> Self {
+        Self {
+            native: TextTarget::column_header(start_column),
+        }
+    }
+
+    #[staticmethod]
+    fn row_header(#[pyo3(from_py_with = crate::input::numeric_argument)] start_row: usize) -> Self {
+        Self {
+            native: TextTarget::row_header(start_row),
+        }
+    }
+
+    #[staticmethod]
+    fn row_title(#[pyo3(from_py_with = crate::input::numeric_argument)] row: usize) -> Self {
+        Self {
+            native: TextTarget::row_title(row),
+        }
+    }
+
+    #[staticmethod]
+    fn text_panel_title() -> Self {
+        Self {
+            native: TextTarget::text_panel_title(),
+        }
+    }
+
+    #[staticmethod]
+    fn text_panel_body() -> Self {
+        Self {
+            native: TextTarget::text_panel_body(),
         }
     }
 }

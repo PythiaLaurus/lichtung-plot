@@ -178,9 +178,10 @@ for line in title.lines:
         (x0, y0), (x1, y1) = line.page_baseline
 ```
 
-Use `subtitle()` or `caption()` for the other two roles. These three targets select
-the root Plot or Canvas, including a faceted Plot's own heading. A missing
-role raises `DataError` in Python, even if a child panel has that role.
+Use `subtitle()` or `caption()` for the other two roles. By default all three
+select the root Plot or Canvas. A faceted Plot owns its headings across all
+facets. If the selected owner has no such role, Python raises `DataError`
+even if another panel has it.
 
 Page coordinates are CSS pixels from the output's top left, increasing
 right and down, independent of export resolution. `page_baseline` runs
@@ -194,6 +195,42 @@ Fully clipped text retains its lines and baselines but has no visible bounds.
 Whitespace can have logical bounds without ink. Hidden text has `is_hidden`
 set, no lines and no page bounds. Standalone `measure()` returns the same
 `TextMetrics` type with all page fields set to `None`.
+
+### Selecting Canvas headers and panel text
+
+Pass `panel=` to read a child Plot's `title()`, `subtitle()` or `caption()`.
+In this example, `root.panel("data")` and `root.panel(0, 0)` select the same
+Plot. The notes occupy two cells; use their top-left anchor `(1, 1)`.
+
+```python
+from lichtung_plot import Canvas, scatter
+from lichtung_plot.layout import PanelPath, TextPanel
+from lichtung_plot.text import TextTarget
+
+plot = scatter(x=[1, 2], y=[3, 4]).title("Readings")
+canvas = Canvas.grid(2, 3).panel(0, 0, plot).name_panel(0, 0, "data")
+canvas.panel(1, 1, TextPanel("Notes", "Two readings"), column_span=2)
+canvas.column_header(1, 2, "Details").row_header(0, 2, "Sample").row_title(1, "Series")
+out = canvas.render()
+
+root = PanelPath.root()
+heading = out.text_metrics(TextTarget.title(), panel=root.panel("data"))
+header = out.text_metrics(TextTarget.column_header(1))
+body = out.text_metrics(TextTarget.text_panel_body(), panel=root.panel(1, 1))
+```
+
+`column_header(start_column)`, `row_header(start_row)` and `row_title(row)`
+use the same zero-based positions as `get_column_header`, `get_row_header`
+and `get_row_title`. The “Details” header starts at column 1. Column 0 is
+a gap and column 2 is covered: the getter returns `None` for either and
+the metrics query raises `DataError`. Python rejects booleans and negative
+indices.
+
+Use `text_panel_title()` for “Notes” and `text_panel_body()` for its entire
+body, even when it wraps. In Rust, including ndarray and Polars, use
+`out.text_metrics(TextTarget::column_header(1))?` for the header and
+`out.text_metrics_in(&PanelPath::root().panel(1, 1), TextTarget::text_panel_body())?`
+for the body. Use `PanelPath::root().panel_named("data")` for the named Plot.
 
 ### Locating a label by element and panel
 
