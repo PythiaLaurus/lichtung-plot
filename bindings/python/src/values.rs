@@ -45,7 +45,7 @@ struct Omitted;
 
 static OMITTED: PyOnceLock<Py<Omitted>> = PyOnceLock::new();
 
-fn omitted() -> Py<PyAny> {
+pub(crate) fn omitted() -> Py<PyAny> {
     Python::attach(|py| {
         OMITTED
             .get(py)

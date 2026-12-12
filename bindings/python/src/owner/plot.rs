@@ -1509,7 +1509,7 @@ owner_api! {
         })
     }
 
-    #[pyo3(signature = (content, *, facet=None, target=None, split=None, split_row=None, split_column=None, source_view=None, x_axis=None, y_axis=None, order=None, before=None, after=None, domain=None, key=None, clip=None, name=None))]
+    #[pyo3(signature = (content, *, facet=None, target=None, split=None, split_row=None, split_column=None, source_view=None, x_axis=None, y_axis=None, order=None, before=None, after=None, domain=None, key=values::omitted(), clip=None, name=None))]
     #[expect(
         clippy::too_many_arguments,
         reason = "public Plot.add targeting and overlay keyword bundle"
@@ -1529,11 +1529,12 @@ owner_api! {
         before: Option<&Bound<'_, PyAny>>,
         after: Option<&Bound<'_, PyAny>>,
         domain: Option<&str>,
-        key: Option<&Bound<'_, PyAny>>,
+        key: Py<PyAny>,
         clip: Option<&Bound<'_, PyAny>>,
         name: Option<String>,
     ) -> PyResult<()> {
         let py = slf.py();
+        let key = values::object_model::attachment_key(&key.into_bound(py))?;
         let mut layer_inputs: Option<crate::input::InputRoots> = None;
         let (snapshot, roots): (core::elements::ElementSnapshot, CallbackRoots) = if let Ok(drawn) =
             content.extract::<PyRef<'_, values::object_model::PyDrawnElement>>()
@@ -1567,36 +1568,36 @@ owner_api! {
             || domain.is_some()
             || key.is_some()
             || clip.is_some();
-        let frozen_layer = match &snapshot {
-            core::elements::ElementSnapshot::Layer(layer) => Some(layer),
-            _ => None,
-        };
-        let overlay = if has_overlay_opts {
-            Some(values::object_model::build_overlay_options(
-                facet,
-                target,
-                split,
-                split_row,
-                split_column,
-                layer_inputs.as_ref(),
-                1,
-                false,
-                frozen_layer,
-                source_view,
-                x_axis,
-                y_axis,
-                order,
-                before,
-                after,
-                domain,
-                key,
-                clip,
-                name.clone(),
-            )?)
-        } else {
-            None
-        };
         Self::update_added_layer_callback(slf, roots, |native| {
+            let overlay = if has_overlay_opts {
+                let frozen_layer = match &snapshot {
+                    core::elements::ElementSnapshot::Layer(layer) => Some(layer),
+                    _ => None,
+                };
+                Some(values::object_model::build_overlay_options(
+                    facet,
+                    target,
+                    split,
+                    split_row,
+                    split_column,
+                    layer_inputs.as_ref(),
+                    1,
+                    false,
+                    frozen_layer,
+                    source_view,
+                    x_axis,
+                    y_axis,
+                    order,
+                    before,
+                    after,
+                    domain,
+                    key,
+                    clip,
+                    name.clone(),
+                )?)
+            } else {
+                None
+            };
             macro_rules! add_all {
                 ([$($kind:ident),+] $val:expr) => {
                     match $val {
@@ -1617,7 +1618,7 @@ owner_api! {
         })
     }
 
-    #[pyo3(signature = (other, *, facet=None, target=None, split=None, split_row=None, split_column=None, source_view=None, x_axis=None, y_axis=None, order=None, before=None, after=None, domain=None, key=None, clip=None, name=None))]
+    #[pyo3(signature = (other, *, facet=None, target=None, split=None, split_row=None, split_column=None, source_view=None, x_axis=None, y_axis=None, order=None, before=None, after=None, domain=None, key=values::omitted(), clip=None, name=None))]
     #[expect(
         clippy::too_many_arguments,
         reason = "DF16 public Plot.overlay targeting and axis keyword bundle"
@@ -1637,11 +1638,12 @@ owner_api! {
         before: Option<&Bound<'_, PyAny>>,
         after: Option<&Bound<'_, PyAny>>,
         domain: Option<&str>,
-        key: Option<&Bound<'_, PyAny>>,
+        key: Py<PyAny>,
         clip: Option<&Bound<'_, PyAny>>,
         name: Option<String>,
     ) -> PyResult<()> {
         let py = slf.py();
+        let key = values::object_model::attachment_key(&key.into_bound(py))?;
         let (other_native, other_roots, other_inputs) = {
             let borrowed = other.try_borrow()?;
             let (arc, pins) = borrowed.snapshot(py)?;
@@ -1657,28 +1659,35 @@ owner_api! {
             }
             all_families!(meta_all, other_native.as_ref())
         };
-        let overlay = values::object_model::build_overlay_options(
-            facet,
-            target,
-            split,
-            split_row,
-            split_column,
-            Some(&other_inputs),
-            other_copies,
-            other_cell_domain,
-            None,
-            source_view,
-            x_axis,
-            y_axis,
-            order,
-            before,
-            after,
-            domain,
-            key,
-            clip,
-            name,
-        )?;
         Self::update_added_layer_callback(slf, other_roots, |native| {
+            let overlay = values::object_model::build_overlay_options(
+                facet,
+                target,
+                split,
+                split_row,
+                split_column,
+                Some(&other_inputs),
+                other_copies,
+                other_cell_domain,
+                None,
+                source_view,
+                x_axis,
+                y_axis,
+                order,
+                before,
+                after,
+                domain,
+                key,
+                clip,
+                name,
+            )?;
+            // A target iterator or split selector may reenter either owner.
+            let current = native_snapshot(other.try_borrow()?.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &other_native) {
+                return Err(PyRuntimeError::new_err(
+                    "source plot changed during overlay preparation; the stale layer was not committed",
+                ));
+            }
             macro_rules! overlay_inner {
                 ([$($ok:ident),+] $host:expr, $ov:expr, $opts:expr) => {
                     match $ov {
@@ -3235,6 +3244,23 @@ owner_api! {
             }
             _ => Err(PyTypeError::new_err("point_size_legend is only supported on Scatter")),
         })
+    }
+
+    fn series_key(slf: &Bound<'_, Self>, key: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let key = values::object_model::layer_key(key)?;
+            map_kinds!(native, [Scatter, Line], plot => plot.series_key(key))
+        })
+    }
+
+    fn get_series_key(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let key = match native.as_ref() {
+            NativePlot::Scatter(config) => config.native.get_series_key(),
+            NativePlot::Line(config) => config.native.get_series_key(),
+            _ => return Err(PyTypeError::new_err("series_key requires Scatter or Line")),
+        };
+        values::object_model::layer_key_object(py, key)
     }
 
     fn get_point_size_label(&self) -> PyResult<Option<values::PyText>> {

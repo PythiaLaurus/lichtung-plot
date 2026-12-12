@@ -6581,10 +6581,12 @@ class _PlotOwner:
         before: ElementRef | LayerSlot | int | None = None,
         after: ElementRef | LayerSlot | int | None = None,
         domain: Literal["include", "ignore", "x_only", "y_only"] | None = None,
-        key: Literal[False] | str | Text | None = None,
+        key: Literal[False] | str | Text | None = ...,
         clip: Literal["panel", "visible"] | DataClip | None = None,
         name: str | None = None,
     ) -> None: ...
+    def series_key(self, key: str | Text | Literal[False] | None) -> None: ...
+    def get_series_key(self) -> Text | Literal[False] | None: ...
     def overlay_plot(
         self,
         other: _PlotOwner,
@@ -6601,7 +6603,7 @@ class _PlotOwner:
         before: ElementRef | LayerSlot | int | None = None,
         after: ElementRef | LayerSlot | int | None = None,
         domain: Literal["include", "ignore", "x_only", "y_only"] | None = None,
-        key: Literal[False] | str | Text | None = None,
+        key: Literal[False] | str | Text | None = ...,
         clip: Literal["panel", "visible"] | DataClip | None = None,
         name: str | None = None,
     ) -> None: ...

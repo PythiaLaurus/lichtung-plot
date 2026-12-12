@@ -562,6 +562,16 @@ request through `get_series_key()` only for `kind::SeriesKey` (Scatter and
 ordinary Line). The [whole-series key rules](08_GUIDE_SYSTEM.md#whole-series-keys)
 apply before and after handoff to the native plot.
 
+Python exposes `series_key(key)` and `get_series_key()` on those same
+two families. `str` and native `Text` select `Label` (read back as `Text`),
+the Python singleton `False` selects `Hidden`, and `None` selects `Auto`.
+Reject `True` and non-Boolean substitutes such as `0` or NumPy booleans.
+`overlay(plot, key=...)` and `add(layer, key=...)` use this conversion too:
+omit `key` to inherit the source request, or pass `None` to reset it on the
+attached instance. A failed conversion does not replace a request or append
+a layer. Reentrant changes to the host or source plot during target or split
+resolution invalidate the pending attachment.
+
 ## Alpha And Independent Selector Tables
 
 `point_alpha`, `line_alpha`, `fill_alpha` on Rust adapters accept a fixed f64 coefficient,

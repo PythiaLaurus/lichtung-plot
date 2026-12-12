@@ -85,6 +85,15 @@ Alpha 是有限的 `[0,1]` 不透明度系数。原生 list／tuple 和外部数
 Alpha mapper 在绑定时、外部借用结束后执行，不作为持久回调存储。
 Alpha 不过滤观测、不改数值，也不改变科学成员关系，见[覆盖度示例](#python-alpha)。
 
+散点图和普通折线图可用 `series_key` 为整个系列命名。例如 `model.series_key("Fit")`
+在映射图例之外新增一项，`model.get_series_key()` 读回 `Text("Fit")`。
+传入原生 `Text` 时保留完整文字树。`False` 隐藏该系列项，`None` 恢复自动策略，
+读回值分别为 `False` 和 `None`。
+
+`host.overlay(model)` 继承来源设置；`host.overlay(model, key=None)` 仅为本次叠加清除名称。
+`key=False` 抑制所附主层的自动图例项，`key="Prediction"` 则替换该层的离散项。
+对从图中读出的图层，`host.add(layer)` 遵循同一规则。独立附加点层仍使用自己的图例标签。
+
 散点图可用 `plot.labels_at(col["equation"], syntax="math")` 将字符串列按公式导入。
 省略 `syntax` 时按字面显示。也可传入 `[Text.math("x_1"), "control", None]`，
 依次表示公式、字面文字和没有标签的点。每条原始观测对应一项。

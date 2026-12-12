@@ -1659,6 +1659,42 @@ fn resolve_layer_category_column(
     None
 }
 
+pub(crate) fn layer_key(value: &Bound<'_, PyAny>) -> PyResult<LayerKey> {
+    if value.is_none() {
+        return Ok(LayerKey::Auto);
+    }
+    if let Ok(flag) = value.cast::<PyBool>() {
+        return if flag.is_true() {
+            Err(PyValueError::new_err(
+                "key accepts None (auto), False (hidden), str, or Text; True is invalid",
+            ))
+        } else {
+            Ok(LayerKey::Hidden)
+        };
+    }
+    if value.is_instance_of::<PyString>() || value.is_instance_of::<PyText>() {
+        return super::text_value(value).map(LayerKey::Label);
+    }
+    Err(PyTypeError::new_err(
+        "key must be None, False, str, or Text",
+    ))
+}
+
+pub(crate) fn attachment_key(value: &Bound<'_, PyAny>) -> PyResult<Option<LayerKey>> {
+    (!super::is_omitted(value))
+        .then(|| layer_key(value))
+        .transpose()
+}
+
+pub(crate) fn layer_key_object(py: Python<'_>, key: &LayerKey) -> PyResult<Py<PyAny>> {
+    match key {
+        LayerKey::Auto => Ok(py.None()),
+        LayerKey::Hidden => Ok(PyBool::new(py, false).to_owned().into_any().unbind()),
+        LayerKey::Label(text) => Ok(Py::new(py, PyText::from(text))?.into_any()),
+        _ => Err(PyTypeError::new_err("unsupported native series key")),
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -1681,7 +1717,7 @@ pub(crate) fn build_overlay_options(
     before: Option<&Bound<'_, PyAny>>,
     after: Option<&Bound<'_, PyAny>>,
     domain: Option<&str>,
-    key: Option<&Bound<'_, PyAny>>,
+    key: Option<LayerKey>,
     clip: Option<&Bound<'_, PyAny>>,
     name: Option<String>,
 ) -> PyResult<Overlay> {
@@ -1810,24 +1846,8 @@ pub(crate) fn build_overlay_options(
     if let Some(d) = domain {
         overlay = overlay.domain(DomainUse::parse_str(d).map_err(native_error)?);
     }
-    if let Some(k) = key {
-        if k.is_instance_of::<PyBool>() {
-            let b: bool = k.extract()?;
-            if b {
-                return Err(PyValueError::new_err(
-                    "key= accepts None (auto), False (hidden), str, or Text; True is invalid",
-                ));
-            }
-            overlay = overlay.key(LayerKey::Hidden);
-        } else if let Ok(t) = k.extract::<PyRef<'_, PyText>>() {
-            overlay = overlay.key(LayerKey::Label(t.native.clone()));
-        } else if let Ok(s) = k.extract::<String>() {
-            overlay = overlay.key(LayerKey::Label(core::Text::new(s)));
-        } else {
-            return Err(PyTypeError::new_err(
-                "key= must be None, False, str, or Text",
-            ));
-        }
+    if let Some(key) = key {
+        overlay = overlay.key(key);
     }
     if let Some(c) = clip {
         if let Ok(s) = c.extract::<&str>() {

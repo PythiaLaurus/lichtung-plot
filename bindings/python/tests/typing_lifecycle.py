@@ -171,3 +171,16 @@ def point_label_contract(sc: Scatter, line: Line, terms: list[str | Text | None]
     sc.labels_at([12])  # type: ignore[arg-type]
     line.labels_at(terms)  # type: ignore[attr-defined]
     line.point_layer(x=[0], y=[1], labels=["x"], labels_at=["y"])  # type: ignore[call-overload]
+
+
+def series_key_contract(sc: Scatter, line: Line) -> None:
+    from typing import Literal
+    from lichtung_plot.plots import LinePath
+
+    assert_type(sc.series_key("samples").series_key(False), Scatter)
+    assert_type(line.series_key(Text.math("x")).series_key(None), Line)
+    assert_type(sc.get_series_key(), Text | Literal[False] | None)
+    line.overlay(sc, key=sc.get_series_key())
+    sc.series_key(True)  # type: ignore[arg-type]
+    line.overlay(sc, key=0)  # type: ignore[arg-type]
+    LinePath.series_key  # type: ignore[attr-defined]

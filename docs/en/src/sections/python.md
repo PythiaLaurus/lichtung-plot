@@ -107,6 +107,18 @@ Alpha mappers run at binding time after foreign loans end; they are not stored a
 a persistent callback. Alpha does not filter observations, alter values or
 change scientific membership. See the [coverage example](#python-alpha).
 
+Name a whole Scatter or ordinary Line with `series_key`. For example,
+`model.series_key("Fit")` adds a legend entry alongside the model's mapped
+keys. `model.get_series_key()` returns `Text("Fit")`. A native `Text` keeps
+its full tree. `False` hides the series entry; `None` restores the automatic
+policy. Readback returns `False` and `None` respectively.
+
+`host.overlay(model)` inherits the request. `host.overlay(model, key=None)`
+clears the name for this attachment only. Use `key=False` to suppress the
+attached primary's automatic keys or `key="Prediction"` to replace its
+discrete entries. The same rule applies to `host.add(layer)` for a layer
+read from a plot. Independent point-layer entries keep their own labels.
+
 Use `plot.labels_at(col["equation"], syntax="math")` on a Scatter to import a
 string column as formulas. Omit `syntax` for literal strings. A list such as
 `[Text.math("x_1"), "control", None]` keeps the formula, the literal and a

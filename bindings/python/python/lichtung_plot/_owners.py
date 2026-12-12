@@ -12,6 +12,7 @@ from typing import (
     NoReturn,
     Sequence,
     TypeAlias,
+    TypedDict,
     TypeVar,
     cast,
     overload,
@@ -249,6 +250,7 @@ if TYPE_CHECKING:
 AxisValueInput: TypeAlias = float | _date | _datetime | _native.Timestamp | _timedelta | _native.Duration
 PathInput: TypeAlias = str | bytes | PathLike[str] | PathLike[bytes]
 TextInput: TypeAlias = str | Text
+_LayerKey: TypeAlias = Literal[False] | TextInput | None
 _TickPair: TypeAlias = tuple[AxisValueInput, TextInput]
 ExactTicks: TypeAlias = list[_TickPair] | tuple[_TickPair, ...]
 # Contextualize mixed literals, but also accept narrower, invariant list variables.
@@ -301,6 +303,15 @@ _StatusMapping: TypeAlias = (
     | list[tuple[str, _EstimateStatus]]
     | tuple[tuple[str, _EstimateStatus], ...]
 )
+
+
+class _KeyOption(TypedDict, total=False):
+    key: _LayerKey
+
+
+def _attachment_key(key: _LayerKey) -> _KeyOption:
+    # Omission inherits the source declaration; explicit None requests Auto.
+    return {} if key is _UNSET else {"key": key}
 
 
 class _Handle:
@@ -1091,7 +1102,7 @@ class Plot(_Handle):
         before: _native.ElementRef | LayerSlot | int | None = None,
         after: _native.ElementRef | LayerSlot | int | None = None,
         domain: DomainUseValue | None = None,
-        key: Literal[False] | TextInput | None = None,
+        key: _LayerKey = cast(_LayerKey, _UNSET),
         clip: Literal["panel", "visible"] | DataClip | None = None,
         name: str | None = None,
     ) -> _H:
@@ -1110,9 +1121,9 @@ class Plot(_Handle):
             before=before,
             after=after,
             domain=domain,
-            key=key,
             clip=clip,
             name=name,
+            **_attachment_key(key),
         )
         return self
 
@@ -1132,7 +1143,7 @@ class Plot(_Handle):
         before: _native.ElementRef | LayerSlot | int | None = None,
         after: _native.ElementRef | LayerSlot | int | None = None,
         domain: DomainUseValue | None = None,
-        key: Literal[False] | TextInput | None = None,
+        key: _LayerKey = cast(_LayerKey, _UNSET),
         clip: Literal["panel", "visible"] | DataClip | None = None,
         name: str | None = None,
     ) -> _H:
@@ -1153,9 +1164,9 @@ class Plot(_Handle):
             before=before,
             after=after,
             domain=domain,
-            key=key,
             clip=clip,
             name=name,
+            **_attachment_key(key),
         )
         return self
 
@@ -1433,6 +1444,18 @@ class _Facet(_Handle):
     def facet_column_text_layout(self: _H, layout: TextLayout) -> _H:
         self._owner.facet_column_text_layout(layout)
         return self
+
+
+class _SeriesKey(_Handle):
+    __slots__ = ()
+
+    def series_key(self: _H, key: _LayerKey) -> _H:
+        """Label this whole series, hide its entry with False, or restore Auto with None."""
+        self._owner.series_key(key)
+        return self
+
+    def get_series_key(self) -> Text | Literal[False] | None:
+        return self._owner.get_series_key()
 
 
 class _Guides(_Handle):
@@ -2193,7 +2216,7 @@ class _PairwiseSignificance(_Handle):
 
 
 class Scatter(
-    _NumericX, _NumericY, _Hue, _Facet, _Guides, _Annotations, _Outline,
+    _NumericX, _NumericY, _Hue, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
     _CategoricalScale, _ContinuousColor, _PointAlpha, Plot,
 ):
     """Numeric Scatter with exact native capabilities."""
@@ -2354,7 +2377,7 @@ class PointInterval(
 
 
 class Line(
-    _NumericX, _NumericY, _Hue, _Group, _Facet, _Guides, _Annotations, _Outline,
+    _NumericX, _NumericY, _Hue, _Group, _Facet, _SeriesKey, _Guides, _Annotations, _Outline,
     _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"
