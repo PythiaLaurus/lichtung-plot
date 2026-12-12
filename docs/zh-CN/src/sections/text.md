@@ -150,7 +150,7 @@ for line in title.lines:
         (x0, y0), (x1, y1) = line.page_baseline
 ```
 
-副标题和图注分别用 `subtitle()` 和 `caption()`。查询只看根 Plot 或 Canvas，
+副标题和图注分别用 `subtitle()` 和 `caption()`。这三个目标只看根 Plot 或 Canvas，
 包括分面图自身的标题。根上缺少该角色时，Python 抛出 `DataError`，即使子面板有同类文字。
 
 页坐标以输出左上角为原点，向右、向下递增，单位为 CSS 像素，与导出分辨率无关。
@@ -162,6 +162,36 @@ Rust 用同名方法读取这些值。
 完全裁掉的文字保留各行及基线，但没有可见范围。空白行可以有逻辑框而没有墨迹。
 隐藏文字的 `is_hidden` 为真，没有行和页上范围。独立 `measure()` 返回相同的
 `TextMetrics` 类型，所有页坐标字段均为 `None`。
+
+### 按元素和面板定位标签
+
+用生成该输出的图取得 `ElementRef`。下例中第二条观测的来源 ID 为 82。
+即使分面 B 中只有这一个点，它的 ID 仍是 82，原始槽位仍是 1。
+
+```python
+from lichtung_plot import scatter
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.text import TextTarget
+
+plot = scatter(x=[2, 0], y=[1, 3]).source_rows([74, 82])
+plot.labels_at(["a", "b"]).facet_column(["A", "B"])
+ref = plot.element_ref().row_id(82)
+panel = PanelPath.root().facet("B")
+out = plot.render()
+label = out.text_metrics(ref, panel=panel)
+assert label == out.text_metrics(TextTarget.element(ref))
+```
+
+Rust、ndarray 和 Polars 都可用 `out.text_metrics(&reference)?` 或
+`out.text_metrics(TextTarget::Element(reference))?`。要限定到一个面板，调用
+`out.text_metrics_in(&panel, &reference)?`，Python 则传 `panel=panel`。
+若引用已限定面板，路径必须与之相符。多个面板或多行匹配时，须进一步选定其中一处。
+
+散点图可选 `DataLabel` 子元素或所属图层。只有图层恰好拥有一个文字声明时，才能用
+图层引用简写，隐藏的声明也计数。`row_id` 选择来源 ID，`row_slot` 选择过滤前
+从零开始的原始位置。普通折线图的附加点标签要在附加点层自身调用 `row_slot`。
+隐藏的标签返回零行，缺失的标签没有放置记录，查询会报错。重挂图层会产生新身份，
+应从接收图重新取得引用。
 
 ### 从右向左读公式
 

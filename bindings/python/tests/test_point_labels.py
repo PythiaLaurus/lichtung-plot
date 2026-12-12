@@ -5,7 +5,8 @@ import pytest
 import lichtung_plot as lp
 from lichtung_plot.data import CategoryValues, DataRole as R, DataValueType, MemberAddressKind, TextValues
 from lichtung_plot.elements import ElementRole
-from lichtung_plot.text import TextLayout
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.text import TextLayout, TextTarget
 
 
 def test_selected_field_is_recaptured_by_key_and_parse_failure_keeps_the_old_role():
@@ -61,6 +62,15 @@ def test_mixed_import_reports_original_record_and_span_without_partial_commit():
     with pytest.raises(TypeError, match=r"labels_at\[1\]"):
         plot.labels_at([lp.Text("a"), 1])
     assert list(plot.data(original)) == ["a", "b"]
+
+    # The retained labels still resolve by original ID and panel after failed edits.
+    out = plot.facet_column(["A", "B"]).render()
+    labels = plot.element_ref(parent=plot.element_ref(), role=ElementRole.DATA_LABEL)
+    target = TextTarget.element(labels.row_id(82))
+    panel = PanelPath.root().facet("B")
+    assert out.text_metrics(target) == out.text_metrics(labels, panel=panel)
+    with pytest.raises(lp.DataError):
+        out.text_metrics(target, panel=PanelPath.root().facet("A"))
 
 
 def test_line_appends_only_complete_local_bindings_and_keeps_legacy_categories():

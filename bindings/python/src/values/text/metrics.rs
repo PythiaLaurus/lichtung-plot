@@ -1,10 +1,10 @@
 //! Read-only local and placed geometry from native text metrics.
 
-use crate::values::layout_report::PyRect;
+use crate::values::{data::access::PyElementRef, layout_report::PyRect};
 use lichtung_plot::{TextLineMetrics, TextMetrics, TextTarget};
-use pyo3::{prelude::*, types::PyTuple};
+use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
 
-/// A text role on the root Plot or Canvas of a frozen Output.
+/// A root text role or an element reference in a frozen Output.
 #[pyclass(
     name = "TextTarget",
     module = "lichtung_plot.text",
@@ -14,11 +14,30 @@ use pyo3::{prelude::*, types::PyTuple};
 )]
 #[derive(PartialEq)]
 pub(crate) struct PyTextTarget {
-    pub(crate) native: TextTarget,
+    native: TextTarget,
+}
+
+impl PyTextTarget {
+    pub(crate) fn extract_native(value: &Bound<'_, PyAny>) -> PyResult<TextTarget> {
+        if let Ok(target) = value.cast::<Self>() {
+            return Ok(target.get().native.clone());
+        }
+        if let Ok(reference) = value.cast::<PyElementRef>() {
+            return Ok(TextTarget::from(&reference.get().native));
+        }
+        Err(PyTypeError::new_err("expected a TextTarget or ElementRef"))
+    }
 }
 
 #[pymethods]
 impl PyTextTarget {
+    #[staticmethod]
+    fn element(reference: &PyElementRef) -> Self {
+        Self {
+            native: TextTarget::from(&reference.native),
+        }
+    }
+
     #[staticmethod]
     fn title() -> Self {
         Self {

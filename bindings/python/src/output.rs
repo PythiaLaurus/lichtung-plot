@@ -4,10 +4,10 @@ pub(crate) mod pixels;
 pub(crate) mod region;
 
 use crate::operation::{self, PyCancelToken};
-use crate::values::{PyTextMetrics, PyTextTarget};
+use crate::values::{data::access::PyPanelPath, PyTextMetrics, PyTextTarget};
 use lichtung_plot::{
     output::{Format, PngCompression, PngSizing},
-    Output,
+    Output, TextTarget,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -199,12 +199,18 @@ impl PyOutput {
         Ok(Self::with_roots(self.native.clone(), roots))
     }
 
-    /// Read the selected lines and page geometry of a root text role.
-    fn text_metrics(&self, target: &PyTextTarget) -> PyResult<PyTextMetrics> {
-        let native = self
-            .native
-            .text_metrics(Clone::clone(&target.native))
-            .map_err(crate::native_error)?;
+    /// Read a root role or text element, optionally in one exact panel.
+    #[pyo3(signature = (target, *, panel = None))]
+    fn text_metrics(
+        &self,
+        #[pyo3(from_py_with = PyTextTarget::extract_native)] target: TextTarget,
+        panel: Option<&PyPanelPath>,
+    ) -> PyResult<PyTextMetrics> {
+        let native = match panel {
+            Some(path) => self.native.text_metrics_in(&path.native, target),
+            None => self.native.text_metrics(target),
+        }
+        .map_err(crate::native_error)?;
         Ok(PyTextMetrics { native })
     }
 
@@ -222,7 +228,7 @@ impl PyOutput {
     fn drawn_element(
         &self,
         reference: &crate::values::data::access::PyElementRef,
-        panel: Option<&crate::values::data::access::PyPanelPath>,
+        panel: Option<&PyPanelPath>,
     ) -> PyResult<crate::values::object_model::PyDrawnElement> {
         let piece = match panel {
             Some(p) => self.native.drawn_element_in(&p.native, &reference.native),

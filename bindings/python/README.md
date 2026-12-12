@@ -294,6 +294,12 @@ include page coordinates in CSS pixels from the output’s top left. Each line's
 Standalone `Text.measure()` leaves all four fields `None`. See “Placed Text
 Metrics” in `specs/05_LAYOUT_SYSTEM.md` at the workspace root.
 
+For an element, `out.text_metrics(ref)` and
+`out.text_metrics(text.TextTarget.element(ref))` use the same `ElementRef`.
+Select a label with `ref.row_id(id)` or `ref.row_slot(index)` and pass
+`panel=path` to restrict the query to an exact `layout.PanelPath`.
+See the element identity rules in `specs/02_RENDERING_CONTRACT.md`.
+
 Prose and axis title setters accept
 `style` and `layout`: omission preserves incoming/retained instructions, explicit
 `None` clears the corresponding local instruction.

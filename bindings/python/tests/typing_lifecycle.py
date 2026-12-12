@@ -6,7 +6,7 @@ from io import BytesIO
 from lichtung_plot import Canvas, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
-from lichtung_plot.elements import PlotTextAnnotation
+from lichtung_plot.elements import ElementRef, PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
@@ -56,7 +56,7 @@ def declaration_contract() -> None:
     formula.alt = None  # type: ignore[misc]
 
 
-def measurement_contract(text: Text, out: Output) -> None:
+def measurement_contract(text: Text, out: Output, ref: ElementRef) -> None:
     assert_type(text.measure(), TextMetrics)
     body = Theme.publication().typography.composition.body
     metrics = text.measure(style=body, bounds=TextBounds(max_width=120), cancel=CancelToken())
@@ -69,6 +69,11 @@ def measurement_contract(text: Text, out: Output) -> None:
     assert_type(placed.page_ink_bounds, Rect | None)
     assert_type(placed.visible_bounds, Rect | None)
     assert_type(placed.lines[0].page_baseline, tuple[tuple[float, float], tuple[float, float]] | None)
+    target = TextTarget.element(ref.row_id(42))
+    assert_type(target, TextTarget)
+    assert_type(out.text_metrics(ref), TextMetrics)
+    assert_type(out.text_metrics(target, panel=PanelPath.root().facet("A")), TextMetrics)
+    out.text_metrics(ref, panel="A")  # type: ignore[arg-type]
     out.text_metrics("title")  # type: ignore[arg-type]
     metrics.width = 1.0  # type: ignore[misc]
     metrics.lines[0].baseline = 1.0  # type: ignore[misc]

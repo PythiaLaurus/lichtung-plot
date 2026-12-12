@@ -178,7 +178,7 @@ for line in title.lines:
         (x0, y0), (x1, y1) = line.page_baseline
 ```
 
-Use `subtitle()` or `caption()` for the other two roles. Each target selects
+Use `subtitle()` or `caption()` for the other two roles. These three targets select
 the root Plot or Canvas, including a faceted Plot's own heading. A missing
 role raises `DataError` in Python, even if a child panel has that role.
 
@@ -194,6 +194,40 @@ Fully clipped text retains its lines and baselines but has no visible bounds.
 Whitespace can have logical bounds without ink. Hidden text has `is_hidden`
 set, no lines and no page bounds. Standalone `measure()` returns the same
 `TextMetrics` type with all page fields set to `None`.
+
+### Locating a label by element and panel
+
+Use the `ElementRef` from the plot that produced the output. For example,
+the second observation below has source ID 82. It keeps that ID and its
+original slot 1 even though it is the only point in facet B.
+
+```python
+from lichtung_plot import scatter
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.text import TextTarget
+
+plot = scatter(x=[2, 0], y=[1, 3]).source_rows([74, 82])
+plot.labels_at(["a", "b"]).facet_column(["A", "B"])
+ref = plot.element_ref().row_id(82)
+panel = PanelPath.root().facet("B")
+out = plot.render()
+label = out.text_metrics(ref, panel=panel)
+assert label == out.text_metrics(TextTarget.element(ref))
+```
+
+Rust, ndarray and Polars accept `out.text_metrics(&reference)?` or
+`out.text_metrics(TextTarget::Element(reference))?`. To select one occurrence,
+use `out.text_metrics_in(&panel, &reference)?` (Python: `panel=panel`).
+The path must agree with any panel already selected by the reference.
+If several panels or rows match, narrow the query to one placement.
+
+For Scatter, select the `DataLabel` child or its layer. A layer is shorthand
+only when it owns a single text declaration, counting hidden ones. Use
+`row_id` for a source ID or `row_slot` for the original zero-based position
+before filtering. For supplemental Line points, use `row_slot` on the
+supplemental layer itself. A hidden label returns zero lines; a missing
+label has no placement and raises an error. Reattaching a layer creates a
+new identity, so obtain a fresh reference from the receiving plot.
 
 ### Reading a formula from the right
 
