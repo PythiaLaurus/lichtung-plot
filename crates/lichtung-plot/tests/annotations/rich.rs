@@ -400,6 +400,95 @@ fn totals_append_one_literal_number_outside_name_style_and_description() -> Resu
 }
 
 #[test]
+fn waterfall_totals_and_bars_match_the_painted_bottom_axis() -> Result<()> {
+    fn xs<'a>(node: roxmltree::Node<'a, '_>) -> impl Iterator<Item = f64> + 'a {
+        node.attribute("points")
+            .unwrap()
+            .split_whitespace()
+            .map(|p| p.split_once(',').unwrap().0.parse().unwrap())
+    }
+
+    let plot = Plot::waterfall(
+        CategoryValues::new("Process", ["Intake", "Output"])?,
+        NumericValues::new("Transfer", [150., -50.]),
+        25.,
+    )
+    .total_labels(WaterfallLabels::new("Opening total", "Closing")?)
+    .size(1100, 620);
+    let root = plot.element_ref(ElementQuery::root())?;
+    for (reversed, exact) in [(false, false), (true, false), (true, true)] {
+        let mut chart = plot.clone().x_reversed(reversed);
+        if exact {
+            chart = chart.x_limits(-25., 225.).x_ticks(vec![
+                (25., Text::new("25")),
+                (125., Text::new("125")),
+                (175., Text::new("175")),
+            ]);
+        }
+        let out = chart.render()?;
+        let display = svg(&out)?;
+        let doc = roxmltree::Document::parse(&display).unwrap();
+        // Calibrate from the actual tick strokes, not the text pen origins
+        // (end labels can be inset) or the projection under test.
+        let axes = doc
+            .descendants()
+            .find(|n| n.attribute("id") == Some("axes"))
+            .unwrap();
+        let mut ticks = axes
+            .children()
+            .filter(|n| n.has_tag_name("text"))
+            .filter_map(|n| {
+                let value = n.text()?.parse::<f64>().ok()?;
+                Some((value, xs(n.prev_sibling_element()?).next()?))
+            })
+            .collect::<Vec<_>>();
+        ticks.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (lo, x_lo) = ticks[0];
+        let (hi, x_hi) = *ticks.last().unwrap();
+        assert_eq!(x_lo > x_hi, reversed);
+        let project = |value| x_lo + (value - lo) / (hi - lo) * (x_hi - x_lo);
+        let marks = doc
+            .descendants()
+            .find(|n| n.has_tag_name("polygon"))
+            .unwrap()
+            .parent()
+            .unwrap();
+        let edges = |tag: &'static str| {
+            marks
+                .children()
+                .filter(move |n| n.has_tag_name(tag))
+                .flat_map(xs)
+        };
+        for (slot, value) in [25., 125., 175.].into_iter().enumerate() {
+            let aligned = |x: f64| (x - project(value)).abs() <= 2. / 1024.;
+            // Both total references and the intermediate connector meet a bar edge.
+            assert!(edges("polygon").any(aligned), "bar misses {value}");
+            assert!(edges("polyline").any(aligned), "line misses {value}");
+            if slot < 2 {
+                let total = out.text_metrics(root.row_slot(slot))?;
+                let ink = total.page_ink_bounds().unwrap();
+                assert_eq!(Some(ink), total.visible_bounds());
+                assert!(aligned(ink.left() + ink.width() / 2.));
+            }
+        }
+    }
+    // An exact window cannot grow to accommodate the base at the right edge.
+    let error = plot
+        .x_reversed(true)
+        .x_limits(25., 200.)
+        .render()
+        .unwrap_err();
+    assert!(
+        matches!(
+            error.diagnostic().unwrap().kind(),
+            lichtung_plot::errors::DiagnosticKind::LayoutConflict { .. }
+        ),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
 fn totals_keep_empty_names_and_exclude_unreached_fonts() -> Result<()> {
     let outside = waterfall()?
         .x_limits(11., 18.)

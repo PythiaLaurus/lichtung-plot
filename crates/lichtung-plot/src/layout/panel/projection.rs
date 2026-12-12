@@ -356,6 +356,13 @@ impl Projection {
         self.transforms.as_ref().map_or(&[], |t| &t.y_breaks)
     }
 
+    pub(super) fn axis_reversed(&self, side: AxisSide) -> bool {
+        match side {
+            AxisSide::Bottom => self.x_reversed(),
+            AxisSide::Left => self.y_reversed(),
+        }
+    }
+
     pub(crate) fn x_reversed(&self) -> bool {
         self.transforms.as_ref().is_some_and(|t| t.x_reversed)
     }
@@ -644,7 +651,7 @@ fn project_transformed_axis(
     let Ok(scaled) = scale.forward(value) else {
         return f64::NAN;
     };
-    let mut unit = if let Some(map) = break_map {
+    let unit = if let Some(map) = break_map {
         let Some(f) = map.project_scaled(scaled) else {
             return f64::NAN;
         };
@@ -657,14 +664,12 @@ fn project_transformed_axis(
     if !unit.is_finite() {
         return f64::NAN;
     }
-    if reversed {
-        unit = 1.0 - unit;
-    }
     if !(0.0..=1.0).contains(&unit) {
-        return start + unit * (end - start);
+        let physical = if reversed { 1.0 - unit } else { unit };
+        return start + physical * (end - start);
     }
     let position = (|| {
-        let key = projection_key(unit, (0.0, 1.0))?;
+        let key = unit_key(unit, reversed)?;
         let (origin, span) = axis_quanta(start, end).ok()?;
         ratio_position(origin, span, u128::from(key), u128::from(u64::MAX))
     })();
@@ -687,7 +692,7 @@ fn project_axis(
         return start + fraction(value, range) * (end - start);
     }
     let position = (|| {
-        let key = projection_key(value, range)?;
+        let key = projection_key(value, range, false)?;
         let (origin, span) = axis_quanta(start, end).ok()?;
         if let Some(count) = categories {
             let denominator = (count as u128).checked_mul(2)?;
@@ -715,12 +720,18 @@ pub(super) fn axis_quanta(start: f64, end: f64) -> Result<(i64, i64), crate::Err
     Ok((origin, span))
 }
 
+pub(super) fn projection_key(value: f64, range: (f64, f64), reversed: bool) -> Option<u64> {
+    unit_key(fraction(value, range), reversed)
+}
+
 #[allow(clippy::float_cmp, reason = "exact unit fraction endpoint")]
-pub(super) fn projection_key(value: f64, range: (f64, f64)) -> Option<u64> {
-    let fraction = fraction(value, range);
+fn unit_key(fraction: f64, reversed: bool) -> Option<u64> {
     if !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
         return None;
     }
+    // Orient once, before rounding: complementing the rounded key would
+    // move even the exact midpoint by one key unit.
+    let fraction = if reversed { 1.0 - fraction } else { fraction };
     if fraction == 1.0 {
         return Some(u64::MAX);
     }

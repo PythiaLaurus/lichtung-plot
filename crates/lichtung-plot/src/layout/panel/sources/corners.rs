@@ -11,6 +11,7 @@ use crate::{Error, Result};
 #[derive(Clone, Copy)]
 pub(super) struct CornerSpan {
     range: (f64, f64),
+    reversed: bool,
     origin: i64,
     span: i64,
     lower: i64,
@@ -60,6 +61,7 @@ impl CornerSpan {
         let (origin, span) = axis_quanta(start, end)?;
         Ok(Some(Self {
             range,
+            reversed: projection.axis_reversed(side),
             origin,
             span,
             lower: if lower { clearance } else { 0 },
@@ -68,7 +70,7 @@ impl CornerSpan {
     }
 
     fn contains(self, value: f64) -> Result<bool> {
-        let key = projection_key(value, self.range)
+        let key = projection_key(value, self.range, self.reversed)
             .ok_or_else(|| Error::Render("automatic tick is outside its display domain".into()))?;
         let center = ratio_position(
             self.origin,
@@ -109,6 +111,11 @@ impl CornerSpan {
         // domain midpoint. Use its actual center, then verify the projection
         // after exact binary64 conversion rather than inventing a position.
         let offset = self.lower + (self.upper - self.lower) / 2;
+        let offset = if self.reversed {
+            self.span - offset
+        } else {
+            offset
+        };
         let value = crate::numeric::binary::affine(
             self.range.0,
             self.range.1,
@@ -208,6 +215,26 @@ mod tests {
         assert_eq!(
             span.select(vec![11.0, 12.0, 20.0]).unwrap().unwrap(),
             [12.0, 20.0]
+        );
+
+        let reversed = projection
+            .with_axis_transforms(
+                crate::coordinates::AxisScale::Linear,
+                crate::coordinates::AxisScale::Linear,
+                true,
+                false,
+                Vec::new(),
+                Vec::new(),
+                crate::coordinates::Aspect::Auto,
+            )
+            .unwrap();
+        let span = CornerSpan::new(&reversed, AxisSide::Bottom, Some(&frame), Some(&ticks))
+            .unwrap()
+            .unwrap();
+        assert_eq!(span.midpoint().unwrap(), Some(4.0));
+        assert_eq!(
+            span.select(vec![0.0, 8.0, 9.0]).unwrap().unwrap(),
+            [0.0, 8.0]
         );
 
         let adjacent =

@@ -635,6 +635,7 @@ impl GeometrySnapshot {
                     (after.x0, after.x1),
                     current.x_range(),
                     next.x_range(),
+                    current.x_reversed(),
                 )?,
                 feedback_coordinate(
                     text.placement.position.y,
@@ -642,6 +643,7 @@ impl GeometrySnapshot {
                     (after.y0, after.y1),
                     current.y_range(),
                     next.y_range(),
+                    current.y_reversed(),
                 )?,
             );
             let placement = PlannedTextPlacement {
@@ -869,7 +871,13 @@ fn feedback_coordinate(
     after: (f64, f64),
     domain: (f64, f64),
     next: (f64, f64),
+    reversed: bool,
 ) -> Result<f64, Error> {
+    // Pixel fractions increase in physical order; domain feedback is always
+    // expressed in ascending data order, even when the low end is on the right.
+    let physical = |(lo, hi)| if reversed { (hi, lo) } else { (lo, hi) };
+    let domain = physical(domain);
+    let next = physical(next);
     let fraction = (value - before.0) / (before.1 - before.0);
     let next_fraction = if domain == next {
         fraction

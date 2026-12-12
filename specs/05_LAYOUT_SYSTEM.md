@@ -108,6 +108,9 @@ twice remainder with denominator and ties to even. Integer floor/ceil square roo
 are exact. Numeric projection preserves endpoints0/1 and uses `(v-lo)/(hi-lo)`
 when direct subtractions are finite; otherwise scaled opposite-extreme arithmetic
 with `scale=max(abs(v),abs(lo),abs(hi))`. In-domain fractions are finite[0,1].
+For a reversed continuous axis, use the physical fraction `p = 1 - fraction`
+once, before key rounding. Generated ticks and automatic frame-corner clearance
+use that same direction; exact ticks already use the mark projection.
 For D=2^64-1, key is exact nearest-even p*D; center is exact nearest-even
 `origin+span*key/D`, including origin parity. Marks/ticks/grid share it.
 Categorical edges/centers use exact integer ratios i/n and(2i+1)/(2n), including
@@ -1062,7 +1065,11 @@ insufficient assigned height misses without hiding observations.
 
 Waterfall visits eligible base then terminal total at exact scientific source
 anchors. Shelf, reference lines, bars and ticks use the same effective
-horizontal reversal. Choose lowest shelf row whose complete horizontal ink intervals satisfy
+horizontal reversal. Automatic limits stay in ascending data order. Both ink
+clearance and the exact-root overflow prediction map the low and high ends to
+their physical sides (right and left respectively on a reversed x axis). A
+pending expansion must account for the overflow; final ink must fit the root.
+Choose lowest shelf row whose complete horizontal ink intervals satisfy
 gap, otherwise append one. Row0 nearest body, increasing upward, with separate
 maximum ascent/descent, common baselines, per-edge padding and row gaps. Store all
 rows/connectors/labels/reserves before capture; do not clamp total labels horizontally.
