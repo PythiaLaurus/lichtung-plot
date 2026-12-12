@@ -319,6 +319,46 @@ includes whitespace; block width is the widest ink span. Empty text has a
 line; hidden text has none and neither baseline. Standalone measurements do
 not establish the placed geometry of an output.
 
+### Inline Mathematics And Paired Scripts
+
+`Text::math`, explicit math imports and Presentation MathML use the same
+parsed expression and box planner. Retain the original leaf syntax, spelling,
+macro scope and token map. An atom's shaped clusters address its selected
+display string, with a map back to the expression. A literal U+FFFC is not an
+authored box. Only a typed inline object selects box layout.
+
+A formula participates in paragraph order as an isolated object. Inside it,
+math uses left-to-right order and `\text` uses prose shaping and bidi. Keep
+the unbreakable contents of a fraction or paired script together during
+wrapping and elision. Add an object's own pen advance to its surrounding line,
+not the sum of its visible glyph advances. Its positioned ink and rules enter
+the line's ink union. A phantom keeps its dimensions without painting; a
+lapping box can have ink with zero advance.
+
+An explicit `math_family` selects the ordered mathematical stack; omission
+inherits the surrounding family request. The primary mathematical face supplies
+level scales, axis and rule metrics. The selected glyph's own face supplies
+italic correction and corner kern tables. An encoded mathematical letter
+retains its character; an ordinary variable needs a real mathematical glyph
+or native slanted face. A missing double-struck character cannot be replaced
+with its plain Latin counterpart. Preserve the distinction between mathematical
+minus and text hyphen and between implicit atom spacing and authored space.
+There are 18 mu per current em and 72.27 TeX pt or 72 bp per 96 CSS pixels.
+
+Script and script-script percentages both refer to the base size. Without
+MATH constants the factors are 0.71 and 0.5041. Each side of paired scripts
+reserves the wider corrected attachment, including the applicable side
+spacing. Place upper and lower scripts independently and respect their minimum
+gap. Large operators distinguish side scripts from limits above and below;
+the expression's level and explicit limits instruction determine the choice.
+
+Center a fraction rule on the math axis, with independently measured numerator
+and denominator clearance. Without MATH constants use half the available
+x-height for the axis and a positive underline thickness for the default rule.
+A requested visible rule needs representable positive thickness and width.
+An explicitly ruleless stack is a separate layout choice. Missing metrics or
+unusable required glyphs are errors, not reasons to hide or abbreviate content.
+
 ### Controls And Legal Endpoints
 
 Mandatory separators/bidi controls affect algorithms without standalone painted
