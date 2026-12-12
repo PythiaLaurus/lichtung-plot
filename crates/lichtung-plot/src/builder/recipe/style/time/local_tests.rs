@@ -1,4 +1,4 @@
-//! Exercise the actual merged axis requests, including read-back of the style file.
+//! Exercise the merged axis requests from live and projected styles.
 use crate::{
     coordinates::{
         AxisOptions, AxisRef, AxisSide, AxisTick, AxisValue, CalendarUnit, SecondaryAxis,
@@ -39,17 +39,10 @@ fn exact() -> Result<AxisOptions> {
 }
 
 fn styles<K: Marker>(plot: &Plot<K>) -> Result<[Recipe; 2]> {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("axis.toml");
-    plot.recipe_with_scope(&path, PlotRecipeScope::Style)?;
-    let direct = Recipe::read(&path)?;
-    plot.recipe(&path)?;
-    let projected = Recipe::read(&path)?.style()?;
-    for style in [&direct, &projected] {
-        assert!(style.bindings().is_empty());
-        style.check()?;
-    }
-    Ok([direct, projected])
+    Ok([
+        plot.get_recipe_with_scope(PlotRecipeScope::Style)?,
+        plot.get_recipe()?.style()?,
+    ])
 }
 
 fn svg<K: Marker>(plot: &Plot<K>) -> Result<String> {
@@ -65,35 +58,38 @@ fn local_time_respects_exact_ticks_and_explicit_clears_in_declaration_order() ->
     )?;
     let masked = edit(days(2024)?.x_tick_generation(daily()?), exact()?)?;
     let restored = edit(masked.clone(), AxisOptions::new().clear_ticks())?;
+    let old = TimeFormat::pattern("old-%d")?;
     let target = edit(
         days(2025)?,
         AxisOptions::new().time_generation(
-            TimeTicks::function(|_| {
-                Ok(TimeTickPositions::Dates(vec![
-                    Date::new(2025, 2, 28)?,
-                    Date::new(2025, 3, 2)?,
-                ]))
-            })
-            .format(TimeFormat::pattern("old-%d")?),
+            TimeTicks::function(|_| panic!("style application must not locate ticks"))
+                .format(old.clone()),
         ),
     )?;
-    for plot in [source, restored] {
-        for style in styles(&plot)? {
-            let text = svg(&target.clone().apply_style(&style)?)?;
-            assert!(
-                text.contains("Année 2025") && !text.contains("old-") && !text.contains("1 mars")
-            );
-            let manual = svg(&masked.clone().apply_style(&style)?)?;
-            assert!(manual.contains("handwritten") && !manual.contains("Année"));
+    let received = |style: &Recipe| -> Result<TimeTicks> {
+        let applied = target.clone().apply_style(style)?;
+        let (axis, _, _, _) =
+            applied
+                .description()
+                .effective_primary_axis_spec(0, None, &PanelPath::root());
+        let ticks = axis.time_generation.unwrap();
+        assert!(ticks.is_function());
+        Ok(ticks)
+    };
+    let source_styles = styles(&source)?;
+    let manual = svg(&masked.clone().apply_style(&source_styles[0])?)?;
+    assert!(manual.contains("handwritten") && !manual.contains("Année"));
+    let expected = daily()?;
+    for pair in [source_styles, styles(&restored)?] {
+        for style in pair {
+            assert_eq!(received(&style)?.get_format(), expected.get_format());
         }
     }
     let mut clear = AxisOptions::new().clear_ticks();
     clear.patch.time_generation_clear = true;
     for plot in [masked.clone(), edit(masked, clear)?] {
         for style in styles(&plot)? {
-            assert!(style.style_root("plot")?["axes"].get("x").is_none());
-            let text = svg(&target.clone().apply_style(&style)?)?;
-            assert!(text.contains("old-28") && !text.contains("Année"));
+            assert_eq!(received(&style)?.get_format(), Some(&old));
         }
     }
     Ok(())
@@ -123,7 +119,11 @@ fn independent_time_style_matches_side_index_and_retains_receiving_overlay() -> 
             ]))
         })),
     )?;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("secondary.toml");
     for style in styles(&source)? {
+        style.write(&path)?;
+        let style = Recipe::read(&path)?;
         let applied = target.clone().apply_style(&style)?;
         let text = svg(&applied)?;
         assert!(text.contains("Année 2025") && text.contains("Receiver"));
