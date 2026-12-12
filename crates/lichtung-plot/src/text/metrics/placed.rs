@@ -43,15 +43,7 @@ impl TextMetrics {
             let origin = placed.origin.value();
             place_logical(local, &mut metrics.page_logical, text, origin, offset)?;
             ink.images(&placed.images, text, clip)?;
-            for rule in &placed.rules {
-                if rule.paint.get_alpha() > 0. {
-                    let rotation = text.transform(rule.unit);
-                    let rect = Rect::from_canonical(rule.bounds)?;
-                    ink.add(project(rect, rotation)?, clip, |clip| {
-                        geometry::rectangle(rect, rotation, clip)
-                    })?;
-                }
-            }
+            ink.rules(&placed.rules, text, clip)?;
             for placed_run in &placed.runs {
                 let run = placed_run.shaped(line);
                 if run
@@ -176,6 +168,43 @@ struct PageInk {
 }
 
 impl PageInk {
+    fn rules(
+        &mut self,
+        rules: &[crate::render::primitives::CanonicalRule],
+        text: &crate::render::primitives::CanonicalTextPayload,
+        clip: Option<Rect>,
+    ) -> Result<()> {
+        use crate::render::primitives::RuleGeometry;
+        for rule in rules {
+            if rule.paint.get_alpha() == 0. {
+                continue;
+            }
+            match rule.geometry {
+                RuleGeometry::Rectangle { bounds, unit } => {
+                    let rotation = text.transform(unit);
+                    let rect = Rect::from_canonical(bounds)?;
+                    self.add(project(rect, rotation)?, clip, |clip| {
+                        geometry::rectangle(rect, rotation, clip)
+                    })?;
+                }
+                RuleGeometry::Decoration(_) => {
+                    let path = rule.path(text);
+                    let b = path.bounding_box();
+                    let bounds = Rect::new(b.x0, b.y0, b.width(), b.height())?;
+                    self.add(bounds, clip, |clip| {
+                        geometry::filled_path(
+                            &path,
+                            geometry::FillRule::NonZero,
+                            clip,
+                            Precision::OutwardQuantum,
+                        )
+                    })?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn images(
         &mut self,
         images: &[crate::render::primitives::CanonicalImage],

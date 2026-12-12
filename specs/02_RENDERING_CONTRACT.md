@@ -624,8 +624,13 @@ orders positioned tokens by logical source and emits the label description
 once. A connected group split across styled text nodes cannot preserve
 joining in that mode; reject that export alone. The same output can replay
 its shaped outlines, rules and graphics without remeasuring the guide.
-A layer is shorthand only for
-one text declaration; even a hidden sibling counts. Never infer identity
+Retain each continuous prose decoration as a closed nonzero fill relative
+to the command pivot. Both SVG modes and raster replay paint it once.
+Clipping, extraction and picking consume that geometry; the hole in a
+closed band has no ink. Rules within a math box retain the box transform.
+
+A layer is shorthand only for one text declaration; even a hidden sibling
+counts. Never infer identity
 from draw order, name, spelling, position or an extracted fragment.
 Foreign, removed or reattached declarations and non-text targets fail.
 Only the native base of a composition supplies declaration identities.

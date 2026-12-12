@@ -1,0 +1,281 @@
+//! Filled prose decorations. Cut the original primitives at stations on Q,
+//! then trace both sides at the *same parameters*. The sides need not have
+//! the same length, and neither is a sequence of rigid glyph rectangles.
+
+use super::{left, regular, Curve, Part, Station, ACCURACY};
+use crate::layout::text::{path::Decoration, TextInkBounds, TextLinePlan};
+use crate::{Color, Error, Result};
+use kurbo::{Affine, BezPath, CubicBez, ParamCurve, PathEl, Vec2};
+
+// Well below the line planner's 1/1024 CSS px coordinate quantum.
+const TOLERANCE: f64 = 1e-6;
+
+struct Span {
+    after_run: usize,
+    bounds: TextInkBounds,
+    paint: Color,
+}
+
+fn spans(line: &TextLinePlan) -> Result<Vec<Span>> {
+    let mut spans: Vec<Span> = Vec::new();
+    crate::data::source::reserve_source(
+        &mut spans,
+        line.runs
+            .iter()
+            .map(|r| r.rules.iter().flatten().count())
+            .sum(),
+    )?;
+    let mut previous = [None::<usize>; 2];
+    for (i, run) in line.runs.iter().enumerate() {
+        for (slot, &rule) in previous.iter_mut().zip(&run.rules) {
+            let Some(bounds) = rule else {
+                *slot = None;
+                continue;
+            };
+            let paint = run.style.as_ref().expect("styled decoration").paint;
+            // A font or bidi item boundary is not a new butt cap.
+            if let Some(prev) = slot.map(|j| &mut spans[j]) {
+                if prev.paint == paint
+                    && prev.bounds.right == bounds.left
+                    && prev.bounds.top == bounds.top
+                    && prev.bounds.bottom == bounds.bottom
+                {
+                    prev.bounds.right = bounds.right;
+                    prev.after_run = i;
+                    continue;
+                }
+            }
+            *slot = Some(spans.len());
+            spans.push(Span {
+                after_run: i,
+                bounds,
+                paint,
+            });
+        }
+    }
+    spans.sort_by_key(|span| span.after_run);
+    Ok(spans)
+}
+
+impl Station {
+    pub(in super::super) fn decorations(
+        &self,
+        line: &TextLinePlan,
+        reverse: bool,
+        rigid: bool,
+        pivot: Vec2,
+    ) -> Result<Vec<Decoration>> {
+        if !line
+            .runs
+            .iter()
+            .any(|r| r.rules.iter().any(Option::is_some))
+            || (rigid && self.part.straight())
+        {
+            return Ok(Vec::new());
+        }
+        // x and y already include local pen shifts and the selected em.
+        // y is positive above the pen (towards the reading-left normal).
+        let sign = if reverse ^ self.flipped { -1. } else { 1. };
+        crate::data::source::collect_source(spans(line)?.into_iter().map(|span| {
+            #[expect(clippy::cast_precision_loss, reason = "selected CSS quanta")]
+            let px = |v: i64| v as f64 / 1024.;
+            let b = span.bounds;
+            let (start, end) = self.stations(px(b.left), px(b.right));
+            let first = if reverse { self.length - end } else { start };
+            let offsets = [b.top, b.bottom].map(|y| self.part.offset + sign * px(y));
+            let mut path = self
+                .part
+                .band(first, end - start, offsets)
+                .map_err(|e| e.with_prefix(&format!("pathtext decoration at {start}..{end}")))?;
+            path.apply_affine(Affine::translate(-pivot));
+            if !path.is_finite() {
+                return Err(Error::Render("non-finite pathtext decoration".into()));
+            }
+            Ok(Decoration {
+                after_run: span.after_run,
+                paint: span.paint,
+                path,
+            })
+        }))
+    }
+}
+
+fn join_error() -> Error {
+    Error::Render("continuous decoration requires a smooth pathtext join".into())
+}
+
+fn curvature_error() -> Error {
+    Error::Render(
+        "cannot establish regular decoration edges; reduce curvature, offset or thickness".into(),
+    )
+}
+
+impl Part {
+    fn straight(&self) -> bool {
+        let first = self.edges[0].curve.sample(0.).1;
+        self.edges.iter().all(|e| {
+            matches!(e.curve, Curve::Line(..)) && (e.curve.sample(0.).1 - first).hypot() <= 1e-10
+        })
+    }
+
+    fn band(&self, first: f64, width: f64, offsets: [f64; 2]) -> Result<BezPath> {
+        if width <= 0.
+            || width > self.length + ACCURACY
+            || (!self.closed && (first < -ACCURACY || first + width > self.length + ACCURACY))
+        {
+            return Err(Error::Render(
+                "displaced decoration exceeds its continuous part".into(),
+            ));
+        }
+        let start = if self.closed {
+            first.rem_euclid(self.length)
+        } else {
+            first.max(0.)
+        };
+        let end = if self.closed {
+            start + width
+        } else {
+            (start + width).min(self.length)
+        };
+        let mut sides = [BezPath::new(), BezPath::new()];
+        let mut last = None::<Vec2>;
+        let mut initial = None;
+        for (a, b) in [(start, end.min(self.length)), (0., end - self.length)] {
+            if b <= a {
+                continue;
+            }
+            let index = self.edges.partition_point(|e| e.end <= a);
+            for edge in self.edges[index..].iter().take_while(|e| e.start < b) {
+                crate::operation::check()?;
+                let cut = |s| {
+                    edge.curve
+                        .parameter(s - edge.start, edge.end - edge.start, self.offset)
+                };
+                let t0 = cut(a.max(edge.start))?;
+                let t1 = cut(b.min(edge.end))?;
+                let (p, t) = edge.curve.sample(t0);
+                if last.is_some_and(|prev| (prev - t).hypot() > 1e-9) {
+                    return Err(join_error());
+                }
+                initial.get_or_insert(t);
+                for (side, d) in sides.iter_mut().zip(offsets) {
+                    if last.is_none() {
+                        side.move_to(p + left(t) * d);
+                    }
+                    edge.curve.append_offset(t0, t1, d, side)?;
+                }
+                last = Some(edge.curve.sample(t1).1);
+            }
+        }
+        let [mut outer, inner] = sides;
+        let closed = self.closed && (width - self.length).abs() <= ACCURACY;
+        if closed {
+            if initial
+                .zip(last)
+                .is_none_or(|(a, b)| (a - b).hypot() > 1e-9)
+            {
+                return Err(join_error());
+            }
+            outer.close_path();
+        }
+        for el in inner.reverse_subpaths() {
+            match el {
+                PathEl::MoveTo(p) if !closed => outer.line_to(p),
+                _ => outer.push(el),
+            }
+        }
+        outer.close_path();
+        Ok(outer)
+    }
+}
+
+impl Curve {
+    fn append_offset(self, a: f64, b: f64, d: f64, path: &mut BezPath) -> Result<()> {
+        match self {
+            Self::Line(..) => {
+                let (p, t) = self.sample(b);
+                path.line_to(p + left(t) * d);
+            }
+            Self::Circle {
+                center,
+                radial,
+                sweep,
+            } => {
+                let radius = radial.hypot() + sweep.signum() * d;
+                if radius <= 0. {
+                    return Err(curvature_error());
+                }
+                let arc = kurbo::Arc::new(
+                    center,
+                    (radius, radius),
+                    radial.angle() + a * sweep,
+                    (b - a) * sweep,
+                    0.,
+                );
+                for el in arc.append_iter(TOLERANCE / 2.) {
+                    crate::operation::check()?;
+                    path.push(el);
+                }
+            }
+            Self::Bezier(c) => append_cubic(c.subsegment(a..b), d, path, 0)?,
+        }
+        Ok(())
+    }
+}
+
+// Interpolate the unit normal at thirds. Certify it over the entire
+// interval, not just at samples: the Bernstein coefficients bound both
+// |n.n - 1| and |n.v| / |v|, where v is the quadratic velocity. A
+// positive projection onto the chord lower-bounds |v|. By continuity and
+// the exact initial normal these two bounds select the correct side.
+fn normals(c: CubicBez, d: f64) -> Option<[Vec2; 4]> {
+    let normal = |t| left(Curve::Bezier(c).sample(t).1);
+    let n0 = normal(0.);
+    let n3 = normal(1.);
+    let a = normal(1. / 3.) * 27. - n0 * 8. - n3;
+    let b = normal(2. / 3.) * 27. - n0 - n3 * 8.;
+    let n = [n0, (a * 2. - b) / 18., (b * 2. - a) / 18., n3];
+    let v = [c.p1 - c.p0, c.p2 - c.p1, c.p3 - c.p2];
+    let axis = (c.p3 - c.p0).normalize();
+    let eps = (TOLERANCE / (3. * d.abs())).min(0.1);
+    let mut length = [0.; 7];
+    let mut dot = [0.; 6];
+    let mut speed = [0.; 6];
+    let weights = [1., 3., 3., 1.];
+    for (i, ni) in n.iter().enumerate() {
+        for (j, nj) in n.iter().enumerate() {
+            length[i + j] += weights[i] * weights[j] * (ni.dot(*nj) - 1.);
+        }
+        for (j, vj) in v.iter().enumerate() {
+            let w = weights[i] * [1., 2., 1.][j];
+            dot[i + j] += w * ni.dot(*vj);
+            speed[i + j] += w * axis.dot(*vj);
+        }
+    }
+    let unit = length
+        .into_iter()
+        .zip([1., 6., 15., 20., 15., 6., 1.])
+        .all(|(e, w)| e.abs() <= eps * w);
+    let perpendicular = dot.into_iter().zip(speed).all(|(e, s)| e.abs() <= eps * s);
+    (unit && perpendicular).then_some(n)
+}
+
+fn append_cubic(c: CubicBez, d: f64, path: &mut BezPath, depth: u8) -> Result<()> {
+    crate::operation::check()?;
+    if d == 0. {
+        path.curve_to(c.p1, c.p2, c.p3);
+        return Ok(());
+    }
+    if regular(c, d) {
+        if let Some(n) = normals(c, d) {
+            path.curve_to(c.p1 + n[1] * d, c.p2 + n[2] * d, c.p3 + n[3] * d);
+            return Ok(());
+        }
+    }
+    if depth >= 24 {
+        return Err(curvature_error());
+    }
+    let (a, b) = c.subdivide();
+    append_cubic(a, d, path, depth + 1)?;
+    append_cubic(b, d, path, depth + 1)
+}

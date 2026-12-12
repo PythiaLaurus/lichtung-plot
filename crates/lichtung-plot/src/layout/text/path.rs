@@ -19,6 +19,7 @@ pub(crate) struct Piece {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PathPlan {
+    pub(crate) decorations: Vec<Decoration>,
     pub(crate) metrics: PathTextMetrics,
     pub(crate) runs: Vec<Vec<Piece>>,
     pub(crate) objects: Vec<usize>,
@@ -57,7 +58,22 @@ fn logical_spans(run: &ShapedTextRun, pieces: &mut [Piece], rtl: bool) {
     }
 }
 
+/// A finite, closed nonzero fill in top-down CSS px, relative to the
+/// canonical command pivot. Replay only translates the retained curves.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Decoration {
+    pub(crate) after_run: usize,
+    pub(crate) paint: crate::Color,
+    pub(crate) path: kurbo::BezPath,
+}
+impl Eq for Decoration {}
+
 impl PathPlan {
+    // Even a single rigid cluster may have a curved decoration.
+    pub(crate) fn individual(&self) -> bool {
+        !self.rigid || !self.decorations.is_empty()
+    }
+
     pub(crate) fn new(
         text: &ResolvedTextContent,
         metrics: PathTextMetrics,
@@ -66,6 +82,7 @@ impl PathPlan {
         let line = &text.lines[0];
         let mut plan = Self {
             metrics,
+            decorations: Vec::new(),
             runs: Vec::new(),
             objects: Vec::new(),
             rigid: true,
@@ -150,12 +167,50 @@ impl PathPlan {
         Ok(plan)
     }
 
-    /// Unclipped top-down paint boxes relative to the command pivot.
+    /// Top-down paint boxes relative to the command pivot. Clip continuous
+    /// fills before taking their bounds: the entire clip may lie in a hole.
     pub(crate) fn visit_ink(
         &self,
         text: &ResolvedTextContent,
+        clip: Option<crate::layout::Rect>,
         mut visit: impl FnMut(kurbo::Rect) -> Result<()>,
     ) -> Result<()> {
+        use crate::layout::InkExtent;
+        use crate::render::ink::{geometry, Precision};
+        use kurbo::Shape;
+        for band in &self.decorations {
+            if band.paint.get_alpha() == 0. {
+                continue;
+            }
+            let mut bounds = band.path.bounding_box();
+            if let Some(clip) = clip.filter(|r| {
+                bounds.x0 < r.left()
+                    || bounds.y0 < r.top()
+                    || bounds.x1 > r.left() + r.width()
+                    || bounds.y1 > r.top() + r.height()
+            }) {
+                match geometry::filled_path(
+                    &band.path,
+                    geometry::FillRule::NonZero,
+                    clip,
+                    Precision::OutwardQuantum,
+                )? {
+                    InkExtent::Empty => continue,
+                    InkExtent::Bounds(rect) => {
+                        bounds = kurbo::Rect::from_origin_size(
+                            (rect.left(), rect.top()),
+                            (rect.width(), rect.height()),
+                        );
+                    }
+                    InkExtent::Unknown => {
+                        return Err(Error::Render(
+                            "cannot establish clipped decoration ink".into(),
+                        ))
+                    }
+                }
+            }
+            visit(bounds)?;
+        }
         let line = &text.lines[0];
         line.visit_ink(text.style.paint, Some(self), |id, ink| {
             #[expect(clippy::cast_precision_loss, reason = "selected CSS quanta")]

@@ -18,7 +18,7 @@ use crate::{
 use std::sync::Arc;
 
 mod text;
-pub(crate) use text::{CanonicalImage, CanonicalRule, CanonicalTextLine};
+pub(crate) use text::{CanonicalImage, CanonicalRule, CanonicalTextLine, RuleGeometry};
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct CanonicalTextPayload {
@@ -121,7 +121,7 @@ impl CanonicalPlannedText {
             lines.push(CanonicalTextLine::new(
                 line,
                 &plan.style,
-                plan.path.as_deref().filter(|p| !p.rigid),
+                plan.path.as_deref().filter(|p| p.individual()),
                 x,
                 baseline,
                 height,

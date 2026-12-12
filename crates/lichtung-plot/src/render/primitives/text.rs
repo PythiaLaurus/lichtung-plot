@@ -6,7 +6,7 @@ use super::{
 use crate::layout::text::{
     inline::boxes::Fragment, ResolvedTextStyle, ShapedTextRun, TextInkBounds, TextLinePlan,
 };
-use kurbo::{Affine, BezPath, Point};
+use kurbo::{Affine, BezPath, Point, Shape};
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct CanonicalTextRun {
@@ -62,10 +62,38 @@ impl CanonicalTextRun {
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct CanonicalRule {
-    pub(crate) unit: Option<usize>,
     pub(crate) before_run: usize,
-    pub(crate) bounds: CanonicalBox,
+    pub(crate) geometry: RuleGeometry,
     pub(crate) paint: Color,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(crate) enum RuleGeometry {
+    Rectangle {
+        bounds: CanonicalBox,
+        unit: Option<usize>,
+    },
+    Decoration(usize),
+}
+
+impl CanonicalRule {
+    /// Actual page-space fill, also for consumers of native text outlines.
+    pub(crate) fn path(&self, text: &super::CanonicalTextPayload) -> BezPath {
+        match self.geometry {
+            RuleGeometry::Rectangle { bounds, unit } => {
+                let rect = kurbo::Rect::from_origin_size(
+                    (bounds.x.value(), bounds.y.value()),
+                    (bounds.width.value(), bounds.height.value()),
+                );
+                text.transform(unit) * rect.to_path(0.)
+            }
+            RuleGeometry::Decoration(index) => {
+                let plan = text.text.path.as_ref().expect("frozen path decoration");
+                let center = text.center.value();
+                Affine::translate((center.x, center.y)) * &plan.decorations[index].path
+            }
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -164,6 +192,11 @@ impl CanonicalTextLine {
         path: Option<&crate::layout::text::path::PathPlan>,
         mut stage: Option<&mut FinalStage<'_>>,
     ) -> Result<(), Error> {
+        let mut decorations = path
+            .into_iter()
+            .flat_map(|p| &p.decorations)
+            .enumerate()
+            .peekable();
         let mut objects = line.objects.iter().enumerate().peekable();
         for i in 0..=line.runs.len() {
             while let Some((index, object)) = objects.next_if(|(_, obj)| obj.before_run == i) {
@@ -207,6 +240,15 @@ impl CanonicalTextLine {
                             stage.as_deref_mut(),
                         )?;
                     }
+                    while let Some((index, band)) =
+                        decorations.next_if(|(_, band)| band.after_run == i)
+                    {
+                        self.rules.push(CanonicalRule {
+                            before_run: self.runs.len(),
+                            geometry: RuleGeometry::Decoration(index),
+                            paint: band.paint,
+                        });
+                    }
                 } else {
                     self.run(
                         run,
@@ -237,10 +279,12 @@ impl CanonicalTextLine {
     ) -> Result<(), Error> {
         crate::operation::check()?;
         self.rules.push(CanonicalRule {
-            unit,
             before_run: self.runs.len(),
             paint,
-            bounds: self.bounds(bounds)?,
+            geometry: RuleGeometry::Rectangle {
+                unit,
+                bounds: self.bounds(bounds)?,
+            },
         });
         Ok(())
     }
@@ -306,8 +350,10 @@ impl CanonicalTextLine {
             span: piece.map_or(run.source_span, |p| p.span),
             unit,
         });
-        for &rule in run.rules.iter().flatten() {
-            self.rule(rule, paint, unit)?;
+        if piece.is_none() {
+            for &rule in run.rules.iter().flatten() {
+                self.rule(rule, paint, unit)?;
+            }
         }
         Ok(())
     }

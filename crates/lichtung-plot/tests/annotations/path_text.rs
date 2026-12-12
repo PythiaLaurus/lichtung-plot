@@ -365,10 +365,34 @@ fn straight_path_matches_the_same_ordinary_shaped_line() -> Result<()> {
         on_path.encode(Format::png())?,
         ordinary.encode(Format::png())?
     );
-    let curved = Element::pathtext(Path2D::circle(160., 90., 60.)?, text)
+    let mixed = Text::runs(vec![
+        TextRun::span(text.parts().to_vec()),
+        TextRun::Math(r"\frac{a}{b}".into()),
+    ]);
+    let curved = Element::pathtext(Path2D::circle(160., 90., 60.)?, mixed)
         .transform(Transform2D::figure_px());
-    let error = drawing.add(curved)?.render().unwrap_err().to_string();
-    assert!(error.contains("underline"), "{error}");
+    let out = drawing.add(curved)?.render()?;
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    let rules: Vec<_> = doc
+        .descendants()
+        .filter(|n| {
+            n.has_tag_name("path") && n.ancestors().any(|a| a.attribute("role") == Some("img"))
+        })
+        .collect();
+    assert_eq!(rules.len(), 1);
+    assert!(rules[0].attribute("d").unwrap().contains('C'));
+    let group = rules[0]
+        .ancestors()
+        .find(|a| a.attribute("role") == Some("img"))
+        .unwrap();
+    assert_eq!(
+        group
+            .descendants()
+            .filter(|n| n.has_tag_name("rect"))
+            .count(),
+        1
+    );
     Ok(())
 }
 
@@ -428,5 +452,195 @@ fn bent_ligatures_and_bidi_keep_logical_tokens_and_visual_positions() -> Result<
     assert!(out.encode(Format::svg().preserve_text(true)).is_err());
     out.encode(Format::svg())?;
     out.encode(Format::png())?;
+    Ok(())
+}
+
+#[test]
+fn decorated_spaces_follow_the_reading_normal_across_the_seam() -> Result<()> {
+    use lichtung_plot::{Color, TextRunStyle};
+    let style = TextRunStyle::default()
+        .font_size(32.)?
+        .offset(3., 2.)?
+        .underline(true)
+        .strikethrough(true);
+    let text = Text::runs(vec![
+        TextRun::from("    ").style(style.clone().color(Color::rgba(255, 0, 0, 0.5)?)),
+        TextRun::from("    ").style(style.color(Color::rgb(0, 0, 255))),
+    ])
+    .alt_text("bands");
+    for (reverse, upright) in [(false, false), (false, true), (true, false), (true, true)] {
+        let plot = Plot::drawing().size(320, 240).add(
+            Element::pathtext(Path2D::circle(155., 120., 50.)?, text.clone())
+                .transform(Transform2D::figure_px())
+                .normal_offset(5.)?
+                .align(PathAlign::Center)
+                .at(2.)?
+                .reverse(reverse)
+                .upright(upright),
+        )?;
+        let layer = plot.element_ref(ElementQuery::root())?;
+        let leaf = plot.element_ref(ElementQuery::children(&layer).role(ElementRole::PathText))?;
+        let frame = plot.render_for_picking()?;
+        let out = frame.output();
+        let metrics = out.text_metrics(&leaf)?;
+        let path = metrics.path().unwrap();
+        assert_eq!(path.is_flipped(), upright);
+        let travel = if reverse { -1. } else { 1. };
+        let sign = if upright { -travel } else { travel };
+        let radius = 50. + travel * 5.;
+        let point = |x: f64, y: f64| {
+            let angle = (2. * travel + sign * (x + 3.)) / radius;
+            let r = radius + sign * y;
+            (155. + r * angle.cos(), 120. + r * angle.sin())
+        };
+        let picks = |p| -> Result<bool> {
+            Ok(frame
+                .hit_test(p)?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(&leaf)))
+        };
+        // 32px em gives thickness 2, centers -4 and +9.6, shifted up 2.
+        for x in [-15., -3. - 2. * travel / sign, 15.] {
+            assert!(picks(point(x, -2.))? && picks(point(x, 11.6))?);
+            assert!(!picks(point(x, -0.8))? && !picks(point(x, 10.4))?);
+        }
+        let half = metrics.lines()[0].advance() / 2.;
+        assert!(!picks(point(-half - 0.5, -2.))? && !picks(point(half + 0.5, -2.))?);
+        assert!(picks(point(half - 0.5, -2.))?);
+        let right = 155. + radius + if sign > 0. { 12.6 } else { 3. };
+        let bounds = metrics.page_ink_bounds().unwrap();
+        assert!((bounds.left() + bounds.width() - right).abs() < 0.001);
+        let frozen = out.drawn_element(&leaf)?;
+        assert!((frozen.width() - bounds.width()).abs() < 0.003);
+        let replay = Plot::drawing().size(320, 240).add(frozen)?.render()?;
+        check_band_devices(&replay, point)?;
+    }
+    Ok(())
+}
+
+fn check_band_devices(
+    replay: &lichtung_plot::Output,
+    point: impl Fn(f64, f64) -> (f64, f64),
+) -> Result<()> {
+    use kurbo::Shape;
+    for preserve in [true, false] {
+        let svg = replay.encode(Format::svg().preserve_text(preserve))?;
+        let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+        let group = doc
+            .descendants()
+            .find(|n| n.attribute("aria-label") == Some("bands"))
+            .unwrap();
+        let bands: Vec<_> = group
+            .descendants()
+            .filter(|n| n.has_tag_name("path"))
+            .map(|n| kurbo::BezPath::from_svg(n.attribute("d").unwrap()).unwrap())
+            .collect();
+        assert_eq!(bands.len(), 4);
+        for x in [-15., 15.] {
+            for y in [-2., 11.6] {
+                assert_eq!(
+                    bands
+                        .iter()
+                        .filter(|b| b.contains(point(x, y).into()))
+                        .count(),
+                    1
+                );
+            }
+        }
+    }
+    let png = replay.encode(Format::png().sizing(PngSizing::Width(1280)))?;
+    let pix = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
+    let pixel = |(x, y): (f64, f64)| {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "inside the test canvas"
+        )]
+        pix.pixel((x * 4.) as u32, (y * 4.) as u32).unwrap()
+    };
+    let red = pixel(point(-15., -2.));
+    assert!(
+        red.red() == 255 && (126..=129).contains(&red.blue()),
+        "{red:?}"
+    );
+    let blue = pixel(point(15., 11.6));
+    assert_eq!((blue.red(), blue.blue()), (0, 255));
+    Ok(())
+}
+
+#[test]
+fn decoration_clips_its_actual_fill_and_rejects_singular_sides() -> Result<()> {
+    use lichtung_plot::TextRunStyle;
+    let label = |spaces: &str| -> Result<Text> {
+        Ok(Text::runs(vec![TextRun::from(spaces).style(
+            TextRunStyle::default().font_size(32.)?.underline(true),
+        )]))
+    };
+    let drawing = Plot::drawing().size(320, 240);
+    // The bounding box overlaps the page corner but the entire band is
+    // outside it: sqrt(30² + 30²) < the inner radius of 45.
+    let item = Element::pathtext(Path2D::circle(30., 30., 50.)?, label("      ")?)
+        .transform(Transform2D::figure_px())
+        .align(PathAlign::Center)
+        .at(PathStation::Fraction(0.625))?;
+    let plot = drawing.clone().add(item)?;
+    let out = plot.render()?;
+    let root = plot.element_ref(ElementQuery::root())?;
+    let metrics = out.text_metrics(&root)?;
+    assert!(out.drawn_element(&root)?.is_empty());
+    let ink = metrics.page_ink_bounds().unwrap();
+    assert!(ink.left() + ink.width() > 0. && ink.top() + ink.height() > 0.);
+    assert!(metrics.visible_bounds().is_none());
+
+    for (guide, reason) in [
+        (Path2D::circle(80., 80., 4.5)?, "curvature"),
+        (
+            Path2D::new()
+                .move_to(50., 80.)?
+                .line_to(52., 80.)?
+                .line_to(52., 130.)?,
+            "smooth",
+        ),
+    ] {
+        let item = Element::pathtext(guide, label(" ")?).transform(Transform2D::figure_px());
+        let err = drawing.clone().add(item)?.render().unwrap_err().to_string();
+        assert!(err.contains("decoration") && err.contains(reason), "{err}");
+    }
+    Ok(())
+}
+
+#[test]
+fn bezier_decoration_uses_the_offset_station_not_the_edge_length() -> Result<()> {
+    use lichtung_plot::TextRunStyle;
+    let text = Text::runs(vec![TextRun::from("            ")
+        .style(TextRunStyle::default().font_size(32.)?.underline(true))]);
+    let guide = Path2D::new()
+        .move_to(10., 150.)?
+        .cubic_to(95., -55., 190., 250., 280., 40.)?;
+    let plot = Plot::drawing().size(320, 240).add(
+        Element::pathtext(guide, text)
+            .transform(Transform2D::figure_px())
+            .normal_offset(6.)?
+            .align(PathAlign::Center)
+            .reverse(true),
+    )?;
+    let frame = plot.render_for_picking()?;
+    let m = frame
+        .output()
+        .text_metrics(plot.element_ref(ElementQuery::root())?)?;
+    for unit in m.path().unwrap().units() {
+        let [(x0, y0), (x1, y1)] = unit.page_baseline();
+        let (tx, ty) = unit.tangent();
+        // Probe both sides to within 0.005 px as curvature changes sign.
+        for (dy, inside) in [
+            (-5.005, false),
+            (-4.995, true),
+            (-3.005, true),
+            (-2.995, false),
+        ] {
+            let p = (x0.midpoint(x1) + ty * dy, y0.midpoint(y1) - tx * dy);
+            assert_eq!(!frame.hit_test(p)?.is_empty(), inside);
+        }
+    }
     Ok(())
 }

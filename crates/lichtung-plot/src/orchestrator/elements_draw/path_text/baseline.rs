@@ -1,6 +1,8 @@
 //! One selected contour in page CSS coordinates. Keep exact curve primitives:
 //! distance is never a fraction of the Bézier parameter or a screen chord.
 
+mod decoration;
+
 use super::{FrameContext, Transform2D};
 use crate::coordinates::AxisRef;
 use crate::elements::{ArcSegment, PathCommand, PathTextGuide};
@@ -454,17 +456,21 @@ pub(super) struct Station {
 }
 
 impl Station {
+    fn stations(&self, start: f64, end: f64) -> (f64, f64) {
+        if self.flipped {
+            (self.interval.1 - end, self.interval.1 - start)
+        } else {
+            (self.interval.0 + start, self.interval.0 + end)
+        }
+    }
+
     pub(super) fn unit(
         &self,
         reverse: bool,
         start: f64,
         end: f64,
     ) -> Result<((f64, f64), Point, Vec2)> {
-        let interval = if self.flipped {
-            (self.interval.1 - end, self.interval.1 - start)
-        } else {
-            (self.interval.0 + start, self.interval.0 + end)
-        };
+        let interval = self.stations(start, end);
         let (point, tangent) = self
             .part
             .sample(interval.0.midpoint(interval.1), reverse, true)?;

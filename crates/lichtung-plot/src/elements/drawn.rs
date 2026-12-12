@@ -1338,15 +1338,29 @@ pub(crate) fn compute_clipped_ink_bounds(
                 }
             }
             DrawOp::Text { placed, .. } => {
-                crate::render::geometry::visit_text_ink(placed, |ink| {
-                    include_box(
-                        ink.left,
-                        source_root_height - ink.top,
-                        ink.right,
-                        source_root_height - ink.bottom,
-                        &clip_stack,
-                    );
-                });
+                let Some(active) = current_clip(&clip_stack) else {
+                    continue;
+                };
+                crate::render::geometry::visit_text_ink(
+                    placed,
+                    active.map(|r| {
+                        PixelRect::new(
+                            r.left(),
+                            r.left() + r.width(),
+                            source_root_height - r.top() - r.height(),
+                            source_root_height - r.top(),
+                        )
+                    }),
+                    |ink| {
+                        include_box(
+                            ink.left,
+                            source_root_height - ink.top,
+                            ink.right,
+                            source_root_height - ink.bottom,
+                            &clip_stack,
+                        );
+                    },
+                );
             }
             DrawOp::BeginGroup { .. }
             | DrawOp::EndGroup

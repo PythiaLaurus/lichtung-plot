@@ -134,15 +134,13 @@ fn place(
             unit.middle = (delta.x, delta.y);
             unit.direction = (reading.x, reading.y);
         }
-    } else if line
-        .runs
-        .iter()
-        .any(|r| r.rules.iter().any(Option::is_some))
-    {
-        return Err(Error::Render(
-            "curved pathtext does not support continuous underline or strike decorations".into(),
-        ));
     }
+    path.decorations = station.decorations(
+        line,
+        guide.reverse,
+        rigid,
+        kurbo::Vec2::new(origin.x, origin.y),
+    )?;
     Ok(PlacedText {
         placement,
         plan: plan.without_analysis().on_path(path),

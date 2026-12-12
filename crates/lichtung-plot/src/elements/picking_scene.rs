@@ -2047,11 +2047,7 @@ impl PickSceneBuilder {
                 }
                 while let Some(rule) = rules.next_if(|r| r.before_run == index) {
                     crate::operation::check()?;
-                    let rect = canonical_box_to_krect(rule.bounds);
-                    self.text_fill(
-                        payload.transform(rule.unit) * rect.to_path(0.),
-                        rule.paint.get_alpha(),
-                    );
+                    self.text_fill(rule.path(payload), rule.paint.get_alpha());
                 }
                 let Some(geom_run) = geometry.runs.get(index) else {
                     break;

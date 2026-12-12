@@ -74,8 +74,14 @@ fn text_extent(text: &CanonicalPlannedText, clip: Rect) -> Result<InkExtent> {
     };
     let center = text.center.value();
     let mut ink = InkExtent::Empty;
-    if let Some(path) = text.text.path.as_deref().filter(|p| !p.rigid) {
-        path.visit_ink(&text.text, |rect| {
+    if let Some(path) = text.text.path.as_deref().filter(|p| p.individual()) {
+        let local = Rect::new(
+            clip.left() - center.x,
+            clip.top() - center.y,
+            clip.width(),
+            clip.height(),
+        )?;
+        path.visit_ink(&text.text, Some(local), |rect| {
             let bounds = Rect::new(
                 center.x + rect.x0,
                 center.y + rect.y0,

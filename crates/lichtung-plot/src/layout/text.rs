@@ -218,8 +218,10 @@ impl TextLinePlan {
             } else {
                 glyphs(unit, &run.glyphs)?;
             }
-            for &rule in run.rules.iter().flatten() {
-                visit(unit, rule)?;
+            if pieces.is_none() {
+                for &rule in run.rules.iter().flatten() {
+                    visit(unit, rule)?;
+                }
             }
             Ok::<_, crate::Error>(())
         };

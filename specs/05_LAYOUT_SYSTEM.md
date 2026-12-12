@@ -502,7 +502,7 @@ choices. A missing row has no placement, while a hidden row has zero lines.
   scopes and native viewport to individual painted pieces before union,
   without subtracting later objects.
   Retain the outward ink boxes of wholly included glyphs. For partial overlap
-  use the clipped frozen glyph fill, image support or rule polygon; an intersection with a
+  use the clipped frozen glyph fill, image support or rule fill; an intersection with a
   bounding box alone does not prove visible ink. An indeterminate clipped
   extent is a query error.
 
@@ -561,11 +561,30 @@ layout requests including fit, wrapping and overflow.
 Choose the interval `[s0,s1]` and upright direction once. For pen interval
 `[a,b]` use stations `[s0+a,s0+b]`, or `[s1-b,s1-a]` when flipped. Place
 the pen midpoint on `Q` at that interval's middle and rotate all associated
-glyphs, rules, shifts and image viewports together by the local reading
+glyphs, box rules, shifts and image viewports together by the local reading
 direction. Neither reverse nor upright reverses the source or repeats bidi.
-A missing unit tangent fails placement. A common rigid transform retains
-the unsplit line. Continuous prose underlines and strikes require that
-common transform; a bent line with those decorations fails explicitly.
+A missing unit tangent fails placement. A straight carrier retains the
+ordinary unsplit line and its rectangular decorations.
+
+On a curved carrier, prose underlines and strikes are continuous filled
+bands, even for one cluster or a span consisting only of spaces. Use the
+selected rule's displaced horizontal interval as `[a,b]` above. At each
+station, the two sides are `Q + y*N_read` for the selected bottom and top
+in the y-up line frame. `N_read` is left of the final reading tangent.
+Both sides use the same parameter cuts from arc length on `Q`, regardless
+of their own lengths. This applies the local shift, reverse and upright
+choice once. Contiguous matching paint and vertical extents coalesce
+across shaping boundaries. Preserve changes of color and opacity.
+
+Use normal end caps, with no cap at a smooth closed seam. A full loop has
+oppositely wound boundaries. Never span a `MoveTo`. A displaced band
+outside an open curved part, an interior corner or a side whose local
+offset would collapse or reverse fails placement with its station range.
+Check both edges: the offset regularity factor is affine in normal distance.
+Retain line segments and cubic curves, targeting 1e-6 CSS px for the
+parallel edges after station inversion. On Béziers, subdivide until the
+interpolated normal's unit length and perpendicularity are bounded over
+the entire piece. Fail if the bound cannot be established.
 
 `TextMetrics::path()` returns `text::PathTextMetrics` for a placed path
 label: part, length, closure, unwrapped interval, actual page samples of

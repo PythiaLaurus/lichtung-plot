@@ -1002,7 +1002,7 @@ pub(crate) fn planned_text_ink_bounds(
         reverse_lines,
     };
     let mut bounds: Option<GeometryBox> = None;
-    visit_ink(plan, placement, false, |ink| {
+    visit_ink(plan, placement, false, None, |ink| {
         bounds = Some(bounds.map_or(ink, |prior| prior.union(ink)));
     })?;
     bounds?.clipped(crate::layout::text::placement::paint_clip(placement, plan).ok()?)
@@ -1010,8 +1010,12 @@ pub(crate) fn planned_text_ink_bounds(
 
 /// Extract painted fragments individually: a clip can lie entirely between
 /// two glyphs or admit just a rule, and a child can override transparent ink.
-pub(crate) fn visit_text_ink(placed: &backend::PlacedText, visit: impl FnMut(GeometryBox)) {
-    let _ = visit_ink(&placed.plan, placed.placement, true, visit);
+pub(crate) fn visit_text_ink(
+    placed: &backend::PlacedText,
+    clip: Option<PixelRect>,
+    visit: impl FnMut(GeometryBox),
+) {
+    let _ = visit_ink(&placed.plan, placed.placement, true, clip, visit);
 }
 
 #[expect(
@@ -1022,6 +1026,7 @@ fn visit_ink(
     plan: &ResolvedTextPlan,
     placement: PlannedTextPlacement,
     individual: bool,
+    enclosing: Option<PixelRect>,
     mut visit: impl FnMut(GeometryBox),
 ) -> Option<()> {
     let PlannedTextPlacement {
@@ -1043,30 +1048,17 @@ fn visit_ink(
     } else {
         ANNOTATION_COLLISION_WEIGHT
     };
-    if let Some(path) = plan.path.as_deref().filter(|p| !p.rigid) {
-        let pivot = super::coordinates::canonical_text(
-            position,
-            rotation,
-            super::coordinates::CoordinatePrecision::CssQuantum,
-        )
-        .ok()?
-        .position
-        .value();
-        path.visit_ink(plan, |rect| {
-            let bounds = GeometryBox {
-                left: pivot.x + rect.x0,
-                right: pivot.x + rect.x1,
-                bottom: pivot.y - rect.y1,
-                top: pivot.y - rect.y0,
-                weight,
-            };
-            if let Some(bounds) = bounds.outward().clipped(clip) {
-                visit(bounds);
-            }
-            Ok(())
-        })
-        .ok()?;
-        return Some(());
+    if let Some(path) = plan.path.as_deref().filter(|p| p.individual()) {
+        let clip = match (clip, enclosing) {
+            (Some(a), Some(b)) => Some(PixelRect::new(
+                a.x0.max(b.x0),
+                a.x1.min(b.x1),
+                a.y0.max(b.y0),
+                a.y1.min(b.y1),
+            )),
+            (a, b) => a.or(b),
+        };
+        return visit_path_ink(plan, path, placement, clip, weight, &mut visit);
     }
     let quanta = CSS_PIXEL_QUANTA as f64;
     let width = plan.width_quanta as f64 / quanta;
@@ -1119,6 +1111,43 @@ fn visit_ink(
         })
         .ok()?;
     }
+    Some(())
+}
+
+fn visit_path_ink(
+    plan: &ResolvedTextPlan,
+    path: &crate::layout::text::path::PathPlan,
+    placement: PlannedTextPlacement,
+    enclosing: Option<PixelRect>,
+    weight: f64,
+    visit: &mut impl FnMut(GeometryBox),
+) -> Option<()> {
+    let pivot = super::coordinates::canonical_text(
+        placement.position,
+        placement.rotation,
+        super::coordinates::CoordinatePrecision::CssQuantum,
+    )
+    .ok()?
+    .position
+    .value();
+    let local = enclosing
+        .map(|r| crate::layout::Rect::new(r.x0 - pivot.x, pivot.y - r.y1, r.width(), r.height()))
+        .transpose()
+        .ok()?;
+    path.visit_ink(plan, local, |rect| {
+        let bounds = GeometryBox {
+            left: pivot.x + rect.x0,
+            right: pivot.x + rect.x1,
+            bottom: pivot.y - rect.y1,
+            top: pivot.y - rect.y0,
+            weight,
+        };
+        if let Some(bounds) = bounds.outward().clipped(enclosing) {
+            visit(bounds);
+        }
+        Ok(())
+    })
+    .ok()?;
     Some(())
 }
 

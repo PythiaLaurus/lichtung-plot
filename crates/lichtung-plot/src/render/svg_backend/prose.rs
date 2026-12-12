@@ -84,14 +84,18 @@ pub(super) fn rule<S: SvgSink>(
     rule: &CanonicalRule,
 ) -> Result<(), Error> {
     crate::operation::check()?;
-    let bounds = rule.bounds;
     let fill = SvgPaint::from(rule.paint).attributes("fill");
+    let super::primitives::RuleGeometry::Rectangle { bounds, unit } = rule.geometry else {
+        let path = rule.path(text);
+        let _ = writeln!(out, r#"<path d="{}" {fill}/>"#, path.to_svg());
+        return out.check();
+    };
     let _ = write!(
         out,
         "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" {fill}",
         bounds.x, bounds.y, bounds.width, bounds.height
     );
-    transform(out, text, rule.unit);
+    transform(out, text, unit);
     let _ = writeln!(out, "/>");
     out.check()
 }
