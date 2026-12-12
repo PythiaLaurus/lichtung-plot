@@ -392,9 +392,17 @@ across the signed XDV coordinate range, independent of the nominal page
 and pen dimensions. Convert the guarded crop to transparent RGBA PNG at
 720 dpi in source units. Its top left relative to the pen becomes the
 viewport origin with y down. The guard contributes no ink; a phantom can
-have logical size without ink. Reject a crop above 16,777,216 samples,
-nontransparent edges or inconsistent dimensions or coverage. Preserve
-actual colors as graphics; supply semantic text on the consuming run.
+have logical size without ink. Reject nontransparent edges or inconsistent
+dimensions or coverage. Preserve actual colors as graphics; supply semantic
+text on the consuming run.
+
+Before `pngalpha` rasterization, limit each guarded crop to 64 MiB of
+uncompressed RGBA8 image data. Four bytes per pixel allow 16,777,216
+pixels per image, independent of CSS scaling, compressed size and other
+formulas. This producer limit bounds one raster, not process peak memory.
+Exceeding it returns `LocalLatexError::Core(Error::Render(...))` with
+`OperationPhase::Prepare` and `BudgetExceeded` reporting the required
+guarded pixel count and limit in `BudgetResource::Pixels`.
 
 Require one page and unambiguous nonnegative metrics. Only color stack
 specials are admitted in the body. Diagnose missing tools, packages, fonts,

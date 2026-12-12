@@ -1,5 +1,8 @@
-use lichtung_plot::{Text, TextRun};
-use lichtung_plot_cli::LocalLatex;
+use lichtung_plot::{
+    errors::{BudgetResource, DiagnosticKind, OperationPhase},
+    Error, Text, TextRun,
+};
+use lichtung_plot_cli::{LocalLatex, LocalLatexError};
 
 #[test]
 #[ignore = "requires local Tectonic 0.15.0 with cached LaTeX and Ghostscript 10"]
@@ -28,6 +31,31 @@ fn one_box_preserves_detached_white_ink_and_pen() -> Result<(), Box<dyn std::err
     assert!((ink.left() + ink.width() - pen - 5. * bp).abs() <= sample);
     assert!((ink.top() + ink.height() - baseline - 3. * bp).abs() <= sample);
     Ok(())
+}
+
+#[test]
+#[ignore = "requires local Tectonic 0.15.0 with cached LaTeX and Ghostscript 10"]
+fn oversized_crop_reports_the_producers_pixel_limit_before_rasterization() {
+    // Half-bp edges round out to 421 x 422 bp, plus a 1 bp guard on each side.
+    let result = LocalLatex::default().math(
+        r"\hbox{\kern.5bp\vrule width420bp height420.5bp depth.5bp}",
+        16.,
+    );
+    let Err(LocalLatexError::Core(Error::Render(diagnostic))) = result else {
+        panic!("expected a formula raster preparation failure");
+    };
+    assert_eq!(
+        diagnostic.context().operation(),
+        Some(OperationPhase::Prepare)
+    );
+    assert_eq!(
+        diagnostic.kind(),
+        &DiagnosticKind::BudgetExceeded {
+            resource: BudgetResource::Pixels,
+            required: 4230 * 4240,
+            limit: 16_777_216,
+        }
+    );
 }
 
 #[test]

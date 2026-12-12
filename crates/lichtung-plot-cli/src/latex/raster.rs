@@ -1,11 +1,18 @@
 use std::{fs, io::Cursor};
 
-use lichtung_plot::{composition::ImageAsset, layout::Rect};
+use lichtung_plot::{
+    composition::ImageAsset,
+    errors::{BudgetResource, Diagnostic, DiagnosticKind, ErrorContext, OperationPhase},
+    layout::Rect,
+    Error,
+};
 
 use super::{diagnostics, LocalLatexError, Tool};
 
 const PIXELS_PER_BP: i32 = 10;
 const PEN_BP: i32 = 72;
+// One guarded RGBA8 image: 64 MiB of raw samples at four bytes per pixel.
+const MAX_CROP_PIXELS: u128 = 64 * 1024 * 1024 / 4;
 
 pub(super) fn convert(tool: &Tool, px_per_bp: f64) -> Result<(ImageAsset, Rect), LocalLatexError> {
     let crop = bounds(tool)?;
@@ -117,9 +124,25 @@ fn bounds(tool: &Tool) -> Result<Crop, LocalLatexError> {
     // Round outwards and leave a transparent guard for rasterization.
     let width = right - left + 2;
     let height = top - bottom + 2;
-    let samples = i64::from(width) * i64::from(height) * i64::from(PIXELS_PER_BP).pow(2);
-    if samples > 16_777_216 {
-        return Err(tool.error(format!("formula PNG too large: {samples} pixels")));
+    // Both sides are bounded by SIDE bp. Count the actual pngalpha target,
+    // not the sparse bounding device or the scaled CSS viewport.
+    let width_px = u128::try_from(width * PIXELS_PER_BP).map_err(|_| invalid())?;
+    let height_px = u128::try_from(height * PIXELS_PER_BP).map_err(|_| invalid())?;
+    let required = width_px * height_px;
+    if required > MAX_CROP_PIXELS {
+        let diagnostic = Diagnostic::new(
+            DiagnosticKind::BudgetExceeded {
+                resource: BudgetResource::Pixels,
+                required,
+                limit: MAX_CROP_PIXELS,
+            },
+            format!(
+                "preparing formula PNG before rasterization: {width_px}x{height_px} RGBA8 crop \
+                 requires {required} pixels; limit is {MAX_CROP_PIXELS} pixels (64 MiB)"
+            ),
+        )
+        .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare));
+        return Err(Error::Render(diagnostic).into());
     }
     Ok(Crop {
         left: left - CENTER - 1,

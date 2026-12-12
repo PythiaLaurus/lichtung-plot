@@ -70,8 +70,9 @@ impl LocalLatex {
     /// owns a transparent 720 dpi PNG at the original TeX size. Its viewport
     /// need not include the pen or trailing space. Only color stack specials
     /// are supported in the formula. No multi-pass references or extra pages.
-    /// A crop over 16,777,216 raster samples fails rather than reducing
-    /// resolution or discarding distant marks.
+    /// Preparation allows 64 MiB per guarded RGBA8 crop (16,777,216 pixels
+    /// at four bytes each). Larger crops return [`LocalLatexError::Core`]
+    /// with a `BudgetExceeded` diagnostic before PNG rasterization.
     pub fn math(&self, source: &str, size_px: f64) -> Result<FormulaBox, LocalLatexError> {
         if source.trim().is_empty() || source.contains('\0') || self.preamble.contains('\0') {
             return Err(LocalLatexError::Input(
@@ -116,9 +117,9 @@ pub enum LocalLatexError {
         program: PathBuf,
         detail: String,
     },
-    /// The scaled box is outside the core's representable geometry.
-    #[error("LocalLatex formula geometry: {0}")]
-    Geometry(#[from] lichtung_plot::Error),
+    /// Native preparation or geometry failure, retaining the original diagnostic.
+    #[error("LocalLatex: {0}")]
+    Core(#[from] lichtung_plot::Error),
 }
 
 #[derive(Clone, Copy)]
