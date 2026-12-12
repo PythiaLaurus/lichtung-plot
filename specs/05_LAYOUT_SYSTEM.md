@@ -341,10 +341,9 @@ not establish the placed geometry of an output.
 `Output::text_metrics` accepts `TextTarget::title()`, `TextTarget::subtitle()`
 and `TextTarget::caption()` or an actual text element reference. It returns
 `TextMetrics` for the selected display after wrapping, fit and elision.
-Local fields keep their standalone
-meanings. Page fields use CSS pixels from the top left of the actual output,
-x right and y down, independent of device sizing. Standalone measurement
-has no page fields.
+Local fields keep their standalone meanings. Page fields use CSS pixels
+from the top left of the actual output, x right and y down, independent of
+device sizing. Standalone measurement has no page fields.
 
 `Output::text_metrics_in(&panel, target)` restricts resolution to an exact
 `PanelPath`; it cannot redirect an occurrence-restricted reference. A repeated

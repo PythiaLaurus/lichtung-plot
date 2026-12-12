@@ -10,7 +10,7 @@
     clippy::too_many_lines
 )]
 
-use super::point_labels::{LabelAnchor, LabelGroup, PlacedLabel};
+use super::point_labels::{LabelAnchor, LabelGroup, PlacedLabel, PlacedLabels};
 use crate::alpha::{
     marks::{point_ink, push_point, ObservationAlpha},
     AlphaTarget, AlphaUnitKind,
@@ -61,7 +61,7 @@ use crate::elements::drawn_store::{ScatterPointMeta, TaggedDrawOps};
 #[derive(Debug)]
 pub(crate) struct ScatterPayload {
     clip: crate::layout::PixelRect,
-    labels: Vec<PlacedLabel>,
+    labels: PlacedLabels,
     pub(crate) groups: Vec<(Vec<Point2D>, PointStyle)>,
     pub(crate) point_meta: Vec<Vec<ScatterPointMeta>>,
     pub(crate) vector_override: Option<TaggedDrawOps>,
@@ -900,7 +900,7 @@ impl PreparedScatter {
         Ok((
             ScatterPayload {
                 clip: projection.panel_box(),
-                labels: Vec::new(),
+                labels: PlacedLabels::default(),
                 groups,
                 point_meta,
                 vector_override: None,
@@ -949,7 +949,8 @@ impl ScatterPayload {
                 },
             )
         })?;
-        PlacedLabel::draw_all(&self.labels, backend, self.clip)
+        self.labels.record_hidden(backend)?;
+        PlacedLabel::draw_all(&self.labels.visible, backend, self.clip)
     }
 }
 
@@ -1077,7 +1078,7 @@ pub(crate) fn measure_marks(
     for (points, style) in &payload.groups {
         geometry.scatter(points, style, clip)?;
     }
-    for label in &payload.labels {
+    for label in &payload.labels.visible {
         label.record(&mut geometry, clip)?;
     }
     Ok(MeasuredCoordinateMarks::new(

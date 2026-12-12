@@ -483,6 +483,16 @@ pub trait Backend {
     )]
     fn begin_mark_tag(&mut self, _tag: &crate::elements::primary_emit::PrimaryMarkTag) {}
 
+    /// Retain the identity of a suppressed label without opening a paint
+    /// scope, a pick owner or a text command.
+    fn hidden_label(
+        &mut self,
+        _tag: &crate::elements::primary_emit::PrimaryMarkTag,
+        _size: f64,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// Finish the active primary mark tag scope (`02`).
     #[doc(hidden)]
     fn end_mark_tag(&mut self) {}

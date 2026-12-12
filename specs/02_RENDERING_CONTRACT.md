@@ -581,13 +581,22 @@ from draw order, name, spelling, position or an extracted fragment.
 Foreign, removed or reattached declarations and non-text targets fail.
 Only the native base of a composition supplies declaration identities.
 
+Scatter `labels_at` binds the actual `DataLabel` child and its owning
+layer to the same original row slots and optional source IDs. Ordinary
+Line supplemental points own their `labels_at` and literal `labels` text
+directly on the supplemental layer. Select by that layer's original slot;
+the primary Line's IDs never identify supplemental observations. A point
+without a label is not a text placement. Neither hue order nor facet or
+window filtering renumbers rows. Visibility suppression retains the key
+without emitting a label; excluded windows and null inputs have no label.
+
 Capture shares the canonical text command used for publication, including a
 command whose clip suppresses all paint. Hidden text retains its effective
 size and identity without emitting a command. No second plan, shaping, font
 discovery, source lookup, publication parsing or picking pass is involved.
-A clip crossing a
-glyph may require its outline from the same frozen face. Queries neither
-change publication nor add layout-report nodes or paint boundaries. See
+A clip crossing a glyph may require its outline from the same frozen face.
+Queries neither change publication nor add layout-report nodes or paint
+boundaries. See
 [placed text metrics](05_LAYOUT_SYSTEM.md#placed-text-metrics) for coordinates.
 
 `save_with`, `encode` and `write_to` select the same actual device and options

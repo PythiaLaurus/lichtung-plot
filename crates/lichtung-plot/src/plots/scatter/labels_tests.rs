@@ -263,6 +263,23 @@ fn overlay_and_facets_keep_selected_slots_and_local_edits() -> Result<()> {
         .unwrap();
     let at = selected.reference().unwrap();
     assert!(at.is_occurrence_restricted());
+    let declaration = at.declaration();
+    let placed = frame.output().text_metrics(at)?;
+    assert_eq!(placed, frame.output().text_metrics(declaration.row_id(93))?);
+    assert_eq!(
+        placed,
+        frame
+            .output()
+            .text_metrics_in(at.panel(), declaration.row_slot(1))?
+    );
+    assert!(frame
+        .output()
+        .text_metrics_in(at.panel(), declaration.row_slot(0))
+        .is_err());
+    assert!(frame
+        .output()
+        .text_metrics_in(&crate::layout::PanelPath::root(), at)
+        .is_err());
     let visible = source
         .clone()
         .edit_elements(
@@ -426,6 +443,11 @@ fn shared_and_member_paint_and_clipped_layout_survive_extraction() -> Result<()>
         )?;
     let frame = plot.render_for_picking()?;
     let point = frame.project((1., 1.))?.unwrap();
+    let metrics = frame.output().text_metrics(&member)?;
+    let layer = plot.element_ref(LayerSlot::Primary)?;
+    assert_eq!(metrics, frame.output().text_metrics(layer.row_slot(1))?);
+    assert_eq!(metrics.font_size().to_bits(), 20_f64.to_bits());
+    assert!(metrics.visible_bounds().unwrap().height() <= 14.);
     let piece = frame.output().drawn_element(&member)?;
     let bounds = piece.ink_bounds().unwrap();
     assert!(bounds.top() >= point.1 - 0.01 && bounds.top() + bounds.height() <= point.1 + 14.01);
@@ -458,6 +480,7 @@ fn shared_and_member_paint_and_clipped_layout_survive_extraction() -> Result<()>
     let hidden = plot
         .edit_elements([member.clone()], [ElementEdit::visible(false)])?
         .render()?;
+    assert!(hidden.text_metrics(&member)?.is_hidden());
     assert!(hidden.drawn_element(&member).is_err());
     assert!(!hidden.drawn_element(&shared)?.is_empty());
     Ok(())

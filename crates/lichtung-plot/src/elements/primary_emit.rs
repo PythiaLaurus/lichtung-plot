@@ -59,11 +59,20 @@ use crate::style::{
 };
 use crate::{Color, Result};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LabelBinding {
+    Literal,
+    Bound,
+}
+
 /// Semantic tag pushed onto a [`Backend`] around each primary scientific mark primitive.
 #[derive(Debug, Clone)]
 pub(crate) struct PrimaryMarkTag {
     pub(crate) role: ElementRole,
     pub(crate) side: Option<ElementSide>,
+    /// Indicates an original observation label whose placement is final.
+    /// Literal supplemental text still uses the legacy layer-wide edits.
+    label: Option<LabelBinding>,
     pub(crate) row_slot: Option<usize>,
     pub(crate) row_id: Option<usize>,
     pub(crate) group_key: Option<GroupKey>,
@@ -142,6 +151,7 @@ impl PrimaryMarkTag {
         Self {
             role,
             side: None,
+            label: None,
             row_slot: None,
             row_id: None,
             group_key: None,
@@ -164,6 +174,18 @@ impl PrimaryMarkTag {
         self.row_slot = Some(row_slot);
         self.row_id = row_id;
         self
+    }
+
+    #[must_use]
+    pub(crate) const fn with_label_row(mut self, slot: usize, id: Option<usize>) -> Self {
+        self.label = Some(LabelBinding::Bound);
+        self.with_row(slot, id)
+    }
+
+    #[must_use]
+    pub(crate) const fn literal_label(mut self, slot: usize) -> Self {
+        self.label = Some(LabelBinding::Literal);
+        self.with_row(slot, None)
     }
 
     #[must_use]
@@ -193,6 +215,7 @@ impl PrimaryMarkTag {
         Self {
             role,
             side: None,
+            label: None,
             row_slot: None,
             row_id: None,
             group_key: None,
@@ -209,6 +232,7 @@ impl PrimaryMarkTag {
         Self {
             role: ElementRole::Layer,
             side: None,
+            label: None,
             row_slot: None,
             row_id: None,
             group_key: None,
@@ -676,8 +700,17 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     ));
                 }
             }
+            // A bound declaration exists even when this facet contains
+            // only null or excluded labels. It owns no drawable fragment.
+            if self.source.payload.point_labels.is_some() {
+                self.child_captures
+                    .entry((ElementRole::DataLabel, None, self.ctx.panel_path.clone()))
+                    .or_default();
+            }
             for ((role, side, panel), cap) in self.child_captures {
-                if cap.is_empty() {
+                let bound_label =
+                    role == ElementRole::DataLabel && self.source.payload.point_labels.is_some();
+                if cap.is_empty() && !bound_label {
                     continue;
                 }
                 let Some(cid) = self.source.payload.primary_child_ids.get(role, side, 0) else {
@@ -696,7 +729,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     Some(obs_rev.clone()),
                 );
                 let (indexed, hidden) = build_indexed(cap);
-                guard.push(DrawnEntry::indexed(
+                let metadata_only = bound_label && indexed.is_unpopulated();
+                let mut entry = DrawnEntry::indexed(
                     child_ref,
                     None,
                     panel,
@@ -706,7 +740,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     root_h,
                     None,
                     hidden,
-                ));
+                );
+                entry.metadata_only = metadata_only;
+                guard.push(entry);
             }
             for ((slot, id), cap) in self.aux_captures {
                 if cap.is_empty() {
@@ -805,8 +841,13 @@ impl<'a> PrimaryOverrideBackend<'a> {
             return None;
         }
         if let Some((_, id)) = &tag.auxiliary_layer {
-            let rec = aux_layer_override(self.source, id, tag.row_slot, tag.group_key.as_ref());
-            if tag.row_slot.is_some() && self.source.kind == crate::spec::PlotKind::Line {
+            let row = if tag.label == Some(LabelBinding::Literal) {
+                None
+            } else {
+                tag.row_slot
+            };
+            let rec = aux_layer_override(self.source, id, row, tag.group_key.as_ref());
+            if row.is_some() && self.source.kind == crate::spec::PlotKind::Line {
                 // Supplemental text has already been shaped and positioned. Its
                 // overrides (including rotation) do not belong to the marker.
                 return (rec.visible == Some(false)).then_some(rec);
@@ -991,28 +1032,45 @@ impl<'a> PrimaryOverrideBackend<'a> {
         );
     }
 
-    fn record_hidden_tag(&mut self) {
-        let Some(tag) = self.tag_stack.last().cloned() else {
-            return;
-        };
-        if tag.is_chrome {
-            return;
+    fn member_capture(&mut self, tag: &PrimaryMarkTag) -> &mut ChildCapture {
+        if let Some(key) = &tag.auxiliary_layer {
+            return self.aux_captures.entry(key.clone()).or_default();
         }
-        if let Some((slot, id)) = tag.auxiliary_layer.clone() {
-            self.aux_captures
-                .entry((slot, id))
-                .or_default()
-                .push_hidden(&tag);
-            return;
-        }
-        let panel = tag
-            .panel_override
-            .clone()
-            .unwrap_or_else(|| self.ctx.panel_path.clone());
+        let panel = tag.panel_override.as_ref().unwrap_or(&self.ctx.panel_path);
         self.child_captures
-            .entry((tag.role, tag.side, panel))
+            .entry((tag.role, tag.side, panel.clone()))
             .or_default()
-            .push_hidden(&tag);
+    }
+
+    fn record_hidden_tag(&mut self) {
+        if let Some(tag) = self.current_tag().filter(|tag| !tag.is_chrome).cloned() {
+            self.member_capture(&tag).push_hidden(&tag);
+        }
+    }
+
+    fn emit_planned_text(
+        &mut self,
+        placement: PlannedTextPlacement,
+        plan: &ResolvedTextPlan,
+    ) -> Result<()> {
+        let mut capture = None;
+        if let Some(tag) = self.current_tag().filter(|t| !t.is_chrome) {
+            if tag.label.is_some() {
+                capture = Some(Arc::default());
+            }
+            self.record_drawn_op(DrawOp::Text {
+                capture: capture.clone(),
+                placed: PlacedText {
+                    placement,
+                    plan: plan.without_analysis(),
+                },
+                fonts: None,
+            });
+        }
+        self.emit_owned(GeometryKind::Text, |backend| match capture.as_deref() {
+            Some(slot) => backend.draw_element_text(placement, plan, slot),
+            None => backend.draw_planned_text(placement, plan),
+        })
     }
 
     fn record_scatter_batch(&mut self, mut batch: CompactScatterBatch) {
@@ -1712,6 +1770,17 @@ pub(crate) fn build_marker_css(
 }
 
 impl Backend for PrimaryOverrideBackend<'_> {
+    fn hidden_label(&mut self, tag: &PrimaryMarkTag, size: f64) -> Result<()> {
+        let members = &mut self.member_capture(tag).hidden_members;
+        crate::render::backend::reserve_text_records(members, 1)?;
+        members.push(HiddenMember::Text {
+            slot: tag.row_slot,
+            id: tag.row_id,
+            size,
+        });
+        Ok(())
+    }
+
     fn begin_mark_tag(&mut self, tag: &PrimaryMarkTag) {
         self.tag_stack.push(tag.clone());
     }
@@ -2735,15 +2804,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     b.draw_text(placement.position, &plan.source, &modified)
                 })
             } else {
-                self.record_drawn_op(DrawOp::Text {
-                    capture: None,
-                    placed: PlacedText {
-                        placement,
-                        plan: plan.without_analysis(),
-                    },
-                    fonts: None,
-                });
-                self.emit_owned(GeometryKind::Text, |b| b.draw_planned_text(placement, plan))
+                self.emit_planned_text(placement, plan)
             };
             if needs_group {
                 self.end_composite_group()?;
@@ -2754,17 +2815,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
             }
             return res;
         }
-        if self.current_tag().is_some_and(|t| !t.is_chrome) {
-            self.record_drawn_op(DrawOp::Text {
-                capture: None,
-                placed: PlacedText {
-                    placement,
-                    plan: plan.without_analysis(),
-                },
-                fonts: None,
-            });
-        }
-        self.emit_owned(GeometryKind::Text, |b| b.draw_planned_text(placement, plan))
+        self.emit_planned_text(placement, plan)
     }
 
     fn draw_frozen_text(

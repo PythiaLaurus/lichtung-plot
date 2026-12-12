@@ -84,6 +84,10 @@ fn bound_labels_use_line_positions_and_only_their_own_visible_slots() -> Result<
         .find(|e| e.role() == ElementRole::DataLabel && e.reference() == Some(&root.row_slot(2)))
         .unwrap();
     assert!(visible.source_rows().is_none());
+    let last = frame.output().text_metrics(root.row_slot(2))?;
+    assert_eq!(last, frame.output().text_metrics(&root)?);
+    assert!(frame.output().text_metrics(root.row_slot(1)).is_err());
+    assert!(frame.output().text_metrics(root.row_id(92)).is_err());
     assert!(!frame.output().drawn_element(&root.row_slot(1))?.is_empty());
     let bytes = frame
         .output()
@@ -96,6 +100,9 @@ fn bound_labels_use_line_positions_and_only_their_own_visible_slots() -> Result<
         .collect();
     assert_eq!(positions.len(), 2);
     assert_eq!(positions[0], positions[1]);
+    let literal = plot.element_ref(LayerSlot::Added(1))?;
+    assert_eq!(last, frame.output().text_metrics(literal.row_slot(2))?);
+    assert!(frame.output().text_metrics(literal.row_slot(0)).is_err());
     Ok(())
 }
 
@@ -148,9 +155,14 @@ fn reattaching_a_layer_rebases_its_edits_without_converting_labels_to_authored_t
         host.read_element(&new)?.category(DataRole::Labels)?.get(2),
         Some(Some("c"))
     );
-    let bytes = host
-        .render()?
-        .encode(crate::output::Format::svg().preserve_text(true))?;
+    let out = host.render()?;
+    assert!(out.text_metrics(&new).is_err());
+    assert!(out.text_metrics(root.row_slot(2)).is_err());
+    assert_eq!(
+        out.text_metrics(new.row_slot(2))?.font_size().to_bits(),
+        19_f64.to_bits()
+    );
+    let bytes = out.encode(crate::output::Format::svg().preserve_text(true))?;
     let doc = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
     let run = doc
         .descendants()

@@ -1,6 +1,6 @@
 //! Root-prepared ordered series, trajectories, and source-ordered paths.
 
-use super::point_labels::{LabelAnchor, LabelGroup, PlacedLabel};
+use super::point_labels::{LabelAnchor, LabelGroup, PlacedLabel, PlacedLabels};
 use crate::alpha::{
     marks::{fill_style, line_style, point_ink, push_point, ObservationAlpha},
     AlphaTarget, AlphaUnitKind, ResolvedAlpha,
@@ -74,9 +74,12 @@ struct LineOverlayPayload {
 
 #[derive(Debug)]
 enum LayerText {
-    Literal(Vec<PlacedText>),
+    Literal {
+        text: Vec<PlacedText>,
+        slots: Vec<usize>,
+    },
     Bound {
-        labels: Vec<PlacedLabel>,
+        labels: PlacedLabels,
         meta: Vec<crate::elements::drawn_store::ScatterPointMeta>,
     },
 }
@@ -1636,7 +1639,7 @@ fn project(
                 payload.clip,
                 scope,
             )?;
-            for label in &labels {
+            for label in &labels.visible {
                 let (x, y) = layer.points[label.row()];
                 let source = label_source.get_or_insert([(x, x), (y, y)]);
                 source[0] = (source[0].0.min(x), source[0].1.max(x));
@@ -1751,7 +1754,10 @@ fn project(
             source_index: index,
             points,
             style,
-            labels: LayerText::Literal(text),
+            labels: LayerText::Literal {
+                text,
+                slots: label_indices,
+            },
         });
     }
     let clip = crate::render::backend::validate_clip_region(payload.clip)?.panel();
@@ -1771,8 +1777,9 @@ fn project(
             geometry.text(text.placement, &text.plan, Some(clip))
         };
         match &layer.labels {
-            LayerText::Literal(text) => text.iter().try_for_each(&mut record)?,
+            LayerText::Literal { text, .. } => text.iter().try_for_each(&mut record)?,
             LayerText::Bound { labels, .. } => labels
+                .visible
                 .iter()
                 .map(PlacedLabel::text)
                 .try_for_each(&mut record)?,
@@ -1964,19 +1971,25 @@ impl LinePayload {
                             None => PrimaryMarkTag::chrome(),
                         };
                         match &layer.labels {
-                            LayerText::Literal(text) => {
+                            LayerText::Literal { text, slots } => {
                                 with_mark_tag(backend, &pt_tag, |b| {
                                     b.draw_scatter(&layer.points, &layer.style)
                                 })?;
-                                with_mark_tag(backend, &lbl_tag, |b| {
-                                    text.iter().try_for_each(|t| t.draw(b))
-                                })?;
+                                for (label, &row) in text.iter().zip(slots) {
+                                    let tag = lbl_tag.clone().literal_label(row);
+                                    if label.plan.lines.is_empty() {
+                                        backend.hidden_label(&tag, label.plan.style.font_size)?;
+                                    } else {
+                                        with_mark_tag(backend, &tag, |b| label.draw(b))?;
+                                    }
+                                }
                             }
                             LayerText::Bound { labels, meta } => {
                                 with_mark_tag(backend, &pt_tag, |b| {
                                     b.draw_scatter_tagged(&layer.points, &layer.style, meta)
                                 })?;
-                                for label in labels {
+                                labels.record_hidden(backend)?;
+                                for label in &labels.visible {
                                     label.draw_in_panel(backend)?;
                                 }
                             }

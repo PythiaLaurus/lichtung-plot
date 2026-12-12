@@ -285,6 +285,7 @@ fn template_row_edits_use_the_same_source_row_for_preparation_and_capture() -> R
 fn plot_uses_selected_axes_and_excludes_hidden_inline_families() -> Result<()> {
     use lichtung_plot::{
         coordinates::{DataCoordinate, DataPosition},
+        layout::{FacetSpec, PanelPath},
         text::TextOrientation,
     };
     let point = |y| -> Result<_> {
@@ -339,6 +340,23 @@ fn plot_uses_selected_axes_and_excludes_hidden_inline_families() -> Result<()> {
         .unwrap()
         .starts_with("rotate(-90,"));
     assert!(!display.contains("unused"));
+
+    // The exact same text leaf is painted in both panels.
+    let faceted = plot
+        .size(840, 320)
+        .facet(FacetSpec::column(CategoryValues::new("panel", ["a", "b"])?))
+        .render()?;
+    let leaf = &children[0];
+    assert!(faceted
+        .text_metrics(leaf)
+        .unwrap_err()
+        .to_string()
+        .contains("PanelPath"));
+    let left = faceted.text_metrics_in(&PanelPath::root().facet("a"), leaf)?;
+    let right = faceted.text_metrics_in(&PanelPath::root().facet("b"), leaf)?;
+    assert!(
+        left.page_logical_bounds().unwrap().left() < right.page_logical_bounds().unwrap().left()
+    );
     Ok(())
 }
 

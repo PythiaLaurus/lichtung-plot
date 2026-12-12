@@ -3,7 +3,7 @@
 use crate::{
     builder::PlotDescription,
     coordinates::{space::FrameContext, DataClip, Transform2D},
-    data::source::{collect_source, reserve_source, sort_source_by},
+    data::source::{reserve_source, sort_source_by},
     elements::{
         ops::{primary_row_group_key, resolve_primary_observation_override},
         point_labels::{label_error, BoundLabels, LabelRecord},
@@ -152,7 +152,7 @@ impl<'a> LabelGroup<'a> {
                 layer.identity.clone(),
                 ElementRole::DataLabel,
             )
-            .with_row(slot, None);
+            .with_label_row(slot, None);
             tag.data_pos = Some(DataPosition::new(
                 DataCoordinate::numeric(data.0)?,
                 DataCoordinate::numeric(data.1)?,
@@ -160,12 +160,12 @@ impl<'a> LabelGroup<'a> {
             Ok(tag)
         } else {
             Ok(PrimaryMarkTag::role(ElementRole::DataLabel)
-                .with_row(slot, self.rows().and_then(|r| r.get(slot)))
+                .with_label_row(slot, self.rows().and_then(|r| r.get(slot)))
                 .with_group(primary_row_group_key(self.source, slot)))
         }
     }
 
-    fn label(&self, slot: usize) -> Result<Option<Label>> {
+    fn label(&self, slot: usize, hidden: impl FnOnce(f64) -> Result<()>) -> Result<Option<Label>> {
         let labels = self.labels;
         let Some(original) = labels.display.get(slot).flatten() else {
             return Ok(None);
@@ -190,6 +190,13 @@ impl<'a> LabelGroup<'a> {
             )
         };
         if edit.visible == Some(false) {
+            let style = edit
+                .text
+                .as_ref()
+                .unwrap_or(original)
+                .appearance(self.role)
+                .theme;
+            hidden(edit.font_size.unwrap_or_else(|| style.get_font_size()))?;
             return Ok(None);
         }
         let mut text = original.try_copy()?;
@@ -212,6 +219,10 @@ impl<'a> LabelGroup<'a> {
             &mut local_anchor,
         );
         if text.appearance(self.role).hidden() {
+            hidden(
+                edit.font_size
+                    .unwrap_or_else(|| text.appearance(self.role).theme.get_font_size()),
+            )?;
             return Ok(None);
         }
         let color = labels
@@ -259,14 +270,16 @@ impl<'a> LabelGroup<'a> {
     fn visit<A>(
         &self,
         mut entries: Vec<(usize, A)>,
-        mut visit: impl FnMut(usize, A, Label, &[usize]) -> std::result::Result<(), PlanError>,
+        mut hidden: impl FnMut(usize, &A, f64) -> Result<()>,
+        // A visibility program can also exclude a label after eligibility.
+        mut visit: impl FnMut(usize, &A, Label, &[usize]) -> std::result::Result<Option<f64>, PlanError>,
     ) -> std::result::Result<(), PlanError> {
         sort_source_by(&mut entries, |a, b| a.0.cmp(&b.0))?;
         let mut eligible = Vec::new();
         let mut labels = Vec::new();
         for (slot, anchor) in entries {
             crate::operation::check()?;
-            if let Some(label) = self.label(slot)? {
+            if let Some(label) = self.label(slot, |size| hidden(slot, &anchor, size))? {
                 crate::render::backend::reserve_text_records(&mut eligible, 1)?;
                 crate::render::backend::reserve_text_records(&mut labels, 1)?;
                 eligible.push(slot);
@@ -275,12 +288,16 @@ impl<'a> LabelGroup<'a> {
         }
         for (&slot, (anchor, label)) in eligible.iter().zip(labels) {
             crate::operation::check()?;
-            visit(slot, anchor, label, &eligible).map_err(|error| match error {
-                PlanError::Fatal(error) => {
-                    PlanError::Fatal(label_error(error, self.rows(), Some(slot)))
-                }
-                miss @ PlanError::Fit(_) => miss,
-            })?;
+            let hidden_size =
+                visit(slot, &anchor, label, &eligible).map_err(|error| match error {
+                    PlanError::Fatal(error) => {
+                        PlanError::Fatal(label_error(error, self.rows(), Some(slot)))
+                    }
+                    miss @ PlanError::Fit(_) => miss,
+                })?;
+            if let Some(size) = hidden_size {
+                hidden(slot, &anchor, size)?;
+            }
         }
         Ok(())
     }
@@ -290,13 +307,55 @@ impl<'a> LabelGroup<'a> {
         entries: Vec<(usize, ())>,
         mut push: impl FnMut(LabelRecord, &Text, &TextTheme) -> Result<()>,
     ) -> Result<()> {
-        self.visit(entries, |slot, (), label, eligible| {
-            if label.text.appearance(self.role).includes(slot, eligible) {
-                push(LabelRecord::new(self.rows(), slot), &label.text, self.role)?;
-            }
-            Ok(())
-        })
+        self.visit(
+            entries,
+            |_, (), _| Ok(()),
+            |slot, (), label, eligible| {
+                if label.text.appearance(self.role).includes(slot, eligible) {
+                    push(LabelRecord::new(self.rows(), slot), &label.text, self.role)?;
+                }
+                Ok(None)
+            },
+        )
         .map_err(PlanError::into_error)
+    }
+
+    fn position_label(
+        &self,
+        placed: &mut PlacedText,
+        point: Point2D,
+        radius: f64,
+        request: &TextRequestContext<'_, '_>,
+        panel: PixelRect,
+    ) -> Result<()> {
+        // Resolve em-relative gaps at the selected size, after uniform fitting.
+        let gap = request
+            .annotations
+            .point_label_gap_length(placed.plan.style.font_size)?
+            .pixels_rounded(crate::layout::kernel::SpatialRounding::NearestEven)?;
+        let offset = radius + gap;
+        if self.supplemental.is_some() {
+            // Line's nominal position is rounded before text anchoring,
+            // even when the result requires automatic domain expansion.
+            *placed = placed.shifted(
+                (point.x + offset).round() - point.x,
+                (point.y + offset).round() - point.y,
+            );
+            return Ok(());
+        }
+        let bounds = crate::layout::text::placement::footprint(placed.placement, &placed.plan)?;
+        let dx = if bounds.x1 + offset > panel.x1 {
+            -offset - bounds.width()
+        } else {
+            offset
+        };
+        let dy = if bounds.y1 + offset > panel.y1 {
+            -offset
+        } else {
+            offset
+        };
+        *placed = placed.shifted(dx, dy);
+        Ok(())
     }
 
     pub(crate) fn measure(
@@ -306,7 +365,7 @@ impl<'a> LabelGroup<'a> {
         frame: &FrameContext<'_>,
         panel: PixelRect,
         scope: &fit::FitScope,
-    ) -> std::result::Result<Vec<PlacedLabel>, PlanError> {
+    ) -> std::result::Result<PlacedLabels, PlanError> {
         let mut plans = Vec::new();
         let mut indices = Vec::new();
         let mut metadata = Vec::new();
@@ -315,74 +374,53 @@ impl<'a> LabelGroup<'a> {
         reserve_source(&mut metadata, anchors.len())?;
         let width =
             crate::layout::maximum_width_quanta(panel.width()).map_err(crate::Error::from)?;
-        self.visit(anchors, |slot, anchor, label, eligible| {
-            let Some(point) = label.reference(&anchor, frame) else {
-                return Ok(());
-            };
-            let appearance = label.text.appearance(self.role);
-            let plan = fit::measured(crate::layout::text::request::measure_authored_occurrence(
-                request,
-                &label.text,
-                appearance,
-                width,
-                label
-                    .text
-                    .resolved_alignment(crate::text::TextAlignment::Start)
-                    .into(),
-                "observation label",
-                &scope.child(crate::layout::AddressRole::Annotation, slot)?,
-                (slot, eligible),
-            ))?;
-            if plan.lines.is_empty() {
-                return Ok(());
-            }
-            let explicit = label.local_anchor.is_some()
-                || appearance.layout.is_some_and(|layout| {
-                    (self.supplemental.is_none() && layout.get_anchor().is_some())
-                        || layout.get_offset().is_some()
-                });
-            let placed = PlacedText::middle(plan, point, TextAnchor::Start, 0.)?;
-            plans.push(placed);
-            indices.push(slot);
-            metadata.push((
-                self.tag(slot, anchor.data)?,
-                label.visible_clip,
-                (!explicit).then_some((anchor.radius, point)),
-            ));
-            Ok(())
-        })?;
+        let mut selected = PlacedLabels::default();
+        self.visit(
+            anchors,
+            |slot, anchor, size| selected.hide(self.tag(slot, anchor.data)?, size),
+            |slot, anchor, label, eligible| {
+                let Some(point) = label.reference(anchor, frame) else {
+                    return Ok(None);
+                };
+                let appearance = label.text.appearance(self.role);
+                let plan =
+                    fit::measured(crate::layout::text::request::measure_authored_occurrence(
+                        request,
+                        &label.text,
+                        appearance,
+                        width,
+                        label
+                            .text
+                            .resolved_alignment(crate::text::TextAlignment::Start)
+                            .into(),
+                        "observation label",
+                        &scope.child(crate::layout::AddressRole::Annotation, slot)?,
+                        (slot, eligible),
+                    ))?;
+                if plan.lines.is_empty() {
+                    return Ok(Some(plan.style.font_size));
+                }
+                let explicit = label.local_anchor.is_some()
+                    || appearance.layout.is_some_and(|layout| {
+                        (self.supplemental.is_none() && layout.get_anchor().is_some())
+                            || layout.get_offset().is_some()
+                    });
+                let placed = PlacedText::middle(plan, point, TextAnchor::Start, 0.)?;
+                plans.push(placed);
+                indices.push(slot);
+                metadata.push((
+                    self.tag(slot, anchor.data)?,
+                    label.visible_clip,
+                    (!explicit).then_some((anchor.radius, point)),
+                ));
+                Ok(None)
+            },
+        )?;
         font_fit::uniform_placed(request, &mut plans, scope)?;
         for (placed, (_, _, radius)) in plans.iter_mut().zip(&metadata) {
             crate::operation::check()?;
             if let Some((radius, point)) = radius {
-                // Resolve em-relative gaps at the selected size, after uniform fitting.
-                let gap = request
-                    .annotations
-                    .point_label_gap_length(placed.plan.style.font_size)?
-                    .pixels_rounded(crate::layout::kernel::SpatialRounding::NearestEven)?;
-                let offset = radius + gap;
-                if self.supplemental.is_some() {
-                    // Line's nominal position is rounded before text anchoring,
-                    // even when the result requires automatic domain expansion.
-                    *placed = placed.shifted(
-                        (point.x + offset).round() - point.x,
-                        (point.y + offset).round() - point.y,
-                    );
-                    continue;
-                }
-                let bounds =
-                    crate::layout::text::placement::footprint(placed.placement, &placed.plan)?;
-                let dx = if bounds.x1 + offset > panel.x1 {
-                    -offset - bounds.width()
-                } else {
-                    offset
-                };
-                let dy = if bounds.y1 + offset > panel.y1 {
-                    -offset
-                } else {
-                    offset
-                };
-                *placed = placed.shifted(dx, dy);
+                self.position_label(placed, *point, *radius, request, panel)?;
             }
         }
         visibility::apply(&mut plans, &indices, panel, false, scope)?;
@@ -392,20 +430,43 @@ impl<'a> LabelGroup<'a> {
         }) {
             visibility::require_nonoverlap(&mut plans, scope)?;
         }
-        Ok(collect_source(
-            plans
-                .into_iter()
-                .zip(metadata)
-                .filter(|(p, _)| !p.plan.lines.is_empty())
-                .map(|(mut placed, (tag, visible_clip, _))| {
-                    placed.plan = placed.plan.without_analysis();
-                    Ok(PlacedLabel {
-                        placed,
-                        tag,
-                        visible_clip,
-                    })
-                }),
-        )?)
+        reserve_source(&mut selected.visible, plans.len())?;
+        for (mut placed, (tag, visible_clip, _)) in plans.into_iter().zip(metadata) {
+            crate::operation::check()?;
+            if placed.plan.lines.is_empty() {
+                selected.hide(tag, placed.plan.style.font_size)?;
+            } else {
+                placed.plan = placed.plan.without_analysis();
+                selected.visible.push(PlacedLabel {
+                    placed,
+                    tag,
+                    visible_clip,
+                });
+            }
+        }
+        Ok(selected)
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct PlacedLabels {
+    pub(crate) visible: Vec<PlacedLabel>,
+    hidden: Vec<(PrimaryMarkTag, f64)>,
+}
+
+impl PlacedLabels {
+    fn hide(&mut self, tag: PrimaryMarkTag, size: f64) -> Result<()> {
+        crate::render::backend::reserve_text_records(&mut self.hidden, 1)?;
+        self.hidden.push((tag, size));
+        Ok(())
+    }
+
+    pub(crate) fn record_hidden(&self, backend: &mut dyn Backend) -> Result<()> {
+        for (tag, size) in &self.hidden {
+            crate::operation::check()?;
+            backend.hidden_label(tag, *size)?;
+        }
+        Ok(())
     }
 }
 
