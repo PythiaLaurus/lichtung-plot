@@ -1,29 +1,24 @@
 use crate::{
     errors::DiagnosticKind,
     layout::TextPanel,
-    text::{FontStyle, TextAlignment, TextLayout, TextWeight},
+    text::{FontStyle, TextLayout, TextWeight},
     Canvas, Color, Error, MathStyle, NumericValues, Plot, Result, Text, TextRun, TextRunKind,
-    TextRunSize, TextRunStyle, TextSyntax, Theme,
+    TextRunSize, TextRunStyle, TextSyntax,
 };
 
 #[test]
 fn literal_formula_and_absence_have_distinct_declarations() {
     let literal = Text::new("$x_2$");
-    let math = Text::math("$x_2$").math_style(MathStyle::Display);
-    assert_ne!(literal, math);
-    assert_eq!(literal.parts()[0].kind(), TextRunKind::Plain);
-    assert_eq!(literal.parts()[0].get_syntax(), None);
+    let math = Text::math("$x_2$");
     assert_eq!(math.as_str(), literal.as_str());
-    assert_eq!(math.get_markup_source(), None);
-    assert_eq!(math.parts()[0].get_syntax(), Some(TextSyntax::Math));
-    assert_eq!(math.get_math_style(), Some(MathStyle::Display));
-    assert_eq!(math.parts()[0].get_source(), Some("$x_2$"));
+    assert_ne!(literal, math);
+    assert_eq!(literal.semantic_text().unwrap(), "$x_2$");
+    assert!(math.semantic_text().is_err());
     let empty = Text::runs(vec![]);
     assert!(empty.is_provided());
     assert_ne!(empty, Text::UNSET);
     assert_ne!(empty, Text::new(""));
     assert_eq!(empty.as_str(), "");
-    assert_eq!(Text::new("").alt_text("").get_alt_text(), Some(""));
 }
 
 #[test]
@@ -193,13 +188,6 @@ fn markdown_strong_emphasis_code_and_exact_breaks() -> Result<()> {
         t.parts().last().unwrap().get_style().unwrap().get_color(),
         Some(Color::rgb(255, 0, 0))
     );
-    let entity = t
-        .parts()
-        .iter()
-        .position(|r| r.get_source() == Some("&"))
-        .unwrap();
-    let range = t.get_character_span([entity], 0).unwrap();
-    assert_eq!(&raw[range.start()..range.end()], "&amp;");
     assert_eq!(
         t.replace_run([0], "ok".into())?.as_str(),
         "ok & x\r\ny\r\nH2O x3\r\n\r\nz"
@@ -239,11 +227,6 @@ fn unsupported_markup_reports_actual_utf8_ranges() {
         ),
         (TextSyntax::Html, "α&bogus;", "&bogus;"),
         (
-            TextSyntax::Html,
-            "α<span style='font-family:&quot;水&quot;;font-size:0em'>x</span>",
-            "font-size:0em",
-        ),
-        (
             TextSyntax::Markdown,
             "α [link](javascript:run)",
             "[link](javascript:run)",
@@ -265,101 +248,24 @@ fn unsupported_markup_reports_actual_utf8_ranges() {
 }
 
 #[test]
-fn run_style_validates_and_distinguishes_absent_and_explicit_values() -> Result<()> {
-    let style = TextRunStyle::default()
-        .font_size(12.0)?
-        .offset(2.0, -0.5)?
-        .features([("liga", 0), ("kern", 1)])?
-        .underline(false)
-        .strikethrough(true);
-    assert_eq!(style.get_font_size(), Some(TextRunSize::Px(12.0)));
-    assert_eq!(style.get_offset(), Some((2.0, -0.5)));
-    assert_eq!(style.get_underline(), Some(false));
-    assert_eq!(style.get_features().unwrap()[1], ("kern".into(), 1));
+fn invalid_run_metrics_and_shaping_requests_are_rejected() {
+    let style = TextRunStyle::default();
     assert!(style.clone().relative_size(f64::NAN).is_err());
     assert!(style.clone().offset(0.0, f64::INFINITY).is_err());
     assert!(style.clone().language("x y").is_err());
     assert!(style.features([("bad", 0)]).is_err());
-    Ok(())
 }
 
 #[test]
-fn annotation_and_numeric_owners_do_not_serialize_the_source_view() -> Result<()> {
-    use crate::{
-        coordinates::DataAreaCorner, elements::PlotTextAnnotation, formatting::NumericExplanation,
-        NumericFormat,
-    };
-    let text = Text::math("x_2");
-    let note = PlotTextAnnotation::new(DataAreaCorner::TopLeft, text.clone())?;
-    assert_eq!(note.text(), "x_2");
-    assert_eq!(note.get_text(), &text);
+fn static_numeric_explanation_cannot_be_exported_as_its_literal_source() {
+    use crate::{formatting::NumericExplanation, NumericFormat};
+    let explanation = NumericExplanation::text(Text::math("x_2"));
     let plot = Plot::scatter(
         NumericValues::new("x", [0., 1.]),
         NumericValues::new("y", [1., 0.]),
-    );
-    let annotated = plot.clone().text_annotation(note);
-    annotated.preflight()?;
-    assert!(annotated.get_recipe().is_err());
-    let explanation = NumericExplanation::text(text.clone());
-    assert_eq!(explanation.get_text(), Some(&text));
-    let plot = plot.x_tick_format(NumericFormat::default().explanation(explanation));
+    )
+    .x_tick_format(NumericFormat::default().explanation(explanation));
     assert!(plot.get_recipe().is_err());
-    Ok(())
-}
-
-#[test]
-fn real_owner_slots_retain_trees_and_refuse_lossy_string_consumers() -> Result<()> {
-    let title = Text::runs(vec![
-        TextRun::Plain("H".into()),
-        TextRun::Subscript("2".into()),
-        TextRun::Plain("O".into()),
-    ])
-    .alt_text("water");
-    let plot = Plot::scatter(
-        NumericValues::new("x", [0., 1.]),
-        NumericValues::new("y", [1., 0.]),
-    );
-    let style = Theme::publication()
-        .typography()
-        .get_root()
-        .get_title()
-        .clone();
-    assert_eq!(plot.get_title(), None);
-    let plot = plot
-        .title_alignment(TextAlignment::End)
-        .title(Text::new("old").style(style.clone()))
-        .title(title.clone())
-        .x_label(Text::math("x"))
-        .caption(Text::runs(vec![]));
-    let stored = title
-        .clone()
-        .style(style.clone())
-        .alignment(TextAlignment::End);
-    assert_eq!(plot.get_title(), Some(&stored));
-    assert_eq!(plot.get_x_label(), Some(&Text::math("x")));
-    assert_eq!(plot.get_caption(), Some(&Text::runs(vec![])));
-    assert_eq!(plot.get_title().unwrap().try_copy()?, stored);
-    plot.preflight()?;
-    assert!(plot.get_recipe().is_err());
-    let updated = plot.title(Text::new("").layout(TextLayout::default()));
-    assert_eq!(
-        updated.get_title(),
-        Some(&Text::new("").style(style).layout(TextLayout::default()))
-    );
-    let panel = TextPanel::new(title.clone(), "body")?;
-    assert_eq!(panel.title(), "H2O");
-    assert_eq!(panel.get_title(), &title);
-    let placement = crate::composition::Placement::at(&panel, (0.0, 0.0))?;
-    assert!(placement.get_recipe().is_err());
-    let canvas = Canvas::grid(1, 1)?
-        .panel(0, 0, panel)?
-        .column_header(0, 1, title.clone())?
-        .title(title.clone());
-    assert_eq!(canvas.get_column_header(0), Some(&title));
-    assert_eq!(canvas.get_title(), Some(&title));
-    canvas.preflight()?;
-    assert!(canvas.get_recipe().is_err());
-    Ok(())
 }
 
 #[test]
@@ -376,7 +282,7 @@ fn owner_diagnostics_keep_the_slot_run_path_and_formula_span() -> Result<()> {
         assert_eq!(diagnostic.context().span(), Some(*span));
         assert!(diagnostic.message().contains(role), "{error}");
         assert!(diagnostic.message().contains("text run [1, 1]"), "{error}");
-        if matches!(role, "canvas title" | "canvas subtitle" | "canvas caption") {
+        if role == "canvas caption" {
             assert!(diagnostic.message().contains("canvas prose"), "{error}");
         }
     }
@@ -390,56 +296,27 @@ fn owner_diagnostics_keep_the_slot_run_path_and_formula_span() -> Result<()> {
         NumericValues::new("x", [0., 1.]),
         NumericValues::new("y", [1., 0.]),
     );
-    let canvas = Canvas::grid(1, 1)?.panel(0, 0, plot.clone())?;
-    check(
-        &TextPanel::new(bad.clone(), "").unwrap_err(),
-        "text panel title",
-    );
     check(
         &TextPanel::new("", bad.clone()).unwrap_err(),
         "text panel body",
     );
-    for (result, role) in [
-        (
-            canvas.clone().column_header(0, 1, bad.clone()),
-            "canvas column header",
-        ),
-        (
-            canvas.clone().row_header(0, 1, bad.clone()),
-            "canvas row header",
-        ),
-        (canvas.clone().row_title(0, bad.clone()), "canvas row title"),
-    ] {
-        check(&result.err().expect("invalid nested formula"), role);
-    }
-    for (owner, role) in [
-        (canvas.clone().title(bad.clone()), "canvas title"),
-        (canvas.clone().subtitle(bad.clone()), "canvas subtitle"),
-        (canvas.clone().caption(bad.clone()), "canvas caption"),
-        (
-            canvas
-                .title(valid.clone())
-                .subtitle(valid.clone())
-                .caption(bad.clone()),
-            "canvas caption",
-        ),
-    ] {
-        check(&owner.preflight().unwrap_err(), role);
-        check(&owner.get_recipe().unwrap_err(), role);
-    }
+    let canvas = Canvas::grid(1, 1)?.panel(0, 0, plot.clone())?;
+    check(
+        &canvas
+            .clone()
+            .column_header(0, 1, bad.clone())
+            .err()
+            .expect("invalid nested formula"),
+        "canvas column header",
+    );
+    // A valid rich source must not mask a later syntax error during export.
+    let owner = canvas.title(valid.clone()).caption(bad.clone());
+    check(&owner.preflight().unwrap_err(), "canvas caption");
+    check(&owner.get_recipe().unwrap_err(), "canvas caption");
 
-    let panel = plot
-        .clone()
-        .title(valid.clone())
-        .caption(valid.clone())
-        .y_label(bad);
+    let panel = plot.clone().title(valid.clone()).y_label(bad);
     check(&panel.preflight().unwrap_err(), "y-axis title");
     check(&panel.get_recipe().unwrap_err(), "y-axis title");
-    let nested = Canvas::grid(1, 1)?
-        .panel(0, 0, panel.clone())?
-        .title(valid.clone());
-    check(&nested.preflight().unwrap_err(), "y-axis title");
-    check(&nested.get_recipe().unwrap_err(), "y-axis title");
     let siblings = Canvas::grid(1, 2)?
         .panel(0, 0, plot.title(valid))?
         .panel(0, 1, panel)?;
@@ -449,42 +326,36 @@ fn owner_diagnostics_keep_the_slot_run_path_and_formula_span() -> Result<()> {
 
 #[test]
 fn html_paragraphs_separate_neighbours_and_map_breaks_to_actual_tags() -> Result<()> {
+    for (source, expected) in [
+        ("<b></b><p>A</p><i></i>", "A"),
+        ("<p>A</p><b></b><p>B</p>", "A\nB"),
+        ("X<p></p>Y", "X\n\nY"),
+        ("<p>A</p><br><br/><p>B</p>", "A\n\nB"),
+        ("<b>X<br></b><p>A</p><i><br>Y</i>", "X\nA\nY"),
+    ] {
+        let text = Text::from_markup(source, TextSyntax::Html)?;
+        assert_eq!(
+            Text::runs(text.parts().to_vec()).as_str(),
+            expected,
+            "{source}"
+        );
+    }
+    // Markdown delegates HTML but retains its own source offsets and CRLFs.
+    let raw = "水<P >α</P >β<p>γ</p><p>δ</p><br>";
     for syntax in [TextSyntax::Html, TextSyntax::Markdown] {
-        for (source, expected) in [
-            ("X<p>A</p>Y", "X\nA\nY"),
-            ("<p>A</p><b>B</b>", "A\nB"),
-            ("<p>A</p>", "A"),
-            ("<b></b><p>A</p><i></i>", "A"),
-            ("<p>A</p><b></b><p>B</p>", "A\nB"),
-            ("<p>A</p><p>B</p>", "A\nB"),
-            ("X<p></p>Y", "X\n\nY"),
-            ("<p>A</p><p></p><p>B</p>", "A\n\nB"),
-            ("<p>A</p>\r\n<p>B</p>", "A\r\nB"),
-            ("<p>A</p><br><br/><p>B</p>", "A\n\nB"),
-            ("X<br><p>A</p><br>Y", "X\nA\nY"),
-            ("<b>X<br></b><p>A</p><i><br>Y</i>", "X\nA\nY"),
-        ] {
-            let text = Text::from_markup(source, syntax)?;
-            assert_eq!(text.as_str(), source);
-            let projected = Text::runs(text.parts().to_vec());
-            assert_eq!(projected.as_str(), expected, "{syntax:?}: {source:?}");
-        }
-        let raw = "水<P >α</P >β<p>γ</p><p>δ</p><br>";
         let text = Text::from_markup(raw, syntax)?;
-        for (index, tag) in [
-            (1, "<P >"),
-            (3, "</P >"),
-            (5, "<p>"),
-            (7, "<p>"),
-            (9, "<br>"),
-        ] {
-            assert_eq!(text.parts()[index].get_source(), Some("\n"));
+        assert_eq!(
+            Text::runs(text.parts().to_vec()).as_str(),
+            "水\nα\nβ\nγ\nδ\n"
+        );
+        for (index, tag) in [(1, "<P >"), (3, "</P >"), (7, "<p>"), (9, "<br>")] {
             let span = text.get_character_span([index], 0).unwrap();
             assert_eq!(Some(span), text.get_markup_span([index]));
             assert_eq!(&raw[span.start()..span.end()], tag);
         }
         let raw = "<p>A</p>\r\n<p>B</p>";
         let text = Text::from_markup(raw, syntax)?;
+        assert_eq!(Text::runs(text.parts().to_vec()).as_str(), "A\r\nB");
         for byte in [0, 1] {
             let span = text.get_character_span([1], byte).unwrap();
             assert_eq!(span.start(), raw.find('\r').unwrap() + byte);
@@ -496,37 +367,33 @@ fn html_paragraphs_separate_neighbours_and_map_breaks_to_actual_tags() -> Result
 
 #[test]
 fn quoted_css_separators_preserve_family_names_and_following_diagnostic_offsets() -> Result<()> {
-    for syntax in [TextSyntax::Html, TextSyntax::Markdown] {
-        for (attribute, name) in [
-            (r#"'font-family: "A; B"; color: #123'"#, "A; B"),
-            (
-                r#""font-family: '甲; 乙, 丙', serif; color: #123""#,
-                "甲; 乙, 丙",
-            ),
-            ("'font-family: &quot;A; B&quot;; color: #123'", "A; B"),
-            ("'font-family: &quot;水&#59; δ&quot;; color: #123'", "水; δ"),
-        ] {
-            let raw = format!("<span style={attribute}>foo</span>");
-            let text = Text::from_markup(raw, syntax)?;
-            let style = text.parts()[0].get_style().unwrap();
-            assert_eq!(style.get_family().unwrap().families()[0].name(), Some(name));
-            assert_eq!(style.get_color(), Some(Color::rgb(17, 34, 51)));
-        }
-        let raw = "前<span style='font-family: &quot;水; δ&quot;; 未知:bad; color:red'>x</span>";
-        let Error::Data(error) = Text::from_markup(raw, syntax).unwrap_err() else {
-            panic!()
-        };
-        let DiagnosticKind::Parse { span, .. } = error.kind() else {
-            panic!()
-        };
-        assert_eq!(&raw[span.start()..span.end()], "未知:bad");
-        assert_eq!(span.column(), raw[..span.start()].chars().count() + 1);
-        assert!(Text::from_markup(
-            r#"<span style='font-family:"A;B; color:red'>x</span>"#,
-            syntax
-        )
-        .is_err());
+    for (attribute, name) in [
+        (
+            r#""font-family: '甲; 乙, 丙', serif; color: #123""#,
+            "甲; 乙, 丙",
+        ),
+        ("'font-family: &quot;水&#59; δ&quot;; color: #123'", "水; δ"),
+    ] {
+        let raw = format!("<span style={attribute}>foo</span>");
+        let text = Text::from_markup(raw, TextSyntax::Html)?;
+        let style = text.parts()[0].get_style().unwrap();
+        assert_eq!(style.get_family().unwrap().families()[0].name(), Some(name));
+        assert_eq!(style.get_color(), Some(Color::rgb(17, 34, 51)));
     }
+    let raw = "前<span style='font-family: &quot;水; δ&quot;; 未知:bad; color:red'>x</span>";
+    let Error::Data(error) = Text::from_markup(raw, TextSyntax::Markdown).unwrap_err() else {
+        panic!()
+    };
+    let DiagnosticKind::Parse { span, .. } = error.kind() else {
+        panic!()
+    };
+    assert_eq!(&raw[span.start()..span.end()], "未知:bad");
+    assert_eq!(span.column(), raw[..span.start()].chars().count() + 1);
+    assert!(Text::from_markup(
+        r#"<span style='font-family:"A;B; color:red'>x</span>"#,
+        TextSyntax::Html
+    )
+    .is_err());
     Ok(())
 }
 

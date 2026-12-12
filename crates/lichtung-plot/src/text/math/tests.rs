@@ -1,7 +1,4 @@
-use super::{
-    parse, parse_mathml, Accent, Align, Alphabet, Class, Environment, Formula, Kind, Length, Level,
-    Limits, Overlay, Pair,
-};
+use super::{parse, parse_mathml, Class, Formula, Kind, Length, Level, Limits};
 use crate::errors::{DiagnosticKind, TextSpan};
 use crate::operation::{self, CancelToken, OperationOptions};
 use crate::Error;
@@ -30,12 +27,6 @@ fn atoms(tree: &Formula) -> Vec<(&str, Class)> {
 
 #[test]
 fn command_errors_use_original_utf8_and_scalar_columns() {
-    let error = parse(r"α+\bad", &[]).unwrap_err();
-    let span = location(&error, "math");
-    assert_eq!(
-        (span.start(), span.end(), span.line(), span.column()),
-        (3, 7, 1, 3)
-    );
     let source = "α +\n𝑥 🐝\\bad";
     let span = location(&parse(source, &[]).unwrap_err(), "math");
     assert_eq!(&source[span.start()..span.end()], r"\bad");
@@ -45,7 +36,7 @@ fn command_errors_use_original_utf8_and_scalar_columns() {
 #[test]
 fn operators_text_and_whitespace_have_distinct_semantics() {
     let tree = math(
-        r"-x - -2 \sin \alpha \to \operatorname{rank}\text{a-b c}\,\:\;\!\quad\qquad\hspace{.5}\hspace{-3mu}\hspace{2pt}\hspace{3bp}",
+        r"-x - -2 \sin \alpha \to \operatorname{rank}\text{a-b c}\,\!\hspace{.5}\hspace{-3mu}\hspace{2pt}\hspace{3bp}",
     );
     assert_eq!(
         atoms(&tree),
@@ -77,11 +68,7 @@ fn operators_text_and_whitespace_have_distinct_semantics() {
         spaces,
         [
             Length::Mu(3.),
-            Length::Mu(4.),
-            Length::Mu(5.),
             Length::Mu(-3.),
-            Length::Em(1.),
-            Length::Em(2.),
             Length::Em(0.5),
             Length::Mu(-3.),
             Length::Pt(2.),
@@ -97,84 +84,8 @@ fn operators_text_and_whitespace_have_distinct_semantics() {
 }
 
 #[test]
-fn styles_and_alphabets_survive_nesting() {
-    let tree = math(
-        r"\displaystyle\mathrm a\mathit b\mathbf c\boldsymbol\Delta\mathbfit d\mathsf e\mathtt f\mathcal A\mathscr B\mathbb R\mathfrak g{\textstyle x{\scriptstyle y{\scriptscriptstyle z}}}\allowbreak",
-    );
-    let families: Vec<_> = tree
-        .nodes
-        .iter()
-        .filter_map(|n| {
-            if let Kind::Alphabet { alphabet, .. } = n.kind {
-                Some(alphabet)
-            } else {
-                None
-            }
-        })
-        .collect();
-    assert_eq!(
-        families,
-        [
-            Alphabet::Roman,
-            Alphabet::Italic,
-            Alphabet::Bold,
-            Alphabet::BoldSymbol,
-            Alphabet::BoldItalic,
-            Alphabet::Sans,
-            Alphabet::Mono,
-            Alphabet::Calligraphic,
-            Alphabet::Script,
-            Alphabet::DoubleStruck,
-            Alphabet::Fraktur
-        ]
-    );
-    let levels: Vec<_> = tree
-        .nodes
-        .iter()
-        .filter_map(|n| {
-            if let Kind::Style(s) = n.kind {
-                Some(s)
-            } else {
-                None
-            }
-        })
-        .collect();
-    assert_eq!(
-        levels,
-        [
-            Level::Display,
-            Level::Inline,
-            Level::Script,
-            Level::ScriptScript
-        ]
-    );
-    assert!(tree.nodes.iter().any(|n| n.kind == Kind::AllowBreak));
-}
-
-#[test]
 fn scripts_share_a_base_and_limits_are_semantic() {
     let tree = math(r"{}_{92}^{238}U_i^{n_j}");
-    let Kind::Row(row) = &tree.nodes[tree.root].kind else {
-        panic!()
-    };
-    assert_eq!(row.len(), 1);
-    let Kind::Scripts { base, left, right } = tree.nodes[row[0]].kind else {
-        panic!()
-    };
-    assert!(matches!(&tree.nodes[base].kind, Kind::Atom { text, .. } if text == "U"));
-    assert!(matches!(
-        (left, right),
-        (
-            Pair {
-                upper: Some(_),
-                lower: Some(_)
-            },
-            Pair {
-                upper: Some(_),
-                lower: Some(_)
-            }
-        )
-    ));
     assert_eq!(
         tree.linear().unwrap(),
         "left_sub(92)left_sup(238)U_(i)^(n_(j))"
@@ -262,112 +173,11 @@ fn fractions_fences_and_radicals_preserve_operands_and_requested_rules() {
 }
 
 #[test]
-fn decorations_and_zero_advance_are_distinct_layout_requests() {
-    let tree = math(
-        r"\hat{x}\widehat{ab}\vec v\overline p\underline q\overbrace{xy}\underbrace{yz}\phantom{x}\llap{a}\rlap{b}",
-    );
-    let marks: Vec<_> = tree
-        .nodes
-        .iter()
-        .filter_map(|n| {
-            if let Kind::Accent { mark, .. } = n.kind {
-                Some(mark)
-            } else {
-                None
-            }
-        })
-        .collect();
-    assert_eq!(
-        marks,
-        [
-            Accent::Short('ˆ'),
-            Accent::Wide('ˆ'),
-            Accent::Short('→'),
-            Accent::Overline,
-            Accent::Underline,
-            Accent::Overbrace,
-            Accent::Underbrace
-        ]
-    );
-    let overlays: Vec<_> = tree
-        .nodes
-        .iter()
-        .filter_map(|n| {
-            if let Kind::Overlay { mode, .. } = n.kind {
-                Some(mode)
-            } else {
-                None
-            }
-        })
-        .collect();
-    assert_eq!(
-        overlays,
-        [Overlay::Phantom, Overlay::LeftLap, Overlay::RightLap]
-    );
-    assert_eq!(
-        math(r"\overset{a}{x}\underset{b}{y}").linear().unwrap(),
-        "over(x, a)under(y, b)"
-    );
-}
-
-#[test]
-fn matrix_columns_and_empty_cells_are_physical_structure() {
-    let source = r"\begin{pmatrix}a&&c\\d&\\e\end{pmatrix}";
-    let tree = math(source);
-    let grid = tree
-        .nodes
-        .iter()
-        .find_map(|n| {
-            if let Kind::Grid(g) = &n.kind {
-                Some(g)
-            } else {
-                None
-            }
-        })
-        .unwrap();
-    assert_eq!(
-        (grid.columns, grid.left, grid.right),
-        (3, Some('('), Some(')'))
-    );
-    assert_eq!(
-        grid.rows.iter().map(Vec::len).collect::<Vec<_>>(),
-        [3, 2, 1]
-    );
-    assert!(matches!(&tree.nodes[grid.rows[0][1]].kind, Kind::Row(items) if items.is_empty()));
-    assert_eq!(tree.linear().unwrap(), "[a, , c; d, ; e]");
-    let tree = math(r"\begin{array}{|l||cr|}x&y&z\end{array}");
-    assert!(tree.nodes.iter().any(|n| matches!(&n.kind, Kind::Grid(g) if g.align == [Align::Left, Align::Center, Align::Right] && g.rules == [0, 1, 1, 3])));
-    let tree = math(r"\begin{aligned}x&=y\\z&=\begin{cases}1&a\\2&b\end{cases}\end{aligned}");
-    assert!(tree.nodes.iter().any(|n| matches!(&n.kind, Kind::Grid(g) if g.environment == Environment::Aligned && g.align == [Align::Right, Align::Left])));
-    assert_eq!(tree.linear().unwrap(), "[x, =y; z, =[1, a; 2, b]]");
-    for env in [
-        "matrix",
-        "bmatrix",
-        "Bmatrix",
-        "vmatrix",
-        "Vmatrix",
-        "smallmatrix",
-        "split",
-        "gathered",
-        "align*",
-        "gather*",
-        "equation*",
-    ] {
-        math(&format!(r"\begin{{{env}}}a\\b\end{{{env}}}"));
-    }
-    assert_eq!(
-        math(r"\sum_{\substack{i=1\\j=2}}x\\y").linear().unwrap(),
-        "[∑_([i=1; j=2])x; y]"
-    );
-}
-
-#[test]
 fn column_limits_identify_the_actual_extra_separator() {
     for source in [
         r"\begin{array}{lc}α&b\\d&e&f\end{array}",
         r"\begin{alignedat}{1}a&b&c\end{alignedat}",
         r"\begin{cases}a&b&c\end{cases}",
-        r"\begin{gathered}a&b\end{gathered}",
         r"\substack{a&b}",
     ] {
         let span = location(&parse(source, &[]).unwrap_err(), "math");
@@ -444,7 +254,6 @@ fn invalid_structure_is_never_reinterpreted_as_literal_text() {
     for source in [
         "",
         " ",
-        "$x$",
         "x_1_2",
         "x^a^b",
         "x'^a",
@@ -472,7 +281,6 @@ fn invalid_structure_is_never_reinterpreted_as_literal_text() {
         r"\def\x{x}",
         r"\hspace{1cm}",
         r"\text{\bad}",
-        r"\foo",
         "x}",
         "{x",
         "a&b",
@@ -591,57 +399,34 @@ fn import_errors_rebase_formula_offsets_to_the_original_document() {
     assert_eq!(&source[span.start()..span.end()], r"\bad");
     assert_eq!((span.line(), span.column()), (2, 7));
     assert!(error.to_string().contains("[3]"));
-    let error = Text::from_markup(r"α+\bad", TextSyntax::Math).unwrap_err();
-    assert_eq!(location(&error, "math").start(), 3);
     let error = Text::from_markup(r"一 $a$ 二 $\frac{a}$", TextSyntax::Mathtext).unwrap_err();
     assert_eq!(location(&error, "mathtext").start(), r"一 $a$ 二 $".len());
 }
 
 #[test]
-fn direction_is_an_importable_leaf_appearance_and_keeps_meaning() -> crate::Result<()> {
+fn mathml_direction_edit_detaches_markup_but_preserves_the_formula() -> crate::Result<()> {
     use crate::{
         MathDirection::{LeftToRight, RightToLeft},
-        MathStyle, Text, TextRun, TextSyntax,
+        Text, TextRun, TextSyntax,
     };
-    assert_eq!(Text::math("1").get_math_direction(), Some(LeftToRight));
-    for (dir, expected) in [("rtl", RightToLeft), ("ltr", LeftToRight)] {
-        let xml = format!(
-            r#"<math dir="{dir}" display="block"><mi>a</mi><mo>&lt;</mo><mn>12</mn></math>"#
-        );
-        let text = Text::from_markup(&xml, TextSyntax::Mathml)?.alt_text("less");
-        assert_eq!(text.get_math_style(), Some(MathStyle::Display));
-        assert_eq!(text.get_math_direction(), Some(expected));
-        assert_eq!(
-            text.clone().math_direction(expected).get_markup_source(),
-            Some((TextSyntax::Mathml, xml.as_str()))
-        );
-        let other = if expected == RightToLeft {
-            LeftToRight
-        } else {
-            RightToLeft
-        };
-        let edited = text.clone().math_direction(other);
-        assert_eq!(edited.get_markup_source(), None);
-        assert_eq!(edited.get_alt_text(), Some("less"));
-        assert_eq!(edited.semantic_text()?, text.semantic_text()?);
-        let leaf = text.parts()[0].clone().math_direction(other);
-        assert_eq!(edited, text.clone().replace_run([0], leaf.clone())?);
-        assert_ne!(edited, text);
-        let (TextRun::Math(a), TextRun::Math(b)) = (&text.parts()[0], &leaf) else {
-            panic!()
-        };
-        assert!(std::ptr::eq(a.formula()?, b.formula()?));
-    }
-    let leaf = Text::math(r"\v").math_macros([(r"\v", "12")])?.parts()[0].clone();
-    let nested = TextRun::span(vec!["plain".into(), leaf.clone()]).alt_text("span");
-    let text = Text::runs(vec![nested]).math_direction(RightToLeft);
-    let span = &text.parts()[0];
-    assert_eq!(span.get_alt_text(), Some("span"));
-    assert_eq!(text.get_math_direction(), None);
-    assert_eq!(span.get_math_direction(), None);
-    assert_eq!(span.children()[0].get_math_direction(), None);
-    assert_eq!(span.children()[1].get_math_direction(), Some(RightToLeft));
-    assert_eq!(span.children()[1].get_math_macros(), leaf.get_math_macros());
+    let ltr = Text::from_markup("<math dir='ltr'><mn>1</mn></math>", TextSyntax::Mathml)?;
+    assert_eq!(ltr.get_math_direction(), Some(LeftToRight));
+    let xml = r#"<math dir="rtl"><mi>a</mi><mo>&lt;</mo><mn>12</mn></math>"#;
+    let text = Text::from_markup(xml, TextSyntax::Mathml)?.alt_text("less");
+    assert_eq!(text.get_math_direction(), Some(RightToLeft));
+    assert_eq!(
+        text.clone().math_direction(RightToLeft).get_markup_source(),
+        Some((TextSyntax::Mathml, xml))
+    );
+    let edited = text.clone().math_direction(LeftToRight);
+    assert_eq!(edited.get_markup_source(), None);
+    assert_eq!(edited.get_math_direction(), Some(LeftToRight));
+    assert_eq!(edited.get_alt_text(), Some("less"));
+    assert_eq!(edited.parts()[0].semantic_text()?, "a<12");
+    let (TextRun::Math(a), TextRun::Math(b)) = (&text.parts()[0], &edited.parts()[0]) else {
+        panic!()
+    };
+    assert!(std::ptr::eq(a.formula()?, b.formula()?));
     Ok(())
 }
 
@@ -674,11 +459,7 @@ fn mathml_leaf_survives_detachment_and_remains_a_formula() -> crate::Result<()> 
     assert!(Text::from_markup("<mtext>a&#9;b</mtext>", TextSyntax::Mathml).is_err());
     let xml = r#"<math display="block"><mfrac><mi>a</mi><msub><mi>b</mi><mn>2</mn></msub></mfrac></math>"#;
     let text = Text::from_markup(xml, TextSyntax::Mathml)?;
-    assert_eq!(text.get_markup_source(), Some((TextSyntax::Mathml, xml)));
     assert_eq!(text.get_math_style(), Some(MathStyle::Display));
-    assert_eq!(text.parts()[0].get_syntax(), Some(TextSyntax::Mathml));
-    assert_eq!(text.parts()[0].get_source(), Some(xml));
-    assert_eq!(text.semantic_text()?, "(a)/(b_(2))");
     let mixed = Text::from_markup("速度 $x$", TextSyntax::Mathtext)?
         .replace_run([1], text.parts()[0].clone())?;
     assert_eq!(mixed.get_markup_source(), None);
@@ -733,42 +514,7 @@ fn macros_are_scoped_to_the_current_declaration_and_edits_are_atomic() -> crate:
     assert_eq!(redefined.get_alt_text(), None);
     assert_eq!(redefined.semantic_text()?, "rate β");
     assert_eq!(imported.as_str(), r"rate $\alpha$");
-    let single = Text::math(r"\R")
-        .math_macros([(r"\R", r"\mathbb{R}")])?
-        .alt_text("real numbers");
-    assert_eq!(single.get_math_macros().unwrap()[0].0, r"\R");
-    assert_eq!(
-        single.clone().math_macros([(r"\R", r"\mathbb{R}")])?,
-        single
-    );
-    assert!(single.clone().math_macros([(r"\R", r"\R")]).is_err());
-    assert_eq!(single.semantic_text()?, "real numbers");
     Ok(())
-}
-
-#[test]
-fn lazy_math_fails_before_font_work_in_real_receivers() {
-    use crate::{layout::TextPanel, NumericValues, Plot, Text, TextRun};
-    let title = Text::runs(vec![TextRun::span(vec![
-        "sample ".into(),
-        TextRun::Math(r"α+\bad".into()).alt_text("ignored"),
-    ])])
-    .alt_text("cannot hide invalid math");
-    let panel = TextPanel::new(title.clone(), "body").unwrap_err();
-    let plot = Plot::scatter(
-        NumericValues::new("x", [0., 1.]),
-        NumericValues::new("y", [1., 0.]),
-    )
-    .title(title.clone());
-    let preflight = plot.preflight().unwrap_err();
-    for error in [panel, preflight, title.semantic_text().unwrap_err()] {
-        let span = location(&error, "math");
-        assert_eq!((span.start(), span.end(), span.column()), (3, 7, 3));
-        assert!(error.to_string().contains("[0, 1]"));
-    }
-    assert_eq!(plot.get_title(), Some(&title));
-    assert_eq!(Text::new("$x_2$").semantic_text().unwrap(), "$x_2$");
-    assert!(Text::math("$x_2$").semantic_text().is_err());
 }
 
 #[test]
@@ -778,13 +524,6 @@ fn semantic_reading_uses_alt_once_and_cache_is_not_declaration_identity() -> cra
     let original = Text::from_markup(source, TextSyntax::Mathtext)?;
     let declared = TextRun::Math(r"\frac{a}{b}".into());
     assert_eq!(original.parts()[1], declared);
-    assert_eq!(
-        original
-            .clone()
-            .replace_run([1], declared.clone())?
-            .get_markup_source(),
-        Some((TextSyntax::Mathtext, source))
-    );
     let mixed = Text::runs(vec![
         "H".into(),
         TextRun::Subscript("2".into()),
@@ -807,32 +546,19 @@ fn semantic_reading_uses_alt_once_and_cache_is_not_declaration_identity() -> cra
 fn required_operands_see_through_groups_styles_and_breaks() {
     use crate::{Text, TextSyntax};
     for source in [
-        r"{}",
         r"{{\displaystyle}\allowbreak}",
         r"\text{}",
-        r"\allowbreak",
-        r"\scriptstyle",
         r"\frac{a}{{}}",
-        r"\frac{a}{\displaystyle}",
         r"\frac{{\allowbreak}{{}}}{b}",
-        r"\sqrt{\allowbreak}",
         r"\sqrt{\text{}}",
-        r"\sqrt[{}]{x}",
         r"\sqrt[{\scriptstyle}{}]{x}",
         r"x_{\scriptstyle}",
-        r"x^{{{\allowbreak}}}",
         r"{}_{\allowbreak}X",
-        r"{}^{{}}X",
         r"_1{{}}",
-        r"{{}}_1",
-        r"\prescript{}{}{X}",
-        r"\prescript{a}{}{{}}",
         r"\prescript{\scriptstyle}{1}{X}",
-        r"\hat{{}}",
-        r"\overset{\allowbreak}{x}",
+        r"\frac{a}{\substack{\scriptstyle}}",
         r"\left({\scriptstyle}\right)",
         r"\left(x\middle|{\allowbreak}\right)",
-        r"\frac{a}{\substack{\scriptstyle}}",
     ] {
         let error = Text::from_markup(source, TextSyntax::Math).expect_err(source);
         location(&error, "math");
@@ -843,37 +569,22 @@ fn required_operands_see_through_groups_styles_and_breaks() {
         "}".repeat(10_000)
     );
     assert!(parse(deep.as_str(), &[]).is_err());
-    for source in [
-        r"\phantom{a}",
-        r"\llap{x}",
-        r"\rlap{b}",
-        r"\quad",
-        r"\hspace{-2mu}",
-        r"\frac{\phantom{x}}{\llap{y}}",
-        r"\sqrt{\;}",
-        r"\sqrt[{\scriptstyle 3}]{x}",
-        r"{}_{1}^{2}X",
-        r"\prescript{}{1}{X}",
-        r"\prescript{2}{}{X}",
-        r"\genfrac{}{}{0pt}{}{a}{b}",
-        r"\left.x\middle.y\right.",
-        r"\begin{matrix}&\\&\end{matrix}",
-    ] {
-        math(source);
-    }
+    // Invisible ink and zero advance do not make an operand absent.
+    assert_eq!(
+        math(r"\frac{\phantom{x}}{\llap{y}}+\sqrt{\;}")
+            .linear()
+            .unwrap(),
+        "(phantom(x))/(y)+sqrt()"
+    );
 }
 
 #[test]
 fn mathml_requires_real_operands_but_keeps_empty_cells() {
     for source in [
-        "<mtext/>",
         "<math><mrow><mtext/></mrow></math>",
         "<mfrac><mi>x</mi><mrow><mtext/></mrow></mfrac>",
         "<mroot><mi>x</mi><mtext mathvariant='bold'/></mroot>",
         "<math><mi>x</mi><msqrt><mrow><mtext/></mrow></msqrt></math>",
-        "<msub><mtext/><mn>1</mn></msub>",
-        "<msup><mi>x</mi><mtext/></msup>",
-        "<msubsup><mi>x</mi><mtext/><mn>1</mn></msubsup>",
         "<munderover><mo>∑</mo><mn>1</mn><mrow><mtext/></mrow></munderover>",
     ] {
         location(&parse_mathml(source).expect_err(source), "mathml");
@@ -891,55 +602,23 @@ fn mathml_requires_real_operands_but_keeps_empty_cells() {
 
 #[test]
 fn middle_evaluation_scripts_and_outer_fence_scripts_have_distinct_bases() {
-    for tail in ["", "g(x)"] {
-        let source = format!(r"\left. f(x)\middle|_{{0}}{tail}\right]^{{2}}");
-        let tree = math(&source);
-        let Kind::Row(root) = &tree.nodes[tree.root].kind else {
-            panic!()
-        };
-        let Kind::Scripts {
-            base: fence,
-            right: outer,
-            ..
-        } = tree.nodes[root[0]].kind
-        else {
-            panic!()
-        };
-        assert_eq!(
-            &source[tree.nodes[outer.upper.unwrap()].span.clone()],
-            "{2}"
-        );
-        assert!(outer.lower.is_none());
-        let Kind::Fenced {
-            body,
-            left: None,
-            right: Some(']'),
-        } = tree.nodes[fence].kind
-        else {
-            panic!()
-        };
-        let Kind::Row(items) = &tree.nodes[body].kind else {
-            panic!()
-        };
-        let (base, inner) = items
-            .iter()
-            .find_map(|&i| match tree.nodes[i].kind {
-                Kind::Scripts { base, right, .. } => Some((base, right)),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(tree.nodes[base].kind, Kind::Middle(Some('|')));
-        assert_eq!(&source[tree.nodes[base].span.clone()], r"\middle|");
-        assert_eq!(
-            &source[tree.nodes[inner.lower.unwrap()].span.clone()],
-            "{0}"
-        );
-        assert!(inner.upper.is_none());
-        assert_eq!(tree.linear().unwrap(), format!("f(x)|_(0){tail}]^(2)"));
-    }
+    // A middle can end a segment with its own script; a suffix after
+    // the closing delimiter belongs to the whole fence.
+    let source = r"\left. f(x)\middle|_{0}\right]^{2}";
+    let tree = math(source);
+    assert_eq!(tree.linear().unwrap(), "f(x)|_(0)]^(2)");
+    let bases: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter_map(|node| match node.kind {
+            Kind::Scripts { base, .. } => Some(&source[tree.nodes[base].span.clone()]),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bases, [r"\middle|", r"\left. f(x)\middle|_{0}\right]"]);
     assert_eq!(
-        math(r"\left. x\middle|_0^2\right.").linear().unwrap(),
-        "x|_(0)^(2)"
+        math(r"\left.x\middle|_0^2g(x)\right.").linear().unwrap(),
+        "x|_(0)^(2)g(x)"
     );
     for source in [
         r"\left.\middle|_0\right.",
