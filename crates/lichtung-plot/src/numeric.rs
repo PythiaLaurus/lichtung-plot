@@ -23,6 +23,7 @@ pub(crate) mod emission;
 pub(crate) mod format;
 pub(crate) mod function;
 pub(crate) mod inputs;
+pub(crate) mod interval;
 pub(crate) mod lattice;
 pub(crate) mod locale;
 pub(crate) mod logarithm;

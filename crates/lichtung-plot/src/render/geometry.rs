@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use crate::numeric::interval::Interval as StrokeInterval;
 use crate::Error;
 
 #[cfg(test)]
@@ -1250,22 +1251,7 @@ fn greatest_common_divisor(mut left: u64, mut right: u64) -> u64 {
 
 // Polygon offsets are evaluated locally with directed interval arithmetic. Never
 // add a floating normal or miter to an absolute (possibly >2^53-quanta) vertex.
-#[derive(Clone, Copy)]
-struct StrokeInterval {
-    low: f64,
-    high: f64,
-}
-
 impl StrokeInterval {
-    const ZERO: Self = Self {
-        low: 0.0,
-        high: 0.0,
-    };
-    const ONE: Self = Self {
-        low: 1.0,
-        high: 1.0,
-    };
-
     #[expect(
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
@@ -1284,86 +1270,6 @@ impl StrokeInterval {
             } else {
                 rounded
             },
-        }
-    }
-
-    fn neg(self) -> Self {
-        Self {
-            low: -self.high,
-            high: -self.low,
-        }
-    }
-
-    fn add(self, other: Self) -> Self {
-        if other.low == 0.0 && other.high == 0.0 {
-            return self;
-        }
-        if self.low == 0.0 && self.high == 0.0 {
-            return other;
-        }
-        Self {
-            low: (self.low + other.low).next_down(),
-            high: (self.high + other.high).next_up(),
-        }
-    }
-
-    #[expect(
-        clippy::float_cmp,
-        reason = "only exact singleton identities preserve interval endpoints"
-    )]
-    fn mul(self, other: Self) -> Self {
-        if (self.low == 0.0 && self.high == 0.0) || (other.low == 0.0 && other.high == 0.0) {
-            return Self::ZERO;
-        }
-        if self.low == 1.0 && self.high == 1.0 {
-            return other;
-        }
-        if other.low == 1.0 && other.high == 1.0 {
-            return self;
-        }
-        if self.low == -1.0 && self.high == -1.0 {
-            return other.neg();
-        }
-        if other.low == -1.0 && other.high == -1.0 {
-            return self.neg();
-        }
-        let products = [
-            self.low * other.low,
-            self.low * other.high,
-            self.high * other.low,
-            self.high * other.high,
-        ];
-        Self {
-            low: products
-                .into_iter()
-                .fold(f64::INFINITY, f64::min)
-                .next_down(),
-            high: products
-                .into_iter()
-                .fold(f64::NEG_INFINITY, f64::max)
-                .next_up(),
-        }
-    }
-
-    #[expect(
-        clippy::float_cmp,
-        reason = "only an exact singleton identity preserves interval endpoints"
-    )]
-    fn div_positive(self, other: Self) -> Self {
-        debug_assert!(other.low > 0.0);
-        if other.low == 1.0 && other.high == 1.0 {
-            return self;
-        }
-        self.mul(Self {
-            low: (1.0 / other.high).next_down(),
-            high: (1.0 / other.low).next_up(),
-        })
-    }
-
-    fn sqrt(self) -> Self {
-        Self {
-            low: self.low.sqrt().next_down(),
-            high: self.high.sqrt().next_up(),
         }
     }
 
