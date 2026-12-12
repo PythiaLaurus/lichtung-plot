@@ -371,6 +371,37 @@ metrics query that cannot establish ink must diagnose uncertainty. Preserve,
 outline and raster capability failures belong to the requesting device.
 Publication and metric readback never reopen the asset or re-enter text layout.
 
+#### Local LaTeX Producer
+
+`lichtung_plot_cli::LocalLatex::default().preamble(preamble).math(source, size_px)`
+prepares a `FormulaBox` from trusted author input. The executable names
+`tectonic` and `gs` can be replaced with `tectonic(path)` and `ghostscript(path)`.
+Use local Tectonic 0.15.0 with `--only-cached --untrusted --reruns 0` and
+Ghostscript 10 in safer mode. A private working directory holds the job;
+no program, TeX source, path or cache reference is needed by the result.
+
+The preamble follows `\documentclass[10pt]{article}`. Typeset the inline
+math body without delimiters once. Read advance, ascent and descent in scaled
+points from that exact horizontal box and ship it at a known baseline pen.
+`size_px` is the finite positive CSS pixel size of the nominal 10 TeX pt em.
+Scale the finished box and drawing together, without optical re-typesetting:
+65,536 sp = 1 TeX pt and 72.27 TeX pt = 72 bp = 96 CSS px at physical size.
+
+Bound the same PDF's marks, including white and disconnected overhangs,
+across the signed XDV coordinate range, independent of the nominal page
+and pen dimensions. Convert the guarded crop to transparent RGBA PNG at
+720 dpi in source units. Its top left relative to the pen becomes the
+viewport origin with y down. The guard contributes no ink; a phantom can
+have logical size without ink. Reject a crop above 16,777,216 samples,
+nontransparent edges or inconsistent dimensions or coverage. Preserve
+actual colors as graphics; supply semantic text on the consuming run.
+
+Require one page and unambiguous nonnegative metrics. Only color stack
+specials are admitted in the body. Diagnose missing tools, packages, fonts,
+characters, invalid source, skipped specials and conversion failures at
+preparation with the relevant tool and its diagnostics. Multi-pass references
+and page-level drawing instructions require an independently prepared asset.
+
 ### Placed Text Metrics
 
 `Output::text_metrics` accepts a `TextTarget` or an actual text element

@@ -68,6 +68,12 @@ adapter, binding or CLI dependencies. The four distributable Rust members are th
 core, ndarray adapter, Polars adapter and `lichtung-plot-cli`. The CLI library uses
 the core's public Recipe, font, composition and publication entry points; its
 binary and the ordinary Python console entry point call the same library.
+The library also owns the explicitly invoked
+[`LocalLatex` formula producer](05_LAYOUT_SYSTEM.md#local-latex-producer).
+Only its `math` call runs the author's local tools. The core, adapters,
+recipe loading and execution, and frozen replay consume static graphics;
+they never invoke this producer. No tool, font or package provisioning
+belongs to the integration.
 The six local data readers belong to the core's private Recipe evaluator.
 No separate reader package or runtime provider is required for local files.
 The nonpublished docs/book-helper member assembles user guides

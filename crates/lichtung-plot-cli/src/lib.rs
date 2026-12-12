@@ -1,12 +1,16 @@
 //! The shared command implementation used by the native executable and
-//! Python's installed console entry point.
+//! Python's installed console entry point, and the opt-in [`LocalLatex`]
+//! producer for inline graphics.
 
 use std::{error::Error, ffi::OsString, io::Write};
 
 mod args;
 mod composite;
 mod fonts;
+mod latex;
 mod recipes;
+
+pub use latex::{LocalLatex, LocalLatexError};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 

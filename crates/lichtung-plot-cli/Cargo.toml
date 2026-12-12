@@ -16,6 +16,7 @@ doc = false
 
 [dependencies]
 lichtung-plot.workspace = true
+png.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 tempfile.workspace = true
