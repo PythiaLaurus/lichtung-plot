@@ -59,6 +59,11 @@ fn faceted_root_replays_fractions_and_scripts_in_logical_order() -> Result<()> {
     )?));
     let plot = facet.title(title).subtitle(subtitle).caption(caption);
     let output = plot.render()?;
+    let strip = TextTarget::facet_strip(0);
+    assert!(output.text_metrics(strip.clone()).is_err());
+    let a = output.text_metrics_in(&PanelPath::root().facet("A"), strip.clone())?;
+    let b = output.text_metrics_in(&PanelPath::root().facet("B"), strip)?;
+    assert!(a.page_logical_bounds().unwrap().left() < b.page_logical_bounds().unwrap().left());
     let title = output.text_metrics(TextTarget::title())?;
     let subtitle = output.text_metrics(TextTarget::subtitle())?;
     let caption = output.text_metrics(TextTarget::caption())?;
@@ -104,6 +109,47 @@ fn faceted_root_replays_fractions_and_scripts_in_logical_order() -> Result<()> {
         assert!(doc.descendants().any(|n| n.has_tag_name(tag)
             && n.attribute("fill") == Some("#034CCE")
             && n.attribute("fill-opacity") == Some("0.625")));
+    }
+    Ok(())
+}
+
+#[test]
+fn crossed_strip_slots_follow_real_blocks_before_visibility() -> Result<()> {
+    use lichtung_plot::layout::FacetCell;
+    let plot = scatter().size(900, 640).facet(FacetSpec::grid(
+        CategoryValues::new("row", ["A", "A", "B", "B"])?,
+        CategoryValues::new("column", ["A", "B", "A", "B"])?,
+    )?);
+    let cell = |row| PanelPath::root().facet(FacetCell::grid(row, "B"));
+    let combined = plot.render()?;
+    assert!(combined
+        .text_metrics_in(&cell("A"), TextTarget::facet_strip(0))?
+        .visible_bounds()
+        .is_some());
+    assert!(combined
+        .text_metrics_in(&cell("A"), TextTarget::facet_strip(1))
+        .is_err());
+    let split = plot
+        .facet_row_text_layout(TextLayout::default().visibility(TextVisibility::hidden()))
+        .render()?;
+    let display = selectable(&split)?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let mut ys = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("text") && n.text() == Some("Column = B"))
+        .map(|n| n.attribute("y").unwrap().parse::<f64>().unwrap())
+        .collect::<Vec<_>>();
+    ys.sort_by(f64::total_cmp);
+    assert_eq!(ys.len(), 2);
+    for (row, y) in ["A", "B"].into_iter().zip(ys) {
+        assert!(split
+            .text_metrics_in(&cell(row), TextTarget::facet_strip(0))?
+            .is_hidden());
+        let column = split.text_metrics_in(&cell(row), TextTarget::facet_strip(1))?;
+        assert_eq!(
+            column.lines()[0].page_baseline().unwrap()[0].1.to_bits(),
+            y.to_bits()
+        );
     }
     Ok(())
 }

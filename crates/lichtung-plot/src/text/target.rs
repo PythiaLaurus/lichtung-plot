@@ -31,6 +31,8 @@ pub enum TextTarget {
     TextPanelTitle,
     /// The body of the selected TextPanel.
     TextPanelBody,
+    /// A facet cell's actual strip block, by layout-report ordinal.
+    FacetStrip(usize),
     /// The selected scientific axis title.
     AxisTitle(AxisRef),
     /// A major tick's label, by source index on its axis.
@@ -91,8 +93,17 @@ impl TextTarget {
         Self::Caption
     }
 
+    /// Select a facet strip at its cell. Single and combined strips use
+    /// index 0. A split grid strip has row 0 and column 1, even if hidden.
+    #[must_use]
+    pub const fn facet_strip(index: usize) -> Self {
+        Self::FacetStrip(index)
+    }
+
     /// The effective title of the axis at the selected owner. Shared
     /// facet titles belong to the root; a local title belongs to its cell.
+    /// In a matrix, select X in a bottom cell for the column variable,
+    /// or Y in a leftmost cell for the row variable.
     #[must_use]
     pub const fn axis_title(axis: AxisRef) -> Self {
         Self::AxisTitle(axis)

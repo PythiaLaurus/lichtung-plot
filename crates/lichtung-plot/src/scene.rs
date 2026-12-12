@@ -168,6 +168,7 @@ impl RenderedScene {
             }
             TextTarget::ScaleExplanation(scale) => scale_slot(scale, GuideText::Explanation)?,
             TextTarget::ScaleCombination(scale) => scale_slot(scale, GuideText::Combination)?,
+            TextTarget::FacetStrip(index) => Decoration(LayoutRole::FacetStrip, *index),
             TextTarget::Title => Decoration(LayoutRole::Title, 0),
             TextTarget::Subtitle => Decoration(LayoutRole::Subtitle, 0),
             TextTarget::Caption => Decoration(LayoutRole::Caption, 0),

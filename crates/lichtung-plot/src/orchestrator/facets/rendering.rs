@@ -185,8 +185,12 @@ fn draw_facet_strip(
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
     crate::render::backend::with_layer(backend, layer, |backend| {
-        for strip in text {
-            strip.text.draw(backend)?;
+        for (index, strip) in text.iter().enumerate() {
+            backend.draw_layout_text(
+                LayoutTextSlot::Decoration(crate::layout::LayoutRole::FacetStrip, index),
+                strip.text.placement,
+                &strip.text.plan,
+            )?;
         }
         Ok(())
     })

@@ -227,6 +227,20 @@ fn equal_projections_retain_distinct_trees_across_axis_owners() -> Result<()> {
     .size(920, 820);
     let out = matrix.render()?;
     let cell = lichtung_plot::layout::PanelPath::root().matrix("a", "b");
+    let column = TextTarget::axis_title(AxisRef::X);
+    let row = TextTarget::axis_title(AxisRef::Y);
+    let first = lichtung_plot::layout::PanelPath::root().matrix("a", "a");
+    let right = lichtung_plot::layout::PanelPath::root().matrix("b", "b");
+    assert!(out.text_metrics_in(&first, column.clone()).is_err());
+    assert!(out.text_metrics_in(&right, row.clone()).is_err());
+    let [start, end] = out.text_metrics_in(&cell, column)?.lines()[0]
+        .page_baseline()
+        .unwrap();
+    assert!(end.0 > start.0 && (end.1 - start.1).abs() < 1e-9);
+    let [start, end] = out.text_metrics_in(&first, row)?.lines()[0]
+        .page_baseline()
+        .unwrap();
+    assert!(end.1 < start.1 && (end.0 - start.0).abs() < 1e-9);
     let target = TextTarget::axis_explanation(AxisRef::X);
     assert!(out.text_metrics(target.clone()).is_err());
     assert!(out

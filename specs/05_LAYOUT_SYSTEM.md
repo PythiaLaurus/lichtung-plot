@@ -361,11 +361,18 @@ covered cell with its anchor. Missing roles never fall back to another owner.
 - `TextTarget::text_panel_title()` and `text_panel_body()` select the two
   authored rows at a TextPanel anchor. The title is distinct from Plot
   prose; wrapping or fitting the body never creates additional slots.
+- `TextTarget::facet_strip(i)` selects an actual `LayoutRole::FacetStrip`
+  block at the original facet cell, using its report ordinal. Single and
+  combined grid strips have only block 0. Split grid strips have row 0 and
+  column 1; suppressed blocks retain their index. Wrapping adds no blocks.
 - `TextTarget::axis_title(axis)` selects the effective title of `AxisRef::X`,
   `Y`, `secondary(side, index)` or `floating(name)`. Secondary indices count
   declarations on that side, including hidden axes. Only a declared floating
   name is addressable. A shared facet title belongs to the root; an explicit
   local title belongs to its facet. Use the Canvas anchor for an embedded Plot.
+  Matrix variables are these same titles: at `matrix(x, y)` the bottom row
+  owns X for column `x` and the left column owns Y for row `y`. Inner edges
+  have no variable title. Select by the original variable keys.
 - `TextTarget::tick_label(axis, i)` selects a major label. Exact `x_ticks`
   and `y_ticks` use the zero-based original input position, including inherited
   and temporal ticks. An intentionally empty exact label leaves a gap: its
