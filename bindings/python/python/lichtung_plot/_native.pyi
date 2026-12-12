@@ -697,6 +697,7 @@ class NumericValues:
 
 @final
 class TextValues:
+    """Nullable native text column, reusable for a recipe's text_values binding."""
     def __new__(cls, _unavailable: NoReturn, /) -> TextValues: ...
     @property
     def name(self) -> str: ...

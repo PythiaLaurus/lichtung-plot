@@ -21,8 +21,9 @@ use super::{
 };
 use crate::values::data::{
     capture_key, PyBooleanValues, PyCategoryValues, PyEstimateStatusBinding, PyNumericValues,
-    PyRawKeyValues,
+    PyRawKeyValues, PyTextValues,
 };
+use crate::values::PyText;
 
 pub(crate) type Failures = Arc<Mutex<Option<PyErr>>>;
 
@@ -121,6 +122,9 @@ fn native_value_object<'a>(value: &Bound<'_, PyAny>) -> PyResult<Option<BindingO
             return host_keys(value.py(), keys, BindingColumnType::Keys).map(Some);
         }
         return Ok(Some(BindingObject::category(captured.native.clone())));
+    }
+    if let Ok(value) = value.extract::<PyRef<'_, PyTextValues>>() {
+        return Ok(Some(BindingObject::text_values(value.native.clone())));
     }
     if let Ok(value) = value.extract::<PyRef<'_, PyBooleanValues>>() {
         return Ok(Some(BindingObject::boolean(value.native.clone())));
@@ -288,6 +292,12 @@ fn host_keys<'a>(
 }
 
 fn raw_vector<'a>(name: &str, values: Vec<Bound<'_, PyAny>>) -> PyResult<BindingObject<'a>> {
+    if values.iter().any(Bound::is_instance_of::<PyText>) {
+        // A binding supplies one typed column, potentially shared by several
+        // roles. Only a category column is parsed under each role's syntax.
+        return super::labels::text_values(name, &values, None, None)
+            .map(BindingObject::text_values);
+    }
     let py = values.first().map(Bound::py);
     let values = values
         .into_iter()

@@ -46,6 +46,30 @@ def test_mixed_text_import_keeps_tree_and_null_slots_across_rebinding():
     assert list(plot.data(R.LABELS)) == list(labels)
 
 
+def test_recipe_text_values_keep_native_trees_across_member_selection_and_reuse():
+    term = lp.Text.math("x_2", alt="second")
+    source = lp.scatter(x=[0, 1], y=[2, 3]).source_rows([19, 73])
+    recipe = source.labels_at([term, None], syntax="math").get_recipe()
+    binding = next(b for b in recipe.bindings() if b.name == "labels_at")
+    req, = binding.requirements
+    assert req.value_type == "text_values" and req.role == "plot.labels_at.values"
+    key = ("formula", 2**81)
+    recipe.set_selector(req.role, key=key)
+    inputs = {"x": [1, 0, 2], "y": [3, 2, 1], "source_rows": [73, 19, 904]}
+
+    def rebuild(values):
+        return recipe.build({**inputs, "labels_at": {key: values}}).data(R.LABELS)
+
+    labels = rebuild((None, term, r"\bad"))
+    assert labels.info.selector.key == key and labels.source_rows == (73, 19, 904)
+    assert isinstance(labels.value, TextValues)
+    assert list(rebuild(labels.value)) == [None, term, lp.Text(r"\bad")]
+    with pytest.raises(lp.DataError):
+        rebuild([None, "x", "y"])
+    with pytest.raises(TypeError):
+        rebuild([None, term, 42])
+
+
 def test_mixed_import_reports_original_record_and_span_without_partial_commit():
     plot = lp.scatter(x=[2, 0], y=[1, 3]).source_rows([74, 82]).labels_at(["a", "b"])
     original = plot.data(R.LABELS).info.reference

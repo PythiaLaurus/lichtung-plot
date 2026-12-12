@@ -3,7 +3,7 @@ use lichtung_plot::{
     data::{DataRole, LabelValues, MemberAddress, SourceRows, TextValues},
     elements::PointLabels,
     errors::{Diagnostic, DiagnosticKind, ErrorContext},
-    kind, CategoryValues, Error, Text,
+    kind, CategoryValues, Error, Text, TextSyntax,
 };
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyString};
 
@@ -122,6 +122,15 @@ pub(super) fn capture(
             )));
         }
     }
+    text_values("labels", &entries, options.get_syntax(), rows.as_ref()).map(LabelValues::Text)
+}
+
+pub(super) fn text_values(
+    name: &str,
+    entries: &[Bound<'_, PyAny>],
+    syntax: Option<TextSyntax>,
+    rows: Option<&SourceRows>,
+) -> PyResult<TextValues> {
     let values = entries
         .iter()
         .enumerate()
@@ -133,17 +142,15 @@ pub(super) fn capture(
                 return Ok(Some(text.native.clone()));
             }
             let string = item.extract::<String>().map_err(|_| invalid(i))?;
-            match options.get_syntax() {
+            match syntax {
                 None => Ok(Some(Text::new(string))),
                 Some(syntax) => Text::from_markup(string, syntax)
                     .map(Some)
-                    .map_err(|error| import_error(error, i, rows.as_ref())),
+                    .map_err(|error| import_error(error, i, rows)),
             }
         })
         .collect::<PyResult<Vec<_>>>()?;
-    TextValues::nullable("labels", values)
-        .map(LabelValues::Text)
-        .map_err(native_error)
+    TextValues::nullable(name, values).map_err(native_error)
 }
 
 fn invalid(index: usize) -> PyErr {

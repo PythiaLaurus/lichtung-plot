@@ -175,6 +175,7 @@ def round7_contracts(
     _vt: Literal[
         "numeric",
         "category",
+        "text_values",
         "key",
         "column_index",
         "boolean",

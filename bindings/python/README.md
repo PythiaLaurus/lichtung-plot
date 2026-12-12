@@ -434,6 +434,14 @@ labels_at=col["equation"], label_syntax="math")` or the original `labels=`
 for literal categories. Read `DataRole.LABELS` on the owning layer; mixed
 sequences return `lichtung_plot.data.TextValues`.
 
+For Full recipes, inspect `recipe.bindings()` before replacing labels.
+Direct vectors normally use `labels_at` for Scatter or `points_labels_at`
+for a Line’s supplemental points. Supply a `category` requirement with
+strings or the selected table field. A `text_values` requirement accepts
+the original `TextValues` or a list or tuple containing `Text`, with `None`
+for missing slots. Other strings in that typed vector are literal. See
+`specs/09_DATA_ADAPTERS.md` for selector and row identity rules.
+
 Line `point_layer(...)` accepts independent x/y, optional labels and native paint,
 radius, alpha and legend Text instructions. Bar/HorizontalBar layers accept
 category/value, optional positioned series, Color and positive radius;

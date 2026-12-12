@@ -134,6 +134,33 @@ original literal category binding. `line.read_element(line.element_ref(0))`
 reads the first added layer; call `values(DataRole.LABELS)` for its input
 and `get_point_labels()` for its explicit options.
 
+A Full recipe saves the label request and selector. Supply the replacement
+values in the same order as the new coordinates and row IDs, including
+missing slots. For example, to move row 904 to the front and reuse the
+rebuilt text column:
+
+```python
+from lichtung_plot import Text, scatter
+from lichtung_plot.data import DataRole
+
+plot = scatter(x=[0, 1], y=[2, 3]).source_rows([19, 904])
+plot.labels_at([Text.math("x_1"), None])
+recipe = plot.get_recipe()
+rows = {"x": [1, 0], "y": [3, 2], "source_rows": [904, 19]}
+updated = recipe.build({**rows, "labels_at": [None, Text.math("x_2")]})
+trees = updated.data(DataRole.LABELS).value
+again = recipe.build({**rows, "labels_at": trees})
+```
+
+Check `recipe.bindings()` for names and each requirement’s `value_type`.
+A `category` binding takes original strings, parsed only under the saved
+`syntax`. For a selected table field, supply the new table with the same
+field key. A `text_values` binding takes `TextValues` or a list or tuple
+containing at least one `Text`. Strings in this replacement become literal
+`Text`; use `Text.from_markup` for explicit imports. The recipe never
+reparses a native tree or converts it to a category. For direct Line point
+layers, supply `points_labels_at` alongside `points_x` and `points_y`.
+
 Line `point_layer(data=None, *, x, y, ...)` binds independent points, with optional
 labels, Color, radius, opacity coefficients and complete-layer legend Text instructions.
 Optional `None` is absent, except explicit legend style/layout `None` clears that

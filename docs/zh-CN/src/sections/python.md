@@ -107,6 +107,29 @@ label_syntax="math", label_alpha=0.8)` 仅使用 `samples` 的行和字段。
 读取首个附加层，在该层调用 `values(DataRole.LABELS)` 读取输入，调用
 `get_point_labels()` 读取显式选项。
 
+Full 配方保存标签设置和选择器。换绑时，标签要按新坐标和行 ID 的顺序提供，
+缺失项也要占位。例如，把原行 904 移到首位，再复用重建后的原生文字列：
+
+```python
+from lichtung_plot import Text, scatter
+from lichtung_plot.data import DataRole
+
+plot = scatter(x=[0, 1], y=[2, 3]).source_rows([19, 904])
+plot.labels_at([Text.math("x_1"), None])
+recipe = plot.get_recipe()
+rows = {"x": [1, 0], "y": [3, 2], "source_rows": [904, 19]}
+updated = recipe.build({**rows, "labels_at": [None, Text.math("x_2")]})
+trees = updated.data(DataRole.LABELS).value
+again = recipe.build({**rows, "labels_at": trees})
+```
+
+用 `recipe.bindings()` 查看绑定名和各项要求的 `value_type`。`category` 接收
+原字符串，只有配方明确指定 `syntax` 才会解析。若选取的是表字段，换入的新表应保留
+原字段键。`text_values` 接收 `TextValues` 或至少含一个 `Text` 的列表或元组。
+这类替换序列里的字符串按字面转为 `Text`，需显式导入时用 `Text.from_markup`。
+配方不会重新解析原生树或将其转换为类别。折线图附加点层若直接绑定向量，
+应一起提供 `points_labels_at`、`points_x` 和 `points_y`。
+
 Line 的 `point_layer(data=None, *, x, y, ...)` 独立绑定观测点，可附标签、Color、
 半径、alpha 系数 及整层 legend Text 指令。可选 `None` 表示未设置，
 但显式 legend style／layout `None` 会清除相应指令；无 legend label 却给指令是不完整形式。
