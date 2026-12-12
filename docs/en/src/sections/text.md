@@ -125,6 +125,12 @@ or floating axis's `label` method. The fraction bar rotates with the digits.
 An axis-wide numeric explanation or date context remains separate from the
 title, even if the title ends with a superscript.
 
+To show a common factor once, pass a label such as `Text::math("10^3")`
+to `NumericExplanation::text` on the numeric format. The labels themselves
+remain literal. A set formatter can replace the common block by returning
+`NumericLabels` with an explanation. Set the factor in the numeric policy
+or in the formatter: writing a formula alone does not rescale values.
+
 Use `color_label`, `point_size_label` or `line_width_label` for the
 corresponding guide title. A point layer's `legend_label` sets the text
 beside its symbol. To share a color guide, reuse the same `Text`, including

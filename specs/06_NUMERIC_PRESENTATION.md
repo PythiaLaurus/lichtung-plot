@@ -230,6 +230,14 @@ An empty unit requests factor-only content. Separators are not prepended to an
 otherwise empty explanation. Configured authored Text replaces generated source
 in the same slot; style/layout edits retain that one content slot.
 
+An explanation can contain runs, scripts and native formulas. For a reached
+callback result, apply its replacement to the common block before admitting
+the visible runs in the operation's font environment. Retain the resulting
+tree, even if another set has the same string projection. Individual numeric
+labels are still literal strings. A separately formatted set of labeled minor
+ticks has its own explanation. Fitting and replay never call a formatter to
+recreate an explanation.
+
 FormattedSet retains occurrence-ordered labels, original members, selected
 precision, each resolved factor/affix, the unit and optional explanation. Its
 copies, guide descriptors, axis plans, feedback and child dependencies retain

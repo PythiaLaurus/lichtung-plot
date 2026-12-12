@@ -25,6 +25,8 @@
 - Use rich panel notes, messages on fully missing Heatmap rows and
   Waterfall total names. The formatted total stays outside the name's
   scripts and description.
+- Put a formula in a common numeric explanation, including one returned by
+  a set formatter. Individual formatted labels remain literal.
   Preserve-text SVG keeps selectable tokens where representable
   and identifies any glyph assembly that requires outlined SVG or PNG.
 - Opt into `TimeFormat::concise()` (Python: `TimeFormat.concise()`) for
