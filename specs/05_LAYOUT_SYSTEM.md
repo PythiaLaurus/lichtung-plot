@@ -394,6 +394,22 @@ actual cell origins and advances, and draw each requested separator as a
 distinct rule spanning the rows. Only ruled arrays require separator
 thickness.
 
+A math run defaults to `MathBreaks::Explicit`. An outer `\allowbreak` makes
+a possible line end. `Relations`, `Binary` and `RelationsAndBinary` also
+permit cuts after the corresponding outer operators. A unary sign does not
+introduce a binary cut. `TextWrapping::NoSoftWrap` disables these opportunities.
+Keep grouping, function arguments, paired delimiters, radicals, fractions,
+scripts and grids intact.
+
+Check the expanded mathematical content against extended grapheme boundaries
+before handing any cuts to line breaking or elision. A discretionary command
+has no glyph, spacing or semantic content of its own. An unused cut must
+not change the shaping of a ligature, variation sequence or accented base.
+A selected line interval inherits the active math level and uses its own
+shaped extents. Retain the original formula leaf, AST interval and source
+mapping. Consecutive pieces on one line share a single bidi object so the
+surrounding paragraph cannot reverse their internal order.
+
 ### Controls And Legal Endpoints
 
 Mandatory separators/bidi controls affect algorithms without standalone painted
