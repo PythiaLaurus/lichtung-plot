@@ -80,7 +80,9 @@ pub(crate) fn text_schema(ctx: &mut super::schema::Schema) -> serde_json::Value 
 }
 
 pub(crate) fn read_text(item: &Item) -> Result<Text> {
-    super::schema::record_fields(item, STYLE_TEXT_FIELDS)?;
+    if super::schema::record_fields(item, STYLE_TEXT_FIELDS)?.is_empty() {
+        return Ok(Text::UNSET);
+    }
     Text::decode(item, None)
 }
 

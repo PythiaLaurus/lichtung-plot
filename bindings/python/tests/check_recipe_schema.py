@@ -43,6 +43,13 @@ def cases():
     return [
         ("theme-preset", '[theme]\npreset="nature"\n[theme.axes]\ngrid=false\n', True, True, True),
         ("theme-override", '[theme.typography.root.title]\nfont_size=19.5\n', True, True, True),
+        ("typed-prose", NAMED + LINE.replace('y="rain"', 'y="rain_mm"') + r'''
+title={runs=[{plain="H",style={font_style="italic",color="#18508C"}},{subscript="2"},{math='\ratio{1}{2}',macros={'\ratio'='\frac{#1}{#2}'},display=true}]}
+subtitle={markup={syntax="mathtext",source="Original $a$"}}
+caption={layout={}}
+''', True, True, True),
+        ("mixed-run-size", NAMED + LINE + 'title={runs=[{plain="x",style={font_size=10,relative_size=1}}]}\n',
+         False, False, False),
         ("short-source", '''
 [bindings]
 path = "measurements.csv"

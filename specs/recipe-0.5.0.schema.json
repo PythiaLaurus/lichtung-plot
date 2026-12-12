@@ -6773,6 +6773,13 @@
         }
       ]
     },
+    "FontStyle": {
+      "enum": [
+        "normal",
+        "oblique",
+        "italic"
+      ]
+    },
     "Format": {
       "additionalProperties": false,
       "allOf": [
@@ -9245,6 +9252,20 @@
         "joint",
         "top",
         "right"
+      ]
+    },
+    "MathBreaks": {
+      "enum": [
+        "explicit",
+        "relations",
+        "binary",
+        "relations_and_binary"
+      ]
+    },
+    "MathDirection": {
+      "enum": [
+        "left_to_right",
+        "right_to_left"
       ]
     },
     "NegativeZero": {
@@ -44697,12 +44718,193 @@
         },
         {
           "additionalProperties": false,
+          "allOf": [
+            {
+              "minProperties": 1
+            }
+          ],
           "properties": {
             "layout": {
               "$ref": "#/$defs/TextLayout"
             },
-            "source": {
+            "style": {
+              "$ref": "#/$defs/TextTheme"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "else": {
+                "propertyNames": {
+                  "not": {
+                    "enum": [
+                      "display",
+                      "math_style",
+                      "math_breaks",
+                      "math_direction",
+                      "macros"
+                    ]
+                  }
+                }
+              },
+              "if": {
+                "required": [
+                  "math"
+                ]
+              },
+              "then": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "required": [
+                          "display"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "math_style"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "display"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "math_style"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "macros"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "math": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "plain"
+                  ]
+                },
+                {
+                  "required": [
+                    "math"
+                  ]
+                },
+                {
+                  "required": [
+                    "markup"
+                  ]
+                },
+                {
+                  "required": [
+                    "runs"
+                  ]
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "alt": {
               "$ref": "#/$defs/String"
+            },
+            "display": {
+              "$ref": "#/$defs/bool"
+            },
+            "layout": {
+              "$ref": "#/$defs/TextLayout"
+            },
+            "macros": {
+              "additionalProperties": {
+                "$ref": "#/$defs/String"
+              },
+              "type": "object"
+            },
+            "markup": {
+              "additionalProperties": false,
+              "properties": {
+                "source": {
+                  "$ref": "#/$defs/String"
+                },
+                "syntax": {
+                  "$ref": "#/$defs/TextSyntax"
+                }
+              },
+              "required": [
+                "syntax",
+                "source"
+              ],
+              "type": "object"
+            },
+            "math": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/String"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "source": {
+                      "$ref": "#/$defs/String"
+                    },
+                    "syntax": {
+                      "const": "mathml"
+                    }
+                  },
+                  "required": [
+                    "syntax",
+                    "source"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "math_breaks": {
+              "$ref": "#/$defs/MathBreaks"
+            },
+            "math_direction": {
+              "$ref": "#/$defs/MathDirection"
+            },
+            "math_style": {
+              "enum": [
+                "script",
+                "script_script"
+              ]
+            },
+            "plain": {
+              "$ref": "#/$defs/String"
+            },
+            "runs": {
+              "items": {
+                "$ref": "#/$defs/TextRun"
+              },
+              "type": "array"
             },
             "style": {
               "$ref": "#/$defs/TextTheme"
@@ -45095,6 +45297,322 @@
         "align_after_rotation"
       ]
     },
+    "TextRun": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/String"
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/TextRun"
+          },
+          "type": "array"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "else": {
+                "propertyNames": {
+                  "not": {
+                    "enum": [
+                      "display",
+                      "math_style",
+                      "math_breaks",
+                      "math_direction",
+                      "macros"
+                    ]
+                  }
+                }
+              },
+              "if": {
+                "required": [
+                  "math"
+                ]
+              },
+              "then": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "required": [
+                          "display"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "math_style"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "display"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "math_style"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "macros"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "math": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "plain"
+                  ]
+                },
+                {
+                  "required": [
+                    "math"
+                  ]
+                },
+                {
+                  "required": [
+                    "span"
+                  ]
+                },
+                {
+                  "required": [
+                    "subscript"
+                  ]
+                },
+                {
+                  "required": [
+                    "superscript"
+                  ]
+                },
+                {
+                  "required": [
+                    "scripts"
+                  ]
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "alt": {
+              "$ref": "#/$defs/String"
+            },
+            "display": {
+              "$ref": "#/$defs/bool"
+            },
+            "macros": {
+              "additionalProperties": {
+                "$ref": "#/$defs/String"
+              },
+              "type": "object"
+            },
+            "math": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/String"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "source": {
+                      "$ref": "#/$defs/String"
+                    },
+                    "syntax": {
+                      "const": "mathml"
+                    }
+                  },
+                  "required": [
+                    "syntax",
+                    "source"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "math_breaks": {
+              "$ref": "#/$defs/MathBreaks"
+            },
+            "math_direction": {
+              "$ref": "#/$defs/MathDirection"
+            },
+            "math_style": {
+              "enum": [
+                "script",
+                "script_script"
+              ]
+            },
+            "plain": {
+              "$ref": "#/$defs/String"
+            },
+            "scripts": {
+              "additionalProperties": false,
+              "properties": {
+                "base": {
+                  "$ref": "#/$defs/TextRun"
+                },
+                "left_subscript": {
+                  "$ref": "#/$defs/TextRun"
+                },
+                "left_superscript": {
+                  "$ref": "#/$defs/TextRun"
+                },
+                "subscript": {
+                  "$ref": "#/$defs/TextRun"
+                },
+                "superscript": {
+                  "$ref": "#/$defs/TextRun"
+                }
+              },
+              "required": [
+                "base"
+              ],
+              "type": "object"
+            },
+            "span": {
+              "items": {
+                "$ref": "#/$defs/TextRun"
+              },
+              "type": "array"
+            },
+            "style": {
+              "$ref": "#/$defs/TextRunStyle"
+            },
+            "subscript": {
+              "$ref": "#/$defs/TextRun"
+            },
+            "superscript": {
+              "$ref": "#/$defs/TextRun"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      ]
+    },
+    "TextRunStyle": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "font_size"
+                  ]
+                },
+                {
+                  "required": [
+                    "relative_size"
+                  ]
+                }
+              ]
+            },
+            {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "font_size"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "relative_size"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/Color"
+        },
+        "family": {
+          "$ref": "#/$defs/FontStack"
+        },
+        "features": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "tag": {
+                "pattern": "^[ -~]{4}$",
+                "type": "string"
+              },
+              "value": {
+                "$ref": "#/$defs/u32"
+              }
+            },
+            "required": [
+              "tag",
+              "value"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "font_size": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "font_style": {
+          "$ref": "#/$defs/FontStyle"
+        },
+        "language": {
+          "$ref": "#/$defs/String"
+        },
+        "math_family": {
+          "$ref": "#/$defs/FontStack"
+        },
+        "offset": {
+          "items": {
+            "$ref": "#/$defs/f64"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "relative_size": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "strikethrough": {
+          "$ref": "#/$defs/bool"
+        },
+        "underline": {
+          "$ref": "#/$defs/bool"
+        },
+        "weight": {
+          "$ref": "#/$defs/TextWeight"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "TextStyle": {
       "additionalProperties": false,
       "properties": {
@@ -45107,6 +45625,15 @@
       },
       "required": [],
       "type": "object"
+    },
+    "TextSyntax": {
+      "enum": [
+        "math",
+        "mathtext",
+        "mathml",
+        "markdown",
+        "html"
+      ]
     },
     "TextTheme": {
       "additionalProperties": false,

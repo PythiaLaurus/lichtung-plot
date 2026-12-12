@@ -418,6 +418,42 @@ labels={mode="raw",key_aliases=[{key=7,source_label="First source",label="Only f
 }
 
 #[test]
+fn full_text_reads_typed_children_and_rejects_competing_sources() -> lichtung_plot::Result<()> {
+    use lichtung_plot::TextRun;
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("title.toml");
+    let read = |title: &str| -> lichtung_plot::Result<Recipe> {
+        std::fs::write(&path, format!(
+            "recipe_version='0.5.0'\n[plot]\nkind='drawing'\ninput.blank={{}}\nprimary_present=false\ntitle={title}\n"
+        ))?;
+        Recipe::read(&path)
+    };
+    let RecipeFigure::Drawing(plot) =
+        read(r#"{runs=[{plain="H"},{subscript="2"},{superscript=["+","$x$"]}]}"#)?.build()?
+    else {
+        panic!("expected drawing")
+    };
+    assert_eq!(
+        plot.get_title(),
+        Some(&Text::runs(vec![
+            "H".into(),
+            TextRun::Subscript("2".into()),
+            TextRun::Superscript(TextRun::span(vec!["+".into(), "$x$".into()]).into())
+        ]))
+    );
+    for bad in [
+        r#"{source="old"}"#,
+        r#"{markup={syntax="mathtext",source="$a$"},runs=[]}"#,
+        r#"{runs=[{scripts={subscript="2"}}]}"#,
+        r#"{runs=[{plain="text",display=true}]}"#,
+        r#"{math='\bad',alt="hidden error"}"#,
+    ] {
+        assert!(read(bad).is_err(), "{bad}");
+    }
+    Ok(())
+}
+
+#[test]
 fn line_recipe_preserves_native_text_locator_and_supplementary_domains() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("complete-line.toml");

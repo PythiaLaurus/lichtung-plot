@@ -510,13 +510,7 @@ impl Blueprint {
             "color_label",
             "raincloud_hue_label",
         ] {
-            prose.push(
-                fields
-                    .get(name)
-                    .map(|value| Text::decode(value, None))
-                    .transpose()?
-                    .unwrap_or(Text::UNSET),
-            );
+            prose.push(field(fields, name, Some(Text::UNSET))?);
         }
         let [title, subtitle, caption, x_label, y_label, color_label, raincloud_hue_label]: [Text;
             7] = prose.try_into().expect("seven text roles");

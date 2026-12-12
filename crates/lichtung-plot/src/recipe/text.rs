@@ -34,53 +34,9 @@ choice!(TextOverlap {RequireNonOverlap=>"require_non_overlap",Allow=>"allow"});
 choice!(LabelEndpoints {None=>"none",First=>"first",Last=>"last",Both=>"both"});
 choice!(DataAreaCorner {TopLeft=>"top_left",TopRight=>"top_right",BottomLeft=>"bottom_left",BottomRight=>"bottom_right"});
 
-const TEXT_FIELDS: &[grammar::Field] = &[
-    grammar::optional::<String>("source"),
-    grammar::optional::<crate::theme::TextTheme>("style"),
-    grammar::optional::<TextLayout>("layout"),
-];
-
-impl Codec for Text {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::any_of([ctx.reference::<String>(), grammar::record(ctx, TEXT_FIELDS)])
-    }
-
-    fn encode(&self) -> Value {
-        if self.is_provided() && self.get_style().is_none() && self.get_layout().is_none() {
-            return Value::from(self.as_str());
-        }
-        let mut fields = InlineTable::new();
-        if self.is_provided() {
-            fields.insert("source", Value::from(self.as_str()));
-        }
-        if let Some(style) = self.get_style() {
-            fields.insert("style", style.encode());
-        }
-        if let Some(layout) = self.get_layout() {
-            fields.insert("layout", layout.encode());
-        }
-        fields.into()
-    }
-
-    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        if let Some(source) = item.as_str() {
-            return Ok(Self::new(source));
-        }
-        let fields = grammar::record_fields(item, TEXT_FIELDS)?;
-        let mut value = fields
-            .get("source")
-            .map(|item| String::decode(item, None).map(Self::new))
-            .transpose()?
-            .unwrap_or(Self::UNSET);
-        if let Some(style) = fields.get("style") {
-            value = value.style(crate::theme::TextTheme::decode(style, None)?);
-        }
-        if let Some(layout) = fields.get("layout") {
-            value = value.layout(TextLayout::decode(layout, None)?);
-        }
-        Ok(value)
-    }
-}
+mod content;
+mod formula;
+mod run_style;
 
 macro_rules! layout_codec {
     ($($name:ident => $getter:ident : $type:ty),+ $(,)?) => {
