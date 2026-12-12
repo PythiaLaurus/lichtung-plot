@@ -709,7 +709,39 @@ impl<K: kind::Facet> PlotAdapter<'_, K> {
     }
 }
 
+macro_rules! text_getter {
+    ($name:ident) => {
+        #[doc = concat!("Borrow the authored text via [`crate::Plot::", stringify!($name), "`], excluding automatic defaults.")]
+        #[must_use]
+        pub fn $name(&self) -> Option<&Text> {
+            self.plot.$name()
+        }
+    };
+}
+
+impl<K: kind::ContinuousColor> PlotAdapter<'_, K> {
+    text_getter!(get_color_label);
+}
+
+impl PlotAdapter<'_, kind::Scatter> {
+    text_getter!(get_point_size_label);
+}
+
+impl PlotAdapter<'_, kind::Line> {
+    text_getter!(get_line_width_label);
+}
+
+impl PlotAdapter<'_, kind::Raincloud> {
+    text_getter!(get_hue_label);
+}
+
 impl<K: kind::Marker> PlotAdapter<'_, K> {
+    text_getter!(get_title);
+    text_getter!(get_subtitle);
+    text_getter!(get_caption);
+    text_getter!(get_x_label);
+    text_getter!(get_y_label);
+
     /// Borrow the explicitly selected local theme.
     pub fn get_theme(&self) -> Option<&Theme> {
         self.plot.get_theme()

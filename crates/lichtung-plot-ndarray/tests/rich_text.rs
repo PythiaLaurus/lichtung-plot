@@ -1,0 +1,91 @@
+use lichtung_plot_ndarray::{
+    data::DataRole, scales::SizeScale, text::TextAlignment, AdapterError, Line, MathStyle,
+    Raincloud, Scatter, Text, TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, Theme,
+};
+use ndarray::{array, s};
+
+#[test]
+fn edited_title_preserves_source_lookup_and_the_original_plot() -> Result<(), AdapterError> {
+    let data = array![[1., 3., 7.], [0., 2., 9.]];
+    let present = array![[true, true, false], [true, true, true]];
+    let source = (data.slice(s![..;-1, ..]), present.slice(s![..;-1, ..]));
+    let base = Scatter::from_data(source, 0, 1)?.title_alignment(TextAlignment::End);
+    assert_eq!(base.get_title(), None);
+    assert_eq!(base.get_x_label(), None);
+    assert_eq!(base.get_caption(), None);
+
+    let raw = "速率 $v_1$";
+    let style = Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone();
+    let heading = Text::from_markup(raw, TextSyntax::Mathtext)?
+        .alt_text("speed")
+        .style(style.clone());
+    let velocity = Text::math("v_i")
+        .math_style(MathStyle::Display)
+        .alt_text("velocity");
+    let original = base
+        .title(heading)
+        .subtitle("")
+        .caption(Text::runs(vec![]))
+        .x_label("$t$")
+        .y_label(velocity.clone());
+    assert_eq!(original.get_subtitle(), Some(&Text::new("")));
+    assert_eq!(original.get_caption(), Some(&Text::runs(vec![])));
+    assert_eq!(original.get_x_label(), Some(&Text::new("$t$")));
+    assert_eq!(original.get_y_label(), Some(&velocity));
+
+    let stored: &Text = original.get_title().unwrap();
+    let replacement = TextRun::Math("v_2".into())
+        .alt_text("second velocity")
+        .style(TextRunStyle::default().relative_size(1.25)?);
+    let edited = stored.clone().replace_run([1], replacement)?;
+    let updated = original
+        .clone()
+        .title(edited)
+        .point_size(2, SizeScale::default())?;
+    let title = updated.get_title().unwrap();
+    assert_eq!(title.as_str(), "速率 v_2");
+    assert_eq!(title.get_markup_source(), None);
+    assert_eq!(title.get_alt_text(), None);
+    assert_eq!(title.get_style(), Some(&style));
+    assert_eq!(
+        title.get_layout().unwrap().get_alignment(),
+        Some(TextAlignment::End)
+    );
+    let run = &title.parts()[1];
+    assert_eq!(run.kind(), TextRunKind::Math);
+    assert_eq!(run.get_alt_text(), Some("second velocity"));
+    assert_eq!(
+        run.get_style().unwrap().get_font_size(),
+        Some(TextRunSize::Em(1.25))
+    );
+    assert_eq!(
+        stored.get_markup_source(),
+        Some((TextSyntax::Mathtext, raw))
+    );
+    assert_eq!(stored.get_alt_text(), Some("speed"));
+    let sizes = updated.data(DataRole::PointSize)?.numeric()?;
+    assert_eq!(sizes.iter().collect::<Vec<_>>(), [Some(9.), None]);
+    Ok(())
+}
+
+#[test]
+fn guide_titles_borrow_their_own_declarations() -> Result<(), AdapterError> {
+    let data = array![[1., 3.], [0., 2.]];
+    let source = data.slice(s![..;-1, ..]);
+    let color = Text::math("T").alt_text("temperature");
+    let size = Text::runs(vec!["r".into(), TextRun::Superscript("2".into())]);
+    let scatter = Scatter::from_data(source, 0, 1)?
+        .color_label(color.clone())
+        .point_size_label(size.clone());
+    assert_eq!(scatter.get_color_label(), Some(&color));
+    assert_eq!(scatter.get_point_size_label(), Some(&size));
+    let line = Line::from_data(source, 0, 1)?.line_width_label(size.clone());
+    assert_eq!(line.get_line_width_label(), Some(&size));
+    let rain = Raincloud::columns_from_data(source, ..)?.hue_label(color.clone());
+    assert_eq!(rain.get_hue_label(), Some(&color));
+    Ok(())
+}

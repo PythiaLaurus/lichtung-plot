@@ -56,8 +56,8 @@ pub use layers::LayerAdapter;
 pub use lichtung_plot::{
     composition, coordinates, data, errors, formatting, guides, kind, layout, operation, output,
     plots, recipe, scales, stats, style, text, theme, BooleanValues, Canvas, CategoryValues, Color,
-    Drawing, Element, Error, Layer, NumericFormat, NumericValues, Output, Plot, Result, Text,
-    Theme,
+    Drawing, Element, Error, Layer, MathStyle, NumericFormat, NumericValues, Output, Plot, Result,
+    Text, TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, Theme,
 };
 
 #[cfg(test)]
