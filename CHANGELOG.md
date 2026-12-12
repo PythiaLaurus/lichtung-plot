@@ -27,6 +27,8 @@
   scripts and description.
 - Put a formula in a common numeric explanation, including one returned by
   a set formatter. Individual formatted labels remain literal.
+- Pair exact positions with `Text` in `x_ticks` and `y_ticks`, including
+  timestamps a nanosecond apart. Existing `AxisTick` strings stay literal.
 - Place, edit and extract rich text elements. Formula rules participate in
   picking and stay with the glyphs in frozen fragments.
   Preserve-text SVG keeps selectable tokens where representable

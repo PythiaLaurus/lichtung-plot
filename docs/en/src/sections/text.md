@@ -64,6 +64,13 @@ break. Empty authored prose occupies one empty line. Tabs and unsupported contro
 fail. Exact AxisTick empty labels instead suppress text while retaining the tick.
 Automatic names use Labels humanization/raw/aliases without changing raw identity.
 
+For exact ticks, pair each position with the text to display. On an axis
+spanning 0 to 2, `p.x_ticks([(0, "start"), (1, ""), (2, Text.math("x_2"))])`
+in Python leaves the middle tick unlabeled and typesets the last subscript.
+In Rust use `p.x_ticks(vec![(0., Text::new("start")), (1., Text::new("")),
+(2., Text::math("x_2"))])`. Existing `AxisTick` lists still take literal
+strings. Supply positions in increasing data order even for a reversed axis.
+
 Plot title/subtitle alignment is independent. Canvas panel defaults apply only
 when the child has no explicit instruction; caption alignment is independent.
 Start/Center/End heading instructions are physical after content insets. Text
