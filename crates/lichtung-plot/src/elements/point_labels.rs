@@ -3,7 +3,7 @@ use crate::{
     data::{
         DataRole, IntoLabelValues, KeyValues, LabelValues, MemberAddress, SourceRows, TextValues,
     },
-    errors::Diagnostic,
+    errors::{Diagnostic, DiagnosticKind},
     text::TextLayout,
     Color, Error, Result, Text, TextSyntax,
 };
@@ -102,12 +102,15 @@ impl BoundLabels {
         };
         if actual != length {
             return Err(label_error(
-                Error::Data(
+                Error::Data(Diagnostic::new(
+                    DiagnosticKind::ShapeMismatch {
+                        expected: vec![length],
+                        actual: vec![actual],
+                    },
                     format!(
                         "labels length {actual} does not match original observation count {length}"
-                    )
-                    .into(),
-                ),
+                    ),
+                )),
                 rows,
                 None,
             ));
@@ -115,19 +118,24 @@ impl BoundLabels {
         let display = match &original {
             LabelValues::Text(v) => v.clone(),
             LabelValues::Strings(v) => {
-                let KeyValues::Strings(strings) = v.key_values() else {
-                    return Err(label_error(
-                        Error::Data(
-                            "labels require original strings, not projected non-string keys".into(),
-                        ),
-                        rows,
-                        None,
-                    ));
-                };
+                let keys = v.key_values();
                 TextValues::capture(
-                    strings.name().to_owned(),
-                    strings.iter().enumerate().map(|(i, entry)| {
-                        entry
+                    v.original_name().to_owned(),
+                    (0..actual).map(|i| {
+                        let source = match &keys {
+                            KeyValues::Strings(strings) => strings.get(i).flatten(),
+                            KeyValues::Raw(values) => match values.get(i).flatten() {
+                                Some(crate::data::RawKey::String(s)) => Some(s.as_str()),
+                                None => None,
+                                Some(_) => {
+                                    let error = Error::Data(
+                                        "labels require original strings, not projected non-string keys".into(),
+                                    );
+                                    return Err(label_error(error, rows, Some(i)));
+                                }
+                            },
+                        };
+                        source
                             .map(|source| match options.syntax {
                                 Some(syntax) => Text::from_markup(source, syntax),
                                 None => Ok(Text::new(source)),

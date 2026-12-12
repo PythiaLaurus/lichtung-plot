@@ -32,6 +32,17 @@ fn binding_keeps_original_strings_and_typed_declarations() -> Result<()> {
     let element = snapshot.get_element().unwrap();
     assert_eq!(element.get_point_labels(), Some(&options));
     assert_eq!(
+        element.properties().text_alpha()?.unwrap().get_fixed(),
+        options.get_alpha()
+    );
+    let root = plot.element_ref(ElementQuery::root())?;
+    let point = plot.element_ref(ElementQuery::children(&root).role(ElementRole::Point))?;
+    assert!(!plot
+        .element_info(&point)?
+        .data_roles()
+        .iter()
+        .any(|r| r.role() == Some(DataRole::Labels)));
+    assert_eq!(
         element
             .category(DataRole::Labels)?
             .iter()
@@ -53,19 +64,29 @@ fn binding_keeps_original_strings_and_typed_declarations() -> Result<()> {
             Some(Text::math("x_1").alt_text("term")),
         ],
     )?;
+    let typed = crate::data::CapturedValue::retain(
+        typed,
+        crate::data::DataSourceInfo::direct(vec![3]),
+        1,
+        Some((crate::data::RawKey::from(12), "equation".into())),
+    )?;
     let rebound = plot.labels_at(&typed, options)?;
     let current = rebound.read_element(&reference)?.values(DataRole::Labels)?;
     let DataPayload::TextValues(text) = current.value() else {
         panic!("missing native text")
     };
     assert_eq!(text.get(2), typed.get(2));
+    assert_eq!(text.field_key(), Some(&crate::data::RawKey::from(12)));
     assert_eq!(text.is_valid(1), Some(false));
     assert_eq!(
         element.category(DataRole::Labels)?.get(0),
         Some(Some("x_1"))
     );
     base()?.labels_at(typed.iter().rev(), PointLabels::default())?;
-    base()?.labels_at(&[Some(""), None, Some("z")], PointLabels::default())?;
+    base()?.labels_at(
+        [Some(""), None, Some("z")].as_slice(),
+        PointLabels::default(),
+    )?;
     Ok(())
 }
 
@@ -81,6 +102,24 @@ fn invalid_labels_report_the_original_record_and_span() -> Result<()> {
     assert_eq!(
         err.diagnostic().unwrap().context().role(),
         Some(DataRole::Labels)
+    );
+    let raw_keys = crate::data::RawKeyValues::new(
+        "key",
+        [
+            crate::data::RawKey::from("x_0"),
+            crate::data::RawKey::from(7),
+            crate::data::RawKey::from("x_2"),
+        ],
+    )?;
+    let projection = CategoryValues::new("projection", ["first", "second", "third"])?
+        .with_key_values(KeyValues::Raw(raw_keys))?;
+    let err = base()?
+        .labels_at(projection, PointLabels::default())
+        .err()
+        .unwrap();
+    assert_eq!(
+        err.diagnostic().unwrap().context().member(),
+        Some(&MemberAddress::RowId(93))
     );
     for err in [
         base()?

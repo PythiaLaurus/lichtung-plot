@@ -294,7 +294,7 @@ impl DataComponentInfo {
             Some(values.name()),
             DataValueType::TextValues,
             &values.source,
-            None,
+            values.field_key(),
             values.len(),
             true,
             values.iter().any(|v| v.is_none()),

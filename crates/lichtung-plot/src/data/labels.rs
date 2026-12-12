@@ -8,6 +8,7 @@ use std::sync::Arc;
 pub struct TextValues {
     name: Arc<str>,
     values: Arc<[Option<Text>]>,
+    field: Option<Arc<super::RawKey>>,
     pub(crate) source: VectorSource,
 }
 
@@ -32,6 +33,7 @@ impl TextValues {
         let values = collect_source(values)?;
         Ok(Self {
             name: Arc::from(name),
+            field: None,
             source: VectorSource::direct_nullable(values.len(), values.iter().any(Option::is_none)),
             values: values.into(),
         })
@@ -64,8 +66,45 @@ impl TextValues {
 
     /// Attach the original source selection at binding.
     #[doc(hidden)]
-    pub fn with_source(mut self, source: DataSourceInfo) -> Result<Self> {
-        self.source = VectorSource::repeated(source, 1, self.len())?.with_original_validity(
+    pub fn with_source(self, source: DataSourceInfo) -> Result<Self> {
+        self.with_repeated_source(source, 1)
+    }
+
+    /// Original field key, when captured from a keyed data source.
+    #[doc(hidden)]
+    pub fn field_key(&self) -> Option<&super::RawKey> {
+        self.field.as_deref()
+    }
+
+    /// Original capture, including the logical selection.
+    #[doc(hidden)]
+    pub fn get_source(&self) -> &DataSourceInfo {
+        self.source.info()
+    }
+
+    /// Original source slot of a selected text declaration.
+    #[doc(hidden)]
+    pub fn source_slot(&self, index: usize) -> Option<usize> {
+        (index < self.len()).then(|| self.source.slot(index))
+    }
+
+    pub(super) fn with_field_key(mut self, field: super::RawKey, name: String) -> Self {
+        self.field = Some(Arc::new(field));
+        self.name = name.into();
+        self
+    }
+
+    pub(super) fn with_row_scope(mut self) -> Self {
+        self.source.mark_rows();
+        self
+    }
+
+    pub(super) fn with_repeated_source(
+        mut self,
+        source: DataSourceInfo,
+        copies: usize,
+    ) -> Result<Self> {
+        self.source = VectorSource::repeated(source, copies, self.len())?.with_original_validity(
             self.len(),
             self.values.iter().any(Option::is_none),
             |i| self.values[i].is_some(),

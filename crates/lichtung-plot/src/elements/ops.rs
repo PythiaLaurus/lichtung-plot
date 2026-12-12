@@ -1909,6 +1909,23 @@ fn primary_child_record(
         rec.fill_alpha = (!enc.is_theme()).then(|| enc.clone());
     }
 
+    if role == ElementRole::DataLabel {
+        if let Some(labels) = &p.point_labels {
+            if rec.text_style.is_none() && rec.text_color.is_none() {
+                rec.text_color = labels.options.get_color().map(ColorChannel::Fixed);
+            }
+            if rec.text_alpha.is_none() {
+                rec.text_alpha = labels
+                    .options
+                    .get_alpha()
+                    .map(|a| AlphaEncoding::fixed(a).expect("checked label alpha"));
+            }
+            if rec.text_layout.is_none() {
+                rec.text_layout = labels.options.get_layout().cloned();
+            }
+        }
+    }
+
     // Authoritative Scatter point channels and sole-child path effects.
     if desc.kind == PlotKind::Scatter && role == ElementRole::Point {
         rec.point_color.clone_from(&p.point_color);
@@ -2580,11 +2597,11 @@ pub(crate) fn element_info(
                         .and_then(|r| r.visible)
                 })
                 .unwrap_or_else(|| desc.primary_visible_spec());
-            let roles = desc
-                .primary_layer_data(&parent_ref.declaration())
-                .into_iter()
-                .map(|v| v.info().clone())
-                .collect();
+            let roles =
+                primary_child_data(desc, *role, reference.side(), &parent_ref.declaration())
+                    .into_iter()
+                    .map(|v| v.info().clone())
+                    .collect();
             (
                 Some(parent_ref),
                 None,
@@ -2766,12 +2783,15 @@ pub(crate) fn element_info(
                         .and_then(|r| r.visible)
                 })
                 .unwrap_or(sci.visible);
-            let roles = sci
-                .source
-                .primary_layer_data(&parent_ref.declaration())
-                .into_iter()
-                .map(|v| v.info().clone())
-                .collect();
+            let roles = primary_child_data(
+                &sci.source,
+                *role,
+                reference.side(),
+                &parent_ref.declaration(),
+            )
+            .into_iter()
+            .map(|v| v.info().clone())
+            .collect();
             (
                 Some(parent_ref),
                 None,
@@ -3215,6 +3235,20 @@ fn apply_snapshot_element_overrides(
         for child in children {
             apply_snapshot_element_overrides(child, overrides, default_theme);
         }
+    }
+}
+
+fn primary_child_data(
+    desc: &PlotDescription,
+    role: ElementRole,
+    side: Option<ElementSide>,
+    owner: &ElementRef,
+) -> Vec<crate::data::DataValue> {
+    let values = desc.primary_layer_data(owner);
+    if desc.payload.point_labels.is_some() {
+        scope_primary_child_data(desc.kind, role, side, values)
+    } else {
+        values
     }
 }
 

@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use super::{AxisValues, ExactInteger, RawKey};
+use super::{AxisValues, ExactInteger, RawKey, TextValues};
 use crate::{BooleanValues, CategoryValues, Error, NumericValues, Result};
 
 /// An opaque logical source and a particular capture batch.
@@ -964,7 +964,7 @@ macro_rules! captured_values {
         }
     )+};
 }
-captured_values!(NumericValues, CategoryValues, BooleanValues);
+captured_values!(NumericValues, CategoryValues, BooleanValues, TextValues);
 
 impl CapturedValue for super::SourceRows {
     fn len(&self) -> usize {
