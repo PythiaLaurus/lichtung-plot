@@ -121,6 +121,21 @@ impl RenderedScene {
                 ));
             }
             TextTarget::AxisTitle(axis) => LayoutTextSlot::Axis(axis.clone(), AxisText::Title),
+            TextTarget::TickLabel(axis, index) => {
+                LayoutTextSlot::Axis(axis.clone(), AxisText::Tick(*index))
+            }
+            TextTarget::MinorTickLabel(axis, index) => {
+                LayoutTextSlot::Axis(axis.clone(), AxisText::MinorTick(*index))
+            }
+            TextTarget::AxisExplanation(axis) => {
+                LayoutTextSlot::Axis(axis.clone(), AxisText::Explanation)
+            }
+            TextTarget::MinorTickExplanation(axis) => {
+                LayoutTextSlot::Axis(axis.clone(), AxisText::MinorExplanation)
+            }
+            TextTarget::TimeContext(axis) => {
+                LayoutTextSlot::Axis(axis.clone(), AxisText::TimeContext)
+            }
             TextTarget::Title => Decoration(LayoutRole::Title, 0),
             TextTarget::Subtitle => Decoration(LayoutRole::Subtitle, 0),
             TextTarget::Caption => Decoration(LayoutRole::Caption, 0),

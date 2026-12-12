@@ -334,13 +334,14 @@ pub(crate) fn axis_context_owner(
 pub(crate) fn draw_axis_text(
     backend: &mut dyn crate::render::backend::Backend,
     owner: Option<u32>,
+    slot: crate::text::target::LayoutTextSlot,
     plan: &crate::layout::ResolvedTextPlan,
     placement: crate::render::backend::PlannedTextPlacement,
 ) -> Result<()> {
     if let Some(id) = owner {
         backend.begin_pick_owner(id);
     }
-    let result = backend.draw_planned_text(placement, plan);
+    let result = backend.draw_layout_text(slot, placement, plan);
     if owner.is_some() {
         backend.end_pick_owner();
     }

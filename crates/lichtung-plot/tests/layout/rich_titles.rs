@@ -1110,7 +1110,7 @@ fn axis_local_title_keeps_projected_exact_log_ticks() -> Result<()> {
 #[test]
 fn axis_floating_title_clears_the_nearby_ticks_on_a_curved_spine() -> Result<()> {
     use lichtung_plot::coordinates::{
-        AxisOptions, AxisRef, AxisTick, Coordinates, Domain2D, FloatingAxis,
+        AxisInterval, AxisOptions, AxisRef, AxisTick, Coordinates, Domain2D, FloatingAxis,
     };
     let coords =
         Coordinates::curvilinear_forward_only(Domain2D::rect((-1., 1.), (0., 2.))?, |[u, v]| {
@@ -1124,10 +1124,12 @@ fn axis_floating_title_clears_the_nearby_ticks_on_a_curved_spine() -> Result<()>
     .x_limits(-1., 1.)
     .y_limits(0., 2.)
     .floating_axis(
-        FloatingAxis::at(AxisRef::Y, 1.)?.options(
+        FloatingAxis::at(AxisRef::Y, 1.)?.name("arc").options(
             AxisOptions::new()
+                .breaks([AxisInterval::open(-0.75, -0.25)?])?
                 .ticks(vec![
                     AxisTick::new(-1., "LEFT"),
+                    AxisTick::new(-0.5, "OMITTED"),
                     AxisTick::new(0., "CENTER"),
                     AxisTick::new(1., "RIGHT"),
                 ])
@@ -1135,7 +1137,8 @@ fn axis_floating_title_clears_the_nearby_ticks_on_a_curved_spine() -> Result<()>
         ),
     )?
     .size(720, 560);
-    let svg = selectable(&plot.render()?)?;
+    let out = plot.render()?;
+    let svg = selectable(&out)?;
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let y = |s: &str| {
         doc.descendants()
@@ -1146,6 +1149,12 @@ fn axis_floating_title_clears_the_nearby_ticks_on_a_curved_spine() -> Result<()>
             .parse::<f64>()
             .unwrap()
     };
+    let tick = |index| out.text_metrics(TextTarget::tick_label(AxisRef::floating("arc"), index));
+    assert!(tick(1).is_err() && !svg.contains("OMITTED"));
+    assert_eq!(
+        tick(2)?.lines()[0].page_baseline().unwrap()[0].1.to_bits(),
+        y("CENTER").to_bits()
+    );
     assert!(y("CENTER") < y("T") && y("T") < y("LEFT").min(y("RIGHT")));
     Ok(())
 }

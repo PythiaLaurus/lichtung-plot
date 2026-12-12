@@ -48,12 +48,12 @@ impl super::CoordinateExtrasSnapshot {
     pub(super) fn push_axis_text(
         &mut self,
         axis: Option<&AxisRef>,
-        role: Option<AxisText>,
+        role: AxisText,
         text: &Text,
         style: &TextTheme,
         placed: Option<PlacedText>,
     ) -> crate::Result<()> {
-        if let Some((axis, role)) = axis.zip(role) {
+        if let Some(axis) = axis {
             if placed.is_some() {
                 self.bind_axis_text(axis, role)?;
             } else {

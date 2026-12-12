@@ -11,7 +11,7 @@ use lichtung_plot::{
     scales::RangeShare,
     text::{TextBounds, TextFit, TextLayout, TextRotation, TextVisibility, TextWrapping},
     Canvas, CategoryValues, Color, NumericFormat, NumericValues, Output, Plot, Result, Text,
-    TextRun, Theme,
+    TextRun, TextTarget, Theme,
 };
 
 fn scatter() -> Plot<kind::Scatter> {
@@ -117,7 +117,17 @@ fn layout_and_admission_follow_selected_occurrences() -> Result<()> {
             (1., Text::new("\u{10ffff}").layout(hidden)),
             (2., ratio()),
         ]);
-    let display = svg(&plot.render()?)?;
+    let out = plot.render()?;
+    assert!(out
+        .text_metrics(TextTarget::tick_label(AxisRef::X, 0))
+        .is_err());
+    assert!(out
+        .text_metrics(TextTarget::tick_label(AxisRef::X, 2))?
+        .is_hidden());
+    assert!(out
+        .text_metrics(TextTarget::tick_label(AxisRef::Y, 0))?
+        .is_hidden());
+    let display = svg(&out)?;
     let doc = roxmltree::Document::parse(&display).unwrap();
     let run = doc
         .descendants()
@@ -179,6 +189,17 @@ fn temporal_projection_retains_integer_differences_and_reversal() -> Result<()> 
             .parse::<f64>()
             .unwrap()
     });
+    // Reversal changes the projected positions, never the input slots.
+    assert!(out
+        .text_metrics(TextTarget::tick_label(AxisRef::X, 0))
+        .is_err());
+    for (index, published) in [(1, a), (2, b)] {
+        let label = out.text_metrics(TextTarget::tick_label(AxisRef::X, index))?;
+        assert_eq!(
+            label.lines()[0].page_baseline().unwrap()[0].0.to_bits(),
+            published.to_bits()
+        );
+    }
     let span = out
         .layout_report()?
         .rect(&RectRef::plot_area(PanelPath::root()))?
@@ -208,24 +229,43 @@ fn temporal_facets_and_inherited_secondary_ticks_use_their_own_labels() -> Resul
         .bind("x", dates)?
         .bind("y", y)?
         .bind("facet_column", group)?;
-    let display = svg(&facet
+    let out = facet
         .size(960, 420)
         .get_recipe()?
         .build_with(&bindings)?
-        .render()?)?;
+        .render()?;
+    let target = TextTarget::tick_label(AxisRef::X, 0);
+    let left = out.text_metrics_in(&PanelPath::root().facet("a"), target.clone())?;
+    let right = out.text_metrics_in(&PanelPath::root().facet("b"), target.clone())?;
+    assert!(out.text_metrics(target).is_err());
+    assert!(
+        left.page_logical_bounds().unwrap().left() < right.page_logical_bounds().unwrap().left()
+    );
+    let display = svg(&out)?;
     check_ratio(&display);
     assert_eq!(display.matches("aria-label=\"ratio\"").count(), 1);
     assert!(display.contains(">local<"));
     let durations = DurationValues::from_units("time", [Some(0), Some(2)], DurationUnit::Second)?;
     let x = NumericValues::new("x", [1., 2.]);
-    let layer = Plot::scatter(x.clone(), durations.clone())
-        .y_ticks(vec![(Duration::from_secs(1), ratio())]);
+    let layer = Plot::scatter(x.clone(), durations.clone()).y_ticks(vec![
+        (Duration::from_secs(0), Text::new("")),
+        (Duration::from_secs(1), ratio()),
+    ]);
     let bindings = Bindings::new().bind("x", x)?.bind("y", durations)?;
     let RecipeFigure::Scatter(layer) = layer.get_recipe()?.build_with(&bindings)? else {
         panic!("expected scatter")
     };
     let overlay = scatter().overlay_with(layer, Overlay::default().y_axis(AxisSide::Right))?;
-    check_ratio(&svg(&overlay.render()?)?);
+    let out = overlay.render()?;
+    let axis = AxisRef::secondary(AxisSide::Right, 0);
+    assert!(out
+        .text_metrics(TextTarget::tick_label(axis.clone(), 0))
+        .is_err());
+    assert!(out
+        .text_metrics(TextTarget::tick_label(axis, 1))?
+        .visible_bounds()
+        .is_some());
+    check_ratio(&svg(&out)?);
     let layer = scatter().y_ticks(vec![(1., ratio())]);
     let overlay = scatter().overlay_with(layer, Overlay::default().y_axis(AxisSide::Right))?;
     check_ratio(&svg(&overlay.render()?)?);

@@ -31,6 +31,16 @@ pub enum TextTarget {
     TextPanelBody,
     /// The selected scientific axis title.
     AxisTitle(AxisRef),
+    /// A major tick's label, by source index on its axis.
+    TickLabel(AxisRef, usize),
+    /// A minor tick's label, by index in the selected minor set.
+    MinorTickLabel(AxisRef, usize),
+    /// The selected major numeric set's common explanation.
+    AxisExplanation(AxisRef),
+    /// The selected minor numeric set's common explanation.
+    MinorTickExplanation(AxisRef),
+    /// The context note of a generated time axis.
+    TimeContext(AxisRef),
     /// An actual text declaration or its unique owning layer, optionally
     /// narrowed to an original member and panel occurrence.
     Element(ElementRef),
@@ -72,6 +82,39 @@ impl TextTarget {
     #[must_use]
     pub const fn axis_title(axis: AxisRef) -> Self {
         Self::AxisTitle(axis)
+    }
+
+    /// Select a major tick label by its zero-based original input index
+    /// or index in the accepted generated set. Empty labels leave gaps;
+    /// axis reversal and visibility never renumber the positions.
+    #[must_use]
+    pub const fn tick_label(axis: AxisRef, index: usize) -> Self {
+        Self::TickLabel(axis, index)
+    }
+
+    /// Select a minor tick label by zero-based index in the axis's own
+    /// generated minor set, independent of major labels.
+    #[must_use]
+    pub const fn minor_tick_label(axis: AxisRef, index: usize) -> Self {
+        Self::MinorTickLabel(axis, index)
+    }
+
+    /// The common numeric explanation of the selected major tick set.
+    #[must_use]
+    pub const fn axis_explanation(axis: AxisRef) -> Self {
+        Self::AxisExplanation(axis)
+    }
+
+    /// The common numeric explanation of the selected minor tick set.
+    #[must_use]
+    pub const fn minor_tick_explanation(axis: AxisRef) -> Self {
+        Self::MinorTickExplanation(axis)
+    }
+
+    /// The separate context note of the selected generated time labels.
+    #[must_use]
+    pub const fn time_context(axis: AxisRef) -> Self {
+        Self::TimeContext(axis)
     }
 
     /// Select by zero-based starting column, as in
@@ -149,6 +192,11 @@ pub(crate) enum LayoutTextSlot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum AxisText {
     Title,
+    Tick(usize),
+    MinorTick(usize),
+    Explanation,
+    MinorExplanation,
+    TimeContext,
 }
 
 #[derive(Default)]

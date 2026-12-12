@@ -584,7 +584,9 @@ position. Literal labels stay verbatim, including an empty label. Rich labels
 retain the run tree, style, layout and description through projection and
 sharing. Temporal positions retain their native integer precision. Label
 selection and diagnostics use the original occurrence, even on a reversed axis.
-They replace all generated sources in either setter order. Never merge/cap/drop
+The same position identifies the frozen label in
+[placed text metrics](05_LAYOUT_SYSTEM.md#placed-text-metrics).
+Exact ticks replace all generated sources in either setter order. Never merge/cap/drop
 exact positions to satisfy a generated maximum. Exact labels use their axis
 TextLayout: omission keeps complete strict fit, while explicit rotation, fitting,
 overflow or visibility may adapt text without moving/removing positions or

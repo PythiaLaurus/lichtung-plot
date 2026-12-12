@@ -854,10 +854,22 @@ impl CoordinateExtrasSnapshot {
     fn axis_explanation<'a>(
         &mut self,
         set: Option<&'a Arc<FormattedSet>>,
+        axis: Option<&AxisRef>,
+        role: AxisText,
+        theme: &ResolvedTheme,
+        time: bool,
     ) -> Result<Option<&'a crate::Text>> {
         let Some(set) = set else { return Ok(None) };
         self.retain_set(set.clone())?;
-        Ok(titles::visible(set.explanation.as_ref()))
+        let visible = titles::visible(set.explanation.as_ref());
+        if let (None, Some(text), Some(axis)) = (visible, &set.explanation, axis) {
+            let size = text
+                .appearance(&titles::role(theme, time)?)
+                .theme
+                .get_font_size();
+            self.hide_axis_text(axis, role, size)?;
+        }
+        Ok(visible)
     }
 
     pub(crate) fn observe_numeric(
@@ -1298,11 +1310,10 @@ impl CoordinateExtrasSnapshot {
         let mut slots = self.axis_slots.iter().peekable();
         for (index, txt) in self.texts.iter().enumerate() {
             if let Some((_, slot)) = slots.next_if(|(at, _)| *at == index) {
-                backend.draw_layout_text(slot.clone(), txt.placement, &txt.plan)?;
-            } else if let Some(&owner) = self.context_owners.get(&index) {
                 crate::elements::picking::draw_axis_text(
                     backend,
-                    Some(owner),
+                    self.context_owners.get(&index).copied(),
+                    slot.clone(),
                     &txt.plan,
                     txt.placement,
                 )?;
@@ -1930,17 +1941,24 @@ fn emit_floating_axis(
         projection.panel_box().width()
     };
 
-    // Generate major tick positions & labels along the varying coordinate.
+    // Only named floating axes have a public AxisRef. Preserve exact input
+    // slots across the break filter, independently of the locator's positions.
+    let owner = floating.name.as_ref().map(|_| &axis_ref);
+    let mut source_indices = Vec::new();
     let (positions, labels, major_numeric): MajorTicks = if let Some(exact) = &opts.exact_ticks {
-        let filtered: Vec<_> = exact
-            .iter()
-            .filter(|t| !eff_breaks.iter().any(|b| b.contains_open(t.position)))
-            .collect();
-        (
-            filtered.iter().map(|t| t.position).collect(),
-            filtered.iter().map(|t| t.label.clone()).collect(),
-            None,
-        )
+        let mut positions = Vec::new();
+        let mut labels = Vec::new();
+        crate::data::source::reserve_source(&mut positions, exact.len())?;
+        crate::data::source::reserve_source(&mut labels, exact.len())?;
+        crate::data::source::reserve_source(&mut source_indices, exact.len())?;
+        for (index, tick) in exact.iter().enumerate() {
+            if !eff_breaks.iter().any(|b| b.contains_open(tick.position)) {
+                positions.push(tick.position);
+                labels.push(crate::data::source::copy_source_string(&tick.label)?);
+                source_indices.push(index);
+            }
+        }
+        (positions, labels, None)
     } else {
         generate_major_ticks_for_axis(
             &axis_ref,
@@ -1978,7 +1996,7 @@ fn emit_floating_axis(
         }
     };
 
-    for (&val, label) in positions.iter().zip(&labels) {
+    for (index, (&val, label)) in positions.iter().zip(&labels).enumerate() {
         let Some(pt) = map_pt(val) else { continue };
         let (nx, ny) = local_normal(val, pt);
         let tick_end = Point2D::new(pt.x + nx * 4.5 * tick_sign, pt.y + ny * 4.5 * tick_sign);
@@ -1995,6 +2013,14 @@ fn emit_floating_axis(
             TextAnchor::Middle,
             0.0,
         )? {
+            if let Some(axis) = owner {
+                let source = if opts.exact_ticks.is_some() {
+                    source_indices[index]
+                } else {
+                    index
+                };
+                snap.bind_axis_text(axis, AxisText::Tick(source))?;
+            }
             snap.texts.push(placed);
         }
     }
@@ -2025,7 +2051,7 @@ fn emit_floating_axis(
         } else {
             vec![String::new(); mpos.len()]
         };
-        for (&val, label) in mpos.iter().zip(&mlabs) {
+        for (index, (&val, label)) in mpos.iter().zip(&mlabs).enumerate() {
             let Some(pt) = map_pt(val) else { continue };
             let (nx, ny) = local_normal(val, pt);
             let tick_end = Point2D::new(pt.x + nx * 2.8 * tick_sign, pt.y + ny * 2.8 * tick_sign);
@@ -2044,6 +2070,9 @@ fn emit_floating_axis(
                     TextAnchor::Middle,
                     0.0,
                 )? {
+                    if let Some(axis) = owner {
+                        snap.bind_axis_text(axis, AxisText::MinorTick(index))?;
+                    }
                     snap.texts.push(placed);
                 }
             }
@@ -2052,8 +2081,20 @@ fn emit_floating_axis(
 
     let title_start = snap.texts.len();
     let title = titles::visible(opts.label.as_ref());
-    let explanation = snap.axis_explanation(major_numeric.as_ref())?;
-    let minor_explanation = snap.axis_explanation(minor_numeric.as_ref())?;
+    let explanation = snap.axis_explanation(
+        major_numeric.as_ref(),
+        owner,
+        AxisText::Explanation,
+        theme,
+        false,
+    )?;
+    let minor_explanation = snap.axis_explanation(
+        minor_numeric.as_ref(),
+        owner,
+        AxisText::MinorExplanation,
+        theme,
+        false,
+    )?;
     let literal =
         titles::default_literal(title) && explanation.is_none() && minor_explanation.is_none();
     if title.is_some() || explanation.is_some() || minor_explanation.is_some() {
@@ -2077,20 +2118,14 @@ fn emit_floating_axis(
             };
             let style = titles::role(theme, false)?;
             for (text, role) in [
-                (title, Some(AxisText::Title)),
-                (explanation, None),
-                (minor_explanation, None),
+                (title, AxisText::Title),
+                (explanation, AxisText::Explanation),
+                (minor_explanation, AxisText::MinorExplanation),
             ] {
                 let Some(text) = text else { continue };
                 let ticks = &snap.texts[first_tick..title_start];
                 let placed = stack.place(request, scope, text, &style, &ctx_name, ticks)?;
-                snap.push_axis_text(
-                    floating.name.as_ref().map(|_| &axis_ref),
-                    role,
-                    text,
-                    &style,
-                    placed,
-                )?;
+                snap.push_axis_text(owner, role, text, &style, placed)?;
             }
         }
     }
@@ -2414,13 +2449,14 @@ fn emit_secondary_axis(
         }
     };
     let place_time = |set: &crate::coordinates::time::GeneratedTemporalTicks,
-                      span: f64|
+                      span: f64,
+                      mut slots: Option<&mut Vec<usize>>|
      -> std::result::Result<Vec<PlacedText>, fit::PlanError> {
         let style = &theme.typography.axes.tick_label;
         set.admit(request, style.into(), &ctx_name)?;
         let mut placed = Vec::new();
         crate::data::source::reserve_source(&mut placed, set.ticks.len())?;
-        for tick in &set.ticks {
+        for (index, tick) in set.ticks.iter().enumerate() {
             let Some(coord) = map_sec_to_pixel(tick.position) else {
                 continue;
             };
@@ -2443,6 +2479,9 @@ fn emit_secondary_axis(
                 &ctx_name,
                 scope,
             ))?;
+            if let Some(indices) = &mut slots {
+                indices.push(index);
+            }
             // Reserve the actual endpoint overhang in the parent rather
             // than clamping an edge label into its neighbor.
             placed.push(PlacedText {
@@ -2486,7 +2525,7 @@ fn emit_secondary_axis(
         } else {
             crate::layout::AxisSide::Left
         };
-        let labels = crate::layout::Axis::secondary_labels(
+        crate::layout::Axis::secondary_labels(
             ticks,
             side,
             projection.panel_box(),
@@ -2494,9 +2533,18 @@ fn emit_secondary_axis(
             sign,
             &local_request,
             scope,
+            |index, placed, size| {
+                let role = AxisText::Tick(index);
+                if let Some(placed) = placed {
+                    snap.bind_axis_text(&sec_axis_ref, role)?;
+                    crate::render::backend::reserve_text_records(&mut snap.texts, 1)?;
+                    snap.texts.push(placed);
+                } else {
+                    snap.hide_axis_text(&sec_axis_ref, role, size)?;
+                }
+                Ok(())
+            },
         )?;
-        crate::render::backend::reserve_text_records(&mut snap.texts, labels.len())?;
-        snap.texts.extend(labels);
         (positions, Vec::new(), None, None)
     } else if let Some(exact) = &opts.exact_ticks {
         (
@@ -2512,14 +2560,21 @@ fn emit_secondary_axis(
             eff_span,
             sec_range,
             opts.time_generation.as_ref(),
-            |candidate| match place_time(candidate, eff_span) {
+            |candidate| match place_time(candidate, eff_span, None) {
                 Ok(_) => Ok(true),
                 Err(fit::PlanError::Fit(_)) => Ok(false),
                 Err(fit::PlanError::Fatal(error)) => Err(error),
             },
         )?;
-        snap.texts
-            .extend(place_time(&generated, edge_hi - edge_lo).map_err(fit::PlanError::into_error)?);
+        let mut slots = Vec::new();
+        crate::data::source::reserve_source(&mut slots, generated.ticks.len())?;
+        let placed = place_time(&generated, edge_hi - edge_lo, Some(&mut slots))
+            .map_err(fit::PlanError::into_error)?;
+        crate::render::backend::reserve_text_records(&mut snap.texts, placed.len())?;
+        for (index, text) in slots.into_iter().zip(placed) {
+            snap.bind_axis_text(&sec_axis_ref, AxisText::Tick(index))?;
+            snap.texts.push(text);
+        }
         for tick in &generated.ticks {
             if let Some(coord) = map_sec_to_pixel(tick.position) {
                 let (start, end, _, _) = major_tick(coord);
@@ -2555,7 +2610,7 @@ fn emit_secondary_axis(
         (generated.0, generated.1, generated.2, None)
     };
 
-    for (&val, label) in positions.iter().zip(&labels) {
+    for (index, (&val, label)) in positions.iter().zip(&labels).enumerate() {
         let Some(coord) = map_sec_to_pixel(val) else {
             continue;
         };
@@ -2572,6 +2627,7 @@ fn emit_secondary_axis(
                     PixelRect::new(x0, x1, spine_pos - 60.0, spine_pos + 60.0),
                 );
             }
+            snap.bind_axis_text(&sec_axis_ref, AxisText::Tick(index))?;
             snap.texts.push(placed);
         }
     }
@@ -2614,7 +2670,7 @@ fn emit_secondary_axis(
             vec![String::new(); mpos.len()]
         };
         let minor_len = 2.8;
-        for (&val, label) in mpos.iter().zip(&mlabs) {
+        for (index, (&val, label)) in mpos.iter().zip(&mlabs).enumerate() {
             let Some(coord) = map_sec_to_pixel(val) else {
                 continue;
             };
@@ -2649,6 +2705,7 @@ fn emit_secondary_axis(
                 if let Some(placed) =
                     plan_label(request, theme, scope, label, 0.72, lbl_pt, anchor, 0.0)?
                 {
+                    snap.bind_axis_text(&sec_axis_ref, AxisText::MinorTick(index))?;
                     snap.texts.push(placed);
                 }
             }
@@ -2656,8 +2713,20 @@ fn emit_secondary_axis(
     }
 
     let title = titles::visible(opts.label.as_ref());
-    let explanation = snap.axis_explanation(major_numeric.as_ref())?;
-    let minor_explanation = snap.axis_explanation(minor_numeric.as_ref())?;
+    let explanation = snap.axis_explanation(
+        major_numeric.as_ref(),
+        Some(&sec_axis_ref),
+        AxisText::Explanation,
+        theme,
+        generated_time,
+    )?;
+    let minor_explanation = snap.axis_explanation(
+        minor_numeric.as_ref(),
+        Some(&sec_axis_ref),
+        AxisText::MinorExplanation,
+        theme,
+        generated_time,
+    )?;
     if !measured_ticks && title.is_none() && explanation.is_none() && minor_explanation.is_none() {
         return Ok((SECONDARY_AXIS_STRIDE_PX, snap.texts.len()));
     }
@@ -2694,15 +2763,15 @@ fn emit_secondary_axis(
     }
     let title_role = titles::role(theme, generated_time)?;
     let tick = &theme.typography.axes.tick_label;
-    for (text, style, role, is_context) in [
-        (title, &title_role, Some(AxisText::Title), false),
-        (explanation, &title_role, None, false),
-        (minor_explanation, &title_role, None, false),
-        (temporal_context.as_ref(), tick, None, true),
+    for (text, style, role) in [
+        (title, &title_role, AxisText::Title),
+        (explanation, &title_role, AxisText::Explanation),
+        (minor_explanation, &title_role, AxisText::MinorExplanation),
+        (temporal_context.as_ref(), tick, AxisText::TimeContext),
     ] {
         let Some(text) = text else { continue };
         let placed = stack.place(request, scope, text, style, &ctx_name, &[])?;
-        if is_context && placed.is_some() {
+        if role == AxisText::TimeContext && placed.is_some() {
             if let Some(owner) = crate::elements::picking::axis_context_owner(
                 binding.operation,
                 panel_path,

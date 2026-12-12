@@ -11,7 +11,7 @@ use lichtung_plot::{
     scales::{AlphaEncoding, AlphaValues},
     text::{FontFamily, FontStack, TextBounds, TextFit, TextLayout, TextVisibility},
     Canvas, CategoryValues, Color, NumericFormat, NumericValues, Output, Plot, Result, Text,
-    TextRun, TextRunStyle, Theme,
+    TextRun, TextRunStyle, TextTarget, Theme,
 };
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -128,6 +128,21 @@ fn reached_sets_replace_before_admission_and_replay_the_fitted_tree() -> Result<
         .unwrap();
     assert_eq!(run.attribute("fill"), Some("#113355"));
     assert!(run.attribute("font-size").unwrap().parse::<f64>().unwrap() < 28.);
+    let tick = doc
+        .descendants()
+        .find(|node| node.has_tag_name("text") && node.text() == Some("$a_1$"))
+        .unwrap();
+    for (target, node) in [
+        (TextTarget::tick_label(AxisRef::X, 1), tick),
+        (TextTarget::axis_explanation(AxisRef::X), run),
+    ] {
+        let metrics = out.text_metrics(target)?;
+        let coord = |attr| node.attribute(attr).unwrap().parse::<f64>().unwrap();
+        assert_eq!(
+            metrics.lines()[0].page_baseline().unwrap()[0],
+            (coord("x"), coord("y"))
+        );
+    }
     assert_eq!(count, actual.load(Ordering::SeqCst));
     Ok(())
 }
@@ -139,7 +154,14 @@ fn exact_hidden_and_invalid_explanations_are_distinct() -> Result<()> {
         .x_tick_format(format(missing()?).set_function(|_| panic!("exact")))
         .x_ticks(vec![AxisTick::new(2., "$literal$")])
         .y_tick_format(format(missing()?.layout(hidden.clone())));
-    let svg = selectable(&figure.render()?)?;
+    let out = figure.render()?;
+    assert!(out
+        .text_metrics(TextTarget::axis_explanation(AxisRef::X))
+        .is_err());
+    assert!(out
+        .text_metrics(TextTarget::axis_explanation(AxisRef::Y))?
+        .is_hidden());
+    let svg = selectable(&out)?;
     assert!(svg.contains(">$literal$<") && !svg.contains("unused"));
     let bad =
         format(Text::math(r"\frac{1}").layout(hidden)).set_function(|_| panic!("invalid metadata"));
@@ -203,7 +225,15 @@ fn equal_projections_retain_distinct_trees_across_axis_owners() -> Result<()> {
         }),
     )?
     .size(920, 820);
-    let display = selectable(&matrix.render()?)?;
+    let out = matrix.render()?;
+    let cell = lichtung_plot::layout::PanelPath::root().matrix("a", "b");
+    let target = TextTarget::axis_explanation(AxisRef::X);
+    assert!(out.text_metrics(target.clone()).is_err());
+    assert!(out
+        .text_metrics_in(&cell, target)?
+        .visible_bounds()
+        .is_some());
+    let display = selectable(&out)?;
     for alt in ["column", "row"] {
         check_ratio(&display, alt);
     }
@@ -297,7 +327,30 @@ fn labeled_minor_sets_have_independent_explanations_on_each_spine() -> Result<()
                 .minor_ticks(minor("floating minor")?),
         )?
         .size(940, 640);
-    let svg = selectable(&figure.render()?)?;
+    let out = figure.render()?;
+    let svg = selectable(&out)?;
+    for axis in [
+        AxisRef::X,
+        AxisRef::secondary(AxisSide::Right, 0),
+        AxisRef::floating("middle"),
+    ] {
+        let major = out.text_metrics(TextTarget::tick_label(axis.clone(), 0))?;
+        let minor = out.text_metrics(TextTarget::minor_tick_label(axis.clone(), 0))?;
+        assert_ne!(
+            major.lines()[0].page_baseline(),
+            minor.lines()[0].page_baseline()
+        );
+        let note = out.text_metrics(TextTarget::minor_tick_explanation(axis.clone()))?;
+        let main = out.text_metrics(TextTarget::axis_explanation(axis.clone()));
+        if matches!(axis, AxisRef::Secondary { .. }) {
+            assert!(main.is_err());
+        } else {
+            assert_ne!(
+                main?.lines()[0].page_baseline(),
+                note.lines()[0].page_baseline()
+            );
+        }
+    }
     for alt in [
         "major",
         "primary minor",

@@ -366,6 +366,18 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   declarations on that side, including hidden axes. Only a declared floating
   name is addressable. A shared facet title belongs to the root; an explicit
   local title belongs to its facet. Use the Canvas anchor for an embedded Plot.
+- `TextTarget::tick_label(axis, i)` selects a major label. Exact `x_ticks`
+  and `y_ticks` use the zero-based original input position, including inherited
+  and temporal ticks. An intentionally empty exact label leaves a gap: its
+  tick exists but there is no text to query. A nonempty label hidden by a
+  visibility program retains a hidden text slot. Neither case shifts later
+  indices. Generated labels use the accepted tick set's order, after locator
+  and break selection, before label reduction. `minor_tick_label(axis, i)`
+  indexes the separate minor set. Screen reversal never reverses either index.
+- `TextTarget::axis_explanation(axis)` and `minor_tick_explanation(axis)`
+  refer to the major and minor formatted sets' own numeric explanations.
+  `time_context(axis)` addresses the generated time context note. None of
+  these roles aliases an axis title, another set or an individual tick.
 
 A repeated declaration requires a unique occurrence after selection. Template
 labels use their original `row_slot` or `row_id`, before masking or visibility

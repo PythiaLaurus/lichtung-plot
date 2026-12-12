@@ -226,11 +226,15 @@ struct GridPlan {
 struct FrozenTick {
     position: f64,
     cell: cells::LabelCell,
+    // A suppressed empty source has no label. Visibility may instead
+    // remove a real label after fitting; retain its selected size.
+    label_size: Option<f64>,
     segment: [Point2D; 2],
     label: Option<(ResolvedTextPlan, PlannedTextPlacement)>,
 }
 
 type FrozenMinorTick = (
+    usize,
     [Point2D; 2],
     Option<(ResolvedTextPlan, PlannedTextPlacement)>,
 );
@@ -243,8 +247,8 @@ struct FrozenAxisPlan {
     minor_ticks: Vec<FrozenMinorTick>,
     break_marks: Vec<[Point2D; 2]>,
     title: Option<(ResolvedTextPlan, PlannedTextPlacement)>,
-    hidden_title_size: Option<f64>,
-    explanations: Vec<(ResolvedTextPlan, PlannedTextPlacement)>,
+    hidden: Vec<(AxisText, f64)>,
+    explanations: Vec<(AxisText, (ResolvedTextPlan, PlannedTextPlacement))>,
     temporal_context: Option<(ResolvedTextPlan, PlannedTextPlacement)>,
     context_owner: Option<u32>,
     numeric: [Option<std::sync::Arc<crate::numeric::set::FormattedSet>>; 2],
@@ -290,7 +294,7 @@ impl AxisSystemPlan {
                     geometry.text(*placement, plan, None)?;
                 }
             }
-            for (seg, label) in &axis.minor_ticks {
+            for (_, seg, label) in &axis.minor_ticks {
                 if let Some(style) = &axis.tick_style {
                     geometry.line(seg, style, None)?;
                 }
@@ -306,7 +310,7 @@ impl AxisSystemPlan {
             if let Some((plan, placement)) = &axis.title {
                 geometry.text(*placement, plan, None)?;
             }
-            for (plan, placement) in &axis.explanations {
+            for (_, (plan, placement)) in &axis.explanations {
                 geometry.text(*placement, plan, None)?;
             }
             if let Some((plan, placement)) = &axis.temporal_context {
@@ -362,20 +366,30 @@ impl AxisSystemPlan {
             }
         }
         for (axis, reference) in [(&self.x_axis, AxisRef::X), (&self.y_axis, AxisRef::Y)] {
-            for tick in &axis.ticks {
+            let slot = |role| LayoutTextSlot::Axis(reference.clone(), role);
+            for &(role, size) in &axis.hidden {
+                backend.hidden_layout_text(slot(role), size)?;
+            }
+            for (index, tick) in axis.ticks.iter().enumerate() {
                 if let Some(style) = &axis.tick_style {
                     backend.draw_line(&tick.segment, style)?;
                 }
                 if let Some((plan, placement)) = &tick.label {
-                    backend.draw_planned_text(*placement, plan)?;
+                    backend.draw_layout_text(slot(AxisText::Tick(index)), *placement, plan)?;
+                } else if let Some(size) = tick.label_size {
+                    backend.hidden_layout_text(slot(AxisText::Tick(index)), size)?;
                 }
             }
-            for (seg, label) in &axis.minor_ticks {
+            for (index, seg, label) in &axis.minor_ticks {
                 if let Some(style) = &axis.tick_style {
                     backend.draw_line(seg, style)?;
                 }
                 if let Some((plan, placement)) = label {
-                    backend.draw_planned_text(*placement, plan)?;
+                    backend.draw_layout_text(
+                        slot(AxisText::MinorTick(*index)),
+                        *placement,
+                        plan,
+                    )?;
                 }
             }
             if let Some(style) = &axis.tick_style {
@@ -383,19 +397,17 @@ impl AxisSystemPlan {
                     backend.draw_line(mark, style)?;
                 }
             }
-            let slot = LayoutTextSlot::Axis(reference, AxisText::Title);
             if let Some((plan, placement)) = &axis.title {
-                backend.draw_layout_text(slot, *placement, plan)?;
-            } else if let Some(size) = axis.hidden_title_size {
-                backend.hidden_layout_text(slot, size)?;
+                backend.draw_layout_text(slot(AxisText::Title), *placement, plan)?;
             }
-            for (plan, placement) in &axis.explanations {
-                backend.draw_planned_text(*placement, plan)?;
+            for (role, (plan, placement)) in &axis.explanations {
+                backend.draw_layout_text(slot(*role), *placement, plan)?;
             }
             if let Some((plan, placement)) = &axis.temporal_context {
                 crate::elements::picking::draw_axis_text(
                     backend,
                     axis.context_owner,
+                    slot(AxisText::TimeContext),
                     plan,
                     *placement,
                 )?;
@@ -468,7 +480,7 @@ impl AxisSystemPlan {
                 .iter()
                 .filter_map(|tick| tick.label.as_ref())
                 .chain(axis.title.iter())
-                .chain(axis.explanations.iter())
+                .chain(axis.explanations.iter().map(|(_, placed)| placed))
                 .chain(axis.temporal_context.iter())
             {
                 round.observe_text(plan)?;
@@ -777,6 +789,10 @@ impl Axis {
 
     /// Secondary spine mapping has already resolved each position. Reuse
     /// primary cell assignment, fitting and reduction in that pixel domain.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "deliver each fitted tick with its source slot before filtering"
+    )]
     pub(crate) fn secondary_labels(
         ticks: Vec<DisplayTick>,
         side: AxisSide,
@@ -785,7 +801,12 @@ impl Axis {
         sign: f64,
         theme: &crate::text::TextRequestContext<'_, '_>,
         scope: &FitScope,
-    ) -> Result<Vec<crate::render::backend::PlacedText>, PlanError> {
+        mut emit: impl FnMut(
+            usize,
+            Option<crate::render::backend::PlacedText>,
+            f64,
+        ) -> crate::Result<()>,
+    ) -> Result<(), PlanError> {
         use crate::render::backend::PlacedText;
         let projection =
             Projection::new((panel.x0, panel.x1), (panel.y0, panel.y1), panel.as_tuple());
@@ -795,10 +816,12 @@ impl Axis {
         axis.source = TickSource::EXACT;
         let standard = super::CoordinateLayoutInputs::new(theme)?;
         let plan = axis.measure(&projection, side, theme, &standard, scope)?;
-        let mut labels = Vec::new();
-        fit::reserve(&mut labels, plan.ticks.len(), "secondary tick text")?;
-        for tick in plan.ticks {
+        for (index, tick) in plan.ticks.into_iter().enumerate() {
+            let Some(font_size) = tick.label_size else {
+                continue;
+            };
             let Some((plan, placement)) = tick.label else {
+                emit(index, None, font_size)?;
                 continue;
             };
             let bounds = crate::layout::text::placement::footprint(placement, &plan)?;
@@ -810,12 +833,13 @@ impl Axis {
                     spine - start
                 }
             };
-            labels.push(match side {
+            let placed = match side {
                 AxisSide::Bottom => text.shifted(0., shift(panel.y0, bounds.y0, bounds.y1)),
                 AxisSide::Left => text.shifted(shift(panel.x0, bounds.x0, bounds.x1), 0.),
-            });
+            };
+            emit(index, Some(placed), font_size)?;
         }
-        Ok(labels)
+        Ok(())
     }
 
     /// Measure the built-in vertical source at the natural scientific span.
@@ -1132,6 +1156,12 @@ impl Axis {
             ticks.push(FrozenTick {
                 position: tick.position,
                 cell,
+                label_size: (categorical || !tick.suppressed()).then(|| {
+                    label.as_ref().map_or_else(
+                        || tick.label.appearance(tick_text).theme.get_font_size(),
+                        |(plan, _)| plan.style.font_size,
+                    )
+                }),
                 segment,
                 label,
             });
@@ -1309,37 +1339,46 @@ impl Axis {
         } else {
             None
         };
+        let mut hidden = Vec::new();
+        if self.label.is_some() && title.is_none() {
+            fit::reserve(&mut hidden, 1, "hidden axis title")?;
+            hidden.push((AxisText::Title, title_appearance.theme.get_font_size()));
+        }
         let mut explanations = Vec::new();
-        for text in self
-            .numeric
-            .iter()
-            .chain(
+        for (role, set) in [
+            (AxisText::Explanation, self.numeric.as_ref()),
+            (
+                AxisText::MinorExplanation,
                 self.minor_numeric
-                    .iter()
+                    .as_ref()
                     .filter(|_| self.tick_labels_visible),
-            )
-            .filter_map(|set| set.explanation.as_ref())
-        {
-            let Some(plan) = Self::measure_title(
+            ),
+        ] {
+            let Some(text) = set.and_then(|set| set.explanation.as_ref()) else {
+                continue;
+            };
+            let appearance = text.appearance(&standard.tick_label);
+            if let Some(plan) = Self::measure_title(
                 theme,
                 text,
-                text.appearance(&standard.tick_label),
+                appearance,
                 title_width,
                 side == AxisSide::Left,
                 "numeric axis explanation",
                 scope,
-            )?
-            else {
-                continue;
-            };
-            let mut reserved = gutter.add_length(title_gap);
-            let placed =
-                Self::place_axis_text(plan, side, panel, anchor, &mut reserved, false, scope)?;
-            if !placed.0.lines.is_empty() {
-                fit::reserve(&mut explanations, 1, "axis explanations")?;
-                gutter = reserved;
-                explanations.push(placed);
+            )? {
+                let mut reserved = gutter.add_length(title_gap);
+                let placed =
+                    Self::place_axis_text(plan, side, panel, anchor, &mut reserved, false, scope)?;
+                if !placed.0.lines.is_empty() {
+                    fit::reserve(&mut explanations, 1, "axis explanations")?;
+                    gutter = reserved;
+                    explanations.push((role, placed));
+                    continue;
+                }
             }
+            fit::reserve(&mut hidden, 1, "hidden axis explanation")?;
+            hidden.push((role, appearance.theme.get_font_size()));
         }
         let temporal_context =
             if let Some(text) = self.temporal_context.as_ref().filter(|_| visible) {
@@ -1389,7 +1428,7 @@ impl Axis {
             .iter()
             .filter_map(|tick| tick.label.as_ref())
             .chain(title.iter())
-            .chain(explanations.iter())
+            .chain(explanations.iter().map(|(_, placed)| placed))
             .chain(temporal_context.iter())
         {
             if let Some(ink) = crate::render::geometry::planned_text_ink_bounds(
@@ -1415,7 +1454,7 @@ impl Axis {
                 (t.segment[1].x - t.segment[0].x).hypot(t.segment[1].y - t.segment[0].y)
             });
             let minor_len = (base_len * 0.6).max(2.0);
-            for minor in &self.minor_ticks {
+            for (index, minor) in self.minor_ticks.iter().enumerate() {
                 let (px, py) = match side {
                     AxisSide::Bottom => projection.project(minor.position, projection.y_range().0),
                     AxisSide::Left => projection.project(projection.x_range().0, minor.position),
@@ -1476,7 +1515,7 @@ impl Axis {
                 } else {
                     None
                 };
-                minor_ticks.push((seg, label));
+                minor_ticks.push((index, seg, label));
             }
         }
         let mut break_marks = Vec::new();
@@ -1526,8 +1565,7 @@ impl Axis {
             ticks,
             minor_ticks,
             break_marks,
-            hidden_title_size: (self.label.is_some() && title.is_none())
-                .then(|| title_appearance.theme.get_font_size()),
+            hidden,
             title,
             explanations,
             temporal_context,

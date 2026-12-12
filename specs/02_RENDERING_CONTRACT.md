@@ -585,6 +585,13 @@ Secondary and floating axes bind to the final, possibly clamped command;
 their other text and unrelated guides sharing the batch cannot supply a
 missing title. Suppressed title text retains its slot without font admission.
 
+Bind tick labels by source slot before filtering visible plans or shuffling
+screen order. Keep the original temporal input slot through integer projection;
+never match a rounded coordinate or a formatted string. Matrix axes belong to
+the actual variable-pair cell. Numeric explanations and time context notes use
+the selected set, never a probe. Queries reuse the frozen commands without
+calling a locator, formatter or label callback, or changing pick owners.
+
 `TextTarget::Element(reference)`, an owned `ElementRef` and `&ElementRef`
 select the same declaration. Use the winning native element registry's
 birth identity, occurrence and original member spans. A text leaf includes

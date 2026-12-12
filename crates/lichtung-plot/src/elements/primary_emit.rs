@@ -2714,6 +2714,33 @@ impl Backend for PrimaryOverrideBackend<'_> {
         self.emit_owned(GeometryKind::Text, |b| b.draw_text(position, text, style))
     }
 
+    // Matrix axes paint as cell chrome inside the primary pass. Keep the
+    // cell's active owner and the same suppression as other chrome.
+    fn draw_layout_text(
+        &mut self,
+        slot: crate::text::target::LayoutTextSlot,
+        placement: PlannedTextPlacement,
+        plan: &ResolvedTextPlan,
+    ) -> Result<()> {
+        if self.is_suppressed_by_visibility() {
+            return Ok(());
+        }
+        self.emit_owned(GeometryKind::Text, |backend| {
+            backend.draw_layout_text(slot, placement, plan)
+        })
+    }
+
+    fn hidden_layout_text(
+        &mut self,
+        slot: crate::text::target::LayoutTextSlot,
+        size: f64,
+    ) -> Result<()> {
+        if self.is_suppressed_by_visibility() {
+            return Ok(());
+        }
+        self.inner.hidden_layout_text(slot, size)
+    }
+
     fn draw_planned_text(
         &mut self,
         mut placement: PlannedTextPlacement,

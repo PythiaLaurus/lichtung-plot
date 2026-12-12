@@ -12,7 +12,7 @@ use lichtung_plot::elements::Overlay;
 use lichtung_plot::layout::{FacetSpec, PanelPath, RectRef};
 use lichtung_plot::output::Format;
 use lichtung_plot::scales::RangeShare;
-use lichtung_plot::{Canvas, CategoryValues, NumericValues, Plot};
+use lichtung_plot::{Canvas, CategoryValues, NumericValues, Plot, TextTarget};
 
 fn svg(output: &lichtung_plot::Output) -> String {
     String::from_utf8(
@@ -414,6 +414,15 @@ fn concise_secondary_axis_measures_and_picks_its_own_note() {
     );
     let text = svg(frame.output());
     assert!(text.contains("28 févr.") && text.contains("Année 2024"));
+    let axis = AxisRef::secondary(AxisSide::Top, 0);
+    for (target, source) in [
+        (TextTarget::time_context(axis.clone()), "Année 2024"),
+        (TextTarget::tick_label(axis, 0), "28 févr."),
+    ] {
+        let metrics = frame.output().text_metrics(target).unwrap();
+        let y = metrics.lines()[0].page_baseline().unwrap()[0].1;
+        assert_eq!(text_y_positions(&text, source), [y]);
+    }
     let title = text_y_positions(&text, "Top Date");
     assert_eq!(title.len(), 1);
     assert!(note.top() + note.height() < title[0]);
@@ -471,6 +480,16 @@ fn concise_facets_retain_separate_owners() {
         .collect::<Vec<_>>();
     assert_eq!(owners.len(), 2);
     assert_ne!(owners[0].panel(), owners[1].panel());
+    let context = |index: usize| {
+        frame
+            .output()
+            .text_metrics_in(owners[index].panel(), TextTarget::time_context(AxisRef::X))
+            .unwrap()
+    };
+    assert_ne!(
+        context(0).lines()[0].page_baseline(),
+        context(1).lines()[0].page_baseline()
+    );
     assert_eq!(text_y_positions(&svg(frame.output()), "2024").len(), 2);
 }
 
