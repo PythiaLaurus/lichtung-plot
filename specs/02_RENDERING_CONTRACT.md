@@ -254,6 +254,8 @@ available and otherwise projects the current leaf sources in declaration order.
 Use `semantic_text()` for logical reading order and structural descriptions,
 including each explicit `alt` in place of the subtree it describes. Neither
 string is a substitute for measuring the tree or comparing declarations.
+Full Plot and Canvas prose uses the [structured Text grammar](09_DATA_ADAPTERS.md#full-text-declarations)
+to preserve that distinction through capture and reconstruction.
 
 `replace_run` addresses actual children by zero-based index. Paired scripts
 enumerate base, left lower, left upper, right lower and right upper, skipping

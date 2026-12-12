@@ -842,6 +842,59 @@ space, singleton and cap; exact ticks and category-label selection remain
 separate instructions. Nonportable position and numeric formatting
 callbacks fail extraction at their actual field, before replacing a file.
 
+#### Full Text Declarations
+
+Full Plot and Canvas `title`, `subtitle` and `caption` use the same Text
+grammar in memory and in TOML, including on nested owners. A string is
+literal, even `"$x_2$"`. A block with content has exactly one of `plain`,
+`math`, `markup` or `runs`, plus optional `alt`, complete `style` (TextTheme)
+and `layout` (TextLayout). An appearance-only slot may have just `style`
+and/or `layout`. For example, `{layout={}}` resets layout without supplying
+content; `{plain=""}` and `{runs=[]}` supply distinct, present declarations.
+An empty table or a description alone does not supply a Full Text value.
+
+```toml
+title = {runs=[{plain="H",style={font_style="italic",color="#18508C"}},{subscript="2"},{plain="O"}]}
+subtitle = {markup={syntax="mathtext",source="Rate $a$"},alt="Original rate"}
+caption = {math='\ratio{a}{b}',macros={'\ratio'='\frac{#1}{#2}'},display=true}
+```
+
+Only intact imports use `markup={syntax,source}` with syntax `math`,
+`mathtext`, `mathml`, `markdown` or `html`. Reparse the original bytes to
+restore the source map. Once invalidated, store only the current tree and
+its remaining descriptions and independent formula sources. Never store
+the block string projection, historical spans or a second tree alongside
+the import. Preserve CRLF and backslashes through TOML escaping.
+
+Each ordered run has one of `plain`, `math`, `span` (an array), `subscript`,
+`superscript` (one child each) or `scripts`. The latter requires `base`
+and admits named `left_subscript`, `left_superscript`, `subscript` and
+`superscript` children. A child string abbreviates a plain run; an array
+abbreviates a span. Each run can carry its own `alt` and sparse `style`:
+`color`, `family`, `math_family`, `weight`, `font_style`, `font_size` (px)
+or `relative_size` (em), `underline`, `strikethrough`, `offset=[x,baseline]`,
+`language` and ordered `features=[{tag="kern",value=0}]`. Preserve explicit
+false, empty feature resets, repeated tags and the difference between
+omitted and empty local style.
+
+Only `math` accepts formula options. Use either `display` (Boolean) or
+`math_style` (`script` or `script_script`) for level. Independent options
+are `math_direction` (`left_to_right` or `right_to_left`) and `math_breaks`
+(`explicit`, `relations`, `binary` or `relations_and_binary`).
+A native formula body is a string and accepts
+a local `macros` table. An independent MathML leaf uses
+`math={syntax="mathml",source="..."}`; preserve overrides to the XML's
+initial level and direction. Validate all formulas even under an alt.
+
+Run nesting is bounded before capture and during decoding: 64 nested
+containers per branch (two for a span or paired scripts, one for other
+nodes), reserving room for owners and appearance under the TOML limit.
+Intact imports use their own parser limits. Owners still limited to
+literal export must reject richer values rather than flatten them.
+Style scope retains its separate appearance-only grammar.
+
+#### Scientific Configuration
+
 Color scales retain their actual palette/map and exact or automatic domain
 selection. Supplemental point layers, supplied histogram curves, facets
 and estimate-status bindings use their original input roles and independent
