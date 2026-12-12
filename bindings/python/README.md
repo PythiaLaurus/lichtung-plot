@@ -541,6 +541,10 @@ After installing the wheel into an isolated environment,
 `just python-test` runs that installation's tests. These recipes never install
 tools or download dependencies.
 
+To exercise the optional offline LaTeX tests with Tectonic 0.15.0, cached
+`amsmath` and Ghostscript 10 on your machine, run
+`LICHTUNG_TEST_LOCAL_LATEX=1 just python-test -k local_latex`.
+
 The sdist backend keeps maturin's source closure and normalizes only its staged
 `Cargo.lock` with offline Cargo metadata. It rejects new/changed package pins and
 retargeted dependency edges, preserves every other archive member, and leaves the

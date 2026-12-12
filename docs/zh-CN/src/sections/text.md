@@ -179,6 +179,32 @@ Rust、ndarray 和 Polars 共用 `recipe::Bindings`。例如，输入名为 `dat
 时，按位置选择可用 `Bindings::new().bind("data", source)?.bind("terms", &boxes[..])?`；
 按 `key` 选择则给 `terms` 绑定嵌套的 `&Bindings`。
 
+### 离线制备 LaTeX 公式
+
+普通 Python 安装已包含 `LocalLatex`。使用时需在本机备好 Tectonic 0.15.0、
+缓存好公式所需的宏包和字体，并备好 Ghostscript 10。默认在 `PATH` 中查找 `tectonic`
+和 `gs`，也可给 `LocalLatex` 传入 `tectonic=...` 和 `ghostscript=...` 指定可执行文件路径。
+
+传入可信的数学正文，省略两侧的 `$`。只有 `tex.math()` 会运行工具。
+下例将排好的公式按比例缩放，使标称 10 TeX pt 的 em 对应 16 个 CSS 像素。
+
+```python
+from lichtung_plot import Text, scatter
+from lichtung_plot.text import LocalLatex, TextRun
+
+tex = LocalLatex(preamble=r"\usepackage{amsmath}")
+box = tex.math(r"x_i=\frac{\alpha}{\sqrt{1+t^2}}", size_px=16)
+caption = Text.runs([TextRun.formula(
+    box, alt="x 下标 i 等于阿尔法除以一加 t 平方的平方根",
+)])
+out = scatter(x=[0, 1], y=[1, 2]).caption(caption).render()
+assert b"data:image/png;" in out.encode("svg", preserve_text=True)
+```
+
+返回的 `FormulaBox` 持有透明 PNG 和笔尖度量，可复用于标签，也可作为配方的
+`formula_box` 输入。测量、绘制和冻结重放都不需要 TeX。缺少宏包时，`math()`
+会报告离线编译器给出的原因。
+
 ### 发布含分式的标题
 
 把整个标签传给 Plot 或 Canvas 的 `title`、`subtitle` 或 `caption`。

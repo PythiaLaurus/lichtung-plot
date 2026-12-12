@@ -206,6 +206,35 @@ with inputs named `data` and `terms`, use
 `Bindings::new().bind("data", source)?.bind("terms", &boxes[..])?`
 for an indexed selection. For `key`, bind a nested `&Bindings` instead.
 
+### Prepare a LaTeX formula offline
+
+The standard Python package includes `LocalLatex`. To use it, provide
+Tectonic 0.15.0 with the required packages and fonts already cached, and
+Ghostscript 10. The defaults are `tectonic` and `gs` on `PATH`. To select
+other executables, pass `tectonic=...` and `ghostscript=...` paths to
+`LocalLatex`.
+
+Pass a trusted math body without `$` delimiters. Only `tex.math()` runs
+the tools. Here it scales the typeset 10 TeX pt em to 16 CSS pixels.
+
+```python
+from lichtung_plot import Text, scatter
+from lichtung_plot.text import LocalLatex, TextRun
+
+tex = LocalLatex(preamble=r"\usepackage{amsmath}")
+box = tex.math(r"x_i=\frac{\alpha}{\sqrt{1+t^2}}", size_px=16)
+caption = Text.runs([TextRun.formula(
+    box, alt="x sub i equals alpha over the square root of one plus t squared",
+)])
+out = scatter(x=[0, 1], y=[1, 2]).caption(caption).render()
+assert b"data:image/png;" in out.encode("svg", preserve_text=True)
+```
+
+Reuse the resulting `FormulaBox` in labels or pass it to a recipe as a
+`formula_box` input. The box owns the transparent PNG and pen metrics.
+Measurement, rendering and frozen replay need no TeX installation.
+If a package is missing, `math()` reports the offline compiler error.
+
 ### Publishing a title with a fraction
 
 Pass the complete label to `title`, `subtitle` or `caption` on a Plot or
