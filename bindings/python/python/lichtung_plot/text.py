@@ -32,6 +32,7 @@ FontStyle: _TypeAlias = _Literal["normal", "oblique", "italic"]
 TextSyntax: _TypeAlias = _Literal["math", "mathml", "mathtext", "markdown", "html"]
 TextRunKind: _TypeAlias = _Literal["plain", "math", "span", "subscript", "superscript", "scripts"]
 MathStyle: _TypeAlias = _Literal["inline", "display", "script", "script_script"]
+MathBreaks: _TypeAlias = _Literal["explicit", "relations", "binary", "relations_and_binary"]
 
 __all__ = [
     "FontFamilyReport",
@@ -60,5 +61,6 @@ __all__ = [
     "TextSyntax",
     "TextRunKind",
     "MathStyle",
+    "MathBreaks",
     "TextVisibility",
 ]

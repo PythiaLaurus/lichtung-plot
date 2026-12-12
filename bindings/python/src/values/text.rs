@@ -129,16 +129,19 @@ impl PyText {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (source, *, display=false, macros=None, alt=None, style=None, layout=None))]
+    #[pyo3(signature = (source, *, display=false, math_breaks="explicit", macros=None, alt=None, style=None, layout=None))]
     fn math(
         source: String,
         display: bool,
+        math_breaks: &str,
         macros: Option<&Bound<'_, PyMapping>>,
         alt: Option<String>,
         style: Option<PyRef<'_, PyTextTheme>>,
         layout: Option<PyRef<'_, PyTextLayout>>,
     ) -> PyResult<Self> {
-        let mut native = core::Text::math(source).math_style(rich::math_style(display));
+        let mut native = core::Text::math(source)
+            .math_style(rich::math_style(display))
+            .math_breaks(parse_math_breaks(math_breaks)?);
         if let Some(macros) = macros {
             native = native
                 .math_macros(rich::definitions(macros)?)
@@ -265,6 +268,11 @@ impl PyText {
     }
 
     #[getter]
+    fn math_breaks(&self) -> Option<&'static str> {
+        self.native.get_math_breaks().map(math_breaks_name)
+    }
+
+    #[getter]
     fn display(&self) -> Option<bool> {
         self.native
             .get_math_style()
@@ -297,8 +305,8 @@ impl PyText {
             .map(|native| PyTextLayout { native })
     }
 
-    #[pyo3(signature = (*, source = omitted(), alt = omitted(), style = omitted(), layout = omitted(), display = omitted(), macros = omitted()),
-        text_signature = "($self, *, source=..., alt=..., style=..., layout=..., display=..., macros=...)")]
+    #[pyo3(signature = (*, source = omitted(), alt = omitted(), style = omitted(), layout = omitted(), display = omitted(), math_breaks = omitted(), macros = omitted()),
+        text_signature = "($self, *, source=..., alt=..., style=..., layout=..., display=..., math_breaks=..., macros=...)")]
     #[expect(
         clippy::too_many_arguments,
         reason = "each text edit distinguishes omission from an explicit replacement"
@@ -311,11 +319,13 @@ impl PyText {
         style: Py<PyAny>,
         layout: Py<PyAny>,
         display: Py<PyAny>,
+        math_breaks: Py<PyAny>,
         macros: Py<PyAny>,
     ) -> PyResult<Self> {
         let alt = &alt.into_bound(py);
         let source = &source.into_bound(py);
         let display = &display.into_bound(py);
+        let math_breaks = &math_breaks.into_bound(py);
         let macros = &macros.into_bound(py);
         let style = &style.into_bound(py);
         let layout = &layout.into_bound(py);
@@ -336,6 +346,14 @@ impl PyText {
                 return Err(PyTypeError::new_err("display requires a single formula"));
             }
             native = native.math_style(rich::math_style(display.extract()?));
+        }
+        if !is_omitted(math_breaks) {
+            if native.get_math_breaks().is_none() {
+                return Err(PyTypeError::new_err(
+                    "math_breaks requires a single formula",
+                ));
+            }
+            native = native.math_breaks(parse_math_breaks(math_breaks.extract()?)?);
         }
         if !is_omitted(macros) {
             native = native
@@ -379,6 +397,12 @@ macro_rules! string_choice {
     };
 }
 
+string_choice!(parse_math_breaks, math_breaks_name, core::MathBreaks, "math_breaks", {
+    "explicit" => core::MathBreaks::Explicit,
+    "relations" => core::MathBreaks::Relations,
+    "binary" => core::MathBreaks::Binary,
+    "relations_and_binary" => core::MathBreaks::RelationsAndBinary,
+});
 string_choice!(alignment, alignment_name, core::text::TextAlignment, "alignment", {
     "start" => core::text::TextAlignment::Start,
     "center" => core::text::TextAlignment::Center,

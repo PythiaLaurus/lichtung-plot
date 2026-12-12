@@ -177,6 +177,63 @@ def test_invalid_edits_leave_the_original_intact():
 
 
 @pytest.mark.parametrize("owner", [Text, TextRun])
+def test_math_breaks_edit_keeps_formula_content_and_description(owner):
+    source = r"\sumtwo=3"
+    macros = {r"\sumtwo": "1+2"}
+    original = owner.math(source, macros=macros, alt="sum")
+    assert original.math_breaks == "explicit"
+    for policy in ("relations", "binary", "relations_and_binary", "explicit"):
+        edited = original.copy_with(math_breaks=policy)
+        assert edited == owner.math(source, macros=macros, alt="sum", math_breaks=policy)
+        assert edited.math_breaks == edited.copy_with(display=True).math_breaks == policy
+        assert edited.source == source and edited.macros == macros and edited.alt == "sum"
+        assert edited.copy_with(alt=None).semantic_text() == "1+2=3"
+    assert original.math_breaks == "explicit"
+
+
+@pytest.mark.parametrize("syntax, source", [
+    ("mathtext", "$1=2$"),
+    ("mathml", "<math><mn>1</mn><mo>=</mo><mn>2</mn></math>"),
+])
+def test_math_breaks_invalidate_only_changed_markup(syntax, source):
+    text = Text.from_markup(source, syntax=syntax, alt="equation")
+    leaf, = text.parts
+    assert text.math_breaks == leaf.math_breaks == "explicit"
+    unchanged = text.copy_with(math_breaks="explicit")
+    assert unchanged.markup_source == (syntax, source)
+    assert unchanged.get_markup_span([0]) == text.get_markup_span([0]) is not None
+    edited = text.copy_with(math_breaks="relations")
+    assert edited == text.replace_run([0], leaf.copy_with(math_breaks="relations"))
+    assert edited.math_breaks == edited.parts[0].math_breaks == "relations"
+    assert edited.alt == "equation" and edited.parts[0].syntax == leaf.syntax
+    assert edited.source == leaf.source and edited.copy_with(alt=None).semantic_text() == "1=2"
+    assert edited.markup_source is None and edited.get_markup_span([0]) is None
+
+
+@pytest.mark.parametrize("owner", [Text, TextRun])
+def test_math_breaks_reject_invalid_values(owner):
+    formula = owner.math("x")
+    for invalid, error in [
+        (None, TypeError), (False, TypeError), (b"binary", TypeError),
+        ("relation", ValueError), ("Binary", ValueError),
+    ]:
+        with pytest.raises(error):
+            owner.math("x", math_breaks=invalid)
+        with pytest.raises(error):
+            formula.copy_with(math_breaks=invalid)
+
+
+def test_math_breaks_edits_require_a_single_formula():
+    run = TextRun.math("x")
+    for value in (Text("x"), Text.runs(["a", run]), TextRun.plain("x"), TextRun.span([run])):
+        assert value.math_breaks is None
+        with pytest.raises(TypeError, match="math_breaks requires"):
+            value.copy_with(math_breaks="binary")
+    with pytest.raises(TypeError, match="math_breaks requires"):
+        Text.math("x").copy_with(source="x", math_breaks="binary")
+
+
+@pytest.mark.parametrize("owner", [Text, TextRun])
 def test_explicit_alt_is_applied_after_local_macros(owner):
     t = owner.math(r"\x", macros={r"\x": "a"}, alt="old")
     assert t.semantic_text() == t.alt == "old"

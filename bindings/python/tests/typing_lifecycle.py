@@ -12,7 +12,8 @@ from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
 from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
 from lichtung_plot.text import (
-    TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition, TextRun, TextRunStyle, TextSyntax,
+    MathBreaks, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
+    TextRun, TextRunStyle, TextSyntax,
 )
 from lichtung_plot.layout import TextPanel
 from lichtung_plot.layout import LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, Rect, RectRef
@@ -30,9 +31,18 @@ def parse_diagnostic_contract(diagnostic: Diagnostic) -> None:
 
 
 def declaration_contract() -> None:
-    formula = Text.math("x", display=True, alt="x")
+    formula = Text.math("x", display=True, math_breaks="relations", alt="x")
     assert_type(formula.parts, tuple[TextRun, ...])
     assert_type(formula.alt, str | None)
+    assert_type(formula.math_breaks, MathBreaks | None)
+    assert_type(formula.copy_with(math_breaks="explicit"), Text)
+    run = TextRun.math("x+y", math_breaks="binary")
+    assert_type(run.math_breaks, MathBreaks | None)
+    assert_type(run.copy_with(math_breaks="relations_and_binary"), TextRun)
+    Text.math("x", math_breaks="auto")  # type: ignore[arg-type]
+    TextRun.math("x", math_breaks=None)  # type: ignore[arg-type]
+    formula.copy_with(math_breaks=None)  # type: ignore[arg-type]
+    run.copy_with(math_breaks="relation")  # type: ignore[arg-type]
     imported = Text.from_markup("a $x$", syntax="mathtext")
     assert_type(imported.markup_source, tuple[TextSyntax, str] | None)
     assert_type(imported.get_character_span([1], 0), TextSpan | None)

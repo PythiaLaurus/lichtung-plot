@@ -110,6 +110,27 @@ def test_external_limits_intersect_authored_limits_and_allow_retry():
         text.replace_run([1], "test").measure(bounds=narrow)
 
 
+@pytest.mark.parametrize("policy, pieces", [
+    ("relations", ("12=", "333")),
+    ("binary", ("12+", "333")),
+    ("relations_and_binary", ("12+", "34=", "567")),
+])
+def test_math_breaks_only_affect_narrow_measurement(policy, pieces):
+    source = "".join(pieces)
+    formula = Text.math(source)
+    enabled = Text.runs([TextRun.math(source, math_breaks=policy)])
+    assert enabled.math_breaks == policy
+    assert enabled.measure() == formula.measure()
+    parts = [Text.math(piece).measure() for piece in pieces]
+    narrow = TextBounds(max_width=max(max(p.width, p.lines[0].advance) for p in parts) + 1)
+    with pytest.raises(RenderError):
+        formula.measure(bounds=narrow)
+    wrapped = enabled.measure(bounds=narrow)
+    assert wrapped == Text.math(r"\allowbreak ".join(pieces)).measure(bounds=narrow)
+    assert [line.advance for line in wrapped.lines] == [p.lines[0].advance for p in parts]
+    assert enabled.source == enabled.semantic_text() == source
+
+
 def test_grapheme_across_runs_and_conflicting_style():
     accent = "\u0301"
     split = Text.runs(["e", accent])
