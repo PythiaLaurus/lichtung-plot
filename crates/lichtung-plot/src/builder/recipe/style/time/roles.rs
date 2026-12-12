@@ -2,17 +2,14 @@
 //! The portable address is the original panel selector and the actual AxisRef,
 //! never a title, a layer number or an absolute index in secondary_axes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use toml_edit::{Array, InlineTable, TableLike, Value};
 
 use crate::{
     builder::{
         merge_axis_options,
-        recipe::{
-            self,
-            overrides::{self, LocalAxisOverride},
-        },
+        recipe::overrides::{self, LocalAxisOverride},
         PlotDescription,
     },
     coordinates::{time::TemporalKind, AxisOptions, AxisRef, SecondaryAxis, TimeTicks},
@@ -60,38 +57,9 @@ pub(in super::super) fn local_schema(ctx: &mut Schema) -> serde_json::Value {
     })
 }
 
-pub(in super::super) fn capture(
-    source: &PlotDescription,
-    primary: &mut InlineTable,
-    fields: &mut InlineTable,
-) -> Result<()> {
-    collect(
-        &source.payload.axes,
-        source.secondary_axes_spec(),
-        source.local_axis_overrides_spec(),
-        primary,
-        fields,
-    )
-}
-
-pub(in super::super) fn project(
-    source: &dyn TableLike,
-    primary: &mut InlineTable,
-    fields: &mut InlineTable,
-) -> Result<()> {
-    let specs = source
-        .get("axes")
-        .map(recipe::read_axes)
-        .transpose()?
-        .unwrap_or_default();
-    let secondary = recipe::read_secondary_axes(source.get("secondary_axes"))?;
-    let edits = overrides::read_local_axis_overrides(source)?;
-    collect(&specs, &secondary, &edits, primary, fields)
-}
-
-fn collect(
+pub(in super::super) fn collect(
     specs: &[AuthoredAxisSpec; 2],
-    secondary: &[SecondaryAxis],
+    secondary: &[(AxisRef, &SecondaryAxis)],
     edits: &[LocalAxisOverride],
     primary: &mut InlineTable,
     fields: &mut InlineTable,
@@ -116,13 +84,9 @@ fn collect(
             primary.insert(key, options.into());
         }
     }
-    let mut indices = HashMap::new();
-    for sec in secondary {
-        let index = indices.entry(sec.side()).or_insert(0);
-        let axis = AxisRef::secondary(sec.side(), *index);
-        *index += 1;
+    for (axis, sec) in secondary {
         let base = sec.get_options();
-        if !has_time(base.time_generation.as_ref(), &axis, edits) {
+        if !has_time(base.time_generation.as_ref(), axis, edits) {
             continue;
         }
         if sec.is_converted() {
@@ -130,8 +94,8 @@ fn collect(
                 "{axis:?}: time style requires an independent secondary axis"
             )));
         }
-        if let Some(value) = collect_axis(&axis, base, edits, &mut local)? {
-            push_role(&mut local, &ViewTarget::Each, &axis, value)?;
+        if let Some(value) = collect_axis(axis, base, edits, &mut local)? {
+            push_role(&mut local, &ViewTarget::Each, axis, value)?;
         }
     }
     if !local.is_empty() {

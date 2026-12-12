@@ -145,6 +145,19 @@ impl AuthoredAxisSpec {
         self.exact_ticks.is_some() || self.temporal_exact_ticks.is_some()
     }
 
+    pub(crate) fn exact_labels_mut(&mut self) -> impl Iterator<Item = &mut crate::Text> {
+        self.exact_ticks
+            .iter_mut()
+            .flatten()
+            .map(|t| &mut t.label)
+            .chain(
+                self.temporal_exact_ticks
+                    .iter_mut()
+                    .flatten()
+                    .map(|t| &mut t.label),
+            )
+    }
+
     pub(crate) fn exact_labels(&self) -> impl Iterator<Item = &crate::Text> + Clone {
         self.exact_ticks
             .iter()

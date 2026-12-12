@@ -26,6 +26,7 @@ use super::{
     PlotDescription,
 };
 
+mod axis_text;
 mod layers;
 mod numbers;
 mod time;
@@ -56,6 +57,7 @@ const FIELDS: &[&str] = &[
     "text_layouts",
     "axes",
     "local_axis_overrides",
+    axis_text::FIELD,
     "color_label_format",
     "estimate_labels",
     "estimate_label_format",
@@ -623,6 +625,7 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                     "element_overrides" => super::overrides::element_overrides_schema(ctx, true),
                     "axes" => grammar::primitive("object"),
                     "local_axis_overrides" => time::local_schema(ctx),
+                    axis_text::FIELD => axis_text::schema(ctx),
                     field => layers::schema(ctx, field)
                         .unwrap_or_else(|| native["properties"][field].clone()),
                 };

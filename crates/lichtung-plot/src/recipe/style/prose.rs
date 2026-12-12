@@ -14,6 +14,7 @@ use crate::{
     Result, Text,
 };
 
+#[derive(PartialEq)]
 pub(crate) struct ProseStyle {
     block: Text,
     fragments: BTreeMap<String, TextRunStyle>,
@@ -112,7 +113,7 @@ impl ProseStyle {
         self.block == Text::UNSET && self.fragments.is_empty()
     }
 
-    fn capture(text: &Text) -> Result<Self> {
+    pub(crate) fn capture(text: &Text) -> Result<Self> {
         let mut style = Self {
             block: text.appearance_only(),
             fragments: BTreeMap::new(),
@@ -164,7 +165,7 @@ impl ProseStyle {
         field(fields, name, Some(Self::empty()))
     }
 
-    pub(crate) fn apply(self, target: &mut Text, name: &str) -> Result<()> {
+    pub(crate) fn apply(&self, target: &mut Text, name: &str) -> Result<()> {
         let mut edits = Vec::new();
         self.resolve(target, |location, run, style| {
             if run.get_style() != Some(style) {
@@ -180,7 +181,7 @@ impl ProseStyle {
                 .replace_run(location, replacement)
                 .map_err(|e| e.with_prefix(name))?;
         }
-        updated.apply_appearance(self.block);
+        updated.apply_appearance(self.block.clone());
         *target = updated;
         Ok(())
     }

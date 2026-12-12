@@ -167,9 +167,24 @@ fn facet_time_exceptions_follow_original_keys_not_panel_order() -> Result<()> {
     };
     let source = plot(["A", "A", "B", "B"])?
         .x_tick_generation(daily()?)
-        .axis_in(ViewTarget::facet("A"), AxisRef::X, exact()?)?;
+        .axis_in(
+            ViewTarget::facet("A"),
+            AxisRef::X,
+            exact()?.label(ink("previous")),
+        )?;
     let old = TimeTicks::calendar(CalendarUnit::Month).format(TimeFormat::pattern("target-%d")?);
-    let target = plot(["B", "B", "A", "A"])?.x_tick_generation(old.clone());
+    let target = plot(["B", "B", "A", "A"])?
+        .x_tick_generation(old.clone())
+        .axis_in(
+            ViewTarget::facet("B"),
+            AxisRef::X,
+            AxisOptions::new().label("other"),
+        )?
+        .axis_in(
+            ViewTarget::facet("A"),
+            AxisRef::X,
+            AxisOptions::new().label(crate::Text::math("current")),
+        )?;
     for style in styles(&source)? {
         let applied = target.clone().apply_style(&style)?;
         let reapplied = applied.clone().apply_style(&style)?;
@@ -186,10 +201,18 @@ fn facet_time_exceptions_follow_original_keys_not_panel_order() -> Result<()> {
             ),
         ] {
             let panel = PanelPath::root().facet(name);
-            let (spec, _, _, _) =
+            let (spec, label, _, _) =
                 applied
                     .description()
                     .effective_primary_axis_spec(0, Some(&name.into()), &panel);
+            assert_eq!(
+                label,
+                Some(if name == "A" {
+                    ink("current")
+                } else {
+                    crate::Text::new("other")
+                })
+            );
             assert_eq!(spec.time_generation, Some(expected));
             assert!(spec.temporal_exact_ticks.is_none());
         }
@@ -230,6 +253,193 @@ fn local_secondary_role_counts_only_axes_on_the_selected_side() -> Result<()> {
             error.to_string().contains("secondary_axes.top[1]"),
             "{error}"
         );
+    }
+    Ok(())
+}
+
+fn ink(value: &str) -> crate::Text {
+    crate::Text::runs(vec![
+        crate::TextRun::Math(value.into()).style(crate::TextRunStyle::default().underline(true))
+    ])
+    .alignment(crate::text::TextAlignment::End)
+}
+
+#[test]
+fn exact_label_style_keeps_positions_empty_slots_and_dormant_policies() -> Result<()> {
+    use crate::{
+        formatting::{NumericUnit, NumericUnitPlacement},
+        NumericFormat, Text,
+    };
+    let source = days(2024)?.x_tick_generation(daily()?).x_ticks(vec![
+        (Date::new(2024, 2, 28)?, ink("a").alt_text("previous")),
+        (Date::new(2024, 2, 29)?, Text::new("")),
+        (Date::new(2024, 3, 2)?, ink("b")),
+    ]);
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("exact.toml");
+    let direct = source.recipe_with_scope(&path, PlotRecipeScope::Style)?;
+    let text = std::fs::read_to_string(&path)?;
+    assert!(
+        text.contains("tick_label")
+            && !text.contains("previous")
+            && !text.contains("2024-02")
+            && !text.contains("time_generation")
+    );
+    let target = days(2025)?
+        .x_tick_generation(TimeTicks::calendar(CalendarUnit::Month))
+        .x_reversed(true)
+        .x_ticks(vec![
+            (Date::new(2025, 2, 28)?, Text::new("")),
+            (Date::new(2025, 3, 1)?, Text::math("z").alt_text("live")),
+        ]);
+    let format = NumericFormat::default()
+        .unit(Some(NumericUnit::new("kg", NumericUnitPlacement::Shared)))?;
+    let numeric = Plot::line(values(), values())
+        .x_tick_format(format.clone())
+        .x_tick_generation(crate::coordinates::TickGeneration::exact_count(
+            4,
+            crate::coordinates::TickSpace::Data,
+        ))
+        .x_ticks(vec![
+            (1., Text::math("u")),
+            (1.5, Text::math("v")),
+            (2., Text::math("w")),
+        ]);
+    for style in [direct, Recipe::read(&path)?, source.get_recipe()?.style()?] {
+        assert!(style.bindings().is_empty());
+        let applied = target.clone().apply_style(&style)?;
+        let mut expected = target.description().x_axis_spec().clone();
+        expected.temporal_exact_ticks.as_mut().unwrap()[1].label = ink("z").alt_text("live");
+        assert_eq!(applied.description().x_axis_spec(), &expected);
+        let applied = numeric.clone().apply_style(&style)?;
+        let mut expected = numeric.description().x_axis_spec().clone();
+        for (tick, s) in expected
+            .exact_ticks
+            .as_mut()
+            .unwrap()
+            .iter_mut()
+            .zip(["u", "v", "w"])
+        {
+            tick.label = ink(s);
+        }
+        assert_eq!(applied.description().x_axis_spec(), &expected);
+    }
+    let plain = Plot::line(values(), values()).x_ticks(vec![AxisTick::new(1., "one")]);
+    for style in styles(&plain)? {
+        let applied = numeric.clone().apply_style(&style)?;
+        assert_eq!(
+            applied.description().x_axis_spec(),
+            numeric.description().x_axis_spec()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn exact_label_style_refuses_lossy_or_missing_matches_atomically() -> Result<()> {
+    use crate::Text;
+    let base = Plot::line(values(), values());
+    let different = base
+        .clone()
+        .x_ticks(vec![(1., ink("a")), (2., Text::math("a"))]);
+    for error in [
+        different
+            .get_recipe_with_scope(PlotRecipeScope::Style)
+            .unwrap_err(),
+        different.get_recipe()?.style().unwrap_err(),
+    ] {
+        assert!(
+            error.to_string().contains("axes.x.ticks[1].label"),
+            "{error}"
+        );
+    }
+    let source = base.clone().x_ticks(vec![(1., ink("a"))]);
+    let style = source.get_recipe()?.style()?;
+    for mut target in [
+        base.clone(),
+        base.clone().x_ticks(vec![(1., Text::new(""))]),
+        base.x_ticks(vec![(1., Text::math("a")), (2., Text::new("a"))]),
+    ] {
+        let before = target.description().x_axis_spec().clone();
+        let error = super::super::apply_plot_recipe(&mut target, &style).unwrap_err();
+        assert!(error.to_string().contains("axes.x.tick_label"), "{error}");
+        assert!(target.get_theme().is_none());
+        assert_eq!(target.description().x_axis_spec(), &before);
+    }
+    Ok(())
+}
+
+#[test]
+fn axis_text_matches_secondary_mode_and_named_floating_slots() -> Result<()> {
+    use crate::{
+        coordinates::{FloatingAxis, UnitTransform},
+        formatting::NumericExplanation,
+        NumericFormat, Text,
+    };
+    let axis = AxisRef::secondary(AxisSide::Top, 0);
+    let top = SecondaryAxis::independent(AxisSide::Top).limits(0., 3.)?;
+    let floating = |at| Ok::<_, crate::Error>(FloatingAxis::at(AxisRef::X, at)?.name("cut"));
+    let base = Plot::scatter(values(), values());
+    let source = base
+        .clone()
+        .secondary_axis(top.clone().label(ink("a")))?
+        .floating_axis(floating(1.125)?.label(ink("b")).format(Some(
+            NumericFormat::default().explanation(NumericExplanation::text(ink("c"))),
+        )))?;
+    let format = NumericFormat::default().prefix("keep:")?;
+    let receiver = floating(1.625)?.label(Text::math("y")).format(Some(
+        format
+            .clone()
+            .explanation(NumericExplanation::text(Text::math("z"))),
+    ));
+    let other = FloatingAxis::at(AxisRef::Y, 1.5)?
+        .name("other")
+        .label("unrelated");
+    let target = base
+        .clone()
+        .secondary_axis(SecondaryAxis::independent(AxisSide::Right).limits(1., 4.)?)?
+        .secondary_axis(top.label(Text::math("x")))?
+        .floating_axis(other.clone())?
+        .floating_axis(receiver)?;
+    for style in styles(&source)? {
+        let applied = target.clone().apply_style(&style)?;
+        assert_eq!(
+            applied
+                .get_secondary_axis(&axis)
+                .unwrap()
+                .get_options()
+                .label,
+            Some(ink("x"))
+        );
+        assert_eq!(
+            applied.get_floating_axes(),
+            &[
+                other.clone(),
+                floating(1.625)?.label(ink("y")).format(Some(
+                    format
+                        .clone()
+                        .explanation(NumericExplanation::text(ink("z")))
+                ))
+            ]
+        );
+        let wrong = base.clone().secondary_axis(
+            SecondaryAxis::converted(AxisSide::Top, UnitTransform::affine(2., 0.)?)?
+                .label(Text::math("x")),
+        )?;
+        let err = wrong.apply_style(&style).err().unwrap();
+        assert!(
+            err.to_string().contains("axis_text[0]") && err.to_string().contains("mode"),
+            "{err}"
+        );
+    }
+    let anonymous = base.floating_axis(FloatingAxis::at(AxisRef::Y, 1.5)?.label(ink("x")))?;
+    for err in [
+        anonymous
+            .get_recipe_with_scope(PlotRecipeScope::Style)
+            .unwrap_err(),
+        anonymous.get_recipe()?.style().unwrap_err(),
+    ] {
+        assert!(err.to_string().contains("floating_axes[0]"), "{err}");
     }
     Ok(())
 }

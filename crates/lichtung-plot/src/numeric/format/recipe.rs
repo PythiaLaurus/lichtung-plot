@@ -78,9 +78,17 @@ impl NumericFormat {
         })
     }
 
+    pub(crate) fn explanation_slot(&self) -> &crate::Text {
+        self.units.explanation.slot()
+    }
+
+    pub(crate) fn explanation_slot_mut(&mut self) -> &mut crate::Text {
+        Arc::make_mut(&mut self.units).explanation.slot_mut()
+    }
+
     pub(crate) fn style_recipe_value(&self, retain_unit_reference: bool) -> Result<Value> {
         let mut fields = self.presentation_fields(retain_unit_reference)?;
-        ProseStyle::insert(&mut fields, "explanation", self.units.explanation.slot())?;
+        ProseStyle::insert(&mut fields, "explanation", self.explanation_slot())?;
         Ok(fields.into())
     }
 

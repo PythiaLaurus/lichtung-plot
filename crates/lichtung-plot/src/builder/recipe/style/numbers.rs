@@ -13,7 +13,7 @@ use crate::{
 
 use crate::recipe::schema::{self as grammar, Schema};
 
-use super::{time, PlotDescription, StyleEdit};
+use super::{axis_text, time, PlotDescription, ProseStyle, StyleEdit};
 
 fn capture_format(
     fields: &mut InlineTable,
@@ -40,6 +40,68 @@ fn numeric_axis(source: &PlotDescription, index: usize) -> bool {
         && source.temporal_axis_kind(index == 0).is_none()
 }
 
+fn capture_numeric_axis(
+    axis: &crate::layout::AuthoredAxisSpec,
+    axis_fields: &mut InlineTable,
+    key: &str,
+) -> Result<()> {
+    let mut value = InlineTable::new();
+    // Exact ticks are the actual authored coordinates and labels, and
+    // suppress both the generator and numeric formatter for this axis.
+    if !axis.has_exact() {
+        if !axis.generation.is_automatic() {
+            value.insert(
+                "generation",
+                axis.generation
+                    .recipe_value()
+                    .map_err(|error| error.with_prefix(&format!("axes.{key}.generation")))?,
+            );
+        }
+        capture_format(&mut value, "format", axis.format.as_deref(), false)
+            .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
+    }
+    capture_format(
+        &mut value,
+        "minor_format",
+        axis.minor_ticks
+            .format
+            .as_deref()
+            .filter(|format| axis.minor_ticks.show_labels || format.is_declarative()),
+        false,
+    )
+    .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
+    if !axis.has_exact() || !value.is_empty() {
+        axis_fields.insert(key, value.into());
+    }
+    Ok(())
+}
+
+fn finish_axes(
+    specs: &[crate::layout::AuthoredAxisSpec; 2],
+    secondary: &[crate::coordinates::SecondaryAxis],
+    floating: &[crate::coordinates::FloatingAxis],
+    edits: &[super::super::overrides::LocalAxisOverride],
+    mut primary: InlineTable,
+    fields: &mut InlineTable,
+) -> Result<()> {
+    let mut indices = std::collections::HashMap::new();
+    let roles: Vec<_> = secondary
+        .iter()
+        .map(|sec| {
+            let index = indices.entry(sec.side()).or_insert(0);
+            let role = crate::coordinates::AxisRef::secondary(sec.side(), *index);
+            *index += 1;
+            (role, sec)
+        })
+        .collect();
+    time::collect(specs, &roles, edits, &mut primary, fields)?;
+    axis_text::capture(specs, &roles, floating, edits, &mut primary, fields)?;
+    if !primary.is_empty() {
+        fields.insert("axes", primary.into());
+    }
+    Ok(())
+}
+
 pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
     let payload = &source.payload;
     let mut axis_fields = InlineTable::new();
@@ -53,37 +115,16 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
         if !numeric_axis(source, index) {
             continue;
         }
-        let mut value = InlineTable::new();
-        // Exact ticks are the actual authored coordinates and labels, and
-        // suppress both the generator and numeric formatter for this axis.
-        if axis.exact_ticks.is_none() && axis.temporal_exact_ticks.is_none() {
-            if !axis.generation.is_automatic() {
-                value.insert(
-                    "generation",
-                    axis.generation
-                        .recipe_value()
-                        .map_err(|error| error.with_prefix(&format!("axes.{key}.generation")))?,
-                );
-            }
-            capture_format(&mut value, "format", axis.format.as_deref(), false)
-                .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
-        }
-        capture_format(
-            &mut value,
-            "minor_format",
-            axis.minor_ticks
-                .format
-                .as_deref()
-                .filter(|format| axis.minor_ticks.show_labels || format.is_declarative()),
-            false,
-        )
-        .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
-        axis_fields.insert(key, value.into());
+        capture_numeric_axis(axis, &mut axis_fields, key)?;
     }
-    time::capture(source, &mut axis_fields, fields)?;
-    if !axis_fields.is_empty() {
-        fields.insert("axes", axis_fields.into());
-    }
+    finish_axes(
+        &payload.axes,
+        source.secondary_axes_spec(),
+        source.floating_axes_spec(),
+        source.local_axis_overrides_spec(),
+        axis_fields,
+        fields,
+    )?;
     for (key, format, reference) in [
         (
             "color_label_format",
@@ -154,6 +195,10 @@ const STYLE_AXIS_FIELDS: &[grammar::Field] = &[
     grammar::custom("format", false, NumericFormat::style_schema),
     grammar::custom("minor_format", false, NumericFormat::style_schema),
 ];
+const EXACT_AXIS_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<ProseStyle>("tick_label"),
+    grammar::custom("minor_format", false, NumericFormat::style_schema),
+];
 const TIME_AXIS_FIELDS: &[grammar::Field] =
     &[grammar::custom("time_generation", true, time::schema)];
 
@@ -163,13 +208,18 @@ pub(super) fn schema(ctx: &mut Schema, kind: crate::spec::PlotKind) -> serde_jso
             .into_iter()
             .filter(|(_, cap)| cap.admits(kind))
             .map(|(name, _)| {
-                let numeric = grammar::record(ctx, STYLE_AXIS_FIELDS);
-                let shape = if time::supported(kind) {
-                    grammar::one_of([numeric, grammar::record(ctx, TIME_AXIS_FIELDS)])
-                } else {
-                    numeric
-                };
-                (name, shape)
+                let mut variants = vec![
+                    ctx.named("NumericAxisStyle", |ctx| {
+                        grammar::record(ctx, STYLE_AXIS_FIELDS)
+                    }),
+                    ctx.named("ExactTickStyle", |ctx| {
+                        grammar::record(ctx, EXACT_AXIS_FIELDS)
+                    }),
+                ];
+                if time::supported(kind) {
+                    variants.push(grammar::record(ctx, TIME_AXIS_FIELDS));
+                }
+                (name, grammar::one_of(variants))
             }),
         &[],
     )
@@ -185,6 +235,7 @@ struct NumericAxisStyle {
 enum AxisStyle {
     Numeric(Box<NumericAxisStyle>),
     Time(TimeTicks),
+    Exact(ProseStyle, Option<Box<NumericFormatStyle>>),
 }
 
 fn read_axes(item: Option<&Item>, kind: crate::spec::PlotKind) -> Result<[Option<AxisStyle>; 2]> {
@@ -197,6 +248,18 @@ fn read_axes(item: Option<&Item>, kind: crate::spec::PlotKind) -> Result<[Option
             };
             if ![Capability::NumericX, Capability::NumericY][index].admits(kind) {
                 return Err(invalid(format!("axes.{key}: unsupported axis")));
+            }
+            if item.get("tick_label").is_some() {
+                let read = || {
+                    let fields = grammar::record_fields(item, EXACT_AXIS_FIELDS)?;
+                    Ok(AxisStyle::Exact(
+                        field(fields, "tick_label", None)?,
+                        read_format(fields, "minor_format")?.map(Box::new),
+                    ))
+                };
+                axes[index] =
+                    Some(read().map_err(|e: crate::Error| e.with_prefix(&format!("axes.{key}")))?);
+                continue;
             }
             if let Some(ticks) = item.get("time_generation") {
                 if !time::supported(kind) {
@@ -239,6 +302,33 @@ fn apply_axes(source: &mut PlotDescription, styles: [Option<AxisStyle>; 2]) -> R
     for (index, style) in styles.into_iter().enumerate() {
         let key = ["x", "y"][index];
         let style = match style {
+            Some(AxisStyle::Exact(label, minor)) => {
+                if minor.is_some() && !numeric_axis(source, index) {
+                    return Err(invalid(format!(
+                        "axes.{key}.minor_format: expected a numeric axis"
+                    )));
+                }
+                let role = [
+                    crate::coordinates::AxisRef::X,
+                    crate::coordinates::AxisRef::Y,
+                ];
+                if axis_text::masked(source.local_axis_overrides_spec(), &role[index]) {
+                    return Err(invalid(format!(
+                        "axes.{key}.tick_label: exact labels superseded by a local axis override"
+                    )));
+                }
+                let axis = &mut source.payload_mut().axes[index];
+                axis_text::apply_ticks(axis, &label, key)?;
+                if let Some(style) = minor {
+                    axis.minor_ticks.format = apply_format(
+                        Some(*style),
+                        axis.minor_ticks.format.as_deref(),
+                        &format!("axes.{key}.minor_format"),
+                    )?
+                    .map(Arc::new);
+                }
+                continue;
+            }
             Some(AxisStyle::Time(ticks)) => {
                 time::apply(source, index, key, &ticks)?;
                 continue;
@@ -253,19 +343,21 @@ fn apply_axes(source: &mut PlotDescription, styles: [Option<AxisStyle>; 2]) -> R
             None => continue,
         };
         let axis = &mut source.payload_mut().axes[index];
-        axis.format = apply_format(
-            style.format,
-            axis.format.as_deref(),
-            &format!("axes.{key}.format"),
-        )?
-        .map(Arc::new);
+        if !axis.has_exact() || style.format.is_some() || !style.generation.is_automatic() {
+            axis.generation = style.generation;
+            axis.format = apply_format(
+                style.format,
+                axis.format.as_deref(),
+                &format!("axes.{key}.format"),
+            )?
+            .map(Arc::new);
+        }
         axis.minor_ticks.format = apply_format(
             style.minor_format,
             axis.minor_ticks.format.as_deref(),
             &format!("axes.{key}.minor_format"),
         )?
         .map(Arc::new);
-        axis.generation = style.generation;
         axis.validate(key)?;
     }
     Ok(())
@@ -274,6 +366,7 @@ fn apply_axes(source: &mut PlotDescription, styles: [Option<AxisStyle>; 2]) -> R
 pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Result<StyleEdit> {
     let axes = read_axes(fields.get("axes"), kind)?;
     let local = time::read_local(fields, kind)?;
+    let text = axis_text::read(fields)?;
     let color = read_format(fields, "color_label_format")?;
     let estimate_labels = field(fields, "estimate_labels", Some(false))?;
     let estimates = read_format(fields, "estimate_label_format")?;
@@ -290,6 +383,7 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
     Ok(Box::new(move |description| {
         let overrides = time::prepare_local(description, local)?;
         apply_axes(description, axes)?;
+        text(description)?;
         overrides(description)?;
         super::super::matrix_numbers::apply_style(description, matrix)?;
         let payload = description.payload_mut();
@@ -378,33 +472,6 @@ fn element_has_non_numeric_axis(item: &Item, horizontal: bool, parent_secondary:
     }
 }
 
-fn axis_has_temporal_spec(source: &dyn TableLike, key: &str) -> bool {
-    let Some(axis) = source
-        .get("axes")
-        .and_then(|item| item.get(key))
-        .and_then(Item::as_table_like)
-    else {
-        return false;
-    };
-    if axis
-        .get("window")
-        .and_then(Item::as_array)
-        .is_some_and(|arr| arr.iter().any(toml_edit::Value::is_inline_table))
-    {
-        return true;
-    }
-    axis.get("ticks")
-        .and_then(Item::as_array)
-        .is_some_and(|arr| {
-            arr.iter().any(|entry| {
-                entry
-                    .as_inline_table()
-                    .and_then(|tbl| tbl.get("position"))
-                    .is_some_and(toml_edit::Value::is_inline_table)
-            })
-        })
-}
-
 fn drawing_layer_non_numeric(source: &dyn TableLike, horizontal: bool) -> bool {
     let axis_key = if horizontal { "x_axis" } else { "y_axis" };
     let type_key = if horizontal { "x_type" } else { "y_type" };
@@ -479,6 +546,11 @@ pub(super) fn project(
     kind: crate::spec::PlotKind,
     target: &mut InlineTable,
 ) -> Result<()> {
+    let specs = source
+        .get("axes")
+        .map(super::super::read_axes)
+        .transpose()?
+        .unwrap_or_default();
     let input = source.get("input");
     let columns = input.and_then(|item| item.get("xy").or_else(|| item.get("wide")));
     let mut axis_fields = InlineTable::new();
@@ -491,10 +563,24 @@ pub(super) fn project(
             .and_then(|item| item.get(key))
             .and_then(Item::as_table_like);
         let column_type = columns.and_then(|item| item.get(["x_type", "y_type"][index]));
-        let temporal = temporal_type(column_type);
+        let spec = &specs[index];
+        let temporal = if kind == crate::spec::PlotKind::Drawing {
+            spec.temporal_window
+                .as_ref()
+                .map(crate::coordinates::time::TemporalWindow::kind)
+                .or_else(|| {
+                    spec.temporal_exact_ticks
+                        .as_ref()?
+                        .first()?
+                        .position
+                        .temporal_kind()
+                })
+        } else {
+            temporal_type(column_type)
+        };
         let drawing_time = kind == crate::spec::PlotKind::Drawing
-            && (axis_has_temporal_spec(source, key)
-                || drawing_layer_non_numeric(source, index == 0));
+            && temporal.is_none()
+            && drawing_layer_non_numeric(source, index == 0);
         if (temporal.is_some() || drawing_time)
             && axis.is_some_and(|fields| {
                 fields.contains_key("format") || fields.contains_key("generation")
@@ -504,10 +590,8 @@ pub(super) fn project(
                 "axes.{key}: numeric presentation on a temporal axis"
             )));
         }
-        if let Some(item) = axis.and_then(|fields| fields.get("time_generation")) {
+        if let Some(ticks) = &spec.time_generation {
             let path = format!("axes.{key}.time_generation");
-            let ticks =
-                TimeTicks::from_recipe_value(item).map_err(|error| error.with_prefix(&path))?;
             if let Some(kind) = temporal {
                 ticks.validate_for(kind, &path)?;
             } else if !drawing_time {
@@ -521,30 +605,12 @@ pub(super) fn project(
         {
             continue;
         }
-        let mut style = InlineTable::new();
-        if let Some(axis) = axis {
-            if !axis.contains_key("ticks") {
-                crate::recipe::style::copy_fields(axis, &mut style, &["generation"])?;
-                let format = axis
-                    .get("format")
-                    .map(NumericFormat::from_recipe_value)
-                    .transpose()?;
-                capture_format(&mut style, "format", format.as_ref(), false)
-                    .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
-            }
-            let minor_format = axis
-                .get("minor_format")
-                .map(NumericFormat::from_recipe_value)
-                .transpose()?;
-            capture_format(&mut style, "minor_format", minor_format.as_ref(), false)
-                .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
-        }
-        axis_fields.insert(key, style.into());
+        capture_numeric_axis(spec, &mut axis_fields, key)?;
     }
-    time::project(source, &mut axis_fields, target)?;
-    if !axis_fields.is_empty() {
-        target.insert("axes", axis_fields.into());
-    }
+    let secondary = super::super::read_secondary_axes(source.get("secondary_axes"))?;
+    let edits = super::super::overrides::read_local_axis_overrides(source)?;
+    let floating = super::super::overrides::read_floating_axes(source)?;
+    finish_axes(&specs, &secondary, &floating, &edits, axis_fields, target)?;
     for (key, reference_unit) in [
         ("color_label_format", true),
         ("estimate_label_format", false),

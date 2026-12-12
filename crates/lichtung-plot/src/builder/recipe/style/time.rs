@@ -66,7 +66,7 @@ fn presentation(ticks: &TimeTicks) -> Result<toml_edit::Value> {
 #[cfg(test)]
 mod local_tests;
 mod roles;
-pub(super) use roles::{capture, local_schema, prepare_local, project, read_local};
+pub(super) use roles::{collect, local_schema, prepare_local, read_local};
 
 pub(super) fn apply(
     target: &mut PlotDescription,

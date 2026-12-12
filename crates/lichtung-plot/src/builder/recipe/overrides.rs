@@ -3075,6 +3075,67 @@ fn decode_facet_cell(item: &Item) -> Result<FacetCell> {
     }
 }
 
+pub(super) fn read_floating_axes(fields: &dyn TableLike) -> Result<Vec<FloatingAxis>> {
+    Ok(fields
+        .get("floating_axes")
+        .map(|it| {
+            array_items(it)?
+                .map(|row| {
+                    let ft = table(
+                        row,
+                        &[
+                            "fixed",
+                            "at",
+                            "name",
+                            "grid",
+                            "extent",
+                            "tick_side",
+                            "label_side",
+                            "options",
+                        ],
+                    )?;
+                    let fixed: AxisRef = field(ft, "fixed", None)?;
+                    let at = num(
+                        ft.get("at")
+                            .ok_or_else(|| invalid("floating_axis missing at"))?,
+                        "at",
+                    )?;
+                    let mut fa = FloatingAxis::at(fixed, at)?;
+                    if let Some(n) = ft.get("name") {
+                        fa.name = Some(String::decode(n, None)?);
+                    }
+                    if let Some(g) = ft.get("grid") {
+                        fa.grid = Some(String::decode(g, None)?);
+                    }
+                    if let Some(ext) = ft.get("extent") {
+                        let (lo, hi) = pair_f64_decode(ext, "extent")?;
+                        fa = fa.extent(lo, hi)?;
+                    }
+                    if let Some(ts) = ft.get("tick_side") {
+                        fa.tick_side = match String::decode(ts, None)?.as_str() {
+                            "positive" => 1,
+                            "negative" => -1,
+                            other => return Err(invalid(format!("unknown tick_side {other:?}"))),
+                        };
+                    }
+                    if let Some(ls) = ft.get("label_side") {
+                        fa.label_side = match String::decode(ls, None)?.as_str() {
+                            "positive" => 1,
+                            "negative" => -1,
+                            other => return Err(invalid(format!("unknown label_side {other:?}"))),
+                        };
+                    }
+                    if let Some(o) = ft.get("options") {
+                        fa.options = decode_axis_options_portable(o)?;
+                    }
+                    Ok(fa)
+                })
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?
+        .unwrap_or_default())
+}
+
 pub(super) type LocalAxisOverride = (ViewTarget, AxisRef, AxisOptions);
 
 pub(super) fn read_local_axis_overrides(fields: &dyn TableLike) -> Result<Vec<LocalAxisOverride>> {
@@ -7672,64 +7733,7 @@ pub(crate) fn read_plot_v04(
         })
         .transpose()?
         .unwrap_or_default();
-    let floating_axes = fields
-        .get("floating_axes")
-        .map(|it| {
-            array_items(it)?
-                .map(|row| {
-                    let ft = table(
-                        row,
-                        &[
-                            "fixed",
-                            "at",
-                            "name",
-                            "grid",
-                            "extent",
-                            "tick_side",
-                            "label_side",
-                            "options",
-                        ],
-                    )?;
-                    let fixed: AxisRef = field(ft, "fixed", None)?;
-                    let at = num(
-                        ft.get("at")
-                            .ok_or_else(|| invalid("floating_axis missing at"))?,
-                        "at",
-                    )?;
-                    let mut fa = FloatingAxis::at(fixed, at)?;
-                    if let Some(n) = ft.get("name") {
-                        fa.name = Some(String::decode(n, None)?);
-                    }
-                    if let Some(g) = ft.get("grid") {
-                        fa.grid = Some(String::decode(g, None)?);
-                    }
-                    if let Some(ext) = ft.get("extent") {
-                        let (lo, hi) = pair_f64_decode(ext, "extent")?;
-                        fa = fa.extent(lo, hi)?;
-                    }
-                    if let Some(ts) = ft.get("tick_side") {
-                        fa.tick_side = match String::decode(ts, None)?.as_str() {
-                            "positive" => 1,
-                            "negative" => -1,
-                            other => return Err(invalid(format!("unknown tick_side {other:?}"))),
-                        };
-                    }
-                    if let Some(ls) = ft.get("label_side") {
-                        fa.label_side = match String::decode(ls, None)?.as_str() {
-                            "positive" => 1,
-                            "negative" => -1,
-                            other => return Err(invalid(format!("unknown label_side {other:?}"))),
-                        };
-                    }
-                    if let Some(o) = ft.get("options") {
-                        fa.options = decode_axis_options_portable(o)?;
-                    }
-                    Ok(fa)
-                })
-                .collect::<Result<Vec<_>>>()
-        })
-        .transpose()?
-        .unwrap_or_default();
+    let floating_axes = read_floating_axes(fields)?;
     let local_axis_overrides = read_local_axis_overrides(fields)?;
     let scale_groups = fields
         .get("scale_groups")

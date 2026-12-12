@@ -1180,6 +1180,142 @@
         }
       ]
     },
+    "AxisTextRole": {
+      "enum": [
+        "label",
+        "explanation",
+        "minor_explanation"
+      ]
+    },
+    "AxisTextStyles": {
+      "items": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "allOf": [
+              {
+                "else": {
+                  "not": {
+                    "required": [
+                      "converted"
+                    ]
+                  }
+                },
+                "if": {
+                  "properties": {
+                    "axis": {
+                      "required": [
+                        "side"
+                      ],
+                      "type": "object"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "axis": {
+                      "required": [
+                        "index"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "converted"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "axis": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "target"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "appearance": {
+            "$ref": "#/$defs/ProseStyle"
+          },
+          "axis": {
+            "$ref": "#/$defs/AxisRef"
+          },
+          "converted": {
+            "$ref": "#/$defs/bool"
+          },
+          "role": {
+            "$ref": "#/$defs/AxisTextRole"
+          },
+          "target": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "each"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "cell": {
+                    "type": "object"
+                  },
+                  "kind": {
+                    "const": "facet"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "cell"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "members"
+                  },
+                  "panels": {
+                    "items": {
+                      "$ref": "#/$defs/PanelPath"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "panels"
+                ],
+                "type": "object"
+              }
+            ]
+          }
+        },
+        "required": [
+          "axis",
+          "role",
+          "appearance"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
     "BarPointLayerDeclarations": {
       "items": {
         "additionalProperties": false,
@@ -6395,6 +6531,21 @@
         }
       ]
     },
+    "ExactTickStyle": {
+      "additionalProperties": false,
+      "properties": {
+        "minor_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
+        },
+        "tick_label": {
+          "$ref": "#/$defs/ProseStyle"
+        }
+      },
+      "required": [
+        "tick_label"
+      ],
+      "type": "object"
+    },
     "ExportRegion": {
       "oneOf": [
         {
@@ -9429,6 +9580,22 @@
         "center",
         "after_sign"
       ]
+    },
+    "NumericAxisStyle": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "$ref": "#/$defs/NumericFormatStyle"
+        },
+        "generation": {
+          "$ref": "#/$defs/TickGeneration"
+        },
+        "minor_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
+        }
+      },
+      "required": [],
+      "type": "object"
     },
     "NumericCompactRule": {
       "additionalProperties": false,
@@ -35292,20 +35459,10 @@
                     "x": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -35324,20 +35481,10 @@
                     "y": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -35456,36 +35603,24 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     },
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -35588,36 +35723,24 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     },
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -35721,36 +35844,24 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     },
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -35853,20 +35964,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -35961,20 +36066,10 @@
                     "x": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -35993,20 +36088,10 @@
                     "y": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -36125,20 +36210,10 @@
                     "x": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -36157,20 +36232,10 @@
                     "y": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -36287,20 +36352,10 @@
                     "x": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -36319,20 +36374,10 @@
                     "y": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -36446,20 +36491,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -36560,20 +36599,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -36667,20 +36700,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -36778,20 +36805,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -36980,20 +37001,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -37087,20 +37102,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -37200,20 +37209,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -37312,20 +37315,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -37419,20 +37416,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -37526,20 +37517,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -37633,20 +37618,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -37743,36 +37722,24 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     },
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -37875,36 +37842,24 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     },
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -38115,20 +38070,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -38233,20 +38182,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -38341,20 +38284,10 @@
                     "x": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -38373,20 +38306,10 @@
                     "y": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -38463,6 +38386,9 @@
       "properties": {
         "axes": {
           "type": "object"
+        },
+        "axis_text": {
+          "$ref": "#/$defs/AxisTextStyles"
         },
         "bar_point_layers": {
           "items": {
@@ -38956,20 +38882,10 @@
                     "x": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -38988,20 +38904,10 @@
                     "y": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -39120,36 +39026,24 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     },
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -39252,36 +39146,24 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     },
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -39385,36 +39267,24 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     },
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -39517,20 +39387,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -39625,20 +39489,10 @@
                     "x": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -39657,20 +39511,10 @@
                     "y": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -39789,20 +39633,10 @@
                     "x": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -39821,20 +39655,10 @@
                     "y": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -39951,20 +39775,10 @@
                     "x": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -39983,20 +39797,10 @@
                     "y": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -40110,20 +39914,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -40224,20 +40022,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -40331,20 +40123,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -40442,20 +40228,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -40644,20 +40424,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -40751,20 +40525,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -40864,20 +40632,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -40976,20 +40738,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -41083,20 +40839,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -41190,20 +40940,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -41297,20 +41041,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -41407,36 +41145,24 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     },
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -41539,36 +41265,24 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     },
                     "y": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -41779,20 +41493,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -41897,20 +41605,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "x": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/NumericAxisStyle"
                         },
-                        "generation": {
-                          "$ref": "#/$defs/TickGeneration"
-                        },
-                        "minor_format": {
-                          "$ref": "#/$defs/NumericFormatStyle"
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         }
-                      },
-                      "required": [],
-                      "type": "object"
+                      ]
                     }
                   },
                   "required": [],
@@ -42005,20 +41707,10 @@
                     "x": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -42037,20 +41729,10 @@
                     "y": {
                       "oneOf": [
                         {
-                          "additionalProperties": false,
-                          "properties": {
-                            "format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            },
-                            "generation": {
-                              "$ref": "#/$defs/TickGeneration"
-                            },
-                            "minor_format": {
-                              "$ref": "#/$defs/NumericFormatStyle"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
+                          "$ref": "#/$defs/NumericAxisStyle"
+                        },
+                        {
+                          "$ref": "#/$defs/ExactTickStyle"
                         },
                         {
                           "additionalProperties": false,
@@ -42127,6 +41809,9 @@
       "properties": {
         "axes": {
           "type": "object"
+        },
+        "axis_text": {
+          "$ref": "#/$defs/AxisTextStyles"
         },
         "bar_point_layers": {
           "items": {

@@ -1085,6 +1085,44 @@ level, break policy and macros. These are not style fields. An actual inline
 change invalidates whole-input markup and its spans; equal local requests
 or changes limited to block style/layout retain the import.
 
+#### Axis text roles
+
+`axes.x.tick_label` and `axes.y.tick_label` are one structured text
+appearance for all nonempty exact labels on that primary axis. Numeric
+and temporal positions, their types, order, reversal, empty slots and
+the receiving label trees stay with the receiver. There is no per-tick
+identity: compare the complete appearances (including absent overrides)
+and reject differences. Never pair labels by position, ordinal or text.
+Omit the request when none carries appearance. Applying a request needs
+at least one nonempty exact label and all such labels must match. An
+all-panel replacement or clear masks the base exact list. Exact appearance
+does not install or reset a major generator, formatter or time policy;
+a numeric minor format can accompany it. The other axis-option tick
+lists remain literal.
+
+`axis_text` addresses existing secondary, floating and panel-local
+AxisOptions text slots. For example, within a Plot style:
+
+```toml
+axis_text = [
+  { axis = { side = "top", index = 0 }, converted = false, role = "label", appearance = { fragments = { math = { underline = true } } } },
+  { axis = { floating = "cut" }, role = "explanation", appearance = { layout = { alignment = "end" } } },
+  { axis = "x", target = { kind = "each" }, role = "label", appearance = { fragments = { plain = { underline = true } } } },
+]
+```
+
+Use the secondary axis's explicit side-relative index and matching
+independent or converted mode, or the floating axis's unique name.
+An unnamed floating axis cannot export a local text appearance. A
+`target` identifies a local override by its original selector, distinct
+from the base axis even for `each`. Within the same selector and axis,
+the last declaration of the requested slot wins, including explicit
+clears. Member order is immaterial. Require a target for primary axes.
+Duplicate requests, missing slots and incompatible roles are errors.
+The roles `label`, `explanation` and `minor_explanation` change only
+the title or the corresponding numeric format's explanation appearance;
+they supply no coordinates, transforms, units or replacement format.
+
 #### Numeric presentation and application
 
 Numeric presentation preserves the receiving literal unit and authored
