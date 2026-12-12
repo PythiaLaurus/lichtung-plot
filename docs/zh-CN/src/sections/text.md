@@ -304,6 +304,40 @@ Rust、ndarray 和 Polars 都可用 `out.text_metrics(&reference)?` 或
 隐藏的标签返回零行，缺失的标签没有放置记录，查询会报错。重挂图层会产生新身份，
 应从接收图重新取得引用。
 
+### 测量分面条、数值说明和单元格标签
+
+两个面板都有单元格 `(C, A)`。选定 `west` 面板，就能测量该面板的分面条、
+局部数值说明“kg” 和这个格子的数值标签。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.elements import ElementRole, MemberKey
+from lichtung_plot.formatting import NumericExplanation
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.text import TextTarget
+
+heat = lp.heatmap(x=["A", "A"], y=["C", "C"], fill=[1., 2.])
+heat.facet_column(["east", "west"]).annotations(True)
+heat.cell_value_format(lp.NumericFormat(explanation=NumericExplanation.text("kg")))
+values = heat.element_ref(parent=heat.element_ref(), role=ElementRole.DATA_LABEL)
+cell = values.member(MemberKey.cell("C", "A"))
+panel = PanelPath.root().facet("west")
+out = heat.size(980, 420).render()
+strip = out.text_metrics(TextTarget.facet_strip(0), panel=panel)
+unit = out.text_metrics(TextTarget.value_explanation(), panel=panel)
+assert out.text_metrics(cell, panel=panel) == out.text_metrics(values.row_slot(1))
+```
+
+单个或合并的分面条用索引 0。网格分开显示行、列分面条时，行用 0，列用 1，
+即使隐藏其一也不改编号。横轴标题用 `TextTarget.axis_title(AxisRef.x())`。
+Rust、ndarray 和 Polars 用 `out.text_metrics_in(&panel, TextTarget::facet_strip(0))?`
+测量分面条。
+
+三角热图即使转置，`MemberKey.cell(row, column)` 仍用原始行列键。
+合并空行在 `MISSING_ROW` 上用 `MemberKey.level(row)`；瀑布图总计在 `DATA_LABEL`
+上用 `level("base")` 和 `level("terminal")`。显著性标记和括号标签在 `SIGNIFICANCE`
+上用 `MemberKey.index([i])`，其中 `i` 是它在 `get_significance()` 中的原始位置。
+
 ### 从右向左读公式
 
 把公式放进从右向左书写的段落，公式内部顺序仍照常。若公式本身也要从右向左读，

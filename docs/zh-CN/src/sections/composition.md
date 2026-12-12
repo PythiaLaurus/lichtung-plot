@@ -329,3 +329,29 @@ ndarray 和 Polars 的 `apply_style` 也遵循这一规则。
 叠加时显式指定的 `key=` 优先于继承的 `series_key`。附层按名称（未命名时按原生槽位）
 和类型匹配，层内的补充点层按声明顺序匹配。图例标题需要对应的映射，
 例如 `point_size_label` 需要目标图已映射 `point_size`。
+
+### 按声明顺序复用面板标注样式
+
+第二条标注获得下划线，仍显示目标图的公式 `k`，位置仍在左下角。
+隐藏的标注也占一个序号。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.text import TextPosition, TextRun, TextTarget
+
+chart = lp.scatter(x=[1, 2], y=[4, 3])
+corner = TextPosition.corner
+accent = lp.Text.runs([TextRun.math("x", underline=True)])
+model = chart.copy().text_annotation(corner("top_left"), "Draft")
+model.text_annotation(corner("top_right"), accent)
+
+plot = chart.copy().text_annotation(corner("bottom_right"), "Final")
+plot.text_annotation(corner("bottom_left"), lp.Text.math("k"))
+plot.apply_style(model.get_recipe().style())
+note = plot.render().text_metrics(TextTarget.panel_annotation(1))
+assert note.visible_bounds is not None
+```
+
+热图按整行缺失的原始行键匹配标注，声明顺序可以不同。瀑布图按 `base` 和
+`terminal` 分别匹配总计名称。接收图需用 `total_labels` 设置这两个名称；
+名称的行内样式不延伸到后面的格式化数值。

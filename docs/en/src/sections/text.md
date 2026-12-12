@@ -356,6 +356,41 @@ supplemental layer itself. A hidden label returns zero lines; a missing
 label has no placement and raises an error. Reattaching a layer creates a
 new identity, so obtain a fresh reference from the receiving plot.
 
+### Measure a facet strip, a value explanation and a cell label
+
+Both panels contain cell `(C, A)`. Select the west panel to measure its
+strip, the local explanation “kg” and the value in that cell.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.elements import ElementRole, MemberKey
+from lichtung_plot.formatting import NumericExplanation
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.text import TextTarget
+
+heat = lp.heatmap(x=["A", "A"], y=["C", "C"], fill=[1., 2.])
+heat.facet_column(["east", "west"]).annotations(True)
+heat.cell_value_format(lp.NumericFormat(explanation=NumericExplanation.text("kg")))
+values = heat.element_ref(parent=heat.element_ref(), role=ElementRole.DATA_LABEL)
+cell = values.member(MemberKey.cell("C", "A"))
+panel = PanelPath.root().facet("west")
+out = heat.size(980, 420).render()
+strip = out.text_metrics(TextTarget.facet_strip(0), panel=panel)
+unit = out.text_metrics(TextTarget.value_explanation(), panel=panel)
+assert out.text_metrics(cell, panel=panel) == out.text_metrics(values.row_slot(1))
+```
+
+A single or combined strip uses index 0. In a split grid, row and column
+use 0 and 1 even if one is hidden. Use `TextTarget.axis_title(AxisRef.x())` for the
+x-axis title. In Rust, ndarray and Polars, use
+`out.text_metrics_in(&panel, TextTarget::facet_strip(0))?`.
+
+Use `MemberKey.cell(row, column)` with the original keys even when a
+triangle is transposed. A merged empty row uses `MemberKey.level(row)`
+on `MISSING_ROW`. Waterfall totals use `level("base")` and `level("terminal")`
+on `DATA_LABEL`. For an attached mark or bracket, use `MemberKey.index([i])`
+on `SIGNIFICANCE`, where `i` is its position in `get_significance()`.
+
 ### Reading a formula from the right
 
 Putting a formula in a right-to-left paragraph leaves its internal order

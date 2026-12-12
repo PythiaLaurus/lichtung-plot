@@ -382,3 +382,30 @@ style. An overlay’s `key=` takes precedence over its inherited `series_key`.
 Match the attachment by name (native slot if unnamed) and kind, and its
 supplemental points by declaration order. Guide titles need the matching
 mapping, such as `point_size` for `point_size_label`.
+
+### Style a panel note by declaration order
+
+The second note gets the underline. It keeps the receiving formula `k`
+and its bottom-left position. Hidden notes still count towards the index.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.text import TextPosition, TextRun, TextTarget
+
+chart = lp.scatter(x=[1, 2], y=[4, 3])
+corner = TextPosition.corner
+accent = lp.Text.runs([TextRun.math("x", underline=True)])
+model = chart.copy().text_annotation(corner("top_left"), "Draft")
+model.text_annotation(corner("top_right"), accent)
+
+plot = chart.copy().text_annotation(corner("bottom_right"), "Final")
+plot.text_annotation(corner("bottom_left"), lp.Text.math("k"))
+plot.apply_style(model.get_recipe().style())
+note = plot.render().text_metrics(TextTarget.panel_annotation(1))
+assert note.visible_bounds is not None
+```
+
+Heatmap notes match by the original key of a fully missing row, even if
+the notes are declared in a different order. Waterfall names match by
+`base` and `terminal`. Set both names on the receiver with `total_labels`;
+inline styling of a name stops before the formatted number.
