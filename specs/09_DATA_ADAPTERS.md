@@ -557,6 +557,11 @@ supports indexing, validity and iteration, including explicit empty Text.
 A captured TextValues can be rebound without parsing. Import failures on
 mixed sequences retain the original slot or row ID and UTF-8 source span.
 
+Both adapters forward `series_key(elements::LayerKey)` and borrow the native
+request through `get_series_key()` only for `kind::SeriesKey` (Scatter and
+ordinary Line). The [whole-series key rules](08_GUIDE_SYSTEM.md#whole-series-keys)
+apply before and after handoff to the native plot.
+
 ## Alpha And Independent Selector Tables
 
 `point_alpha`, `line_alpha`, `fill_alpha` on Rust adapters accept a fixed f64 coefficient,

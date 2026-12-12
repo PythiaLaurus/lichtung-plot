@@ -9,7 +9,7 @@ use crate::{
     },
     data::EstimateStatus,
     elements::{
-        BarPointLayer, GuideSpec, PlotTextAnnotation, PointLayer, Significance,
+        BarPointLayer, GuideSpec, LayerKey, PlotTextAnnotation, PointLayer, Significance,
         SignificanceMarkStyle,
     },
     guides::{GuideTextRole, LegendComposition, LegendPolicy},
@@ -648,6 +648,15 @@ forward!(color_by_sign() => SignedBars);
 forward!(zero_line() => ZeroLine);
 forward!(hide_point_outline() => PointOutline);
 forward!(show_markers(visible: bool) => Markers);
+forward!(series_key(key: LayerKey) => SeriesKey);
+
+impl<K: kind::SeriesKey> PlotAdapter<'_, K> {
+    /// Borrow the whole-series request before guide composition.
+    pub fn get_series_key(&self) -> &LayerKey {
+        self.plot.get_series_key()
+    }
+}
+
 forward!(legend(policy: LegendPolicy) => Legend);
 forward!(legend_composition(composition: LegendComposition) => Legend);
 forward!(raw_overlay(overlay: RawOverlay) => RawOverlay);
