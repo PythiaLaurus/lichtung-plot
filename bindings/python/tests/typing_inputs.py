@@ -12,9 +12,10 @@ from typing import Literal
 
 import pandas as pd
 import polars as pl
+from typing_extensions import assert_type
 
 from lichtung_plot import Canvas, Color, Element, NumericFormat, Text, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter
-from lichtung_plot.coordinates import CalendarUnit, SecondaryAxis, TimeTicks
+from lichtung_plot.coordinates import CalendarUnit, SecondaryAxis, TimeTicks, UnitTransform
 from lichtung_plot.elements import DrawnElement, ElementRef
 from lichtung_plot.formatting import TimeFormat, TimeGranularity
 from lichtung_plot.plots import Beeswarm, Heatmap, LinePath, Matrix
@@ -31,6 +32,11 @@ def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[fl
     plot.x_ticks([("bad", label)])  # type: ignore[list-item]
     plot.y_ticks([(1., 42)])  # type: ignore[list-item]
     plot.y_ticks([[1., "one"]])  # type: ignore[list-item]
+    assert_type(SecondaryAxis.independent("top", label=label).label, Text | None)
+    converted = SecondaryAxis.converted("right", UnitTransform.affine(2., 0.), label=label)
+    assert_type(converted.label, Text | None)
+    plot.floating_axis(fixed="y", at=1., name="cut", label=label)
+    plot.floating_axis(fixed="y", at=1., ticks=[(1., label)])  # type: ignore[list-item]
     SecondaryAxis.independent("top").ticks([(t, label)])  # type: ignore[list-item]
 
 

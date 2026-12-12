@@ -307,3 +307,40 @@ runs too. If two exponents match, the whole edit fails and the target
 keeps its previous appearance. An actual inline change clears the original
 block’s `markup_source` and source spans. Applying the same inline style
 or changing only block layout keeps them.
+
+### Style axis text without moving ticks
+
+Here the same underline reaches the target’s nonempty tick `v` and the
+top title `s`. The empty tick at 2 and the top axis limits stay in place.
+
+```python
+from lichtung_plot import Text, scatter
+from lichtung_plot.coordinates import AxisRef, SecondaryAxis
+from lichtung_plot.text import TextRun
+
+def marked(symbol):
+    return Text.runs([TextRun.math(symbol, underline=True)])
+
+model = scatter(x=[0, 1], y=[2, 3]).x_ticks([(0, marked("a")), (1, marked("b"))])
+model.secondary_axis(SecondaryAxis.independent("top", limits=(0, 1), label=marked("t")))
+
+plot = scatter(x=[2, 4], y=[1, 5]).x_ticks([(2, ""), (4, Text.math("v"))])
+plot.secondary_axis(SecondaryAxis.independent("top", limits=(0, 10), label=Text.math("s")))
+plot.apply_style(model.get_recipe(scope="style"))
+top = plot.get_secondary_axis(AxisRef.secondary("top", 0))
+assert top.label == marked("s") and top.window == (0, 10)
+```
+
+On each primary axis, all nonempty exact labels must share one appearance
+on the source, and each receiving label must have the requested fragment.
+The style keeps the target’s positions, order, reversal and major tick policy.
+The separate tick lists on secondary, floating and local axes take literal
+strings only. Their titles accept strings or `Text`; `SecondaryAxis.label`
+returns `Text` or `None`.
+
+Match a secondary axis by side, index on that side and mode (independent
+or converted), a floating axis by `name`, and an `axis_in` edit by its original
+selector. A numeric explanation keeps its wording and literal unit. To style
+a fragment, supply authored text with `NumericExplanation.text(...)` on the
+receiver. Automatic notes accept block appearance only. These rules also
+apply to ndarray and Polars `apply_style` and to `model.get_recipe().style()`.

@@ -261,3 +261,36 @@ assert power.source == "2" and power.style.color == blue
 每条指定路径在源文字和目标文字中都必须恰好匹配一个片段，未设样式的片段也计入。
 若两个指数都匹配，整次应用失败，目标保留原外观。实际改动内联样式后，整段导入的
 `markup_source` 和原文跨度失效；应用相同的局部样式或仅调整整段布局时仍会保留。
+
+### 复用轴文字外观，保留刻度位置
+
+下例把下划线应用到目标图的非空刻度标签 `v` 和上方次轴标题 `s`。
+位置 2 的空标签和上方次轴的范围都保留。
+
+```python
+from lichtung_plot import Text, scatter
+from lichtung_plot.coordinates import AxisRef, SecondaryAxis
+from lichtung_plot.text import TextRun
+
+def marked(symbol):
+    return Text.runs([TextRun.math(symbol, underline=True)])
+
+model = scatter(x=[0, 1], y=[2, 3]).x_ticks([(0, marked("a")), (1, marked("b"))])
+model.secondary_axis(SecondaryAxis.independent("top", limits=(0, 1), label=marked("t")))
+
+plot = scatter(x=[2, 4], y=[1, 5]).x_ticks([(2, ""), (4, Text.math("v"))])
+plot.secondary_axis(SecondaryAxis.independent("top", limits=(0, 10), label=Text.math("s")))
+plot.apply_style(model.get_recipe(scope="style"))
+top = plot.get_secondary_axis(AxisRef.secondary("top", 0))
+assert top.label == marked("s") and top.window == (0, 10)
+```
+
+每条主轴的非空精确刻度标签在源图上须有相同的外观，目标图的每个非空标签都须能匹配
+指定片段。目标图保留刻度位置、顺序、反向设置和主刻度策略。次轴、浮动轴和局部轴
+各自的刻度列表只接受字面字符串；轴标题可用字符串或 `Text`。
+`SecondaryAxis.label` 返回 `Text` 或 `None`。
+
+次轴按所在侧、该侧内的序号和模式（独立或换算）匹配，浮动轴按 `name` 匹配，
+`axis_in` 按原选择器匹配。数值说明保留目标文字和单位。要给说明中的片段设样式，
+目标端须用 `NumericExplanation.text(...)` 明确提供文字；自动说明只接受整段外观。
+ndarray 和 Polars 的 `apply_style` 以及 `model.get_recipe().style()` 投影遵循相同规则。

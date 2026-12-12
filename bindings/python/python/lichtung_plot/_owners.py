@@ -783,7 +783,7 @@ class Plot(_Handle):
         name: str | None = None,
         grid: str | None = None,
         extent: tuple[float, float] | None = None,
-        label: str | None = None,
+        label: TextInput | None = None,
         format: NumericFormat | None = None,
         visible: bool = True,
         scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,

@@ -3102,7 +3102,7 @@ owner_api! {
         name: Option<String>,
         grid: Option<String>,
         extent: Option<(f64, f64)>,
-        label: Option<String>,
+        label: Option<&Bound<'_, PyAny>>,
         format: Option<&PyNumericFormat>,
         visible: bool,
         scale: Option<&Bound<'_, PyAny>>,

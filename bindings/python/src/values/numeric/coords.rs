@@ -10,7 +10,7 @@ use super::scale::extract_axis_scale;
 use super::{cleared, PyMinorTicks, PyNumericFormat, PyTickGeneration, PyTimeTicks};
 use crate::callbacks::{self, CallbackRoots};
 use crate::native_error;
-use crate::values::PyColor;
+use crate::values::{text_value, PyColor, PyText};
 
 /// Reference to a primary, secondary, or named floating coordinate axis.
 #[pyclass(name = "AxisRef", module = "lichtung_plot.coordinates", frozen)]
@@ -249,7 +249,7 @@ impl PySecondaryAxis {
         py: Python<'_>,
         side: &str,
         transform: &PyUnitTransform,
-        label: Option<String>,
+        label: Option<&Bound<'_, PyAny>>,
         result_unit: Option<String>,
         visible: bool,
     ) -> PyResult<Self> {
@@ -258,7 +258,7 @@ impl PySecondaryAxis {
         let mut axis =
             core::coordinates::SecondaryAxis::converted(side, tr).map_err(native_error)?;
         if let Some(lbl) = label {
-            axis = axis.label(lbl);
+            axis = axis.label(text_value(lbl)?);
         }
         if let Some(unit) = result_unit {
             axis = axis.result_unit(unit);
@@ -279,7 +279,7 @@ impl PySecondaryAxis {
         limits: Option<(f64, f64)>,
         scale: Option<&Bound<'_, PyAny>>,
         reversed: bool,
-        label: Option<String>,
+        label: Option<&Bound<'_, PyAny>>,
         result_unit: Option<String>,
         visible: bool,
     ) -> PyResult<Self> {
@@ -298,7 +298,7 @@ impl PySecondaryAxis {
             axis = axis.reversed(true).map_err(native_error)?;
         }
         if let Some(lbl) = label {
-            axis = axis.label(lbl);
+            axis = axis.label(text_value(lbl)?);
         }
         if let Some(unit) = result_unit {
             axis = axis.result_unit(unit);
@@ -375,13 +375,13 @@ impl PySecondaryAxis {
     }
 
     #[getter]
-    fn label(&self, py: Python<'_>) -> PyResult<Option<String>> {
+    fn label(&self, py: Python<'_>) -> PyResult<Option<PyText>> {
         let (native, _) = self.snapshot(py)?;
         Ok(native
             .get_options()
             .label
-            .as_ref()
-            .map(|t| t.as_str().to_owned()))
+            .clone()
+            .map(|native| PyText { native }))
     }
 
     #[getter]
@@ -991,7 +991,7 @@ pub(crate) fn build_floating_axis(
     name: Option<String>,
     grid: Option<String>,
     extent: Option<(f64, f64)>,
-    label: Option<String>,
+    label: Option<&Bound<'_, PyAny>>,
     format: Option<&PyNumericFormat>,
     visible: bool,
     scale: Option<&Bound<'_, PyAny>>,
@@ -1025,7 +1025,7 @@ pub(crate) fn build_floating_axis(
         axis = axis.extent(lo, hi).map_err(native_error)?;
     }
     if let Some(lbl) = label {
-        axis = axis.label(lbl);
+        axis = axis.label(text_value(lbl)?);
     }
     let mut roots = Vec::new();
     if let Some(fmt) = format {

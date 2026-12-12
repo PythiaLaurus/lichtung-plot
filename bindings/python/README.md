@@ -332,6 +332,12 @@ getters use the starting row or column. Reusable `layout.TextPanel`,
 directly to `panel`, `text_annotation`, `heatmap_null_row_annotation` and
 `total_labels`, respectively.
 
+Use `label=` with a string or `Text` for `SecondaryAxis.independent`,
+`SecondaryAxis.converted` and `plot.floating_axis`. Read `axis.label` as
+`Text | None` on a secondary axis. The separate tick lists on these axes
+and `axis_in` still take literal strings. See “Axis text roles” in
+`specs/09_DATA_ADAPTERS.md` for Style matching.
+
 `Plot.labels(...)` and `Canvas.labels(...)` replace the native presentation policy.
 `Labels.copy_with(aliases=None)` clears aliases; aliases require a sequence of
 pairs, not a mapping.

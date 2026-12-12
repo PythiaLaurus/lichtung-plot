@@ -23,7 +23,30 @@ from lichtung_plot.coordinates import (
 from lichtung_plot.formatting import NumericExplanation
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import ScaleChannel, ScaleRef, SizeScale, WidthScale
-from lichtung_plot.text import TextTarget
+from lichtung_plot.text import TextRun, TextTarget
+
+
+def test_secondary_and_floating_titles_retain_native_text_through_style():
+    title = lp.Text.from_markup("Rate $v$", syntax="mathtext", alt="speed")
+    independent = SecondaryAxis.independent("top", limits=(0., 4.), label=title)
+    assert independent.label == title
+    assert independent.label.markup_source == title.markup_source
+    assert SecondaryAxis.independent("top", label="$v$").label == lp.Text("$v$")
+    assert SecondaryAxis.independent("top").label is None
+
+    accent = lp.Text.runs([TextRun.math("x", underline=True)])
+    transform = UnitTransform.affine(2., 0.)
+    source = (lp.scatter(x=[0, 1], y=[1, 2])
+              .secondary_axis(SecondaryAxis.converted("right", transform, label=accent))
+              .floating_axis(fixed="y", at=1.5, name="cut", label=accent))
+    target = (lp.scatter(x=[2, 3], y=[3, 4]).secondary_axis(independent)
+              .secondary_axis(SecondaryAxis.converted("right", transform, label=title))
+              .floating_axis(fixed="y", at=3.5, name="cut", label=title))
+    target.apply_style(source.get_recipe().style())
+    right = target.get_secondary_axis(AxisRef.secondary("right"))
+    assert right.label == title.replace_run([1], title.parts[1].copy_with(underline=True))
+    assert target.get_secondary_axis(AxisRef.secondary("top")).label == title
+    assert target.render().text_metrics(TextTarget.axis_title(AxisRef.floating("cut"))).visible_bounds
 
 
 def test_secondary_axes_converted_independent_and_owner_formats(tmp_path):

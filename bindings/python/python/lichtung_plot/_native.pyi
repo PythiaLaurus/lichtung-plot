@@ -6964,7 +6964,7 @@ class _PlotOwner:
         name: str | None = None,
         grid: str | None = None,
         extent: tuple[float, float] | None = None,
-        label: str | None = None,
+        label: str | Text | None = None,
         format: NumericFormat | None = None,
         visible: bool = True,
         scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
@@ -7702,7 +7702,7 @@ class SecondaryAxis:
         side: Literal["bottom", "left", "top", "right"],
         transform: UnitTransform,
         *,
-        label: str | None = None,
+        label: str | Text | None = None,
         result_unit: str | None = None,
         visible: bool = True,
     ) -> SecondaryAxis: ...
@@ -7713,7 +7713,7 @@ class SecondaryAxis:
         limits: tuple[float, float] | None = None,
         scale: Literal["linear", "log10", "logit"] | AxisScale | None = None,
         reversed: bool = False,
-        label: str | None = None,
+        label: str | Text | None = None,
         result_unit: str | None = None,
         visible: bool = True,
     ) -> SecondaryAxis: ...
@@ -7723,7 +7723,7 @@ class SecondaryAxis:
     def ticks(self, ticks: Sequence[tuple[_AxisValueInput, str]]) -> SecondaryAxis: ...
     def generation(self, generation: TickGeneration | TimeTicks) -> SecondaryAxis: ...
     @property
-    def label(self) -> str | None: ...
+    def label(self) -> Text | None: ...
     @property
     def window(self) -> tuple[float, float] | None: ...
     @property
