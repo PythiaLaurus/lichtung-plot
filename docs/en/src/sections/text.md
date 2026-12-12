@@ -120,6 +120,11 @@ You can also pass a `Text` to either field of `TextPanel::new`, or to
 two columns uses their combined width. A panel body wraps within its own
 cell. Use `panel.get_body()` to reuse the formula and its styling elsewhere.
 
+For an axis title, pass the label to `x_label`, `y_label` or the secondary
+or floating axis's `label` method. The fraction bar rotates with the digits.
+An axis-wide numeric explanation or date context remains separate from the
+title, even if the title ends with a superscript.
+
 Render once. A preserve-text SVG keeps the numerator and denominator as
 separately positioned text and the bar as a shape. If a tall delimiter needs
 several joined glyphs, preserve-text export reports the token it cannot

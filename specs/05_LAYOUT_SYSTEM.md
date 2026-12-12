@@ -257,6 +257,13 @@ precedes the axis transform without moving the centered block. Intrinsic, child 
 height reuse keys retain the complete request; frozen plans draw without resolving
 source or appearance again.
 
+For secondary and floating axes, resolve panel overrides and inherited titles
+before admitting visible runs. Measure a rich title along its own spine and
+reserve its footprint relative to the adjacent ticks. On a curved spine use
+the local normal at the title and the ticks within its tangential span. Numeric
+explanations and temporal context are separate blocks, outside the title's
+scripts and description. Exact tick coordinates remain owned by the axis.
+
 Guide sections retain shared Text title values. Actual selected source/stack/weight
 enter the census; the extra `0` metric is admitted only for owners consuming a ch
 width preference, not merely because a value is authored Text. Guide title gaps
