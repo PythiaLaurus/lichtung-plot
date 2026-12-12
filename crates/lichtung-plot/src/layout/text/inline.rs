@@ -163,6 +163,7 @@ struct Span {
     end: usize,
     style: Arc<Style>,
     shape: usize,
+    first_piece: usize,
     object: Option<Arc<boxes::Object>>,
 }
 
@@ -185,8 +186,7 @@ impl Prose {
         let mut source = String::new();
         let mut spans = Vec::new();
         for run in text.parts() {
-            boxes::validate(run)?;
-            append(run, &root, &mut source, &mut spans)?;
+            append(run, &root, &mut source, &mut spans, true)?;
         }
         let styles = if spans
             .iter()
@@ -247,11 +247,14 @@ impl Prose {
     }
 }
 
+pub(super) const OBJECT: char = '\u{fffc}';
+
 fn append(
     run: &TextRun,
     parent: &Style,
     source: &mut String,
     spans: &mut Vec<Span>,
+    outer: bool,
 ) -> crate::Result<()> {
     let mut pending = Vec::new();
     reserve_source(&mut pending, 1)?;
@@ -273,17 +276,20 @@ fn append(
                 }
             }
             TextRun::Math(_) | TextRun::Scripts(_) => {
-                // U+FFFC is a neutral, contingent-break object for UAX #9/#14.
-                // The typed span, never this scalar's spelling, selects box layout.
-                reserve_source_string(source, 3)?;
-                source.push('\u{fffc}');
-                let reference = child.math_reference();
-                push(
-                    spans,
-                    source.len(),
-                    Arc::new(reference),
-                    Some(Arc::new(boxes::Object::new(run.clone(), child))),
+                // One neutral U+FFFC per indivisible piece for UAX #14,
+                // one shape span for the entire formula for UAX #9. A line
+                // takes a contiguous subrange before visual reordering.
+                let reference = Arc::new(child.math_reference());
+                let object = Arc::new(boxes::Object::new(run.clone(), child, outer)?);
+                let count = object.pieces();
+                reserve_source_string(
+                    source,
+                    count
+                        .checked_mul(OBJECT.len_utf8())
+                        .ok_or(TextPlanError::SourceTooLong)?,
                 )?;
+                source.extend(std::iter::repeat_n(OBJECT, count));
+                push(spans, source.len(), reference, Some(object))?;
             }
             _ => {
                 reserve_source(&mut pending, run.children().len())?;
@@ -326,6 +332,7 @@ fn push(
         end,
         style,
         shape,
+        first_piece: 0,
         object,
     });
     Ok(())
@@ -371,6 +378,18 @@ impl Styles {
     pub(super) fn object(&self, byte: usize) -> Option<&Arc<boxes::Object>> {
         self.spans[self.index(byte)].object.as_ref()
     }
+    fn piece(&self, byte: usize) -> usize {
+        self.spans[self.index(byte)].first_piece + (byte - self.start(byte)) / OBJECT.len_utf8()
+    }
+    pub(super) fn interval(
+        &self,
+        span: super::TextSourceSpan,
+    ) -> Option<(&boxes::Object, std::ops::Range<usize>)> {
+        let range = span.range();
+        let object = self.object(range.start)?;
+        let start = self.piece(range.start);
+        Some((object, start..start + range.len() / OBJECT.len_utf8()))
+    }
     pub(super) fn style(&self, byte: usize) -> &Arc<Style> {
         &self.spans[self.index(byte)].style
     }
@@ -400,6 +419,9 @@ impl Styles {
                         self.style(at).clone(),
                         self.object(at).cloned(),
                     )?;
+                    if self.object(at).is_some() {
+                        spans.last_mut().expect("retained object").first_piece = self.piece(at);
+                    }
                     at = end;
                 }
             } else {
@@ -463,7 +485,8 @@ impl Pairs {
         styles: Option<&Styles>,
     ) -> Result<Self, TextPlanError> {
         if let Some(styles) = styles {
-            return Self::styled(environment, input.source, styles, true);
+            styles.admit(input.source, environment, None, true)?;
+            return Self::admitted(environment, styles);
         }
         environment.admit_text(input.stack, input.weight.into(), input.source, None)?;
         let mut pairs = Vec::new();
@@ -479,11 +502,9 @@ impl Pairs {
         })
     }
 
-    fn styled(
+    fn admitted(
         environment: &PreparedFontEnvironment,
-        source: &str,
         styles: &Styles,
-        prepare_objects: bool,
     ) -> Result<Self, TextPlanError> {
         let mut pairs = Vec::new();
         let mut indices = Vec::new();
@@ -492,7 +513,6 @@ impl Pairs {
                 .prepared_pair(stack, weight)?
                 .ok_or(TextPlanError::MissingPreparedPair)
         };
-        styles.admit(source, environment, None, prepare_objects)?;
         reserve_source(&mut indices, styles.spans.len())?;
         let mut keys: Vec<&Style> = Vec::new();
         for span in styles.spans.iter() {

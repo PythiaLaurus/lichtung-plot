@@ -1,21 +1,21 @@
-//! Atomic in the containing paragraph, a flat tree of relative placements
-//! inside. Preparation owns face selection and shaping; fit trials only
-//! rescale the same design glyphs and resolve the box constraints.
+//! One isolated paragraph object per selected interval. Each interval
+//! uses the original expression and the same flat box constraints.
 
 use super::super::{
     self as text, FaceIdentity, FontScale, PreparedFontEnvironment, ShapedTextRun, TextInkBounds,
     TextSourceSpan,
 };
 use super::{canonical, Style, TextPlanError, Q};
-use crate::data::source::reserve_source;
 use crate::text::{
     math::{Alphabet, Class, Formula, Grid, Id, Kind, Length, Limits, Overlay},
     FontStyle, MathStyle as Level, TextWeight,
 };
 use crate::{Error, TextRun};
+use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 mod alphabet;
+mod breaks;
 mod metrics;
 mod position;
 mod prepare;
@@ -57,39 +57,13 @@ impl Style {
     }
 }
 
-pub(super) fn validate(run: &TextRun) -> crate::Result<()> {
-    let mut pending = Vec::new();
-    reserve_source(&mut pending, 1)?;
-    pending.push(run);
-    while let Some(run) = pending.pop() {
-        crate::operation::check()?;
-        let TextRun::Math(leaf) = run else {
-            reserve_source(&mut pending, run.children().len())?;
-            pending.extend(run.children().iter().rev());
-            continue;
-        };
-        for node in &leaf.formula()?.nodes {
-            crate::operation::check()?;
-            if !matches!(node.kind, Kind::AllowBreak) {
-                continue;
-            }
-            return Err(Error::Data(
-                format!(
-                    "math explicit break at bytes {:?} is not supported by box layout",
-                    node.span
-                )
-                .into(),
-            ));
-        }
-    }
-    Ok(())
-}
-
 /// The instance belongs to one Prose/operation. Ellipsis views share it.
 pub(in crate::layout::text) struct Object {
     run: TextRun,
     style: Style,
     prepared: OnceLock<Program>,
+    classes: Vec<Option<Class>>,
+    edges: Vec<breaks::Edge>,
 }
 
 impl std::fmt::Debug for Object {
@@ -108,39 +82,87 @@ impl PartialEq for Object {
 impl Eq for Object {}
 
 impl Object {
-    pub(super) fn new(run: TextRun, style: Style) -> Self {
-        Self {
+    pub(super) fn new(run: TextRun, style: Style, outer: bool) -> Result<Self> {
+        let mut classes = Vec::new();
+        let mut edges = Vec::new();
+        if let TextRun::Math(leaf) = &run {
+            let tree = leaf.formula()?;
+            classes = prepare::classify(tree)?;
+            if outer {
+                edges = breaks::edges(
+                    tree,
+                    &classes,
+                    run.get_math_style().unwrap(),
+                    run.get_math_breaks().unwrap(),
+                )?;
+            }
+        }
+        Ok(Self {
             run,
             style,
             prepared: OnceLock::new(),
-        }
+            classes,
+            edges,
+        })
     }
+
+    pub(super) fn pieces(&self) -> usize {
+        self.edges.len() + 1
+    }
+
     pub(super) fn prepare(&self, env: &PreparedFontEnvironment) -> Result<()> {
         if self.prepared.get().is_none() {
-            let program = prepare::compile(env, self)?;
+            let program = prepare::compile(env, self, 0..self.pieces())?;
             self.prepared.get_or_init(|| program);
         }
         Ok(())
     }
     pub(in crate::layout::text) fn place(
         &self,
+        env: &PreparedFontEnvironment,
+        pieces: Range<usize>,
         span: TextSourceSpan,
         bidi_level: u8,
         block: FontScale<'_>,
-        x: &Q,
-        y: &Q,
+        pen: (&Q, &Q),
     ) -> Result<Placed> {
         let program = self
             .prepared
             .get()
             .ok_or(TextPlanError::MissingPreparedPair)?;
-        program.place(span, bidi_level, block, x, y)
+        // Only the selected slice is lowered for a partial line. The
+        // original tree, classes and indexed continuation state are shared.
+        let slice;
+        let selected = if pieces == (0..self.pieces()) {
+            program
+        } else {
+            crate::operation::checkpoint()?;
+            slice = prepare::compile(env, self, pieces.clone())?;
+            &slice
+        };
+        let mut placed = selected.place(span, bidi_level, block, pen.0, pen.1)?;
+        debug_assert_eq!(placed.advances().len(), pieces.len());
+        placed.pieces = pieces;
+        Ok(placed)
+    }
+}
+
+impl Placed {
+    pub(in crate::layout::text) fn advances(&self) -> &[Q] {
+        if self.widths.is_empty() {
+            std::slice::from_ref(&self.advance)
+        } else {
+            &self.widths
+        }
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Placed {
     pub(crate) span: TextSourceSpan,
+    /// Logical interval within the original typed declaration.
+    pub(crate) pieces: Range<usize>,
+    widths: Vec<Q>,
     /// Number of surrounding prose runs preceding the box in visual order.
     pub(crate) before_run: usize,
     pub(crate) bidi_level: u8,
@@ -202,6 +224,7 @@ pub(crate) struct Source {
 }
 
 struct Program {
+    contributions: Vec<breaks::Contribution>,
     order: Vec<usize>,
     nodes: Vec<Node>,
     references: Vec<Reference>,

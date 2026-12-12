@@ -165,7 +165,7 @@ fn set_word(bytes: &mut [u8], offset: usize, value: u16) {
     bytes[offset..offset + 2].copy_from_slice(&value.to_be_bytes());
 }
 
-fn layout_table(features: &[([u8; 4], u16, Vec<u8>)]) -> Vec<u8> {
+pub(super) fn layout_table(features: &[([u8; 4], u16, Vec<u8>)]) -> Vec<u8> {
     let count = u16::try_from(features.len()).unwrap();
     let mut scripts = words(&[1]);
     scripts.extend_from_slice(b"DFLT");

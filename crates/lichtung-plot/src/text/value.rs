@@ -3,7 +3,8 @@
 use super::{
     markup::Markup,
     run::{push, Difference},
-    validate_for, MathStyle, TextAlignment, TextAppearance, TextLayout, TextRun, TextSyntax,
+    validate_for, MathBreaks, MathStyle, TextAlignment, TextAppearance, TextLayout, TextRun,
+    TextSyntax,
 };
 use crate::errors::TextSpan;
 use std::sync::Arc;
@@ -281,6 +282,26 @@ impl Text {
         c.direct_source()
             .or(c.projection.as_deref())
             .expect("every declaration has a source view")
+    }
+
+    /// Set the soft-break policy of every formula in this declaration.
+    #[must_use]
+    pub fn math_breaks(mut self, breaks: MathBreaks) -> Self {
+        if let Some(c) = &mut self.content {
+            let c = Arc::make_mut(c);
+            if TextRun::set_math_breaks(&mut c.parts, breaks) {
+                c.refresh_projection();
+            }
+        }
+        self
+    }
+
+    /// Inspect the soft-break policy of a single formula.
+    pub fn get_math_breaks(&self) -> Option<MathBreaks> {
+        match self.parts() {
+            [one] => one.get_math_breaks(),
+            _ => None,
+        }
     }
 
     /// Set the formula level for the formulas in this declaration.

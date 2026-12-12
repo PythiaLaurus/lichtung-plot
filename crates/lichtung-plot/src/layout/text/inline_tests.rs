@@ -1,5 +1,6 @@
 //! Semantic checks on real shaping, plus the public operation boundary.
 
+mod breaks;
 mod grid;
 mod stretch;
 
@@ -255,11 +256,7 @@ fn syntax_context_and_cancellation_precede_font_work() -> Result<()> {
     ]);
     let err = bad.layout(hidden).measure().unwrap_err().to_string();
     assert!(err.contains("run [1]"), "{err}");
-    assert!(Text::math(r"a\allowbreak b")
-        .measure()
-        .unwrap_err()
-        .to_string()
-        .contains("explicit break"));
+
     let incompatible = Text::runs(vec!["e".into(), painted("\u{301}")]);
     let error = incompatible.measure().unwrap_err().to_string();
     assert!(
@@ -430,10 +427,10 @@ fn standalone_math_and_imported_content_share_metrics() -> Result<()> {
     assert!(
         measured.lines()[0].advance() < Text::new(native.as_str()).measure()?.lines()[0].advance()
     );
-    let result = Text::math(r"x\allowbreak y")
-        .layout(TextLayout::default().overflow(TextOverflow::hide()))
-        .measure();
-    assert!(matches!(result, Err(Error::Data(_))));
+    assert_eq!(
+        Text::math(r"x\allowbreak y").measure()?,
+        Text::math("xy").measure()?
+    );
     Ok(())
 }
 

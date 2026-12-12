@@ -1585,15 +1585,20 @@ fn proposal_prefixes<'a>(
         }
     }
 
-    super::unicode16::reserve(&mut clusters, whole.objects.len())?;
     for object in &whole.objects {
-        clusters.push((
-            object.span.end_byte,
-            whole.runs.len(),
-            0,
-            object.span.start_byte,
-            object.advance.clone().max(ExactRational::ZERO),
-        ));
+        super::unicode16::reserve(&mut clusters, object.advances().len())?;
+        let mut start = object.span.start_byte;
+        for advance in object.advances() {
+            let end = start + u32::try_from(inline::OBJECT.len_utf8()).expect("one scalar");
+            clusters.push((
+                end,
+                whole.runs.len(),
+                0,
+                start,
+                advance.clone().max(ExactRational::ZERO),
+            ));
+            start = end;
+        }
     }
     clusters.sort_unstable_by_key(|&(end, run, glyph, _, _)| (end, run, glyph));
     let mut boundary = 1;
@@ -1883,13 +1888,14 @@ fn prepare_line<'a>(
                 });
             });
             let styles = context.styles.as_ref();
-            if let Some(object) = styles.and_then(|s| s.object(group.span.start_byte as usize)) {
+            if let Some((object, pieces)) = styles.and_then(|s| s.interval(group.span)) {
                 let mut placed = object.place(
+                    environment,
+                    pieces,
                     group.span,
                     levels[bidi_run.start].number(),
                     font_size,
-                    &pen_x,
-                    &pen_y,
+                    (&pen_x, &pen_y),
                 )?;
                 placed.before_run = runs.len();
                 ascent = ascent.max(placed.ascent);

@@ -9,10 +9,27 @@ fn words(values: &[u16]) -> Vec<u8> {
 }
 
 pub(super) fn controlled(target: u16, minimum: u16, extender: u16) -> PreparedFontEnvironment {
+    let tables = math_tables(target, minimum, extender);
+    PreparedFontEnvironment::synthetic_shaping_fonts(vec![shaping_tests::sfnt(tables)])
+}
+
+pub(super) fn ligating_digits() -> PreparedFontEnvironment {
+    let mut tables = math_tables(1200, 100, 6);
+    // All covered scalars map to glyph 1. Two inputs compose to glyph 4.
+    let ligature = words(&[1, 18, 1, 8, 1, 4, 4, 2, 1, 1, 1, 1]);
+    tables.push((
+        *b"GSUB",
+        shaping_tests::layout_table(&[(*b"ccmp", 4, ligature)]),
+    ));
+    PreparedFontEnvironment::synthetic_shaping_fonts(vec![shaping_tests::sfnt(tables)])
+}
+
+fn math_tables(target: u16, minimum: u16, extender: u16) -> Vec<([u8; 4], Vec<u8>)> {
     let bytes = canonical::tests::build_test_font_with_coverage(
         "Math",
         &[
-            '(', ')', '-', '1', '2', '3', '=', '[', ']', 'x', '|', '∑', '√', '⏞', '⏟',
+            '(', ')', '+', '-', '1', '2', '3', '=', '[', ']', 'i', 'n', 's', 'x', '|', 'א', 'ב',
+            '‖', '∑', '−', '√', '⏞', '⏟',
         ],
     );
     let raw = ttf_parser::RawFace::parse(&bytes, 0).unwrap();
@@ -88,7 +105,7 @@ pub(super) fn controlled(target: u16, minimum: u16, extender: u16) -> PreparedFo
         ]));
     }
     tables.push((*b"MATH", math));
-    PreparedFontEnvironment::synthetic_shaping_fonts(vec![shaping_tests::sfnt(tables)])
+    tables
 }
 
 #[test]

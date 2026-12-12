@@ -16,7 +16,7 @@ pub(crate) mod math;
 mod rich_tests;
 mod run;
 mod run_style;
-pub use run::{MathSource, MathStyle, Run, Scripts, TextRun, TextRunKind, TextSyntax};
+pub use run::{MathBreaks, MathSource, MathStyle, Run, Scripts, TextRun, TextRunKind, TextSyntax};
 pub use run_style::{TextRunSize, TextRunStyle};
 pub(crate) mod layout;
 pub(crate) mod value;

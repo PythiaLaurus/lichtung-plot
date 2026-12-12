@@ -44,6 +44,21 @@ impl TextSyntax {
     }
 }
 
+/// Permitted soft breaks within a formula. Internal constructs stay together;
+/// the containing paragraph chooses which opportunities to use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MathBreaks {
+    /// Only explicit outer `\allowbreak` commands.
+    #[default]
+    Explicit,
+    /// Also after outer relations.
+    Relations,
+    /// Also after outer binary operators.
+    Binary,
+    /// Also after both outer relations and binary operators.
+    RelationsAndBinary,
+}
+
 /// Requested mathematical level.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MathStyle {
@@ -141,6 +156,7 @@ pub struct MathSource {
     source: Arc<str>,
     syntax: TextSyntax,
     style: MathStyle,
+    breaks: MathBreaks,
     macros: Macros,
     parsed: Arc<OnceLock<math::Formula>>,
 }
@@ -151,7 +167,7 @@ type Macros = Arc<[(String, String)]>;
 // can populate the cache without changing equality or debug output.
 impl PartialEq for MathSource {
     fn eq(&self, other: &Self) -> bool {
-        self.style == other.style && self.same_formula(other)
+        self.style == other.style && self.breaks == other.breaks && self.same_formula(other)
     }
 }
 
@@ -163,6 +179,7 @@ impl std::fmt::Debug for MathSource {
             .field("source", &self.source)
             .field("syntax", &self.syntax)
             .field("style", &self.style)
+            .field("breaks", &self.breaks)
             .field("macros", &self.macros)
             .finish_non_exhaustive()
     }
@@ -174,6 +191,7 @@ impl MathSource {
             source,
             syntax,
             style: MathStyle::Inline,
+            breaks: MathBreaks::Explicit,
             macros: Arc::default(),
             parsed: Arc::default(),
         }
@@ -571,6 +589,31 @@ impl TextRun {
         Ok(changed)
     }
 
+    /// Set the soft-break policy of all formula leaves in this subtree.
+    #[must_use]
+    pub fn math_breaks(mut self, breaks: MathBreaks) -> Self {
+        Self::set_math_breaks(std::slice::from_mut(&mut self), breaks);
+        self
+    }
+
+    /// Soft-break policy of this formula, absent on non-formula nodes.
+    pub fn get_math_breaks(&self) -> Option<MathBreaks> {
+        match self {
+            Self::Math(run) => Some(run.value.breaks),
+            _ => None,
+        }
+    }
+
+    pub(super) fn set_math_breaks(runs: &mut [Self], breaks: MathBreaks) -> bool {
+        Self::edit_formulas(runs, |leaf| {
+            if leaf.value.breaks == breaks {
+                return false;
+            }
+            Arc::make_mut(&mut leaf.value).breaks = breaks;
+            true
+        })
+    }
+
     /// Set the level of formula leaves in this subtree.
     #[must_use]
     pub fn math_style(mut self, style: MathStyle) -> Self {
@@ -579,6 +622,16 @@ impl TextRun {
     }
 
     pub(super) fn set_math_style(runs: &mut [Self], style: MathStyle) -> bool {
+        Self::edit_formulas(runs, |leaf| {
+            if leaf.value.style == style {
+                return false;
+            }
+            Arc::make_mut(&mut leaf.value).style = style;
+            true
+        })
+    }
+
+    fn edit_formulas(runs: &mut [Self], edit: impl Fn(&mut Run<MathSource>) -> bool) -> bool {
         let mut changed = false;
         let mut pending = vec![runs];
         while let Some(runs) = pending.pop() {
@@ -589,10 +642,7 @@ impl TextRun {
                 pending.push(rest);
             }
             if let Self::Math(leaf) = run {
-                if leaf.value.style != style {
-                    Arc::make_mut(&mut leaf.value).style = style;
-                    changed = true;
-                }
+                changed |= edit(leaf);
             } else {
                 pending.push(run.children_mut());
             }
@@ -685,7 +735,7 @@ impl TextRun {
                     if !a.value.same_formula(&b.value) {
                         return Ok(Difference::Meaning);
                     }
-                    if a.value.style != b.value.style {
+                    if a.value.style != b.value.style || a.value.breaks != b.value.breaks {
                         difference = Difference::Appearance;
                     }
                 }

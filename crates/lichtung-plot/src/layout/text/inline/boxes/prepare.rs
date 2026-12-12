@@ -2,6 +2,7 @@
 //! Every edge points forward. Neither pass uses the call stack for nesting.
 
 use super::super::{self as inline, Pairs, Styles};
+use super::breaks::{Contribution, Edge};
 use super::{
     alphabet, push, script, text, Alphabet, Attachment, Class, Error, Formula, Glyphs, Id, Kind,
     Length, Level, Limits, Node, Object, Op, PreparedFontEnvironment, Program, Reference, Result,
@@ -11,10 +12,10 @@ use super::{
     stretch::{Outline, Role},
     Accent, GridPlan, Symbol,
 };
-use crate::data::source::{reserve_source, reserve_source_string};
+use crate::data::source::reserve_source;
 use crate::font::canonical::{self, ShapingDirection};
 use crate::text::math::{Environment, Pair};
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 use unicode_bidi::ParagraphBidiInfo;
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
@@ -23,10 +24,46 @@ struct Expression<'a> {
     run: &'a TextRun,
     parent: &'a Style,
     classes: &'a [Option<Class>],
+    selection: Range<usize>,
+    edges: &'a [Edge],
 }
+impl Expression<'_> {
+    // A discretionary command has no shaping presence. In particular it
+    // must not turn a single ligature or kerned run into adjacent boxes.
+    fn group_end(
+        &self,
+        items: &[Id],
+        start: usize,
+        level: Level,
+        last: &mut Option<Class>,
+    ) -> Result<usize> {
+        let mut end = start + 1;
+        if mergeable(&self.tree.nodes[items[start]].kind) {
+            for (i, &id) in items.iter().enumerate().skip(end) {
+                crate::operation::check()?;
+                let kind = &self.tree.nodes[id].kind;
+                if matches!(kind, Kind::AllowBreak) {
+                    continue;
+                }
+                if !mergeable(kind) {
+                    break;
+                }
+                let class = self.classes[id].expect("atom");
+                if spacing(*last, class, level) != 0 {
+                    break;
+                }
+                *last = Some(class);
+                end = i + 1;
+            }
+        }
+        Ok(end)
+    }
+}
+
 struct Builder<'a> {
     env: &'a PreparedFontEnvironment,
     program: Program,
+    partial: bool,
     pending: Vec<(usize, Arc<Object>, Level)>,
 }
 
@@ -79,10 +116,16 @@ impl Style {
     }
 }
 
-pub(super) fn compile(env: &PreparedFontEnvironment, object: &Object) -> Result<Program> {
+pub(super) fn compile(
+    env: &PreparedFontEnvironment,
+    object: &Object,
+    pieces: Range<usize>,
+) -> Result<Program> {
     let mut builder = Builder {
         env,
+        partial: pieces != (0..object.pieces()),
         program: Program {
+            contributions: Vec::new(),
             nodes: Vec::new(),
             order: Vec::new(),
             references: Vec::new(),
@@ -90,10 +133,10 @@ pub(super) fn compile(env: &PreparedFontEnvironment, object: &Object) -> Result<
         pending: Vec::new(),
     };
     let root = builder.alloc(0, Arc::new(object.style.clone()), Level::Inline, false)?;
-    builder.object(root, object, Level::Inline)?;
+    builder.object(root, object, Level::Inline, pieces)?;
     while let Some((index, nested, level)) = builder.pending.pop() {
         crate::operation::check()?;
-        builder.object(index, &nested, level)?;
+        builder.object(index, &nested, level, 0..1)?;
     }
     builder.program.order = paint_order(&builder.program.nodes)?;
     Ok(builder.program)
@@ -141,7 +184,13 @@ impl Builder<'_> {
         Ok(index)
     }
 
-    fn object(&mut self, index: usize, object: &Object, inherited: Level) -> Result<()> {
+    fn object(
+        &mut self,
+        index: usize,
+        object: &Object,
+        inherited: Level,
+        pieces: Range<usize>,
+    ) -> Result<()> {
         let reference = self.reference(&object.style)?;
         self.program.nodes[index].reference = reference;
         let style = object.style.undisplaced();
@@ -161,7 +210,29 @@ impl Builder<'_> {
             } else {
                 level
             };
-            return self.formula(body, run, leaf.formula()?, &parent, level, reference);
+            let tree = leaf.formula()?;
+            let first = pieces.start.checked_sub(1).map(|i| object.edges[i]);
+            let end = object.edges.get(pieces.end - 1).map_or_else(
+                || match &tree.nodes[tree.root].kind {
+                    Kind::Row(items) => items.len(),
+                    _ => 0,
+                },
+                |e| e.item,
+            );
+            let expression = Expression {
+                tree,
+                run,
+                parent: &parent,
+                classes: &object.classes,
+                selection: first.map_or(0, |e| e.item)..end,
+                edges: &object.edges[pieces.start..pieces.end - 1],
+            };
+            return self.formula(
+                body,
+                &expression,
+                first.map_or(level, |e| e.level),
+                reference,
+            );
         }
         let mut child = |run: &TextRun, level| -> Result<usize> {
             let mut parent = style.clone();
@@ -179,7 +250,7 @@ impl Builder<'_> {
                 pairs: Vec::new(),
             };
             let mut spans = Vec::new();
-            inline::append(run, &parent, &mut source.display, &mut spans)?;
+            inline::append(run, &parent, &mut source.display, &mut spans, false)?;
             let root = Arc::new(parent);
             let styles = Styles::new(root.clone(), spans, &source.display)?;
             let at = self.alloc(reference, root, level, false)?;
@@ -209,19 +280,13 @@ impl Builder<'_> {
     fn formula(
         &mut self,
         root: usize,
-        run: &TextRun,
-        tree: &Formula,
-        parent: &Style,
+        expression: &Expression<'_>,
         level: Level,
         reference: usize,
     ) -> Result<()> {
-        let classes = classify(tree)?;
-        let expression = Expression {
-            tree,
-            run,
-            parent,
-            classes: &classes,
-        };
+        let Expression {
+            tree, run, parent, ..
+        } = *expression;
         let mut work = Vec::new();
         push(
             &mut work,
@@ -299,7 +364,7 @@ impl Builder<'_> {
                     cells: start..self.program.nodes.len(),
                 })
             } else {
-                self.expression_node(inner, id, ctx, &expression, &mut work)?
+                self.expression_node(inner, id, ctx, expression, &mut work)?
             };
         }
         Ok(())
@@ -356,7 +421,7 @@ impl Builder<'_> {
             Ok(index)
         };
         Ok(match kind {
-            Kind::Row(items) => self.row(at, items, ctx, expression, work)?,
+            Kind::Row(items) => self.row(at, items, ctx, expression, work, id == tree.root)?,
             Kind::Alphabet { alphabet, body } => Op::Shift(schedule(
                 *body,
                 Context {
@@ -444,6 +509,7 @@ impl Builder<'_> {
         mut ctx: Context,
         expression: &Expression<'_>,
         work: &mut Vec<(usize, Id, Context)>,
+        outer: bool,
     ) -> Result<Op> {
         let reference = self.program.nodes[at].reference;
         let Expression {
@@ -451,12 +517,32 @@ impl Builder<'_> {
             run,
             parent,
             classes,
+            ..
         } = *expression;
+        let offset = if outer { expression.selection.start } else { 0 };
+        let items = if outer {
+            &items[expression.selection.clone()]
+        } else {
+            items
+        };
+        let cuts = if outer { expression.edges } else { &[] };
+        let mut piece = 0;
         let mut row = Vec::new();
         let mut previous = None;
         let mut start = 0;
         while start < items.len() {
+            crate::operation::check()?;
             let next = items[start];
+            if matches!(tree.nodes[next].kind, Kind::AllowBreak) {
+                start += 1;
+                continue;
+            }
+            while cuts
+                .get(piece)
+                .is_some_and(|edge| edge.item <= offset + start)
+            {
+                piece += 1;
+            }
             if let Kind::Style(level) = tree.nodes[next].kind {
                 ctx.level = level;
                 start += 1;
@@ -469,28 +555,38 @@ impl Builder<'_> {
                 if gap != 0 {
                     let space = self.alloc(reference, style.clone(), ctx.level, false)?;
                     self.program.nodes[space].op = Op::Space(Length::Mu(f64::from(gap)));
+                    if !cuts.is_empty() {
+                        push(
+                            &mut self.program.contributions,
+                            Contribution {
+                                slot: space,
+                                piece,
+                                inside: Vec::new(),
+                            },
+                        )?;
+                    }
                     push(&mut row, space)?;
                 }
                 previous = Some(class);
             }
-            let mut end = start + 1;
-            let mut last = previous;
-            if mergeable(&tree.nodes[next].kind) {
-                while end < items.len() && mergeable(&tree.nodes[items[end]].kind) {
-                    let class = classes[items[end]].expect("atom");
-                    if spacing(last, class, ctx.level) != 0 {
-                        break;
-                    }
-                    last = Some(class);
-                    end += 1;
-                }
-            }
-            previous = last;
+            let end = expression.group_end(items, start, ctx.level, &mut previous)?;
             let index = self.alloc(reference, style, ctx.level, ctx.cramped)?;
             if end > start + 1 {
                 self.atoms(index, run, tree, &items[start..end], ctx)?;
             } else {
                 push(work, (index, next, ctx))?;
+            }
+            if !cuts.is_empty() {
+                let mut contribution = Contribution {
+                    slot: index,
+                    piece,
+                    inside: Vec::new(),
+                };
+                while let Some(edge) = cuts.get(piece).filter(|edge| edge.item < offset + end) {
+                    push(&mut contribution.inside, edge.right)?;
+                    piece += 1;
+                }
+                push(&mut self.program.contributions, contribution)?;
             }
             push(&mut row, index)?;
             start = end;
@@ -526,7 +622,9 @@ impl Builder<'_> {
         for &id in items {
             crate::operation::check()?;
             let Kind::Atom { text, class } = &tree.nodes[id].kind else {
-                unreachable!()
+                // Explicit opportunities are transparent to shaping.
+                debug_assert!(matches!(tree.nodes[id].kind, Kind::AllowBreak));
+                continue;
             };
             prose = *class == Class::Text;
             let mut base_style: Option<Arc<Style>> = None;
@@ -544,7 +642,10 @@ impl Builder<'_> {
                     (c, style)
                 };
                 push(&mut source.atoms, (source.display.len(), id, byte))?;
-                reserve_source_string(&mut source.display, c.len_utf8())?;
+                source
+                    .display
+                    .try_reserve(c.len_utf8())
+                    .map_err(|_| TextPlanError::Allocation("math atom display"))?;
                 source.display.push(c);
                 inline::push(&mut spans, source.display.len(), style, None)?;
             }
@@ -571,7 +672,13 @@ impl Builder<'_> {
             .into());
         }
         let span = TextSourceSpan::new(0, value.len())?;
-        let pairs = Pairs::styled(self.env, value, styles, false)?;
+        // Admission stores source strings. All units in a candidate
+        // already belong to the full formula; retaining every trial
+        // substring would cost quadratic space for shrinking views.
+        if !self.partial {
+            styles.admit(value, self.env, None, false)?;
+        }
+        let pairs = Pairs::admitted(self.env, styles)?;
         if value.is_empty() {
             self.program.nodes[at].op =
                 Op::Empty(self.env.face_metrics(pairs.at(Some(styles), 0).primary)?);
@@ -751,17 +858,18 @@ fn mergeable(kind: &Kind) -> bool {
     )
 }
 
-fn classify(tree: &Formula) -> Result<Vec<Option<Class>>> {
+pub(super) fn classify(tree: &Formula) -> Result<Vec<Option<Class>>> {
     let mut classes = Vec::new();
     reserve_source(&mut classes, tree.nodes.len())?;
     for node in &tree.nodes {
+        crate::operation::check()?;
         classes.push(match &node.kind {
             Kind::Atom { class, .. } => Some(*class),
             Kind::Scripts { base, .. }
             | Kind::UnderOver { base, .. }
             | Kind::Alphabet { body: base, .. } => classes[*base],
             Kind::Middle(Some(_)) => Some(Class::Relation),
-            Kind::Middle(None) | Kind::Space(_) | Kind::Style(_) => None,
+            Kind::Middle(None) | Kind::Space(_) | Kind::Style(_) | Kind::AllowBreak => None,
             _ => Some(Class::Ordinary),
         });
     }

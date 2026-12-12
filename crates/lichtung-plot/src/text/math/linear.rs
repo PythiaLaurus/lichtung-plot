@@ -45,7 +45,15 @@ impl Formula {
             } => wrap(work, "phantom(", *body)?,
             Kind::Scripts { base, left, right } => {
                 pair(work, *right, "_(", "^(")?;
-                if matches!(&self.nodes[*base].kind, Kind::Row(items) if items.len() > 1) {
+                let compound = match &self.nodes[*base].kind {
+                    Kind::Row(items) => items
+                        .iter()
+                        .filter(|&&id| !matches!(self.nodes[id].kind, Kind::AllowBreak))
+                        .nth(1)
+                        .is_some(),
+                    _ => false,
+                };
+                if compound {
                     wrap(work, "(", *base)?;
                 } else {
                     push(work, Node(*base))?;

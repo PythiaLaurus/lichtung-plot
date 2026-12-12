@@ -326,10 +326,60 @@ impl Layout<'_> {
         Ok(size)
     }
 
+    // Proposal and middle-ellipsis weights use the actual unbroken pen.
+    // Assign an inseparable cluster once, to the piece carrying its base.
+    // Re-shaping at a selected endpoint can change this estimate, so the
+    // paragraph planner still measures each candidate line exactly.
+    fn piece_widths(&self) -> Result<Vec<Q>> {
+        let mut widths = Vec::new();
+        for part in &self.program.contributions {
+            crate::operation::check()?;
+            let count = part.piece + part.inside.len() + 1;
+            while widths.len() < count {
+                push(&mut widths, Q::ZERO)?;
+            }
+            if part.inside.is_empty() {
+                widths[part.piece] = add(&widths[part.piece], &self.slots[part.slot].size.width)?;
+                continue;
+            }
+            // Only a native explicit cut can fall inside merged atoms.
+            // These atom IDs increase in the parser's postorder arena.
+            let Op::Row(leaves) = &self.program.nodes[part.slot].op else {
+                unreachable!("merged atoms")
+            };
+            for &index in leaves {
+                let node = &self.program.nodes[index];
+                let Op::Glyphs(g) = &node.op else {
+                    unreachable!("atom glyphs")
+                };
+                let scale = node.style.scale(self.block);
+                for glyph in &g.shaped.glyphs[g.range.clone()] {
+                    crate::operation::check()?;
+                    let byte = g.group.span.start_byte as usize + glyph.cluster as usize;
+                    let at = g
+                        .source
+                        .atoms
+                        .partition_point(|&(start, _, _)| start <= byte);
+                    let id = g.source.atoms[at - 1].1;
+                    let piece = part.piece + part.inside.partition_point(|&right| right <= id);
+                    let advance = text::scale_design(
+                        glyph.x_advance.into(),
+                        scale,
+                        g.shaped.metrics.units_per_em,
+                    )?;
+                    widths[piece] = add(&widths[piece], &advance)?;
+                }
+            }
+        }
+        Ok(widths)
+    }
+
     fn finish(mut self, span: TextSourceSpan, bidi_level: u8, x: &Q, y: &Q) -> Result<Placed> {
         let root = &self.slots[0].size;
         let mut placed = Placed {
             span,
+            pieces: 0..1,
+            widths: self.piece_widths()?,
             before_run: 0,
             bidi_level,
             advance: root.width.clone(),
