@@ -205,6 +205,11 @@ with an exact paint. An unkeyed primary uses accent slot 0, first layer slot 1;
 a categorically mapped primary uses no accent slot, first layer slot 0. Extension
 does not cycle.
 
+For `labels_at`, explicit `PointLabels` color and alpha take precedence over
+the corresponding layer defaults without changing marker or guide paint.
+An individual Text layout takes precedence over the group layout, which in
+turn takes precedence over the layer's label layout.
+
 PointLayer consumes `color(value)`, `alpha(value)` and `radius(value)` edits.
 Its const readers `get_color()`, `get_alpha()` and `get_radius()` preserve optional
 request presence. Radius and alpha coefficients validate immediately; color/alpha edits remain

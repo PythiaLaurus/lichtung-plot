@@ -145,7 +145,7 @@ markers suppresses that inert hue contribution.
 Only ordinary Line admits PointLayer. Each appended layer owns a nonempty
 independent aligned numeric x/y dataset, not necessarily aligned with primary
 data. Layers retain append order over primary bands/lines/markers and reject
-generic faceting. Optional per-point label strings and one layer guide label are
+generic faceting. Optional per-point labels and one layer guide label are
 different content. BarPointLayer uses exact prepared category/series centers.
 Exact paint, alpha, radius, accent and label-position ownership are specified in
 [visual properties](04_VISUAL_PROPERTY_OWNERSHIP.md).
@@ -404,6 +404,14 @@ the bound text. Select and extract labels by the same original row slots and
 IDs as their points, with each layer owning its own records. Neither a
 label nor its style contributes a legend entry.
 
+`PointLayer::labels_at(values, PointLabels)` binds to the supplemental
+layer's own x/y rows, even when the primary line has a different length or
+order. It shares a single slot with `labels(CategoryValues)`; the last call
+wins. The latter keeps its literal display and original category readback.
+With `labels_at`, nulls suppress only their labels, and `get_point_labels`
+returns the bound options. Reading and reattaching the whole layer preserves
+the original column and local edits under a fresh layer identity.
+
 PointLayer legend_label accepts Text. Its source tree identifies the layer
 independently of block style and layout. For literal categorical names,
 aliases/humanization replace only the display source, retaining exact style/layout.
@@ -411,8 +419,8 @@ Literal-series text stays verbatim; authored runs, markup and formulas keep thei
 own content. Content replacement preserves instructions.
 Duplicate identities require equal complete displayed Text and full mark keys,
 including before a Shared guide's font census. Line alignment defaults to Start
-inside the existing left-positioned guide entry; point annotation columns stay
-CategoryValues with their independent paint role.
+inside the existing left-positioned guide entry. Replacing point labels does
+not change the guide entry.
 
 ### Guides
 
