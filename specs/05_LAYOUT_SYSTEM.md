@@ -378,6 +378,22 @@ raise. Account for overhangs in bars and wide decorations. A short accent
 uses the actual glyph's attachment where available. These glyphs and rules
 participate in measurement and elision with their owner.
 
+A matrix, alignment environment or explicit stack of formula rows occupies
+one object on the surrounding line. Preserve authored empty cells and their
+source positions. An omitted tail has no extra nodes; a declared `alignedat`
+pair count limits input and does not create empty columns. An `array` column
+specification, in contrast, establishes physical columns and rule positions.
+
+For each trial, take the maximum advance in each column, align each cell
+within that width, and give each row one baseline using its maximum ascent
+and descent. An alignment pair meets its neighbor at a common column
+boundary. Never pad the data with space glyphs. Center a matrix on the math
+axis and size its fences for the whole stack. Compact matrices and
+`substack` use script size unless already in a smaller style. Keep the
+actual cell origins and advances, and draw each requested separator as a
+distinct rule spanning the rows. Only ruled arrays require separator
+thickness.
+
 ### Controls And Legal Endpoints
 
 Mandatory separators/bidi controls affect algorithms without standalone painted
