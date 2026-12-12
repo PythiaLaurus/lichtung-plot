@@ -92,6 +92,17 @@ Shared 色标标题要求完整 Text 请求相等，包括显式重置。
 显式断点。一元负号不会产生自动断点，分式内部和矩阵格内也不会拆行。
 `NoSoftWrap` 会禁用所有可选断点。
 
+### 从右向左读公式
+
+把公式放进从右向左书写的段落，公式内部顺序仍照常。若公式本身也要从右向左读，
+用 `Text::math("12<345").math_direction(MathDirection::RightToLeft)`，Python
+写作 `Text.math("12<345", math_direction="right_to_left")`。此时从左边看是
+`345>12`，数字内部次序不变，`semantic_text()` 仍读出 `12<345`。导入
+Presentation MathML 时也可以在根元素写 `<math dir="rtl">`。
+
+此时数学后标排在基字左侧，矩阵第一列排在最右侧，行仍从上到下。
+根式需要字体提供能向左接横线的根号字形，缺少时测量会报告缺失的构件。
+
 ### 参照、锚点与局部适配
 
 PlotTextAnnotation::new 将注释放到角落；`at` 接收类型化的 Data／Panel／Figure 参照。

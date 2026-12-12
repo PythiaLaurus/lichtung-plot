@@ -107,6 +107,21 @@ These options also honor explicit breaks. A unary minus creates no break;
 fractions and matrix cells stay together. `NoSoftWrap` disables
 all optional breaks.
 
+### Reading a formula from the right
+
+Putting a formula in a right-to-left paragraph leaves its internal order
+unchanged. To read the formula itself from the right, use
+`Text::math("12<345").math_direction(MathDirection::RightToLeft)` or
+`Text.math("12<345", math_direction="right_to_left")` in Python.
+The visual order from the left is `345>12`. The numbers keep their digit
+order, and `semantic_text()` still reads `12<345`. Presentation MathML
+can specify the same direction on the root with `<math dir="rtl">`.
+
+Trailing mathematical scripts now appear on the left, and the first matrix
+column is on the right. Rows still run from top to bottom. A square root
+needs a font with a right-to-left radical that joins the bar on its left.
+If the font lacks that glyph, measurement reports the missing construction.
+
 ### References, anchors and local adaptation
 
 PlotTextAnnotation::new anchors to a corner. `at` instead accepts typed

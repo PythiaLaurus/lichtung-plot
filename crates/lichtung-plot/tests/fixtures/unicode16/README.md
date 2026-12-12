@@ -73,6 +73,7 @@ notice is Copyright 2024 Unicode, Inc.; see the retained ReadMe and
 | General category and emoji, including shaping | unicode-properties 0.1.3 | 16.0.0 |
 | Shaping combining classes | unicode-ccc 0.4.0 | 16.0.0 |
 | Shaping bidi mirroring | unicode-bidi-mirroring 0.4.0 | 16.0.0 |
+| Mirrored math operators and delimiters | Symmetric pairs from unicode-bidi-mirroring 0.4.0 | 16.0.0 |
 | Shaping normalization | rustybuzz 0.20.1 internal unicode_norm.rs | 16.0.0 |
 | Family-name NFC and NFKC_CF | Generated project tables | 16.0.0 |
 | Default UAX #14 | Generated project tables | 16.0.0 |
@@ -88,6 +89,13 @@ unicode-properties 0.1.4 contains Unicode 17 despite the compatible package
 version; the direct =0.1.3 constraint prevents rustybuzz resolving it again.
 The ccc and mirroring constraints pin those same resolved tables, not substitute
 test implementations.
+
+For explicit right-to-left math, `src/layout/text/inline/boxes/mirror.rs`
+uses both directions of each of the 214 scalar pairs in the locked
+mirroring crate. Its second column is not sorted, so a reverse binary
+search can miss a partner. The math regression compares the forward entries
+across all Unicode scalars and verifies each inverse. This is a check
+against the pinned dependency, independent of the UCD archive inputs above.
 
 unicode-ident belongs to host proc-macro parsing, not rendered text, and is
 excluded from the target-runtime closure. The renderer does not use Rust's host

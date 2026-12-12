@@ -269,6 +269,13 @@ the explicit ones. Use `copy_with(math_breaks="relations")` to change the
 policy without rewriting the formula. A width limit lets the paragraph
 choose among these breaks; `wrapping="no_soft_wrap"` disables them.
 
+`TextLayout(direction="right_to_left")` sets the paragraph direction.
+Formulas default to `"left_to_right"` even in that paragraph. Set
+`Text.math("12<345", math_direction="right_to_left")` to display `345>12`
+in left-to-right visual order while keeping `12<345` as the logical reading.
+`TextRun.math` takes the same option. A right-to-left radical requires an
+installed math font with that directional glyph.
+
 `text.TextMetrics` and its tuple of `text.TextLineMetrics` are immutable.
 They describe the selected lines after wrapping, fitting and abbreviation,
 before placement, rotation or clipping. Coordinates are CSS pixels from the
