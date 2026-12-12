@@ -1,5 +1,6 @@
 //! Extract logical data requirements from actual immutable source captures.
 
+use std::{cell::RefCell, rc::Rc};
 use toml_edit::{InlineTable, Value};
 
 use crate::{
@@ -14,10 +15,15 @@ use super::{
     RecipeWarning,
 };
 
-pub(crate) struct Capture {
+#[derive(Default)]
+struct Namespace {
     groups: Vec<Group>,
     names: Vec<String>,
     explicit_names: Vec<(String, String)>,
+}
+
+pub(crate) struct Capture {
+    namespace: Rc<RefCell<Namespace>>,
     prefix: String,
     table_base: Option<String>,
     collection: Option<DataSourceInfo>,
@@ -179,10 +185,18 @@ impl Capture {
 
     pub(crate) fn new() -> Self {
         Self {
-            groups: Vec::new(),
-            names: Vec::new(),
-            explicit_names: Vec::new(),
+            namespace: Rc::default(),
             prefix: String::new(),
+            table_base: None,
+            collection: None,
+            warnings: Vec::new(),
+        }
+    }
+
+    pub(super) fn text_owner(&self) -> Self {
+        Self {
+            namespace: self.namespace.clone(),
+            prefix: self.prefix.clone(),
             table_base: None,
             collection: None,
             warnings: Vec::new(),
@@ -216,11 +230,12 @@ impl Capture {
         let base = format!("{}{base}", self.prefix);
         let mut name = base.clone();
         let mut ordinal = 2;
-        while self.names.contains(&name) {
+        let mut namespace = self.namespace.borrow_mut();
+        while namespace.names.contains(&name) {
             name = format!("{base}_{ordinal}");
             ordinal += 1;
         }
-        self.names.push(name.clone());
+        namespace.names.push(name.clone());
         name
     }
 
@@ -230,7 +245,7 @@ impl Capture {
             // A capture that needed its own group should keep its other
             // compatible fields there, before considering older snapshots.
             for same_batch in [true, false] {
-                'groups: for group in self.groups.iter_mut().rev() {
+                'groups: for group in self.namespace.borrow_mut().groups.iter_mut().rev() {
                     if group.owner != self.prefix
                         && !source.binding_name().is_some_and(|name| {
                             group.sources.iter().any(|previous| {
@@ -266,10 +281,12 @@ impl Capture {
                 .to_owned();
             let name = self.name(&base);
             if let Some(explicit) = source.binding_name() {
-                self.explicit_names
+                self.namespace
+                    .borrow_mut()
+                    .explicit_names
                     .push((name.clone(), explicit.to_owned()));
             }
-            self.groups.push(Group {
+            self.namespace.borrow_mut().groups.push(Group {
                 name: name.clone(),
                 owner: self.prefix.clone(),
                 sources: vec![capture],
@@ -817,18 +834,20 @@ impl Capture {
 
     pub(crate) fn final_names(&self) -> Vec<(String, String)> {
         use std::collections::{HashMap, HashSet};
+        let namespace = self.namespace.borrow();
         let mut counts = HashMap::new();
-        for (_, name) in &self.explicit_names {
+        for (_, name) in &namespace.explicit_names {
             *counts.entry(name.as_str()).or_insert(0_usize) += 1;
         }
-        let preferred: HashMap<_, _> = self
+        let preferred: HashMap<_, _> = namespace
             .explicit_names
             .iter()
             .filter(|(_, name)| counts[name.as_str()] == 1)
             .map(|(provisional, name)| (provisional.as_str(), name.as_str()))
             .collect();
         let mut used: HashSet<String> = preferred.values().map(|name| (*name).to_owned()).collect();
-        self.names
+        namespace
+            .names
             .iter()
             .map(|current| {
                 let assigned = if let Some(name) = preferred.get(current.as_str()) {
@@ -849,7 +868,7 @@ impl Capture {
 
     pub(crate) fn bindings(&self) -> toml_edit::Table {
         let mut table = toml_edit::Table::new();
-        for name in &self.names {
+        for name in &self.namespace.borrow().names {
             table.insert(name, toml_edit::Item::Table(toml_edit::Table::new()));
         }
         table

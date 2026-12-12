@@ -95,7 +95,7 @@ pub struct Run<T> {
 // would prevent callers from moving those payloads out.
 #[derive(Clone)]
 struct Payload<T> {
-    value: Option<T>,
+    value: OnceLock<T>,
     release: fn(T),
 }
 
@@ -118,13 +118,13 @@ impl<T> Deref for Payload<T> {
     type Target = T;
 
     fn deref(&self) -> &T {
-        self.value.as_ref().expect("live run payload")
+        self.value.get().expect("live run payload")
     }
 }
 
 impl<T> DerefMut for Payload<T> {
     fn deref_mut(&mut self) -> &mut T {
-        self.value.as_mut().expect("live run payload")
+        self.value.get_mut().expect("live run payload")
     }
 }
 
@@ -138,7 +138,10 @@ impl<T: Eq> Eq for Payload<T> {}
 
 impl<T: fmt::Debug> fmt::Debug for Payload<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.deref().fmt(f)
+        match self.value.get() {
+            Some(value) => value.fmt(f),
+            None => f.write_str("<pending>"),
+        }
     }
 }
 
@@ -152,7 +155,7 @@ impl<T> Run<T> {
     fn new(value: T, release: fn(T)) -> Self {
         Self {
             value: Arc::new(Payload {
-                value: Some(value),
+                value: OnceLock::from(value),
                 release,
             }),
             attributes: Attributes::default(),
@@ -406,10 +409,32 @@ impl TextRun {
     /// Borrow the authored external formula, if present.
     pub fn get_formula(&self) -> Option<&crate::FormulaBox> {
         if let Self::Formula(run) = self {
-            Some(&run.value)
+            run.value.value.get()
         } else {
             None
         }
+    }
+
+    // A recipe blueprint owns this slot until its input is adopted. Cloning
+    // the run shares just the cell, not a provisional image or invented size.
+    pub(crate) fn pending_formula() -> Self {
+        Self::Formula(Run {
+            value: Arc::new(Payload {
+                value: OnceLock::new(),
+                release: drop,
+            }),
+            attributes: Attributes::default(),
+        })
+    }
+
+    pub(crate) fn supply_formula(&self, value: crate::FormulaBox) -> Result<()> {
+        let Self::Formula(run) = self else {
+            unreachable!("formula declaration")
+        };
+        run.value
+            .value
+            .set(value)
+            .map_err(|_| Error::Data("duplicate FormulaBox resolution".into()))
     }
 
     pub(super) fn import_formula(source: &str, syntax: TextSyntax) -> Result<Self> {
@@ -796,8 +821,12 @@ impl TextRun {
                 (Self::Plain(a), Self::Plain(b)) if a.value != b.value => {
                     return Ok(Difference::Meaning)
                 }
-                (Self::Formula(a), Self::Formula(b)) if a.value != b.value => {
-                    if !a.value.asset().same_asset(b.value.asset()) {
+                (Self::Formula(_), Self::Formula(_)) if a.get_formula() != b.get_formula() => {
+                    if !a
+                        .get_formula()
+                        .zip(b.get_formula())
+                        .is_some_and(|(a, b)| a.asset().same_asset(b.asset()))
+                    {
                         return Ok(Difference::Meaning);
                     }
                     difference = Difference::Appearance;

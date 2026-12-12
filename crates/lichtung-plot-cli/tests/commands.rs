@@ -47,6 +47,37 @@ fn fixture(directory: &Path, name: &str, contents: impl AsRef<[u8]>) -> std::pat
 }
 
 #[test]
+fn formula_assets_are_local_to_the_recipe_and_required_by_check_and_run() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let recipe = fixture(
+        root,
+        "formula.toml",
+        r#"
+recipe_version="0.5.0"
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+title={runs=[{formula={asset="equation.svg",baseline=8},alt="equation"}]}
+[output]
+action="image"
+image="result.svg"
+"#,
+    );
+    let result = fixture(root, "result.svg", "old output");
+    for action in ["check", "run"] {
+        failure(&[action, path(&recipe)], "plot.title.runs[0].formula");
+    }
+    assert_eq!(std::fs::read(&result).unwrap(), b"old output");
+    fixture(root, "equation.svg", br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="10"><rect width="22" height="9" fill="#19aadd"/></svg>"##);
+    assert!(success(&["check", path(&recipe)]).is_empty());
+    assert!(success(&["run", path(&recipe)]).is_empty());
+    let svg = std::fs::read_to_string(result).unwrap();
+    assert!(svg.contains("data:image/svg+xml") && svg.contains(r#"aria-label="equation""#));
+}
+
+#[test]
 fn command_templates_and_checks_use_the_actual_native_modes() {
     assert_eq!(
         success(&["template", "forest"]),

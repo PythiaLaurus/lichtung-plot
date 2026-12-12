@@ -267,9 +267,9 @@ keeps any readable siblings and marks the group `data-missing-semantics`
 instead of inventing text. Preserving native text leaves the graphic an image.
 
 Full Plot and Canvas prose uses the [structured Text grammar](09_DATA_ADAPTERS.md#full-text-declarations)
-to preserve that distinction through capture and reconstruction. Recipe
-capture rejects a `FormulaBox` explicitly until the grammar can bind its asset
-and metrics; a projected string is not a serialization of this node.
+to preserve that distinction through capture and reconstruction. A
+`formula` run carries a local asset and the producer's sizing declaration
+or names a complete `FormulaBox` input. Its description belongs to the run.
 
 `replace_run` addresses actual children by zero-based index. Paired scripts
 enumerate base, left lower, left upper, right lower and right upper, skipping

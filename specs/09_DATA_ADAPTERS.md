@@ -884,7 +884,7 @@ its remaining descriptions and independent formula sources. Never store
 the block string projection, historical spans or a second tree alongside
 the import. Preserve CRLF and backslashes through TOML escaping.
 
-Each ordered run has one of `plain`, `math`, `span` (an array), `subscript`,
+Each ordered run has one of `plain`, `math`, `formula`, `span` (an array), `subscript`,
 `superscript` (one child each) or `scripts`. The latter requires `base`
 and admits named `left_subscript`, `left_superscript`, `subscript` and
 `superscript` children. A child string abbreviates a plain run; an array
@@ -903,6 +903,39 @@ A native formula body is a string and accepts
 a local `macros` table. An independent MathML leaf uses
 `math={syntax="mathml",source="..."}`; preserve overrides to the XML's
 initial level and direction. Validate all formulas even under an alt.
+
+`formula` is an already typeset graphic. It is a run, never a fifth Text
+root kind. For example, in a document declaring `[bindings.equation]`:
+
+```toml
+title = { runs = [
+  { formula = { asset = "label.svg", baseline = 12 }, alt = "rate" },
+  { formula = { asset = "ratio.svg", width = 18, baseline = 7 } },
+  { formula = { asset = "term.png", advance = 31, ascent = 11, descent = 4, viewport = { left = -5, top = -10, width = 20, height = 12 } } },
+  { formula = { binding = "equation" }, alt = "change", style = { offset = [1, 0] } },
+] }
+```
+
+Use CSS pixels. Measure `baseline` down from the image top within its
+height. Use reliable intrinsic dimensions, or supply one positive `width`
+or `height` and infer the other from the aspect ratio (required for a
+viewBox alone). Alternatively, give all three nonnegative pen metrics
+and a positive viewport relative to the baseline pen, x right and y down.
+Preserve the sizing choice, including bearings and tail space.
+
+Read and relocate local paths under the same rules as other image assets.
+Reading a recipe, saving it elsewhere and projecting Style require no
+graphic. Check and build adopt the actual local asset or input. Neither
+path accepts a command, preamble or typesetting program.
+
+A named input takes one complete native `FormulaBox`, optionally selected
+by `key` or `index`. In Rust use `recipe.build_with([("equation", &box_)])?`
+or supply it alongside other inputs through `Bindings`. The box supplies
+both image and geometry. Keep the role's `alt` and local style on the run.
+Re-extract the actual binding and selector; an unbound pathless image
+creates a required box input without a fabricated path or embedded bytes.
+An ordinary replacement of a run or Text keeps only the new value's
+descriptions.
 
 The TOML parser limits simultaneously open arrays and inline tables
 (80 with the current `toml_edit`). Read the actual spelling without a
@@ -1087,11 +1120,13 @@ title = { fragments = { "scripts.superscript.math" = { color = "#18508C" } } }
 ```
 
 Each quoted key is a complete structural path from this Text's root, ending
-at an actual `plain`, `math`, `span`, `subscript`, `superscript` or `scripts`
+at an actual `plain`, `math`, `formula`, `span`, `subscript`, `superscript` or `scripts`
 run. Descend through a span or unary script by appending the child's kind.
 For paired `scripts`, insert the actual slot name (`base`, `left_subscript`,
 `left_superscript`, `subscript` or `superscript`) before the child's kind.
 The example styles a superscript formula even if other script slots differ.
+The distinct `formula` role can style a graphic without transferring its
+asset, input name, dimensions or description.
 The path is a single key; it adds no nested TOML container per ancestor.
 
 Capture only explicit local `TextRunStyle` requests. A referenced path must

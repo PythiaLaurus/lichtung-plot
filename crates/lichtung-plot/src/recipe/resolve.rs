@@ -336,6 +336,11 @@ impl<'a> Resolver<'a> {
                         Some(super::declaration::BindingValueType::Rgba8) => {
                             self.fetch_rgba8_file(file, current)?
                         }
+                        Some(super::BindingValueType::FormulaBox) => {
+                            return Err(invalid(
+                                "a FormulaBox binding requires an in-memory box; use asset and metrics for a file",
+                            ))
+                        }
                         Some(_) => {
                             return Err(invalid(
                                 "native and frozen content require an actual in-memory snapshot",
@@ -412,6 +417,17 @@ impl<'a> Resolver<'a> {
         let path = super::source::expand_path(path, self.base)?;
         crate::composition::ImageAsset::from_path(&path)
             .map_err(|error| error.with_input_path(&path))
+    }
+
+    pub(crate) fn formula_box(&mut self, reference: &DataReference) -> Result<crate::FormulaBox> {
+        let (object, source) = self.fetch(
+            &reference.binding,
+            Some(super::BindingValueType::FormulaBox),
+        )?;
+        let selection = object.select(&reference.selector)?;
+        let mut value = selection.value.formula_value()?;
+        value.origin = Some(selection.info(&source, &reference.binding, &reference.selector)?);
+        Ok(value)
     }
 
     pub(crate) fn content(

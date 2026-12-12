@@ -145,16 +145,18 @@ impl Recipe {
     fn project_style_root(&self) -> Result<Self> {
         let registry = super::resolve::Registry::read(self.document.get("bindings"))?;
         let document = self.expanded_document(&registry)?;
-        let (root, value) = if let Some(plot) = document.get("plot") {
-            (
-                "plot",
-                crate::builder::recipe::style::project(plot, None, true)?,
-            )
-        } else if let Some(canvas) = document.get("canvas") {
-            ("canvas", crate::canvas::style::project(canvas, None, true)?)
-        } else {
-            return Err(invalid("recipe has no native Plot or Canvas style root"));
-        };
+        let (root, value) = super::boxes::ReadScope::project(|| {
+            if let Some(plot) = document.get("plot") {
+                Ok((
+                    "plot",
+                    crate::builder::recipe::style::project(plot, None, true)?,
+                ))
+            } else if let Some(canvas) = document.get("canvas") {
+                Ok(("canvas", crate::canvas::style::project(canvas, None, true)?))
+            } else {
+                Err(invalid("recipe has no native Plot or Canvas style root"))
+            }
+        })?;
         Self::from_capture(root, value, super::capture::Capture::new())
     }
 
@@ -186,7 +188,9 @@ impl Recipe {
                 invalid("selected panel has no independently declared Plot style")
             })?;
             let parent = effective_theme(canvas, None)?;
-            let value = crate::builder::recipe::style::project(plot, Some(&parent), true)?;
+            let value = super::boxes::ReadScope::project(|| {
+                crate::builder::recipe::style::project(plot, Some(&parent), true)
+            })?;
             Self::from_capture("plot", value, super::capture::Capture::new())
         })
     }

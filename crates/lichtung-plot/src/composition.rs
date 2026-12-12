@@ -5,7 +5,7 @@ mod composite;
 mod fixed;
 mod formula;
 pub use formula::FormulaBox;
-pub(crate) use formula::PreparedImage;
+pub(crate) use formula::{FormulaSizing, PreparedImage};
 mod ink;
 mod placement;
 mod plan;

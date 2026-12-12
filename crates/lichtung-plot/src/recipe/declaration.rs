@@ -41,6 +41,8 @@ pub enum BindingValueType {
     Rgba8,
     /// A sealed image asset.
     Asset,
+    /// A sealed inline graphic with independent pen metrics.
+    FormulaBox,
     /// An existing frozen native output.
     Frozen,
     /// An editable native content snapshot.

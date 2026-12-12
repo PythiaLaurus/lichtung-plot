@@ -416,6 +416,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
 type ConfigurePlot = Box<dyn FnOnce(&mut PlotDescription, &mut Resolver<'_>) -> Result<()>>;
 
 pub(crate) struct Blueprint {
+    formulas: crate::recipe::boxes::Formulas,
     kind: PlotKind,
     rectangular: bool,
     binding: Option<String>,
@@ -441,6 +442,7 @@ impl Blueprint {
         fallback: Option<&str>,
         requirements: &mut Vec<BindingRequirement>,
     ) -> Result<Self> {
+        let formulas = crate::recipe::boxes::ReadScope::begin();
         let group = Group::new(
             item,
             &grammar::names(CONFIG_FIELDS),
@@ -743,6 +745,7 @@ impl Blueprint {
             },
         );
         Ok(Self {
+            formulas: formulas.finish(item, path, requirements)?,
             kind,
             rectangular,
             binding,
@@ -757,6 +760,7 @@ impl Blueprint {
     }
 
     pub(crate) fn build_description(self, resolver: &mut Resolver<'_>) -> Result<PlotDescription> {
+        self.formulas.resolve(resolver)?;
         resolver.begin_plot();
         let mut description = PlotDescription::new((self.input)(resolver)?, self.kind);
         (self.configure)(&mut description, resolver)?;
@@ -1409,11 +1413,22 @@ impl PlotDescription {
         self.capture_recipe_body(context, path, false)
     }
 
+    fn capture_recipe_body(
+        &self,
+        context: &mut Capture,
+        path: &str,
+        key_from_overlay: bool,
+    ) -> Result<Value> {
+        crate::recipe::boxes::capture(context, |context| {
+            self.capture_fields(context, path, key_from_overlay)
+        })
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "explicit portable fields of one native plot owner"
     )]
-    fn capture_recipe_body(
+    fn capture_fields(
         &self,
         context: &mut Capture,
         path: &str,

@@ -171,6 +171,7 @@ pub struct BindingObject<'a>(Rc<Object<'a>>);
 enum Object<'a> {
     Column(Column),
     Content(crate::composition::CompositionSource),
+    FormulaBox(crate::FormulaBox),
     Rgba8 {
         width: usize,
         height: usize,
@@ -563,6 +564,32 @@ impl<const N: usize> BindingInput for &[crate::data::EstimateStatus; N] {
     }
 }
 
+impl BindingInput for crate::FormulaBox {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(BindingObject::formula_box(self.clone()))
+    }
+}
+
+impl BindingInput for &crate::FormulaBox {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(BindingObject::formula_box((*self).clone()))
+    }
+}
+
+impl BindingObject<'_> {
+    /// Supply an already measured, sealed inline graphic.
+    pub fn formula_box(value: crate::FormulaBox) -> Self {
+        Self(Rc::new(Object::FormulaBox(value)))
+    }
+
+    pub(super) fn formula_value(&self) -> Result<crate::FormulaBox> {
+        match self.object()? {
+            Object::FormulaBox(value) => Ok(value.clone()),
+            _ => Err(invalid("expected a FormulaBox with its own pen metrics")),
+        }
+    }
+}
+
 macro_rules! content_inputs{
     ($($ty:ty),+)=>{$(
         impl BindingInput for &$ty{
@@ -857,7 +884,7 @@ impl<'a> BindingObject<'a> {
             Object::Column(column) => Ok(vec![column.len()]),
             Object::Rgba8 { width, height, .. } => Ok(vec![*height, *width, 4]),
             Object::Table { rows, fields } => Ok(vec![*rows, fields.len()]),
-            Object::Members(_) | Object::Content(_) => Ok(Vec::new()),
+            Object::Members(_) | Object::Content(_) | Object::FormulaBox(_) => Ok(Vec::new()),
             Object::Sequence { rows, .. } => Ok(vec![*rows]),
             Object::Deferred { .. } => unreachable!("resolved input"),
         }

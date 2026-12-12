@@ -2,6 +2,7 @@
 
 use crate::{
     recipe::{
+        boxes,
         codec::{array_items, field, invalid, table_checked, Codec},
         schema::{self as grammar, Schema},
     },
@@ -30,6 +31,7 @@ const ROOT: &[grammar::Field] = &[
 const RUN: &[grammar::Field] = &[
     grammar::optional::<String>("plain"),
     formula::MATH,
+    grammar::custom("formula", false, boxes::schema),
     grammar::custom("span", false, runs_schema),
     grammar::custom("subscript", false, run_schema),
     grammar::custom("superscript", false, run_schema),
@@ -49,6 +51,7 @@ const ROOT_KINDS: &[&str] = &["plain", "math", "markup", "runs"];
 const RUN_KINDS: &[&str] = &[
     "plain",
     "math",
+    "formula",
     "span",
     "subscript",
     "superscript",
@@ -147,11 +150,6 @@ impl Text {
         let mut pending = vec![self.parts().iter()];
         while let Some(siblings) = pending.last_mut() {
             if let Some(run) = siblings.next() {
-                if matches!(run, TextRun::Formula(_)) {
-                    return Err(invalid(format!(
-                        "{role}: recipes do not support FormulaBox assets"
-                    )));
-                }
                 if !run.children().is_empty() {
                     if pending.len() == crate::recipe::TOML_INLINE_LIMIT {
                         return Err(invalid(format!(
@@ -288,7 +286,9 @@ fn encode_run(run: &TextRun) -> Value {
         TextRun::Plain(_) => {
             fields.insert("plain", run.get_source().expect("literal source").into());
         }
-        TextRun::Formula(_) => unreachable!("validated recipe text"),
+        TextRun::Formula(_) => {
+            fields.insert("formula", boxes::encode(run));
+        }
         TextRun::Math(_) => formula::encode(run, &mut fields),
         TextRun::Span(_) => {
             fields.insert("span", encode_runs(run.children()));
@@ -340,6 +340,7 @@ fn decode_run(item: &Item) -> Result<TextRun> {
     let mut run = match kind {
         Some("plain") => TextRun::from(field::<String>(fields, "plain", None)?),
         Some("math") => formula::decode(&item["math"], fields)?,
+        Some("formula") => boxes::decode(&item["formula"]).map_err(|e| e.with_prefix("formula"))?,
         Some("span") => TextRun::span(decode_runs(&item["span"])?),
         Some("subscript") => TextRun::Subscript(decode_run(&item["subscript"])?.into()),
         Some("superscript") => TextRun::Superscript(decode_run(&item["superscript"])?.into()),

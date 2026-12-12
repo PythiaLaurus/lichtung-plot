@@ -85,7 +85,7 @@ const FIELDS: &[grammar::Field] = &[
         let slots = grammar::names(SCRIPTS);
         let mut map = grammar::dictionary(ctx.reference::<TextRunStyle>());
         map["propertyNames"] = serde_json::json!({
-            "pattern": format!(r"^((span|subscript|superscript|scripts\.({}))\.)*(plain|math|span|scripts|subscript|superscript)$", slots.join("|"))
+            "pattern": format!(r"^((span|subscript|superscript|scripts\.({}))\.)*(plain|math|formula|span|scripts|subscript|superscript)$", slots.join("|"))
         });
         map
     }),
@@ -95,7 +95,7 @@ fn valid_role(path: &str) -> bool {
     let mut steps = path.split('.').peekable();
     while let Some(step) = steps.next() {
         match step {
-            "plain" | "math" => return steps.peek().is_none(),
+            "plain" | "math" | "formula" => return steps.peek().is_none(),
             "span" | "subscript" | "superscript" => {}
             "scripts" if steps.peek().is_none() => return true,
             "scripts" => {
@@ -142,9 +142,7 @@ fn visit(
         }
         role.push_str(match run {
             TextRun::Plain(_) => "plain",
-            TextRun::Formula(_) => {
-                return Err(invalid("style recipes do not support FormulaBox assets"))
-            }
+            TextRun::Formula(_) => "formula",
             TextRun::Math(_) => "math",
             TextRun::Span(_) => "span",
             TextRun::Subscript(_) => "subscript",

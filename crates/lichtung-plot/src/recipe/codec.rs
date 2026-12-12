@@ -200,26 +200,13 @@ impl<T: Codec> Codec for Vec<T> {
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let mut values = Vec::new();
-        if let Some(array) = item.as_array() {
-            crate::data::source::reserve_source(&mut values, array.len())?;
-            for (index, value) in array.iter().enumerate() {
-                crate::operation::check()?;
-                values.push(
-                    T::decode(&Item::Value(value.clone()), None)
-                        .map_err(|error| error.with_prefix(&format!("[{index}]")))?,
-                );
-            }
-        } else if let Some(array) = item.as_array_of_tables() {
-            crate::data::source::reserve_source(&mut values, array.len())?;
-            for (index, value) in array.iter().enumerate() {
-                crate::operation::check()?;
-                values.push(
-                    T::decode(&Item::Table(value.clone()), None)
-                        .map_err(|error| error.with_prefix(&format!("[{index}]")))?,
-                );
-            }
-        } else {
-            return Err(invalid("expected an ordered array"));
+        let entries = array_items(item)?;
+        crate::data::source::reserve_source(&mut values, entries.len())?;
+        for (index, entry) in entries.enumerate() {
+            crate::operation::check()?;
+            values.push(
+                T::decode(entry, None).map_err(|error| error.with_prefix(&format!("[{index}]")))?,
+            );
         }
         Ok(values)
     }

@@ -8,11 +8,22 @@ use crate::{Error, Result};
 /// All dimensions are CSS pixels. The asset is captured, never a path to reopen.
 #[derive(Debug, Clone)]
 pub struct FormulaBox {
+    pub(crate) sizing: FormulaSizing,
+    pub(crate) origin: Option<crate::data::DataSourceInfo>,
     asset: ImageAsset,
     advance: f64,
     ascent: f64,
     descent: f64,
     viewport: Rect,
+}
+
+/// Keep the producer's sizing request independently of the resulting rectangle.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FormulaSizing {
+    Intrinsic,
+    Width,
+    Height,
+    Metrics,
 }
 
 impl PartialEq for FormulaBox {
@@ -38,34 +49,51 @@ impl FormulaBox {
                     .into(),
             )
         })?;
-        Self::sized(asset, baseline, size)
+        Self::sized(asset, baseline, size, FormulaSizing::Intrinsic)
     }
 
     /// Set the width and infer the height from the asset's aspect ratio.
     pub fn from_asset_with_width(asset: ImageAsset, baseline: f64, width: f64) -> Result<Self> {
         let ratio = asset.aspect_ratio().ok_or_else(missing_ratio)?;
-        Self::sized(asset, baseline, (width, width / ratio))
+        Self::sized(
+            asset,
+            baseline,
+            (width, width / ratio),
+            FormulaSizing::Width,
+        )
     }
 
     /// Set the height and infer the width from the asset's aspect ratio.
     pub fn from_asset_with_height(asset: ImageAsset, baseline: f64, height: f64) -> Result<Self> {
         let ratio = asset.aspect_ratio().ok_or_else(missing_ratio)?;
-        Self::sized(asset, baseline, (height * ratio, height))
+        Self::sized(
+            asset,
+            baseline,
+            (height * ratio, height),
+            FormulaSizing::Height,
+        )
     }
 
-    fn sized(asset: ImageAsset, baseline: f64, (width, height): (f64, f64)) -> Result<Self> {
+    fn sized(
+        asset: ImageAsset,
+        baseline: f64,
+        (width, height): (f64, f64),
+        sizing: FormulaSizing,
+    ) -> Result<Self> {
         if !(0.0..=height).contains(&baseline) {
             return Err(Error::Data(
                 "FormulaBox baseline must lie within the image height".into(),
             ));
         }
-        Self::with_metrics(
+        let mut value = Self::with_metrics(
             asset,
             width,
             baseline,
             height - baseline,
             Rect::new(0., -baseline, width, height)?,
-        )
+        )?;
+        value.sizing = sizing;
+        Ok(value)
     }
 
     /// Use explicit nonnegative pen metrics and a positive image viewport.
@@ -78,6 +106,24 @@ impl FormulaBox {
         descent: f64,
         viewport: Rect,
     ) -> Result<Self> {
+        Self::validate_metrics(advance, ascent, descent, viewport)?;
+        Ok(Self {
+            sizing: FormulaSizing::Metrics,
+            origin: None,
+            asset,
+            advance,
+            ascent,
+            descent,
+            viewport,
+        })
+    }
+
+    pub(crate) fn validate_metrics(
+        advance: f64,
+        ascent: f64,
+        descent: f64,
+        viewport: Rect,
+    ) -> Result<()> {
         if [advance, ascent, descent]
             .iter()
             .any(|&v| !v.is_finite() || v < 0.)
@@ -103,13 +149,7 @@ impl FormulaBox {
                 "FormulaBox requires a positive representable image viewport".into(),
             ));
         }
-        Ok(Self {
-            asset,
-            advance,
-            ascent,
-            descent,
-            viewport,
-        })
+        Ok(())
     }
 
     /// Captured static image.

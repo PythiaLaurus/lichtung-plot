@@ -7852,6 +7852,172 @@
       "required": [],
       "type": "object"
     },
+    "FormulaBox": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "width"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "height"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "width"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "height"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "asset": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "baseline": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "height": {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            "width": {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "asset",
+            "baseline"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "advance": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "ascent": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "asset": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "descent": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "viewport": {
+              "$ref": "#/$defs/Rect",
+              "allOf": [
+                {
+                  "properties": {
+                    "height": {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    },
+                    "width": {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "required": [
+            "asset",
+            "advance",
+            "ascent",
+            "descent",
+            "viewport"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "key"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "index"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "key"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "index"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "binding": {
+              "$ref": "#/$defs/String"
+            },
+            "index": {
+              "$ref": "#/$defs/isize"
+            },
+            "key": {
+              "$ref": "#/$defs/RawKey"
+            }
+          },
+          "required": [
+            "binding"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "GamutPolicy": {
       "enum": [
         "reduce_chroma",
@@ -43285,7 +43451,7 @@
             "$ref": "#/$defs/TextRunStyle"
           },
           "propertyNames": {
-            "pattern": "^((span|subscript|superscript|scripts\\.(base|left_subscript|left_superscript|subscript|superscript))\\.)*(plain|math|span|scripts|subscript|superscript)$"
+            "pattern": "^((span|subscript|superscript|scripts\\.(base|left_subscript|left_superscript|subscript|superscript))\\.)*(plain|math|formula|span|scripts|subscript|superscript)$"
           },
           "type": "object"
         },
@@ -46013,6 +46179,11 @@
                 },
                 {
                   "required": [
+                    "formula"
+                  ]
+                },
+                {
+                  "required": [
                     "span"
                   ]
                 },
@@ -46040,6 +46211,9 @@
             },
             "display": {
               "$ref": "#/$defs/bool"
+            },
+            "formula": {
+              "$ref": "#/$defs/FormulaBox"
             },
             "macros": {
               "additionalProperties": {

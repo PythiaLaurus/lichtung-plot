@@ -3,6 +3,7 @@
 
 mod address;
 mod bindings;
+pub(crate) mod boxes;
 pub(crate) mod capture;
 pub(crate) mod codec;
 pub(crate) mod collection;

@@ -298,7 +298,7 @@ pub(crate) struct DrawnSourceBlueprint {
 pub(crate) enum SupplyContent {
     Plot(Box<Blueprint>),
     Canvas(Box<crate::canvas::recipe::Blueprint>),
-    Text(crate::layout::TextPanel),
+    Text(crate::layout::TextPanel, crate::recipe::boxes::Formulas),
     Asset(PathBuf),
     Bound(BindingRequirement),
     Drawn(DrawnSourceBlueprint),
@@ -307,7 +307,7 @@ pub(crate) enum SupplyContent {
 impl SupplyContent {
     pub(crate) fn permits_native_layout(&self) -> bool {
         match self {
-            Self::Plot(_) | Self::Canvas(_) | Self::Text(_) => true,
+            Self::Plot(_) | Self::Canvas(_) | Self::Text(..) => true,
             Self::Bound(binding) => binding.value_type() == BindingValueType::Native,
             Self::Asset(_) | Self::Drawn(_) => false,
         }
@@ -335,7 +335,10 @@ impl SupplyContent {
                 None,
             )),
             Self::Canvas(canvas) => Ok(canvas.build(resolver)?.into()),
-            Self::Text(text) => Ok(text.into()),
+            Self::Text(text, formulas) => {
+                formulas.resolve(resolver)?;
+                Ok(text.into())
+            }
             Self::Asset(path) => Ok(resolver.asset_path(&path)?.into()),
             Self::Bound(binding) => binding.content(resolver),
             Self::Drawn(spec) => {
@@ -542,8 +545,12 @@ pub(crate) fn read_content(
         }
         "canvas" => Err(invalid("nested Canvas grid panels are not available")),
         "text" => {
+            let formulas = crate::recipe::boxes::ReadScope::begin();
             let text = crate::layout::TextPanel::decode(item, None)?;
-            Ok(SupplyContent::Text(text))
+            Ok(SupplyContent::Text(
+                text,
+                formulas.finish(item, &field, requirements)?,
+            ))
         }
         "asset" if item.is_str() => {
             let path = PathBuf::from(item.as_str().expect("local path"));
@@ -603,7 +610,10 @@ pub(crate) fn capture_content(
         }
         Source::Text(text) => {
             text.validate_recipe_text()?;
-            fields.insert("text", text.encode());
+            fields.insert(
+                "text",
+                crate::recipe::boxes::capture(context, |_| Ok(text.encode()))?,
+            );
         }
         Source::Fixed(source) => capture_fixed(source, fields, context)?,
         Source::Drawn(_) => {

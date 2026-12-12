@@ -68,13 +68,8 @@ fn dimensions_and_edits_use_the_asset_not_the_empty_projection() -> Result<()> {
     let changed = styled.replace_run([0, 0], other)?;
     assert_ne!(wrapped, changed);
     assert!(changed.get_alt_text().is_none() && changed.parts()[0].get_alt_text().is_none());
-    assert!(scatter()
-        .title(changed)
-        .get_recipe()
-        .err()
-        .unwrap()
-        .to_string()
-        .contains("FormulaBox"));
+    let recipe = scatter().title(changed).get_recipe()?;
+    assert!(recipe.bindings().iter().any(|b| b.name() == "formula"));
     Ok(())
 }
 

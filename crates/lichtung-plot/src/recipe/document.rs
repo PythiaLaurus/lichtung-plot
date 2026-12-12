@@ -737,7 +737,33 @@ fn rebase_canvas_assets(item: &mut Item, base: &Path) -> Result<()> {
     Ok(())
 }
 
+// Recipes have already been validated. Visit run trees in the authored
+// document (including unused definitions), without expanding use sites,
+// interpreting strings, or treating names in binding dictionaries as runs.
+fn rebase_formula_assets(item: &mut Item, base: &Path, in_runs: bool) -> Result<()> {
+    crate::operation::check()?;
+    if let Some(fields) = item.as_table_like_mut() {
+        if in_runs {
+            if let Some(asset) = fields.get_mut("formula").and_then(|f| f.get_mut("asset")) {
+                rebase_asset_string(asset, base)?;
+                return Ok(());
+            }
+        }
+        for (key, child) in fields.iter_mut() {
+            let runs = in_runs
+                || (key.get() == "runs" && (child.is_array() || child.is_array_of_tables()));
+            rebase_formula_assets(child, base, runs)?;
+        }
+    } else if item.is_array() || item.is_array_of_tables() {
+        for index in 0..array_count(item)? {
+            rebase_formula_assets(&mut item[index], base, in_runs)?;
+        }
+    }
+    Ok(())
+}
+
 fn rebase_document_assets(document: &mut DocumentMut, base: &Path) -> Result<()> {
+    rebase_formula_assets(document.as_item_mut(), base, false)?;
     if let Some(output) = document.get_mut("output") {
         super::run::rebase_output(output, base)?;
     }

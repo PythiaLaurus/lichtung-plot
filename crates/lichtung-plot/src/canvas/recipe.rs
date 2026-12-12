@@ -93,6 +93,7 @@ struct PanelBuild {
 }
 
 pub(crate) struct Blueprint {
+    formulas: crate::recipe::boxes::Formulas,
     canvas: Canvas,
     panels: Vec<PanelBuild>,
     floating: Vec<crate::composition::recipe::SupplyPlacement>,
@@ -267,6 +268,7 @@ impl Blueprint {
         fallback: Option<&str>,
         requirements: &mut Vec<BindingRequirement>,
     ) -> Result<Self> {
+        let formulas = crate::recipe::boxes::ReadScope::begin();
         let fields = grammar::record_fields(item, FIELDS)?;
         let layout = match field::<String>(fields, "scope", Some("full".to_owned()))?.as_str() {
             "full" => false,
@@ -356,6 +358,7 @@ impl Blueprint {
         // Header cuts and occupancy are checked without opening bound data.
         canvas.validate_recipe_topology()?;
         Ok(Self {
+            formulas: formulas.finish(item, path, requirements)?,
             canvas,
             panels,
             floating,
@@ -364,6 +367,7 @@ impl Blueprint {
     }
 
     pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<Canvas> {
+        self.formulas.resolve(resolver)?;
         let mut canvas = self.canvas;
         for panel in self.panels {
             let source = panel.source.build(resolver)?;
@@ -578,7 +582,9 @@ impl Canvas {
         if !layout {
             self.validate_recipe_text()?;
         }
-        let mut fields = self.capture_recipe_configuration(context, path, layout)?;
+        let mut fields = crate::recipe::boxes::capture(context, |context| {
+            self.capture_recipe_configuration(context, path, layout)
+        })?;
         if layout {
             fields.insert("scope", "layout".into());
         }
@@ -634,7 +640,10 @@ impl Canvas {
                             );
                         }
                         placement::Payload::Text(text) => {
-                            panel.insert("text", text.encode());
+                            panel.insert(
+                                "text",
+                                crate::recipe::boxes::capture(context, |_| Ok(text.encode()))?,
+                            );
                         }
                         placement::Payload::Fixed(fixed) => {
                             capture_fixed_panel(fixed, &mut panel, context, origin, &panel_path)?;
