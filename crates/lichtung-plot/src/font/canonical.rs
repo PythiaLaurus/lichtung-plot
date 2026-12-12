@@ -4658,7 +4658,7 @@ fn ordinal_roots(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     mod admission;
@@ -5303,7 +5303,7 @@ mod tests {
     }
 
     #[allow(clippy::too_many_lines)]
-    pub(super) fn build_test_font_with_coverage(family_name: &str, coverage: &[char]) -> Vec<u8> {
+    pub(crate) fn build_test_font_with_coverage(family_name: &str, coverage: &[char]) -> Vec<u8> {
         let family = utf16_be(family_name);
         let postscript = utf16_be("TestSans-Regular");
         let mut name = Vec::new();

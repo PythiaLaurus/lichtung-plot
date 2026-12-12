@@ -1526,9 +1526,10 @@ impl SecondaryAxis {
             axis.options.generation = TickGeneration::from_recipe_value(gen)?;
         }
         if let Some(tg) = tbl.get("time_generation") {
-            axis.options = axis
-                .options
-                .time_generation(crate::coordinates::TimeTicks::from_recipe_value(tg)?);
+            let policy = crate::coordinates::TimeTicks::from_recipe_value(tg).map_err(|err| {
+                err.with_prefix(&format!("secondary axis {side_str}.time_generation"))
+            })?;
+            axis.options = axis.options.time_generation(policy);
         }
         if let Some(fmt) = tbl.get("format") {
             axis.options.format = Some(Arc::new(NumericFormat::from_recipe_value(fmt)?));

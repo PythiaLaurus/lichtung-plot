@@ -237,6 +237,8 @@ struct FrozenAxisPlan {
     break_marks: Vec<[Point2D; 2]>,
     title: Option<(ResolvedTextPlan, PlannedTextPlacement)>,
     explanation: Option<(ResolvedTextPlan, PlannedTextPlacement)>,
+    temporal_context: Option<(ResolvedTextPlan, PlannedTextPlacement)>,
+    context_owner: Option<u32>,
     numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
     tick_style: Option<LineStyle>,
     gutter: f64,
@@ -245,6 +247,24 @@ struct FrozenAxisPlan {
 }
 
 impl AxisSystemPlan {
+    pub(crate) fn register_context_owners(
+        &mut self,
+        operation: &crate::font::canonical::OperationContext,
+        panel: &crate::layout::PanelPath,
+    ) -> Result<(), Error> {
+        use crate::coordinates::AxisRef;
+        for (axis, reference) in [
+            (&mut self.x_axis, AxisRef::X),
+            (&mut self.y_axis, AxisRef::Y),
+        ] {
+            if axis.temporal_context.is_some() {
+                axis.context_owner =
+                    crate::elements::picking::axis_context_owner(operation, panel, reference)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn geometry_snapshot(
         &self,
     ) -> Result<crate::render::geometry::GeometrySnapshot, Error> {
@@ -282,11 +302,21 @@ impl AxisSystemPlan {
             if let Some((plan, placement)) = &axis.explanation {
                 geometry.text(*placement, plan, None)?;
             }
+            if let Some((plan, placement)) = &axis.temporal_context {
+                geometry.text(*placement, plan, None)?;
+            }
         }
         Ok(geometry)
     }
     pub(crate) fn requirements(&self) -> EdgeSpaceRequirements {
         self.requirements
+    }
+
+    pub(crate) fn reserve_secondary_text(&mut self, extra: EdgeSpaceRequirements) {
+        self.requirements.left = self.requirements.left.max(extra.left);
+        self.requirements.right = self.requirements.right.max(extra.right);
+        self.requirements.bottom = self.requirements.bottom.max(extra.bottom);
+        self.requirements.top = self.requirements.top.max(extra.top);
     }
 
     pub(crate) fn draw_grid(&self, backend: &mut dyn Backend) -> Result<(), Error> {
@@ -331,6 +361,14 @@ impl AxisSystemPlan {
             }
             if let Some((plan, placement)) = &axis.explanation {
                 backend.draw_planned_text(*placement, plan)?;
+            }
+            if let Some((plan, placement)) = &axis.temporal_context {
+                crate::elements::picking::draw_axis_text(
+                    backend,
+                    axis.context_owner,
+                    plan,
+                    *placement,
+                )?;
             }
         }
         Ok(())
@@ -397,6 +435,7 @@ impl AxisSystemPlan {
                 .filter_map(|tick| tick.label.as_ref())
                 .chain(axis.title.iter())
                 .chain(axis.explanation.iter())
+                .chain(axis.temporal_context.iter())
             {
                 round.observe_text(plan)?;
             }
@@ -541,6 +580,51 @@ impl Layout {
 }
 
 impl Axis {
+    fn place_axis_text(
+        mut plan: ResolvedTextPlan,
+        side: AxisSide,
+        panel: crate::layout::PixelRect,
+        anchor: f64,
+        gutter: &mut ExactLength,
+        scope: &FitScope,
+    ) -> Result<(ResolvedTextPlan, PlannedTextPlacement), PlanError> {
+        let local = Self::title_placement(&plan, Point2D::new(0.0, 0.0), side)?;
+        let local_bounds = crate::layout::text::placement::footprint(local, &plan)?;
+        let inward = match side {
+            AxisSide::Bottom => local_bounds.y1,
+            AxisSide::Left => local_bounds.x1,
+        };
+        let position = AxisLengths::before(&gutter.add_pixels(inward.max(0.0))?, anchor)?;
+        let center = match side {
+            AxisSide::Bottom => Point2D::new(f64::midpoint(panel.x0, panel.x1), position),
+            AxisSide::Left => Point2D::new(position, f64::midpoint(panel.y0, panel.y1)),
+        };
+        let mut placement = Self::title_placement(&plan, center, side)?;
+        let canonical = crate::render::coordinates::canonical_text(
+            placement.position,
+            placement.rotation,
+            crate::render::coordinates::CoordinatePrecision::CssQuantum,
+        )?;
+        placement.position = canonical.position.value();
+        let thickness = match side {
+            AxisSide::Bottom => local_bounds.height(),
+            AxisSide::Left => local_bounds.width(),
+        };
+        let bounds = crate::layout::text::placement::footprint(placement, &plan)?;
+        let region = match side {
+            AxisSide::Bottom => {
+                crate::layout::PixelRect::new(panel.x0, panel.x1, bounds.y0, bounds.y1)
+            }
+            AxisSide::Left => {
+                crate::layout::PixelRect::new(bounds.x0, bounds.x1, panel.y0, panel.y1)
+            }
+        };
+        plan = crate::layout::text::placement::contain(plan, placement, region, scope)?;
+        *gutter = gutter.add_pixels(thickness)?;
+
+        Ok((plan, placement))
+    }
+
     /// Keep the title block centered on its semantic axis while aligning its lines
     /// in text-local space, before the existing horizontal/vertical transform.
     #[expect(
@@ -1049,7 +1133,7 @@ impl Axis {
             gutter = gutter.add_length(&label_extent);
         }
         let title = if let Some(label) = &self.label {
-            let mut plan = fit::measured(fit::single_text(
+            let plan = fit::measured(fit::single_text(
                 theme,
                 label.as_str(),
                 title_appearance,
@@ -1085,40 +1169,14 @@ impl Axis {
                 }
             };
             gutter = gutter.add_length(separation);
-            let local = Self::title_placement(&plan, Point2D::new(0.0, 0.0), side)?;
-            let local_bounds = crate::layout::text::placement::footprint(local, &plan)?;
-            let inward = match side {
-                AxisSide::Bottom => local_bounds.y1,
-                AxisSide::Left => local_bounds.x1,
-            };
-            let position = AxisLengths::before(&gutter.add_pixels(inward.max(0.0))?, anchor)?;
-            let center = match side {
-                AxisSide::Bottom => Point2D::new(f64::midpoint(panel.x0, panel.x1), position),
-                AxisSide::Left => Point2D::new(position, f64::midpoint(panel.y0, panel.y1)),
-            };
-            let mut placement = Self::title_placement(&plan, center, side)?;
-            let canonical = crate::render::coordinates::canonical_text(
-                placement.position,
-                placement.rotation,
-                crate::render::coordinates::CoordinatePrecision::CssQuantum,
-            )?;
-            placement.position = canonical.position.value();
-            let thickness = match side {
-                AxisSide::Bottom => local_bounds.height(),
-                AxisSide::Left => local_bounds.width(),
-            };
-            let bounds = crate::layout::text::placement::footprint(placement, &plan)?;
-            let region = match side {
-                AxisSide::Bottom => {
-                    crate::layout::PixelRect::new(panel.x0, panel.x1, bounds.y0, bounds.y1)
-                }
-                AxisSide::Left => {
-                    crate::layout::PixelRect::new(bounds.x0, bounds.x1, panel.y0, panel.y1)
-                }
-            };
-            plan = crate::layout::text::placement::contain(plan, placement, region, scope)?;
-            gutter = gutter.add_pixels(thickness)?;
-            Some((plan, placement))
+            Some(Self::place_axis_text(
+                plan,
+                side,
+                panel,
+                anchor,
+                &mut gutter,
+                scope,
+            )?)
         } else {
             None
         };
@@ -1163,7 +1221,32 @@ impl Axis {
         } else {
             None
         };
-        if side == AxisSide::Left && (title.is_some() || explanation.is_some()) {
+        let temporal_context =
+            if let Some(text) = self.temporal_context.as_ref().filter(|_| visible) {
+                let plan = fit::measured(fit::text(
+                    theme,
+                    text.as_str(),
+                    text.appearance(&standard.tick_label),
+                    title_width,
+                    PhysicalTextAlignment::Center,
+                    "temporal axis context",
+                    scope,
+                ))?;
+                gutter = gutter.add_length(title_gap);
+                Some(Self::place_axis_text(
+                    plan,
+                    side,
+                    panel,
+                    anchor,
+                    &mut gutter,
+                    scope,
+                )?)
+            } else {
+                None
+            };
+        if side == AxisSide::Left
+            && (title.is_some() || explanation.is_some() || temporal_context.is_some())
+        {
             gutter = gutter.add_length(&lengths.y_title_edge_padding);
         }
         let (start, end) = match side {
@@ -1186,6 +1269,7 @@ impl Axis {
             .filter_map(|tick| tick.label.as_ref())
             .chain(title.iter())
             .chain(explanation.iter())
+            .chain(temporal_context.iter())
         {
             if let Some(ink) = crate::render::geometry::planned_text_ink_bounds(
                 plan,
@@ -1323,6 +1407,8 @@ impl Axis {
             break_marks,
             title,
             explanation,
+            temporal_context,
+            context_owner: None,
             numeric: self.numeric.clone(),
             tick_style,
             gutter: AxisLengths::hard(&gutter)?,

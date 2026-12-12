@@ -17,6 +17,7 @@ impl Layout {
                 assigned_cells: None,
                 source: TickSource::SUPPLIED,
                 numeric: None,
+                temporal_context: None,
             },
             y_axis: Axis {
                 label: None,
@@ -29,6 +30,7 @@ impl Layout {
                 assigned_cells: None,
                 source: TickSource::SUPPLIED,
                 numeric: None,
+                temporal_context: None,
             },
             projection: Projection::new((0.0, 1.0), (0.0, 1.0), panel.as_tuple()),
         }
@@ -68,6 +70,7 @@ pub(crate) fn layout_axis_ticks<'a>(
             ticks: retained,
             source: TickSource::EXACT,
             numeric: None,
+            temporal_context: None,
         });
     }
     if supplied.is_empty() {
@@ -87,6 +90,7 @@ pub(crate) fn layout_axis_ticks<'a>(
             ticks: supplied,
             source: TickSource::SUPPLIED,
             numeric: None,
+            temporal_context: None,
         })
     }
 }

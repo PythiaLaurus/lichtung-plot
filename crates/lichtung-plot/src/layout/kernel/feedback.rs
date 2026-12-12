@@ -675,6 +675,10 @@ impl FeedbackRound {
             if let Some(label) = &axis.label {
                 self.observe_authored_text(label)?;
             }
+            self.observe_count(usize::from(axis.temporal_context.is_some()))?;
+            if let Some(note) = &axis.temporal_context {
+                self.observe_authored_text(note)?;
+            }
             self.observe_count(axis.ticks.len())?;
             for tick in &axis.ticks {
                 self.observe_number(tick.position)?;

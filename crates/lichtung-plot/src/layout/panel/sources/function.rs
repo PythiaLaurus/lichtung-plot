@@ -70,6 +70,7 @@ pub(super) fn plan(
             ticks: Vec::new(),
             source,
             numeric: None,
+            temporal_context: None,
         });
     }
     let mut positions = Vec::new();

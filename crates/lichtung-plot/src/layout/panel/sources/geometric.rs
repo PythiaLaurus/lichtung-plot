@@ -129,6 +129,7 @@ pub(super) fn plan(
             ticks: Vec::new(),
             source,
             numeric: None,
+            temporal_context: None,
         });
     }
     if fixed && count > BigInt::from(maximum) {

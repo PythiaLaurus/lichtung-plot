@@ -1437,6 +1437,7 @@ pub(crate) fn measure(
                 assigned_cells: None,
                 source: crate::layout::TickSource::SUPPLIED,
                 numeric: None,
+                temporal_context: None,
             },
             y_axis: crate::layout::Axis {
                 label: axes.copy_label(context.registered, 1)?,
@@ -1457,6 +1458,7 @@ pub(crate) fn measure(
                 assigned_cells: None,
                 source: crate::layout::TickSource::SUPPLIED,
                 numeric: None,
+                temporal_context: None,
             },
         };
         layout.y_axis.assigned_tick_width = Some(tick_width);

@@ -273,7 +273,10 @@ impl TimeZone {
         }
     }
 
-    pub(crate) fn to_local(&self, instant: &Timestamp) -> Result<(LocalTimestamp, i32, u8)> {
+    pub(crate) fn to_local(
+        &self,
+        instant: &Timestamp,
+    ) -> Result<(LocalTimestamp, i32, Option<u8>)> {
         let utc = chrono::DateTime::from_timestamp(instant.seconds(), instant.nanos()).ok_or_else(
             || {
                 Error::Data(
@@ -290,19 +293,17 @@ impl TimeZone {
             ResolvedZone::Fixed(offset) => {
                 let local_dt = utc.with_timezone(&offset).naive_local();
                 let local = LocalTimestamp::from_naive(local_dt)?;
-                Ok((local, offset.local_minus_utc(), 0))
+                Ok((local, offset.local_minus_utc(), None))
             }
             ResolvedZone::Iana(tz) => {
                 let zoned = utc.with_timezone(&tz);
                 let local_dt = zoned.naive_local();
                 let offset_secs = zoned.offset().fix().local_minus_utc();
                 let fold = match tz.from_local_datetime(&local_dt) {
-                    LocalResult::Ambiguous(_, latest)
-                        if latest.timestamp() == zoned.timestamp() =>
-                    {
-                        1
+                    LocalResult::Ambiguous(_, latest) => {
+                        Some(u8::from(latest.timestamp() == zoned.timestamp()))
                     }
-                    _ => 0,
+                    _ => None,
                 };
                 Ok((LocalTimestamp::from_naive(local_dt)?, offset_secs, fold))
             }
@@ -480,7 +481,7 @@ impl Timestamp {
         let (offset_seconds, fold) = match &zone {
             Some(zone) => {
                 let (_, offset, fold) = zone.to_local(&self)?;
-                (Some(offset), Some(fold))
+                (Some(offset), Some(fold.unwrap_or(0)))
             }
             None => (None, None),
         };

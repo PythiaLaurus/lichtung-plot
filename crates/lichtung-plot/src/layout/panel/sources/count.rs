@@ -157,6 +157,7 @@ pub(crate) fn plan(
             ticks: Vec::new(),
             source,
             numeric: None,
+            temporal_context: None,
         });
     }
     let operands = crate::data::source::collect_source(

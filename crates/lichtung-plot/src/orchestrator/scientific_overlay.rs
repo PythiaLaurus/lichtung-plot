@@ -861,6 +861,7 @@ pub(crate) fn unify_canvas_temporal_axes(
         let mut pooled = TemporalDomainCollector::default();
         let mut explicit_win: Option<(i128, i128)> = None;
         let axis_name = format!("secondary axis {side:?}[{index}]");
+        let mut display_zone = None;
         for &s in &member_slots {
             let source = panels[s].source;
             let Some(sec) = source.get_secondary_axis_spec(axis) else {
@@ -869,6 +870,21 @@ pub(crate) fn unify_canvas_temporal_axes(
             let panel_path = panels[s].scope.panel_path();
             let (col, win) =
                 collect_secondary_temporal_domain(source, sec, *index, None, &panel_path)?;
+            if is_ticks {
+                let effective = source.effective_secondary_axis(sec, *index, None, &panel_path)?;
+                let policy = effective.get_options().time_generation.as_ref();
+                if let Some(zone) = panels[s].secondary_temporal[axis].effective_zone(policy) {
+                    if display_zone.as_ref().is_some_and(|first| first != &zone) {
+                        return Err(Error::Data(
+                            format!(
+                                "{axis_name}: shared ticks require matching temporal display zones"
+                            )
+                            .into(),
+                        ));
+                    }
+                    display_zone = Some(zone);
+                }
+            }
             pooled.merge_from(&col, !is_ticks, &axis_name)?;
             if let Some(w) = win {
                 if let Some(prev) = explicit_win {
@@ -1473,6 +1489,7 @@ fn minimal_axis(source: &PlotDescription, registered: &PlotRegistration<'_>, sid
         category_labels: spec.category_labels.clone(),
         source: TickSource::SUPPLIED,
         numeric: None,
+        temporal_context: None,
         explicit_ticks: false,
         assigned_tick_width: None,
         assigned_cells: None,

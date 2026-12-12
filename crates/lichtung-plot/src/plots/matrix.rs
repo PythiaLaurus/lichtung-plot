@@ -926,6 +926,7 @@ pub(crate) fn measure(
                     } else {
                         None
                     },
+                    temporal_context: None,
                     ticks: crate::data::source::collect_source(ticks.ticks.iter().map(|tick| {
                         Ok(layout::AxisTick {
                             position: tick.position,

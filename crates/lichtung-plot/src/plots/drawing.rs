@@ -399,16 +399,19 @@ pub(crate) fn measure(
                     layout.x_axis.ticks = ticks;
                 }
             } else {
-                layout.x_axis.ticks = assigned[0]
-                    .layout_ticks(
-                        Vec::new(),
-                        &layout.projection,
-                        crate::layout::AxisSide::Bottom,
-                        request,
-                        context.fit_scope(),
-                        numeric_binding,
-                    )?
-                    .ticks;
+                let ticks = assigned[0].layout_ticks(
+                    Vec::new(),
+                    &layout.projection,
+                    crate::layout::AxisSide::Bottom,
+                    request,
+                    context.fit_scope(),
+                    numeric_binding,
+                )?;
+                layout.x_axis.ticks = ticks.ticks;
+                layout.x_axis.temporal_context = ticks.temporal_context;
+                if assigned[0].base.source.temporal.is_some() {
+                    layout.x_axis.source = ticks.source;
+                }
             }
             layout.x_axis.label = horiz_label;
         } else {
@@ -443,16 +446,19 @@ pub(crate) fn measure(
                     layout.y_axis.ticks = ticks;
                 }
             } else {
-                layout.y_axis.ticks = assigned[1]
-                    .layout_ticks(
-                        Vec::new(),
-                        &layout.projection,
-                        crate::layout::AxisSide::Left,
-                        request,
-                        context.fit_scope(),
-                        numeric_binding,
-                    )?
-                    .ticks;
+                let ticks = assigned[1].layout_ticks(
+                    Vec::new(),
+                    &layout.projection,
+                    crate::layout::AxisSide::Left,
+                    request,
+                    context.fit_scope(),
+                    numeric_binding,
+                )?;
+                layout.y_axis.ticks = ticks.ticks;
+                layout.y_axis.temporal_context = ticks.temporal_context;
+                if assigned[1].base.source.temporal.is_some() {
+                    layout.y_axis.source = ticks.source;
+                }
             }
             layout.y_axis.label = vert_label;
         } else {

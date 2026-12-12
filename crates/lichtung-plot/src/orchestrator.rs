@@ -251,11 +251,15 @@ fn finish_selected_interior(
         orig_facet,
         root_h,
     )?;
+    if let Some(axes) = &mut result.axes {
+        axes.register_context_owners(context.operation, &panel_path)?;
+    }
     let shared_secondary = &context.assignment.local.shared_secondary_ranges;
     let extras = coordinates_extras::CoordinateExtrasSnapshot::measure(
         source,
         context.registered,
-        &result.layout.projection,
+        &mut result,
+        context.assignment.local.body,
         crate::layout::PixelRect::new(0.0, root_w, 0.0, root_h),
         &context.registered.appearance,
         request,

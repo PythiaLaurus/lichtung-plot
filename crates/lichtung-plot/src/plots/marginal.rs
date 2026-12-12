@@ -775,6 +775,7 @@ pub(crate) fn measure(
         assigned_cells: None,
         source: ticks.source,
         numeric: ticks.numeric,
+        temporal_context: ticks.temporal_context,
     };
     let [x_label, y_label] = labels;
     let x_axis = make_axis(specs[0], x_label, x_ticks);

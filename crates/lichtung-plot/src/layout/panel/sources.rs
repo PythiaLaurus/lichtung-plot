@@ -58,6 +58,7 @@ pub(crate) struct NumericTickPlan {
     pub(crate) ticks: Vec<AxisTick>,
     pub(crate) source: TickSource,
     pub(crate) numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
+    pub(crate) temporal_context: Option<crate::Text>,
 }
 
 /// Decimal literals are parsed by Rust's correctly rounded decimal conversion,
@@ -637,6 +638,7 @@ impl NumericTickPlan {
                     ticks,
                     source,
                     numeric: Some(crate::data::source::source_arc(set)?),
+                    temporal_context: None,
                 }));
             }
         }
@@ -688,6 +690,7 @@ impl NumericTickPlan {
             ticks,
             source,
             numeric: Some(crate::data::source::source_arc(set)?),
+            temporal_context: None,
         }))
     }
 
@@ -751,6 +754,7 @@ impl NumericTickPlan {
                         ticks: Vec::new(),
                         source,
                         numeric: None,
+                        temporal_context: None,
                     });
                 }
                 let operands =

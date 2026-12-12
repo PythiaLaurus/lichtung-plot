@@ -1534,6 +1534,18 @@ fn validate_secondary_options_ticks(a: &AxisOptions, b: &AxisOptions) -> Result<
                 .into(),
         ));
     }
+    if a.temporal_exact_ticks != b.temporal_exact_ticks {
+        return Err(Error::Data(
+            "canvas secondary range group with mode='ticks' has incompatible exact temporal tick sources"
+                .into(),
+        ));
+    }
+    if a.time_generation != b.time_generation {
+        return Err(Error::Data(
+            "canvas secondary range group with mode='ticks' requires compatible temporal tick policies"
+                .into(),
+        ));
+    }
     if a.generation != b.generation {
         return Err(Error::Data(
             "canvas secondary range group with mode='ticks' requires compatible tick generation policies"

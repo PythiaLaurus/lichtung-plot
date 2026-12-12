@@ -646,6 +646,7 @@ pub(crate) fn measure(
                 .clone(),
             source: x.source,
             numeric: x.numeric,
+            temporal_context: x.temporal_context,
             explicit_ticks: pair[0].exact_ticks()?.is_some(),
             assigned_tick_width: None,
             assigned_cells: None,
@@ -665,6 +666,7 @@ pub(crate) fn measure(
                 .clone(),
             source: crate::layout::TickSource::SUPPLIED,
             numeric: None,
+            temporal_context: None,
             explicit_ticks: false,
             assigned_tick_width: Some(width),
             assigned_cells: Some(crate::data::source::collect_source(

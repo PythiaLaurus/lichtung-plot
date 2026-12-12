@@ -1451,7 +1451,13 @@ fn push_plot_axis_ticks(
     base: &ComponentAddress,
     mut prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
 ) -> Result<(), Error> {
-    let alphabet = None;
+    let appearance = |side| {
+        theme.tick_text_appearance(if side == 0 {
+            crate::layout::AxisSide::Bottom
+        } else {
+            crate::layout::AxisSide::Left
+        })
+    };
     if let Some(plots) = plots {
         for (index, registered) in plots.iter().enumerate() {
             let Some(axes) = registered.axes.coordinate() else {
@@ -1494,19 +1500,20 @@ fn push_plot_axis_ticks(
                             )
                         })
                         .transpose()?;
+                let (spec, _, visible, _) = registered.source.effective_primary_axis_spec(
+                    side,
+                    registered.scope.numeric_owner.original_facet.as_ref(),
+                    &registered.scope.panel_path(),
+                );
+                if !visible {
+                    continue;
+                }
                 push_axis_ticks(
                     requirements,
                     &address,
-                    axes.axis(registered.source, side)
-                        .authored()
-                        .expect("coordinate authored intent"),
+                    &spec,
                     categories,
-                    alphabet,
-                    theme.tick_text_appearance(if side == 0 {
-                        crate::layout::AxisSide::Bottom
-                    } else {
-                        crate::layout::AxisSide::Left
-                    }),
+                    appearance(side),
                     prepared_stage.as_deref_mut(),
                 )?;
             }
@@ -1535,12 +1542,7 @@ fn push_plot_axis_ticks(
                 &address,
                 spec,
                 automatic_category_labels(plot, kind, side == 0)?,
-                alphabet,
-                theme.tick_text_appearance(if side == 0 {
-                    crate::layout::AxisSide::Bottom
-                } else {
-                    crate::layout::AxisSide::Left
-                }),
+                appearance(side),
                 prepared_stage.as_deref_mut(),
             )?;
         }
@@ -1553,7 +1555,6 @@ fn push_axis_ticks<'a>(
     axis: &ComponentAddress,
     spec: &crate::layout::AuthoredAxisSpec,
     automatic_categories: Option<Vec<String>>,
-    category_generated_alphabet: Option<&[char]>,
     appearance: impl Into<crate::text::TextAppearance<'a>>,
     mut prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
 ) -> Result<(), Error> {
@@ -1561,21 +1562,28 @@ fn push_axis_ticks<'a>(
     let policy = appearance
         .layout
         .and_then(|request| request.instructions().visibility.as_ref());
-    let exact = spec.exact_ticks.as_deref();
-    if let Some(ticks) = exact {
-        let eligible = crate::data::source::collect_source((0..ticks.len()).map(Ok))?;
-        for (index, tick) in ticks.iter().enumerate() {
+    // Exact temporal labels own the same verbatim source contract. Generated
+    // calendar/context strings are admitted at the actual assigned view.
+    if spec.exact_ticks.is_some() || spec.temporal_exact_ticks.is_some() {
+        let labels = spec
+            .exact_ticks
+            .iter()
+            .flatten()
+            .map(|t| &t.label)
+            .chain(spec.temporal_exact_ticks.iter().flatten().map(|t| &t.label));
+        let count = labels.clone().count();
+        let eligible = crate::data::source::collect_source((0..count).map(Ok))?;
+        for (index, label) in labels.enumerate() {
             if policy.is_some_and(|policy| !policy.includes(index, &eligible)) {
                 continue;
             }
-            let address = axis.clone();
             push_owned(
                 requirements,
-                address,
+                axis.clone(),
                 PreparedTextRole::TickLabel,
                 u32::try_from(index)
                     .map_err(|_| Error::Render("exact tick census index overflowed".into()))?,
-                &tick.label,
+                label,
                 &[],
                 appearance,
                 prepared_stage.as_deref_mut(),
@@ -1600,7 +1608,7 @@ fn push_axis_ticks<'a>(
                     Error::Render("categorical tick census index overflowed".into())
                 })?,
                 category,
-                category_generated_alphabet.unwrap_or_default(),
+                &[],
                 appearance,
                 prepared_stage.as_deref_mut(),
             )?;

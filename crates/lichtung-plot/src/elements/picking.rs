@@ -272,6 +272,79 @@ pub(crate) struct PanelPickBucket {
     pub(crate) primary_owners: Vec<u32>,
     pub(crate) authored_owners: Vec<u32>,
     pub(crate) layer_order: Vec<LayerSlot>,
+    context_owners: HashMap<AxisRef, u32>,
+}
+
+/// Axis context is measured during feedback, before we know which trial wins.
+/// Keep it out of declaration buckets: only the emitted owner from the frozen
+/// plan belongs to the final pick scene.
+pub(crate) fn axis_context_owner(
+    operation: &crate::font::canonical::OperationContext,
+    panel: &PanelPath,
+    axis: AxisRef,
+) -> Result<Option<u32>> {
+    let Some(collector) = &operation.pick_collector else {
+        return Ok(None);
+    };
+    let mut collector = collector
+        .lock()
+        .map_err(|_| Error::Render("axis text pick collector synchronization failed".into()))?;
+    if let Some(&id) = collector
+        .panels
+        .get(panel)
+        .and_then(|bucket| bucket.context_owners.get(&axis))
+    {
+        return Ok(Some(id));
+    }
+    let id = u32::try_from(collector.owners.len())
+        .map_err(|_| Error::Render("axis text pick owner overflow".into()))?;
+    collector
+        .panels
+        .entry(panel.clone())
+        .or_default()
+        .context_owners
+        .insert(axis.clone(), id);
+    let frame_id = collector.frame_id();
+    collector.owners.push(PickedElement {
+        frame_id,
+        panel: panel.clone(),
+        layer_slot: None,
+        role: ElementRole::Text,
+        geometry_kinds: vec![GeometryKind::Text],
+        declaration: None,
+        reference: None,
+        member_key: None,
+        source_rows: None,
+        data_position: None,
+        draw_order: 0,
+        ink_bounds: None,
+        visible_bounds: None,
+        parts: vec![PickedPart {
+            kind: GeometryKind::Text,
+            member_key: None,
+            axis: Some(axis),
+            side: None,
+            ink_bounds: None,
+            visible_bounds: None,
+        }],
+    });
+    Ok(Some(id))
+}
+
+pub(crate) fn draw_axis_text(
+    backend: &mut dyn crate::render::backend::Backend,
+    owner: Option<u32>,
+    plan: &crate::layout::ResolvedTextPlan,
+    placement: crate::render::backend::PlannedTextPlacement,
+) -> Result<()> {
+    if let Some(id) = owner {
+        backend.begin_pick_owner(id);
+    }
+    let result = backend.draw_planned_text(placement, plan);
+    if owner.is_some() {
+        backend.end_pick_owner();
+    }
+    result
 }
 
 impl PickCollector {
@@ -495,6 +568,10 @@ impl PickCollector {
             if let Some(ext) = extents.get(&id) {
                 el.ink_bounds = ext.ink_rect();
                 el.visible_bounds = ext.visible_rect();
+                if let [part @ PickedPart { axis: Some(_), .. }] = el.parts.as_mut_slice() {
+                    part.ink_bounds = el.ink_bounds;
+                    part.visible_bounds = el.visible_bounds;
+                }
             } else {
                 el.ink_bounds = None;
                 el.visible_bounds = None;

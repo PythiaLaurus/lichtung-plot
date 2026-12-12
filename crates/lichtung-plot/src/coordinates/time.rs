@@ -12,6 +12,13 @@ use crate::data::{
 use crate::formatting::NumericOwner;
 use crate::{Error, Result};
 
+mod concise;
+
+pub use concise::TimeGranularity;
+use concise::{
+    format_concise_ticks, validate_bcp47_locale, validate_pattern_string, ConciseTimeFormat,
+};
+
 /// Discriminant for the three exact temporal axis families.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum TemporalKind {
@@ -408,32 +415,397 @@ impl CalendarUnit {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum TimeFormatKind {
+    Pattern(String),
+    Concise(ConciseTimeFormat),
+}
+
 /// Explicit temporal label format specification.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TimeFormat {
-    pattern: String,
+    kind: TimeFormatKind,
 }
 
 impl TimeFormat {
     /// Format temporal ticks with an explicit strftime-style pattern string.
     pub fn pattern(pattern: impl Into<String>) -> Result<Self> {
         let pattern = pattern.into();
-        if pattern.is_empty() {
-            return Err(Error::Data("time format pattern must not be empty".into()));
-        }
-        // Probe format validity on Unix epoch immediately so bad specifiers fail at construction.
-        let epoch = chrono::DateTime::from_timestamp(0, 0).expect("epoch valid");
-        let mut scratch = String::new();
-        fmt::write(&mut scratch, format_args!("{}", epoch.format(&pattern)))
-            .map_err(|_| Error::Data(format!("invalid time format pattern {pattern:?}").into()))?;
-        Ok(Self { pattern })
+        validate_pattern_string(&pattern, false)?;
+        Ok(Self {
+            kind: TimeFormatKind::Pattern(pattern),
+        })
     }
 
-    /// Borrow the explicit pattern string.
+    /// Format temporal ticks using contextual concise rules.
+    ///
+    /// Defaults to invariant ISO-like formatting with `show_context = true`
+    /// and no per-granularity overrides.
+    #[must_use]
+    pub fn concise() -> Self {
+        Self {
+            kind: TimeFormatKind::Concise(ConciseTimeFormat::default()),
+        }
+    }
+
+    /// Set a validated BCP 47 locale tag for [`Self::concise`] formatting.
+    ///
+    /// Rejects malformed or unsupported locales without falling back to the
+    /// host operating-system locale. ICU4X supplies Gregorian date names and
+    /// local time conventions. Supported Unicode preferences are `ca` (Gregorian
+    /// or ISO 8601) and `hc` (hour cycle).
+    pub fn locale(mut self, tag: impl Into<String>) -> Result<Self> {
+        let tag = tag.into();
+        let TimeFormatKind::Concise(concise) = &mut self.kind else {
+            return Err(Error::Data(
+                "locale applies only to TimeFormat::concise".into(),
+            ));
+        };
+        concise.locale = Some(validate_bcp47_locale(&tag)?);
+        Ok(self)
+    }
+
+    /// Reset [`Self::concise`] formatting to invariant ISO-like formatting.
+    pub fn invariant_locale(mut self) -> Result<Self> {
+        let TimeFormatKind::Concise(concise) = &mut self.kind else {
+            return Err(Error::Data(
+                "locale applies only to TimeFormat::concise".into(),
+            ));
+        };
+        concise.locale = None;
+        Ok(self)
+    }
+
+    /// Control whether [`Self::concise`] hoists common higher-order context into
+    /// an axis-owned context note (`true`) or distributes required context into
+    /// the tick labels themselves (`false`).
+    #[must_use]
+    pub fn show_context(mut self, show: bool) -> Self {
+        if let TimeFormatKind::Concise(concise) = &mut self.kind {
+            concise.show_context = show;
+        }
+        self
+    }
+
+    /// Override normal-tick format strings for one or more granularities.
+    pub fn formats<I, S>(mut self, overrides: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = (TimeGranularity, S)>,
+        S: Into<String>,
+    {
+        let TimeFormatKind::Concise(concise) = &mut self.kind else {
+            return Err(Error::Data(
+                "granularity format overrides apply only to TimeFormat::concise".into(),
+            ));
+        };
+        apply_granularity_overrides(&mut concise.formats, overrides, false, "formats")?;
+        Ok(self)
+    }
+
+    /// Override transition/boundary-tick format strings for one or more granularities.
+    pub fn zero_formats<I, S>(mut self, overrides: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = (TimeGranularity, S)>,
+        S: Into<String>,
+    {
+        let TimeFormatKind::Concise(concise) = &mut self.kind else {
+            return Err(Error::Data(
+                "granularity zero_formats overrides apply only to TimeFormat::concise".into(),
+            ));
+        };
+        apply_granularity_overrides(&mut concise.zero_formats, overrides, false, "zero_formats")?;
+        Ok(self)
+    }
+
+    /// Override axis context-note format strings for one or more granularities.
+    ///
+    /// An empty string explicitly suppresses the context note for that granularity.
+    pub fn context_formats<I, S>(mut self, overrides: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = (TimeGranularity, S)>,
+        S: Into<String>,
+    {
+        let TimeFormatKind::Concise(concise) = &mut self.kind else {
+            return Err(Error::Data(
+                "granularity context_formats overrides apply only to TimeFormat::concise".into(),
+            ));
+        };
+        apply_granularity_overrides(
+            &mut concise.context_formats,
+            overrides,
+            true,
+            "context_formats",
+        )?;
+        Ok(self)
+    }
+
+    /// Whether this format uses [`Self::concise`] contextual rules.
+    #[must_use]
+    pub const fn is_concise(&self) -> bool {
+        matches!(self.kind, TimeFormatKind::Concise(_))
+    }
+
+    /// Borrow the explicit pattern string, if configured via [`Self::pattern`].
     #[must_use]
     pub fn get_pattern(&self) -> Option<&str> {
-        Some(&self.pattern)
+        match &self.kind {
+            TimeFormatKind::Pattern(pattern) => Some(pattern),
+            TimeFormatKind::Concise(_) => None,
+        }
     }
+
+    /// Borrow the validated BCP 47 locale tag, if set on [`Self::concise`].
+    #[must_use]
+    pub fn get_locale(&self) -> Option<&str> {
+        match &self.kind {
+            TimeFormatKind::Concise(concise) => concise.locale.as_deref(),
+            TimeFormatKind::Pattern(_) => None,
+        }
+    }
+
+    /// Read whether axis context hoisting is enabled (`Some(bool)` for concise, `None` for pattern).
+    #[must_use]
+    pub const fn get_show_context(&self) -> Option<bool> {
+        match &self.kind {
+            TimeFormatKind::Concise(concise) => Some(concise.show_context),
+            TimeFormatKind::Pattern(_) => None,
+        }
+    }
+
+    /// Borrow all per-granularity normal-tick overrides (if concise).
+    #[must_use]
+    pub const fn get_formats(
+        &self,
+    ) -> Option<&std::collections::BTreeMap<TimeGranularity, String>> {
+        match &self.kind {
+            TimeFormatKind::Concise(concise) => Some(&concise.formats),
+            TimeFormatKind::Pattern(_) => None,
+        }
+    }
+
+    /// Borrow all per-granularity boundary/transition-tick overrides (if concise).
+    #[must_use]
+    pub const fn get_zero_formats(
+        &self,
+    ) -> Option<&std::collections::BTreeMap<TimeGranularity, String>> {
+        match &self.kind {
+            TimeFormatKind::Concise(concise) => Some(&concise.zero_formats),
+            TimeFormatKind::Pattern(_) => None,
+        }
+    }
+
+    /// Borrow all per-granularity axis context-note overrides (if concise).
+    #[must_use]
+    pub const fn get_context_formats(
+        &self,
+    ) -> Option<&std::collections::BTreeMap<TimeGranularity, String>> {
+        match &self.kind {
+            TimeFormatKind::Concise(concise) => Some(&concise.context_formats),
+            TimeFormatKind::Pattern(_) => None,
+        }
+    }
+
+    /// Borrow one per-granularity normal-tick override, if set.
+    #[must_use]
+    pub fn get_format(&self, granularity: TimeGranularity) -> Option<&str> {
+        self.get_formats()
+            .and_then(|map| map.get(&granularity).map(String::as_str))
+    }
+
+    /// Borrow one per-granularity boundary/transition-tick override, if set.
+    #[must_use]
+    pub fn get_zero_format(&self, granularity: TimeGranularity) -> Option<&str> {
+        self.get_zero_formats()
+            .and_then(|map| map.get(&granularity).map(String::as_str))
+    }
+
+    /// Borrow one per-granularity axis context-note override, if set.
+    #[must_use]
+    pub fn get_context_format(&self, granularity: TimeGranularity) -> Option<&str> {
+        self.get_context_formats()
+            .and_then(|map| map.get(&granularity).map(String::as_str))
+    }
+
+    fn schema() -> serde_json::Value {
+        use serde_json::json;
+        let overrides = |min_length: usize| {
+            json!({
+                "type": "object",
+                "propertyNames": {"enum": TimeGranularity::ALL.map(TimeGranularity::as_str)},
+                "additionalProperties": {"type": "string", "minLength": min_length}
+            })
+        };
+        json!({
+            "oneOf": [
+                {"type": "string", "minLength": 1},
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind"],
+                    "properties": {
+                        "kind": {"const": "concise"},
+                        "locale": {"type": "string", "minLength": 1},
+                        "show_context": {"type": "boolean"},
+                        "formats": overrides(1),
+                        "zero_formats": overrides(1),
+                        "context_formats": overrides(0)
+                    }
+                }
+            ]
+        })
+    }
+
+    fn recipe_value(&self) -> toml_edit::Value {
+        use toml_edit::{InlineTable, Value};
+        let spec = match &self.kind {
+            TimeFormatKind::Pattern(pattern) => return Value::from(pattern.as_str()),
+            TimeFormatKind::Concise(spec) => spec,
+        };
+        let mut table = InlineTable::new();
+        table.insert("kind", Value::from("concise"));
+        if let Some(tag) = &spec.locale {
+            table.insert("locale", Value::from(tag.as_str()));
+        }
+        table.insert("show_context", Value::from(spec.show_context));
+        for (name, overrides) in [
+            ("formats", &spec.formats),
+            ("zero_formats", &spec.zero_formats),
+            ("context_formats", &spec.context_formats),
+        ] {
+            if !overrides.is_empty() {
+                let mut map = InlineTable::new();
+                for (slot, pattern) in overrides {
+                    map.insert(slot.as_str(), Value::from(pattern.as_str()));
+                }
+                table.insert(name, Value::InlineTable(map));
+            }
+        }
+        Value::InlineTable(table)
+    }
+
+    fn from_recipe_value(item: &toml_edit::Item) -> Result<Self> {
+        if let Some(pattern) = item.as_str() {
+            return Self::pattern(pattern);
+        }
+        let table = item.as_table_like().ok_or_else(|| {
+            Error::Data("time format must be a pattern string or concise table".into())
+        })?;
+        if table.get("kind").and_then(toml_edit::Item::as_str) != Some("concise") {
+            return Err(Error::Data(
+                "time format table requires kind = \"concise\"".into(),
+            ));
+        }
+        let mut format = Self::concise();
+        for (key, value) in table.iter() {
+            format = match key {
+                "kind" => continue,
+                "locale" => format.locale(value.as_str().ok_or_else(|| {
+                    Error::Data("time format locale must be a BCP 47 string".into())
+                })?)?,
+                "show_context" => format.show_context(value.as_bool().ok_or_else(|| {
+                    Error::Data("time format show_context must be a boolean".into())
+                })?),
+                "formats" | "zero_formats" | "context_formats" => {
+                    let map = value.as_table_like().ok_or_else(|| {
+                        Error::Data(format!("time format {key} must be a table").into())
+                    })?;
+                    let patterns = map
+                        .iter()
+                        .map(|(name, value)| {
+                            let slot = TimeGranularity::parse(name)?;
+                            let pattern = value.as_str().ok_or_else(|| {
+                                Error::Data(
+                                    format!("time format {key}.{name} must be a pattern string")
+                                        .into(),
+                                )
+                            })?;
+                            Ok((slot, pattern))
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    match key {
+                        "formats" => format.formats(patterns)?,
+                        "zero_formats" => format.zero_formats(patterns)?,
+                        _ => format.context_formats(patterns)?,
+                    }
+                }
+                _ => {
+                    return Err(Error::Data(
+                        format!("unknown time format field {key:?}").into(),
+                    ))
+                }
+            };
+        }
+        Ok(format)
+    }
+
+    fn concise_spec(&self) -> Option<&ConciseTimeFormat> {
+        match &self.kind {
+            TimeFormatKind::Concise(concise) => Some(concise),
+            TimeFormatKind::Pattern(_) => None,
+        }
+    }
+
+    fn observe_feedback(&self, round: &mut crate::layout::kernel::FeedbackRound) -> Result<()> {
+        match &self.kind {
+            TimeFormatKind::Pattern(pattern) => {
+                round.observe_count(1)?;
+                round.observe_string(pattern)
+            }
+            TimeFormatKind::Concise(concise) => {
+                round.observe_count(2)?;
+                match &concise.locale {
+                    None => round.observe_count(0)?,
+                    Some(locale) => {
+                        round.observe_count(1)?;
+                        round.observe_string(locale)?;
+                    }
+                }
+                round.observe_count(usize::from(concise.show_context))?;
+                for map in [
+                    &concise.formats,
+                    &concise.zero_formats,
+                    &concise.context_formats,
+                ] {
+                    round.observe_count(map.len())?;
+                    for (&granularity, pattern) in map {
+                        round.observe_count(granularity as usize)?;
+                        round.observe_string(pattern)?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+fn apply_granularity_overrides<I, S>(
+    target: &mut std::collections::BTreeMap<TimeGranularity, String>,
+    overrides: I,
+    allow_empty: bool,
+    slot_name: &str,
+) -> Result<()>
+where
+    I: IntoIterator<Item = (TimeGranularity, S)>,
+    S: Into<String>,
+{
+    let mut staged = std::collections::BTreeMap::new();
+    for (granularity, pattern) in overrides {
+        let pattern = pattern.into();
+        validate_pattern_string(&pattern, allow_empty).map_err(|err| {
+            err.with_prefix(&format!("time format {slot_name}.{}", granularity.as_str()))
+        })?;
+        if staged.insert(granularity, pattern).is_some() {
+            return Err(Error::Data(
+                format!(
+                    "duplicate granularity {:?} in time format {slot_name}",
+                    granularity.as_str()
+                )
+                .into(),
+            ));
+        }
+    }
+    target.extend(staged);
+    Ok(())
 }
 
 /// Return value of a custom [`TimeTicks::function`] locator.
@@ -561,6 +933,18 @@ type TimeLocatorFn =
 #[derive(Clone)]
 pub(crate) struct TimeLocator(Arc<TimeLocatorFn>);
 
+#[derive(Debug)]
+pub(crate) struct TemporalPositionEntry {
+    locator: TimeLocator,
+    span: u64,
+    owner: crate::numeric::context::OwnerInfo,
+    axis: AxisRef,
+    zone: Option<TimeZone>,
+    lower: AxisValue,
+    upper: AxisValue,
+    result: Arc<TimeTickPositions>,
+}
+
 impl TimeLocator {
     fn new<F>(function: F) -> Self
     where
@@ -569,8 +953,55 @@ impl TimeLocator {
         Self(Arc::new(function))
     }
 
-    pub(crate) fn call(&self, context: &TimeTickContext<'_>) -> Result<TimeTickPositions> {
-        (self.0)(context)
+    /// Materialize each exact semantic view once per operation. A new
+    /// parallel span is observable by the locator and is a different view.
+    fn materialize(
+        &self,
+        binding: crate::numeric::source::NumericBinding<'_>,
+        context: &TimeTickContext<'_>,
+    ) -> Result<Arc<TimeTickPositions>> {
+        let table = &binding.operation.tick_positions;
+        let lock = || {
+            table
+                .lock()
+                .map_err(|_| Error::Render("time locator synchronization failed".into()))
+        };
+        {
+            let table = lock()?;
+            if table.sealed {
+                return Err(Error::Render(
+                    "time tick positions requested after root sealing".into(),
+                ));
+            }
+            if let Some(entry) = table.temporal.iter().find(|entry| {
+                entry.locator == *self
+                    && entry.span == context.span_pixels.to_bits()
+                    && entry.owner == *binding.owner
+                    && entry.axis == context.axis
+                    && entry.zone.as_ref() == context.display_zone
+                    && entry.lower == context.lower
+                    && entry.upper == context.upper
+            }) {
+                return Ok(entry.result.clone());
+            }
+        }
+        crate::operation::checkpoint()?;
+        let positions = crate::operation::external(|| (self.0)(context))?;
+        crate::operation::checkpoint()?;
+        let result = crate::data::source::source_arc(positions)?;
+        let mut table = lock()?;
+        crate::data::source::reserve_source(&mut table.temporal, 1)?;
+        table.temporal.push(TemporalPositionEntry {
+            locator: self.clone(),
+            span: context.span_pixels.to_bits(),
+            owner: binding.owner.try_copy()?,
+            axis: context.axis.clone(),
+            zone: context.display_zone.cloned(),
+            lower: context.lower.clone(),
+            upper: context.upper.clone(),
+            result: result.clone(),
+        });
+        Ok(result)
     }
 
     pub(crate) fn identity(&self) -> usize {
@@ -685,11 +1116,15 @@ impl TimeTicks {
         Ok(self)
     }
 
-    /// Override the label pattern used when rendering generated temporal tick positions.
+    /// Override the label format used when rendering generated temporal tick positions.
     #[must_use]
     pub fn format(mut self, format: TimeFormat) -> Self {
         self.format = Some(format);
         self
+    }
+
+    pub(crate) fn uses_concise(&self) -> bool {
+        self.format.as_ref().is_some_and(TimeFormat::is_concise)
     }
 
     /// Calendar unit if configured via [`Self::calendar`].
@@ -783,15 +1218,20 @@ impl TimeTicks {
         }
         match &self.format {
             None => round.observe_count(0),
-            Some(format) => {
-                round.observe_count(1)?;
-                round.observe_string(&format.pattern)
-            }
+            Some(format) => format.observe_feedback(round),
         }
     }
 
     /// Validate that this policy matches a specific temporal axis kind.
     pub(crate) fn validate_for(&self, kind: TemporalKind, axis: &str) -> Result<()> {
+        if kind == TemporalKind::Duration && self.uses_concise() {
+            return Err(Error::Data(
+                format!(
+                    "{axis}: TimeFormat::concise cannot be used on a duration axis; concise formatting requires calendar dates or instants (use TimeFormat::pattern or automatic formatting)"
+                )
+                .into(),
+            ));
+        }
         if self.zone.is_some() && kind != TemporalKind::Instant {
             return Err(Error::Data(
                 format!(
@@ -834,9 +1274,7 @@ impl TimeTicks {
         }
     }
 
-    pub(crate) fn schema(ctx: &mut crate::recipe::schema::Schema) -> serde_json::Value {
-        use crate::recipe::schema::{self as grammar, Field};
-        let _ = ctx;
+    pub(crate) fn schema(_ctx: &mut crate::recipe::schema::Schema) -> serde_json::Value {
         let units = [
             "year", "quarter", "month", "week", "day", "hour", "minute", "second",
         ];
@@ -846,14 +1284,6 @@ impl TimeTicks {
                 { "type": "integer", "minimum": -86399, "maximum": 86399 }
             ]
         });
-        let fields: &[Field] = &[
-            grammar::optional::<String>("mode"),
-            grammar::optional::<String>("unit"),
-            grammar::optional::<u32>("step"),
-            grammar::optional::<String>("elapsed_ns"),
-            grammar::optional::<String>("format"),
-        ];
-        let _ = fields;
         serde_json::json!({
             "type": "object",
             "additionalProperties": false,
@@ -863,7 +1293,7 @@ impl TimeTicks {
                 "step": { "type": "integer", "minimum": 1 },
                 "elapsed_ns": { "type": "string", "pattern": "^[1-9][0-9]*$" },
                 "zone": zone_schema,
-                "format": { "type": "string", "minLength": 1 }
+                "format": TimeFormat::schema()
             }
         })
     }
@@ -906,7 +1336,7 @@ impl TimeTicks {
             }
         }
         if let Some(format) = &self.format {
-            table.insert("format", toml_edit::Value::from(format.pattern.as_str()));
+            table.insert("format", format.recipe_value());
         }
         Ok(toml_edit::Value::InlineTable(table))
     }
@@ -925,10 +1355,11 @@ impl TimeTicks {
                 ));
             }
         }
-        let kind = table
-            .get("kind")
-            .and_then(toml_edit::Item::as_str)
-            .unwrap_or("automatic");
+        let kind = table.get("kind").map_or(Ok("automatic"), |value| {
+            value
+                .as_str()
+                .ok_or_else(|| Error::Data("time tick kind must be a string".into()))
+        })?;
         let mut ticks = match kind {
             "automatic" => {
                 if table.get("unit").is_some()
@@ -1000,10 +1431,9 @@ impl TimeTicks {
             ticks = ticks.zone(zone)?;
         }
         if let Some(fmt_item) = table.get("format") {
-            let pattern = fmt_item
-                .as_str()
-                .ok_or_else(|| Error::Data("time tick format must be a pattern string".into()))?;
-            ticks = ticks.format(TimeFormat::pattern(pattern)?);
+            ticks = ticks.format(
+                TimeFormat::from_recipe_value(fmt_item).map_err(|err| err.with_prefix("format"))?,
+            );
         }
         Ok(ticks)
     }
@@ -1425,8 +1855,56 @@ impl TemporalDomainCollector {
     }
 }
 
+/// Generated temporal tick positions, labels, and optional axis-owned context note.
+#[derive(Debug, Clone)]
+pub(crate) struct GeneratedTemporalTicks {
+    pub(crate) ticks: Vec<crate::layout::AxisTick>,
+    pub(crate) context_note: Option<crate::Text>,
+}
+
+impl GeneratedTemporalTicks {
+    /// Admit the same strings that reach the selected axis, including text
+    /// from callbacks and view-dependent automatic tick policies.
+    pub(crate) fn admit(
+        &self,
+        request: &crate::text::TextRequestContext<'_, '_>,
+        appearance: crate::text::TextAppearance<'_>,
+        axis: &str,
+    ) -> Result<()> {
+        if appearance.hidden() {
+            return Ok(());
+        }
+        let env = request.text.prepared_font_environment()?;
+        let eligible = crate::data::source::collect_source(
+            self.ticks
+                .iter()
+                .enumerate()
+                .filter(|(_, tick)| !tick.label.is_empty())
+                .map(|(index, _)| Ok(index)),
+        )?;
+        for text in eligible
+            .iter()
+            .copied()
+            .filter(|&i| appearance.includes(i, &eligible))
+            .map(|i| self.ticks[i].label.as_str())
+            .chain(self.context_note.as_ref().map(crate::Text::as_str))
+            .filter(|s| !s.is_empty())
+        {
+            env.admit_text(
+                &appearance.theme.stack,
+                appearance.theme.weight.into(),
+                text,
+                None,
+            )
+            .map_err(|err| Error::from(err).with_prefix(axis))?;
+        }
+        Ok(())
+    }
+}
+
 impl PreparedTemporalAxis {
-    /// Generate exact relative-positioned, formatted `AxisTick<f64>` entries.
+    /// Generate exact relative-positioned, formatted `AxisTick<f64>` entries plus optional
+    /// axis-owned temporal context note.
     #[expect(
         clippy::too_many_lines,
         reason = "dispatches validated Function, Calendar, Elapsed, and Automatic temporal tick generation"
@@ -1434,12 +1912,12 @@ impl PreparedTemporalAxis {
     pub(crate) fn generate_ticks(
         &self,
         axis_ref: AxisRef,
-        owner: NumericOwner<'_>,
+        binding: crate::numeric::source::NumericBinding<'_>,
         span_pixels: f64,
         assigned_extent: (f64, f64),
         policy: Option<&TimeTicks>,
         max_ticks_hint: usize,
-    ) -> Result<Vec<crate::layout::AxisTick>> {
+    ) -> Result<GeneratedTemporalTicks> {
         let axis_name = match &axis_ref {
             AxisRef::X => "x-axis",
             AxisRef::Y => "y-axis",
@@ -1450,6 +1928,7 @@ impl PreparedTemporalAxis {
         let zone = self.effective_zone(policy);
         let explicit_format = policy.and_then(TimeTicks::get_format);
         let span = hi.saturating_sub(lo).max(1);
+        let calendar_hint = policy.and_then(TimeTicks::get_calendar_unit);
 
         let positions: Vec<i128> = match policy.map(|p| &p.kind) {
             Some(TimeTickKind::Function(locator)) => {
@@ -1457,13 +1936,15 @@ impl PreparedTemporalAxis {
                 let upper_val = AxisValue::from_exact_temporal(self.kind, hi)?;
                 let context = TimeTickContext::new(
                     axis_ref,
-                    owner,
+                    NumericOwner(binding.owner),
                     span_pixels,
                     zone.as_ref(),
                     lower_val,
                     upper_val,
                 );
-                let result = locator.call(&context)?;
+                let result = locator
+                    .materialize(binding, &context)
+                    .map_err(|err| err.with_prefix(axis_name))?;
                 if result.kind() != self.kind {
                     return Err(Error::Data(
                         format!(
@@ -1502,13 +1983,16 @@ impl PreparedTemporalAxis {
                 elapsed_positions(self.kind, lo, hi, duration.nanoseconds())?
             }
             Some(TimeTickKind::Automatic) | None => {
-                let target = if axis_ref == AxisRef::X && span_pixels.is_finite() {
+                let target = if axis_ref == AxisRef::X
+                    && span_pixels.is_finite()
+                    && !explicit_format.is_some_and(TimeFormat::is_concise)
+                {
                     let sample = format_temporal_tick(
                         self.kind,
                         lo,
                         span,
                         zone.as_ref(),
-                        explicit_format,
+                        explicit_format.and_then(TimeFormat::get_pattern),
                         self.duration_unit,
                     )?;
                     #[expect(
@@ -1530,40 +2014,51 @@ impl PreparedTemporalAxis {
             }
         };
 
+        let formatted = format_temporal_tick_set(
+            self.kind,
+            &positions,
+            span,
+            zone.as_ref(),
+            explicit_format,
+            self.duration_unit,
+            calendar_hint,
+        )
+        .map_err(|err| err.with_prefix(axis_name))?;
         let mut ticks = Vec::new();
         crate::data::source::reserve_source(&mut ticks, positions.len())?;
-        for raw in positions {
+        for (raw, label) in positions.into_iter().zip(formatted.labels) {
             let pos = self.to_display(raw)?;
-            let label = format_temporal_tick(
-                self.kind,
-                raw,
-                span,
-                zone.as_ref(),
-                explicit_format,
-                self.duration_unit,
-            )?;
             ticks.push(crate::layout::AxisTick::new(pos, label));
         }
-        Ok(ticks)
+        let context_note = formatted.context_note.map(crate::Text::new);
+        Ok(GeneratedTemporalTicks {
+            ticks,
+            context_note,
+        })
     }
 
+    /// The low/mid/high preference applies only to per-value formatting.
+    /// Concise text is admitted and measured from actual positions at layout.
     pub(crate) fn probe_labels(&self, policy: Option<&TimeTicks>) -> Result<Vec<String>> {
         let zone = self.effective_zone(policy);
-        let explicit_format = policy.and_then(TimeTicks::get_format);
-        let span = self.upper.saturating_sub(self.lower).max(1);
-        let mid = self.lower + span / 2;
-        let mut labels = Vec::with_capacity(3);
-        for raw in [self.lower, mid, self.upper] {
-            labels.push(format_temporal_tick(
-                self.kind,
-                raw,
-                span,
-                zone.as_ref(),
-                explicit_format,
-                self.duration_unit,
-            )?);
+        let explicit = policy.and_then(TimeTicks::get_format);
+        if explicit.is_some_and(TimeFormat::is_concise) {
+            return Ok(Vec::new());
         }
-        Ok(labels)
+        let span = self.upper.saturating_sub(self.lower).max(1);
+        [self.lower, self.lower + span / 2, self.upper]
+            .into_iter()
+            .map(|raw| {
+                format_temporal_tick(
+                    self.kind,
+                    raw,
+                    span,
+                    zone.as_ref(),
+                    explicit.and_then(TimeFormat::get_pattern),
+                    self.duration_unit,
+                )
+            })
+            .collect()
     }
 
     /// Validated non-empty, strictly ascending, in-window check in exact native precision.
@@ -2098,6 +2593,46 @@ fn nice_integer_step(span: i128, target: i128) -> i128 {
     raw
 }
 
+fn format_date_pattern(date: Date, pattern: &str) -> Result<String> {
+    let mut out = String::new();
+    fmt::write(
+        &mut out,
+        format_args!("{}", date.to_naive_date()?.format(pattern)),
+    )
+    .map_err(|_| Error::Data(format!("invalid date format pattern {pattern:?}").into()))?;
+    Ok(out)
+}
+
+fn format_temporal_tick_set(
+    kind: TemporalKind,
+    positions: &[i128],
+    span: i128,
+    zone: Option<&TimeZone>,
+    explicit: Option<&TimeFormat>,
+    duration_unit: Option<DurationUnit>,
+    calendar_hint: Option<CalendarUnit>,
+) -> Result<concise::FormattedTemporalSet> {
+    if let Some(concise_fmt) = explicit.and_then(TimeFormat::concise_spec) {
+        return format_concise_ticks(kind, positions, zone, concise_fmt, calendar_hint);
+    }
+    let pattern = explicit.and_then(TimeFormat::get_pattern);
+    let mut labels = Vec::with_capacity(positions.len());
+    for &raw in positions {
+        labels.push(format_temporal_tick(
+            kind,
+            raw,
+            span,
+            zone,
+            pattern,
+            duration_unit,
+        )?);
+    }
+    Ok(concise::FormattedTemporalSet {
+        labels,
+        context_note: None,
+    })
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "single formatter covering automatic and pattern-based date, instant and duration labels"
@@ -2107,7 +2642,7 @@ fn format_temporal_tick(
     raw: i128,
     span: i128,
     zone: Option<&TimeZone>,
-    explicit: Option<&TimeFormat>,
+    explicit_pattern: Option<&str>,
     duration_unit: Option<DurationUnit>,
 ) -> Result<String> {
     match kind {
@@ -2115,17 +2650,8 @@ fn format_temporal_tick(
             let days = i64::try_from(raw)
                 .map_err(|_| Error::Data("date tick exceeds day range".into()))?;
             let date = Date::from_days_since_epoch(days)?;
-            if let Some(format) = explicit {
-                let naive = date.to_naive_date()?;
-                let mut out = String::new();
-                fmt::write(&mut out, format_args!("{}", naive.format(&format.pattern))).map_err(
-                    |_| {
-                        Error::Data(
-                            format!("invalid date format pattern {:?}", format.pattern).into(),
-                        )
-                    },
-                )?;
-                Ok(out)
+            if let Some(pattern) = explicit_pattern {
+                format_date_pattern(date, pattern)
             } else if span >= 730 && date.month() == 1 && date.day() == 1 {
                 Ok(format!("{:04}", date.year()))
             } else if span >= 120 && date.day() == 1 {
@@ -2137,8 +2663,8 @@ fn format_temporal_tick(
         TemporalKind::Instant => {
             let ts = Timestamp::from_unix_ns(raw)?;
             let tz = zone.cloned().unwrap_or_else(TimeZone::utc);
-            if let Some(format) = explicit {
-                return tz.format_instant(&ts, &format.pattern);
+            if let Some(pattern) = explicit_pattern {
+                return tz.format_instant(&ts, pattern);
             }
             let (local, _, _) = tz.to_local(&ts)?;
             if span < 1_000 {
@@ -2201,7 +2727,7 @@ fn format_temporal_tick(
             }
         }
         TemporalKind::Duration => {
-            if let Some(format) = explicit {
+            if let Some(pattern) = explicit_pattern {
                 let sign = if raw < 0 { "-" } else { "" };
                 let abs = raw.unsigned_abs();
                 let secs = abs / (NS_PER_SEC as u128);
@@ -2210,8 +2736,7 @@ fn format_temporal_tick(
                 let hours = secs / 3600;
                 let mins = (secs % 3600) / 60;
                 let rem_s = secs % 60;
-                let rendered = format
-                    .pattern
+                let rendered = pattern
                     .replace("%H", &format!("{hours:02}"))
                     .replace("%M", &format!("{mins:02}"))
                     .replace("%S", &format!("{rem_s:02}"))
@@ -2518,5 +3043,388 @@ mod tests {
         assert!(toml.contains("calendar"));
         assert!(toml.contains("2024-01-01"));
         assert!(!reread.bindings().is_empty());
+    }
+
+    #[test]
+    fn concise_locale_validation_accepts_supported_and_rejects_malformed_or_unsupported() {
+        for valid in [
+            "zh-CN",
+            "fr",
+            "fr-FR",
+            "de",
+            "en",
+            "en-US",
+            "ja",
+            "es-419",
+            "en-GB",
+            "fr-CA",
+            "en-AU",
+            "en-NZ",
+            "en-GB-u-hc-h23",
+        ] {
+            let fmt = TimeFormat::concise().locale(valid).unwrap();
+            assert!(fmt.is_concise());
+            assert!(fmt.get_pattern().is_none());
+            assert!(
+                fmt.get_locale().is_some(),
+                "locale {valid} should retain canonical tag"
+            );
+            assert_eq!(fmt.get_show_context(), Some(true));
+        }
+        // Case normalization via ICU4X canonicalizer.
+        assert_eq!(
+            TimeFormat::concise().locale("zh-cn").unwrap().get_locale(),
+            Some("zh-CN")
+        );
+        // Default invariant omits locale.
+        let inv = TimeFormat::concise();
+        assert_eq!(inv.get_locale(), None);
+        assert_eq!(inv.get_show_context(), Some(true));
+
+        // Malformed, unknown, placeholder, and non-Gregorian locales must fail cleanly.
+        for bad in [
+            "",
+            " ",
+            "en_US",
+            "en--US",
+            "en-",
+            "und",
+            "und-US",
+            "xx",
+            "zzz",
+            "invariant",
+            "en-ZZ",
+            "en-QQ",
+            "fr-Zzzz",
+            "en-Qaaa",
+            "en-u-ca-hebrew",
+            "fr-FR-u-ca-blah",
+            "en-GB-u-nu-foobar",
+        ] {
+            assert!(
+                TimeFormat::concise().locale(bad).is_err(),
+                "expected locale {bad:?} to be rejected"
+            );
+        }
+
+        // Pattern format rejects concise-only setters.
+        let pat = TimeFormat::pattern("%Y-%m").unwrap();
+        assert!(!pat.is_concise());
+        assert_eq!(pat.get_pattern(), Some("%Y-%m"));
+        assert_eq!(pat.get_locale(), None);
+        assert_eq!(pat.get_show_context(), None);
+        assert!(pat.clone().locale("fr").is_err());
+        assert!(pat.clone().formats([(TimeGranularity::Day, "%d")]).is_err());
+    }
+
+    fn dates(values: &[(i32, u8, u8)], format: &TimeFormat) -> concise::FormattedTemporalSet {
+        let positions = values
+            .iter()
+            .map(|&(y, m, d)| i128::from(Date::new(y, m, d).unwrap().days_since_epoch()))
+            .collect::<Vec<_>>();
+        format_temporal_tick_set(
+            TemporalKind::Date,
+            &positions,
+            1,
+            None,
+            Some(format),
+            None,
+            None,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn concise_localized_overrides_and_context_suppression() {
+        let leap = [(2024, 2, 28), (2024, 2, 29), (2024, 3, 1), (2024, 3, 2)];
+        let hidden = dates(&leap, &TimeFormat::concise().show_context(false));
+        assert_eq!(hidden.labels, ["2024-02-28", "29", "03-01", "02"]);
+        assert!(hidden.context_note.is_none());
+        let empty = TimeFormat::concise()
+            .context_formats([(TimeGranularity::Day, "")])
+            .unwrap();
+        assert_eq!(dates(&leap, &empty), hidden);
+        let format = TimeFormat::concise()
+            .locale("fr")
+            .unwrap()
+            .formats([(TimeGranularity::Day, "j%d")])
+            .unwrap()
+            .zero_formats([(TimeGranularity::Day, "%d %b")])
+            .unwrap()
+            .context_formats([(TimeGranularity::Day, "An %Y")])
+            .unwrap();
+        let rendered = dates(&leap, &format);
+        assert_eq!(rendered.labels, ["28 févr.", "j29", "01 mars", "j02"]);
+        assert_eq!(rendered.context_note.as_deref(), Some("An 2024"));
+        let zh = dates(&leap, &TimeFormat::concise().locale("zh-CN").unwrap());
+        assert_eq!(zh.labels, ["2月28日", "29日", "3月1日", "2日"]);
+        assert_eq!(zh.context_note.as_deref(), Some("2024年"));
+        let year_only = TimeFormat::concise()
+            .context_formats([(TimeGranularity::Day, "%Y")])
+            .unwrap();
+        let two = dates(&leap[..2], &year_only);
+        assert_eq!(two.context_note.as_deref(), Some("2024"));
+        assert_eq!(two.labels, ["02-28", "29"]);
+        let cross = dates(
+            &[(2024, 12, 31), (2025, 1, 1), (2025, 1, 2)],
+            &TimeFormat::concise(),
+        );
+        assert_eq!(cross.labels, ["2024-12-31", "2025-01-01", "02"]);
+        assert!(cross.context_note.is_none());
+    }
+
+    #[test]
+    fn concise_calendar_slots_and_elapsed_fraction_have_independent_overrides() {
+        use TimeGranularity::{Day, Hour, Minute, Month, Second, Subsecond, Year};
+        let units = [
+            (CalendarUnit::Year, Year),
+            (CalendarUnit::Quarter, Month),
+            (CalendarUnit::Month, Month),
+            (CalendarUnit::Week, Day),
+            (CalendarUnit::Day, Day),
+            (CalendarUnit::Hour, Hour),
+            (CalendarUnit::Minute, Minute),
+            (CalendarUnit::Second, Second),
+        ];
+        let fmt = TimeFormat::concise()
+            .formats(TimeGranularity::ALL.map(|slot| (slot, slot.as_str())))
+            .unwrap()
+            .zero_formats(
+                TimeGranularity::ALL.map(|slot| (slot, format!("zero {}", slot.as_str()))),
+            )
+            .unwrap()
+            .context_formats(
+                TimeGranularity::ALL.map(|slot| (slot, format!("note {}", slot.as_str()))),
+            )
+            .unwrap();
+        for (unit, slot) in units {
+            let positions = calendar_positions(
+                TemporalKind::Instant,
+                0,
+                match slot {
+                    Year => 366 * NS_PER_DAY,
+                    Month => 92 * NS_PER_DAY,
+                    Day => 14 * NS_PER_DAY,
+                    Hour => NS_PER_DAY,
+                    Minute => NS_PER_HOUR,
+                    Second => NS_PER_MIN,
+                    Subsecond => unreachable!(),
+                },
+                unit,
+                1,
+                Some(&TimeZone::utc()),
+            )
+            .unwrap();
+            let set = format_temporal_tick_set(
+                TemporalKind::Instant,
+                &positions,
+                1,
+                Some(&TimeZone::utc()),
+                Some(&fmt),
+                None,
+                Some(unit),
+            )
+            .unwrap();
+            let name = slot.as_str();
+            assert_eq!(set.context_note.unwrap(), format!("note {name}"));
+            assert!(
+                set.labels.iter().any(|label| label == name),
+                "{unit:?}: {:?}",
+                set.labels
+            );
+            // ISO weeks start on Monday, not necessarily the first of a month.
+            if unit != CalendarUnit::Week {
+                assert!(set.labels.contains(&format!("zero {name}")));
+            }
+        }
+        for (unit, step, span, expected) in [
+            (CalendarUnit::Month, 12, 366 * NS_PER_DAY, "month"),
+            (CalendarUnit::Minute, 60, NS_PER_HOUR, "minute"),
+            (CalendarUnit::Second, 60, NS_PER_MIN, "second"),
+        ] {
+            let positions = calendar_positions(
+                TemporalKind::Instant,
+                0,
+                span,
+                unit,
+                step,
+                Some(&TimeZone::utc()),
+            )
+            .unwrap();
+            let set = format_temporal_tick_set(
+                TemporalKind::Instant,
+                &positions,
+                span,
+                Some(&TimeZone::utc()),
+                Some(&fmt),
+                None,
+                Some(unit),
+            )
+            .unwrap();
+            assert_eq!(set.labels, vec![format!("zero {expected}"); 2]);
+        }
+        let set = format_temporal_tick_set(
+            TemporalKind::Instant,
+            &[0, 1],
+            1,
+            Some(&TimeZone::utc()),
+            Some(&fmt),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(set.labels, ["zero subsecond", "subsecond"]);
+        assert_eq!(set.context_note.as_deref(), Some("note subsecond"));
+    }
+
+    #[test]
+    fn concise_local_midnight_and_fractional_precision() {
+        let zone = TimeZone::fixed_offset(3600).unwrap();
+        let render = |positions: &[i128], format| {
+            format_temporal_tick_set(
+                TemporalKind::Instant,
+                positions,
+                1,
+                Some(&zone),
+                Some(&format),
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        let midnight = NS_PER_DAY - NS_PER_HOUR;
+        let set = render(&[midnight - NS_PER_MIN, midnight], TimeFormat::concise());
+        assert_eq!(set.context_note.as_deref(), Some("1970-01 +01:00"));
+        assert_eq!(set.labels, ["01 23:59", "02 00:00"]);
+        let set = render(&[0, 1], TimeFormat::concise().locale("fr").unwrap());
+        assert!(set.labels[0].ends_with(",000000000"));
+        assert!(set.labels[1].ends_with(",000000001"));
+        let set = render(&[0, 1], TimeFormat::concise().show_context(false));
+        assert_eq!(
+            set.labels,
+            ["1970-01-01 01:00:00.000000000 +01:00", "01:00:00.000000001"]
+        );
+    }
+
+    #[test]
+    fn concise_recipe_preserves_policy_and_rejects_invalid_fields() {
+        let format = TimeFormat::concise()
+            .locale("fr-FR")
+            .unwrap()
+            .show_context(false)
+            .formats([(TimeGranularity::Minute, "%M")])
+            .unwrap()
+            .zero_formats([(TimeGranularity::Minute, "%H:%M")])
+            .unwrap()
+            .context_formats([(TimeGranularity::Minute, "")])
+            .unwrap();
+        let policy = TimeTicks::calendar(CalendarUnit::Minute)
+            .zone(TimeZone::iana("Europe/Paris").unwrap())
+            .unwrap()
+            .format(format);
+        let item = toml_edit::Item::Value(policy.recipe_value().unwrap());
+        assert_eq!(TimeTicks::from_recipe_value(&item).unwrap(), policy);
+        for invalid in [
+            "kind='concise', locale='zz-ZZ'",
+            "kind='concise', formats={week='%d'}",
+            "kind='concise', what=1",
+            "kind='concise', show_context=1",
+            "kind='concise', zero_formats={day='%Q'}",
+            "kind='concise', context_formats={day=false}",
+            "kind='other'",
+        ] {
+            let doc = format!("ticks = {{format = {{ {invalid} }} }}")
+                .parse::<toml_edit::DocumentMut>()
+                .unwrap();
+            assert!(
+                TimeTicks::from_recipe_value(&doc["ticks"]).is_err(),
+                "{invalid}"
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn concise_context_font_admission() {
+        use crate::data::DateValues;
+        use crate::output::Format;
+        use crate::{NumericValues, Plot};
+
+        const CHILD: &str = "LICHTUNG_CONCISE_TEST_FONT";
+        if let Ok(mode) = std::env::var(CHILD) {
+            let dates = DateValues::ymd("day", [(2024, 2, 28), (2024, 3, 2)]).unwrap();
+            let render = |fmt| {
+                Plot::line(dates.clone(), NumericValues::new("y", [1.0, 2.0]))
+                    .x_limits(
+                        Date::new(2024, 2, 28).unwrap(),
+                        Date::new(2024, 3, 2).unwrap(),
+                    )
+                    .x_tick_generation(TimeTicks::calendar(CalendarUnit::Day).format(fmt))
+                    .size(940, 360)
+                    .render()
+            };
+            if mode == "latin" {
+                // Only the context requires the missing glyph.
+                let fmt = TimeFormat::concise()
+                    .context_formats([(TimeGranularity::Day, "%Y年")])
+                    .unwrap();
+                render(fmt.clone().show_context(false)).unwrap();
+                let error = render(fmt).unwrap_err().to_string();
+                assert!(error.contains("年") || error.contains("5E74"), "{error}");
+            } else {
+                for (format, expected) in [
+                    (TimeFormat::concise(), ["02-28", "03-01", "2024"]),
+                    (
+                        TimeFormat::concise().locale("fr").unwrap(),
+                        ["28 févr.", "1 mars", "2024"],
+                    ),
+                    (
+                        TimeFormat::concise().locale("zh-CN").unwrap(),
+                        ["2月28日", "3月1日", "2024年"],
+                    ),
+                ] {
+                    let out = render(format).unwrap();
+                    let svg = String::from_utf8(
+                        out.encode(Format::svg().preserve_text(true))
+                            .unwrap()
+                            .to_vec(),
+                    )
+                    .unwrap();
+                    for text in expected {
+                        assert!(svg.contains(text), "{text}");
+                    }
+                    assert!(!out.encode(Format::svg()).unwrap().is_empty());
+                    assert!(!out.encode(Format::png()).unwrap().is_empty());
+                }
+            }
+            return;
+        }
+        // Isolate Fontconfig without mutating the test runner's environment.
+        for (mode, extra) in [("latin", ""), ("cjk", "年月日")] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut coverage = (' '..='~')
+                .chain("é−× ".chars())
+                .chain(extra.chars())
+                .collect::<Vec<_>>();
+            coverage.sort_unstable();
+            let family = "Concise Test Sans";
+            let font =
+                crate::font::canonical::tests::build_test_font_with_coverage(family, &coverage);
+            std::fs::write(dir.path().join("test.ttf"), font).unwrap();
+            let conf = dir.path().join("fonts.conf");
+            std::fs::write(&conf,format!(
+                "<fontconfig><dir>{}</dir><alias><family>sans-serif</family><prefer><family>{family}</family></prefer></alias></fontconfig>",dir.path().display()
+            )).unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "coordinates::time::tests::concise_context_font_admission",
+                ])
+                .env(CHILD, mode)
+                .env("FONTCONFIG_FILE", conf)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
     }
 }

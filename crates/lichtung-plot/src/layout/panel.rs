@@ -137,6 +137,8 @@ pub struct Axis {
     pub(crate) assigned_cells: Option<Vec<(f64, f64)>>,
     pub(crate) source: TickSource,
     pub(crate) numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
+    /// Axis-owned temporal context note (distinct from numeric explanations).
+    pub(crate) temporal_context: Option<crate::Text>,
 }
 
 /// Non-default scale, direction and open-interval break transforms attached to a [`Projection`].

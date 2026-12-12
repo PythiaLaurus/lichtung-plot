@@ -473,6 +473,12 @@ impl InteriorRoute {
                 } else {
                     base.exact_ticks()?.is_some()
                 };
+                let tick_labels_visible = eff_visible[side]
+                    && (side == 0
+                        || crate::orchestrator::registration::axis_tick_labels_visible(
+                            Some(context.registered),
+                            1,
+                        ));
                 let ticks = if side == 0
                     && inputs.logarithmic()
                     && !has_exact_ticks
@@ -499,6 +505,7 @@ impl InteriorRoute {
                         context.fit_scope(),
                         context.registered.axis_numeric_binding(context.operation)?,
                         authored_override,
+                        tick_labels_visible,
                     )?
                 };
                 let authored = authored_override
@@ -591,18 +598,14 @@ impl InteriorRoute {
                     label: axis_label,
                     ticks: axis_ticks,
                     minor_ticks,
-                    tick_labels_visible: eff_visible[side]
-                        && (side == 0
-                            || crate::orchestrator::registration::axis_tick_labels_visible(
-                                Some(context.registered),
-                                1,
-                            )),
+                    tick_labels_visible,
                     category_labels: authored.category_labels.clone(),
                     explicit_ticks: has_exact_ticks,
                     assigned_tick_width: None,
                     assigned_cells: None,
                     source: ticks.source,
                     numeric: ticks.numeric,
+                    temporal_context: ticks.temporal_context,
                 })
             }),
         )?;

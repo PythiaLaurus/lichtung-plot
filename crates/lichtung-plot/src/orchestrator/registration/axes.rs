@@ -442,7 +442,9 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
         scope: &crate::layout::fit::FitScope,
         binding: crate::numeric::source::NumericBinding<'a>,
     ) -> Result<crate::layout::NumericTickPlan, crate::layout::fit::PlanError> {
-        self.layout_ticks_with_override(supplied, projection, side, theme, scope, binding, None)
+        self.layout_ticks_with_override(
+            supplied, projection, side, theme, scope, binding, None, true,
+        )
     }
 
     #[expect(
@@ -459,6 +461,7 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
         scope: &crate::layout::fit::FitScope,
         binding: crate::numeric::source::NumericBinding<'a>,
         authored_override: Option<&crate::layout::panel::AuthoredAxisSpec>,
+        tick_labels_visible: bool,
     ) -> Result<crate::layout::NumericTickPlan, crate::layout::fit::PlanError> {
         let shared_proj = self
             .domain
@@ -490,6 +493,7 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
                     ticks,
                     source: crate::layout::TickSource::EXACT,
                     numeric: None,
+                    temporal_context: None,
                 });
             }
             #[expect(
@@ -498,18 +502,34 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
                 reason = "non-negative pixel span ratio clamped to small tick hint"
             )]
             let hint = ((span_pixels.max(0.0) / 130.0).floor() as usize).clamp(2, 8);
-            let ticks = temporal.generate_ticks(
+            if let Some(policy) = &authored.time_generation {
+                policy.validate_for(temporal.kind, axis_name)?;
+            }
+            let generated = temporal.generate_ticks(
                 axis_ref,
-                crate::formatting::NumericOwner(binding.owner),
+                binding,
                 span_pixels,
                 range,
                 authored.time_generation.as_ref(),
                 hint,
             )?;
+            if tick_labels_visible {
+                generated.admit(theme, theme.tick_text_appearance(side), axis_name)?;
+            }
             return Ok(crate::layout::NumericTickPlan {
-                ticks,
-                source: crate::layout::TickSource::SUPPLIED,
+                ticks: generated.ticks,
+                source: if authored
+                    .time_generation
+                    .as_ref()
+                    .is_some_and(crate::coordinates::TimeTicks::uses_concise)
+                {
+                    // Positioned continuous ticks must use projected centers, not category bands.
+                    crate::layout::TickSource::EXACT
+                } else {
+                    crate::layout::TickSource::SUPPLIED
+                },
                 numeric: None,
+                temporal_context: generated.context_note,
             });
         }
         let proj_scale = match side {
@@ -611,6 +631,7 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
                 ticks,
                 source: crate::layout::TickSource::SUPPLIED,
                 numeric,
+                temporal_context: None,
             });
         }
         let had_supplied = !supplied.is_empty();

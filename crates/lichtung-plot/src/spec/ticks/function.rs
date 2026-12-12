@@ -98,12 +98,14 @@ struct Entry {
 #[derive(Debug, Default)]
 pub(crate) struct PositionTable {
     entries: Vec<Entry>,
-    sealed: bool,
+    pub(crate) temporal: Vec<crate::coordinates::time::TemporalPositionEntry>,
+    pub(crate) sealed: bool,
 }
 impl PositionTable {
     pub(crate) fn seal(&mut self) {
         self.sealed = true;
         self.entries.clear();
+        self.temporal.clear();
     }
 
     pub(crate) fn materialize(
