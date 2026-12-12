@@ -649,6 +649,13 @@ eventual tick. Only a present perpendicular side imposes this restriction;
 an absent or fully transparent frame/tick does not. Matrix uses its actual
 cell frame. The display domain and mark coordinates remain unchanged.
 
+On transformed continuous axes the scale's default locator supplies candidates
+in the original data domain. Preserve the raw and scaled limits separately.
+Open breaks exclude generated positions before formatting and fitting, retaining
+the corresponding scientific operands and any original callback indices.
+Break endpoints remain eligible. Corner distances use the actual transformed
+and segmented projection, including reversal.
+
 For each ordinary automatic source, retain every eligible position before
 numeric operands, formatting, label measurement, or grid construction. The
 step candidates still depend on the display span. A source with no eligible

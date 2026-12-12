@@ -1,6 +1,6 @@
 //! Ordered, bounded numeric sources, with geometric eligibility for default ticks.
 
-use super::{AxisSide, DisplayTick, Projection};
+use super::{projection::AxisMapping, AxisSide, DisplayTick, Projection};
 use crate::layout::PhysicalTextAlignment;
 use crate::theme::FrameTheme;
 use crate::{coordinates::TickGeneration, Error};
@@ -40,6 +40,7 @@ pub(crate) struct TickSource {
 }
 
 impl TickSource {
+    /// Prepared category slots only. Generated scientific values stay continuous.
     pub(crate) const SUPPLIED: Self = Self {
         kind: SourceKind::Supplied,
         ordinal: 0,
@@ -241,7 +242,34 @@ pub(super) fn span_quanta(span: f64) -> Result<i64, Error> {
     crate::layout::maximum_width_quanta(span).map_err(Error::from)
 }
 
-struct Sources {
+// Filter before formatting and fitting, keeping raw/data operands paired with
+// the corresponding display coordinates for fixed and adaptive locators alike.
+fn retain_visible<T>(
+    mapping: AxisMapping<'_>,
+    coordinates: &mut Vec<f64>,
+    mut paired: Option<&mut Vec<T>>,
+) {
+    if mapping.breaks.is_empty() {
+        return;
+    }
+    let mut retained = 0;
+    for i in 0..coordinates.len() {
+        if !mapping.in_break(coordinates[i]) {
+            coordinates.swap(retained, i);
+            if let Some(values) = &mut paired {
+                values.swap(retained, i);
+            }
+            retained += 1;
+        }
+    }
+    coordinates.truncate(retained);
+    if let Some(values) = paired {
+        values.truncate(retained);
+    }
+}
+
+struct Sources<'a> {
+    mapping: AxisMapping<'a>,
     range: (f64, f64),
     log: bool,
     generation: TickGeneration,
@@ -256,27 +284,49 @@ struct Sources {
     terminal_emitted: bool,
     raw: Option<(f64, f64)>,
     operands: Option<Vec<crate::numeric::operand::Operand>>,
-    corners: Option<corners::CornerSpan>,
+    corners: Option<corners::CornerSpan<'a>>,
 }
 
-impl Sources {
+impl<'a> Sources<'a> {
     fn new(
+        projection: &'a Projection,
+        side: AxisSide,
         range: (f64, f64),
         log: bool,
         generation: TickGeneration,
-        upper: usize,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        corner_frame: Option<&FrameTheme>,
     ) -> Result<Self, Error> {
-        if !(1..=MAX_TICKS).contains(&upper) {
-            return Err(Error::Render(
-                "numeric axis seed cap must be in 1..=10000".into(),
-            ));
-        }
+        // Validate semantic inputs before asking for the metric probe or environment.
         if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
             return Err(Error::Data(
                 "numeric tick domain must be finite and strictly ascending".into(),
             ));
         }
         generation.validate_scale(log)?;
+        let mapping = projection.axis_mapping(side);
+        let upper = if generation.is_automatic() && mapping.scale.is_nonlinear() {
+            let span = match side {
+                AxisSide::Bottom => projection.panel_box().width(),
+                AxisSide::Left => projection.panel_box().height(),
+            };
+            ((span / 80.).floor() as usize).clamp(2, 8)
+        } else if generation.is_interval() || generation.target_count().is_some() {
+            1
+        } else {
+            measured_seed(projection, side, theme)?
+        };
+
+        let corners = if generation.is_automatic() {
+            corners::CornerSpan::new(projection, side, corner_frame, theme.axes.get_ticks())?
+        } else {
+            None
+        };
+        if !(1..=MAX_TICKS).contains(&upper) {
+            return Err(Error::Render(
+                "numeric axis seed cap must be in 1..=10000".into(),
+            ));
+        }
         // Binary64's full decimal span has at most 633 decade bases. Integer
         // intervals have at most 20. Include the one terminal midpoint source.
         let integral_count =
@@ -308,6 +358,7 @@ impl Sources {
             .map_or(0.0, |parameters| parameters.0);
         let log_base = generation.decade_step().map_or(0, u64::from);
         Ok(Self {
+            mapping,
             range,
             log,
             generation,
@@ -322,8 +373,12 @@ impl Sources {
             terminal_emitted: false,
             raw: None,
             operands: None,
-            corners: None,
+            corners,
         })
+    }
+
+    fn uses_scale_locator(&self) -> bool {
+        self.generation.is_automatic() && self.mapping.scale.is_nonlinear()
     }
 
     fn next_kind(&mut self) -> SourceKind {
@@ -400,6 +455,7 @@ impl Sources {
             }
         }
         if !interval {
+            let minimum_seed = if self.uses_scale_locator() { 2 } else { 1 };
             let count = (self.range.1.min(308.0).floor() - self.range.0.max(-323.0).ceil() + 1.0)
                 .max(0.0) as usize;
             if self.log && count >= 2 {
@@ -420,7 +476,7 @@ impl Sources {
                 if desired >= 2 {
                     return SourceKind::LogSubset(desired);
                 }
-            } else if self.ordinal < self.upper {
+            } else if self.upper.saturating_sub(self.ordinal) >= minimum_seed {
                 return SourceKind::Adaptive(self.upper - self.ordinal);
             }
         }
@@ -455,6 +511,20 @@ impl Sources {
             precision: None,
         };
         self.ordinal += 1;
+        let positions = if let Some(mut positions) = self.positions(kind)? {
+            if let Some(corners) = self.corners {
+                corners.select(positions)?
+            } else {
+                retain_visible(self.mapping, &mut positions, self.operands.as_mut());
+                (!positions.is_empty() || self.fixed()).then_some(positions)
+            }
+        } else {
+            None
+        };
+        Ok((source, positions))
+    }
+
+    fn positions(&mut self, kind: SourceKind) -> Result<Option<Vec<f64>>, Error> {
         let mut maximum = self.generation.get_maximum_count().unwrap_or(
             if self.generation.target_count().is_some() || self.generation.is_interval() {
                 usize::MAX
@@ -465,7 +535,10 @@ impl Sources {
         if !self.generation.is_interval() && self.generation.target_count().is_none() {
             maximum = maximum.min(MAX_TICKS);
         }
-        let positions = match kind {
+        Ok(match kind {
+            SourceKind::Adaptive(seed) if self.uses_scale_locator() => {
+                Some(self.mapping.scale.automatic_ticks(self.range, seed)?)
+            }
             SourceKind::Adaptive(seed) => {
                 adaptive_positions(self.range, seed, maximum, self.corners.is_none())?
             }
@@ -488,7 +561,7 @@ impl Sources {
                     count
                 };
                 if desired > maximum {
-                    return Ok((source, None));
+                    return Ok(None);
                 }
                 let mut positions = Vec::new();
                 reserve(&mut positions, desired)?;
@@ -523,12 +596,7 @@ impl Sources {
             | SourceKind::Function => {
                 unreachable!("not adaptive sources")
             }
-        };
-        let positions = match (self.corners, positions) {
-            (Some(corners), Some(positions)) => corners.select(positions)?,
-            (_, positions) => positions,
-        };
-        Ok((source, positions))
+        })
     }
 
     fn fixed(&self) -> bool {
@@ -723,22 +791,16 @@ impl NumericTickPlan {
                 scope,
             );
         }
-        // Validate semantic inputs before asking for the metric probe or environment.
-        Sources::new(range, log, generation.clone(), 1)?;
-        let upper = if generation.is_interval() || generation.target_count().is_some() {
-            1
-        } else {
-            measured_seed(projection, side, theme)?
-        };
-
-        let corners = if generation.is_automatic() {
-            corners::CornerSpan::new(projection, side, corner_frame, theme.axes.get_ticks())?
-        } else {
-            None
-        };
-        let mut sources = Sources::new(range, log, generation, upper)?;
+        let mut sources = Sources::new(
+            projection,
+            side,
+            range,
+            log,
+            generation,
+            theme,
+            corner_frame,
+        )?;
         sources.raw = raw;
-        sources.corners = corners;
         loop {
             let (source, positions) = sources.next()?;
             let corner_miss = source.kind == SourceKind::Midpoint && positions.is_none();
@@ -754,6 +816,11 @@ impl NumericTickPlan {
                 let operands =
                     if let Some(operands) = sources.operands.take() {
                         operands
+                    } else if format.is_some() && sources.mapping.scale.is_nonlinear() {
+                        crate::numeric::source::operands_for_axis_scale(
+                            sources.mapping.scale,
+                            &positions,
+                        )?
                     } else {
                         crate::data::source::collect_source(positions.iter().map(|value| {
                             Ok(crate::numeric::operand::Operand::number(*value, log))

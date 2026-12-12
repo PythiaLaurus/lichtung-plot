@@ -356,10 +356,33 @@ impl Projection {
         self.transforms.as_ref().map_or(&[], |t| &t.y_breaks)
     }
 
-    pub(super) fn axis_reversed(&self, side: AxisSide) -> bool {
-        match side {
-            AxisSide::Bottom => self.x_reversed(),
-            AxisSide::Left => self.y_reversed(),
+    /// Borrow the same one-dimensional mapping for marks and continuous ticks.
+    pub(crate) fn axis_mapping(&self, side: AxisSide) -> AxisMapping<'_> {
+        match (self.transforms.as_deref(), side) {
+            (Some(t), AxisSide::Bottom) => AxisMapping {
+                scale: &t.x_scale,
+                scaled_range: t.x_scaled_range,
+                reversed: t.x_reversed,
+                breaks: &t.x_breaks,
+                map: t.x_break_map.as_ref(),
+            },
+            (Some(t), AxisSide::Left) => AxisMapping {
+                scale: &t.y_scale,
+                scaled_range: t.y_scaled_range,
+                reversed: t.y_reversed,
+                breaks: &t.y_breaks,
+                map: t.y_break_map.as_ref(),
+            },
+            (None, _) => AxisMapping {
+                scale: &crate::coordinates::AxisScale::Linear,
+                scaled_range: match side {
+                    AxisSide::Bottom => self.x_range,
+                    AxisSide::Left => self.y_range,
+                },
+                reversed: false,
+                breaks: &[],
+                map: None,
+            },
         }
     }
 
@@ -491,26 +514,12 @@ impl Projection {
                 }
                 return (x0 + fx * (x1 - x0), y0 + fy * (y1 - y0));
             }
-            let px = project_transformed_axis(
-                x,
-                &t.x_scale,
-                t.x_scaled_range,
-                t.x_reversed,
-                t.x_break_map.as_ref(),
-                x0,
-                x1,
-                self.category_counts[0],
-            );
-            let py = project_transformed_axis(
-                y,
-                &t.y_scale,
-                t.y_scaled_range,
-                t.y_reversed,
-                t.y_break_map.as_ref(),
-                y0,
-                y1,
-                self.category_counts[1],
-            );
+            let px =
+                self.axis_mapping(AxisSide::Bottom)
+                    .project(x, x0, x1, self.category_counts[0]);
+            let py = self
+                .axis_mapping(AxisSide::Left)
+                .project(y, y0, y1, self.category_counts[1]);
             return (px, py);
         }
 
@@ -634,46 +643,68 @@ fn fraction(value: f64, range: (f64, f64)) -> f64 {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "single transformed 1D projection step for nonlinear scales, breaks and reversal"
-)]
-fn project_transformed_axis(
-    value: f64,
-    scale: &crate::coordinates::AxisScale,
-    scaled_range: (f64, f64),
-    reversed: bool,
-    break_map: Option<&crate::coordinates::scale::PiecewiseBreakMap>,
-    start: f64,
-    end: f64,
-    categories: Option<usize>,
-) -> f64 {
-    let Ok(scaled) = scale.forward(value) else {
-        return f64::NAN;
-    };
-    let unit = if let Some(map) = break_map {
-        let Some(f) = map.project_scaled(scaled) else {
+#[derive(Clone, Copy)]
+pub(crate) struct AxisMapping<'a> {
+    pub(crate) scale: &'a crate::coordinates::AxisScale,
+    pub(crate) scaled_range: (f64, f64),
+    pub(super) reversed: bool,
+    pub(super) breaks: &'a [crate::coordinates::AxisInterval],
+    map: Option<&'a crate::coordinates::scale::PiecewiseBreakMap>,
+}
+
+impl AxisMapping<'_> {
+    pub(super) fn in_break(self, value: f64) -> bool {
+        self.breaks.iter().any(|b| b.contains_open(value))
+    }
+
+    fn unit(self, value: f64) -> crate::Result<Option<f64>> {
+        let scaled = self.scale.forward(value)?;
+        Ok(match self.map {
+            Some(map) => map.project_scaled(scaled),
+            None => Some(fraction(scaled, self.scaled_range)),
+        })
+    }
+
+    pub(super) fn key(self, value: f64) -> crate::Result<Option<u64>> {
+        Ok(self
+            .unit(value)?
+            .and_then(|unit| unit_key(unit, self.reversed)))
+    }
+
+    // Invert a data-directed fraction for the automatic singleton fallback.
+    pub(super) fn at_offset(self, offset: usize, span: usize) -> crate::Result<Option<f64>> {
+        let scaled = if let Some(map) = self.map {
+            let Some(scaled) = map.unproject_fraction(offset as f64 / span as f64) else {
+                return Ok(None);
+            };
+            scaled
+        } else {
+            crate::numeric::binary::affine(self.scaled_range.0, self.scaled_range.1, offset, span)?
+        };
+        self.scale.inverse(scaled).map(Some)
+    }
+
+    fn project(self, value: f64, start: f64, end: f64, categories: Option<usize>) -> f64 {
+        if self.map.is_none() && !self.reversed && self.scale.is_linear() {
+            return project_axis(value, self.scaled_range, start, end, categories);
+        }
+        let Ok(Some(unit)) = self.unit(value) else {
             return f64::NAN;
         };
-        f
-    } else if !reversed && scale.is_linear() {
-        return project_axis(value, scaled_range, start, end, categories);
-    } else {
-        fraction(scaled, scaled_range)
-    };
-    if !unit.is_finite() {
-        return f64::NAN;
+        if !unit.is_finite() {
+            return f64::NAN;
+        }
+        if !(0.0..=1.0).contains(&unit) {
+            let physical = if self.reversed { 1.0 - unit } else { unit };
+            return start + physical * (end - start);
+        }
+        let position = (|| {
+            let key = unit_key(unit, self.reversed)?;
+            let (origin, span) = axis_quanta(start, end).ok()?;
+            ratio_position(origin, span, u128::from(key), u128::from(u64::MAX))
+        })();
+        position.map_or(f64::NAN, |pos| pos as f64 / 1024.0)
     }
-    if !(0.0..=1.0).contains(&unit) {
-        let physical = if reversed { 1.0 - unit } else { unit };
-        return start + physical * (end - start);
-    }
-    let position = (|| {
-        let key = unit_key(unit, reversed)?;
-        let (origin, span) = axis_quanta(start, end).ok()?;
-        ratio_position(origin, span, u128::from(key), u128::from(u64::MAX))
-    })();
-    position.map_or(f64::NAN, |pos| pos as f64 / 1024.0)
 }
 
 #[allow(

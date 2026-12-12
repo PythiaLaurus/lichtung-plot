@@ -383,6 +383,45 @@ fn estimates_totals_and_alpha_use_their_own_census_and_geometry() -> Result<()> 
 }
 
 #[test]
+fn log_locator_formats_only_visible_raw_decades() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisInterval, AxisScale},
+        formatting::NumericOperand,
+    };
+    let out = plot()
+        .x_limits(1., 10000.)
+        .x_scale(AxisScale::Log10)
+        .x_breaks([AxisInterval::open(11., 800.)?])?
+        .x_tick_format(NumericFormat::default().set_function(|ctx| {
+            if ctx.purpose() == NumericPurpose::ActualSet {
+                let domain = ctx.domain().unwrap();
+                assert_eq!(domain.data_limits(), Some((1., 10000.)));
+                assert_eq!(domain.scale_limits(), (0., 4.));
+                let powers = ctx
+                    .values()
+                    .iter()
+                    .map(|value| match value.operand() {
+                        NumericOperand::PowerOfTen { exponent } => exponent,
+                        other => panic!("unexpected log operand {other:?}"),
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(powers, [0., 1., 3., 4.]);
+            }
+            ctx.format_builtin()
+        }))
+        .size(990, 630)
+        .render()?;
+    assert!(out
+        .text_metrics(TextTarget::tick_label(AxisRef::X, 3))?
+        .visible_bounds()
+        .is_some());
+    assert!(out
+        .text_metrics(TextTarget::tick_label(AxisRef::X, 4))
+        .is_err());
+    Ok(())
+}
+
+#[test]
 fn labeled_minor_sets_have_independent_explanations_on_each_spine() -> Result<()> {
     use lichtung_plot::coordinates::MinorTicks;
     let minor = |name| -> Result<_> {

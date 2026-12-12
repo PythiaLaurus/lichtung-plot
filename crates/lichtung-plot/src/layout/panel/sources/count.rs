@@ -145,7 +145,12 @@ pub(crate) fn plan(
     format: Option<&crate::numeric::source::AxisRequest<'_>>,
     scope: &FitScope,
 ) -> Result<NumericTickPlan, PlanError> {
-    let positions = positions(range, raw, parameters, log)?;
+    let mut positions = positions(range, raw, parameters, log)?;
+    super::retain_visible(
+        projection.axis_mapping(side),
+        &mut positions.coordinates,
+        positions.data.as_mut(),
+    );
     let source = TickSource {
         kind: SourceKind::ExactCount,
         ordinal: 0,

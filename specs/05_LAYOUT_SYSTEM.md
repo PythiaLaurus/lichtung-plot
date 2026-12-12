@@ -111,6 +111,11 @@ with `scale=max(abs(v),abs(lo),abs(hi))`. In-domain fractions are finite[0,1].
 For a reversed continuous axis, use the physical fraction `p = 1 - fraction`
 once, before key rounding. Generated ticks and automatic frame-corner clearance
 use that same direction; exact ticks already use the mark projection.
+Only prepared categorical slots use band centers. For a continuous coordinate
+axis the scale locator supplies raw values. Apply the effective scale and
+piecewise break map once, then direction and quantum rounding, just as for
+marks. Grid lines reuse the measured tick centers. A Forest axis already
+prepared in exponents instead uses the linear mapping on those coordinates.
 For D=2^64-1, key is exact nearest-even p*D; center is exact nearest-even
 `origin+span*key/D`, including origin parity. Marks/ticks/grid share it.
 Categorical edges/centers use exact integer ratios i/n and(2i+1)/(2n), including

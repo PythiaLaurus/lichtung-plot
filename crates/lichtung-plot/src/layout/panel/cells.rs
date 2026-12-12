@@ -219,7 +219,7 @@ pub(super) fn assign(
     scope: &FitScope,
 ) -> Result<Vec<LabelCell>, PlanError> {
     let categorical = source == TickSource::SUPPLIED;
-    let reversed = !categorical && projection.axis_reversed(side);
+    let mapping = projection.axis_mapping(side);
     let panel = projection.panel_box();
     let (origin, end, range) = match side {
         AxisSide::Bottom => (panel.x0, panel.x1, projection.x_range()),
@@ -239,7 +239,12 @@ pub(super) fn assign(
             });
             continue;
         }
-        let key = projection_key(tick.position, range, reversed).ok_or_else(|| {
+        let key = if categorical {
+            projection_key(tick.position, range, false)
+        } else {
+            mapping.key(tick.position)?
+        }
+        .ok_or_else(|| {
             scope.failure(
                 FitKind::Tick,
                 "axis position is outside its finite display domain",

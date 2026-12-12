@@ -1,6 +1,6 @@
 //! Geometric eligibility for the default, unanchored numeric locator.
 
-use super::super::projection::{axis_quanta, projection_key, ratio_position};
+use super::super::projection::{axis_quanta, ratio_position, AxisMapping};
 use super::{AxisSide, Projection};
 use crate::layout::kernel::SpatialRounding;
 use crate::theme::{spacing::ExactLength, FrameTheme, TickTheme};
@@ -9,18 +9,18 @@ use crate::{Error, Result};
 /// An axis-parallel interval in the same CSS quanta as the painted ticks.
 /// The display domain and the mark projection remain unchanged.
 #[derive(Clone, Copy)]
-pub(super) struct CornerSpan {
+pub(super) struct CornerSpan<'a> {
     range: (f64, f64),
-    reversed: bool,
+    mapping: AxisMapping<'a>,
     origin: i64,
     span: i64,
     lower: i64,
     upper: i64,
 }
 
-impl CornerSpan {
+impl<'a> CornerSpan<'a> {
     pub(super) fn new(
-        projection: &Projection,
+        projection: &'a Projection,
         side: AxisSide,
         frame: Option<&FrameTheme>,
         ticks: Option<&TickTheme>,
@@ -61,7 +61,7 @@ impl CornerSpan {
         let (origin, span) = axis_quanta(start, end)?;
         Ok(Some(Self {
             range,
-            reversed: projection.axis_reversed(side),
+            mapping: projection.axis_mapping(side),
             origin,
             span,
             lower: if lower { clearance } else { 0 },
@@ -70,8 +70,12 @@ impl CornerSpan {
     }
 
     fn contains(self, value: f64) -> Result<bool> {
-        let key = projection_key(value, self.range, self.reversed)
-            .ok_or_else(|| Error::Render("automatic tick is outside its display domain".into()))?;
+        if self.mapping.in_break(value) {
+            return Ok(false);
+        }
+        let Some(key) = self.mapping.key(value)? else {
+            return Ok(false);
+        };
         let center = ratio_position(
             self.origin,
             self.span,
@@ -111,22 +115,33 @@ impl CornerSpan {
         // domain midpoint. Use its actual center, then verify the projection
         // after exact binary64 conversion rather than inventing a position.
         let offset = self.lower + (self.upper - self.lower) / 2;
-        let offset = if self.reversed {
+        let offset = if self.mapping.reversed {
             self.span - offset
         } else {
             offset
         };
-        let value = crate::numeric::binary::affine(
-            self.range.0,
-            self.range.1,
+        let value = self.mapping.at_offset(
             usize::try_from(offset)
                 .map_err(|_| Error::Render("automatic tick offset overflow".into()))?,
             usize::try_from(self.span)
                 .map_err(|_| Error::Render("automatic tick span overflow".into()))?,
         )?;
-        for candidate in [value, value.next_down(), value.next_up()] {
-            if candidate >= self.range.0 && candidate <= self.range.1 && self.contains(candidate)? {
-                return Ok(Some(candidate));
+        if let Some(value) = value {
+            for candidate in [value, value.next_down(), value.next_up()] {
+                if candidate >= self.range.0
+                    && candidate <= self.range.1
+                    && self.contains(candidate)?
+                {
+                    return Ok(Some(candidate));
+                }
+            }
+        }
+        // A visual gap has no inverse; its raw boundaries are still legal.
+        for interval in self.mapping.breaks {
+            for edge in [interval.lower(), interval.upper()] {
+                if self.contains(edge)? {
+                    return Ok(Some(edge));
+                }
             }
         }
         Ok(None)

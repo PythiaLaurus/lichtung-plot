@@ -83,6 +83,70 @@ fn tick_corner_gaps(svg: &str) -> [[f64; 2]; 2] {
 }
 
 #[test]
+fn continuous_ticks_and_grid_follow_log_and_broken_axes_in_both_directions() {
+    use lichtung_plot::coordinates::{AxisInterval, AxisScale};
+
+    let chart = Plot::scatter(
+        NumericValues::new("stimulus", [10., 100., 1000.]),
+        NumericValues::new("response", [20., 80., 40.]),
+    )
+    .x_scale(AxisScale::Log10)
+    .size(990, 630)
+    .x_limits(1., 10000.)
+    .y_limits(0., 100.)
+    .y_breaks([AxisInterval::open(40., 70.).unwrap()])
+    .unwrap();
+    for reversed in [false, true] {
+        let svg = rendered_axes(&chart.clone().x_reversed(reversed).y_reversed(reversed));
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let group = |id| {
+            doc.descendants()
+                .find(|n| n.attribute("id") == Some(id))
+                .unwrap()
+        };
+        // Match the actual tick stroke, not a potentially inset text origin.
+        let lines = |id, axis: usize| {
+            group(id)
+                .children()
+                .filter(|n| n.has_tag_name("polyline"))
+                .filter_map(move |n| {
+                    let mut points = n
+                        .attribute("points")?
+                        .split_whitespace()
+                        .map(|p| p.split(',').nth(axis).unwrap().parse::<f64>().unwrap());
+                    let start = points.next()?;
+                    (start.to_bits() == points.next()?.to_bits()).then_some((n, start))
+                })
+        };
+        let tick = |axis, label: &str| {
+            lines("axes", axis).find_map(|(n, pos)| {
+                (n.next_sibling_element()?.text() == Some(label)).then_some(pos)
+            })
+        };
+        let panel = super::parse_first_clip_rect(&svg);
+        let marks = super::support::parse_circles(&svg);
+        assert_eq!(marks.len(), 3);
+        for (i, ((x, y), (lx, ly))) in marks
+            .into_iter()
+            .zip([("10", "20"), ("100", "80"), ("1000", "40")])
+            .enumerate()
+        {
+            let fraction = [0.25, 0.5, 0.75][i];
+            let fraction = if reversed { 1. - fraction } else { fraction };
+            assert!((x - (panel.x + panel.width * fraction)).abs() < 0.001);
+            for (axis, label, pos) in [(0, lx, x), (1, ly, y)] {
+                assert_eq!(tick(axis, label), Some(pos));
+                assert!(lines("grid", axis).any(|(_, p)| p.to_bits() == pos.to_bits()));
+            }
+        }
+        let ends = [tick(0, "1").unwrap(), tick(0, "10k").unwrap()];
+        assert!(((ends[0] - ends[1]).abs() - panel.width).abs() < 0.001);
+        assert!(tick(1, "50").is_none() && tick(1, "60").is_none());
+        assert!(tick(1, "70").is_some());
+    }
+}
+
+#[test]
 fn ordinary_automatic_tick_positions_leave_room_at_the_axis_corner() {
     use lichtung_plot::coordinates::TickGeneration;
 
@@ -122,6 +186,18 @@ fn default_ticks_avoid_both_frame_corners_without_changing_the_display_domain() 
         assert!((x - (panel.x + fraction * panel.width)).abs() < 0.002);
         assert!((y - (panel.y + (1.0 - fraction) * panel.height)).abs() < 0.002);
     }
+
+    // On this reversed log axis the automatic margins put 1 and 1000
+    // within one pixel of the frame. The interior decades remain legal.
+    let log = Plot::scatter(
+        NumericValues::new("x", [1.36, 735.]),
+        NumericValues::new("y", [20., 40.]),
+    )
+    .x_scale(lichtung_plot::coordinates::AxisScale::Log10)
+    .x_reversed(true)
+    .size(990, 630);
+    let gaps = tick_corner_gaps(&rendered_axes(&log));
+    assert!(gaps[0].iter().all(|gap| *gap >= 5.8), "{gaps:?}");
 
     // Explicit endpoint-including sources still draw every requested tick.
     let explicit = rendered_axes(

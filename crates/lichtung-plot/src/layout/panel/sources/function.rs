@@ -40,7 +40,8 @@ pub(super) fn plan(
             .into())
         }
     };
-    let coordinate = |value| coordinate(value, range, log, power, request.binding.owner);
+    let mapping = projection.axis_mapping(side);
+    let coordinate = |value| coordinate(value, range, log, power, request.binding.owner, mapping);
     let mut count = 0_usize;
     for &value in values {
         if coordinate(value)?.is_some() {
@@ -128,6 +129,7 @@ fn coordinate(
     log: bool,
     power: bool,
     owner: &crate::numeric::context::OwnerInfo,
+    mapping: super::AxisMapping<'_>,
 ) -> Result<Option<f64>, Error> {
     if !value.is_finite() {
         return Err(Error::Render(
@@ -143,5 +145,8 @@ fn coordinate(
             format!("unprojectable position for {owner:?}").into(),
         ));
     }
-    Ok((position >= range.0 && position <= range.1).then_some(position))
+    Ok(
+        (position >= range.0 && position <= range.1 && !mapping.in_break(position))
+            .then_some(position),
+    )
 }

@@ -494,7 +494,7 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
     #[expect(
         clippy::too_many_arguments,
         clippy::too_many_lines,
-        reason = "dispatches temporal, nonlinear automatic, and linear axis tick placement with optional panel-local axis_in override and break filtering"
+        reason = "dispatches temporal and numeric tick placement with optional panel-local axis_in override"
     )]
     pub(crate) fn layout_ticks_with_override(
         self,
@@ -578,141 +578,52 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
                 temporal_context: generated.context_note,
             });
         }
-        let proj_scale = match side {
-            crate::layout::AxisSide::Bottom => eff_projection.x_scale(),
-            crate::layout::AxisSide::Left => eff_projection.y_scale(),
-        };
-        let proj_breaks = match side {
-            crate::layout::AxisSide::Bottom => eff_projection.x_breaks(),
-            crate::layout::AxisSide::Left => eff_projection.y_breaks(),
-        };
-        let effective_exact = self.base.exact_from(authored);
-        let has_effective_exact = effective_exact.is_some();
-        if supplied.is_empty()
-            && effective_exact.is_none()
-            && proj_scale.is_nonlinear()
-            && authored.generation.is_automatic()
-        {
-            let range = self.domain.extent.pair();
-            let span_pixels = match side {
-                crate::layout::AxisSide::Bottom => eff_projection.panel_box().width(),
-                crate::layout::AxisSide::Left => eff_projection.panel_box().height(),
-            };
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "bounded positive pixel span hint"
-            )]
-            let max_ticks = ((span_pixels.max(0.0) / 80.0).floor() as usize).clamp(2, 8);
-            let mut positions = proj_scale.automatic_ticks(range, max_ticks)?;
-            positions.retain(|&v| !proj_breaks.iter().any(|b| b.contains_open(v)));
-            if positions.is_empty() {
-                positions.push(range.0);
-                positions.push(range.1);
-            }
-            let (axis_ref, role) = match side {
-                crate::layout::AxisSide::Bottom => (
-                    crate::coordinates::AxisRef::X,
-                    crate::formatting::NumericRole::XAxis,
-                ),
-                crate::layout::AxisSide::Left => (
-                    crate::coordinates::AxisRef::Y,
-                    crate::formatting::NumericRole::YAxis,
-                ),
-            };
-            let origin = match self.domain.provenance {
-                RangeProvenance::Automatic => crate::formatting::NumericRangeOrigin::Automatic,
-                RangeProvenance::Configured => crate::formatting::NumericRangeOrigin::Explicit,
-                RangeProvenance::Shared => crate::formatting::NumericRangeOrigin::ParentResolved,
-            };
-            let (labels, numeric) = if let Some(fmt) = authored.format.as_deref() {
-                let set = crate::numeric::source::format_axis_tick_set(
-                    binding,
-                    role,
-                    Some(&axis_ref),
-                    range,
-                    &proj_scale,
-                    origin,
-                    fmt,
-                    &positions,
-                    true,
-                )?;
-                set.admit_explanation(theme, &theme.typography.axes.tick_label)?;
-                let labs = set.copy_labels()?;
-                (labs, Some(crate::data::source::source_arc(set)?))
-            } else {
-                let labs = positions
-                    .iter()
-                    .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
-                    .collect::<Result<Vec<_>, _>>()?;
-                (labs, None)
-            };
-            let ticks = positions
-                .into_iter()
-                .zip(labels)
-                .map(|(position, label)| crate::layout::DisplayTick::new(position, label))
-                .collect();
-            return Ok(crate::layout::NumericTickPlan {
-                ticks,
-                source: crate::layout::TickSource::SUPPLIED,
-                numeric,
-                temporal_context: None,
-            });
-        }
-        let had_supplied = !supplied.is_empty();
-        let mut plan = if let Some(ov) = authored_override {
-            let axis_ref = match side {
-                AxisSide::Bottom => crate::coordinates::AxisRef::X,
-                AxisSide::Left => crate::coordinates::AxisRef::Y,
-            };
-            let span = match side {
-                AxisSide::Bottom => eff_projection.panel_box().width(),
-                AxisSide::Left => eff_projection.panel_box().height(),
-            };
-            let range = self.domain.extent.pair();
-            crate::layout::layout_axis_ticks(
-                effective_exact,
-                &ov.generation,
-                supplied,
-                eff_projection,
-                side,
-                theme,
-                scope,
-                self.automatic_tick_frame(theme.axes.get_frame()),
-                || {
-                    Ok(Some(crate::numeric::source::AxisRequest::for_axis(
-                        crate::numeric::source::NumericBinding {
-                            plot_id: Some(&self.base.witness().plot_id),
-                            ..binding
-                        },
-                        axis_ref.clone(),
-                        ov.format.as_deref(),
-                        &ov.generation,
-                        range,
-                        proj_scale.clone(),
-                        self.domain.provenance,
-                        Some(range),
-                        span,
-                    )))
-                },
-            )?
-        } else {
-            crate::layout::layout_axis_ticks(
-                effective_exact,
-                &authored.generation,
-                supplied,
-                eff_projection,
-                side,
-                theme,
-                scope,
-                self.automatic_tick_frame(theme.axes.get_frame()),
-                || crate::numeric::source::AxisRequest::actual(binding, self, eff_projection, side),
-            )?
-        };
-        if !proj_breaks.is_empty() && !had_supplied && !has_effective_exact {
-            plan.ticks
-                .retain(|t| !proj_breaks.iter().any(|b| b.contains_open(t.position)));
-        }
-        Ok(plan)
+        crate::layout::layout_axis_ticks(
+            self.base.exact_from(authored),
+            &authored.generation,
+            supplied,
+            eff_projection,
+            side,
+            theme,
+            scope,
+            self.automatic_tick_frame(theme.axes.get_frame()),
+            || {
+                let mapping = eff_projection.axis_mapping(side);
+                if authored_override.is_none() && mapping.scale.is_linear() {
+                    return crate::numeric::source::AxisRequest::actual(
+                        binding,
+                        self,
+                        eff_projection,
+                        side,
+                    );
+                }
+                // Locator positions are raw. Formatter metadata also exposes
+                // the resolved scale domain, never a second projection of it.
+                let (axis_ref, span) = match side {
+                    AxisSide::Bottom => (
+                        crate::coordinates::AxisRef::X,
+                        eff_projection.panel_box().width(),
+                    ),
+                    AxisSide::Left => (
+                        crate::coordinates::AxisRef::Y,
+                        eff_projection.panel_box().height(),
+                    ),
+                };
+                Ok(Some(crate::numeric::source::AxisRequest::for_axis(
+                    crate::numeric::source::NumericBinding {
+                        plot_id: Some(&self.base.witness().plot_id),
+                        ..binding
+                    },
+                    axis_ref,
+                    authored.format.as_deref(),
+                    &authored.generation,
+                    mapping.scaled_range,
+                    mapping.scale.clone(),
+                    self.domain.provenance,
+                    Some(self.domain.extent.pair()),
+                    span,
+                )))
+            },
+        )
     }
 }

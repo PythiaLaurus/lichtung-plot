@@ -65,13 +65,18 @@ fn positions(
 }
 
 fn selected(
-    positions: &Positions,
+    mut positions: Positions,
     source: TickSource,
     projection: &Projection,
     side: AxisSide,
     theme: &crate::text::TextRequestContext<'_, '_>,
     format: Option<&crate::numeric::source::AxisRequest<'_>>,
 ) -> Result<Option<NumericTickPlan>> {
+    super::retain_visible(
+        projection.axis_mapping(side),
+        &mut positions.coordinates,
+        Some(&mut positions.operands),
+    );
     let plan = if let Some(format) = format {
         NumericTickPlan::formatted(
             &positions.coordinates,
@@ -147,7 +152,7 @@ pub(super) fn plan(
         log,
         maximum,
     )? {
-        if let Some(plan) = selected(&positions, source, projection, side, theme, format)? {
+        if let Some(plan) = selected(positions, source, projection, side, theme, format)? {
             return Ok(plan);
         }
     }
@@ -164,7 +169,7 @@ pub(super) fn plan(
             if let Some(positions) =
                 positions(&range, &range.first, &range.last, &stride, log, maximum)?
             {
-                if let Some(plan) = selected(&positions, source, projection, side, theme, format)? {
+                if let Some(plan) = selected(positions, source, projection, side, theme, format)? {
                     return Ok(plan);
                 }
             }
@@ -180,7 +185,7 @@ pub(super) fn plan(
             log,
             maximum,
         )? {
-            if let Some(plan) = selected(&positions, source, projection, side, theme, format)? {
+            if let Some(plan) = selected(positions, source, projection, side, theme, format)? {
                 return Ok(plan);
             }
         }
