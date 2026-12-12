@@ -298,7 +298,7 @@ fn annotation_and_numeric_owners_do_not_serialize_the_source_view() -> Result<()
         NumericValues::new("y", [1., 0.]),
     );
     let annotated = plot.clone().text_annotation(note);
-    assert!(annotated.preflight().is_err());
+    annotated.preflight()?;
     assert!(annotated.get_recipe().is_err());
     let explanation = NumericExplanation::text(text.clone());
     assert_eq!(explanation.get_text(), Some(&text));

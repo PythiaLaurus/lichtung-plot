@@ -109,7 +109,7 @@ impl HeatmapData {
         })
     }
 
-    fn missing_cell_fill(&self, theme: &crate::theme::ResolvedTheme) -> crate::Color {
+    pub(crate) fn missing_cell_fill(&self, theme: &crate::theme::ResolvedTheme) -> crate::Color {
         self.color
             .scale
             .missing_color()
@@ -1097,15 +1097,16 @@ pub(crate) fn heatmap_minima(
         if !appearance.includes(row, &eligible) {
             continue;
         }
+        let (request, display) = theme.authored(source, appearance)?;
         let hard = crate::layout::fit::intrinsic_widths(
-            theme,
-            source.as_str(),
+            &request,
+            display,
             appearance,
             "heatmap fully-null row annotation",
         )?
         .0;
-        let unwrapped = theme.measure_appearance_text(
-            source.as_str(),
+        let unwrapped = request.measure_appearance_text(
+            display,
             appearance,
             source
                 .resolved_alignment(crate::text::TextAlignment::Center)
@@ -2726,9 +2727,9 @@ fn measure_annotations(
         assigned_theme.trial.padding = Some(geometry.get_null_row_padding());
         let row_scope = scope.child(AddressRole::HeatmapMergedRow, y_index)?;
         let block = match fit::outcome(fit::measured(
-            crate::layout::text::request::measure_occurrence(
+            crate::layout::text::request::measure_authored_occurrence(
                 &assigned_theme,
-                annotation.as_str(),
+                annotation,
                 appearance,
                 crate::layout::maximum_width_quanta(columns[columns.len() - 1] - columns[0])
                     .map_err(|error| Error::Render(error.to_string().into()))?,

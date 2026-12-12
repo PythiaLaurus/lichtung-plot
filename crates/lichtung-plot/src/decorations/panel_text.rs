@@ -161,35 +161,17 @@ fn measure(
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
 ) -> Result<PlotTextAnnotationPlan, PlanError> {
-    let appearance = theme.theme.clone();
-    let request = crate::text::TextRequestContext {
-        theme: &appearance,
-        ..*theme
-    };
-    let directional = request.with_text_projection(registered, layout, dimensions);
-    let theme = &directional;
+    let mut directional = theme.with_text_projection(registered, layout, dimensions);
     let panel = layout.projection.panel_box();
     let appearance = annotation
-        .content()
+        .get_text()
         .appearance(&theme.typography.annotations.panel_text);
-    let padding = theme.annotations.get_panel_text_padding().resolve(
-        crate::theme::LocalMetric::css_pixels(appearance.theme.get_font_size())?,
-        None,
-    )?;
     let corner = annotation.position().as_corner();
-    let reference = if let Some(corner) = corner {
-        let content = padding.inset(panel)?;
-        let horizontal = match corner {
-            DataAreaCorner::TopLeft | DataAreaCorner::BottomLeft => content.x0 - panel.x0,
-            _ => panel.x1 - content.x1,
-        };
-        let vertical = match corner {
-            DataAreaCorner::TopLeft | DataAreaCorner::TopRight => panel.y1 - content.y1,
-            _ => content.y0 - panel.y0,
-        };
-        PlotTextAnnotationReference::Corner(corner, [horizontal, vertical])
+    let axes = if corner.is_some() {
+        directional.trial.padding = Some(theme.annotations.get_panel_text_padding());
+        None
     } else {
-        PlotTextAnnotationReference::Axes(resolve::resolve(
+        Some(resolve::resolve(
             annotation.position(),
             directional
                 .reference
@@ -197,6 +179,19 @@ fn measure(
                 .expect("installed panel text reference"),
             theme,
         )?)
+    };
+    let (width, height) = if axes.is_some_and(|axes| {
+        axes.iter()
+            .any(|axis| matches!(axis, ReferenceAxis::Figure(_)))
+    }) {
+        dimensions.figure_size().layout_dimensions()?
+    } else {
+        (0.0, 0.0)
+    };
+    let available = if matches!(axes, Some([ReferenceAxis::Figure(_), _])) {
+        width
+    } else {
+        panel.width()
     };
     let mut request = appearance.layout.cloned().unwrap_or_default();
     let failure = request
@@ -209,16 +204,6 @@ fn measure(
         .edit_instructions()
         .wrapping
         .get_or_insert(TextWrapping::NoSoftWrap);
-    let (horizontal, vertical) = if corner.is_some() {
-        (padding.horizontal(), padding.vertical())
-    } else {
-        (ExactLength::pixels(0.0)?, ExactLength::pixels(0.0)?)
-    };
-    let available = ExactLength::pixels(panel.width())?
-        .subtract(&horizontal)
-        .map_or(Ok(0.0), |width| {
-            width.pixels_rounded(crate::layout::kernel::SpatialRounding::Floor)
-        })?;
     let default_alignment = if matches!(
         corner,
         Some(DataAreaCorner::TopRight | DataAreaCorner::BottomRight)
@@ -227,9 +212,9 @@ fn measure(
     } else {
         TextAlignment::Start
     };
-    let mut text_plan = fit::measured(fit::single_text(
-        theme,
-        annotation.text(),
+    let mut text_plan = fit::measured(fit::single_authored(
+        &directional,
+        annotation.get_text(),
         crate::text::TextAppearance {
             layout: Some(&request),
             ..appearance
@@ -242,6 +227,29 @@ fn measure(
         "panel text annotation",
         scope,
     ))?;
+    let padding = theme.annotations.get_panel_text_padding().resolve(
+        crate::theme::LocalMetric::css_pixels(text_plan.style.font_size)?,
+        None,
+    )?;
+    let reference = if let Some(corner) = corner {
+        let content = padding.inset(panel)?;
+        let horizontal = match corner {
+            DataAreaCorner::TopLeft | DataAreaCorner::BottomLeft => content.x0 - panel.x0,
+            _ => panel.x1 - content.x1,
+        };
+        let vertical = match corner {
+            DataAreaCorner::TopLeft | DataAreaCorner::TopRight => panel.y1 - content.y1,
+            _ => content.y0 - panel.y0,
+        };
+        PlotTextAnnotationReference::Corner(corner, [horizontal, vertical])
+    } else {
+        PlotTextAnnotationReference::Axes(axes.expect("non-corner reference"))
+    };
+    let (horizontal, vertical) = if corner.is_some() {
+        (padding.horizontal(), padding.vertical())
+    } else {
+        (ExactLength::pixels(0.0)?, ExactLength::pixels(0.0)?)
+    };
     let anchor = request
         .instructions()
         .anchor
@@ -254,12 +262,6 @@ fn measure(
         false,
         request.instructions().offset,
     )?;
-    let (width, height) = if matches!(reference,PlotTextAnnotationReference::Axes(axes) if axes.iter().any(|axis|matches!(axis,ReferenceAxis::Figure(_))))
-    {
-        dimensions.figure_size().layout_dimensions()?
-    } else {
-        (0.0, 0.0)
-    };
     let allowed = match reference {
         PlotTextAnnotationReference::Corner(..) => padding.inset(panel)?,
         PlotTextAnnotationReference::Axes(axes) => PixelRect::new(
@@ -285,22 +287,7 @@ fn measure(
             },
         ),
     };
-    let mut bounds = crate::layout::text::placement::logical_bounds(placement, &text_plan)?;
-    if let Some(ink) = crate::render::geometry::planned_text_ink_bounds(
-        &text_plan,
-        placement.position,
-        placement.anchor,
-        placement.rotation,
-        placement.origin,
-        placement.reverse_lines,
-    ) {
-        bounds = PixelRect::new(
-            bounds.x0.min(ink.left),
-            bounds.x1.max(ink.right),
-            bounds.y0.min(ink.bottom),
-            bounds.y1.max(ink.top),
-        );
-    }
+    let mut bounds = crate::layout::text::placement::footprint(placement, &text_plan)?;
     if !text_plan.lines.is_empty()
         && (bounds.x0 < allowed.x0
             || bounds.x1 > allowed.x1

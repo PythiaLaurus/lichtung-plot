@@ -15,6 +15,35 @@ use crate::{
     clippy::too_many_arguments,
     reason = "original occurrence eligibility is independent of the complete measured text request and assignment"
 )]
+pub(crate) fn measure_authored_occurrence(
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    text: &crate::Text,
+    appearance: TextAppearance<'_>,
+    width: i64,
+    alignment: PhysicalTextAlignment,
+    owner: &str,
+    scope: &FitScope,
+    occurrence: (usize, &[usize]),
+) -> Result<FitOutcome<ResolvedTextPlan>, Error> {
+    // Excluded occurrences were deliberately absent from the font census.
+    if !appearance.includes(occurrence.0, occurrence.1) {
+        return Ok(FitOutcome::Measured(ResolvedTextPlan::hidden_source(
+            text.as_str(),
+            appearance,
+            alignment,
+            owner,
+        )?));
+    }
+    let (request, display) = theme.authored(text, appearance)?;
+    measure_quanta(
+        &request, display, appearance, width, alignment, owner, scope,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "original occurrence eligibility is independent of the complete measured text request and assignment"
+)]
 pub(crate) fn measure_occurrence(
     theme: &crate::text::TextRequestContext<'_, '_>,
     source: &str,
@@ -179,34 +208,6 @@ pub(super) fn measure_current(
         )?));
     }
     let request = appearance.layout.unwrap_or(&crate::text::TextLayout::EMPTY);
-    let mut width = width;
-    let mut assigned_height = theme.trial.height;
-    if let Some(insets) = theme.trial.padding {
-        let padding = |size: f64, horizontal: bool| -> Result<i64, super::TextPlanError> {
-            let resolved = insets.resolve(crate::theme::LocalMetric::css_pixels(size)?, None)?;
-            let total = if horizontal {
-                resolved.horizontal()
-            } else {
-                resolved.vertical()
-            };
-            Ok(total
-                .round(crate::layout::kernel::SpatialRounding::Ceil)?
-                .quanta())
-        };
-        let size = appearance.theme.get_font_size();
-        let h = padding(size, true).map_err(Error::from)?;
-        let v = padding(size, false).map_err(Error::from)?;
-        if let Some(trace) = &theme.trial.size_trace {
-            trace
-                .observe(h, |size| padding(size, true))
-                .map_err(Error::from)?;
-            trace
-                .observe(v, |size| padding(size, false))
-                .map_err(Error::from)?;
-        }
-        width = width.saturating_sub(h).max(0);
-        assigned_height = assigned_height.map(|height| height.saturating_sub(v).max(0));
-    }
     if let Some(crate::text::orientation::Orientation::Data(from, to)) = request
         .instructions()
         .orientation
@@ -236,6 +237,34 @@ pub(super) fn measure_current(
                 FitOutcome::Miss(miss) => FitOutcome::Miss(miss),
             },
         );
+    }
+    let mut width = width;
+    let mut assigned_height = theme.trial.height;
+    if let Some(insets) = theme.trial.padding {
+        let padding = |size: f64, horizontal: bool| -> Result<i64, super::TextPlanError> {
+            let resolved = insets.resolve(crate::theme::LocalMetric::css_pixels(size)?, None)?;
+            let total = if horizontal {
+                resolved.horizontal()
+            } else {
+                resolved.vertical()
+            };
+            Ok(total
+                .round(crate::layout::kernel::SpatialRounding::Ceil)?
+                .quanta())
+        };
+        let size = appearance.theme.get_font_size();
+        let h = padding(size, true).map_err(Error::from)?;
+        let v = padding(size, false).map_err(Error::from)?;
+        if let Some(trace) = &theme.trial.size_trace {
+            trace
+                .observe(h, |size| padding(size, true))
+                .map_err(Error::from)?;
+            trace
+                .observe(v, |size| padding(size, false))
+                .map_err(Error::from)?;
+        }
+        width = width.saturating_sub(h).max(0);
+        assigned_height = assigned_height.map(|height| height.saturating_sub(v).max(0));
     }
     let instructions = request.instructions();
     let rotated = match instructions

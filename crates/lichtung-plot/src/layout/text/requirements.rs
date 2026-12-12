@@ -1037,19 +1037,12 @@ fn push_deferred_plot_requirements(
     let mut body_index = 0_u32;
 
     for annotation in plot.panel_text_annotations() {
-        let appearance = annotation
-            .content()
-            .appearance(&theme.typography.annotations.panel_text);
-        if appearance.hidden() {
-            continue;
-        }
-        push_deferred_body(
+        push_annotation(
             requirements,
             &body_address,
             &mut body_index,
-            annotation.text(),
-            &[],
-            appearance.theme,
+            annotation.get_text(),
+            &theme.typography.annotations.panel_text,
             prepared_stage.as_deref_mut(),
         )?;
     }
@@ -1280,31 +1273,20 @@ fn push_deferred_plot_requirements(
                 marks.null_row_sources().map(|(index, _)| Ok(index)),
             )?;
             for (index, annotation) in marks.null_row_sources() {
-                if !annotation
-                    .appearance(
-                        crate::text::TextAppearance::from(
-                            theme.contrasting_text(theme.marks.get_cells().get_missing_fill())?,
-                        )
-                        .layout(theme.text_layouts.null_row.as_ref()),
-                    )
-                    .includes(index, &eligible)
-                {
-                    continue;
+                let role = crate::text::TextAppearance::from(
+                    theme.contrasting_text(marks.missing_cell_fill(theme.theme))?,
+                )
+                .layout(theme.text_layouts.null_row.as_ref());
+                if annotation.appearance(role).includes(index, &eligible) {
+                    push_annotation(
+                        requirements,
+                        &body_address,
+                        &mut body_index,
+                        annotation,
+                        role,
+                        prepared_stage.as_deref_mut(),
+                    )?;
                 }
-                push_deferred_body(
-                    requirements,
-                    &body_address,
-                    &mut body_index,
-                    annotation.as_str(),
-                    &[],
-                    annotation.appearance(
-                        crate::text::TextAppearance::from(
-                            theme.contrasting_text(theme.marks.get_cells().get_missing_fill())?,
-                        )
-                        .layout(theme.text_layouts.null_row.as_ref()),
-                    ),
-                    prepared_stage.as_deref_mut(),
-                )?;
             }
         }
     } else if matches!(
@@ -1374,6 +1356,31 @@ fn push_deferred_plot_requirements(
         }
     }
 
+    Ok(())
+}
+
+// Each occurrence owns a separate address: its local indices enumerate
+// prepared spans, even when several labels share the same string view.
+fn push_annotation<'a>(
+    requirements: &mut Vec<PreparedTextRequirement>,
+    body_address: &ComponentAddress,
+    body_index: &mut u32,
+    text: &'a crate::Text,
+    role: impl Into<crate::text::TextAppearance<'a>>,
+    stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
+) -> Result<(), Error> {
+    PreparedTextRequirement::push_authored(
+        requirements,
+        body_address.child(crate::layout::AddressRole::Annotation, *body_index)?,
+        PreparedTextRole::Annotation,
+        Some(text),
+        role,
+        false,
+        stage,
+    )?;
+    *body_index = body_index
+        .checked_add(1)
+        .ok_or_else(|| Error::Render("annotation census index overflowed".into()))?;
     Ok(())
 }
 

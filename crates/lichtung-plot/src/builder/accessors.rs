@@ -1764,10 +1764,10 @@ impl PlotDescription {
             }
         }
         for annotation in &payload.panel_text_annotations {
-            visit(annotation.get_text(), "panel text")?;
+            authored(annotation.get_text(), "panel text")?;
         }
         for annotation in &payload.heatmap_null_row_annotations {
-            visit(annotation.get_text(), "heatmap fully-null row annotation")?;
+            authored(annotation.get_text(), "heatmap fully-null row annotation")?;
         }
         if let Some(labels) = &payload.waterfall_labels {
             visit(labels.get_base(), "waterfall base label")?;

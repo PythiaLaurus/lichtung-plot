@@ -957,20 +957,20 @@ pub(crate) fn assign_height(
     let Some(input) = &plan.fit_input else {
         return Ok(plan.clone());
     };
-    let assigned_appearance = theme.theme.clone();
-    let mut assigned = crate::text::TextRequestContext {
-        theme: &assigned_appearance,
-        ..*theme
+    let appearance = TextAppearance {
+        theme: &input.appearance,
+        exact_override: input.exact_override,
+        layout: plan.request.as_ref(),
+    };
+    let (mut assigned, display) = match plan.inline_coverage.as_ref().and_then(|c| c.original()) {
+        Some(text) => theme.authored(text, appearance)?,
+        None => (*theme, plan.original_source()),
     };
     assigned.trial.padding = input.padding.as_ref();
     crate::layout::fit::measured(super::request::measure_height(
         &assigned,
-        plan.original_source(),
-        TextAppearance {
-            theme: &input.appearance,
-            exact_override: input.exact_override,
-            layout: plan.request.as_ref(),
-        },
+        display,
+        appearance,
         pixels(input.width),
         height,
         plan.style.alignment,
@@ -993,6 +993,38 @@ pub(crate) fn hard_height(
         .expect("fitted policy")
         .bounds(input.appearance.get_font_size())?
         .0;
+    // A single nominal face cannot bound a formula or fixed-size runs.
+    // As for TextPanel, measure the actual paragraph at the permitted floor.
+    if let Some(text) = plan.inline_coverage.as_ref().and_then(|c| c.original()) {
+        if request
+            .get_overflow()
+            .is_some_and(|o| *o != TextOverflow::complete())
+        {
+            return Ok((0.0, size));
+        }
+        let (mut trial, display) = theme.authored(text, (&input.appearance).into())?;
+        trial.trial.padding = input.padding.as_ref();
+        let style = input.appearance.clone().font_size(size)?;
+        let mut floor = request.clone();
+        floor.edit_instructions().fit = None;
+        let height = match super::request::measure_quanta(
+            &trial,
+            display,
+            TextAppearance {
+                theme: &style,
+                exact_override: input.exact_override,
+                layout: Some(&floor),
+            },
+            input.width,
+            plan.style.alignment,
+            &plan.style.provenance.owner,
+            &crate::layout::fit::ROOT_SCOPE,
+        )? {
+            FitOutcome::Measured(plan) => plan.occupied_size().1,
+            FitOutcome::Miss(_) => 0.0,
+        };
+        return Ok((height, size));
+    }
     let height = minimum_height(
         theme,
         plan.original_source(),

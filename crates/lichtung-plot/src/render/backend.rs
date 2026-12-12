@@ -342,6 +342,11 @@ impl PlacedText {
         })
     }
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
+        // Hidden occurrences retain their source for layout feedback but
+        // have no admitted paint. A present empty label still has one line.
+        if self.plan.lines.is_empty() {
+            return Ok(());
+        }
         backend.draw_planned_text(self.placement, &self.plan)
     }
 
