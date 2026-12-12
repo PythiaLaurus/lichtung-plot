@@ -7,7 +7,7 @@ use pyo3::types::{PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::scale::extract_axis_scale;
-use super::{cleared, PyMinorTicks, PyNumericFormat, PyTickGeneration};
+use super::{cleared, PyMinorTicks, PyNumericFormat, PyTickGeneration, PyTimeTicks};
 use crate::callbacks::{self, CallbackRoots};
 use crate::native_error;
 use crate::values::PyColor;
@@ -335,22 +335,40 @@ impl PySecondaryAxis {
     fn ticks(slf: &Bound<'_, Self>, ticks: &Bound<'_, PyAny>) -> PyResult<Self> {
         let py = slf.py();
         let (native, roots) = slf.try_borrow()?.snapshot(py)?;
-        let raw = crate::input::ticks(ticks)?;
-        let mut out = Vec::with_capacity(raw.len());
-        for t in raw {
-            let pos = t.position.as_numeric().ok_or_else(|| {
-                PyTypeError::new_err("secondary axis exact ticks must have numeric positions")
-            })?;
-            out.push(core::coordinates::AxisTick::new(pos, t.label));
-        }
-        Ok(Self::from_parts(native.ticks(out), roots))
+        let options = native
+            .get_options()
+            .clone()
+            .axis_ticks(crate::input::ticks(ticks)?)
+            .map_err(native_error)?;
+        Ok(Self::from_parts(
+            native.options(options).map_err(native_error)?,
+            roots,
+        ))
     }
 
-    fn generation(&self, py: Python<'_>, generation: &PyTickGeneration) -> PyResult<Self> {
+    fn generation(&self, py: Python<'_>, generation: &Bound<'_, PyAny>) -> PyResult<Self> {
         let (native, mut roots) = self.snapshot(py)?;
-        let (gnative, groots) = generation.snapshot(py)?;
-        roots.extend(groots);
-        Ok(Self::from_parts(native.generation(gnative), roots))
+        let options = native.get_options().clone();
+        let options = if let Ok(policy) = generation.extract::<PyRef<'_, PyTimeTicks>>() {
+            let (ticks, callbacks) = policy.snapshot(py)?;
+            roots.extend(callbacks);
+            options.time_generation(ticks)
+        } else {
+            let policy = generation
+                .extract::<PyRef<'_, PyTickGeneration>>()
+                .map_err(|_| {
+                    PyTypeError::new_err(
+                        "tick generation policy must be TickGeneration or TimeTicks",
+                    )
+                })?;
+            let (ticks, callbacks) = policy.snapshot(py)?;
+            roots.extend(callbacks);
+            options.generation(ticks)
+        };
+        Ok(Self::from_parts(
+            native.options(options).map_err(native_error)?,
+            roots,
+        ))
     }
 
     #[getter]

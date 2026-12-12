@@ -14,11 +14,36 @@ import pandas as pd
 import polars as pl
 
 from lichtung_plot import Canvas, Color, Element, NumericFormat, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter
+from lichtung_plot.coordinates import CalendarUnit, SecondaryAxis, TimeTicks
 from lichtung_plot.elements import DrawnElement, ElementRef
+from lichtung_plot.formatting import TimeFormat, TimeGranularity
 from lichtung_plot.plots import Beeswarm, Heatmap, LinePath, Matrix
-from lichtung_plot.data import Wide
+from lichtung_plot.data import DateValues, Duration, TimeValues, Wide
 from lichtung_plot.recipe import BindingRequirement
 from lichtung_plot.scales import Alpha, AlphaValues, ColorChannel, ComponentColorScale
+
+
+def temporal_tick_boundaries(days: DateValues, times: TimeValues, unit: CalendarUnit) -> None:
+    patterns: dict[TimeGranularity, str] = {"day": "%d", "subsecond": "%S.%f"}
+    fmt = TimeFormat.concise(
+        locale="fr", formats=patterns, zero_formats={"day": "%d %b"},
+        context_formats={"day": "%Y"},
+    )
+    line(x=days, y=[1., 2.]).x_tick_generation(TimeTicks.calendar(unit, format=fmt))
+    scatter(x=times, y=[1., 2.]).x_tick_generation(TimeTicks.elapsed(Duration(1), format=fmt))
+    ticks = TimeTicks.function(lambda ctx: ctx.domain, format=fmt)
+    SecondaryAxis.independent("top").generation(ticks)
+    if ticks.format is not None and ticks.format.formats is not None:
+        pattern: str = ticks.format.formats["day"]
+        ticks.with_format(pattern)
+        ticks.format.formats["day"] = "%Y"  # type: ignore[index]
+    TimeTicks.calendar("subsecond")  # type: ignore[arg-type]
+    TimeTicks.calendar("month", format=NumericFormat())  # type: ignore[arg-type]
+    TimeFormat.concise(formats={"quarter": "%m"})  # type: ignore[dict-item]
+    TimeFormat.concise(zero_formats={"week": "%d"})  # type: ignore[dict-item]
+    TimeFormat.concise(context_formats={"day": NumericFormat()})  # type: ignore[dict-item]
+    TimeFormat.concise(show_context=1)  # type: ignore[arg-type]
+    TimeTicks.function(lambda ctx: [0.0])  # type: ignore[list-item]
 
 
 def role_boundaries(

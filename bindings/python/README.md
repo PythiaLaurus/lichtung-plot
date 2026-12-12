@@ -218,6 +218,30 @@ the color labels. Callback contexts and nested views are valid only during that
 callback. New terminal operations may invoke it again; frozen Output publication
 does not.
 
+`TimeFormat.concise()` shares common date and zone information in an axis
+note. Set `show_context=False` to keep the necessary fields on the ticks.
+The default is invariant; a supported BCP 47 locale selects bundled ICU data.
+
+```python
+from datetime import date
+from lichtung_plot import line
+from lichtung_plot.coordinates import TimeTicks
+from lichtung_plot.formatting import TimeFormat
+
+days = [date(2024, 2, 28), date(2024, 2, 29), date(2024, 3, 1)]
+fmt = TimeFormat.concise(locale="fr", context_formats={"day": "Année %Y"})
+plot = line(x=days, y=[2., 3., 1.]).x_tick_generation(TimeTicks.calendar("day", format=fmt))
+output = plot.render()
+```
+
+`formats`, `zero_formats` and `context_formats` override ordinary ticks,
+boundary ticks and the note respectively. Each accepts a mapping from
+`TimeGranularity` (`year`, `month`, `day`, `hour`, `minute`, `second` or
+`subsecond`) to strftime patterns and reads back as an immutable mapping.
+Quarter and week steps use month and day formatting. `TimeTicks.elapsed`
+and `TimeTicks.function` accept the same format. A plain pattern string is
+shorthand for `TimeFormat.pattern(...)`; explicit tick labels are verbatim.
+
 `NumericFormat` accepts the native notation/precision, rounding, scaling, locale,
 grouping, sign, field, prefix, unit and explanation policies, including
 `from_specifier(...)`. Use `NumericPrecision` and `NumericField` for precision and

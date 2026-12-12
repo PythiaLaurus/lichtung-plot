@@ -90,7 +90,8 @@ macro_rules! plot_api {
                                 "tick generation policy must be TickGeneration or TimeTicks",
                             ));
                         };
-                    Self::update_callback(slf, CallbackSlot::$tick_slot, roots, |native| {
+                    let temporal = matches!(native_generation, core::coordinates::AxisTickPolicy::Time(_));
+                    Self::update_callback(slf, CallbackSlot::$tick_slot { temporal }, roots, |native| {
                         map_capability!($generation_cap, native, plot =>
                             plot.$generation(native_generation))
                     })

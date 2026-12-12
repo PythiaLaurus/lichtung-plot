@@ -57,8 +57,8 @@ enum CallbackSlot {
     HeatmapValues,
     EstimateLabels,
     TotalFormat,
-    XTick,
-    YTick,
+    XTick { temporal: bool },
+    YTick { temporal: bool },
     PointAlphaFormat,
     LineAlphaFormat,
     FillAlphaFormat,
@@ -81,6 +81,9 @@ enum CallbackSlot {
 }
 
 impl CallbackSlot {
+    const X_TICK: usize = 6;
+    const Y_TICK: usize = 7;
+
     fn index(&self) -> usize {
         match self {
             Self::XFormat => 0,
@@ -89,8 +92,8 @@ impl CallbackSlot {
             Self::HeatmapValues => 3,
             Self::EstimateLabels => 4,
             Self::TotalFormat => 5,
-            Self::XTick => 6,
-            Self::YTick => 7,
+            Self::XTick { .. } => Self::X_TICK,
+            Self::YTick { .. } => Self::Y_TICK,
             Self::PointAlphaFormat => 8,
             Self::LineAlphaFormat => 9,
             Self::FillAlphaFormat => 10,
@@ -119,6 +122,8 @@ impl CallbackSlot {
 #[derive(Default)]
 struct PlotRoots {
     slots: [CallbackRoots; 20],
+    // Style replaces numeric locators, but only edits temporal presentation.
+    temporal_ticks: [bool; 2],
     matrix: HashMap<RawKey, CallbackRoots>,
     dynamic: HashMap<lichtung_plot::formatting::NumericTarget, CallbackRoots>,
     layer_point_color: HashMap<usize, CallbackRoots>,
@@ -131,6 +136,7 @@ impl PlotRoots {
     /// Write into an outer temporary so a partial failed copy is dropped only
     /// after the caller has released its PyO3 borrow.
     fn clone_into(&self, py: Python<'_>, target: &mut Self) -> PyResult<()> {
+        target.temporal_ticks = self.temporal_ticks;
         for (source, target) in self.slots.iter().zip(&mut target.slots) {
             *target = clone_roots(py, source)?;
         }
@@ -320,6 +326,11 @@ impl PlotRoots {
 
     fn replace(&mut self, slot: CallbackSlot, incoming: CallbackRoots) -> CallbackRoots {
         match slot {
+            CallbackSlot::XTick { temporal } => self.temporal_ticks[0] = temporal,
+            CallbackSlot::YTick { temporal } => self.temporal_ticks[1] = temporal,
+            _ => {}
+        }
+        match slot {
             CallbackSlot::MatrixFormat(key) if incoming.is_empty() => {
                 self.matrix.remove(&key).unwrap_or_default()
             }
@@ -371,11 +382,15 @@ impl PlotRoots {
     /// Clear and return only the callback slots replaced by `apply_style`, preserving
     /// non-style callbacks (`x_scale`, `y_scale`, `coordinates`, `point_size_label_format`,
     /// `line_width_label_format`, secondary/floating/per-scale dynamic formats, and `extra`
-    /// roots such as `added_layers`, `temporal_generation`, `secondary_axes`, `floating_axis`,
+    /// roots such as `added_layers`, `secondary_axes`, `floating_axis`,
     /// `axis_in`, and `point_color` component scales).
     fn take_style_replaced(&mut self) -> Vec<CallbackRoots> {
         let mut retired = Vec::new();
+        let [x_time, y_time] = self.temporal_ticks;
         for idx in 0..=12 {
+            if (idx == CallbackSlot::X_TICK && x_time) || (idx == CallbackSlot::Y_TICK && y_time) {
+                continue;
+            }
             let old = std::mem::take(&mut self.slots[idx]);
             if !old.is_empty() {
                 retired.push(old);

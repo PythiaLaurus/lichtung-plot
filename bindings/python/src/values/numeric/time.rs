@@ -1,13 +1,15 @@
-//! Python bindings for exact temporal tick policies, formatting patterns and revoked callback views.
+//! Exact temporal tick policies, contextual formatting and revocable callback views.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, ThreadId};
 
 use lichtung_plot as core;
+use lichtung_plot::formatting::{TimeFormat, TimeGranularity};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyTuple;
+use pyo3::types::{PyBool, PyDict, PyMapping, PyMappingProxy, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{callbacks, cleared, native_error, CallbackRoots};
@@ -42,6 +44,48 @@ fn calendar_unit_name(unit: core::coordinates::CalendarUnit) -> &'static str {
     }
 }
 
+fn context_flag(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    Ok(value.cast::<PyBool>()?.is_true())
+}
+
+fn overrides(
+    mapping: Option<&Bound<'_, PyMapping>>,
+    slot: &str,
+) -> PyResult<Vec<(TimeGranularity, String)>> {
+    let Some(mapping) = mapping else {
+        return Ok(Vec::new());
+    };
+    mapping
+        .items()?
+        .iter()
+        .map(|item| {
+            let (name, pattern) = item.extract::<(String, String)>().map_err(|_| {
+                PyTypeError::new_err(format!(
+                    "{slot} must map time granularity names to pattern strings"
+                ))
+            })?;
+            Ok((
+                TimeGranularity::parse(&name).map_err(native_error)?,
+                pattern,
+            ))
+        })
+        .collect()
+}
+
+fn read_overrides<'py>(
+    py: Python<'py>,
+    overrides: Option<&BTreeMap<TimeGranularity, String>>,
+) -> PyResult<Option<Bound<'py, PyMappingProxy>>> {
+    let Some(overrides) = overrides else {
+        return Ok(None);
+    };
+    let result = PyDict::new(py);
+    for (level, pattern) in overrides {
+        result.set_item(level.as_str(), pattern)?;
+    }
+    Ok(Some(PyMappingProxy::new(py, result.as_mapping())))
+}
+
 #[pyclass(
     name = "TimeFormat",
     module = "lichtung_plot.formatting",
@@ -52,7 +96,7 @@ fn calendar_unit_name(unit: core::coordinates::CalendarUnit) -> &'static str {
 )]
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct PyTimeFormat {
-    pub(crate) native: core::coordinates::TimeFormat,
+    native: TimeFormat,
 }
 
 #[pymethods]
@@ -60,7 +104,7 @@ impl PyTimeFormat {
     #[new]
     fn new(pattern: &str) -> PyResult<Self> {
         Ok(Self {
-            native: core::coordinates::TimeFormat::pattern(pattern).map_err(native_error)?,
+            native: TimeFormat::pattern(pattern).map_err(native_error)?,
         })
     }
 
@@ -69,8 +113,66 @@ impl PyTimeFormat {
         Self::new(pattern)
     }
 
+    /// Format a complete temporal tick set, optionally sharing date and zone context.
+    /// Overrides are strftime patterns keyed by formatting granularity.
+    #[staticmethod]
+    #[pyo3(signature = (*, locale=None, show_context=true, formats=None, zero_formats=None, context_formats=None))]
+    fn concise(
+        locale: Option<&str>,
+        #[pyo3(from_py_with = context_flag)] show_context: bool,
+        formats: Option<&Bound<'_, PyMapping>>,
+        zero_formats: Option<&Bound<'_, PyMapping>>,
+        context_formats: Option<&Bound<'_, PyMapping>>,
+    ) -> PyResult<Self> {
+        let mut native = TimeFormat::concise().show_context(show_context);
+        if let Some(tag) = locale {
+            native = native.locale(tag).map_err(native_error)?;
+        }
+        let native = native
+            .formats(overrides(formats, "formats")?)
+            .map_err(native_error)?
+            .zero_formats(overrides(zero_formats, "zero_formats")?)
+            .map_err(native_error)?
+            .context_formats(overrides(context_formats, "context_formats")?)
+            .map_err(native_error)?;
+        Ok(Self { native })
+    }
+
     fn get_pattern(&self) -> Option<&str> {
         self.native.get_pattern()
+    }
+
+    #[getter]
+    fn is_concise(&self) -> bool {
+        self.native.is_concise()
+    }
+
+    #[getter]
+    fn locale(&self) -> Option<&str> {
+        self.native.get_locale()
+    }
+
+    #[getter]
+    fn show_context(&self) -> Option<bool> {
+        self.native.get_show_context()
+    }
+
+    #[getter]
+    fn formats<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyMappingProxy>>> {
+        read_overrides(py, self.native.get_formats())
+    }
+
+    #[getter]
+    fn zero_formats<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyMappingProxy>>> {
+        read_overrides(py, self.native.get_zero_formats())
+    }
+
+    #[getter]
+    fn context_formats<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Option<Bound<'py, PyMappingProxy>>> {
+        read_overrides(py, self.native.get_context_formats())
     }
 }
 
@@ -84,6 +186,7 @@ pub(crate) struct PyTimeTickContext {
     lower: core::coordinates::AxisValue,
     upper: core::coordinates::AxisValue,
     owner_shared: bool,
+    layer_slot: core::elements::LayerSlot,
     owner_canvas: Option<(usize, usize)>,
 }
 
@@ -112,6 +215,7 @@ impl PyTimeTickContext {
             lower: lower.clone(),
             upper: upper.clone(),
             owner_shared: owner.is_shared(),
+            layer_slot: owner.layer_slot(),
             owner_canvas: owner.canvas_cell(),
         }
     }
@@ -181,6 +285,12 @@ impl PyTimeTickContext {
     }
 
     #[getter]
+    fn layer_slot(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        self.check()?;
+        crate::values::data::access::layer_slot_object(py, self.layer_slot)
+    }
+
+    #[getter]
     fn canvas_cell(&self) -> PyResult<Option<(usize, usize)>> {
         self.check()?;
         Ok(self.owner_canvas)
@@ -228,7 +338,7 @@ fn apply_options(
         let parsed = if let Ok(tf) = fmt.extract::<PyRef<'_, PyTimeFormat>>() {
             tf.native.clone()
         } else if let Ok(pattern) = fmt.extract::<String>() {
-            core::coordinates::TimeFormat::pattern(pattern).map_err(native_error)?
+            TimeFormat::pattern(pattern).map_err(native_error)?
         } else {
             return Err(PyTypeError::new_err(
                 "format must be a TimeFormat or pattern str",
@@ -267,7 +377,7 @@ impl PyTimeTicks {
     #[pyo3(signature = (unit, *, step=1, zone=None, format=None))]
     fn calendar(
         unit: &str,
-        step: u32,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] step: u32,
         zone: Option<PyRef<'_, PyTimeZone>>,
         format: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
@@ -306,7 +416,11 @@ impl PyTimeTicks {
         })
     }
 
-    fn with_step(&self, py: Python<'_>, step: u32) -> PyResult<Self> {
+    fn with_step(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] step: u32,
+    ) -> PyResult<Self> {
         let (native, roots) = self.snapshot(py)?;
         Ok(Self {
             native: Some(native.step(step).map_err(native_error)?),

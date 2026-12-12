@@ -1,4 +1,4 @@
-"""Label and numeric presentation values, including borrowed formatter views."""
+"""Label, numeric and temporal presentation values and borrowed formatter views."""
 
 from typing import Literal as _Literal, TypeAlias as _TypeAlias
 
@@ -13,6 +13,9 @@ _OwnedAxisTarget: _TypeAlias = _Literal[
     "floating_tick", "floating_minor_tick",
 ]
 NumericTarget: _TypeAlias = _FixedNumericTarget | _OwnedAxisTarget | _Literal["matrix_tick"]
+TimeGranularity: _TypeAlias = _Literal[
+    "year", "month", "day", "hour", "minute", "second", "subsecond"
+]
 
 from ._native import (
     Labels,
@@ -77,4 +80,5 @@ __all__ = [
     "NumericValueContext",
     "SiPrefix",
     "TimeFormat",
+    "TimeGranularity",
 ]
