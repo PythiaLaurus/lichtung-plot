@@ -449,6 +449,46 @@ fn named_attachments_style_only_the_effective_key_and_keep_receiver_policy() -> 
 }
 
 #[test]
+fn named_scientific_source_keeps_its_own_point_override_slots() -> Result<()> {
+    use crate::{
+        elements::{ElementEdit, Overlay},
+        recipe::PlotRecipeScope,
+    };
+    let with_note = |text| -> Result<_> {
+        let plot = line().point_layer(layer().labels_at(["a", "b", "c"], PointLabels::default())?);
+        let root = reference(&plot)?;
+        plot.edit_elements([root], [ElementEdit::text(text)])
+    };
+    let named = || Overlay::default().name("notes");
+    let donor = line().overlay_with(with_note(styled_formula("x"))?, named())?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("notes.toml");
+    donor.recipe_with_scope(&path, PlotRecipeScope::Style)?;
+    let bytes = std::fs::read(&path)?;
+    donor.get_recipe()?.style()?.write(&path)?;
+    assert_eq!(std::fs::read(&path)?, bytes);
+    let host = with_note(Text::new("outer"))?;
+    let outer = reference(&host)?;
+    let host = host
+        .overlay_with(with_note(Text::math("y"))?, named())?
+        .apply_style(&crate::recipe::Recipe::read(&path)?)?;
+    assert_eq!(
+        host.element_properties(&outer)?.text()?,
+        Some(Text::new("outer"))
+    );
+    let inner = &host.description().added_layers_spec()[0]
+        .as_scientific()
+        .unwrap()
+        .source;
+    let inner = Plot::<crate::kind::Line>::from_recipe_description(inner.clone());
+    assert_eq!(
+        inner.element_properties(&reference(&inner)?)?.text()?,
+        Some(styled_formula("y"))
+    );
+    Ok(())
+}
+
+#[test]
 fn overridden_keys_do_not_mask_the_independent_nested_point_role() -> Result<()> {
     use crate::{
         elements::{LayerKey, Overlay},

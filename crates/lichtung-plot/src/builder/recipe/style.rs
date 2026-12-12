@@ -29,6 +29,7 @@ use super::{
 mod axis_text;
 mod guide_text;
 mod layers;
+mod native;
 mod null_rows;
 mod numbers;
 mod time;

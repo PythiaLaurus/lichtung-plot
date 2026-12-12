@@ -4,7 +4,10 @@ use std::collections::HashSet;
 use toml_edit::{Array, InlineTable, Item, TableLike, Value};
 
 use crate::{
-    builder::{recipe::admission, AddedLayerContent, AddedLayerEntry},
+    builder::{
+        recipe::{admission, overrides},
+        AddedLayerContent, AddedLayerEntry,
+    },
     recipe::{
         codec::{array_items, field, invalid, Codec},
         figure::{plot_kind, FAMILIES},
@@ -17,7 +20,7 @@ use crate::{
 use super::{
     super::{
         layers::{PointText, POINT_TEXT},
-        null_rows,
+        native, null_rows,
     },
     apply_key, capture_channels, capture_key, point_labels, project_channels, project_key,
     Channels, PlotDescription, ProseStyle, StyleEdit,
@@ -32,6 +35,10 @@ const ROW: &[grammar::Field] = &[
     grammar::optional::<usize>("slot"),
     grammar::custom("kind", true, |_| grammar::choices(&kinds(|_| true))),
     grammar::optional::<ProseStyle>("layer_key"),
+    grammar::custom("elements", false, native::schema),
+    grammar::custom("element_overrides", false, |ctx| {
+        overrides::element_overrides_schema(ctx, true)
+    }),
     grammar::optional::<ProseStyle>("color_label"),
     grammar::optional::<ProseStyle>("raincloud_hue_label"),
     grammar::optional::<ProseStyle>("point_size_label"),
@@ -60,7 +67,11 @@ pub(in super::super) fn schema(ctx: &mut Schema) -> serde_json::Value {
             grammar::exclusive(&["name", "slot"]),
         );
         for field in &ROW[4..] {
-            let forbidden = kinds(|kind| !admission::permits(kind, field.name));
+            let forbidden = if field.name == "elements" {
+                kinds(|_| true).into_iter().skip(1).collect()
+            } else {
+                kinds(|kind| !admission::permits(kind, field.name))
+            };
             row = grammar::with(
                 row,
                 serde_json::json!({
@@ -146,9 +157,14 @@ fn capture_row(entry: &AddedLayerEntry, rows: &mut Array) -> Result<()> {
         capture_channels(source, &mut row)?;
         null_rows::capture(source.heatmap_null_row_annotations_spec(), &mut row)?;
         points(source.point_layers().iter(), &mut row, PointText::capture)?;
+        if let Some(styles) = overrides::capture_element_overrides(source, true)? {
+            row.insert("element_overrides", styles);
+        }
         source.kind().name()
     } else {
-        capture_key(entry.content.layer_key(), "layer_key", &mut row)?;
+        let layer = entry.as_authored().expect("authored attachment");
+        capture_key(&layer.layer_key, "layer_key", &mut row)?;
+        native::capture(layer, &mut row)?;
         "authored"
     };
     push(rows, row, kind, entry.name(), entry.slot);
@@ -174,18 +190,21 @@ fn project_row(item: &Item, rows: &mut Array) -> Result<()> {
     project_key(key, "layer_key", &mut row)?;
     let kind = if let Some(plot) = source {
         project_channels(plot, &mut row)?;
-        null_rows::project(
-            plot.as_table_like()
-                .ok_or_else(|| invalid("expected a plot"))?,
-            &mut row,
-        )?;
+        let source = plot
+            .as_table_like()
+            .ok_or_else(|| invalid("expected a plot"))?;
+        null_rows::project(source, &mut row)?;
         if let Some(items) = plot.get("point_layers") {
             points(array_items(items)?, &mut row, PointText::project)?;
+        }
+        if let Some(styles) = overrides::project_style_overrides_from_source(source)? {
+            row.insert("element_overrides", styles);
         }
         plot.get("kind")
             .and_then(Item::as_str)
             .ok_or_else(|| invalid("missing scientific plot kind"))?
     } else {
+        native::project(item, &mut row)?;
         "authored"
     };
     let slot = field(
@@ -223,6 +242,8 @@ struct Request {
     source: Option<(PlotKind, Channels)>,
     points: Vec<(usize, PointText)>,
     rows: null_rows::NullRows,
+    elements: native::Elements,
+    overrides: Vec<overrides::PortableOverrideEntry>,
 }
 
 impl Request {
@@ -234,11 +255,16 @@ impl Request {
         }
         let kind = field::<String>(fields, "kind", None)?;
         let source = if kind == "authored" {
-            if fields.len() != 3 || !fields.contains_key("layer_key") {
-                return Err(invalid("authored layers accept only layer_key"));
+            if ROW[5..].iter().any(|f| fields.contains_key(f.name)) {
+                return Err(invalid(
+                    "authored layers accept only layer_key and elements",
+                ));
             }
             None
         } else {
+            if fields.contains_key("elements") {
+                return Err(invalid("elements require an authored layer"));
+            }
             let kind = plot_kind(&kind)?;
             admission::validate_family(fields, kind, "plot")?;
             Some((kind, Channels::read(fields)?))
@@ -264,6 +290,12 @@ impl Request {
                 source,
                 points,
                 rows: null_rows::NullRows::read(fields)?,
+                elements: native::Elements::read(fields)?,
+                overrides: fields
+                    .get("element_overrides")
+                    .map(|item| overrides::decode_element_overrides(item, true))
+                    .transpose()?
+                    .unwrap_or_default(),
             },
         ))
     }
@@ -271,7 +303,10 @@ impl Request {
     fn apply(self, entry: &mut AddedLayerEntry) -> Result<()> {
         match (self.source, &mut entry.content) {
             (None, AddedLayerContent::Authored(layer)) => {
-                apply_key(&self.key, &mut layer.layer_key, "layer_key")
+                if !self.key.is_empty() {
+                    apply_key(&self.key, &mut layer.layer_key, "layer_key")?;
+                }
+                self.elements.apply(layer)
             }
             (Some((kind, channels)), AddedLayerContent::Scientific(layer))
                 if layer.source.kind() == kind =>
@@ -290,7 +325,7 @@ impl Request {
                         })?;
                     point.apply(target).map_err(|e| e.with_prefix(&path))?;
                 }
-                Ok(())
+                overrides::apply_element_overrides(plot, self.overrides)
             }
             _ => Err(invalid("incompatible attachment kind")),
         }

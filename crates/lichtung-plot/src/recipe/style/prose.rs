@@ -8,9 +8,9 @@ use crate::{
     recipe::{
         codec::{field, invalid, Codec},
         schema::{self as grammar, Schema},
-        text::{read_block, script_children, BLOCK_LAYOUT, BLOCK_STYLE, SCRIPTS},
+        text::{read_block, script_children, BLOCK_STYLE, SCRIPTS},
     },
-    text::{TextRun, TextRunStyle},
+    text::{TextLayout, TextOrientation, TextRun, TextRunStyle},
     Result, Text,
 };
 
@@ -20,9 +20,31 @@ pub(crate) struct ProseStyle {
     fragments: BTreeMap<String, TextRunStyle>,
 }
 
+// A projected data direction owns two scientific positions. Only the receiving
+// declaration can supply them, even when its other layout requests change.
+pub(crate) fn data_orientation(layout: &TextLayout) -> Option<&TextOrientation> {
+    layout
+        .get_orientation()
+        .filter(|o| o.get_data_direction().is_some())
+}
+
+pub(crate) fn visual_layout(layout: &TextLayout) -> TextLayout {
+    let mut visual = layout.clone();
+    if data_orientation(layout).is_some() {
+        visual.edit_instructions().orientation = None;
+    }
+    visual
+}
+
+pub(crate) fn layout_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("VisualTextLayout", |ctx| grammar::with(ctx.reference::<TextLayout>(),
+        serde_json::json!({"properties":{"orientation":{"not":{"type":"object","required":["from"]}}}})
+    ))
+}
+
 const FIELDS: &[grammar::Field] = &[
     BLOCK_STYLE,
-    BLOCK_LAYOUT,
+    grammar::custom("layout", false, layout_schema),
     grammar::custom("fragments", false, |ctx| {
         let slots = grammar::names(SCRIPTS);
         let mut map = grammar::dictionary(ctx.reference::<TextRunStyle>());
@@ -118,6 +140,9 @@ impl ProseStyle {
             block: text.appearance_only(),
             fragments: BTreeMap::new(),
         };
+        if let Some(layout) = text.get_layout().filter(|l| data_orientation(l).is_some()) {
+            style.block.edit_layout(visual_layout(layout));
+        }
         visit(text, |role, _, run| {
             if let Some(local) = run.get_style() {
                 style.fragments.insert(role.to_owned(), local.clone());
@@ -182,6 +207,10 @@ impl ProseStyle {
                 .map_err(|e| e.with_prefix(name))?;
         }
         updated.apply_appearance(self.block.clone());
+        if let Some(direction) = target.get_layout().and_then(data_orientation) {
+            let layout = updated.get_layout().cloned().unwrap_or_default();
+            updated.edit_layout(layout.orientation(direction.clone()));
+        }
         *target = updated;
         Ok(())
     }
@@ -214,6 +243,16 @@ impl Codec for ProseStyle {
             block: read_block(Text::UNSET, fields)?,
             fragments: BTreeMap::new(),
         };
+        if style
+            .block
+            .get_layout()
+            .and_then(data_orientation)
+            .is_some()
+        {
+            return Err(invalid(
+                "layout.orientation: Style cannot carry data positions",
+            ));
+        }
         if let Some(fragments) = fields.get("fragments") {
             let map = fragments
                 .as_table_like()

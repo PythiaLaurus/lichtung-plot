@@ -47,6 +47,7 @@ use crate::recipe::codec::{array_items, field, invalid, table, table_checked, Co
 use crate::recipe::declaration::{BindingRequirement, BindingValueType, Group};
 use crate::recipe::resolve::Resolver;
 use crate::recipe::schema::{self as grammar, Schema};
+use crate::recipe::style::{prose, ProseStyle};
 use crate::scales::{
     ColorChannel, ColorCombination, ColorDomain, ColorLut, ColorSpace, ComponentColorScale,
     ContinuousColorScale, GamutPolicy, HueDirection, Normalization, OutsidePolicy, ScaleChannel,
@@ -5010,14 +5011,14 @@ fn validate_rebuilt_added_layers(desc: &PlotDescription) -> Result<()> {
 
 // ── Portable `element_overrides` (NEVER persists InstanceId birth tokens) ────
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Eq, PartialEq, Hash)]
 enum LayerAddress {
     Primary,
     AddedSlot(usize),
     AddedName(String),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub(crate) struct PortableSelector {
     layer: LayerAddress,
     role: Option<ElementRole>,
@@ -5027,8 +5028,9 @@ pub(crate) struct PortableSelector {
     selection: Option<ElementSelection>,
 }
 
-#[derive(Debug, Clone)]
 pub(crate) struct PortableOverrideEntry {
+    style_only: bool,
+    text_appearance: Option<ProseStyle>,
     selector: PortableSelector,
     record: LocalEditRecord,
     set_fields: Vec<ElementEditField>,
@@ -5423,7 +5425,14 @@ fn encode_local_record(rec: &LocalEditRecord, style_only: bool) -> Result<Inline
         t.insert("line_height", lh.encode());
     }
     if let Some(tl) = &rec.text_layout {
-        t.insert("text_layout", tl.encode());
+        t.insert(
+            "text_layout",
+            if style_only {
+                prose::visual_layout(tl).encode()
+            } else {
+                tl.encode()
+            },
+        );
     }
     if let Some(c) = rec.point_layer_color {
         t.insert("point_layer_color", c.encode());
@@ -5452,7 +5461,11 @@ fn encode_local_record(rec: &LocalEditRecord, style_only: bool) -> Result<Inline
     if let Some(v) = rec.bracket_offset_px {
         t.insert("bracket_offset_px", v.encode());
     }
-    if !style_only {
+    if style_only {
+        if let Some(text) = &rec.text {
+            ProseStyle::insert(&mut t, "text", text)?;
+        }
+    } else {
         if let Some(txt) = &rec.text {
             t.insert("text", txt.encode());
         }
@@ -5495,8 +5508,9 @@ fn decode_color_or_channel(item: &Item, style_only: bool) -> Result<ColorChannel
 fn decode_local_record(
     item: &Item,
     style_only: bool,
-) -> Result<(LocalEditRecord, Vec<ElementEditField>)> {
+) -> Result<(LocalEditRecord, Vec<ElementEditField>, Option<ProseStyle>)> {
     use ElementEditField as F;
+    let mut text_appearance = None;
     let t = item
         .as_table_like()
         .ok_or_else(|| invalid("element_overrides.properties must be a TOML table"))?;
@@ -5705,7 +5719,13 @@ fn decode_local_record(
                 fields.push(F::LineHeight);
             }
             "text_layout" => {
-                rec.text_layout = Some(TextLayout::decode(v, None)?);
+                let layout = TextLayout::decode(v, None)?;
+                if style_only && prose::data_orientation(&layout).is_some() {
+                    return Err(invalid(
+                        "text_layout.orientation: Style cannot carry data positions",
+                    ));
+                }
+                rec.text_layout = Some(layout);
                 fields.push(F::TextLayout);
             }
             "point_layer_color" => {
@@ -5760,7 +5780,12 @@ fn decode_local_record(
                 rec.bracket_offset_px = Some(num(v, "bracket_offset_px")?);
                 fields.push(F::BracketOffsetPx);
             }
-            "text" if !style_only => {
+            "text" if style_only => {
+                text_appearance =
+                    Some(ProseStyle::decode(v, None).map_err(|e| e.with_prefix("text"))?);
+                fields.push(F::Text);
+            }
+            "text" => {
                 rec.text =
                     Some(Text::decode(v, None)?.require_recipe_content("element text edit")?);
                 fields.push(F::Text);
@@ -5801,149 +5826,128 @@ fn decode_local_record(
             "element_overrides entry must set at least one property",
         ));
     }
-    Ok((rec, fields))
+    // Restoring a declaration is not a sequence of public edit calls.
+    // Complete blocks precede the explicit, independently clearable fields.
+    fields.sort_by_key(|field| match field {
+        F::Text => 0,
+        F::TextStyle | F::TextLayout => 1,
+        _ => 2,
+    });
+    Ok((rec, fields, text_appearance))
+}
+
+/// Both extraction routes serialize the same sparse records. In particular, a
+/// scientific source keeps its own primary and supplemental slot namespace.
+#[derive(Default)]
+struct OverrideRows(Vec<(String, Value)>);
+
+impl OverrideRows {
+    fn push(
+        &mut self,
+        selector: &PortableSelector,
+        rec: &LocalEditRecord,
+        style_only: bool,
+    ) -> Result<()> {
+        if rec.is_empty()
+            || (style_only && (selector.selection.is_some() || selector.panel.is_some()))
+        {
+            return Ok(());
+        }
+        let mut sel = InlineTable::new();
+        let layer = match &selector.layer {
+            LayerAddress::Primary => Value::from("primary"),
+            LayerAddress::AddedSlot(slot) => slot.encode(),
+            LayerAddress::AddedName(name) => {
+                let mut named = InlineTable::new();
+                named.insert("name", name.encode());
+                named.into()
+            }
+        };
+        sel.insert("layer", layer);
+        if let Some(role) = selector.role {
+            sel.insert("role", role.as_str().into());
+        }
+        if let Some(side) = selector.side {
+            sel.insert("side", side.as_str().into());
+        }
+        if !selector.element_path.is_empty() {
+            sel.insert("element_path", selector.element_path.encode());
+        }
+        if let Some(panel) = &selector.panel {
+            sel.insert("panel", panel.encode());
+        }
+        if let Some(selection) = &selector.selection {
+            let (key, value) = match selection {
+                ElementSelection::RowId(id) => ("row_id", id.encode()),
+                ElementSelection::RowSlot(slot) => ("row_slot", slot.encode()),
+                ElementSelection::Group(gk) => ("group", encode_group_key(gk)?),
+                ElementSelection::Member(mk) => ("member", encode_member_key(mk)?),
+            };
+            sel.insert(key, value);
+        }
+        let key = sel.to_string();
+        let props = encode_local_record(rec, style_only)
+            .map_err(|e| e.with_prefix(&format!("element_overrides[{key}].properties")))?;
+        if !props.is_empty() {
+            let mut row = InlineTable::new();
+            row.insert("selector", sel.into());
+            row.insert("properties", props.into());
+            self.0.push((key, row.into()));
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Option<Value> {
+        if self.0.is_empty() {
+            return None;
+        }
+        self.0.sort_by(|a, b| a.0.cmp(&b.0));
+        Some(Value::Array(
+            self.0.into_iter().map(|(_, row)| row).collect(),
+        ))
+    }
 }
 
 pub(crate) fn capture_element_overrides(
     desc: &PlotDescription,
     style_only: bool,
 ) -> Result<Option<Value>> {
-    let has_sci_style_overrides = style_only
-        && desc.payload.added_layers.iter().any(|e| {
-            e.as_scientific()
-                .is_some_and(|s| !s.source.payload.element_overrides.is_empty())
-        });
-    if desc.payload.element_overrides.is_empty() && !has_sci_style_overrides {
-        return Ok(None);
-    }
-    let mut rows: Vec<(String, Value)> = Vec::new();
-    if has_sci_style_overrides {
-        for entry in &desc.payload.added_layers {
-            let Some(sci) = entry.as_scientific() else {
-                continue;
-            };
-            for (key, rec) in &sci.source.payload.element_overrides {
-                if rec.is_empty() || key.selection.is_some() || key.occurrence.is_some() {
-                    continue;
-                }
-                let (role, side) = if key.instance == sci.source.identity {
-                    (None, None)
-                } else {
-                    let Some((r, s)) = crate::elements::ops::active_primary_children(&sci.source)
-                        .into_iter()
-                        .find_map(|(r, s, ord)| {
-                            (sci.source.payload.primary_child_ids.get(r, s, ord)
-                                == Some(&key.instance))
-                            .then_some((r, s))
-                        })
-                    else {
-                        continue;
-                    };
-                    (Some(r), s)
-                };
-                let props = encode_local_record(rec, true)?;
-                if props.is_empty() {
-                    continue;
-                }
-                let mut sel = InlineTable::new();
-                if let Some(name) = &sci.name {
-                    let mut nt = InlineTable::new();
-                    nt.insert("name", Value::from(name.as_str()));
-                    sel.insert("layer", Value::from(nt));
-                } else {
-                    sel.insert("layer", entry.slot.encode());
-                }
-                if let Some(r) = role {
-                    sel.insert("role", Value::from(r.as_str()));
-                }
-                if let Some(s) = side {
-                    sel.insert("side", Value::from(s.as_str()));
-                }
-                let sort_key = sel.to_string();
-                let mut row = InlineTable::new();
-                row.insert("selector", Value::from(sel));
-                row.insert("properties", Value::from(props));
-                rows.push((sort_key, Value::from(row)));
-            }
-        }
-    }
+    let mut rows = OverrideRows::default();
     for (key, rec) in &desc.payload.element_overrides {
-        if rec.is_empty() {
-            continue;
-        }
         if style_only && (key.selection.is_some() || key.occurrence.is_some()) {
             continue;
         }
-        let Some((layer_addr, role, side, elem_path)) =
+        let Some((mut layer, role, side, element_path)) =
             instance_to_portable_target(desc, &key.instance)
         else {
             continue;
         };
-        let props = encode_local_record(rec, style_only)?;
-        if props.is_empty() {
-            continue;
-        }
-        let mut sel = InlineTable::new();
-        match layer_addr {
-            LayerAddress::Primary => {
-                sel.insert("layer", Value::from("primary"));
-            }
-            LayerAddress::AddedSlot(slot) => {
-                sel.insert("layer", slot.encode());
-            }
-            LayerAddress::AddedName(name) => {
-                let mut nt = InlineTable::new();
-                nt.insert("name", Value::from(name));
-                sel.insert("layer", Value::from(nt));
-            }
-        }
-        if let Some(r) = role {
-            sel.insert("role", Value::from(r.as_str()));
-        }
-        if let Some(s) = side {
-            sel.insert("side", Value::from(s.as_str()));
-        }
-        if !elem_path.is_empty() {
-            let mut pa = Array::new();
-            for &idx in &elem_path {
-                pa.push(idx.encode());
-            }
-            sel.insert("element_path", Value::from(pa));
-        }
-        if let Some(occ) = &key.occurrence {
-            sel.insert("panel", occ.encode());
-        }
-        if let Some(selection) = &key.selection {
-            match selection {
-                ElementSelection::RowId(id) => {
-                    sel.insert("row_id", id.encode());
-                }
-                ElementSelection::RowSlot(slot) => {
-                    sel.insert("row_slot", slot.encode());
-                }
-                ElementSelection::Group(gk) => {
-                    sel.insert("group", encode_group_key(gk)?);
-                }
-                ElementSelection::Member(mk) => {
-                    sel.insert("member", encode_member_key(mk)?);
+        if style_only {
+            if let LayerAddress::AddedSlot(slot) = layer {
+                if let Some(name) = desc
+                    .added_layers_spec()
+                    .iter()
+                    .find(|e| e.slot == slot)
+                    .and_then(AddedLayerEntry::name)
+                {
+                    layer = LayerAddress::AddedName(name.to_owned());
                 }
             }
         }
-        let sort_key = sel.to_string();
-        let mut entry = InlineTable::new();
-        entry.insert("selector", Value::from(sel));
-        entry.insert("properties", Value::from(props));
-        rows.push((sort_key, Value::from(entry)));
+        rows.push(
+            &PortableSelector {
+                layer,
+                role,
+                side,
+                element_path,
+                panel: key.occurrence.clone(),
+                selection: key.selection.clone(),
+            },
+            rec,
+            style_only,
+        )?;
     }
-    if rows.is_empty() {
-        return Ok(None);
-    }
-    rows.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut arr = Array::new();
-    for (_, v) in rows {
-        arr.push(v);
-    }
-    Ok(Some(Value::from(arr)))
+    Ok(rows.finish())
 }
 
 pub(crate) fn decode_element_overrides(
@@ -5951,121 +5955,149 @@ pub(crate) fn decode_element_overrides(
     style_only: bool,
 ) -> Result<Vec<PortableOverrideEntry>> {
     let mut out = Vec::new();
-    for it in array_items(item)? {
-        let entry = table(it, &["selector", "properties"])?;
-        let sel_item = entry
-            .get("selector")
-            .ok_or_else(|| invalid("element_overrides entry missing 'selector'"))?;
-        let props_item = entry
-            .get("properties")
-            .ok_or_else(|| invalid("element_overrides entry missing 'properties'"))?;
-        let st = table(
-            sel_item,
-            &[
-                "layer",
-                "role",
-                "side",
-                "element_path",
-                "panel",
-                "row_id",
-                "row_slot",
-                "group",
-                "member",
-            ],
-        )?;
-        let layer = match st.get("layer") {
-            None => LayerAddress::Primary,
-            Some(li) if li.as_str() == Some("primary") => LayerAddress::Primary,
-            Some(li) if li.as_integer().is_some() => {
-                LayerAddress::AddedSlot(usize::decode(li, None)?)
-            }
-            Some(li) if li.as_table_like().is_some() => {
-                let nt = table(li, &["name"])?;
-                LayerAddress::AddedName(field(nt, "name", None)?)
-            }
-            Some(_) => {
-                return Err(invalid(
-                    "element_overrides selector 'layer' must be 'primary', an integer slot, or { name = '...' }",
-                ));
-            }
-        };
-        let role = st
-            .get("role")
-            .map(|r| {
-                let s = r
-                    .as_str()
-                    .ok_or_else(|| invalid("selector 'role' must be a string"))?;
-                ElementRole::from_name(s)
-                    .ok_or_else(|| invalid(format!("unknown element role {s:?}")))
-            })
-            .transpose()?;
-        let side = st
-            .get("side")
-            .map(|s| {
-                let nm = s
-                    .as_str()
-                    .ok_or_else(|| invalid("selector 'side' must be a string"))?;
-                ElementSide::from_name(nm)
-                    .ok_or_else(|| invalid(format!("unknown element side {nm:?}")))
-            })
-            .transpose()?;
-        let element_path = st
-            .get("element_path")
-            .map(|p| {
-                array_items(p)?
-                    .map(|v| usize::decode(v, None))
-                    .collect::<Result<Vec<_>>>()
-            })
-            .transpose()?
-            .unwrap_or_default();
-        let panel = st
-            .get("panel")
-            .map(|p| PanelPath::decode(p, None))
-            .transpose()?;
-
-        let mut sel_count = 0_u8;
-        let mut selection = None;
-        if let Some(rid) = st.get("row_id") {
-            sel_count += 1;
-            selection = Some(ElementSelection::RowId(usize::decode(rid, None)?));
+    let mut seen = std::collections::HashSet::new();
+    for (i, it) in array_items(item)?.enumerate() {
+        let entry = decode_override(it, style_only)
+            .map_err(|e| e.with_prefix(&format!("element_overrides[{i}]")))?;
+        if style_only && !seen.insert(entry.selector.clone()) {
+            return Err(invalid(format!(
+                "element_overrides[{i}]: duplicate selector {:?}",
+                entry.selector
+            )));
         }
-        if let Some(rs) = st.get("row_slot") {
-            sel_count += 1;
-            selection = Some(ElementSelection::RowSlot(usize::decode(rs, None)?));
-        }
-        if let Some(gk) = st.get("group") {
-            sel_count += 1;
-            selection = Some(ElementSelection::Group(decode_group_key(gk)?));
-        }
-        if let Some(mk) = st.get("member") {
-            sel_count += 1;
-            selection = Some(ElementSelection::Member(decode_member_key(mk)?));
-        }
-        if sel_count > 1 {
-            return Err(invalid(
-                "element_overrides selector may specify at most one of row_id, row_slot, group, or member",
-            ));
-        }
-        if style_only && (selection.is_some() || panel.is_some()) {
-            return Err(invalid(
-                "style recipe element_overrides may not target row_id, row_slot, group, member, or panel occurrences",
-            ));
-        }
-        let (record, set_fields) = decode_local_record(props_item, style_only)?;
-        out.push(PortableOverrideEntry {
-            selector: PortableSelector {
-                layer,
-                role,
-                side,
-                element_path,
-                panel,
-                selection,
-            },
-            record,
-            set_fields,
-        });
+        out.push(entry);
     }
     Ok(out)
+}
+
+fn decode_override(it: &Item, style_only: bool) -> Result<PortableOverrideEntry> {
+    let entry = table(it, &["selector", "properties"])?;
+    let sel_item = entry
+        .get("selector")
+        .ok_or_else(|| invalid("element_overrides entry missing 'selector'"))?;
+    let props_item = entry
+        .get("properties")
+        .ok_or_else(|| invalid("element_overrides entry missing 'properties'"))?;
+    let st = table(
+        sel_item,
+        &[
+            "layer",
+            "role",
+            "side",
+            "element_path",
+            "panel",
+            "row_id",
+            "row_slot",
+            "group",
+            "member",
+        ],
+    )?;
+    let layer = match st.get("layer") {
+        None => LayerAddress::Primary,
+        Some(li) if li.as_str() == Some("primary") => LayerAddress::Primary,
+        Some(li) if li.as_integer().is_some() => LayerAddress::AddedSlot(usize::decode(li, None)?),
+        Some(li) if li.as_table_like().is_some() => {
+            let nt = table(li, &["name"])?;
+            LayerAddress::AddedName(field(nt, "name", None)?)
+        }
+        Some(_) => {
+            return Err(invalid(
+                    "element_overrides selector 'layer' must be 'primary', an integer slot, or { name = '...' }",
+                ));
+        }
+    };
+    let role = st
+        .get("role")
+        .map(|r| {
+            let s = r
+                .as_str()
+                .ok_or_else(|| invalid("selector 'role' must be a string"))?;
+            ElementRole::from_name(s).ok_or_else(|| invalid(format!("unknown element role {s:?}")))
+        })
+        .transpose()?;
+    let side = st
+        .get("side")
+        .map(|s| {
+            let nm = s
+                .as_str()
+                .ok_or_else(|| invalid("selector 'side' must be a string"))?;
+            ElementSide::from_name(nm)
+                .ok_or_else(|| invalid(format!("unknown element side {nm:?}")))
+        })
+        .transpose()?;
+    let element_path = st
+        .get("element_path")
+        .map(|p| {
+            array_items(p)?
+                .map(|v| usize::decode(v, None))
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    if style_only && st.contains_key("element_path") && element_path.is_empty() {
+        return Err(invalid("selector.element_path cannot be empty"));
+    }
+    let panel = st
+        .get("panel")
+        .map(|p| PanelPath::decode(p, None))
+        .transpose()?;
+
+    let mut sel_count = 0_u8;
+    let mut selection = None;
+    if let Some(rid) = st.get("row_id") {
+        sel_count += 1;
+        selection = Some(ElementSelection::RowId(usize::decode(rid, None)?));
+    }
+    if let Some(rs) = st.get("row_slot") {
+        sel_count += 1;
+        selection = Some(ElementSelection::RowSlot(usize::decode(rs, None)?));
+    }
+    if let Some(gk) = st.get("group") {
+        sel_count += 1;
+        selection = Some(ElementSelection::Group(decode_group_key(gk)?));
+    }
+    if let Some(mk) = st.get("member") {
+        sel_count += 1;
+        selection = Some(ElementSelection::Member(decode_member_key(mk)?));
+    }
+    if sel_count > 1 {
+        return Err(invalid(
+                "element_overrides selector may specify at most one of row_id, row_slot, group, or member",
+            ));
+    }
+    if style_only && (selection.is_some() || panel.is_some()) {
+        return Err(invalid(
+                "style recipe element_overrides may not target row_id, row_slot, group, member, or panel occurrences",
+            ));
+    }
+    let (record, set_fields, text_appearance) =
+        decode_local_record(props_item, style_only).map_err(|e| e.with_prefix("properties"))?;
+    if text_appearance.is_some()
+        && (!matches!(
+            (&layer, role),
+            (LayerAddress::Primary, Some(ElementRole::DataLabel))
+                | (LayerAddress::AddedSlot(_), None)
+        ) || side.is_some()
+            || !element_path.is_empty())
+    {
+        return Err(invalid(
+            "properties.text requires a whole data_label or PointLayer selector",
+        ));
+    }
+    Ok(PortableOverrideEntry {
+        style_only,
+        text_appearance,
+        selector: PortableSelector {
+            layer,
+            role,
+            side,
+            element_path,
+            panel,
+            selection,
+        },
+        record,
+        set_fields,
+    })
 }
 
 fn resolve_element_at_path<'a>(elements: &'a [Element], path: &[usize]) -> Option<&'a Element> {
@@ -6203,20 +6235,142 @@ enum OverrideTargetKind {
     },
 }
 
+impl PortableSelector {
+    fn check_style_target(&self, plot: &PlotDescription) -> Result<()> {
+        match &self.layer {
+            LayerAddress::Primary => {
+                if !self.element_path.is_empty() {
+                    return Err(invalid("element_path requires an authored attachment"));
+                }
+                if let Some(role) = self.role {
+                    let count = crate::elements::ops::active_primary_children(plot)
+                        .into_iter()
+                        .filter(|&(r, s, _)| r == role && s == self.side)
+                        .count();
+                    if count > 1 {
+                        return Err(invalid(format!("ambiguous role {}", role.as_str())));
+                    }
+                }
+            }
+            layer => {
+                let mut matches = plot.added_layers_spec().iter().filter(|entry| match layer {
+                    LayerAddress::AddedSlot(slot) => entry.slot == *slot,
+                    LayerAddress::AddedName(name) => entry.name() == Some(name.as_str()),
+                    LayerAddress::Primary => unreachable!(),
+                });
+                if let Some(entry) = matches.next() {
+                    if matches.next().is_some() {
+                        return Err(invalid("ambiguous layer address"));
+                    }
+                    if matches!(layer, LayerAddress::AddedSlot(_)) && entry.name().is_some() {
+                        return Err(invalid("a named attachment requires its name"));
+                    }
+                    if entry.as_scientific().is_some() {
+                        return Err(invalid(
+                            "scientific overrides belong inside the matching added_layers row",
+                        ));
+                    }
+                } else if !self.element_path.is_empty() {
+                    return Err(invalid(
+                        "element_path requires an existing authored attachment",
+                    ));
+                }
+                if self.role.is_some() || self.side.is_some() {
+                    return Err(invalid("role and side require a scientific primary"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Validate and atomically install portable `element_overrides` onto a rebuilt or style-targeted
 /// [`PlotDescription`].
 pub(crate) fn apply_element_overrides(
     desc: &mut PlotDescription,
     entries: Vec<PortableOverrideEntry>,
 ) -> Result<()> {
-    type TargetKind = OverrideTargetKind;
     if entries.is_empty() {
         return Ok(());
     }
 
     let mut staged_desc = desc.clone();
-    for entry in entries {
+    for (index, entry) in entries.into_iter().enumerate() {
+        entry
+            .apply(&mut staged_desc)
+            .map_err(|e| e.with_prefix(&format!("element_overrides[{index}]")))?;
+    }
+
+    staged_desc
+        .payload_mut()
+        .element_overrides
+        .retain(|_, r| !r.is_empty());
+    for entry in &mut staged_desc.payload_mut().added_layers {
+        if let Some(sci) = entry.as_scientific_mut() {
+            sci.source
+                .payload_mut()
+                .element_overrides
+                .retain(|_, r| !r.is_empty());
+        }
+    }
+    *desc = staged_desc;
+    Ok(())
+}
+
+impl PortableOverrideEntry {
+    // Whole observation-label edits store three independent slots. Replaying a
+    // public Text setter would also write style/layout and clear finer requests.
+    fn install_label_blocks(
+        &mut self,
+        plot: &mut PlotDescription,
+        instance: &InstanceId,
+    ) -> Result<()> {
+        if self.record.text.is_none()
+            && self.text_appearance.is_none()
+            && self.record.text_style.is_none()
+            && self.record.text_layout.is_none()
+        {
+            return Ok(());
+        }
+        let key = OverrideKey {
+            instance: instance.clone(),
+            occurrence: None,
+            selection: None,
+        };
+        let target = plot.payload_mut().element_overrides.entry(key).or_default();
+        if let Some(style) = &self.text_appearance {
+            let text = target.text.as_mut().ok_or_else(|| {
+                invalid("properties.text: missing whole-declaration text override")
+            })?;
+            style.apply(text, "properties.text")?;
+        } else if let Some(text) = self.record.text.take() {
+            target.text = Some(text);
+        }
+        if let Some(style) = self.record.text_style.take() {
+            target.text_style = Some(style);
+        }
+        if let Some(mut layout) = self.record.text_layout.take() {
+            if self.style_only {
+                if let Some(orientation) = target
+                    .text_layout
+                    .as_ref()
+                    .and_then(prose::data_orientation)
+                {
+                    layout = layout.orientation(orientation.clone());
+                }
+            }
+            target.text_layout = Some(layout);
+        }
+        Ok(())
+    }
+
+    fn apply(self, staged_desc: &mut PlotDescription) -> Result<()> {
+        type TargetKind = OverrideTargetKind;
+        let mut entry = self;
         let sel = &entry.selector;
+        if entry.style_only {
+            sel.check_style_target(staged_desc)?;
+        }
         if let Some(panel) = &sel.panel {
             staged_desc.check_panel(panel.steps())?;
         }
@@ -6240,11 +6394,10 @@ pub(crate) fn apply_element_overrides(
                 }
                 let rc = staged_desc.payload.input.len();
                 let sr = staged_desc.payload.source_rows.clone();
-                let (_, gkeys) = crate::elements::ops::primary_group_keys(&staged_desc);
+                let (_, gkeys) = crate::elements::ops::primary_group_keys(staged_desc);
                 if let Some(role) = sel.role {
                     let rel = sel.panel.as_ref().map_or(&[][..], PanelPath::steps);
-                    let active =
-                        crate::elements::ops::active_primary_children_in(&staged_desc, rel);
+                    let active = crate::elements::ops::active_primary_children_in(staged_desc, rel);
                     if !active.iter().any(|&(r, s, _)| r == role && s == sel.side) {
                         return Err(Error::Data(
                             format!(
@@ -6272,7 +6425,7 @@ pub(crate) fn apply_element_overrides(
                         })?
                         .clone();
                     let allowed = crate::elements::ops::editable_fields_for_primary_role(
-                        &staged_desc,
+                        staged_desc,
                         role,
                         is_selected,
                     );
@@ -6295,7 +6448,7 @@ pub(crate) fn apply_element_overrides(
                         ));
                     }
                     let mut allowed = crate::elements::ops::editable_fields_for_primary_role(
-                        &staged_desc,
+                        staged_desc,
                         ElementRole::Layer,
                         is_selected,
                     );
@@ -6622,7 +6775,7 @@ pub(crate) fn apply_element_overrides(
                                 .expect("scientific layer")
                                 .source
                         }
-                        _ => &staged_desc,
+                        _ => staged_desc,
                     };
                     let allowed_kinds = member_kind_target.map_or_else(
                         || vec![crate::elements::MemberKind::Index],
@@ -6662,6 +6815,15 @@ pub(crate) fn apply_element_overrides(
             }
         }
 
+        if !is_scoped
+            && allowed_fields.contains(&ElementEditField::Text)
+            && matches!(
+                target_kind,
+                TargetKind::PointLayer { .. } | TargetKind::PrimaryChild { .. }
+            )
+        {
+            entry.install_label_blocks(staged_desc, &instance)?;
+        }
         let edits: Vec<ElementEdit> = entry
             .set_fields
             .iter()
@@ -6682,8 +6844,8 @@ pub(crate) fn apply_element_overrides(
             }
             let okey = OverrideKey {
                 instance,
-                occurrence: sel.panel.clone(),
-                selection: sel.selection.clone(),
+                occurrence: entry.selector.panel.clone(),
+                selection: entry.selector.selection.clone(),
             };
             match target_kind {
                 TargetKind::ScientificRoot { vec_idx }
@@ -6707,7 +6869,7 @@ pub(crate) fn apply_element_overrides(
                         .merge_from(&entry.record);
                 }
             }
-            continue;
+            return Ok(());
         }
 
         // Whole-declaration override entry: route through the single authoritative declaration
@@ -6716,19 +6878,15 @@ pub(crate) fn apply_element_overrides(
             TargetKind::PrimaryRoot => {
                 let placement = staged_desc.identity.clone();
                 for ed in &edits {
-                    crate::elements::ops::validate_primary_root_edit(&staged_desc, ed)?;
-                    crate::elements::ops::apply_primary_root_edit(
-                        &mut staged_desc,
-                        &placement,
-                        ed,
-                    )?;
+                    crate::elements::ops::validate_primary_root_edit(staged_desc, ed)?;
+                    crate::elements::ops::apply_primary_root_edit(staged_desc, &placement, ed)?;
                 }
             }
             TargetKind::PrimaryChild { role, side } => {
                 for ed in &edits {
-                    crate::elements::ops::validate_primary_child_edit(&staged_desc, role, ed)?;
+                    crate::elements::ops::validate_primary_child_edit(staged_desc, role, ed)?;
                     crate::elements::ops::apply_primary_child_edit(
-                        &mut staged_desc,
+                        staged_desc,
                         role,
                         side,
                         &instance,
@@ -6781,13 +6939,13 @@ pub(crate) fn apply_element_overrides(
             }
             TargetKind::AuthoredRoot { vec_idx } => {
                 for ed in &edits {
-                    crate::elements::ops::apply_authored_root_edit(&mut staged_desc, vec_idx, ed)?;
+                    crate::elements::ops::apply_authored_root_edit(staged_desc, vec_idx, ed)?;
                 }
             }
             TargetKind::AuthoredElement { vec_idx, path } => {
                 for ed in &edits {
                     crate::elements::ops::apply_authored_element_edit(
-                        &mut staged_desc,
+                        staged_desc,
                         vec_idx,
                         &path,
                         ed,
@@ -6796,31 +6954,17 @@ pub(crate) fn apply_element_overrides(
             }
             TargetKind::PointLayer { vec_idx } => {
                 for ed in &edits {
-                    crate::elements::ops::apply_point_layer_edit(&mut staged_desc, vec_idx, ed);
+                    crate::elements::ops::apply_point_layer_edit(staged_desc, vec_idx, ed);
                 }
             }
             TargetKind::BarPointLayer { vec_idx } => {
                 for ed in &edits {
-                    crate::elements::ops::apply_bar_point_layer_edit(&mut staged_desc, vec_idx, ed);
+                    crate::elements::ops::apply_bar_point_layer_edit(staged_desc, vec_idx, ed);
                 }
             }
         }
+        Ok(())
     }
-
-    staged_desc
-        .payload_mut()
-        .element_overrides
-        .retain(|_, r| !r.is_empty());
-    for entry in &mut staged_desc.payload_mut().added_layers {
-        if let Some(sci) = entry.as_scientific_mut() {
-            sci.source
-                .payload_mut()
-                .element_overrides
-                .retain(|_, r| !r.is_empty());
-        }
-    }
-    *desc = staged_desc;
-    Ok(())
 }
 
 type OverrideTargetInfo<'a> = (
@@ -6877,12 +7021,21 @@ fn resolve_scientific_override_target<'a>(
 }
 
 pub(super) fn element_overrides_schema(ctx: &mut Schema, style_only: bool) -> serde_json::Value {
+    if style_only {
+        return ctx.named("ElementOverrideStyles", |ctx| {
+            override_rows_schema(ctx, true)
+        });
+    }
+    override_rows_schema(ctx, false)
+}
+
+fn override_rows_schema(ctx: &mut Schema, style_only: bool) -> serde_json::Value {
     let text = if style_only {
-        serde_json::Value::Bool(false)
+        ctx.reference::<ProseStyle>()
     } else {
         Text::recipe_content_schema(ctx)
     };
-    grammar::array(serde_json::json!({
+    let mut row = serde_json::json!({
         "type": "object",
         "additionalProperties": false,
         "required": ["selector", "properties"],
@@ -6923,102 +7076,65 @@ pub(super) fn element_overrides_schema(ctx: &mut Schema, style_only: bool) -> se
                 }
             }
         }
-    }))
+    });
+    if style_only {
+        row = grammar::with(
+            row,
+            serde_json::json!({
+                "if":{"properties":{"properties":grammar::required(&["text"])}},
+                "then":{"properties":{"selector":{
+                    "allOf":[grammar::forbidden(&["side","element_path"]), {
+                        "oneOf":[
+                            {"required":["role"],"properties":{"role":{"const":"data_label"},"layer":{"const":"primary"}}},
+                            {"required":["layer"],"properties":{"layer":{"type":"integer"},"role":false}}
+                        ]
+                    }]
+                }}}
+            }),
+        );
+        let selector = &mut row["properties"]["selector"]["properties"];
+        for field in ["panel", "row_id", "row_slot", "group", "member"] {
+            selector.as_object_mut().unwrap().remove(field);
+        }
+        selector["element_path"]["minItems"] = 1.into();
+        let properties = &mut row["properties"]["properties"]["properties"];
+        properties["text_layout"] = prose::layout_schema(ctx);
+        for field in ["transform", "placement_anchor", "placement_offset", "clip"] {
+            properties[field] = false.into();
+        }
+    }
+    grammar::array(row)
 }
 
 /// Project a full-recipe `element_overrides` array into style-only declaration overrides.
 pub(crate) fn project_style_overrides_from_source(source: &dyn TableLike) -> Result<Option<Value>> {
-    let mut rows: Vec<(String, Value)> = Vec::new();
-    let push_entry = |rows: &mut Vec<(String, Value)>,
-                      layer_addr: LayerAddress,
-                      entry: PortableOverrideEntry|
-     -> Result<()> {
-        if entry.selector.selection.is_some() || entry.selector.panel.is_some() {
-            return Ok(());
-        }
-        let props = encode_local_record(&entry.record, true)?;
-        if props.is_empty() {
-            return Ok(());
-        }
-        let mut sel = InlineTable::new();
-        match layer_addr {
-            LayerAddress::Primary => {
-                sel.insert("layer", Value::from("primary"));
-            }
-            LayerAddress::AddedSlot(slot) => {
-                sel.insert("layer", slot.encode());
-            }
-            LayerAddress::AddedName(name) => {
-                let mut nt = InlineTable::new();
-                nt.insert("name", Value::from(name));
-                sel.insert("layer", Value::from(nt));
-            }
-        }
-        if let Some(r) = entry.selector.role {
-            sel.insert("role", Value::from(r.as_str()));
-        }
-        if let Some(s) = entry.selector.side {
-            sel.insert("side", Value::from(s.as_str()));
-        }
-        if !entry.selector.element_path.is_empty() {
-            let mut pa = Array::new();
-            for idx in entry.selector.element_path {
-                pa.push(idx.encode());
-            }
-            sel.insert("element_path", Value::from(pa));
-        }
-        let sort_key = sel.to_string();
-        let mut row = InlineTable::new();
-        row.insert("selector", Value::from(sel));
-        row.insert("properties", Value::from(props));
-        rows.push((sort_key, Value::from(row)));
-        Ok(())
-    };
-    if let Some(added) = source.get("added_layers") {
-        for (idx, item) in array_items(added)?.enumerate() {
-            let Some(t) = item.as_table_like() else {
-                continue;
-            };
-            if t.get("kind").and_then(Item::as_str) != Some("scientific") {
-                continue;
-            }
-            let Some(plot_ov) = t
-                .get("plot")
-                .and_then(Item::as_table_like)
-                .and_then(|pt| pt.get("element_overrides"))
-            else {
-                continue;
-            };
-            let addr = if let Some(name) = t.get("name").and_then(Item::as_str) {
-                LayerAddress::AddedName(name.to_owned())
-            } else {
-                let slot = t
-                    .get("slot")
-                    .and_then(Item::as_integer)
-                    .and_then(|n| usize::try_from(n).ok())
-                    .unwrap_or(idx);
-                LayerAddress::AddedSlot(slot)
-            };
-            for entry in decode_element_overrides(plot_ov, false)? {
-                push_entry(&mut rows, addr.clone(), entry)?;
-            }
-        }
-    }
-    if let Some(item) = source.get("element_overrides") {
-        for entry in decode_element_overrides(item, false)? {
-            let addr = entry.selector.layer.clone();
-            push_entry(&mut rows, addr, entry)?;
-        }
-    }
-    if rows.is_empty() {
+    let Some(item) = source.get("element_overrides") else {
         return Ok(None);
+    };
+    let mut names = std::collections::HashMap::new();
+    if let Some(added) = source.get("added_layers") {
+        for layer in array_items(added)? {
+            if let Some(name) = layer.get("name").and_then(Item::as_str) {
+                let slot =
+                    field::<usize>(layer.as_table_like().expect("named layer"), "slot", None)?;
+                if names.insert(slot, name).is_some() {
+                    return Err(invalid(format!(
+                        "element_overrides: ambiguous layer slot {slot}"
+                    )));
+                }
+            }
+        }
     }
-    rows.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut arr = Array::new();
-    for (_, v) in rows {
-        arr.push(v);
+    let mut rows = OverrideRows::default();
+    for mut entry in decode_element_overrides(item, false)? {
+        if let LayerAddress::AddedSlot(slot) = entry.selector.layer {
+            if let Some(name) = names.get(&slot) {
+                entry.selector.layer = LayerAddress::AddedName((*name).to_owned());
+            }
+        }
+        rows.push(&entry.selector, &entry.record, true)?;
     }
-    Ok(Some(Value::from(arr)))
+    Ok(rows.finish())
 }
 
 // ── AxisOptions portable helper (FloatingAxis + `axis_in`) ───────────────────

@@ -613,6 +613,71 @@
               "properties": {
                 "kind": {
                   "enum": [
+                    "scatter",
+                    "histogram",
+                    "density",
+                    "qq",
+                    "point_interval",
+                    "line",
+                    "trajectory",
+                    "line_path",
+                    "interaction",
+                    "coefficient",
+                    "forest",
+                    "dumbbell",
+                    "heatmap",
+                    "bar",
+                    "horizontal_bar",
+                    "stacked_bar",
+                    "stacked_horizontal_bar",
+                    "boxplot",
+                    "violin",
+                    "raincloud",
+                    "regression",
+                    "marginal",
+                    "matrix",
+                    "beeswarm",
+                    "waterfall",
+                    "drawing"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "propertyNames": {
+                "not": {
+                  "enum": [
+                    "elements"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "authored"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "propertyNames": {
+                "not": {
+                  "enum": [
+                    "element_overrides"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
                     "authored",
                     "histogram",
                     "density",
@@ -927,6 +992,44 @@
         "properties": {
           "color_label": {
             "$ref": "#/$defs/ProseStyle"
+          },
+          "element_overrides": {
+            "$ref": "#/$defs/ElementOverrideStyles"
+          },
+          "elements": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "element_path": {
+                  "items": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/usize"
+                      },
+                      {
+                        "const": "symbol"
+                      }
+                    ]
+                  },
+                  "minItems": 1,
+                  "prefixItems": [
+                    {
+                      "$ref": "#/$defs/usize"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "text": {
+                  "$ref": "#/$defs/ProseStyle"
+                }
+              },
+              "required": [
+                "element_path",
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "heatmap_null_row_annotations": {
             "$ref": "#/$defs/NullRowStyles"
@@ -6761,6 +6864,147 @@
           "type": "object"
         }
       ]
+    },
+    "ElementOverrideStyles": {
+      "items": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "properties": {
+                  "required": [
+                    "text"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "selector": {
+                  "allOf": [
+                    {
+                      "propertyNames": {
+                        "not": {
+                          "enum": [
+                            "side",
+                            "element_path"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "oneOf": [
+                        {
+                          "properties": {
+                            "layer": {
+                              "const": "primary"
+                            },
+                            "role": {
+                              "const": "data_label"
+                            }
+                          },
+                          "required": [
+                            "role"
+                          ]
+                        },
+                        {
+                          "properties": {
+                            "layer": {
+                              "type": "integer"
+                            },
+                            "role": false
+                          },
+                          "required": [
+                            "layer"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "properties": {
+          "properties": {
+            "minProperties": 1,
+            "properties": {
+              "clip": false,
+              "placement_anchor": false,
+              "placement_offset": false,
+              "text": {
+                "$ref": "#/$defs/ProseStyle"
+              },
+              "text_layout": {
+                "$ref": "#/$defs/VisualTextLayout"
+              },
+              "text_style": {
+                "$ref": "#/$defs/TextTheme"
+              },
+              "transform": false
+            },
+            "type": "object"
+          },
+          "selector": {
+            "additionalProperties": false,
+            "properties": {
+              "element_path": {
+                "items": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "layer": {
+                "oneOf": [
+                  {
+                    "const": "primary"
+                  },
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "role": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "side": {
+                "enum": [
+                  "lower",
+                  "upper",
+                  "left",
+                  "right"
+                ]
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "selector",
+          "properties"
+        ],
+        "type": "object"
+      },
+      "type": "array"
     },
     "Encoding": {
       "enum": [
@@ -39028,95 +39272,7 @@
           "$ref": "#/$defs/Option_ContinuousColorScale"
         },
         "element_overrides": {
-          "items": {
-            "additionalProperties": false,
-            "properties": {
-              "properties": {
-                "minProperties": 1,
-                "properties": {
-                  "text": false,
-                  "text_layout": {
-                    "$ref": "#/$defs/TextLayout"
-                  },
-                  "text_style": {
-                    "$ref": "#/$defs/TextTheme"
-                  }
-                },
-                "type": "object"
-              },
-              "selector": {
-                "additionalProperties": false,
-                "properties": {
-                  "element_path": {
-                    "items": {
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "type": "array"
-                  },
-                  "group": {
-                    "minItems": 1,
-                    "type": "array"
-                  },
-                  "layer": {
-                    "oneOf": [
-                      {
-                        "const": "primary"
-                      },
-                      {
-                        "minimum": 0,
-                        "type": "integer"
-                      },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "name": {
-                            "minLength": 1,
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "name"
-                        ],
-                        "type": "object"
-                      }
-                    ]
-                  },
-                  "member": {
-                    "type": "object"
-                  },
-                  "panel": {},
-                  "role": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "row_id": {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "row_slot": {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "side": {
-                    "enum": [
-                      "lower",
-                      "upper",
-                      "left",
-                      "right"
-                    ]
-                  }
-                },
-                "type": "object"
-              }
-            },
-            "required": [
-              "selector",
-              "properties"
-            ],
-            "type": "object"
-          },
-          "type": "array"
+          "$ref": "#/$defs/ElementOverrideStyles"
         },
         "endpoints": {
           "additionalProperties": false,
@@ -42553,95 +42709,7 @@
           "$ref": "#/$defs/Option_ContinuousColorScale"
         },
         "element_overrides": {
-          "items": {
-            "additionalProperties": false,
-            "properties": {
-              "properties": {
-                "minProperties": 1,
-                "properties": {
-                  "text": false,
-                  "text_layout": {
-                    "$ref": "#/$defs/TextLayout"
-                  },
-                  "text_style": {
-                    "$ref": "#/$defs/TextTheme"
-                  }
-                },
-                "type": "object"
-              },
-              "selector": {
-                "additionalProperties": false,
-                "properties": {
-                  "element_path": {
-                    "items": {
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "type": "array"
-                  },
-                  "group": {
-                    "minItems": 1,
-                    "type": "array"
-                  },
-                  "layer": {
-                    "oneOf": [
-                      {
-                        "const": "primary"
-                      },
-                      {
-                        "minimum": 0,
-                        "type": "integer"
-                      },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "name": {
-                            "minLength": 1,
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "name"
-                        ],
-                        "type": "object"
-                      }
-                    ]
-                  },
-                  "member": {
-                    "type": "object"
-                  },
-                  "panel": {},
-                  "role": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "row_id": {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "row_slot": {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "side": {
-                    "enum": [
-                      "lower",
-                      "upper",
-                      "left",
-                      "right"
-                    ]
-                  }
-                },
-                "type": "object"
-              }
-            },
-            "required": [
-              "selector",
-              "properties"
-            ],
-            "type": "object"
-          },
-          "type": "array"
+          "$ref": "#/$defs/ElementOverrideStyles"
         },
         "endpoints": {
           "additionalProperties": false,
@@ -43212,7 +43280,7 @@
           "type": "object"
         },
         "layout": {
-          "$ref": "#/$defs/TextLayout"
+          "$ref": "#/$defs/VisualTextLayout"
         },
         "style": {
           "$ref": "#/$defs/TextTheme"
@@ -46834,6 +46902,23 @@
           },
           "required": [],
           "type": "object"
+        }
+      ]
+    },
+    "VisualTextLayout": {
+      "$ref": "#/$defs/TextLayout",
+      "allOf": [
+        {
+          "properties": {
+            "orientation": {
+              "not": {
+                "required": [
+                  "from"
+                ],
+                "type": "object"
+              }
+            }
+          }
         }
       ]
     },

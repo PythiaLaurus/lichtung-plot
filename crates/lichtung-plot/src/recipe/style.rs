@@ -1,6 +1,6 @@
 //! A data-independent visual declaration, applied to an existing native owner.
 
-mod prose;
+pub(crate) mod prose;
 pub(crate) use prose::ProseStyle;
 
 use std::path::{Path, PathBuf};

@@ -1125,13 +1125,14 @@ supplemental point legend or a mapped key.
 
 Each `added_layers` row names one sibling by `name` or, for an unnamed
 layer, by its native `slot`. Require the same scientific plot `kind` or
-`authored` for an authored attachment. The latter accepts only `layer_key`.
+`authored` for an authored attachment. The latter accepts `layer_key` and
+`elements` text requests.
 A scientific row can also request that source's guide titles, `labels_at`,
-`point_layers` text roles or Heatmap merged-row annotations. Point layers
-use their existing ordered declaration slots within that owner; empty
-placeholders in a scientific row skip slots. Reject duplicate addresses,
-absent owners and incompatible roles. Never search for matching display
-words or use draw order.
+`point_layers` text roles, Heatmap merged-row annotations or its own
+`element_overrides`. Point layers use their existing ordered declaration
+slots within that owner; empty placeholders in a scientific row skip slots.
+Reject duplicate addresses, absent owners and incompatible roles. Never
+search for matching display words or use draw order.
 
 `labels_at` applies only to an existing Scatter or supplemental point
 binding. It replaces the group's optional `layout`, `color` and `alpha`
@@ -1140,6 +1141,66 @@ its column, syntax, original row IDs, missing values, displayed trees and
 member edits. Per-row text and its fragments belong to the input, even
 when every row looks alike. Literal `labels` cannot satisfy `labels_at`;
 `label_text_layout` is a separate point-layer fallback for either source.
+
+#### Native element text and local text edits
+
+An authored attachment styles its actual text leaves. For example, in a Plot
+style:
+
+```toml
+added_layers = [
+  { name = "notes", kind = "authored", elements = [
+      { element_path = [0, 1], text = { fragments = { math = { color = "#113355" } } } },
+      { element_path = [2, "symbol"], text = { layout = { alignment = "end" } } },
+  ] },
+]
+element_overrides = [
+  { selector = { layer = { name = "notes" }, element_path = [0, 1] }, properties = { font_size = 17.0 } },
+]
+```
+
+The first index selects a top-level declaration. Further indices enter
+groups, counting all children in declaration order. The `symbol` step
+enters a marker's single prototype, independently of its observations.
+Require a Text leaf at the exact path. Use the attachment `name` or the
+actual unnamed `slot`, never draw order, a text search or the ordinal of
+a rendered mark. A native Element or Layer in a Canvas grid panel uses
+the same rules in the panel's Drawing. A bound text column remains an
+input, including when the authored element is its empty template.
+
+`ElementEdit::text` on a required native text element updates the current
+declaration. Its appearance therefore belongs to `elements[].text` even
+after replacement. The example's independent `font_size` instruction
+takes precedence over the text block; clearing it exposes the block's
+size. Clearing required content remains invalid. Element placement anchors,
+coordinates, transforms, placement offsets and clips stay on the receiver.
+Text layout and its independent overrides are visual requests. Scientific
+`orientation` endpoints are excluded from structured appearance and local
+`text_layout`; retain the receiver's data direction.
+
+A whole-label text replacement has its own appearance. For example, in a
+Scatter style:
+
+```toml
+element_overrides = [
+  { selector = { layer = "primary", role = "data_label" }, properties = { text = { fragments = { math = { underline = true } } }, font_size = 18.0 } },
+]
+```
+
+`properties.text` addresses an **existing** unselected display-text edit,
+never an inferred input label or an edit on a selected member. PointLayer
+edits use their actual numeric layer slot. Scientific attachments keep
+`element_overrides` inside the matched `added_layers` row, with `primary`
+and supplemental slots relative to that source. No observation, group,
+member or panel-occurrence selector belongs to Style. Clearing an optional
+display-text edit reveals the receiving binding; independent properties
+and member edits retain their own precedence.
+
+Both `text` fields use structured text appearance. Keep the block on its
+actual tree, the separate `text_style` and `text_layout` instructions on
+their owner and the more specific property requests above those blocks,
+regardless of TOML key order. Missing or incompatible owners, repeated
+paths or selectors, and ambiguous fragments fail the whole application.
 
 #### Plot annotations
 

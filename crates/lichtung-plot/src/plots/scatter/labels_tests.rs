@@ -238,6 +238,144 @@ fn svg(out: &crate::Output) -> Result<String> {
     .unwrap())
 }
 
+fn label_edit_style(ink: &crate::TextRunStyle) -> Result<crate::recipe::Recipe> {
+    use crate::{
+        elements::ElementEdit,
+        recipe::{PlotRecipeScope, Recipe},
+        text::{TextLayout, TextRotation},
+        TextRun, Theme,
+    };
+    let donor = base()?.labels_at(["old", "data", "here"], PointLabels::default())?;
+    let group = labels(&donor, LayerSlot::Primary)?;
+    let block = Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone();
+    let name = Text::runs(vec![TextRun::Math("x".into()).style(ink.clone())])
+        .style(block.clone().font_size(12.)?)
+        .layout(TextLayout::default().rotation(TextRotation::degrees(4.)?))
+        .alt_text("donor");
+    let donor = donor
+        .edit_elements([group.clone()], [ElementEdit::text(name.clone())])?
+        .edit_elements(
+            [group.clone()],
+            [
+                ElementEdit::text_style(block.font_size(14.)?),
+                ElementEdit::text_layout(
+                    TextLayout::default().rotation(TextRotation::degrees(8.)?),
+                ),
+            ],
+        )?
+        .edit_elements(
+            [group.clone()],
+            [ElementEdit::font_size(18.)?, ElementEdit::rotation(13.)?],
+        )?
+        .edit_elements([group.row_id(71)], [ElementEdit::text(name)])?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("labels.toml");
+    donor.recipe_with_scope(&path, PlotRecipeScope::Style)?;
+    let bytes = std::fs::read_to_string(&path)?;
+    for field in ["donor", "row_id", "row_slot", "runs ="] {
+        assert!(!bytes.contains(field), "{field}");
+    }
+    donor.get_recipe()?.style()?.write(&path)?;
+    assert_eq!(bytes, std::fs::read_to_string(&path)?);
+    Recipe::read(&path)
+}
+
+#[test]
+fn whole_label_style_requires_the_edit_and_keeps_member_text_and_input_separate() -> Result<()> {
+    use crate::{
+        builder::recipe::style::apply_plot_recipe,
+        elements::{ElementEdit, ElementEditField},
+        scales::ColorChannel,
+        TextRunStyle,
+    };
+    let ink = TextRunStyle::default().color(Color::rgb(17, 51, 85));
+    let style = label_edit_style(&ink)?;
+    let mut receiver = base()?.labels_at(["one", "two", "three"], PointLabels::default())?;
+    let group = labels(&receiver, LayerSlot::Primary)?;
+    let member = group.row_id(93);
+    receiver = receiver.edit_elements([member.clone()], [ElementEdit::text("member")])?;
+    let missing = apply_plot_recipe(&mut receiver, &style)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        missing.contains("element_overrides[0]") && missing.contains("properties.text"),
+        "{missing}"
+    );
+    let mut ambiguous = receiver.clone().edit_elements(
+        [group.clone()],
+        [ElementEdit::text(Text::from_markup(
+            "$a$ and $b$",
+            TextSyntax::Mathtext,
+        )?)],
+    )?;
+    let error = apply_plot_recipe(&mut ambiguous, &style)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("properties.text") && error.contains("ambiguous fragments.math"),
+        "{error}"
+    );
+    assert!(ambiguous.get_theme().is_none());
+    let xml = "<math><mi>v</mi></math>";
+    let text = Text::from_markup(xml, TextSyntax::Mathml)?.alt_text("current");
+    let color = ColorChannel::fixed(Color::rgb(33, 66, 88));
+    let applied = receiver
+        .edit_elements(
+            [group.clone()],
+            [
+                ElementEdit::text(text),
+                ElementEdit::text_color(Some(color.clone())),
+            ],
+        )?
+        .apply_style(&style)?;
+    let properties = applied.element_properties(&group)?;
+    let styled = properties.text()?.unwrap();
+    assert_eq!(styled.get_alt_text(), Some("current"));
+    assert_eq!(styled.get_markup_source(), None);
+    assert_eq!(styled.parts()[0].get_source(), Some(xml));
+    assert_eq!(styled.parts()[0].get_style(), Some(&ink));
+    assert_eq!(
+        styled.get_style().unwrap().get_font_size().to_bits(),
+        12_f64.to_bits()
+    );
+    assert_eq!(
+        styled
+            .get_layout()
+            .unwrap()
+            .get_orientation()
+            .unwrap()
+            .get_fixed_rotation(),
+        Some(crate::text::TextRotation::degrees(4.)?)
+    );
+    assert_eq!(
+        properties.text_color()?.unwrap().fixed_color(),
+        color.fixed_color()
+    );
+    assert_eq!(properties.font_size()?, Some(18.));
+    assert_eq!(properties.rotation()?, Some(13.));
+    let cleared = applied.edit_elements(
+        [group.clone()],
+        [
+            ElementEdit::clear(ElementEditField::Text),
+            ElementEdit::clear(ElementEditField::FontSize),
+            ElementEdit::clear(ElementEditField::Rotation),
+        ],
+    )?;
+    let properties = cleared.element_properties(&group)?;
+    assert_eq!(properties.text()?, None);
+    assert_eq!(properties.font_size()?, Some(14.));
+    assert_eq!(properties.rotation()?, Some(8.));
+    let display = svg(&cleared.render()?)?;
+    for text in ["one", "member", "three"] {
+        assert!(display.contains(&format!(">{text}</text>")), "{text}");
+    }
+    Ok(())
+}
+
 #[test]
 fn rich_edits_pick_and_replay_with_the_original_identity() -> Result<()> {
     use crate::elements::{ElementEdit, ElementEditField};

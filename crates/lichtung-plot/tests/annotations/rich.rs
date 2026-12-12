@@ -1,10 +1,11 @@
+use super::annotation_style;
 use lichtung_plot::{
     coordinates::{DataAreaCorner, DataCoordinate},
     elements::{ElementQuery, ElementRole, MemberKey, PlotTextAnnotation},
     layout::{FacetSpec, PanelPath},
     output::Format,
     plots::{HeatmapNullRowAnnotation, LabelEndpoints, WaterfallLabels},
-    recipe::{Bindings, PlotRecipeScope, Recipe, RecipeFigure},
+    recipe::{Bindings, Recipe, RecipeFigure},
     scales::{ColorExtremes, ContinuousColorScale},
     text::{
         FontFamily, FontStack, TextBounds, TextCoordinate, TextFit, TextLayout, TextOverflow,
@@ -13,19 +14,6 @@ use lichtung_plot::{
     Canvas, CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun,
     TextRunStyle, TextTarget,
 };
-
-fn annotation_style<K: lichtung_plot::kind::Marker>(donor: &Plot<K>) -> Result<Recipe> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("style.toml");
-    donor.recipe_with_scope(&path, PlotRecipeScope::Style)?;
-    let direct = std::fs::read_to_string(&path)?;
-    for excluded in ["donor", "position =", "markup =", "alt =", "runs ="] {
-        assert!(!direct.contains(excluded), "{excluded}");
-    }
-    donor.get_recipe()?.style()?.write(&path)?;
-    assert_eq!(std::fs::read_to_string(&path)?, direct);
-    Recipe::read(&path)
-}
 
 fn fraction(alt: &str) -> Text {
     Text::runs(vec![TextRun::Math(r"\frac{1}{2}".into())

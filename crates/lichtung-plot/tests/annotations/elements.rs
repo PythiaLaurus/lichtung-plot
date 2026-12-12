@@ -22,6 +22,14 @@ fn ratio(alt: &str) -> Text {
     .alt_text(alt)
 }
 
+fn unpainted_ratio(alt: &str) -> Text {
+    Text::runs(vec![
+        "Ratio ".into(),
+        TextRun::Math(r"\frac{11}{23}".into()),
+    ])
+    .alt_text(alt)
+}
+
 fn label(text: Text) -> Result<Element> {
     Element::text(text)
         .transform(Transform2D::figure_px())
@@ -53,6 +61,20 @@ fn ratio_svg(out: &Output, alt: &str) -> Result<String> {
     Ok(display)
 }
 
+fn check_native_panel_style(fresh: &Element) -> Result<()> {
+    let panel = Canvas::grid(1, 1)?.size(320, 180).panel(0, 0, fresh)?;
+    let style = super::checked_style(
+        &panel.get_recipe_with_scope(lichtung_plot::recipe::CanvasRecipeScope::Style)?,
+        &panel.get_recipe()?,
+    )?;
+    let receiver =
+        Canvas::grid(1, 1)?
+            .size(320, 180)
+            .panel(0, 0, label(unpainted_ratio("canvas"))?)?;
+    ratio_svg(&receiver.apply_style(&style)?.render()?, "canvas")?;
+    Ok(())
+}
+
 #[test]
 fn native_rich_element_survives_edit_placement_and_reextraction() -> Result<()> {
     let fresh = label(ratio("original"))?;
@@ -71,10 +93,7 @@ fn native_rich_element_survives_edit_placement_and_reextraction() -> Result<()> 
         original.compose([])?.output().text_metrics(&reference)?
     );
     ratio_svg(&original, "original")?;
-    let panel = Canvas::grid(1, 1)?
-        .size(320, 180)
-        .panel(0, 0, fresh.clone())?;
-    ratio_svg(&panel.render()?, "original")?;
+    check_native_panel_style(&fresh)?;
     let base = Plot::drawing().size(320, 180).render()?;
     ratio_svg(
         base.compose([Placement::at(fresh, (0., 0.))?])?.output(),
@@ -281,6 +300,88 @@ fn template_row_edits_use_the_same_source_row_for_preparation_and_capture() -> R
     Ok(())
 }
 
+fn styled_axis_elements(
+    layout: TextLayout,
+    hidden: &Text,
+) -> Result<Plot<lichtung_plot::kind::Scatter>> {
+    use lichtung_plot::{
+        elements::{ElementEditField, LayerSlot, Overlay},
+        layout::Anchor,
+        TextSyntax, Theme,
+    };
+    let scatter = || {
+        Plot::scatter(
+            NumericValues::new("x", [1., 3.]),
+            NumericValues::new("y", [1., 3.]),
+        )
+        .size(420, 300)
+    };
+    let named = || Overlay::default().name("notes");
+    let leaf = |plot: &Plot<lichtung_plot::kind::Scatter>, slot| -> Result<_> {
+        let layer = plot.element_ref(LayerSlot::Added(slot))?;
+        let group = plot.element_ref(ElementQuery::children(&layer))?;
+        Ok(plot.elements(ElementQuery::children(&group))?[0].clone())
+    };
+    let block = Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone()
+        .font_size(13.)?;
+    let donor = scatter().add_with(
+        Element::group([
+            Element::text(ratio("donor").style(block.clone()).layout(layout.clone()))
+                .anchor(Anchor::TopLeft)
+                .at((54., 87.), Transform2D::data())?,
+            Element::text("donor"),
+        ]),
+        named(),
+    )?;
+    let first = leaf(&donor, 0)?;
+    let donor = donor.edit_elements([first], [ElementEdit::font_size(17.)?])?;
+    let style = super::annotation_style(&donor)?;
+    let current = Text::from_markup(r"Ratio $\frac{11}{23}$", TextSyntax::Mathtext)?
+        .alt_text("on axes")
+        .layout(layout);
+    let receiving = |element: Element| -> Result<_> {
+        scatter()
+            .add(Element::text("decoy").at((1., 1.), Transform2D::data())?)?
+            .add_with(Element::group([element, label(hidden.clone())?]), named())
+    };
+    let bad = receiving(Element::group([label(ratio("wrong"))?]))?
+        .apply_style(&style)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        bad.contains("added_layers[0]") && bad.contains("element_path"),
+        "{bad}"
+    );
+    let plot = receiving(
+        Element::text(current)
+            .anchor(Anchor::Center)
+            .at((2., 2.), Transform2D::data())?,
+    )?;
+    let first = leaf(&plot, 1)?;
+    let plot = plot.apply_style(&style)?;
+    let props = plot.element_properties(&first)?;
+    assert_eq!(props.placement_anchor()?, Some(Anchor::Center));
+    assert_eq!(props.font_size()?, Some(17.));
+    let text = props.text()?.unwrap();
+    assert_eq!(text.get_style(), Some(&block));
+    assert_eq!(text.get_markup_source(), None);
+    assert_eq!(text.parts()[1].get_source(), Some(r"\frac{11}{23}"));
+    let cleared = plot.clone().edit_elements(
+        [first.clone()],
+        [ElementEdit::clear(ElementEditField::FontSize)],
+    )?;
+    assert_eq!(cleared.element_properties(&first)?.font_size()?, Some(13.));
+    assert!(cleared
+        .edit_elements([first], [ElementEdit::clear(ElementEditField::Text)])
+        .is_err());
+    Ok(plot)
+}
+
 #[test]
 fn plot_uses_selected_axes_and_excludes_hidden_inline_families() -> Result<()> {
     use lichtung_plot::{
@@ -296,21 +397,14 @@ fn plot_uses_selected_axes_and_excludes_hidden_inline_families() -> Result<()> {
     };
     let layout =
         TextLayout::default().orientation(TextOrientation::data_direction(point(1.)?, point(3.)?));
-    let projected =
-        Element::text(ratio("on axes").layout(layout)).at((2., 2.), Transform2D::data())?;
     let hidden = Text::runs(vec![TextRun::from("unused").style(
         TextRunStyle::default().family(FontStack::new([FontFamily::named(
             "Missing hidden inline family",
         )?])?),
     )])
     .layout(TextLayout::default().visibility(TextVisibility::hidden()));
-    let plot = Plot::scatter(
-        NumericValues::new("x", [1., 3.]),
-        NumericValues::new("y", [1., 3.]),
-    )
-    .size(420, 300)
-    .add(Element::group([projected, label(hidden)?]))?;
-    let layer = plot.element_ref(lichtung_plot::elements::LayerSlot::Added(0))?;
+    let plot = styled_axis_elements(layout, &hidden)?;
+    let layer = plot.element_ref(lichtung_plot::elements::LayerSlot::Added(1))?;
     let group = plot.element_ref(ElementQuery::children(&layer))?;
     let children = plot.elements(ElementQuery::children(&group))?;
     let out = plot.render()?;
@@ -375,20 +469,29 @@ fn marker_rule_picks_the_original_row_even_with_transparent_block_paint() -> Res
         .color(Color::rgba(0, 0, 0, 0.)?)?
         .font_size(36.)?;
     let symbol = Element::text(
-        ratio("marker").style(style).layout(
+        ratio("donor").style(style).layout(
             TextLayout::default()
                 .rotation(TextRotation::vertical_down())
                 .fit(TextFit::range(16., 18.)?),
         ),
     );
+    let donor = Plot::drawing().add(Element::markers(
+        NumericValues::new("x", [11., 15.]),
+        NumericValues::new("y", [8., 42.]),
+        symbol,
+    )?)?;
+    let appearance = super::annotation_style(&donor)?;
     let marker = Element::markers(
         NumericValues::new("x", [150.]),
         NumericValues::new("y", [90.]),
-        symbol,
+        Element::text(unpainted_ratio("marker")),
     )?
     .marker_source_rows(SourceRows::new([42])?)?
     .transform(Transform2D::figure_px());
-    let drawing = Plot::drawing().size(320, 180).add(marker)?;
+    let drawing = Plot::drawing()
+        .size(320, 180)
+        .add(marker)?
+        .apply_style(&appearance)?;
     let root = drawing.element_ref(ElementQuery::root())?;
     let row = drawing
         .element_ref(ElementQuery::children(&root).role(ElementRole::Point))?
