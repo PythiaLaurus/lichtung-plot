@@ -424,6 +424,12 @@ not change the guide entry.
 
 ### Guides
 
+`Plot::series_key(LayerKey)` on Scatter and ordinary Line replaces the
+primary series request. `get_series_key()` borrows it before composition.
+This names a series without creating a grouping variable, changing observations
+or setting a sibling name. Its symbol, overlay precedence and parent union
+follow the [guide contract](08_GUIDE_SYSTEM.md#whole-series-keys).
+
 LegendPolicy is one automatic/hidden/explicit-position choice; placement and
 visibility are not independent switches. LegendComposition selects truthful
 Combined/Separate explanations under the [guide contract](08_GUIDE_SYSTEM.md).

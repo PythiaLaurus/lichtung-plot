@@ -167,6 +167,43 @@ retains its configured band component. Optional Boxplot/Violin observations neve
 create point keys; Raincloud uses mandatory-strip appearance once, not primary
 point or one symbol per row.
 
+### Whole-Series Keys
+
+Scatter and ordinary Line accept `series_key(LayerKey)`. The default `Auto`
+uses automatic explanations only. `Label(Text)` adds one whole-series entry,
+including when no mapping exists. `Hidden` removes that entry. Replacing
+the request with `Auto` restores the default. None of these operations
+renames or suppresses a mapped key, point annotation or independent
+`PointLayer::legend_label`. A hidden or absent primary contributes no
+whole-series symbol. Plot and Canvas guide visibility still govern the
+complete explanation.
+
+The source owns one key request. Attaching a scientific plot without
+`Overlay::key` inherits it; an explicit directive replaces it for the new
+instance. In particular explicit `Auto` clears a supplied name. The existing
+attachment policy still applies: `Hidden` suppresses the attached primary's
+automatic keys and `Label` substitutes one symbol for its automatic discrete
+symbols. Independent point layers keep their own entries. Empty splits and
+non-target facets do not contribute. Use the registered source appearance,
+including inherited accent rotation, and bind alpha on the source before
+merging it into the host.
+
+The symbol uses the primary Scatter point or Line stroke with visible
+markers and a configured complete band. Keep fixed paint, geometry and
+outline requests within the native symbol grammar. For variable channels
+use source legend-label RGB for mapped color, role geometry for mapped size
+or width, and the usual context alpha rules. Never choose a representative
+row or create a category, scale or palette slot for the name.
+
+Use literal-series text, the existing layer-label source-tree identity and
+full displayed Text and symbol compatibility. Combined places layer keys
+after mapped keys; Separate uses SupplementalSeries. Facets and Shared
+union actual contributions before font admission and freeze the resulting
+entries in the same guide as automatic explanations. Full and Style
+capture reject non-default `series_key` requests, including inherited ones
+on scientific overlays. Existing explicit attachment keys retain their
+own recipe representation.
+
 ### Truthful Factorization
 
 GroupStyle projection changes only hue-mapped RGB to the source Plot's complete
