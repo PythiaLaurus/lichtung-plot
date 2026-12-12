@@ -11916,7 +11916,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -12337,7 +12337,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -13024,7 +13024,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -13445,7 +13445,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -14101,7 +14101,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -14522,7 +14522,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -15088,7 +15088,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -15509,7 +15509,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -16073,7 +16073,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -16661,7 +16661,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -17082,7 +17082,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -17773,7 +17773,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -18194,7 +18194,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -18806,7 +18806,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -19227,7 +19227,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -19846,7 +19846,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -20435,7 +20435,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -21056,7 +21056,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -21654,7 +21654,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -22458,7 +22458,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -23071,7 +23071,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -23711,7 +23711,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -24282,7 +24282,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -24868,7 +24868,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -25498,7 +25498,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -26128,7 +26128,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -26865,7 +26865,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -27286,7 +27286,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -27855,7 +27855,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -28276,7 +28276,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -29012,7 +29012,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -29617,7 +29617,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -30189,7 +30189,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -30613,7 +30613,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "label": {
-                                "$ref": "#/$defs/String"
+                                "$ref": "#/$defs/TextContent"
                               },
                               "position": {
                                 "oneOf": [
@@ -31725,7 +31725,7 @@
                     "additionalProperties": false,
                     "properties": {
                       "label": {
-                        "$ref": "#/$defs/String"
+                        "$ref": "#/$defs/TextContent"
                       },
                       "position": {
                         "oneOf": [
@@ -32149,7 +32149,7 @@
                     "additionalProperties": false,
                     "properties": {
                       "label": {
-                        "$ref": "#/$defs/String"
+                        "$ref": "#/$defs/TextContent"
                       },
                       "position": {
                         "oneOf": [

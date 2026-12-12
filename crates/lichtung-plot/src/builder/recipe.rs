@@ -6,7 +6,7 @@ use crate::{
     layout::{AuthoredAxisSpec, RawWindow, RootRequest, RootSize, SizeUnit},
     recipe::{
         capture::Capture,
-        codec::{choice, field, invalid, Codec},
+        codec::{array_items, choice, field, invalid, Codec},
         collection::CategoryRequest,
         declaration::{BindingRequirement, BindingValueType, Group},
         figure::plot_kind,
@@ -841,7 +841,7 @@ pub(crate) fn encode_axis_value(value: &crate::coordinates::AxisValue) -> Result
 
 const EXACT_TICK_FIELDS: &[grammar::Field] = &[
     grammar::custom("position", true, axis_bound_schema),
-    grammar::mandatory::<String>("label"),
+    grammar::custom("label", true, Text::recipe_content_schema),
 ];
 
 const AXIS_FIELDS: &[grammar::Field] = &[
@@ -1209,56 +1209,27 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
             }
         }
         if let Some(ticks) = fields.get("ticks") {
-            let ticks = ticks
-                .as_array()
-                .ok_or_else(|| invalid("exact ticks must be an array"))?;
             let mut decoded = Vec::new();
-            for tick in ticks {
-                let item = Item::Value(tick.clone());
-                let fields = grammar::record_fields(&item, EXACT_TICK_FIELDS)?;
-                let pos_item = fields
+            for (index, tick) in array_items(ticks)?.enumerate() {
+                let fields = grammar::record_fields(tick, EXACT_TICK_FIELDS)?;
+                let position = fields
                     .get("position")
-                    .ok_or_else(|| invalid("exact tick missing position"))?;
-                decoded.push((
-                    decode_axis_value(pos_item)?,
-                    field::<String>(fields, "label", None)?,
-                ));
-            }
-            if decoded.is_empty()
-                || decoded
-                    .iter()
-                    .all(|(pos, _)| matches!(pos, crate::coordinates::AxisValue::Numeric(_)))
-            {
-                axis.exact_ticks = Some(
-                    decoded
-                        .into_iter()
-                        .map(|(pos, label)| {
-                            crate::layout::DisplayTick::new(
-                                pos.as_numeric().expect("numeric"),
-                                label,
-                            )
-                        })
-                        .collect(),
-                );
-            } else {
-                let first_kind = std::mem::discriminant(&decoded[0].0);
-                if decoded
-                    .iter()
-                    .any(|(pos, _)| std::mem::discriminant(pos) != first_kind)
-                {
-                    return Err(invalid(format!(
-                        "axes.{key}.ticks: cannot mix numeric and different temporal exact tick kinds"
-                    )));
+                    .ok_or_else(|| invalid("exact tick missing position"))
+                    .and_then(decode_axis_value)
+                    .map_err(|error| error.with_prefix(&format!("axes.{key}.ticks[{index}]")))?;
+                let label = field::<Text>(fields, "label", None)
+                    .and_then(|text| text.require_recipe_content("tick label"))
+                    .map_err(|error| error.with_prefix(&format!("axes.{key}.ticks[{index}]")))?;
+                if let Some((first, _)) = decoded.first() {
+                    if std::mem::discriminant(first) != std::mem::discriminant(&position) {
+                        return Err(invalid(format!(
+                            "axes.{key}.ticks: cannot mix numeric and different temporal exact tick kinds"
+                        )));
+                    }
                 }
-                axis.temporal_exact_ticks = Some(
-                    decoded
-                        .into_iter()
-                        .map(|(position, label)| {
-                            crate::coordinates::time::TemporalExactTick::new(position, label)
-                        })
-                        .collect(),
-                );
+                decoded.push((position, label));
             }
+            super::configuration::set_axis_ticks(axis, decoded);
         }
         if let Some(generation) = fields.get("generation") {
             axis.generation = crate::coordinates::TickGeneration::from_recipe_value(generation)
@@ -1342,19 +1313,17 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
         }
         if axis.has_exact() {
             let mut values = toml_edit::Array::new();
-            let mut push_tick = |position: Value, text: &crate::Text| -> Result<()> {
-                let label = text.recipe_tick(&format!("axes.{key}.ticks[{}]", values.len()))?;
+            let mut push_tick = |position: Value, text: &Text| {
                 let mut fields = InlineTable::new();
                 fields.insert("position", position);
-                fields.insert("label", Value::from(label));
+                fields.insert("label", text.encode());
                 values.push(Value::from(fields));
-                Ok(())
             };
             for tick in axis.exact_ticks.iter().flatten() {
-                push_tick(tick.position.encode(), &tick.label)?;
+                push_tick(tick.position.encode(), &tick.label);
             }
             for tick in axis.temporal_exact_ticks.iter().flatten() {
-                push_tick(encode_axis_value(&tick.position)?, &tick.label)?;
+                push_tick(encode_axis_value(&tick.position)?, &tick.label);
             }
             value.insert("ticks", Value::from(values));
         }

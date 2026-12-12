@@ -908,8 +908,17 @@ inline owners, run wrappers and local appearance. Section headers and
 scalar values consume no inline levels. Reject overflow before replacing
 the destination. Intact imports use their own parser limits.
 
-Exact tick labels still use the literal recipe channel and reject richer
-declarations. Category keys, column strings and unit strings stay literal.
+Full primary `axes.x.ticks` and `axes.y.ticks` store ordered
+`{position, label}` pairs. Each label requires Text content. The empty
+literal keeps its tick and grid position without painting text. Positions
+on one axis share one kind: numeric, date, exact timestamp (including
+nanoseconds and zone metadata) or duration in nanoseconds. Keep positions in
+source order and store `reversed` separately. Do not save projected values,
+generated labels or the result of a callback. The separate `exact_ticks`
+fields of secondary, floating and panel-local axis options stay literal;
+reject an inherited label that cannot be represented there.
+
+Category keys, column strings and unit strings stay literal.
 Full and Style capture reject `labels_at` and non-default native `series_key`
 requests; an explicit overlay attachment key uses its own declaration.
 Capture rejects dynamic formatters and custom element callbacks without

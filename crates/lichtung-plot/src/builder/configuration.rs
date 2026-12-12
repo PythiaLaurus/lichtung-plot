@@ -1998,7 +1998,7 @@ fn set_axis_limits(
     }
 }
 
-fn set_axis_ticks<P: Into<crate::coordinates::AxisValue>>(
+pub(super) fn set_axis_ticks<P: Into<crate::coordinates::AxisValue>>(
     axis: &mut crate::layout::AuthoredAxisSpec,
     ticks: Vec<impl Into<(P, crate::Text)>>,
 ) {

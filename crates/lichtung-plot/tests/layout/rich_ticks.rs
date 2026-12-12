@@ -7,6 +7,7 @@ use lichtung_plot::{
     layout::{FacetSpec, PanelPath, RectRef},
     output::Format,
     plots::LabelEndpoints,
+    recipe::{Bindings, Recipe, RecipeFigure},
     scales::RangeShare,
     text::{TextBounds, TextFit, TextLayout, TextRotation, TextVisibility, TextWrapping},
     Canvas, CategoryValues, Color, NumericFormat, NumericValues, Output, Plot, Result, Text,
@@ -57,7 +58,12 @@ fn legacy_and_native_ticks_reach_the_frozen_scene_without_generation() -> Result
             (AxisValue::Numeric(1.), ratio()),
             (AxisValue::Numeric(2.), Text::new(r"\frac{1}{2}")),
         ]);
-    assert!(layer.get_recipe().is_err());
+    let bindings = Bindings::new()
+        .bind("x", NumericValues::new("x", [1., 2.]))?
+        .bind("y", NumericValues::new("y", [2., 1.]))?;
+    let RecipeFigure::Scatter(layer) = layer.get_recipe()?.build_with(&bindings)? else {
+        panic!("expected scatter")
+    };
     let format =
         NumericFormat::default().set_function(|_| panic!("replaced numeric formatter or probe"));
     let locator = TickGeneration::function(|_| panic!("replaced locator"));
@@ -66,6 +72,11 @@ fn legacy_and_native_ticks_reach_the_frozen_scene_without_generation() -> Result
         .y_tick_format(format)
         .x_tick_generation(locator.clone())
         .y_tick_generation(locator);
+    assert!(plot
+        .get_recipe()
+        .unwrap_err()
+        .to_string()
+        .contains("callback"));
     let out = plot.render()?;
     let display = svg(&out)?;
     check_ratio(&display);
@@ -125,23 +136,37 @@ fn layout_and_admission_follow_selected_occurrences() -> Result<()> {
 fn temporal_projection_retains_integer_differences_and_reversal() -> Result<()> {
     let t = 1_800_000_000_000_000_000_i128;
     let at = |delta| Timestamp::from_unix_ns(t + delta);
-    let out = Plot::scatter(
-        TimeValues::unix_ns("t", [Some(t), Some(t + 4)])?,
-        NumericValues::new("y", [1., 2.]),
-    )
-    .x_limits(at(0)?, at(4)?)
-    .x_reversed(true)
-    .x_tick_generation(TimeTicks::function(|_| panic!("replaced time locator")))
-    .x_ticks(vec![
-        (at(0)?, Text::new("")),
-        (at(1)?, Text::new("A").alt_text("one")),
-        (at(2)?, Text::new("A").alt_text("two")),
-        (at(4)?, ratio()),
-    ])
-    .size(800, 380)
-    .render()?;
+    let times = TimeValues::unix_ns("t", [Some(t), Some(t + 4)])?;
+    let y = NumericValues::new("y", [1., 2.]);
+    let plot = Plot::scatter(times.clone(), y.clone())
+        .x_limits(at(0)?, at(4)?)
+        .x_reversed(true)
+        .x_ticks(vec![
+            (at(0)?, Text::new("")),
+            (at(1)?, Text::new("A").alt_text("one")),
+            (at(2)?, Text::new("A").alt_text("two")),
+            (at(4)?, ratio()),
+        ])
+        .size(800, 380);
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("ticks.toml");
+    plot.recipe(&path)?;
+    let document = std::fs::read_to_string(&path)?
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    let ticks = &document["plot"]["axes"]["x"]["ticks"];
+    assert_eq!(ticks[0]["label"].as_str(), Some(""));
+    assert_eq!(ticks.as_array().unwrap().len(), 4);
+    let bindings = Bindings::new().bind("x", times)?.bind("y", y)?;
+    let RecipeFigure::Scatter(plot) = Recipe::read(&path)?.build_with(&bindings)? else {
+        panic!("expected scatter")
+    };
+    let out = plot
+        .x_tick_generation(TimeTicks::function(|_| panic!("replaced time locator")))
+        .render()?;
     let display = svg(&out)?;
     let doc = roxmltree::Document::parse(&display).unwrap();
+    check_ratio(&display);
     let [a, b] = ["one", "two"].map(|alt| {
         doc.descendants()
             .find(|n| n.attribute("aria-label") == Some(alt))
@@ -169,24 +194,36 @@ fn temporal_facets_and_inherited_secondary_ticks_use_their_own_labels() -> Resul
         "date",
         [(2024, 1, 1), (2024, 1, 2), (2024, 1, 1), (2024, 1, 2)],
     )?;
-    let facet = Plot::line(dates, NumericValues::new("y", [1., 2., 3., 4.]))
+    let group = CategoryValues::new("group", ["a", "a", "b", "b"])?;
+    let y = NumericValues::new("y", [1., 2., 3., 4.]);
+    let facet = Plot::line(dates.clone(), y.clone())
         .x_ticks(vec![(d, ratio())])
-        .facet(FacetSpec::column(CategoryValues::new(
-            "group",
-            ["a", "a", "b", "b"],
-        )?))
+        .facet(FacetSpec::column(group.clone()))
         .axis_in(
             ViewTarget::facet("b"),
             AxisRef::X,
             AxisOptions::new().axis_ticks(vec![AxisTick::new(AxisValue::Date(d), "local")])?,
         )?;
-    let display = svg(&facet.size(960, 420).render()?)?;
+    let bindings = Bindings::new()
+        .bind("x", dates)?
+        .bind("y", y)?
+        .bind("facet_column", group)?;
+    let display = svg(&facet
+        .size(960, 420)
+        .get_recipe()?
+        .build_with(&bindings)?
+        .render()?)?;
     check_ratio(&display);
     assert_eq!(display.matches("aria-label=\"ratio\"").count(), 1);
     assert!(display.contains(">local<"));
     let durations = DurationValues::from_units("time", [Some(0), Some(2)], DurationUnit::Second)?;
-    let layer = Plot::scatter(NumericValues::new("x", [1., 2.]), durations)
+    let x = NumericValues::new("x", [1., 2.]);
+    let layer = Plot::scatter(x.clone(), durations.clone())
         .y_ticks(vec![(Duration::from_secs(1), ratio())]);
+    let bindings = Bindings::new().bind("x", x)?.bind("y", durations)?;
+    let RecipeFigure::Scatter(layer) = layer.get_recipe()?.build_with(&bindings)? else {
+        panic!("expected scatter")
+    };
     let overlay = scatter().overlay_with(layer, Overlay::default().y_axis(AxisSide::Right))?;
     check_ratio(&svg(&overlay.render()?)?);
     let layer = scatter().y_ticks(vec![(1., ratio())]);
@@ -332,7 +369,7 @@ fn auto_rotation_uses_the_authored_tick_metrics() -> Result<()> {
 }
 
 #[test]
-fn ticks_share_only_with_the_same_tree_and_reject_lossy_recipes() -> Result<()> {
+fn ticks_share_only_with_the_same_tree_and_keep_independent_axis_limits() -> Result<()> {
     let shared = || {
         Plot::scatter(
             NumericValues::new("x", [0., 2.]),
@@ -356,12 +393,24 @@ fn ticks_share_only_with_the_same_tree_and_reject_lossy_recipes() -> Result<()> 
         1.,
         Text::new("one").layout(TextLayout::default().rotation(TextRotation::degrees(45.)?)),
     )]);
-    assert!(edited.get_recipe().is_err());
+    let bindings = Bindings::new()
+        .bind("x", NumericValues::new("x", [1., 2.]))?
+        .bind("y", NumericValues::new("y", [2., 1.]))?;
+    let display = svg(&edited.get_recipe()?.build_with(&bindings)?.render()?)?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    assert!(doc.descendants().any(|n| n.has_tag_name("text")
+        && n.text() == Some("one")
+        && n.attribute("transform")
+            .is_some_and(|t| t.starts_with("rotate(45,"))));
     let extra = scatter().overlay_with(
         scatter().y_ticks(vec![(1., ratio())]),
         Overlay::default().y_axis(AxisSide::Right),
     )?;
-    assert!(extra.get_recipe().is_err());
+    assert!(extra
+        .get_recipe()
+        .unwrap_err()
+        .to_string()
+        .contains("secondary_axes"));
     Ok(())
 }
 
