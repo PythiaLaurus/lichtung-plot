@@ -67,6 +67,32 @@ macro_rules! try_map_capability {
     };
 }
 
+macro_rules! continuous_color {
+    ($consumer:ident, $native:expr, $($args:tt)*) => {
+        $consumer!($native, [Heatmap, Beeswarm, Scatter, Drawing], $($args)*)
+    };
+}
+
+macro_rules! read_text {
+    (All, $native:expr, $getter:ident) => {
+        Ok(all_families!(call_configs, $native, config => config.native.$getter().map(Into::into)))
+    };
+    (ContinuousColor, $native:expr, $getter:ident) => {
+        continuous_color!(read_text, $native, $getter)
+    };
+    ($kind:ident, $native:expr, $getter:ident) => {
+        read_text!($native, [$kind], $getter)
+    };
+    ($native:expr, [$($kind:ident),+], $getter:ident) => {
+        match $native {
+            $(NativePlot::$kind(config) => Ok(config.native.$getter().map(Into::into))),+,
+            _ => Err(pyo3::exceptions::PyTypeError::new_err(
+                "this exact plot family does not support that text declaration",
+            )),
+        }
+    };
+}
+
 // These are the sealed sets in core kind.rs, not inferred visual similarities.
 macro_rules! map_capability {
     (All, $native:expr, $plot:ident => $body:expr) => {
@@ -92,7 +118,7 @@ macro_rules! map_capability {
             HorizontalBar, StackedHorizontalBar, Beeswarm, Waterfall, Drawing], $plot => $body)
     };
     (ContinuousColor, $native:expr, $plot:ident => $body:expr) => {
-        map_kinds!($native, [Heatmap, Beeswarm, Scatter, Drawing], $plot => $body)
+        continuous_color!(map_kinds, $native, $plot => $body)
     };
     (Facet, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,

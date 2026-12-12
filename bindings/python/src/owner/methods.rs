@@ -2,7 +2,7 @@
 
 macro_rules! plot_api {
     (
-        text { $($text:ident : $text_cap:ident =>
+        text { $($text:ident, $get_text:ident : $text_cap:ident =>
             $clear_style:ident, $clear_layout:ident;)* }
         clear { $($clear:ident : $clear_cap:ident;)* }
         layout { $($layout:ident : $layout_cap:ident;)* }
@@ -14,6 +14,11 @@ macro_rules! plot_api {
         #[pymethods]
         impl PyPlotOwner {
             $(
+                fn $get_text(&self) -> PyResult<Option<values::PyText>> {
+                    let native = native_snapshot(self.native.as_ref())?;
+                    read_text!($text_cap, native.as_ref(), $get_text)
+                }
+
                 fn $text(
                     slf: &Bound<'_, Self>,
                     text: &Bound<'_, PyAny>,

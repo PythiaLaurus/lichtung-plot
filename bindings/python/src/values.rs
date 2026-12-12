@@ -18,6 +18,7 @@ pub(crate) mod results;
 mod scientific;
 pub(crate) mod significance;
 mod text;
+pub(crate) mod text_owners;
 mod theme;
 
 pub(crate) use alpha::PyAlphaEncoding;
@@ -32,7 +33,7 @@ pub(crate) use scientific::{
     error_bar, PyBootstrap, PyConfidenceInterval, PyPercentileInterval, PyStandardDeviation,
     PyStandardError,
 };
-pub(crate) use text::{text_intent, PyText, PyTextLayout, TextIntent};
+pub(crate) use text::{text_intent, text_value, PyText, PyTextLayout, TextIntent};
 pub(crate) use theme::{PyColor, PyInsets, PyOpaqueColor, PyTextTheme, PyTheme};
 
 use pyo3::prelude::*;
@@ -70,6 +71,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyText>()?;
     m.add_class::<PyTextLayout>()?;
     text::register_components(m)?;
+    text_owners::register(m)?;
     numeric::register(m)?;
     scientific::register(m)?;
     policy::register(m)?;

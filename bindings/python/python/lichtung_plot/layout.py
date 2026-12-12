@@ -3,6 +3,7 @@
 from enum import Enum as _Enum
 
 from ._native import (
+    TextPanel,
     PanelPath,
     PanelSlot,
     Rect,
@@ -86,6 +87,7 @@ class PaintRole(_Enum):
     ROOT_PROSE = "root_prose"
 
 __all__ = [
+    "TextPanel",
     "PanelPath",
     "PanelSlot",
     "Rect",

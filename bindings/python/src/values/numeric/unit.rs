@@ -132,6 +132,10 @@ pub(crate) struct PyNumericExplanation {
 
 #[pymethods]
 impl PyNumericExplanation {
+    fn get_text(&self) -> Option<crate::values::PyText> {
+        self.native.get_text().map(Into::into)
+    }
+
     #[staticmethod]
     #[pyo3(signature = (*, style = omitted(), layout = omitted()),
         text_signature = "(*, style=..., layout=...)")]

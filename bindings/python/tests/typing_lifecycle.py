@@ -6,9 +6,12 @@ from io import BytesIO
 from lichtung_plot import Canvas, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
+from lichtung_plot.elements import PlotTextAnnotation
+from lichtung_plot.formatting import NumericExplanation
 from lichtung_plot.output import PixelBuffer
-from lichtung_plot.plots import Scatter
-from lichtung_plot.text import TextLayout, TextRun, TextRunStyle, TextSyntax
+from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
+from lichtung_plot.text import TextLayout, TextPosition, TextRun, TextRunStyle, TextSyntax
+from lichtung_plot.layout import TextPanel
 from lichtung_plot.layout import LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, Rect, RectRef
 
 
@@ -43,6 +46,28 @@ def declaration_contract() -> None:
     TextRun.plain("x", font_style="upright")  # type: ignore[arg-type]
     Text.runs([formula])  # type: ignore[list-item]
     formula.alt = None  # type: ignore[misc]
+
+
+def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap, waterfall: Waterfall) -> None:
+    text = Text.math("x")
+    assert_type(sc.title(text).get_title(), Text | None)
+    assert_type(sc.point_size_label(text).get_point_size_label(), Text | None)
+    assert_type(sc.get_x_label(), Text | None)
+    assert_type(line.line_width_label(text).get_line_width_label(), Text | None)
+    assert_type(heat.color_label(text).get_color_label(), Text | None)
+    assert_type(rain.hue_label(text).get_hue_label(), Text | None)
+    assert_type(NumericExplanation.text(text).get_text(), Text | None)
+    panel = TextPanel("heading", text)
+    assert_type(panel.get_body(), Text)
+    canvas = Canvas.grid(1, 1).panel(0, 0, panel)
+    assert_type(canvas.get_column_header(0), Text | None)
+    note = PlotTextAnnotation(TextPosition.corner("top_left"), text)
+    assert_type(sc.text_annotation(note), Scatter)
+    assert_type(note.get_text(), Text)
+    assert_type(heat.heatmap_null_row_annotation(HeatmapNullRowAnnotation("x", text)), Heatmap)
+    assert_type(waterfall.total_labels(WaterfallLabels(text, "end")), Waterfall)
+    sc.get_line_width_label()  # type: ignore[attr-defined]
+    line.get_color_label()  # type: ignore[attr-defined]
 
 
 def owner_contract(destination: str) -> None:

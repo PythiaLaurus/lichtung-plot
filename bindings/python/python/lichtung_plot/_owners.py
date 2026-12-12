@@ -105,7 +105,7 @@ from ._native import (
 )
 
 _NativePanelInput: TypeAlias = (
-    Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement
+    Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement | _native.TextPanel
 )
 _ImageInput: TypeAlias = ImageAsset | Output | Composite | str | PathLike[str] | PathLike[bytes]
 _TargetRefs: TypeAlias = _native.ElementRef | Sequence[_native.ElementRef]
@@ -623,6 +623,9 @@ class Plot(_Handle):
         self._owner.labels(labels)
         return self
 
+    def get_title(self) -> Text | None:
+        return self._owner.get_title()
+
     def title(
         self: _P,
         text: TextInput,
@@ -632,6 +635,9 @@ class Plot(_Handle):
     ) -> _P:
         self._owner.title(text, style, layout, _UNSET)
         return self
+
+    def get_subtitle(self) -> Text | None:
+        return self._owner.get_subtitle()
 
     def subtitle(
         self: _P,
@@ -643,6 +649,9 @@ class Plot(_Handle):
         self._owner.subtitle(text, style, layout, _UNSET)
         return self
 
+    def get_caption(self) -> Text | None:
+        return self._owner.get_caption()
+
     def caption(
         self: _P,
         text: TextInput,
@@ -653,6 +662,9 @@ class Plot(_Handle):
         self._owner.caption(text, style, layout, _UNSET)
         return self
 
+    def get_x_label(self) -> Text | None:
+        return self._owner.get_x_label()
+
     def x_label(
         self: _P,
         text: TextInput,
@@ -662,6 +674,9 @@ class Plot(_Handle):
     ) -> _P:
         self._owner.x_label(text, style, layout, _UNSET)
         return self
+
+    def get_y_label(self) -> Text | None:
+        return self._owner.get_y_label()
 
     def y_label(
         self: _P,
@@ -1503,8 +1518,18 @@ class _Guides(_Handle):
 class _Annotations(_Handle):
     __slots__ = ()
 
+    @overload
+    def text_annotation(self: _H, position: _native.PlotTextAnnotation) -> _H: ...
+
+    @overload
     def text_annotation(
         self: _H, position: TextPosition, text: TextInput, *,
+        style: TextTheme | None = ..., layout: TextLayout | None = ...,
+    ) -> _H: ...
+
+    def text_annotation(
+        self: _H, position: TextPosition | _native.PlotTextAnnotation,
+        text: TextInput = cast(TextInput, _UNSET), *,
         style: TextTheme | None = cast(TextTheme | None, _UNSET),
         layout: TextLayout | None = cast(TextLayout | None, _UNSET),
     ) -> _H:
@@ -1562,6 +1587,9 @@ class _ContinuousColor(_Handle):
     def color_label_format(self: _H, format: NumericFormat | None) -> _H:
         self._owner.color_label_format(format)
         return self
+
+    def get_color_label(self) -> Text | None:
+        return self._owner.get_color_label()
 
     def color_label(
         self: _H, text: TextInput, *,
@@ -2166,7 +2194,10 @@ class Scatter(
         self._owner.point_size_legend(visible)
         return self
 
-    def point_size_label(self, label: str) -> Scatter:
+    def get_point_size_label(self) -> Text | None:
+        return self._owner.get_point_size_label()
+
+    def point_size_label(self, label: TextInput) -> Scatter:
         self._owner.point_size_label(label)
         return self
 
@@ -2322,7 +2353,10 @@ class Line(
         self._owner.line_width_legend(visible)
         return self
 
-    def line_width_label(self, label: str) -> Line:
+    def get_line_width_label(self) -> Text | None:
+        return self._owner.get_line_width_label()
+
+    def line_width_label(self, label: TextInput) -> Line:
         self._owner.line_width_label(label)
         return self
 
@@ -2498,8 +2532,18 @@ class Heatmap(
         self._owner.null_row_text_layout(layout)
         return self
 
+    @overload
+    def heatmap_null_row_annotation(self, row_label: _native.HeatmapNullRowAnnotation) -> Heatmap: ...
+
+    @overload
     def heatmap_null_row_annotation(
         self, row_label: str, text: TextInput, *,
+        style: TextTheme | None = ..., layout: TextLayout | None = ...,
+    ) -> Heatmap: ...
+
+    def heatmap_null_row_annotation(
+        self, row_label: str | _native.HeatmapNullRowAnnotation,
+        text: TextInput = cast(TextInput, _UNSET), *,
         style: TextTheme | None = cast(TextTheme | None, _UNSET),
         layout: TextLayout | None = cast(TextLayout | None, _UNSET),
     ) -> Heatmap:
@@ -2600,6 +2644,9 @@ class Raincloud(
         return self._owner.get_raincloud_geometry()
 
 
+    def get_hue_label(self) -> Text | None:
+        return self._owner.get_hue_label()
+
     def hue_label(
         self, text: TextInput, *,
         style: TextTheme | None = cast(TextTheme | None, _UNSET),
@@ -2683,7 +2730,15 @@ class Waterfall(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
-    def total_labels(self, base: TextInput, terminal: TextInput) -> Waterfall:
+    @overload
+    def total_labels(self, base: _native.WaterfallLabels) -> Waterfall: ...
+
+    @overload
+    def total_labels(self, base: TextInput, terminal: TextInput) -> Waterfall: ...
+
+    def total_labels(
+        self, base: TextInput | _native.WaterfallLabels, terminal: TextInput = cast(TextInput, _UNSET),
+    ) -> Waterfall:
         self._owner.total_labels(base, terminal, _UNSET)
         return self
 
@@ -3690,7 +3745,7 @@ class Canvas:
                 target, plot._owner,
                 row_span=row_span, column_span=column_span, overwrite=overwrite,
             )
-        elif isinstance(plot, (Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, DrawnElement)):
+        elif isinstance(plot, (Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, DrawnElement, _native.TextPanel)):
             if image_options:
                 raise TypeError("fixed-image options require image or frozen output content")
             self._owner.panel_native_content(
@@ -3727,6 +3782,9 @@ class Canvas:
         )
         return self
 
+    def get_title(self) -> Text | None:
+        return self._owner.get_title()
+
     def title(
         self,
         text: TextInput,
@@ -3736,6 +3794,9 @@ class Canvas:
     ) -> Canvas:
         self._owner.title(text, style, layout, _UNSET)
         return self
+
+    def get_subtitle(self) -> Text | None:
+        return self._owner.get_subtitle()
 
     def subtitle(
         self,
@@ -3747,6 +3808,9 @@ class Canvas:
         self._owner.subtitle(text, style, layout, _UNSET)
         return self
 
+    def get_caption(self) -> Text | None:
+        return self._owner.get_caption()
+
     def caption(
         self,
         text: TextInput,
@@ -3756,6 +3820,9 @@ class Canvas:
     ) -> Canvas:
         self._owner.caption(text, style, layout, _UNSET)
         return self
+
+    def get_column_header(self, start_column: int) -> Text | None:
+        return self._owner.get_column_header(start_column)
 
     def column_header(
         self,
@@ -3769,6 +3836,9 @@ class Canvas:
         self._owner.column_header(start_column, span, text, style, layout, _UNSET)
         return self
 
+    def get_row_header(self, start_row: int) -> Text | None:
+        return self._owner.get_row_header(start_row)
+
     def row_header(
         self,
         start_row: int,
@@ -3780,6 +3850,9 @@ class Canvas:
     ) -> Canvas:
         self._owner.row_header(start_row, span, text, style, layout, _UNSET)
         return self
+
+    def get_row_title(self, row: int) -> Text | None:
+        return self._owner.get_row_title(row)
 
     def row_title(
         self,

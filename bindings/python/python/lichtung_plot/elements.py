@@ -4,6 +4,7 @@ from enum import Enum as _Enum
 from typing import Literal as _Literal, TypeAlias as _TypeAlias
 
 from ._native import (
+    PlotTextAnnotation,
     CurveShape,
     CustomElementContext,
     DrawnElement,
@@ -202,6 +203,7 @@ DomainUseValue: _TypeAlias = _Literal["include", "ignore", "x_only", "y_only"]
 SignificanceMark: _TypeAlias = float | _Literal["ns", "*", "**", "***", "****"]
 
 __all__ = [
+    "PlotTextAnnotation",
     "AngleUnitValue",
     "CurveShape",
     "CustomElementContext",

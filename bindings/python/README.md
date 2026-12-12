@@ -222,9 +222,18 @@ preserves descriptions, while a change in meaning clears dependent descriptions.
 Use `run.copy_with(font_size=12)` for fixed CSS pixels or `relative_size=1.2`
 for a multiple of the parent size. `run.style` exposes only explicit overrides.
 
-Text-taking owner methods accept
+Prose and axis title setters accept
 `style` and `layout`: omission preserves incoming/retained instructions, explicit
 `None` clears the corresponding local instruction.
+Read authored Plot and Canvas prose with `get_title()`, `get_subtitle()` and
+`get_caption()`. They return a frozen `Text` or `None` for an absent slot.
+Plot axis and applicable guide labels have matching getters. Canvas header
+getters use the starting row or column. Reusable `layout.TextPanel`,
+`elements.PlotTextAnnotation`, `plots.HeatmapNullRowAnnotation` and
+`plots.WaterfallLabels` retain the native declarations and can be passed
+directly to `panel`, `text_annotation`, `heatmap_null_row_annotation` and
+`total_labels`, respectively.
+
 `Plot.labels(...)` and `Canvas.labels(...)` replace the native presentation policy.
 `Labels.copy_with(aliases=None)` clears aliases; aliases require a sequence of
 pairs, not a mapping.

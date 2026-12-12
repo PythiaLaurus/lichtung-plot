@@ -475,6 +475,8 @@ impl PyCanvasOwner {
                 PanelContent::try_from(&drawn.native).map_err(crate::native_error)?,
                 Vec::new(),
             )
+        } else if let Ok(panel) = content.extract::<PyRef<'_, values::text_owners::PyTextPanel>>() {
+            (panel.native.clone().into(), Vec::new())
         } else if let Ok(layer) = content.extract::<PyRef<'_, values::data::access::PyLayer>>() {
             let (native, r) = layer.snapshot_parts(py)?;
             (
@@ -494,7 +496,7 @@ impl PyCanvasOwner {
             )
         } else {
             return Err(PyTypeError::new_err(
-                "panel content expects Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, or DrawnElement",
+                "panel content expects TextPanel, Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, or DrawnElement",
             ));
         };
         Self::place_content(slf, target, panel_content, roots, Vec::new(), overwrite)
@@ -591,6 +593,51 @@ impl PyCanvasOwner {
             .and_then(|slot| slot.span(row_span, column_span))
             .map_err(crate::native_error)?;
         Self::update(slf, |canvas| canvas.reserve(row, column, reservation))
+    }
+
+    fn get_title(&self) -> PyResult<Option<values::PyText>> {
+        Ok(native_snapshot(self.native.as_ref())?
+            .get_title()
+            .map(Into::into))
+    }
+
+    fn get_subtitle(&self) -> PyResult<Option<values::PyText>> {
+        Ok(native_snapshot(self.native.as_ref())?
+            .get_subtitle()
+            .map(Into::into))
+    }
+
+    fn get_caption(&self) -> PyResult<Option<values::PyText>> {
+        Ok(native_snapshot(self.native.as_ref())?
+            .get_caption()
+            .map(Into::into))
+    }
+
+    fn get_column_header(
+        &self,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] start_column: usize,
+    ) -> PyResult<Option<values::PyText>> {
+        Ok(native_snapshot(self.native.as_ref())?
+            .get_column_header(start_column)
+            .map(Into::into))
+    }
+
+    fn get_row_header(
+        &self,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] start_row: usize,
+    ) -> PyResult<Option<values::PyText>> {
+        Ok(native_snapshot(self.native.as_ref())?
+            .get_row_header(start_row)
+            .map(Into::into))
+    }
+
+    fn get_row_title(
+        &self,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] row: usize,
+    ) -> PyResult<Option<values::PyText>> {
+        Ok(native_snapshot(self.native.as_ref())?
+            .get_row_title(row)
+            .map(Into::into))
     }
 
     fn title(

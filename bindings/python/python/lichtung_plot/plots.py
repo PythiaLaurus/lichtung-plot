@@ -3,6 +3,8 @@
 from enum import Enum as _Enum
 
 from ._native import (
+    HeatmapNullRowAnnotation,
+    WaterfallLabels,
     RaincloudGeometry,
     BoxSummary,
     DensityProfiles,
@@ -74,6 +76,8 @@ class PlotKind(_Enum):
 
 
 __all__ = [
+    "HeatmapNullRowAnnotation",
+    "WaterfallLabels",
     "PlotKind",
     "RaincloudGeometry",
     "BoxSummary",

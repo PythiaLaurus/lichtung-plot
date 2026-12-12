@@ -260,6 +260,21 @@ macro_rules! owner_api {
     };
 }
 
+fn require_no_extra_text(
+    text: &Bound<'_, PyAny>,
+    style: &Bound<'_, PyAny>,
+    layout: &Bound<'_, PyAny>,
+    unset: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    if text.is(unset) && style.is(unset) && layout.is(unset) {
+        Ok(())
+    } else {
+        Err(PyTypeError::new_err(
+            "the annotation already declares its text, style and layout",
+        ))
+    }
+}
+
 fn geometry_label(
     value: &Bound<'_, PyAny>,
     unset: &Bound<'_, PyAny>,
@@ -1329,13 +1344,13 @@ owner_api! {
     }
     api {
     text {
-        title: All => clear_title_style, clear_title_layout;
-        subtitle: All => clear_subtitle_style, clear_subtitle_layout;
-        caption: All => clear_caption_style, clear_caption_layout;
-        x_label: All => clear_x_label_style, clear_x_label_layout;
-        y_label: All => clear_y_label_style, clear_y_label_layout;
-        color_label: ContinuousColor => clear_color_label_style, clear_color_label_layout;
-        hue_label: Raincloud => clear_hue_label_style, clear_hue_label_layout;
+        title, get_title: All => clear_title_style, clear_title_layout;
+        subtitle, get_subtitle: All => clear_subtitle_style, clear_subtitle_layout;
+        caption, get_caption: All => clear_caption_style, clear_caption_layout;
+        x_label, get_x_label: All => clear_x_label_style, clear_x_label_layout;
+        y_label, get_y_label: All => clear_y_label_style, clear_y_label_layout;
+        color_label, get_color_label: ContinuousColor => clear_color_label_style, clear_color_label_layout;
+        hue_label, get_hue_label: Raincloud => clear_hue_label_style, clear_hue_label_layout;
     }
     clear {
         clear_title_style: All;
@@ -3204,7 +3219,13 @@ owner_api! {
         })
     }
 
-    fn point_size_label(slf: &Bound<'_, Self>, label: String) -> PyResult<()> {
+    fn get_point_size_label(&self) -> PyResult<Option<values::PyText>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        read_text!(Scatter, native.as_ref(), get_point_size_label)
+    }
+
+    fn point_size_label(slf: &Bound<'_, Self>, label: &Bound<'_, PyAny>) -> PyResult<()> {
+        let label = values::text_value(label)?;
         Self::update(slf, |native| match native {
             NativePlot::Scatter(config) => {
                 Ok(NativePlot::Scatter(config.map_native(|plot| plot.point_size_label(label))))
@@ -3338,7 +3359,13 @@ owner_api! {
         })
     }
 
-    fn line_width_label(slf: &Bound<'_, Self>, label: String) -> PyResult<()> {
+    fn get_line_width_label(&self) -> PyResult<Option<values::PyText>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        read_text!(Line, native.as_ref(), get_line_width_label)
+    }
+
+    fn line_width_label(slf: &Bound<'_, Self>, label: &Bound<'_, PyAny>) -> PyResult<()> {
+        let label = values::text_value(label)?;
         Self::update(slf, |native| match native {
             NativePlot::Line(config) => {
                 Ok(NativePlot::Line(config.map_native(|plot| plot.line_width_label(label))))
@@ -3369,15 +3396,20 @@ owner_api! {
 
     fn heatmap_null_row_annotation(
         slf: &Bound<'_, Self>,
-        row_label: String,
+        row_label: &Bound<'_, PyAny>,
         text: &Bound<'_, PyAny>,
         style: &Bound<'_, PyAny>,
         layout: &Bound<'_, PyAny>,
         unset: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let text = values::text_intent(text, style, layout, unset)?.native;
-        let annotation = core::plots::HeatmapNullRowAnnotation::new(row_label, text)
-            .map_err(crate::native_error)?;
+        let annotation = if let Ok(note) = row_label.extract::<PyRef<'_, values::text_owners::PyHeatmapNullRowAnnotation>>() {
+            require_no_extra_text(text, style, layout, unset)?;
+            note.native.clone()
+        } else {
+            let text = values::text_intent(text, style, layout, unset)?.native;
+            core::plots::HeatmapNullRowAnnotation::new(row_label.extract::<String>()?, text)
+                .map_err(crate::native_error)?
+        };
         Self::update(slf, |native| {
             map_capability!(Heatmap, native, plot => plot.heatmap_null_row_annotation(annotation))
         })
@@ -3389,9 +3421,15 @@ owner_api! {
         terminal: &Bound<'_, PyAny>,
         unset: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let base = values::text_intent(base, unset, unset, unset)?.native;
-        let terminal = values::text_intent(terminal, unset, unset, unset)?.native;
-        let labels = core::plots::WaterfallLabels::new(base, terminal).map_err(crate::native_error)?;
+        let labels = if let Ok(labels) = base.extract::<PyRef<'_, values::text_owners::PyWaterfallLabels>>() {
+            if !terminal.is(unset) {
+                return Err(PyTypeError::new_err("WaterfallLabels already supplies both labels"));
+            }
+            labels.native.clone()
+        } else {
+            core::plots::WaterfallLabels::new(values::text_value(base)?, values::text_value(terminal)?)
+                .map_err(crate::native_error)?
+        };
         Self::update(slf, |native| {
             map_capability!(Waterfall, native, plot => plot.total_labels(labels))
         })
@@ -3573,17 +3611,20 @@ owner_api! {
 
     fn text_annotation(
         slf: &Bound<'_, Self>,
-        position: PyRef<'_, PyTextPosition>,
+        position: &Bound<'_, PyAny>,
         text: &Bound<'_, PyAny>,
         style: &Bound<'_, PyAny>,
         layout: &Bound<'_, PyAny>,
         unset: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let position_native = position.native.clone();
-        drop(position);
-        let text = values::text_intent(text, style, layout, unset)?.native;
-        let annotation = core::elements::PlotTextAnnotation::at(position_native, text)
-            .map_err(crate::native_error)?;
+        let annotation = if let Ok(note) = position.extract::<PyRef<'_, values::text_owners::PyPlotTextAnnotation>>() {
+            require_no_extra_text(text, style, layout, unset)?;
+            note.native.clone()
+        } else {
+            let position = position.extract::<PyRef<'_, PyTextPosition>>()?.native.clone();
+            let text = values::text_intent(text, style, layout, unset)?.native;
+            core::elements::PlotTextAnnotation::at(position, text).map_err(crate::native_error)?
+        };
         Self::update(slf, |native| {
             map_capability!(TextAnnotation, native, plot => plot.text_annotation(annotation))
         })

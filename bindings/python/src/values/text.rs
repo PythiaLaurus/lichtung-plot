@@ -47,6 +47,16 @@ fn prepare_instructions(
     })
 }
 
+pub(crate) fn text_value(value: &Bound<'_, PyAny>) -> PyResult<core::Text> {
+    if value.is_instance_of::<PyString>() {
+        Ok(core::Text::new(value.extract::<String>()?))
+    } else if let Ok(value) = value.extract::<PyRef<'_, PyText>>() {
+        Ok(value.native.clone())
+    } else {
+        Err(PyTypeError::new_err("text must be str or Text"))
+    }
+}
+
 /// Prepare one str/Text entry before the owner commits any edit.
 ///
 /// The supplied private sentinel means omission by identity; None means clear.
@@ -57,15 +67,8 @@ pub(crate) fn text_intent(
     layout: &Bound<'_, PyAny>,
     unset: &Bound<'_, PyAny>,
 ) -> PyResult<TextIntent> {
-    let native = if value.is_instance_of::<PyString>() {
-        core::Text::new(value.extract::<String>()?)
-    } else if let Ok(value) = value.extract::<PyRef<'_, PyText>>() {
-        value.native.clone()
-    } else {
-        return Err(PyTypeError::new_err("text must be str or Text"));
-    };
     prepare_instructions(
-        native,
+        text_value(value)?,
         (!style.is(unset)).then_some(style),
         (!layout.is(unset)).then_some(layout),
     )
