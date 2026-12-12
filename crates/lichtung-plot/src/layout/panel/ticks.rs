@@ -1,0 +1,235 @@
+//! Shared authored tick metrics for natural gutters, source trials and frozen cells.
+use super::{cells, Axis, AxisSide, DisplayTick};
+use crate::layout::{
+    fit::{self, FitKind, FitScope, PlanError},
+    PhysicalTextAlignment, ResolvedTextPlan,
+};
+use crate::theme::AxisLengths;
+use crate::Error;
+
+impl DisplayTick {
+    /// Admission, intrinsic analysis and measurement retain original ordinals.
+    pub(crate) fn visible_labels<'a>(
+        labels: impl Iterator<Item = &'a crate::Text> + Clone,
+        role: crate::text::TextAppearance<'_>,
+    ) -> crate::Result<Vec<(usize, &'a crate::Text)>> {
+        let eligible = crate::data::source::collect_source(
+            labels
+                .clone()
+                .enumerate()
+                .filter(|(_, t)| !t.empty_tick())
+                .map(|(i, _)| Ok(i)),
+        )?;
+        crate::data::source::collect_source(
+            labels
+                .enumerate()
+                .filter(|(i, t)| !t.empty_tick() && t.tick_visible(role, *i, &eligible))
+                .map(Ok),
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each trial retains the original index, real cell, panel and role"
+    )]
+    pub(super) fn measure_label(
+        &self,
+        index: usize,
+        cell: cells::LabelCell,
+        side: AxisSide,
+        panel: crate::layout::PixelRect,
+        vertical_width: f64,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        scope: &FitScope,
+    ) -> Result<ResolvedTextPlan, PlanError> {
+        let tick_text = theme.tick_text_appearance(side);
+        let allow = cells::allows_overlap(tick_text);
+        let tick_role = match side {
+            AxisSide::Bottom => "x-axis tick label",
+            AxisSide::Left => "y-axis tick label",
+        };
+        let text = &self.label;
+        let appearance = text.appearance(tick_text);
+        let owner = format!("{tick_role} {index}");
+        let authored = theme
+            .authored(text, appearance)
+            .map_err(|error| error.with_prefix(&owner))?;
+        let (request, display) = authored.bind(theme);
+        let measure = |appearance: crate::text::TextAppearance<'_>| {
+            let allow = allow || cells::allows_overlap(appearance);
+            let mut request = request;
+            if !allow && appearance.layout.is_some_and(|l| l.get_fit().is_some()) {
+                request.trial.tick = Some(cell.constraint(side)?);
+            }
+            fit::measured(match side {
+                AxisSide::Bottom => fit::text(
+                    &request,
+                    display,
+                    appearance,
+                    if allow {
+                        panel.width()
+                    } else {
+                        cell.capacity()
+                    },
+                    PhysicalTextAlignment::Center,
+                    &owner,
+                    scope,
+                ),
+                AxisSide::Left => crate::layout::text::request::measure_height(
+                    &request,
+                    display,
+                    appearance,
+                    vertical_width,
+                    if allow {
+                        panel.height()
+                    } else {
+                        cell.capacity()
+                    },
+                    PhysicalTextAlignment::End,
+                    &owner,
+                    scope,
+                ),
+            })
+        };
+        if let Some(layout) = text.get_layout() {
+            if let Some(crate::text::orientation::Orientation::Automatic(angles)) =
+                layout.get_orientation().map(|o| &o.0)
+            {
+                for angle in angles {
+                    let fixed = layout.clone().rotation(*angle);
+                    match measure(appearance.layout(Some(&fixed))) {
+                        Ok(plan) if cell.placement(&plan, side, 0.)?.is_some() => return Ok(plan),
+                        Err(PlanError::Fatal(error)) => return Err(error.into()),
+                        _ => {}
+                    }
+                }
+                return Err(scope
+                    .failure(FitKind::Tick, format!("{owner}: no fitting angle"))
+                    .into());
+            }
+        }
+        measure(appearance)
+    }
+}
+
+impl crate::Text {
+    pub(super) fn tick_visible(
+        &self,
+        role: crate::text::TextAppearance<'_>,
+        index: usize,
+        eligible: &[usize],
+    ) -> bool {
+        role.includes(index, eligible) && self.appearance(role).includes(index, eligible)
+    }
+}
+
+impl Axis {
+    pub(crate) fn exact_minimum<'a>(
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        labels: impl Iterator<Item = &'a crate::Text> + Clone,
+        role: crate::text::TextAppearance<'_>,
+        side: usize,
+    ) -> Result<f64, Error> {
+        let mut span = 0_f64;
+        for (index, text) in DisplayTick::visible_labels(labels, role)? {
+            let appearance = text.appearance(role);
+            if cells::allows_overlap(appearance) {
+                continue;
+            }
+            let owner = format!("{}-axis tick label {index}", ["x", "y"][side]);
+            // A data angle is only known in the final scientific frame.
+            let layout = appearance.layout;
+            if layout
+                .and_then(crate::text::TextLayout::get_orientation)
+                .is_some_and(|angle| angle.get_data_direction().is_some())
+            {
+                continue;
+            }
+            let length = if side == 0 {
+                fit::authored_widths(theme, text, appearance, &owner)?.0
+            } else {
+                let authored = theme.authored(text, appearance)?;
+                let (context, display) = authored.bind(theme);
+                if let Some(height) =
+                    crate::layout::text::font_fit::minimum_height(&context, display, appearance)?
+                {
+                    span = span.max(height as f64 / 1024. + 2. * cells::LABEL_CLEARANCE);
+                    continue;
+                }
+                if layout
+                    .and_then(crate::text::TextLayout::get_orientation)
+                    .is_some_and(|angle| angle.get_automatic_angles().is_some())
+                {
+                    continue;
+                }
+                let plan = context.measure_appearance_text(
+                    display,
+                    appearance,
+                    PhysicalTextAlignment::End,
+                    &owner,
+                )?;
+                let local = cells::LabelCell::local(&plan, AxisSide::Left)?;
+                crate::layout::text::placement::footprint(local, &plan)?.height()
+            };
+            span = span.max(length + 2. * cells::LABEL_CLEARANCE);
+        }
+        Ok(span)
+    }
+
+    pub(crate) fn exact_gutter(
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+        side: AxisSide,
+    ) -> Result<Option<f64>, Error> {
+        let (spec, visible) = registered.effective_ticks(usize::from(side == AxisSide::Left));
+        if !spec.has_exact() {
+            return Ok(None);
+        }
+        let role = theme.tick_text_appearance(side);
+        if !visible || role.hidden() {
+            return Ok(Some(0.));
+        }
+        let mut extent = 0_f64;
+        for (index, text) in DisplayTick::visible_labels(spec.exact_labels(), role)? {
+            let mut appearance = text.appearance(role);
+            let fixed;
+            if let Some(layout) = appearance.layout {
+                if let Some(direction) = layout.get_orientation() {
+                    if direction.get_data_direction().is_some() {
+                        continue;
+                    }
+                    if let Some(angles) = direction.get_automatic_angles() {
+                        let Some(angle) = angles.first() else {
+                            continue;
+                        };
+                        fixed = layout.clone().rotation(*angle);
+                        appearance = appearance.layout(Some(&fixed));
+                    }
+                }
+            }
+            let authored = theme.authored(text, appearance)?;
+            let (context, display) = authored.bind(theme);
+            let (alignment, axis) = match side {
+                AxisSide::Bottom => (PhysicalTextAlignment::Center, "x"),
+                AxisSide::Left => (PhysicalTextAlignment::End, "y"),
+            };
+            let owner = format!("{axis}-axis tick label {index}");
+            let plan = context.measure_appearance_text(display, appearance, alignment, &owner)?;
+            if plan.lines.is_empty() {
+                continue;
+            }
+            let local = cells::LabelCell::local(&plan, side)?;
+            let bounds = crate::layout::text::placement::footprint(local, &plan)?;
+            let lengths = theme.axes.get_spacing().lengths(
+                plan.style.font_size,
+                theme.typography.axes.axis_title.get_font_size(),
+            )?;
+            let span = match side {
+                AxisSide::Bottom => lengths.x_tick_label_gap.add_pixels(bounds.height())?,
+                AxisSide::Left => lengths.y_tick_label_gap.add_pixels(bounds.width())?,
+            };
+            extent = extent.max(AxisLengths::hard(&span)?);
+        }
+        Ok(Some(extent))
+    }
+}

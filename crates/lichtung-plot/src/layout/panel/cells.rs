@@ -1,7 +1,7 @@
 //! Assigned axis-parallel cells, shared by source fit and frozen axis geometry.
 
 use super::projection::{axis_quanta, projection_key, ratio_position};
-use super::{AxisSide, AxisTick, Projection, TickSource};
+use super::{AxisSide, DisplayTick, Projection, TickSource};
 use crate::layout::fit::{FitKind, FitScope, PlanError};
 use crate::layout::kernel::nearest_spatial_quanta;
 use crate::layout::ResolvedTextPlan;
@@ -49,7 +49,57 @@ pub(super) struct LabelCell {
     pub(super) inward: Option<(f64, f64)>,
 }
 
+pub(super) fn allows_overlap(appearance: crate::text::TextAppearance<'_>) -> bool {
+    appearance.layout.is_some_and(|request| {
+        request.get_overlap() == Some(crate::text::TextOverlap::Allow)
+            || request
+                .get_visibility()
+                .is_some_and(crate::text::TextVisibility::reduces)
+    })
+}
+
+/// Relative cell assignment retained for individual and uniform size trials.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TickConstraint {
+    side: AxisSide,
+    start: i64,
+    end: i64,
+    inward: Option<(i64, i64)>,
+}
+
+impl TickConstraint {
+    pub(crate) fn fits(self, plan: &ResolvedTextPlan) -> Result<bool, Error> {
+        let cell = LabelCell {
+            center: 0.,
+            start: self.start as f64 / 1024.,
+            end: self.end as f64 / 1024.,
+            inward: self
+                .inward
+                .map(|(start, end)| (start as f64 / 1024., end as f64 / 1024.)),
+        };
+        Ok(cell.placement(plan, self.side, 0.)?.is_some())
+    }
+}
+
 impl LabelCell {
+    pub(super) fn constraint(self, side: AxisSide) -> Result<TickConstraint, Error> {
+        let center = nearest_spatial_quanta(self.center)?;
+        let relative = |edge| {
+            nearest_spatial_quanta(edge)?
+                .checked_sub(center)
+                .ok_or_else(|| Error::Render("tick cell overflow".into()))
+        };
+        Ok(TickConstraint {
+            side,
+            start: relative(self.start)?,
+            end: relative(self.end)?,
+            inward: match self.inward {
+                Some((start, end)) => Some((relative(start)?, relative(end)?)),
+                None => None,
+            },
+        })
+    }
+
     pub(super) fn capacity(self) -> f64 {
         self.end - self.start
     }
@@ -158,14 +208,14 @@ impl LabelCell {
     reason = "label eligibility is independent of full tick geometry and assigned tracks"
 )]
 pub(super) fn assign(
-    ticks: &[AxisTick],
+    ticks: &[DisplayTick],
     source: TickSource,
     labels_visible: bool,
+    selected: Option<&[usize]>,
     assigned: Option<&[(f64, f64)]>,
     selection: &crate::coordinates::CategoryLabelSelection,
     projection: &Projection,
     side: AxisSide,
-
     scope: &FitScope,
 ) -> Result<Vec<LabelCell>, PlanError> {
     let categorical = source == TickSource::SUPPLIED;
@@ -182,7 +232,17 @@ pub(super) fn assign(
     let (origin, span) = axis_quanta(origin, end)?;
     let mut cells = Vec::new();
     crate::layout::fit::reserve(&mut cells, ticks.len(), "axis label cells")?;
-    for tick in ticks {
+    for (index, tick) in ticks.iter().enumerate() {
+        if source == TickSource::EXACT {
+            let center = projected_center(projection, side, tick.position, index)?;
+            cells.push(LabelCell {
+                center,
+                start: origin as f64 / 1024.,
+                end: (i128::from(origin) + i128::from(span)) as f64 / 1024.,
+                inward: None,
+            });
+            continue;
+        }
         let key = projection_key(tick.position, range).ok_or_else(|| {
             scope.failure(
                 FitKind::Tick,
@@ -235,29 +295,60 @@ pub(super) fn assign(
                 cell.end = (i128::from(origin) + i128::from(span)) as f64 / 1024.0;
             }
         }
-        neighbor_boundaries(&mut cells, ticks, source, selection, labels_visible, scope)?;
+        neighbor_boundaries(
+            &mut cells,
+            ticks,
+            source,
+            selection,
+            labels_visible,
+            selected,
+            scope,
+        )?;
     }
     if labels_visible {
-        apply_clearance(&mut cells, ticks, categorical, selection, scope)?;
+        apply_clearance(&mut cells, ticks, categorical, selection, selected, scope)?;
     }
     Ok(cells)
 }
 
+fn projected_center(
+    projection: &Projection,
+    side: AxisSide,
+    position: f64,
+    index: usize,
+) -> Result<f64, Error> {
+    let (center, name) = match side {
+        AxisSide::Bottom => (projection.project(position, projection.y_range().0).0, "x"),
+        AxisSide::Left => (projection.project(projection.x_range().0, position).1, "y"),
+    };
+    if center.is_finite() {
+        Ok(center)
+    } else {
+        Err(Error::Data(
+            format!("{name}-axis exact tick {index} cannot be projected").into(),
+        ))
+    }
+}
+
 fn neighbor_boundaries(
     cells: &mut [LabelCell],
-    ticks: &[AxisTick],
+    ticks: &[DisplayTick],
     source: TickSource,
     selection: &crate::coordinates::CategoryLabelSelection,
     labels_visible: bool,
+    selected: Option<&[usize]>,
     scope: &FitScope,
 ) -> Result<(), PlanError> {
     let categorical = source == TickSource::SUPPLIED;
     let mut order = crate::data::source::collect_source((0..ticks.len()).map(Ok))?;
     order.retain(|&index| {
+        if let Some(selected) = selected {
+            return selected.binary_search(&index).is_ok();
+        }
         if categorical {
             selection.includes(index, ticks.len())
         } else {
-            !ticks[index].label.is_empty()
+            !ticks[index].suppressed()
         }
     });
     crate::data::source::sort_source_by(&mut order, |a, b| {
@@ -332,14 +423,18 @@ fn neighbor_boundaries(
 
 fn apply_clearance(
     cells: &mut [LabelCell],
-    ticks: &[AxisTick],
+    ticks: &[DisplayTick],
     categorical: bool,
     selection: &crate::coordinates::CategoryLabelSelection,
+    selected: Option<&[usize]>,
     scope: &FitScope,
 ) -> Result<(), PlanError> {
     for (index, (cell, tick)) in cells.iter_mut().zip(ticks).enumerate() {
+        if selected.is_some_and(|indices| indices.binary_search(&index).is_err()) {
+            continue;
+        }
         if (categorical && selection.includes(index, ticks.len()))
-            || (!categorical && !tick.label.is_empty())
+            || (!categorical && !tick.suppressed())
         {
             cell.start += LABEL_CLEARANCE;
             cell.end -= LABEL_CLEARANCE;

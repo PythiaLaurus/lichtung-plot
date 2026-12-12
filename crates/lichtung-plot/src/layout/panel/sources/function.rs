@@ -110,7 +110,7 @@ pub(super) fn plan(
             )?);
             selected.numeric = Some(crate::data::source::source_arc(set)?);
         }
-        if super::labels_fit(&selected.ticks, projection, side, theme)? {
+        if super::labels_fit(&selected, projection, side, theme)? {
             return Ok(selected);
         }
     }

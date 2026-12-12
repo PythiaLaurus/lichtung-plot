@@ -1,6 +1,8 @@
 //! Prepared axis sources own scientific coordinates, not authored policies.
 
-use crate::layout::{AuthoredAxisSpec, AxisSide, AxisTick, RangePolicy, RangeProvenance};
+use crate::layout::{
+    AuthoredAxisSpec, AxisSide, AxisTick, DisplayTick, RangePolicy, RangeProvenance,
+};
 use crate::{coordinates::AxisScale, Error, Text};
 
 #[derive(Debug, Clone, Copy)]
@@ -241,7 +243,6 @@ pub(crate) struct PreparedAxisSource {
     pub(crate) base_seed: Option<DisplayExtent>,
     pub(crate) base_provenance: RangeProvenance,
     pub(crate) categories: Option<PreparedCategorySource>,
-    pub(crate) projected_exact_positions: Option<Vec<f64>>,
     pub(crate) temporal: Option<crate::coordinates::time::PreparedTemporalAxis>,
     pub(crate) label: std::sync::OnceLock<Text>,
 }
@@ -313,7 +314,6 @@ pub(crate) fn prepare_axis_source(
         base_seed: seed,
         base_provenance: provenance,
         categories,
-        projected_exact_positions: None,
         temporal,
         label: std::sync::OnceLock::new(),
     })
@@ -335,23 +335,51 @@ pub(crate) struct BaseAxisRef<'a> {
     pub(crate) intent: AxisIntentRef<'a>,
 }
 
+impl super::PlotRegistration<'_> {
+    pub(crate) fn effective_ticks(
+        &self,
+        side: usize,
+    ) -> (std::borrow::Cow<'_, AuthoredAxisSpec>, bool) {
+        if self.source.local_axis_overrides_spec().is_empty() {
+            let spec = if side == 0 {
+                self.source.x_axis_spec()
+            } else {
+                self.source.y_axis_spec()
+            };
+            return (
+                std::borrow::Cow::Borrowed(spec),
+                self.policy.axis_text.tick_labels[side],
+            );
+        }
+        let (spec, _, visible, _) = self.source.effective_primary_axis_spec(
+            side,
+            self.scope.numeric_owner.original_facet.as_ref(),
+            &self.scope.panel_path(),
+        );
+        (
+            std::borrow::Cow::Owned(spec),
+            visible && self.policy.axis_text.tick_labels[side],
+        )
+    }
+}
+
 pub(crate) struct ExactTicksRef<'a> {
-    pub(crate) raw: &'a [AxisTick],
-    pub(crate) projected: Option<&'a [f64]>,
+    pub(crate) raw: &'a [DisplayTick],
+    pub(crate) log10: bool,
 }
 
 impl ExactTicksRef<'_> {
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "the prepared exact source keeps the common fallible tick-reader boundary"
-    )]
-    pub(crate) fn tick(&self, index: usize) -> Result<(f64, &str), Error> {
+    pub(crate) fn tick(&self, index: usize) -> Result<(f64, &Text), Error> {
         let tick = &self.raw[index];
-        Ok((
-            self.projected
-                .map_or(tick.position, |positions| positions[index]),
-            &tick.label,
-        ))
+        let position = if self.log10 {
+            if tick.position <= 0. {
+                return Err(Error::Data(format!("x-axis explicit tick {index} position must be strictly positive on a logarithmic scale; got {}", tick.position).into()));
+            }
+            crate::numeric::log10(tick.position)?
+        } else {
+            tick.position
+        };
+        Ok((position, &tick.label))
     }
 }
 
@@ -390,18 +418,18 @@ impl<'a> BaseAxisRef<'a> {
                 .is_none_or(|spec| spec.temporal_window.is_none())
     }
 
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "exact sources retain the shared fallible reader boundary without a new validation pass"
-    )]
-    pub(crate) fn exact_ticks(&self) -> Result<Option<ExactTicksRef<'a>>, Error> {
-        let Some(raw) = self.authored().and_then(|spec| spec.exact_ticks.as_deref()) else {
-            return Ok(None);
-        };
-        Ok(Some(ExactTicksRef {
-            raw,
-            projected: self.source.projected_exact_positions.as_deref(),
-        }))
+    pub(crate) fn exact_ticks(&self) -> Option<ExactTicksRef<'a>> {
+        self.exact_from(self.authored()?)
+    }
+
+    fn exact_from<'s>(&self, spec: &'s AuthoredAxisSpec) -> Option<ExactTicksRef<'s>> {
+        Some(ExactTicksRef {
+            raw: spec.exact_ticks.as_deref()?,
+            log10: matches!(
+                self.witness().space,
+                AxisSpace::Continuous(AxisScale::Log10)
+            ),
+        })
     }
 }
 
@@ -436,16 +464,31 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
 
     pub(crate) fn layout_ticks(
         self,
-        supplied: Vec<AxisTick>,
+        registered: &super::PlotRegistration<'_>,
         projection: &crate::layout::Projection,
         side: AxisSide,
         theme: &crate::text::TextRequestContext<'_, '_>,
         scope: &crate::layout::fit::FitScope,
         binding: crate::numeric::source::NumericBinding<'a>,
     ) -> Result<crate::layout::NumericTickPlan, crate::layout::fit::PlanError> {
-        self.layout_ticks_with_override(
-            supplied, projection, side, theme, scope, binding, None, true,
-        )
+        let (spec, visible) = registered.effective_ticks(usize::from(side == AxisSide::Left));
+        let local = (self.base.authored() != Some(&spec)).then_some(spec.as_ref());
+        let mut ticks = self.layout_ticks_with_override(
+            Vec::new(),
+            projection,
+            side,
+            theme,
+            scope,
+            binding,
+            local,
+            visible,
+        )?;
+        if !visible {
+            ticks.ticks.clear();
+            ticks.temporal_context = None;
+            ticks.numeric = None;
+        }
+        Ok(ticks)
     }
 
     #[expect(
@@ -455,7 +498,7 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
     )]
     pub(crate) fn layout_ticks_with_override(
         self,
-        supplied: Vec<AxisTick>,
+        supplied: Vec<DisplayTick>,
         projection: &crate::layout::Projection,
         side: AxisSide,
         theme: &crate::text::TextRequestContext<'_, '_>,
@@ -543,30 +586,8 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
             crate::layout::AxisSide::Bottom => eff_projection.x_breaks(),
             crate::layout::AxisSide::Left => eff_projection.y_breaks(),
         };
-        let effective_exact = if let Some(ov) = authored_override {
-            ov.exact_ticks.as_deref().map(|raw| ExactTicksRef {
-                raw,
-                projected: None,
-            })
-        } else {
-            self.base.exact_ticks()?
-        };
+        let effective_exact = self.base.exact_from(authored);
         let has_effective_exact = effective_exact.is_some();
-        if let Some(ref ex) = effective_exact {
-            if authored_override.is_some() {
-                let range = match side {
-                    AxisSide::Bottom => eff_projection.x_range(),
-                    AxisSide::Left => eff_projection.y_range(),
-                };
-                let axis_name = match side {
-                    AxisSide::Bottom => "x-axis",
-                    AxisSide::Left => "y-axis",
-                };
-                crate::coordinates::secondary::validate_exact_numeric_ticks(
-                    ex.raw, range, axis_name,
-                )?;
-            }
-        }
         if supplied.is_empty()
             && effective_exact.is_none()
             && proj_scale.is_nonlinear()
@@ -629,7 +650,7 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
             let ticks = positions
                 .into_iter()
                 .zip(labels)
-                .map(|(position, label)| crate::layout::AxisTick::new(position, label))
+                .map(|(position, label)| crate::layout::DisplayTick::new(position, label))
                 .collect();
             return Ok(crate::layout::NumericTickPlan {
                 ticks,

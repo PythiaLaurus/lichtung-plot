@@ -4418,14 +4418,13 @@ fn plot_category_domain(
             keys.iter()
                 .map(|key| crate::data::source::copy_source_string(key)),
         ),
-        None => crate::data::source::collect_source(
-            result
-                .layout
-                .y_axis
-                .ticks
-                .iter()
-                .map(|tick| crate::data::source::copy_source_string(&tick.label)),
-        ),
+        None => {
+            crate::data::source::collect_source(result.layout.y_axis.ticks.iter().map(|tick| {
+                crate::data::source::copy_source_string(
+                    tick.label.required_source("category label")?,
+                )
+            }))
+        }
     }
 }
 

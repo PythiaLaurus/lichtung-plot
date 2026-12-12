@@ -23,12 +23,17 @@ pub(super) fn title_minima(
         .filter(|_| registered.source.kind() != crate::plots::PlotKind::Heatmap)
     {
         for (side, span) in spans.iter_mut().enumerate() {
+            let (spec, visible) = registered.effective_ticks(side);
+            if visible && spec.has_exact() {
+                let role = theme.tick_text_appearance([AxisSide::Bottom, AxisSide::Left][side]);
+                *span = Axis::exact_minimum(theme, spec.exact_labels(), role, side)?;
+            }
             if let Some(text) = axes.label(side) {
                 let hard = Axis::title_minimum(theme, text, side == 1)?;
                 if titles::default_literal(Some(text)) {
                     plain[side] = hard;
                 } else {
-                    *span = hard;
+                    *span = span.max(hard);
                 }
             }
         }
@@ -154,7 +159,9 @@ impl Intrinsics {
             } else {
                 AxisSide::Left
             });
-            if appearance.hidden()
+            let (effective, visible) = input.registered.effective_ticks(side);
+            if !visible
+                || appearance.hidden()
                 || appearance.layout.is_some_and(|request| {
                     request.instructions().overlap == Some(crate::text::TextOverlap::Allow)
                         || request
@@ -208,7 +215,8 @@ impl Intrinsics {
                 } else {
                     minimum_body.1 = minimum_body.1.max(span);
                 }
-            } else if pair[side].exact_ticks()?.is_none()
+            } else if !effective.has_exact()
+                && pair[side].source.temporal.is_none()
                 && !pair[side].empty_numeric_source(windows[side].map(|window| window.pair()))?
             {
                 // The terminal source is derived from this scientific domain,
@@ -465,9 +473,9 @@ impl InteriorRoute {
                             .map(|label| crate::data::source::copy_source_string(label)),
                     )?);
                     crate::data::source::collect_source(display.iter().map(|tick| {
-                        Ok(crate::layout::AxisTick {
+                        Ok(crate::layout::DisplayTick {
                             position: tick.position,
-                            label: crate::data::source::copy_source_string(&tick.label)?,
+                            label: crate::data::source::copy_source_string(&tick.label)?.into(),
                         })
                     }))?
                 } else {
@@ -479,17 +487,9 @@ impl InteriorRoute {
                 let authored_override = eff_touched[side]
                     .then_some(&eff_specs[side])
                     .filter(|spec| Some(*spec) != base.authored());
-                let has_exact_ticks = if let Some(ov) = authored_override {
-                    ov.exact_ticks.is_some()
-                } else {
-                    base.exact_ticks()?.is_some()
-                };
-                let tick_labels_visible = eff_visible[side]
-                    && (side == 0
-                        || crate::orchestrator::registration::axis_tick_labels_visible(
-                            Some(context.registered),
-                            1,
-                        ));
+                let has_exact_ticks = eff_specs[side].has_exact();
+                let tick_labels_visible =
+                    eff_visible[side] && context.registered.policy.axis_text.tick_labels[side];
                 let ticks = if side == 0
                     && inputs.logarithmic()
                     && !has_exact_ticks

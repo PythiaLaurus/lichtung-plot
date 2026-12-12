@@ -1,7 +1,12 @@
 use super::*;
 use crate::layout::PixelRect;
 
-fn layout(panel: PixelRect, x: Vec<AxisTick>, y: Vec<AxisTick>, source: TickSource) -> Layout {
+fn layout(
+    panel: PixelRect,
+    x: Vec<DisplayTick>,
+    y: Vec<DisplayTick>,
+    source: TickSource,
+) -> Layout {
     let mut layout = Layout::envelope(PixelRect::new(80.0, 770.0, 60.0, 570.0));
     layout.projection = Projection::new((0.0, 3.0), (0.0, 3.0), panel.as_tuple()).with_categories(
         [x.len(), y.len()]
@@ -23,8 +28,12 @@ fn numeric_marks_ticks_and_grid_share_odd_quantum_spans_and_fractional_origins()
         let end = origin + 81_923.0 / 1024.0;
         let mut layout = layout(
             PixelRect::new(origin, end, origin, end),
-            [1.0, 2.0, 3.0].map(|value| AxisTick::new(value, "")).into(),
-            [1.0, 2.0, 3.0].map(|value| AxisTick::new(value, "")).into(),
+            [1.0, 2.0, 3.0]
+                .map(|value| DisplayTick::new(value, ""))
+                .into(),
+            [1.0, 2.0, 3.0]
+                .map(|value| DisplayTick::new(value, ""))
+                .into(),
             TickSource::EXACT,
         );
         layout.projection = Projection::new((1.0, 3.0), (1.0, 3.0), (origin, end, origin, end));
@@ -46,6 +55,43 @@ fn numeric_marks_ticks_and_grid_share_odd_quantum_spans_and_fractional_origins()
             let grid = plan.grid.as_ref().unwrap();
             assert_eq!(grid.lines[index][0].x.to_bits(), expected.to_bits());
             assert_eq!(grid.lines[index + 3][0].y.to_bits(), expected.to_bits());
+        }
+    }
+}
+
+#[test]
+fn projected_exact_ticks_keep_grid_and_segments_on_the_scientific_marks() {
+    use crate::coordinates::{Aspect, AxisInterval, AxisScale};
+    let theme = crate::Theme::publication().resolve().unwrap();
+    let text = crate::text::TextService::default();
+    let theme = crate::text::TextRequestContext::new(&theme, &text);
+    let panel = PixelRect::new(60., 560., 45., 365.);
+    let values = [1., 10., 100.];
+    let ticks = || values.map(|position| DisplayTick::new(position, "")).into();
+    let mut layout = layout(panel, ticks(), ticks(), TickSource::EXACT);
+    layout.projection = Projection::new((1., 100.), (1., 100.), panel.as_tuple())
+        .with_axis_transforms(
+            AxisScale::Log10,
+            AxisScale::Linear,
+            true,
+            true,
+            vec![],
+            vec![AxisInterval::open(20., 50.).unwrap()],
+            Aspect::Auto,
+        )
+        .unwrap();
+    let plan = layout.plan_axes(&theme).unwrap();
+    let grid = &plan.grid.as_ref().unwrap().lines;
+    for (index, value) in values.into_iter().enumerate() {
+        let (x, y) = layout.projection.project(value, value);
+        let horizontal = &plan.x_axis.ticks[index];
+        let vertical = &plan.y_axis.ticks[index];
+        assert!(horizontal.label.is_none() && vertical.label.is_none());
+        for point in horizontal.segment.iter().chain(&grid[index]) {
+            assert_eq!(point.x.to_bits(), x.to_bits());
+        }
+        for point in vertical.segment.iter().chain(&grid[index + values.len()]) {
+            assert_eq!(point.y.to_bits(), y.to_bits());
         }
     }
 }

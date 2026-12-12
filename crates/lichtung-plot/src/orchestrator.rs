@@ -303,17 +303,19 @@ fn finish_selected_interior(
                 } else {
                     &result.layout.y_axis.ticks
                 };
-                let tick_source = if measured_ticks.len() == cats.raw.len() {
-                    measured_ticks.as_slice()
+                let pairs = if measured_ticks.len() == cats.raw.len() {
+                    cats.keys
+                        .iter()
+                        .cloned()
+                        .zip(measured_ticks.iter().map(|tick| tick.position))
+                        .collect()
                 } else {
-                    cats.ticks.as_slice()
+                    cats.keys
+                        .iter()
+                        .cloned()
+                        .zip(cats.ticks.iter().map(|tick| tick.position))
+                        .collect()
                 };
-                let pairs: Vec<(crate::data::RawKey, f64)> = cats
-                    .keys
-                    .iter()
-                    .zip(tick_source)
-                    .map(|(key, tick)| (key.clone(), tick.position))
-                    .collect();
                 host_cat_vecs[side] = Some(pairs);
             }
         }

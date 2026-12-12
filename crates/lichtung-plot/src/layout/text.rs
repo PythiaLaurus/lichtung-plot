@@ -35,7 +35,7 @@ pub(crate) mod metric_tests;
 mod shaping_tests;
 #[allow(unused_imports)]
 pub(crate) use requirements::{
-    foundational_plot_requirements, push_annotation, push_deferred_body,
+    foundational_plot_requirements, push_annotation, push_deferred_body, push_tick_labels,
     PreparedFontPairRequirement, PreparedTextCensus, PreparedTextRequirement, PreparedTextRole,
 };
 

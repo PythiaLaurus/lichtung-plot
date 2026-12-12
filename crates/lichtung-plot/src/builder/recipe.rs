@@ -1241,7 +1241,7 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
                     decoded
                         .into_iter()
                         .map(|(pos, label)| {
-                            crate::coordinates::AxisTick::new(
+                            crate::layout::DisplayTick::new(
                                 pos.as_numeric().expect("numeric"),
                                 label,
                             )
@@ -1261,12 +1261,9 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
                 axis.temporal_exact_ticks = Some(
                     decoded
                         .into_iter()
-                        .map(
-                            |(position, label)| crate::coordinates::time::TemporalExactTick {
-                                position,
-                                label,
-                            },
-                        )
+                        .map(|(position, label)| {
+                            crate::coordinates::time::TemporalExactTick::new(position, label)
+                        })
                         .collect(),
                 );
             }
@@ -1351,24 +1348,21 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
             arr.push(crate::recipe::capture::portable_key(&hi)?);
             value.insert("window", Value::from(arr));
         }
-        if let Some(ticks) = &axis.exact_ticks {
-            let values: toml_edit::Array = ticks
-                .iter()
-                .map(|tick| {
-                    let mut fields = InlineTable::new();
-                    fields.insert("position", tick.position.encode());
-                    fields.insert("label", tick.label.encode());
-                    Value::from(fields)
-                })
-                .collect();
-            value.insert("ticks", Value::from(values));
-        } else if let Some(ticks) = &axis.temporal_exact_ticks {
+        if axis.has_exact() {
             let mut values = toml_edit::Array::new();
-            for tick in ticks {
+            let mut push_tick = |position: Value, text: &crate::Text| -> Result<()> {
+                let label = text.recipe_tick(&format!("axes.{key}.ticks[{}]", values.len()))?;
                 let mut fields = InlineTable::new();
-                fields.insert("position", encode_axis_value(&tick.position)?);
-                fields.insert("label", tick.label.encode());
+                fields.insert("position", position);
+                fields.insert("label", Value::from(label));
                 values.push(Value::from(fields));
+                Ok(())
+            };
+            for tick in axis.exact_ticks.iter().flatten() {
+                push_tick(tick.position.encode(), &tick.label)?;
+            }
+            for tick in axis.temporal_exact_ticks.iter().flatten() {
+                push_tick(encode_axis_value(&tick.position)?, &tick.label)?;
             }
             value.insert("ticks", Value::from(values));
         }

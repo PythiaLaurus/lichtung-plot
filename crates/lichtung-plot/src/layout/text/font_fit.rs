@@ -23,6 +23,7 @@ pub(crate) struct FitInput {
     pub(crate) width: i64,
     pub(crate) exact_override: bool,
     pub(crate) height: Option<i64>,
+    tick: Option<crate::layout::panel::TickConstraint>,
     pub(crate) padding: Option<crate::layout::Insets>,
     contrast_role: Option<bool>,
 }
@@ -82,6 +83,7 @@ pub(crate) fn measure(
         ..*theme
     };
     basis_theme.trial.height = None;
+    basis_theme.trial.tick = None;
     basis_theme.trial.size_trace = None;
     basis_theme.trial.padding = None;
     let basis = match super::request::measure_current(
@@ -141,6 +143,7 @@ pub(crate) fn measure(
             width,
             exact_override: appearance.exact_override,
             height: theme.trial.height,
+            tick: theme.trial.tick,
             padding: theme.trial.padding.cloned(),
             // These references identify deliberate appearance owners, never
             // equality inferred from equal current glyphs or preferred sizes.
@@ -738,6 +741,7 @@ pub(crate) fn uniform(
                 for (&index, member) in indices.iter().zip(&members) {
                     let mut request = member.request.clone();
                     trial.trial.height = member.input.height;
+                    trial.trial.tick = member.input.tick;
                     trial.trial.padding = member.input.padding.as_ref();
                     request.edit_instructions().fit = None;
                     if abbreviated

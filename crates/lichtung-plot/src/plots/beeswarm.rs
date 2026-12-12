@@ -539,7 +539,7 @@ pub(crate) fn measure(
         .axis_pair(crate::orchestrator::assignment::AxisPairScope::Pair)?
         .axes;
     let x = assigned[0].layout_ticks(
-        Vec::new(),
+        context.registered,
         &projection,
         crate::layout::AxisSide::Bottom,
         theme,
@@ -627,7 +627,7 @@ pub(crate) fn measure(
     let ticks =
         crate::data::source::collect_source(labels.iter().zip(&bands).map(|(label, band)| {
             let middle = f64::midpoint(band.0, band.1);
-            Ok(crate::layout::AxisTick::new(
+            Ok(crate::layout::DisplayTick::new(
                 (middle - panel.y0) / panel.height() * levels.len() as f64,
                 crate::data::source::copy_source_string(&label.label)?,
             ))
@@ -648,7 +648,7 @@ pub(crate) fn measure(
             source: x.source,
             numeric: x.numeric,
             temporal_context: x.temporal_context,
-            explicit_ticks: pair[0].exact_ticks()?.is_some(),
+            explicit_ticks: x.source == crate::layout::TickSource::EXACT,
             assigned_tick_width: None,
             assigned_cells: None,
         },

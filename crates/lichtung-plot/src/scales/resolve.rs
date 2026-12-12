@@ -1528,7 +1528,7 @@ fn validate_secondary_options_ticks(a: &AxisOptions, b: &AxisOptions) -> Result<
             "canvas secondary range group with mode='ticks' requires identical direction".into(),
         ));
     }
-    if a.exact_ticks != b.exact_ticks {
+    if a.exact_ticks != b.exact_ticks || a.inherited_ticks != b.inherited_ticks {
         return Err(Error::Data(
             "canvas secondary range group with mode='ticks' has incompatible exact tick sources"
                 .into(),

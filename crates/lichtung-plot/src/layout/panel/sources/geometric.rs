@@ -85,7 +85,7 @@ fn selected(
         NumericTickPlan::omitted(&positions.coordinates, &positions.operands, false, source)?
     };
     if let Some(plan) = plan {
-        if super::labels_fit(&plan.ticks, projection, side, theme)? {
+        if super::labels_fit(&plan, projection, side, theme)? {
             return Ok(Some(plan));
         }
     }

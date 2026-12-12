@@ -492,7 +492,8 @@ pub(crate) struct ComposedInputs {
         crate::coordinates::TickGeneration,
         crate::coordinates::CategoryLabelSelection,
         Option<Arc<NumericFormat>>,
-        Option<Vec<crate::coordinates::AxisTick>>,
+        Option<Vec<crate::layout::DisplayTick>>,
+        Option<Vec<crate::coordinates::time::TemporalExactTick>>,
     ),
     y_axis_spec: (
         Option<(f64, f64)>,
@@ -500,7 +501,8 @@ pub(crate) struct ComposedInputs {
         crate::coordinates::TickGeneration,
         crate::coordinates::CategoryLabelSelection,
         Option<Arc<NumericFormat>>,
-        Option<Vec<crate::coordinates::AxisTick>>,
+        Option<Vec<crate::layout::DisplayTick>>,
+        Option<Vec<crate::coordinates::time::TemporalExactTick>>,
     ),
     resolved_facet_x_range: Option<(f64, f64)>,
     global_hue_levels: Option<Vec<String>>,
@@ -1577,11 +1579,18 @@ pub(crate) fn merge_axis_options(
         dst.breaks.clone_from(&src.breaks);
         dst.patch.breaks = true;
     }
+    if src.patch.exact_ticks_clear
+        || src.exact_ticks.is_some()
+        || src.temporal_exact_ticks.is_some()
+        || src.inherited_ticks.is_some()
+    {
+        dst.inherited_ticks.clone_from(&src.inherited_ticks);
+    }
     if src.patch.exact_ticks_clear {
         dst.exact_ticks = None;
         dst.temporal_exact_ticks = None;
         dst.patch.exact_ticks_clear = true;
-    } else if src.exact_ticks.is_some() {
+    } else if src.exact_ticks.is_some() || src.inherited_ticks.is_some() {
         dst.exact_ticks.clone_from(&src.exact_ticks);
         dst.temporal_exact_ticks = None;
         dst.patch.exact_ticks_clear = false;

@@ -33,7 +33,7 @@ pub(super) fn generated_time(
 ) -> bool {
     let opts = axis.get_options();
     opts.visible
-        && opts.temporal_exact_ticks.is_none()
+        && !opts.has_display_ticks()
         && opts.exact_ticks.is_none()
         && registered
             .secondary_temporal
@@ -55,17 +55,27 @@ pub(crate) fn append_requirements(
     requirements: &mut Vec<PreparedTextRequirement>,
     stage: &mut crate::layout::kernel::PreparedStage<'_>,
 ) -> crate::Result<()> {
-    visit(registered, |text, style, owner, slot| {
+    visit(registered, |options, style, owner, slot| {
         let address = registered.scope.address.child(
             owner,
             u32::try_from(slot)
                 .map_err(|_| Error::Render("extra axis title index overflow".into()))?,
         )?;
+        if options.has_display_ticks() {
+            let tick = super::label_style(&registered.appearance, 0.78)?;
+            crate::layout::text::push_tick_labels(
+                requirements,
+                &address,
+                options.display_labels(),
+                (&tick).into(),
+                Some(stage),
+            )?;
+        }
         PreparedTextRequirement::push_authored(
             requirements,
             address,
             crate::layout::PreparedTextRole::AxisTitle,
-            Some(text),
+            visible(options.label.as_ref()),
             style,
             false,
             Some(stage),
@@ -80,9 +90,22 @@ pub(crate) fn minimum(
     request: &TextRequestContext<'_, '_>,
     mut spans: [f64; 2],
 ) -> crate::Result<[f64; 2]> {
-    visit(registered, |text, style, owner, _| {
+    visit(registered, |options, style, owner, _| {
+        let vertical = matches!(owner, AddressRole::AxisLeft | AddressRole::AxisRight);
+        let side = usize::from(vertical);
+        if options.has_display_ticks() {
+            let tick = super::label_style(&registered.appearance, 0.78)?;
+            spans[side] = spans[side].max(Axis::exact_minimum(
+                request,
+                options.display_labels(),
+                (&tick).into(),
+                side,
+            )?);
+        }
+        let Some(text) = visible(options.label.as_ref()) else {
+            return Ok(());
+        };
         if !default_literal(Some(text)) {
-            let vertical = matches!(owner, AddressRole::AxisLeft | AddressRole::AxisRight);
             let hard = Axis::title_span(request, text, text.appearance(style), vertical)?;
             let span = &mut spans[usize::from(vertical)];
             *span = span.max(hard);
@@ -108,7 +131,12 @@ pub(crate) fn minimum(
 
 fn visit(
     registered: &PlotRegistration<'_>,
-    mut visitor: impl FnMut(&Text, &TextTheme, AddressRole, usize) -> crate::Result<()>,
+    mut visitor: impl FnMut(
+        &crate::coordinates::AxisOptions,
+        &TextTheme,
+        AddressRole,
+        usize,
+    ) -> crate::Result<()>,
 ) -> crate::Result<()> {
     let source = registered.source;
     if source.secondary_axes_spec().is_empty() && source.floating_axes_spec().is_empty() {
@@ -117,8 +145,8 @@ fn visit(
     let path = registered.scope.panel_path();
     let facet = registered.scope.numeric_owner.original_facet.as_ref();
     let mut push = |options: &crate::coordinates::AxisOptions, owner, slot, time| {
-        if let Some(text) = visible(options.label.as_ref()).filter(|_| options.visible) {
-            visitor(text, &role(&registered.appearance, time)?, owner, slot)?;
+        if options.visible {
+            visitor(options, &role(&registered.appearance, time)?, owner, slot)?;
         }
         Ok::<_, Error>(())
     };

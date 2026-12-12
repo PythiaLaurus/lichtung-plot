@@ -1,6 +1,6 @@
 //! Ordered, bounded numeric sources, with geometric eligibility for default ticks.
 
-use super::{AxisSide, AxisTick, Projection};
+use super::{AxisSide, DisplayTick, Projection};
 use crate::layout::PhysicalTextAlignment;
 use crate::theme::FrameTheme;
 use crate::{coordinates::TickGeneration, Error};
@@ -68,7 +68,7 @@ impl TickSource {
 
 #[derive(Debug)]
 pub(crate) struct NumericTickPlan {
-    pub(crate) ticks: Vec<AxisTick>,
+    pub(crate) ticks: Vec<DisplayTick>,
     pub(crate) source: TickSource,
     pub(crate) numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
     pub(crate) temporal_context: Option<crate::Text>,
@@ -607,6 +607,17 @@ pub(crate) fn numeric_tick_plan(
 }
 
 impl NumericTickPlan {
+    fn generated_ticks(positions: &[f64], labels: &[String]) -> Result<Vec<DisplayTick>, Error> {
+        crate::data::source::collect_source(positions.iter().copied().zip(labels).map(
+            |(position, label)| {
+                Ok(DisplayTick::new(
+                    position,
+                    crate::data::source::copy_source_string(label)?,
+                ))
+            },
+        ))
+    }
+
     fn omitted(
         positions: &[f64],
         operands: &[crate::numeric::operand::Operand],
@@ -615,36 +626,20 @@ impl NumericTickPlan {
     ) -> Result<Option<Self>, Error> {
         let mut formatter = crate::numeric::power::certified::PowerFormatter::default();
         for precision in std::iter::once(0).chain(2..=17) {
-            let ticks =
-                crate::data::source::collect_source(positions.iter().copied().zip(operands).map(
-                    |(position, value)| {
-                        Ok(AxisTick::new(
-                            position,
-                            crate::numeric::profiles::format_operand(
-                                value,
-                                integral,
-                                precision,
-                                &mut formatter,
-                            )?,
-                        ))
-                    },
-                ))?;
-            let mut order = crate::data::source::collect_source((0..ticks.len()).map(Ok))?;
-            crate::data::source::sort_source_by(&mut order, |a, b| {
-                ticks[*a].label.cmp(&ticks[*b].label)
-            })?;
+            let labels = crate::data::source::collect_source(operands.iter().map(|value| {
+                crate::numeric::profiles::format_operand(value, integral, precision, &mut formatter)
+            }))?;
+            let mut order = crate::data::source::collect_source((0..labels.len()).map(Ok))?;
+            crate::data::source::sort_source_by(&mut order, |a, b| labels[*a].cmp(&labels[*b]))?;
             if order.windows(2).all(|pair| {
-                ticks[pair[0]].label != ticks[pair[1]].label
+                labels[pair[0]] != labels[pair[1]]
                     || operands[pair[0]].scientifically_equal(&operands[pair[1]])
             }) {
                 source.precision = Some(u8::try_from(precision).expect("bounded precision"));
+                let ticks = Self::generated_ticks(positions, &labels)?;
                 let set = crate::numeric::set::FormattedSet {
                     members: crate::data::source::collect_source(operands.iter().cloned().map(Ok))?,
-                    labels: crate::data::source::collect_source(
-                        ticks
-                            .iter()
-                            .map(|tick| crate::data::source::copy_source_string(&tick.label)),
-                    )?,
+                    labels,
                     precision: source.precision.expect("selected precision"),
                     ..crate::numeric::set::FormattedSet::default()
                 };
@@ -678,15 +673,7 @@ impl NumericTickPlan {
             return Ok(None);
         };
         source.precision = Some(set.precision);
-        let ticks =
-            crate::data::source::collect_source(positions.iter().copied().zip(&set.labels).map(
-                |(position, label)| {
-                    Ok(AxisTick::new(
-                        position,
-                        crate::data::source::copy_source_string(label)?,
-                    ))
-                },
-            ))?;
+        let ticks = Self::generated_ticks(positions, &set.labels)?;
         set.admit_explanation(
             theme,
             format
@@ -785,7 +772,7 @@ impl NumericTickPlan {
                     Self::omitted(&positions, &operands, integral, source)?
                 };
                 if let Some(plan) = plan {
-                    if labels_fit(&plan.ticks, projection, side, theme)? {
+                    if labels_fit(&plan, projection, side, theme)? {
                         return Ok(plan);
                     }
                 }
@@ -846,12 +833,12 @@ pub(crate) fn format_guide_label(value: f64, precision: usize) -> Result<String,
 }
 
 pub(super) fn labels_fit(
-    ticks: &[AxisTick],
+    plan: &NumericTickPlan,
     projection: &Projection,
     side: AxisSide,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<bool, Error> {
-    labels_fit_for_source(ticks, projection, side, theme, TickSource::EXACT)
+    labels_fit_for_source(&plan.ticks, projection, side, theme, plan.source)
 }
 
 #[expect(
@@ -859,7 +846,7 @@ pub(super) fn labels_fit(
     reason = "candidate sources use the same original-index eligibility, measured cell placement and protected group reduction as final axes"
 )]
 pub(crate) fn labels_fit_for_source(
-    ticks: &[AxisTick],
+    ticks: &[DisplayTick],
     projection: &Projection,
     side: AxisSide,
     theme: &crate::text::TextRequestContext<'_, '_>,
@@ -871,9 +858,7 @@ pub(crate) fn labels_fit_for_source(
         .and_then(|request| request.instructions().orientation.as_ref())
         .map(|orientation| &orientation.0)
     {
-        if ticks.iter().all(|tick| tick.label.is_empty())
-            || theme.tick_text_appearance(side).hidden()
-        {
+        if ticks.iter().all(DisplayTick::suppressed) || theme.tick_text_appearance(side).hidden() {
             return Ok(true);
         }
         for angle in angles {
@@ -900,7 +885,7 @@ pub(crate) fn labels_fit_for_source(
         ticks
             .iter()
             .enumerate()
-            .filter(|(_, tick)| !tick.label.is_empty())
+            .filter(|(_, tick)| !tick.suppressed())
             .map(|(index, _)| Ok(index)),
     )?;
     let visibility = appearance
@@ -913,7 +898,7 @@ pub(crate) fn labels_fit_for_source(
                 .admit_text(
                     appearance.theme.get_stack(),
                     appearance.theme.get_weight().into(),
-                    &ticks[index].label,
+                    ticks[index].label.required_source("generated tick label")?,
                     None,
                 )
                 .map_err(|error| {
@@ -925,18 +910,12 @@ pub(crate) fn labels_fit_for_source(
                 })?;
         }
     }
-    let allow = appearance.layout.is_some_and(|request| {
-        request.instructions().overlap == Some(crate::text::TextOverlap::Allow)
-            || request
-                .instructions()
-                .visibility
-                .as_ref()
-                .is_some_and(crate::text::TextVisibility::reduces)
-    });
+    let allow = super::cells::allows_overlap(appearance);
     let cells = match super::cells::assign(
         ticks,
         source,
         !allow,
+        None,
         None,
         &crate::coordinates::CategoryLabelSelection::all(),
         projection,
@@ -952,49 +931,24 @@ pub(crate) fn labels_fit_for_source(
     let mut selected_plans = Vec::new();
     crate::data::source::reserve_source(&mut selected_plans, eligible.len())?;
     for (index, (tick, cell)) in ticks.iter().zip(&cells).enumerate() {
-        if tick.label.is_empty() {
+        if tick.suppressed() {
             continue;
         }
         if visibility.is_some_and(|policy| !policy.includes(index, &eligible)) {
             continue;
         }
-        let (width, alignment, role) = match side {
-            AxisSide::Bottom => (
-                crate::layout::maximum_width_quanta(if allow {
-                    projection.panel_box().width()
-                } else {
-                    cell.capacity()
-                })
-                .map_err(Error::from)?,
-                PhysicalTextAlignment::Center,
-                "x-axis tick label",
-            ),
-            AxisSide::Left => (i64::MAX, PhysicalTextAlignment::End, "y-axis tick label"),
-        };
-        let measured = match side {
-            AxisSide::Bottom => crate::layout::text::request::measure_quanta(
-                theme,
-                &tick.label,
-                appearance,
-                width,
-                alignment,
-                role,
-                &crate::layout::fit::ROOT_SCOPE,
-            ),
-            AxisSide::Left => crate::layout::text::request::measure_height(
-                theme,
-                &tick.label,
-                appearance,
-                f64::from(u32::MAX),
-                cell.capacity(),
-                alignment,
-                role,
-                &crate::layout::fit::ROOT_SCOPE,
-            ),
-        };
-        let plan = match measured? {
-            crate::layout::fit::FitOutcome::Measured(plan) => plan,
-            crate::layout::fit::FitOutcome::Miss(_) => return Ok(false),
+        let plan = match tick.measure_label(
+            index,
+            *cell,
+            side,
+            projection.panel_box(),
+            f64::from(u32::MAX),
+            theme,
+            &crate::layout::fit::ROOT_SCOPE,
+        ) {
+            Ok(plan) => plan,
+            Err(crate::layout::fit::PlanError::Fit(_)) => return Ok(false),
+            Err(crate::layout::fit::PlanError::Fatal(error)) => return Err(error),
         };
         selected_plans.push(plan);
     }
@@ -1009,8 +963,7 @@ pub(crate) fn labels_fit_for_source(
     }
     let mut selected_plans = selected_plans.into_iter();
     for (index, (tick, cell)) in ticks.iter().zip(cells).enumerate() {
-        if tick.label.is_empty()
-            || visibility.is_some_and(|policy| !policy.includes(index, &eligible))
+        if tick.suppressed() || visibility.is_some_and(|policy| !policy.includes(index, &eligible))
         {
             continue;
         }

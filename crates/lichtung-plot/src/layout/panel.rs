@@ -32,6 +32,7 @@ mod projection;
 mod range_ticks;
 mod semantics;
 mod sources;
+mod ticks;
 mod titles;
 pub(crate) use semantics::{
     range_policies, AxisSemanticInputs, CoordinateLayoutInputs, RangePolicy, RangeProvenance,
@@ -43,7 +44,7 @@ pub(crate) use sources::{labels_fit_for_source, numeric_tick_plan, NumericTickPl
 
 pub(crate) use axis_frame_grid::AxisSystemPlan;
 pub(crate) use cells::category_label_span;
-pub(crate) use cells::LABEL_CLEARANCE;
+pub(crate) use cells::{TickConstraint, LABEL_CLEARANCE};
 pub(crate) use range_ticks::{anchored_auto_range, continuous_auto_range};
 
 /// User-configurable axis behavior.
@@ -54,7 +55,7 @@ pub(crate) struct AuthoredAxisSpec {
     /// Explicit visible temporal window (Date, Instant, or Duration).
     pub(crate) temporal_window: Option<crate::coordinates::time::TemporalWindow>,
     /// Exact numeric tick source, selected before any automatic text is measured.
-    pub(crate) exact_ticks: Option<Vec<AxisTick>>,
+    pub(crate) exact_ticks: Option<Vec<DisplayTick>>,
     /// Exact temporal tick source, validated in exact native integer precision.
     pub(crate) temporal_exact_ticks: Option<Vec<crate::coordinates::time::TemporalExactTick>>,
     /// Mismatched window endpoints recorded at setter time to surface cleanly on validate/prepare.
@@ -106,6 +107,77 @@ pub struct AxisTick<P = f64> {
     pub label: String,
 }
 
+impl<P> From<AxisTick<P>> for (P, crate::Text) {
+    fn from(tick: AxisTick<P>) -> Self {
+        (tick.position, crate::Text::new(tick.label))
+    }
+}
+
+/// The label travels with its position through every coordinate conversion.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DisplayTick<P = f64> {
+    pub(crate) position: P,
+    pub(crate) label: crate::Text,
+}
+
+impl<P> DisplayTick<P> {
+    pub(crate) fn new(position: P, label: impl Into<crate::Text>) -> Self {
+        Self {
+            position,
+            label: label.into(),
+        }
+    }
+
+    pub(crate) fn try_copy(&self) -> crate::Result<Self>
+    where
+        P: Clone,
+    {
+        Ok(Self::new(self.position.clone(), self.label.try_copy()?))
+    }
+
+    pub(crate) fn suppressed(&self) -> bool {
+        self.label.empty_tick()
+    }
+}
+
+impl AuthoredAxisSpec {
+    pub(crate) fn has_exact(&self) -> bool {
+        self.exact_ticks.is_some() || self.temporal_exact_ticks.is_some()
+    }
+
+    pub(crate) fn exact_labels(&self) -> impl Iterator<Item = &crate::Text> + Clone {
+        self.exact_ticks
+            .iter()
+            .flatten()
+            .map(|t| &t.label)
+            .chain(self.temporal_exact_ticks.iter().flatten().map(|t| &t.label))
+    }
+}
+
+impl crate::Text {
+    pub(crate) fn empty_tick(&self) -> bool {
+        matches!(self.parts(), [run @ crate::text::TextRun::Plain(_)] if run.get_source() == Some(""))
+    }
+
+    pub(crate) fn literal_tick(&self) -> bool {
+        self.is_provided()
+            && !self.needs_prose()
+            && self.get_style().is_none()
+            && self.get_layout().is_none()
+    }
+
+    pub(crate) fn recipe_tick(&self, role: &str) -> crate::Result<&str> {
+        let literal = self.required_source(role)?;
+        if !self.literal_tick() {
+            return Err(crate::Error::Data(
+                format!("{role}: a literal tick cannot represent a local text style or layout")
+                    .into(),
+            ));
+        }
+        Ok(literal)
+    }
+}
+
 /// One side of the plot panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AxisSide {
@@ -115,18 +187,13 @@ pub enum AxisSide {
     Left,
 }
 
-/// An axis: a label plus a list of `AxisTick`s to draw on it.
-///
-/// `ticks` is in data-space positions (which the `Projection`
-/// converts to pixel coordinates). Labels are rendered verbatim
-/// (no formatting), so callers can put numeric or categorical
-/// labels in the same vector.
+/// A title and the selected major and minor records in display space.
 #[derive(Debug, Clone)]
 pub struct Axis {
     /// Present axis title, including an explicitly authored empty line.
     pub label: Option<crate::Text>,
     /// Tick positions + labels in data space.
-    pub ticks: Vec<AxisTick>,
+    pub(crate) ticks: Vec<DisplayTick>,
     /// Computed minor tick positions and optional formatted labels in data space.
     pub(crate) minor_ticks: Vec<AxisTick>,
     pub(crate) minor_numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,

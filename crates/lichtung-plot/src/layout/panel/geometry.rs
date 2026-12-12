@@ -1,4 +1,4 @@
-use super::{Axis, AxisSide, AxisTick, Layout, NumericTickPlan, Projection, TickSource};
+use super::{Axis, AxisSide, DisplayTick, Layout, NumericTickPlan, Projection, TickSource};
 use crate::layout::PixelRect;
 use crate::Error;
 
@@ -46,7 +46,7 @@ impl Layout {
 pub(crate) fn layout_axis_ticks<'a>(
     exact: Option<crate::orchestrator::registration::ExactTicksRef<'_>>,
     generation: &crate::coordinates::TickGeneration,
-    supplied: Vec<AxisTick>,
+    supplied: Vec<DisplayTick>,
     projection: &Projection,
     side: AxisSide,
     theme: &crate::text::TextRequestContext<'_, '_>,
@@ -65,8 +65,8 @@ pub(crate) fn layout_axis_ticks<'a>(
         crate::render::backend::reserve_text_records(&mut retained, ticks.raw.len())?;
         for index in 0..ticks.raw.len() {
             let (position, source) = ticks.tick(index)?;
-            let label = crate::data::source::copy_source_string(source)?;
-            retained.push(AxisTick::new(position, label));
+            let label = source.try_copy()?;
+            retained.push(DisplayTick::new(position, label));
         }
         return Ok(NumericTickPlan {
             ticks: retained,

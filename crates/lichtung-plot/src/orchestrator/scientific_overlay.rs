@@ -23,7 +23,7 @@ use crate::font::canonical::OperationContext;
 use crate::layout::fit::PlanError;
 use crate::layout::interior::{measure_selected_interior, SelectedMarkPlan};
 use crate::layout::{
-    AddressRole, Axis, AxisTick, FacetCell, Layout, PanelPath, Projection, RangeProvenance,
+    AddressRole, Axis, DisplayTick, FacetCell, Layout, PanelPath, Projection, RangeProvenance,
     TickSource,
 };
 use crate::orchestrator::assignment::{
@@ -1472,7 +1472,7 @@ fn minimal_axis(source: &PlotDescription, registered: &PlotRegistration<'_>, sid
         .map(|c| {
             c.ticks
                 .iter()
-                .map(|t| AxisTick::new(t.position, t.label.clone()))
+                .map(|t| DisplayTick::new(t.position, t.label.clone()))
                 .collect()
         })
         .unwrap_or_default();

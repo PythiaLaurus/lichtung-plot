@@ -11,7 +11,7 @@ use crate::data::{
 use crate::input::{AxisValues, PlotInput};
 use crate::layers::{BarPointLayer, GuideSpec, PointLayer};
 use crate::layout::AuthoredAxisSpec;
-use crate::layout::AxisTick;
+use crate::layout::DisplayTick;
 use crate::render::backend::PointStyle;
 use crate::spec::{
     AxisScale, BarInput, BarSpacing, Bootstrap, CategoryOrder, ConfidenceIntervalAlgorithm,
@@ -1696,6 +1696,11 @@ impl PlotDescription {
                 authored(value, role)?;
             }
         }
+        for (axis, name) in payload.axes.iter().zip(["x-axis", "y-axis"]) {
+            for (index, label) in axis.exact_labels().enumerate() {
+                authored(label, &format!("{name} tick label {index}"))?;
+            }
+        }
         for (options, role) in payload
             .secondary_axes
             .iter()
@@ -1713,6 +1718,12 @@ impl PlotDescription {
                     .map(|(_, _, a)| (a, "panel axis title")),
             )
         {
+            for (index, label) in options.display_labels().enumerate() {
+                authored(
+                    label,
+                    &format!("{} tick label {index}", role.trim_end_matches(" title")),
+                )?;
+            }
             if let Some(text) = &options.label {
                 authored(text, role)?;
             }
@@ -2158,7 +2169,7 @@ impl PlotDescription {
         &self.payload.axes[0]
     }
 
-    pub(crate) fn explicit_x_ticks(&self) -> Option<&[AxisTick]> {
+    pub(crate) fn explicit_x_ticks(&self) -> Option<&[DisplayTick]> {
         self.payload.axes[0].exact_ticks.as_deref()
     }
 
@@ -2166,7 +2177,7 @@ impl PlotDescription {
         &self.payload.axes[1]
     }
 
-    pub(crate) fn explicit_y_ticks(&self) -> Option<&[AxisTick]> {
+    pub(crate) fn explicit_y_ticks(&self) -> Option<&[DisplayTick]> {
         self.payload.axes[1].exact_ticks.as_deref()
     }
 

@@ -370,6 +370,10 @@ pub(crate) fn horizontal_gutter_preference(
     } else {
         theme.axes.coordinate_chrome()
     };
+    let exact = registered
+        .map(|reg| crate::layout::Axis::exact_gutter(theme, reg, crate::layout::AxisSide::Left))
+        .transpose()?
+        .flatten();
     let mut label_width = 0.0_f64;
     let mut explanation_width = 0.0_f64;
     let mut include_label = |label: &str| -> Result<(), Error> {
@@ -386,7 +390,10 @@ pub(crate) fn horizontal_gutter_preference(
     };
     if let Some(axes) = registered
         .and_then(|registered| registered.axes.coordinate())
-        .filter(|_| crate::orchestrator::registration::axis_tick_labels_visible(registered, 1))
+        .filter(|_| {
+            exact.is_none()
+                && crate::orchestrator::registration::axis_tick_labels_visible(registered, 1)
+        })
     {
         let base = axes.axis(registered.expect("prepared axis occurrence").source, 1);
         if let Some(categories) = axes.categories(1) {
@@ -407,21 +414,6 @@ pub(crate) fn horizontal_gutter_preference(
                 }
                 include_label(&labels[index].label)?;
             }
-        } else if let Some(ticks) = &base
-            .authored()
-            .expect("coordinate authored intent")
-            .exact_ticks
-        {
-            let eligible = crate::data::source::collect_source((0..ticks.len()).map(Ok))?;
-            for (index, tick) in ticks.iter().enumerate() {
-                if !theme
-                    .tick_text_appearance(crate::layout::AxisSide::Left)
-                    .includes(index, &eligible)
-                {
-                    continue;
-                }
-                include_label(&tick.label)?;
-            }
         } else if let Some(probe) = base.numeric_probe(
             theme,
             registered
@@ -435,17 +427,8 @@ pub(crate) fn horizontal_gutter_preference(
             let policy = base
                 .authored()
                 .and_then(|spec| spec.time_generation.as_ref());
-            if let Some(exact) = base
-                .authored()
-                .and_then(|spec| spec.temporal_exact_ticks.as_deref())
-            {
-                for tick in exact {
-                    include_label(&tick.label)?;
-                }
-            } else {
-                for label in temporal.probe_labels(policy)? {
-                    include_label(&label)?;
-                }
+            for label in temporal.probe_labels(policy)? {
+                include_label(&label)?;
             }
         } else if !base.empty_numeric_source(
             registered.expect("prepared axis occurrence").raw_windows()[1]
@@ -499,8 +482,11 @@ pub(crate) fn horizontal_gutter_preference(
         }
     }
     let edge = theme.panel_edge_lengths()?;
-    let left = lengths
-        .y_tick_label_gap
+    let gap = match exact {
+        Some(span) => crate::theme::spacing::ExactLength::pixels(span)?,
+        None => lengths.y_tick_label_gap,
+    };
+    let left = gap
         .add_length(&lengths.y_title_tick_label_gap)
         .add_length(&lengths.y_title_edge_padding)
         .add_pixels(title_extent)?
@@ -641,14 +627,23 @@ pub(crate) fn plot_size(
     let bottom = if gutters[2] > 0.0 {
         gutters[2]
     } else {
-        crate::theme::AxisLengths::hard(
-            &lengths
+        let exact =
+            crate::layout::Axis::exact_gutter(theme, occurrence, crate::layout::AxisSide::Bottom)?;
+        let gap = match exact {
+            Some(span) => crate::theme::spacing::ExactLength::pixels(span)?,
+            None => lengths
                 .x_tick_label_gap
-                .add_length(&lengths.x_title_tick_label_gap)
-                .add_pixels(theme.typography.axes.tick_label.line_pitch_pixels())?
-                .add_pixels(title_extent)?
-                .add_length(&bottom_outward)
-                .add_length(&panel_edge.bottom),
+                .add_pixels(theme.typography.axes.tick_label.line_pitch_pixels())?,
+        };
+        crate::theme::AxisLengths::hard(
+            &gap.add_length(if exact == Some(0.) {
+                &lengths.x_title_without_tick_labels_gap
+            } else {
+                &lengths.x_title_tick_label_gap
+            })
+            .add_pixels(title_extent)?
+            .add_length(&bottom_outward)
+            .add_length(&panel_edge.bottom),
         )?
     };
     let height = root_dimension(theme.root_outer_height(&prose.height_with_body(

@@ -682,7 +682,7 @@ impl FeedbackRound {
             self.observe_count(axis.ticks.len())?;
             for tick in &axis.ticks {
                 self.observe_number(tick.position)?;
-                self.observe_string(&tick.label)?;
+                self.observe_authored_text(&tick.label)?;
             }
         }
         Ok(())

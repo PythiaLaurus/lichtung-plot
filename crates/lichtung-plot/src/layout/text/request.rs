@@ -406,6 +406,10 @@ pub(super) fn measure_current(
         plan.height()
     };
     let fits = miss.is_none()
+        && match theme.trial.tick {
+            Some(tick) => tick.fits(&plan)?,
+            None => true,
+        }
         && physical_width <= assigned as f64 / 1024.0
         && bounds
             .and_then(|bounds| bounds.width)

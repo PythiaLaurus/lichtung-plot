@@ -4,19 +4,13 @@ use crate::builder::PlotDescription;
 use crate::coordinates::scale::split_segment_by_breaks;
 use crate::coordinates::AxisScale;
 use crate::elements::{GuideGeometry, GuideSpec, InfiniteLineSpec, LineSpace};
-use crate::layout::{AxisTick, FacetCell, Projection};
+use crate::layout::{FacetCell, Projection};
 use crate::render::backend::{with_clip, Backend, FillStyle, LineStyle, Point2D};
 use crate::spec::{PlotKind, PlotRenderResult};
 use crate::{Color, Error};
 use num_bigint::BigInt;
 
 impl PlotDescription {
-    pub(crate) fn projected_explicit_x_ticks(&self) -> Result<Option<Vec<f64>>, Error> {
-        self.explicit_x_ticks()
-            .map(|ticks| projected_x_ticks(self, ticks))
-            .transpose()
-    }
-
     #[expect(
         clippy::too_many_lines,
         reason = "validates supplemental ticks, point layers, and all six guide geometry kinds together"
@@ -210,20 +204,6 @@ impl GuideSnapshot {
         root_height: f64,
     ) -> Result<Self, Error> {
         let projection = &result.layout.projection;
-        if chart.explicit_x_ticks().is_some() {
-            crate::layout::Axis::validate_ticks(
-                &result.layout.x_axis.ticks,
-                projection.x_range(),
-                "x-axis",
-            )?;
-        }
-        if chart.explicit_y_ticks().is_some() {
-            crate::layout::Axis::validate_ticks(
-                &result.layout.y_axis.ticks,
-                projection.y_range(),
-                "y-axis",
-            )?;
-        }
         let clip = projection.panel_box();
         let canonical_clip = crate::render::backend::validate_clip_region(clip)?.panel();
         let mut bands = Vec::new();
@@ -287,31 +267,6 @@ impl GuideSnapshot {
             Ok(())
         })
     }
-}
-
-fn projected_x_ticks(chart: &PlotDescription, ticks: &[AxisTick]) -> Result<Vec<f64>, Error> {
-    let forest_log10 =
-        chart.kind() == PlotKind::Forest && chart.axis_scale_spec() == AxisScale::Log10;
-    crate::data::source::collect_source(ticks.iter().enumerate().map(|(index, tick)| {
-        let position = if forest_log10 {
-            if tick.position <= 0.0 {
-                return Err(Error::Data(
-                    format!(
-                        "x-axis explicit tick {index} position must be strictly positive on a logarithmic scale; got {}",
-                        tick.position
-                    )
-                    .into(),
-                ));
-            }
-            crate::numeric::log10(tick.position)?
-        } else {
-            let _ = chart.x_axis_spec().scale.forward(tick.position).map_err(|e| {
-                Error::Data(format!("x-axis explicit tick {index}: {e}").into())
-            })?;
-            tick.position
-        };
-        Ok(position)
-    }))
 }
 
 type Segment = [(f64, f64); 2];

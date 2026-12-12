@@ -195,7 +195,10 @@ fn collect_axis(
                 merge_axis_options(&mut opts, edit);
             }
         }
-        if opts.temporal_exact_ticks.is_some() || opts.exact_ticks.is_some() {
+        if opts.temporal_exact_ticks.is_some()
+            || opts.exact_ticks.is_some()
+            || opts.inherited_ticks.is_some()
+        {
             return Ok(None);
         }
         opts.time_generation

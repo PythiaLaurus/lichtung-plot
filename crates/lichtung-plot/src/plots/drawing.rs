@@ -372,7 +372,13 @@ pub(crate) fn measure(
         if show_x {
             if let Some(cats) = &prepared.x_categories {
                 if let Some(prep) = context.registered.axes.categories(0) {
-                    layout.x_axis.ticks.clone_from(&prep.ticks);
+                    layout.x_axis.ticks =
+                        crate::data::source::collect_source(prep.ticks.iter().map(|tick| {
+                            Ok(crate::layout::DisplayTick::new(
+                                tick.position,
+                                crate::data::source::copy_source_string(&tick.label)?,
+                            ))
+                        }))?;
                 } else {
                     let key_entries: Vec<(&str, &crate::data::RawKey, Option<&str>, bool)> = cats
                         .iter()
@@ -392,13 +398,13 @@ pub(crate) fn measure(
                     let ticks: Vec<_> = display
                         .into_iter()
                         .enumerate()
-                        .map(|(i, label)| crate::coordinates::AxisTick::new(i as f64, label))
+                        .map(|(i, label)| crate::layout::DisplayTick::new(i as f64, label))
                         .collect();
                     layout.x_axis.ticks = ticks;
                 }
             } else {
                 let ticks = assigned[0].layout_ticks(
-                    Vec::new(),
+                    context.registered,
                     &layout.projection,
                     crate::layout::AxisSide::Bottom,
                     request,
@@ -407,7 +413,8 @@ pub(crate) fn measure(
                 )?;
                 layout.x_axis.ticks = ticks.ticks;
                 layout.x_axis.temporal_context = ticks.temporal_context;
-                if assigned[0].base.source.temporal.is_some() {
+                layout.x_axis.explicit_ticks = ticks.source == crate::layout::TickSource::EXACT;
+                if assigned[0].base.source.temporal.is_some() || layout.x_axis.explicit_ticks {
                     layout.x_axis.source = ticks.source;
                 }
             }
@@ -419,7 +426,13 @@ pub(crate) fn measure(
         if show_y {
             if let Some(cats) = &prepared.y_categories {
                 if let Some(prep) = context.registered.axes.categories(1) {
-                    layout.y_axis.ticks.clone_from(&prep.ticks);
+                    layout.y_axis.ticks =
+                        crate::data::source::collect_source(prep.ticks.iter().map(|tick| {
+                            Ok(crate::layout::DisplayTick::new(
+                                tick.position,
+                                crate::data::source::copy_source_string(&tick.label)?,
+                            ))
+                        }))?;
                 } else {
                     let key_entries: Vec<(&str, &crate::data::RawKey, Option<&str>, bool)> = cats
                         .iter()
@@ -439,13 +452,13 @@ pub(crate) fn measure(
                     let ticks: Vec<_> = display
                         .into_iter()
                         .enumerate()
-                        .map(|(i, label)| crate::coordinates::AxisTick::new(i as f64, label))
+                        .map(|(i, label)| crate::layout::DisplayTick::new(i as f64, label))
                         .collect();
                     layout.y_axis.ticks = ticks;
                 }
             } else {
                 let ticks = assigned[1].layout_ticks(
-                    Vec::new(),
+                    context.registered,
                     &layout.projection,
                     crate::layout::AxisSide::Left,
                     request,
@@ -454,7 +467,8 @@ pub(crate) fn measure(
                 )?;
                 layout.y_axis.ticks = ticks.ticks;
                 layout.y_axis.temporal_context = ticks.temporal_context;
-                if assigned[1].base.source.temporal.is_some() {
+                layout.y_axis.explicit_ticks = ticks.source == crate::layout::TickSource::EXACT;
+                if assigned[1].base.source.temporal.is_some() || layout.y_axis.explicit_ticks {
                     layout.y_axis.source = ticks.source;
                 }
             }

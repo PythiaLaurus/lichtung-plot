@@ -639,7 +639,6 @@ pub(crate) fn prepare_axes(
         base_seed: Some(DisplayExtent { lower, upper }),
         base_provenance: layout::RangeProvenance::Automatic,
         categories: None,
-        projected_exact_positions: None,
         temporal: None,
         label: std::sync::OnceLock::from(label),
     };
@@ -926,9 +925,9 @@ pub(crate) fn measure(
                     },
                     temporal_context: None,
                     ticks: crate::data::source::collect_source(ticks.ticks.iter().map(|tick| {
-                        Ok(layout::AxisTick {
+                        Ok(layout::DisplayTick {
                             position: tick.position,
-                            label: crate::data::source::copy_source_string(&tick.label)?,
+                            label: tick.label.try_copy()?,
                         })
                     }))?,
                     label: label

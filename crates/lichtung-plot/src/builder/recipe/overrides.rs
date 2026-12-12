@@ -7018,6 +7018,7 @@ fn encode_axis_options_portable(opts: &AxisOptions) -> Result<Value> {
         }
         t.insert("breaks", Value::from(arr));
     }
+    opts.require_recipe_ticks()?;
     if opts.patch.exact_ticks_clear {
         t.insert("exact_ticks", Value::from(false));
     } else if let Some(ticks) = &opts.exact_ticks {
@@ -7198,12 +7199,9 @@ fn decode_axis_options_portable(item: &Item) -> Result<AxisOptions> {
                 }
                 let temp_ticks = decoded
                     .into_iter()
-                    .map(
-                        |(position, label)| crate::coordinates::time::TemporalExactTick {
-                            position,
-                            label,
-                        },
-                    )
+                    .map(|(position, label)| {
+                        crate::coordinates::time::TemporalExactTick::new(position, label)
+                    })
                     .collect();
                 opts = opts.temporal_ticks(temp_ticks);
             }

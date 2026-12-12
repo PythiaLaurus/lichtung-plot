@@ -10,6 +10,7 @@ pub(crate) struct TextTrial<'a> {
     pub(crate) size_trace:
         Option<&'a std::sync::Arc<crate::layout::text::font_fit::stability::Stability>>,
     pub(crate) height: Option<i64>,
+    pub(crate) tick: Option<crate::layout::panel::TickConstraint>,
     pub(crate) padding: Option<&'a crate::layout::Insets>,
 }
 

@@ -11,7 +11,7 @@ use crate::alpha::{marks::ObservationAlpha, AlphaEncoding, AlphaTarget, AlphaUni
 use crate::Error;
 
 use crate::builder::PlotDescription;
-use crate::layout::{AxisTick, Layout, PhysicalTextAlignment, PixelRect, TextBlock};
+use crate::layout::{DisplayTick, Layout, PhysicalTextAlignment, PixelRect, TextBlock};
 use crate::render::backend::{
     with_clip, Backend, FillStyle, GradientStop, LineStyle, PlacedText, Point2D, TextAnchor,
 };
@@ -1387,13 +1387,13 @@ pub(crate) fn measure(
             crate::data::source::collect_source(levels[0].iter().enumerate().map(|(index, _)| {
                 let middle = f64::midpoint(column_edges[index], column_edges[index + 1]);
                 let x = (middle - panel.x0) / panel.width() * x_count as f64;
-                Ok(AxisTick::new(x, ""))
+                Ok(DisplayTick::new(x, ""))
             }))?;
         let y_ticks = crate::data::source::collect_source(y_labels.into_iter().enumerate().map(
             |(index, label)| {
                 let middle = f64::midpoint(row_edges[index], row_edges[index + 1]);
                 let y = (middle - panel.y0) / panel.height() * y_count as f64;
-                Ok(AxisTick::new(y, label))
+                Ok(DisplayTick::new(y, label))
             },
         ))?;
         let axes = context
@@ -1457,7 +1457,7 @@ pub(crate) fn measure(
             row_edges.windows(2).map(|edge| Ok((edge[1], edge[0]))),
         )?);
         for (tick, label) in layout.x_axis.ticks.iter_mut().zip(x_labels) {
-            tick.label = label;
+            tick.label = label.into();
         }
         Ok(layout)
     })()?;

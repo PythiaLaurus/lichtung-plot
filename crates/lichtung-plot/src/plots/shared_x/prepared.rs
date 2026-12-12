@@ -239,7 +239,7 @@ impl crate::orchestrator::registration::BaseAxisRef<'_> {
         numeric: crate::numeric::source::NumericBinding<'_>,
         axis_side: crate::layout::AxisSide,
     ) -> Result<Option<crate::numeric::set::FormattedSet>, Error> {
-        if self.exact_ticks()?.is_some()
+        if self.exact_ticks().is_some()
             || self.source.categories.is_some()
             || self.source.temporal.is_some()
         {
@@ -1316,7 +1316,7 @@ pub(crate) fn prepare_plot<'src>(
                     | PlotKind::StackedHorizontalBar
             ) {
                 for side in 0..2 {
-                    if let Some(ticks) = axes.axis(panel.source, side).exact_ticks()? {
+                    if let Some(ticks) = axes.axis(panel.source, side).exact_ticks() {
                         crate::layout::Axis::validate_exact_ticks(
                             &ticks,
                             axes.ranges()[side],
@@ -1672,24 +1672,24 @@ fn reconcile_facet_axis(
             axes: &'a PreparedAxesOwner,
             source: &'a crate::builder::PlotDescription,
             side: usize,
-        ) -> Result<(bool, Option<&'a crate::numeric::format::NumericFormat>), Error> {
-            Ok((
+        ) -> (bool, Option<&'a crate::numeric::format::NumericFormat>) {
+            let spec = axes
+                .axis(source, side)
+                .authored()
+                .expect("coordinate authored intent");
+            (
                 axes.logarithmic() && side == 0,
-                if axes.axis(source, side).exact_ticks()?.is_some() {
+                if spec.has_exact() {
                     None
                 } else {
-                    axes.axis(source, side)
-                        .authored()
-                        .expect("coordinate authored intent")
-                        .format
-                        .as_deref()
+                    spec.format.as_deref()
                 },
-            ))
+            )
         }
         for id in members {
             let panel = &retained[id.slot];
             let axes = panel.axes.as_ref().expect("prepared facet axes");
-            if presentation(axes, panel.source, side)? != presentation(first, first_source, side)? {
+            if presentation(axes, panel.source, side) != presentation(first, first_source, side) {
                 return Err(Error::Data(
                     "fixed facet numeric axes require identical numeric formats and operand contexts"
                         .into(),
@@ -2223,14 +2223,6 @@ fn prepare(
             }
         }
     }
-    let mut projected_exact_positions = [
-        if logarithmic {
-            chart.projected_explicit_x_ticks()?
-        } else {
-            None
-        },
-        None,
-    ];
     let mut prepared_categories = [None, None];
     for side in 0..2 {
         validate_range(ranges[side])?;
@@ -2340,7 +2332,7 @@ fn prepare(
             crate::layout::Axis::validate_exact_ticks(
                 &crate::orchestrator::registration::ExactTicksRef {
                     raw: exact,
-                    projected: projected_exact_positions[side].as_deref(),
+                    log10: logarithmic && side == 0,
                 },
                 ranges[side],
                 if side == 0 { "x-axis" } else { "y-axis" },
@@ -2364,7 +2356,6 @@ fn prepare(
                 base_seed: None,
                 base_provenance: provenance[side],
                 categories: None,
-                projected_exact_positions: None,
                 temporal: temporal_axes[side].cloned(),
                 label: std::sync::OnceLock::new(),
             }),
@@ -2392,7 +2383,6 @@ fn prepare(
         });
         source.base_provenance = provenance[side];
         source.categories = categories;
-        source.projected_exact_positions = projected_exact_positions[side].take();
     }
     Ok(axes)
 }

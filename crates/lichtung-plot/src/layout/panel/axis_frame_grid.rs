@@ -1,7 +1,9 @@
 use crate::Error;
 
 use super::sources::SourceKind;
-use super::{cells, AuthoredAxisSpec, Axis, AxisSide, AxisTick, Layout, Projection, TickSource};
+use super::{
+    cells, AuthoredAxisSpec, Axis, AxisSide, AxisTick, DisplayTick, Layout, Projection, TickSource,
+};
 use crate::layout::canvas::EdgeSpaceRequirements;
 use crate::layout::fit::{self, FitKind, FitScope, PlanError};
 use crate::layout::{PhysicalTextAlignment, ResolvedTextPlan};
@@ -41,6 +43,9 @@ impl AuthoredAxisSpec {
             }
             let first_kind = ticks[0].position.temporal_kind();
             for (index, tick) in ticks.iter().enumerate() {
+                crate::operation::check()?;
+                tick.label
+                    .validate_content(&format!("{axis} tick label {index}"))?;
                 if tick.position.temporal_kind() != first_kind {
                     return Err(Error::Data(
                         format!(
@@ -693,7 +698,7 @@ impl Axis {
     }
 
     pub(crate) fn validate_ticks(
-        ticks: &[AxisTick],
+        ticks: &[DisplayTick],
         range: (f64, f64),
         axis: &str,
     ) -> Result<(), Error> {
@@ -701,14 +706,14 @@ impl Axis {
     }
 
     fn validate_tick_source(
-        ticks: &[AxisTick],
+        ticks: &[DisplayTick],
         range: Option<(f64, f64)>,
         axis: &str,
     ) -> Result<(), Error> {
         Self::validate_exact_tick_source(
             &crate::orchestrator::registration::ExactTicksRef {
                 raw: ticks,
-                projected: None,
+                log10: false,
             },
             range,
             axis,
@@ -733,9 +738,11 @@ impl Axis {
                 format!("{axis} explicit numeric ticks must not be empty").into(),
             ));
         }
+        let mut previous = None;
         for index in 0..ticks.raw.len() {
+            crate::operation::check()?;
             let (position, label) = ticks.tick(index)?;
-            crate::text::validate_for(label, axis)?;
+            label.validate_content(&format!("{axis} tick label {index}"))?;
             if !position.is_finite() {
                 return Err(Error::Data(
                     format!("{axis} explicit tick {index} position must be finite; got {position}")
@@ -753,13 +760,57 @@ impl Axis {
                     ));
                 }
             }
-            if index > 0 && ticks.tick(index - 1)?.0 >= position {
+            if previous.is_some_and(|prev| prev >= position) {
                 return Err(Error::Data(
-                    format!("{axis} explicit tick positions must be strictly ascending").into(),
+                    format!("{axis} explicit tick positions must be strictly ascending at index {index}").into(),
                 ));
             }
+            previous = Some(position);
         }
         Ok(())
+    }
+
+    /// Secondary spine mapping has already resolved each position. Reuse
+    /// primary cell assignment, fitting and reduction in that pixel domain.
+    pub(crate) fn secondary_labels(
+        ticks: Vec<DisplayTick>,
+        side: AxisSide,
+        panel: crate::layout::PixelRect,
+        spine: f64,
+        sign: f64,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        scope: &FitScope,
+    ) -> Result<Vec<crate::render::backend::PlacedText>, PlanError> {
+        use crate::render::backend::PlacedText;
+        let projection =
+            Projection::new((panel.x0, panel.x1), (panel.y0, panel.y1), panel.as_tuple());
+        let mut axis = Layout::envelope(panel).x_axis;
+        axis.ticks = ticks;
+        axis.explicit_ticks = true;
+        axis.source = TickSource::EXACT;
+        let standard = super::CoordinateLayoutInputs::new(theme)?;
+        let plan = axis.measure(&projection, side, theme, &standard, scope)?;
+        let mut labels = Vec::new();
+        fit::reserve(&mut labels, plan.ticks.len(), "secondary tick text")?;
+        for tick in plan.ticks {
+            let Some((plan, placement)) = tick.label else {
+                continue;
+            };
+            let bounds = crate::layout::text::placement::footprint(placement, &plan)?;
+            let text = PlacedText { plan, placement };
+            let shift = |start: f64, low: f64, high: f64| {
+                if sign > 0. {
+                    spine + start - high - low
+                } else {
+                    spine - start
+                }
+            };
+            labels.push(match side {
+                AxisSide::Bottom => text.shifted(0., shift(panel.y0, bounds.y0, bounds.y1)),
+                AxisSide::Left => text.shifted(shift(panel.x0, bounds.x0, bounds.x1), 0.),
+            });
+        }
+        Ok(labels)
     }
 
     fn vertical_label_width(
@@ -809,7 +860,10 @@ impl Axis {
             .map(|orientation| &orientation.0)
         {
             if self.tick_labels_visible
-                && !self.ticks.is_empty()
+                && self.ticks.iter().any(|tick| {
+                    tick.label.get_layout().is_none()
+                        && (self.source == TickSource::SUPPLIED || !tick.suppressed())
+                })
                 && !theme.tick_text_appearance(side).hidden()
             {
                 let original = theme
@@ -827,7 +881,10 @@ impl Axis {
                     };
                     match self.measure(projection, side, &selected, standard, scope) {
                         Ok(mut plan) => {
-                            for tick in &mut plan.ticks {
+                            for (tick, source) in plan.ticks.iter_mut().zip(&self.ticks) {
+                                if source.label.get_layout().is_some() {
+                                    continue;
+                                }
                                 if let Some((text, _)) = &mut tick.label {
                                     *text = text.clone().with_request(Some(original));
                                 }
@@ -853,18 +910,45 @@ impl Axis {
         let categorical = self.source == TickSource::SUPPLIED;
         let tick_text = theme.tick_text_appearance(side);
         let visible = self.tick_labels_visible && !tick_text.hidden();
-        let allow = tick_text.layout.is_some_and(|request| {
-            request.instructions().overlap == Some(crate::text::TextOverlap::Allow)
-                || request
-                    .instructions()
-                    .visibility
-                    .as_ref()
-                    .is_some_and(crate::text::TextVisibility::reduces)
-        });
+        let allow = cells::allows_overlap(tick_text);
+        let eligible_labels = crate::data::source::collect_source(
+            self.category_labels
+                .indices(self.ticks.len())
+                .filter(|&index| categorical || !self.ticks[index].suppressed())
+                .map(Ok),
+        )?;
+        let label_indices = crate::data::source::collect_source(
+            eligible_labels
+                .iter()
+                .copied()
+                .filter(|&index| {
+                    visible
+                        && self.ticks[index]
+                            .label
+                            .tick_visible(tick_text, index, &eligible_labels)
+                })
+                .map(Ok),
+        )?;
+        // A label with its own reduction program is tested against the
+        // other painted views, not against every scientific neighbor.
+        let required = if self.source == TickSource::EXACT && !allow {
+            Some(crate::data::source::collect_source(
+                label_indices
+                    .iter()
+                    .copied()
+                    .filter(|&index| {
+                        !cells::allows_overlap(self.ticks[index].label.appearance(tick_text))
+                    })
+                    .map(Ok),
+            )?)
+        } else {
+            None
+        };
         let cells = cells::assign(
             &self.ticks,
             self.source,
             visible && !allow,
+            required.as_deref(),
             self.assigned_cells.as_deref(),
             &self.category_labels,
             projection,
@@ -914,74 +998,36 @@ impl Axis {
         let segment_end = AxisLengths::before(&tick_end, anchor)?;
         let mut ticks = Vec::new();
         fit::reserve(&mut ticks, self.ticks.len(), "frozen axis ticks")?;
-        let (_gap, title_gap, title_width, tick_role, title_role) = match side {
+        let (title_gap, title_width, tick_role, title_role) = match side {
             AxisSide::Bottom => (
-                &lengths.x_tick_label_gap,
                 &lengths.x_title_tick_label_gap,
                 panel.width(),
                 "x-axis tick label",
                 "x-axis title",
             ),
             AxisSide::Left => (
-                &lengths.y_tick_label_gap,
                 &lengths.y_title_tick_label_gap,
                 panel.height(),
                 "y-axis tick label",
                 "y-axis title",
             ),
         };
-        let eligible_labels = crate::data::source::collect_source(
-            self.category_labels
-                .indices(self.ticks.len())
-                .filter(|&index| categorical || !self.ticks[index].label.is_empty())
-                .map(Ok),
-        )?;
-        let label_indices = crate::data::source::collect_source(
-            eligible_labels
-                .iter()
-                .copied()
-                .filter(|&index| visible && tick_text.includes(index, &eligible_labels))
-                .map(Ok),
-        )?;
         let mut label_plans = fit::collect(
             "axis text group",
             label_indices.iter().map(|&index| {
-                let (width, alignment) = match side {
-                    AxisSide::Bottom => (
-                        if allow {
-                            panel.width()
-                        } else {
-                            cells[index].capacity()
-                        },
-                        PhysicalTextAlignment::Center,
-                    ),
-                    AxisSide::Left => (vertical_width, PhysicalTextAlignment::End),
-                };
-                fit::measured(match side {
-                    AxisSide::Bottom => fit::text(
-                        theme,
-                        &self.ticks[index].label,
-                        tick_text,
-                        width,
-                        alignment,
-                        tick_role,
-                        scope,
-                    ),
-                    AxisSide::Left => crate::layout::text::request::measure_height(
-                        theme,
-                        &self.ticks[index].label,
-                        tick_text,
-                        width,
-                        cells[index].capacity(),
-                        alignment,
-                        tick_role,
-                        scope,
-                    ),
-                })
+                self.ticks[index].measure_label(
+                    index,
+                    cells[index],
+                    side,
+                    panel,
+                    vertical_width,
+                    theme,
+                    scope,
+                )
             }),
         )?;
         crate::layout::text::font_fit::uniform(theme, &mut label_plans, scope)?;
-        let mut label_plans = label_indices.iter().zip(label_plans);
+        let mut label_plans = label_indices.iter().zip(label_plans).peekable();
         for (index, (tick, cell)) in self.ticks.iter().zip(cells).enumerate() {
             let segment = match side {
                 AxisSide::Bottom => [
@@ -993,19 +1039,18 @@ impl Axis {
                     Point2D::new(segment_end, cell.center),
                 ],
             };
-            let label = if !visible
-                || !self.category_labels.includes(index, self.ticks.len())
-                || (!categorical && tick.label.is_empty())
-                || tick_text
-                    .layout
-                    .and_then(|request| request.instructions().visibility.as_ref())
-                    .is_some_and(|visibility| !visibility.includes(index, &eligible_labels))
-            {
+            let label = if label_plans.peek().is_none_or(|(next, _)| **next != index) {
                 None
             } else {
-                let (_, mut plan) = label_plans.next().ok_or_else(|| {
-                    crate::Error::Render("axis text group lost a selected member".into())
-                })?;
+                let (_, mut plan) = label_plans.next().expect("selected tick");
+                if let Some(layout) = tick.label.get_layout() {
+                    if matches!(
+                        layout.get_orientation().map(|o| &o.0),
+                        Some(crate::text::orientation::Orientation::Automatic(_))
+                    ) {
+                        plan = plan.with_request(Some(layout));
+                    }
+                }
                 let selected_lengths = standard
                     .axes
                     .get_spacing()
@@ -1029,11 +1074,11 @@ impl Axis {
                     scope.failure(
                         FitKind::Tick,
                         format!(
-                            "{tick_role} ink or logical extent exceeds its assigned cell clearance"
+                            "{tick_role} {index} ink or logical extent exceeds its assigned cell clearance"
                         ),
                     )
                 })?;
-                if !allow {
+                if !allow && !cells::allows_overlap(tick.label.appearance(tick_text)) {
                     let bounds = crate::layout::text::placement::footprint(placement, &plan)?;
                     let region = match side {
                         AxisSide::Bottom => crate::layout::PixelRect::new(
@@ -1115,9 +1160,32 @@ impl Axis {
                 placement: *placement,
             })
         }))?;
-        crate::layout::text::visibility::require_distinct(&mut views, scope)?;
+        if self.ticks.iter().any(|t| {
+            t.label
+                .get_layout()
+                .and_then(crate::text::TextLayout::get_visibility)
+                .is_some()
+        }) {
+            crate::layout::text::visibility::apply(
+                &mut views,
+                &indices,
+                match side {
+                    AxisSide::Bottom => {
+                        crate::layout::PixelRect::new(panel.x0, panel.x1, -f64::MAX, f64::MAX)
+                    }
+                    AxisSide::Left => {
+                        crate::layout::PixelRect::new(-f64::MAX, f64::MAX, panel.y0, panel.y1)
+                    }
+                },
+                side == AxisSide::Left,
+                scope,
+            )?;
+        } else {
+            crate::layout::text::visibility::require_distinct(&mut views, scope)?;
+        }
         for (&index, view) in indices.iter().zip(views) {
-            ticks[index].label = Some((view.plan, view.placement));
+            ticks[index].label =
+                (!view.plan.lines.is_empty()).then_some((view.plan, view.placement));
         }
         let mut labels_present = false;
         let mut label_extent = ExactLength::pixels(0.0)?;

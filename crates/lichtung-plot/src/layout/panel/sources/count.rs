@@ -186,7 +186,7 @@ pub(crate) fn plan(
         NumericTickPlan::omitted(&positions.coordinates, &operands, false, source)?
     };
     if let Some(selected) = selected {
-        if super::labels_fit(&selected.ticks, projection, side, theme)? {
+        if super::labels_fit(&selected, projection, side, theme)? {
             return Ok(selected);
         }
     }

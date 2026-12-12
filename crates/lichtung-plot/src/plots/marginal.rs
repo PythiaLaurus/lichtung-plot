@@ -741,7 +741,7 @@ pub(crate) fn measure(
     let ticks = [layout::AxisSide::Bottom, layout::AxisSide::Left].map(|side| {
         let index = usize::from(side == layout::AxisSide::Left);
         assigned[index].layout_ticks(
-            Vec::new(),
+            context.registered,
             &projection,
             side,
             theme,
@@ -768,7 +768,7 @@ pub(crate) fn measure(
         minor_numeric: None,
         tick_labels_visible: true,
         category_labels: spec.category_labels.clone(),
-        explicit_ticks: spec.exact_ticks.is_some(),
+        explicit_ticks: ticks.source == layout::TickSource::EXACT,
         assigned_tick_width: None,
         assigned_cells: None,
         source: ticks.source,
@@ -1136,7 +1136,6 @@ pub(crate) fn prepare(
         base_seed: Some(range),
         base_provenance,
         categories: None,
-        projected_exact_positions: None,
         temporal: None,
         label,
     };

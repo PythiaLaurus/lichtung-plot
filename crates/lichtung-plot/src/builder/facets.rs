@@ -232,6 +232,7 @@ impl ComposedInputs {
                 || provenance[side] != other.1
                 || axis.generation != other.2
                 || !same_values(axis.exact_ticks.as_deref(), other.5.as_deref())
+                || !same_values(axis.temporal_exact_ticks.as_deref(), other.6.as_deref())
             {
                 return false;
             }
@@ -316,6 +317,7 @@ impl ComposedInputs {
                 crate::coordinates::CategoryLabelSelection::all(),
                 None,
                 None,
+                None,
             )
         });
         for (side, (target, axis)) in axes.iter_mut().zip(&source.payload.axes).enumerate() {
@@ -324,17 +326,24 @@ impl ComposedInputs {
             target.2.clone_from(&axis.generation);
             target.3.clone_from(&axis.category_labels);
             target.4.clone_from(&axis.format);
-            if let Some(ticks) = &axis.exact_ticks {
-                let mut retained = Vec::new();
-                crate::render::backend::reserve_text_records(&mut retained, ticks.len())?;
-                for tick in ticks {
-                    retained.push(crate::coordinates::AxisTick {
-                        position: tick.position,
-                        label: copy(&tick.label)?,
-                    });
-                }
-                target.5 = Some(retained);
-            }
+            target.5 = axis
+                .exact_ticks
+                .as_ref()
+                .map(|ticks| {
+                    crate::data::source::collect_source(
+                        ticks.iter().map(crate::layout::DisplayTick::try_copy),
+                    )
+                })
+                .transpose()?;
+            target.6 = axis
+                .temporal_exact_ticks
+                .as_ref()
+                .map(|ticks| {
+                    crate::data::source::collect_source(
+                        ticks.iter().map(crate::layout::DisplayTick::try_copy),
+                    )
+                })
+                .transpose()?;
         }
         let mut levels = [None, None, None];
         for (target, source) in levels.iter_mut().zip([

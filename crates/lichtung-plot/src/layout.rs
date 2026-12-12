@@ -38,7 +38,6 @@ pub(crate) use panel::category_label_span;
 pub(crate) use panel::fixed_interval_is_empty;
 pub(crate) use panel::format_guide_label;
 pub(crate) use panel::layout_axis_ticks;
-pub(crate) use panel::AxisTick;
 pub(crate) use panel::NumericTickPlan;
 pub(crate) use panel::TickSource;
 pub(crate) use panel::LABEL_CLEARANCE;
@@ -49,6 +48,7 @@ pub(crate) use panel::{
 pub(crate) use panel::{
     AuthoredAxisSpec, Axis, AxisSide, AxisSystemPlan, Layout, Projection, RawWindow,
 };
+pub(crate) use panel::{AxisTick, DisplayTick};
 pub(crate) use root_geometry::{dpi_to_pixels_per_meter, RootSize};
 pub use root_geometry::{PhysicalSize, SizeUnit};
 #[allow(unused_imports)]

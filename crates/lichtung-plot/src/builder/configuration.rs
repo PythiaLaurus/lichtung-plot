@@ -2,7 +2,7 @@ use super::Plot;
 use crate::formatting::{Labels, NumericTarget};
 use crate::input::PlotInput;
 use crate::layers::{BarPointLayer, GuideSpec, PointLayer};
-use crate::layout::AxisTick;
+use crate::layout::DisplayTick;
 use crate::spec::{
     AxisScale, BarSpacing, CategoryOrder, HeatmapLayout, HeatmapNullRowAnnotation, HistogramBins,
     HistogramComposite, HistogramStat, InteractionStyle, LegendPolicy, LinePathStyle,
@@ -544,7 +544,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     #[must_use]
     pub fn x_ticks<P: Into<crate::coordinates::AxisValue>>(
         mut self,
-        ticks: Vec<AxisTick<P>>,
+        ticks: Vec<impl Into<(P, crate::Text)>>,
     ) -> Self
     where
         K: crate::kind::NumericX,
@@ -557,7 +557,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     #[must_use]
     pub fn y_ticks<P: Into<crate::coordinates::AxisValue>>(
         mut self,
-        ticks: Vec<AxisTick<P>>,
+        ticks: Vec<impl Into<(P, crate::Text)>>,
     ) -> Self
     where
         K: crate::kind::NumericY,
@@ -1960,14 +1960,15 @@ fn set_axis_limits(
 
 fn set_axis_ticks<P: Into<crate::coordinates::AxisValue>>(
     axis: &mut crate::layout::AuthoredAxisSpec,
-    ticks: Vec<AxisTick<P>>,
+    ticks: Vec<impl Into<(P, crate::Text)>>,
 ) {
     use crate::coordinates::{time::TemporalExactTick, AxisValue};
     axis.exact_ticks = None;
     axis.temporal_exact_ticks = None;
-    let converted: Vec<(AxisValue, String)> = ticks
+    let converted: Vec<(AxisValue, crate::Text)> = ticks
         .into_iter()
-        .map(|tick| (tick.position.into(), tick.label))
+        .map(Into::into)
+        .map(|(position, label)| (position.into(), label))
         .collect();
     if converted.is_empty() {
         // Keep empty numeric slice so Vec::<AxisTick>::new() fails validation with empty-ticks error.
@@ -1981,7 +1982,7 @@ fn set_axis_ticks<P: Into<crate::coordinates::AxisValue>>(
         axis.exact_ticks = Some(
             converted
                 .into_iter()
-                .map(|(pos, label)| AxisTick::new(pos.as_numeric().expect("numeric"), label))
+                .map(|(pos, label)| DisplayTick::new(pos.as_numeric().expect("numeric"), label))
                 .collect(),
         );
     } else {

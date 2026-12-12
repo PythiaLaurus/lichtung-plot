@@ -994,8 +994,9 @@ impl CoordinateExtrasSnapshot {
             let generated_time = titles::generated_time(registered, &eff_sec, axis_index);
             let measured_stack = generated_time
                 || (opts.visible
-                    && titles::visible(opts.label.as_ref()).is_some()
-                    && !titles::default_literal(opts.label.as_ref()));
+                    && (opts.has_display_ticks()
+                        || (titles::visible(opts.label.as_ref()).is_some()
+                            && !titles::default_literal(opts.label.as_ref()))));
             if measured_stack {
                 let primary_extent = match sec.side() {
                     AxisSide::Left => primary.left,
@@ -1023,8 +1024,8 @@ impl CoordinateExtrasSnapshot {
                 &mut snap,
             )?;
             offsets[slot] += stride;
-            // Only generated temporal ticks participate in the measured
-            // stack. A rich title must not change exact endpoint geometry.
+            // Authored display ticks and generated time ticks already have
+            // assigned cells. Clamp only the legacy free-positioned labels.
             for text in &mut snap.texts[start..reserve_from] {
                 clamp_placed_text(text, safe_root);
             }
@@ -1636,7 +1637,9 @@ fn generate_major_ticks_for_axis(
                     };
                     if !breaks.iter().any(|b| b.contains_open(raw_pos)) {
                         pos.push(raw_pos);
-                        labs.push(tick.label);
+                        labs.push(crate::data::source::copy_source_string(
+                            tick.label.required_source("generated tick")?,
+                        )?);
                     }
                 }
                 return Ok((pos, labs, plan.numeric));
@@ -2182,6 +2185,27 @@ fn emit_secondary_axis(
         }
     }
 
+    if let Some(ticks) = &opts.inherited_ticks {
+        crate::layout::Axis::validate_ticks(ticks, sec_range, &ctx_name)?;
+    }
+    let temporal_axis: Option<&crate::coordinates::time::PreparedTemporalAxis> =
+        if matches!(sec.kind(), SecondaryAxisKind::Independent) {
+            registered.secondary_temporal.get(&sec_axis_ref)
+        } else {
+            None
+        };
+    let authored = if let Some(ticks) = &opts.inherited_ticks {
+        Some(crate::data::source::collect_source(
+            ticks.iter().map(crate::layout::DisplayTick::try_copy),
+        )?)
+    } else if let Some(exact) = opts.temporal_exact_ticks.as_deref() {
+        let temp = temporal_axis.ok_or_else(|| {
+            Error::Data(format!("{ctx_name}: exact temporal ticks require a temporal axis").into())
+        })?;
+        Some(temp.validate_exact_ticks(exact, temp.effective_bounds(sec_range), &ctx_name)?)
+    } else {
+        None
+    };
     // Hidden secondary axes retain full validation above, but emit no geometry.
     if !opts.visible {
         return Ok((0., snap.texts.len()));
@@ -2309,12 +2333,6 @@ fn emit_secondary_axis(
             (y1 - y0).abs()
         }
     });
-    let temporal_axis: Option<&crate::coordinates::time::PreparedTemporalAxis> =
-        if matches!(sec.kind(), SecondaryAxisKind::Independent) {
-            registered.secondary_temporal.get(&sec_axis_ref)
-        } else {
-            None
-        };
     if temporal_axis.is_none()
         && opts
             .time_generation
@@ -2362,7 +2380,7 @@ fn emit_secondary_axis(
             let Some(coord) = map_sec_to_pixel(tick.position) else {
                 continue;
             };
-            if tick.label.is_empty() {
+            if tick.suppressed() {
                 continue;
             }
             let coord = edge_lo + (coord - edge_lo) * (span / (edge_hi - edge_lo));
@@ -2374,7 +2392,7 @@ fn emit_secondary_axis(
             };
             let plan = fit::measured(fit::text(
                 request,
-                &tick.label,
+                tick.label.required_source(&ctx_name)?,
                 style,
                 if horiz { span } else { x1 - x0 },
                 align,
@@ -2394,12 +2412,49 @@ fn emit_secondary_axis(
         }
         Ok(placed)
     };
+    let measured_ticks = authored.is_some() || generated_time;
     let (positions, labels, major_numeric, temporal_context): (
         Vec<f64>,
         Vec<String>,
         Option<Arc<FormattedSet>>,
         Option<crate::Text>,
-    ) = if let Some(exact) = &opts.exact_ticks {
+    ) = if let Some(mut ticks) = authored {
+        let positions =
+            crate::data::source::collect_source(ticks.iter().map(|tick| Ok(tick.position)))?;
+        for (index, tick) in ticks.iter_mut().enumerate() {
+            let coord = map_sec_to_pixel(tick.position).ok_or_else(|| {
+                Error::Data(format!("{ctx_name}: exact tick {index} cannot be projected").into())
+            })?;
+            let (start, end, _, _) = major_tick(coord);
+            snap.unclipped_lines
+                .push((vec![start, end], spine_style.clone()));
+            tick.position = coord;
+        }
+        let mut local = request.theme.clone();
+        local.typography.axes.tick_label = label_style(theme, 0.78)?;
+        local.text_layouts.ticks = [None, None];
+        let local_request = TextRequestContext {
+            theme: &local,
+            ..*request
+        };
+        let side = if horiz {
+            crate::layout::AxisSide::Bottom
+        } else {
+            crate::layout::AxisSide::Left
+        };
+        let labels = crate::layout::Axis::secondary_labels(
+            ticks,
+            side,
+            projection.panel_box(),
+            spine_pos,
+            sign,
+            &local_request,
+            scope,
+        )?;
+        crate::render::backend::reserve_text_records(&mut snap.texts, labels.len())?;
+        snap.texts.extend(labels);
+        (positions, Vec::new(), None, None)
+    } else if let Some(exact) = &opts.exact_ticks {
         (
             exact.iter().map(|t| t.position).collect(),
             exact.iter().map(|t| t.label.clone()).collect(),
@@ -2407,40 +2462,30 @@ fn emit_secondary_axis(
             None,
         )
     } else if let Some(temp) = &temporal_axis {
-        let bounds = temp.effective_bounds(sec_range);
-        let generated = if let Some(exact_t) = opts.temporal_exact_ticks.as_deref() {
-            crate::coordinates::time::GeneratedTemporalTicks {
-                ticks: temp.validate_exact_ticks(exact_t, bounds, &ctx_name)?,
-                context_note: None,
+        let generated = temp.generate_ticks(
+            sec_axis_ref.clone(),
+            binding,
+            eff_span,
+            sec_range,
+            opts.time_generation.as_ref(),
+            |candidate| match place_time(candidate, eff_span) {
+                Ok(_) => Ok(true),
+                Err(fit::PlanError::Fit(_)) => Ok(false),
+                Err(fit::PlanError::Fatal(error)) => Err(error),
+            },
+        )?;
+        snap.texts
+            .extend(place_time(&generated, edge_hi - edge_lo).map_err(fit::PlanError::into_error)?);
+        for tick in &generated.ticks {
+            if let Some(coord) = map_sec_to_pixel(tick.position) {
+                let (start, end, _, _) = major_tick(coord);
+                snap.unclipped_lines
+                    .push((vec![start, end], spine_style.clone()));
             }
-        } else {
-            temp.generate_ticks(
-                sec_axis_ref.clone(),
-                binding,
-                eff_span,
-                sec_range,
-                opts.time_generation.as_ref(),
-                |candidate| match place_time(candidate, eff_span) {
-                    Ok(_) => Ok(true),
-                    Err(fit::PlanError::Fit(_)) => Ok(false),
-                    Err(fit::PlanError::Fatal(error)) => Err(error),
-                },
-            )?
-        };
-        if generated_time {
-            snap.texts.extend(
-                place_time(&generated, edge_hi - edge_lo).map_err(fit::PlanError::into_error)?,
-            );
-        } else {
-            generated.admit(
-                request,
-                (&theme.typography.axes.tick_label).into(),
-                &ctx_name,
-            )?;
         }
         (
             generated.ticks.iter().map(|t| t.position).collect(),
-            generated.ticks.into_iter().map(|t| t.label).collect(),
+            Vec::new(),
             None,
             generated.context_note,
         )
@@ -2473,9 +2518,7 @@ fn emit_secondary_axis(
         let (p0, p1, lbl_pt, anchor) = major_tick(coord);
         snap.unclipped_lines
             .push((vec![p0, p1], spine_style.clone()));
-        if generated_time {
-            continue;
-        }
+
         if let Some(mut placed) =
             plan_label(request, theme, scope, label, 0.78, lbl_pt, anchor, 0.0)?
         {
@@ -2571,15 +2614,15 @@ fn emit_secondary_axis(
     let title = titles::visible(opts.label.as_ref());
     let explanation = snap.axis_explanation(major_numeric.as_ref())?;
     let minor_explanation = snap.axis_explanation(minor_numeric.as_ref())?;
-    if !generated_time && title.is_none() && explanation.is_none() && minor_explanation.is_none() {
+    if !measured_ticks && title.is_none() && explanation.is_none() && minor_explanation.is_none() {
         return Ok((SECONDARY_AXIS_STRIDE_PX, snap.texts.len()));
     }
-    let reserve_from = if generated_time {
+    let reserve_from = if measured_ticks {
         first_tick
     } else {
         snap.texts.len()
     };
-    let literal = !generated_time
+    let literal = !measured_ticks
         && titles::default_literal(title)
         && explanation.is_none()
         && minor_explanation.is_none();

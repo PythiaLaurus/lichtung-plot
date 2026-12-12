@@ -498,6 +498,8 @@ pub struct AxisOptions {
     pub breaks: Vec<AxisInterval>,
     /// Optional explicit numeric tick positions and labels.
     pub exact_ticks: Option<Vec<AxisTick>>,
+    // An overlaid primary can carry declarations the public string field cannot represent.
+    pub(crate) inherited_ticks: Option<Vec<crate::layout::DisplayTick>>,
     /// Automatic numeric tick generation policy.
     pub generation: TickGeneration,
     /// Optional numeric tick formatter (shared with `NumericTarget::secondary_tick` / `floating_tick`).
@@ -527,6 +529,7 @@ impl Default for AxisOptions {
             reversed: false,
             breaks: Vec::new(),
             exact_ticks: None,
+            inherited_ticks: None,
             generation: TickGeneration::automatic(),
             format: None,
             minor_ticks: MinorTicks::none(),
@@ -648,7 +651,7 @@ impl AxisOptions {
                 .into_iter()
                 .map(|t| crate::coordinates::time::TemporalExactTick {
                     position: t.position,
-                    label: t.label,
+                    label: t.label.into(),
                 })
                 .collect();
             Ok(self.temporal_ticks(temp))
@@ -684,6 +687,7 @@ impl AxisOptions {
     pub fn ticks(mut self, ticks: Vec<AxisTick>) -> Self {
         self.exact_ticks = Some(ticks);
         self.temporal_exact_ticks = None;
+        self.inherited_ticks = None;
         self.patch.exact_ticks_clear = false;
         self
     }
@@ -695,6 +699,7 @@ impl AxisOptions {
     ) -> Self {
         self.temporal_exact_ticks = Some(ticks);
         self.exact_ticks = None;
+        self.inherited_ticks = None;
         self.patch.exact_ticks_clear = false;
         self
     }
@@ -704,6 +709,7 @@ impl AxisOptions {
     pub fn clear_ticks(mut self) -> Self {
         self.exact_ticks = None;
         self.temporal_exact_ticks = None;
+        self.inherited_ticks = None;
         self.patch.exact_ticks_clear = true;
         self
     }
@@ -788,6 +794,7 @@ impl AxisOptions {
     pub(crate) fn has_numeric_only_fields(&self) -> bool {
         self.window.is_some()
             || self.exact_ticks.is_some()
+            || self.inherited_ticks.is_some()
             || self.format.is_some()
             || self.patch.format_clear
             || self.scale.is_nonlinear()
@@ -796,6 +803,25 @@ impl AxisOptions {
             || self.patch.generation
             || !self.breaks.is_empty()
             || self.patch.breaks
+    }
+
+    pub(crate) fn has_display_ticks(&self) -> bool {
+        self.inherited_ticks.is_some() || self.temporal_exact_ticks.is_some()
+    }
+
+    pub(crate) fn display_labels(&self) -> impl Iterator<Item = &Text> + Clone {
+        self.inherited_ticks
+            .iter()
+            .flatten()
+            .map(|t| &t.label)
+            .chain(self.temporal_exact_ticks.iter().flatten().map(|t| &t.label))
+    }
+
+    pub(crate) fn require_recipe_ticks(&self) -> Result<()> {
+        for (index, label) in self.display_labels().enumerate() {
+            label.recipe_tick(&format!("axis.exact_ticks[{index}]"))?;
+        }
+        Ok(())
     }
 
     /// Build full [`AxisOptions`] inheriting from an authored primary axis specification.
@@ -829,7 +855,22 @@ impl AxisOptions {
             opts = opts.breaks(spec.breaks.iter().copied())?;
         }
         if let Some(ticks) = &spec.exact_ticks {
-            opts = opts.ticks(ticks.clone());
+            if ticks.iter().all(|tick| tick.label.literal_tick()) {
+                opts = opts.ticks(crate::data::source::collect_source(ticks.iter().map(
+                    |t| {
+                        Ok(AxisTick::new(
+                            t.position,
+                            crate::data::source::copy_source_string(
+                                t.label.required_source("inherited tick")?,
+                            )?,
+                        ))
+                    },
+                ))?);
+            } else {
+                opts.inherited_ticks = Some(crate::data::source::collect_source(
+                    ticks.iter().map(crate::layout::DisplayTick::try_copy),
+                )?);
+            }
         }
         if !spec.generation.is_automatic() {
             opts = opts.generation(spec.generation.clone());
@@ -877,6 +918,14 @@ impl AxisOptions {
             dst.exact_ticks = None;
             dst.temporal_exact_ticks = None;
         } else if let Some(ticks) = &self.exact_ticks {
+            dst.exact_ticks = Some(
+                ticks
+                    .iter()
+                    .map(|t| crate::layout::DisplayTick::new(t.position, t.label.clone()))
+                    .collect(),
+            );
+            dst.temporal_exact_ticks = None;
+        } else if let Some(ticks) = &self.inherited_ticks {
             dst.exact_ticks = Some(ticks.clone());
             dst.temporal_exact_ticks = None;
         } else if let Some(tt) = &self.temporal_exact_ticks {
@@ -1072,7 +1121,7 @@ impl SecondaryAxis {
     /// Set explicit ticks.
     #[must_use]
     pub fn ticks(mut self, ticks: Vec<AxisTick>) -> Self {
-        self.options.exact_ticks = Some(ticks);
+        self.options = self.options.ticks(ticks);
         self
     }
 
@@ -1305,6 +1354,7 @@ impl SecondaryAxis {
             }
             out.insert("breaks", Value::from(arr));
         }
+        self.options.require_recipe_ticks()?;
         if let Some(ticks) = &self.options.exact_ticks {
             out.insert("exact_ticks", AxisOptions::encode_exact_ticks(ticks));
         } else if let Some(tt) = &self.options.temporal_exact_ticks {
@@ -1436,12 +1486,9 @@ impl SecondaryAxis {
         self.options.temporal_exact_ticks = Some(
             decoded
                 .into_iter()
-                .map(
-                    |(position, label)| crate::coordinates::time::TemporalExactTick {
-                        position,
-                        label,
-                    },
-                )
+                .map(|(position, label)| {
+                    crate::coordinates::time::TemporalExactTick::new(position, label)
+                })
                 .collect(),
         );
         Ok(())

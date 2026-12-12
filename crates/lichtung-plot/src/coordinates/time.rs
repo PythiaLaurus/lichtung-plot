@@ -352,13 +352,7 @@ impl TemporalWindow {
 }
 
 /// Exact authored temporal major ticks stored on `AuthoredAxisSpec`.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TemporalExactTick {
-    pub(crate) position: AxisValue,
-    pub(crate) label: String,
-}
-
-impl Eq for TemporalExactTick {}
+pub(crate) type TemporalExactTick = crate::layout::DisplayTick<AxisValue>;
 
 /// Calendar stepping unit for [`TimeTicks::calendar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1862,7 +1856,7 @@ impl TemporalDomainCollector {
 /// Generated temporal tick positions, labels, and optional axis-owned context note.
 #[derive(Debug, Clone)]
 pub(crate) struct GeneratedTemporalTicks {
-    pub(crate) ticks: Vec<crate::layout::AxisTick>,
+    pub(crate) ticks: Vec<crate::layout::DisplayTick>,
     pub(crate) context_note: Option<crate::Text>,
 }
 
@@ -1883,17 +1877,20 @@ impl GeneratedTemporalTicks {
             self.ticks
                 .iter()
                 .enumerate()
-                .filter(|(_, tick)| !tick.label.is_empty())
+                .filter(|(_, tick)| !tick.suppressed())
                 .map(|(index, _)| Ok(index)),
         )?;
         for text in eligible
             .iter()
             .copied()
             .filter(|&i| appearance.includes(i, &eligible))
-            .map(|i| self.ticks[i].label.as_str())
-            .chain(self.context_note.as_ref().map(crate::Text::as_str))
-            .filter(|s| !s.is_empty())
+            .map(|i| &self.ticks[i].label)
+            .chain(self.context_note.as_ref())
         {
+            let text = text.required_source(axis)?;
+            if text.is_empty() {
+                continue;
+            }
             env.admit_text(
                 &appearance.theme.stack,
                 appearance.theme.weight.into(),
@@ -1949,7 +1946,7 @@ impl PreparedTemporalAxis {
             crate::data::source::reserve_source(&mut ticks, positions.len())?;
             for (&raw, label) in positions.iter().zip(formatted.labels) {
                 let pos = self.to_display(raw)?;
-                ticks.push(crate::layout::AxisTick::new(pos, label));
+                ticks.push(crate::layout::DisplayTick::new(pos, label));
             }
             let context_note = formatted.context_note.map(crate::Text::new);
             Ok(GeneratedTemporalTicks {
@@ -2068,7 +2065,7 @@ impl PreparedTemporalAxis {
         ticks: &[TemporalExactTick],
         bounds: (i128, i128),
         axis: &str,
-    ) -> Result<Vec<crate::layout::AxisTick>> {
+    ) -> Result<Vec<crate::layout::DisplayTick>> {
         if ticks.is_empty() {
             return Err(Error::Data(
                 format!("{axis} exact ticks must not be empty").into(),
@@ -2078,6 +2075,7 @@ impl PreparedTemporalAxis {
         let mut projected = Vec::new();
         crate::data::source::reserve_source(&mut projected, ticks.len())?;
         for (index, tick) in ticks.iter().enumerate() {
+            crate::operation::check()?;
             let actual_kind = tick.position.temporal_kind();
             if actual_kind != Some(self.kind) {
                 return Err(Error::Data(
@@ -2108,8 +2106,13 @@ impl PreparedTemporalAxis {
                 }
             }
             previous = Some(raw);
-            let label = crate::data::source::copy_source_string(&tick.label)?;
-            projected.push(crate::layout::AxisTick::new(self.to_display(raw)?, label));
+            tick.label
+                .validate_content(&format!("{axis} tick label {index}"))?;
+            let label = tick.label.try_copy()?;
+            projected.push(crate::layout::DisplayTick::new(
+                self.to_display(raw)?,
+                label,
+            ));
         }
         Ok(projected)
     }

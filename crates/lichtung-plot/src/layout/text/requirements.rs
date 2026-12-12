@@ -1602,7 +1602,8 @@ fn push_plot_axis_ticks(
                 {
                     continue;
                 }
-                if side == 1 && !registered.policy.axis_text.tick_labels[1] {
+                let (spec, visible) = registered.effective_ticks(side);
+                if !visible {
                     continue;
                 }
                 let address = owner.child(
@@ -1623,14 +1624,6 @@ fn push_plot_axis_ticks(
                             )
                         })
                         .transpose()?;
-                let (spec, _, visible, _) = registered.source.effective_primary_axis_spec(
-                    side,
-                    registered.scope.numeric_owner.original_facet.as_ref(),
-                    &registered.scope.panel_path(),
-                );
-                if !visible {
-                    continue;
-                }
                 push_axis_ticks(
                     requirements,
                     &address,
@@ -1673,6 +1666,32 @@ fn push_plot_axis_ticks(
     Ok(())
 }
 
+pub(crate) fn push_tick_labels<'a>(
+    requirements: &mut Vec<PreparedTextRequirement>,
+    axis: &ComponentAddress,
+    labels: impl Iterator<Item = &'a crate::Text> + Clone,
+    role: crate::text::TextAppearance<'_>,
+    mut stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
+) -> Result<(), Error> {
+    for (index, label) in crate::layout::DisplayTick::visible_labels(labels, role)? {
+        let slot = u32::try_from(index)
+            .map_err(|_| Error::Render("exact tick census index overflowed".into()))?;
+        PreparedTextRequirement::push_authored(
+            requirements,
+            axis.child(crate::layout::AddressRole::Text, slot)?,
+            PreparedTextRole::TickLabel,
+            Some(label),
+            role,
+            false,
+            stage.as_deref_mut(),
+        )
+        .map_err(|error| {
+            error.with_prefix(&format!("{:?} tick label {index}", axis.leaf_role()))
+        })?;
+    }
+    Ok(())
+}
+
 fn push_axis_ticks<'a>(
     requirements: &mut Vec<PreparedTextRequirement>,
     axis: &ComponentAddress,
@@ -1687,31 +1706,14 @@ fn push_axis_ticks<'a>(
         .and_then(|request| request.instructions().visibility.as_ref());
     // Exact temporal labels own the same verbatim source contract. Generated
     // calendar/context strings are admitted at the actual assigned view.
-    if spec.exact_ticks.is_some() || spec.temporal_exact_ticks.is_some() {
-        let labels = spec
-            .exact_ticks
-            .iter()
-            .flatten()
-            .map(|t| &t.label)
-            .chain(spec.temporal_exact_ticks.iter().flatten().map(|t| &t.label));
-        let count = labels.clone().count();
-        let eligible = crate::data::source::collect_source((0..count).map(Ok))?;
-        for (index, label) in labels.enumerate() {
-            if policy.is_some_and(|policy| !policy.includes(index, &eligible)) {
-                continue;
-            }
-            push_owned(
-                requirements,
-                axis.clone(),
-                PreparedTextRole::TickLabel,
-                u32::try_from(index)
-                    .map_err(|_| Error::Render("exact tick census index overflowed".into()))?,
-                label,
-                &[],
-                appearance,
-                prepared_stage.as_deref_mut(),
-            )?;
-        }
+    if spec.has_exact() {
+        push_tick_labels(
+            requirements,
+            axis,
+            spec.exact_labels(),
+            appearance,
+            prepared_stage,
+        )?;
     } else if let Some(categories) = automatic_categories {
         let count = categories.len();
         let eligible =

@@ -153,13 +153,14 @@ pub(crate) fn axis_preferences(
     let mut preferred = [0.0_f64; 2];
     // The axis owner later measures the actual selected set. Intrinsic probes
     // include common explanations without inventing scientific tick positions.
-    if let Some(axes) = registered.and_then(|registered| registered.axes.coordinate()) {
+    if let Some((registered, axes)) = registered.and_then(|reg| Some((reg, reg.axes.coordinate()?)))
+    {
         for (side, preferred) in preferred.iter_mut().enumerate() {
-            let base = axes.axis(registered.expect("prepared axis occurrence").source, side);
-            if base.exact_ticks()?.is_some() || axes.categories(side).is_some() {
+            let (effective, visible) = registered.effective_ticks(side);
+            if !visible || effective.has_exact() || axes.categories(side).is_some() {
                 continue;
             }
-            let registered = registered.expect("prepared axis occurrence");
+            let base = axes.axis(registered.source, side);
             if let Some(set) =
                 base.numeric_probe(theme, registered.axis_numeric_binding(operation)?)?
             {
