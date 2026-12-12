@@ -11,6 +11,112 @@ use crate::{
     Error,
 };
 
+// With no explicit anchor the role owns the reference point. Place the
+// rotated footprint in its reserved band; don't rotate a first baseline
+// already aligned to the unrotated top. Offsets apply only at placement.
+fn rotation_origin(text: &ResolvedTextPlan) -> Result<Option<PixelRect>, Error> {
+    let Some(rotation) = text.selected_rotation.filter(|r| r.get_degrees() != 0.) else {
+        return Ok(None);
+    };
+    if text
+        .request
+        .as_ref()
+        .is_some_and(|r| r.instructions().anchor.is_some())
+    {
+        return Ok(None);
+    }
+    let local = at(
+        text,
+        Point2D::new(0., 0.),
+        crate::text::TextAnchor::first_baseline(match text.style.alignment {
+            super::PhysicalTextAlignment::Start => 0.,
+            super::PhysicalTextAlignment::Center => 0.5,
+            super::PhysicalTextAlignment::End => 1.,
+        })?,
+        rotation.get_degrees(),
+        false,
+        None,
+    )?;
+    let b = footprint(local, text)?;
+    let floor = |v: f64| (v * 1024.).floor() / 1024.;
+    Ok(Some(PixelRect::new(
+        floor(b.x0),
+        -floor(-b.x1),
+        floor(b.y0),
+        -floor(-b.y1),
+    )))
+}
+
+pub(crate) fn reserve_rotation(text: ResolvedTextPlan) -> Result<ResolvedTextPlan, Error> {
+    match rotation_origin(&text)? {
+        Some(local) => text.with_occupied_rotation(local),
+        None => Ok(text),
+    }
+}
+
+/// Position the occupied extent, then recover the anchor of the original
+/// (possibly clipped) block. A heading or panel row supplies its first
+/// baseline; a shared header is centered vertically inside the band.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "block coordinates and dimensions are bounded canonical quanta"
+)]
+pub(crate) fn place_block(
+    text: &ResolvedTextPlan,
+    region: PixelRect,
+    alignment: crate::text::TextAlignment,
+    baseline: Option<f64>,
+) -> Result<(PlannedTextPlacement, PixelRect), Error> {
+    use crate::text::TextAlignment;
+    let (width, height) = text.occupied_size();
+    let center =
+        |start: f64, spare: f64| (start * 1024.0 + spare * 512.0).round_ties_even() / 1024.0;
+    let left = match alignment {
+        TextAlignment::Start => region.x0,
+        TextAlignment::Center => center(region.x0, region.width() - width),
+        TextAlignment::End => region.x1 - width,
+    };
+    let top = if baseline.is_some() {
+        region.y1
+    } else {
+        center(region.y0, region.height() - height) + height
+    };
+    let bounds = PixelRect::new(left, left + width, top - height, top);
+    let half = |extent| {
+        crate::render::backend::nearest_even_text_half(extent)
+            .map(|q| q as f64 / 1024.0)
+            .ok_or_else(|| Error::Render("text block half extent overflowed".into()))
+    };
+    let line_alignment = match text.style.alignment {
+        super::PhysicalTextAlignment::Start => TextAlignment::Start,
+        super::PhysicalTextAlignment::Center => TextAlignment::Center,
+        super::PhysicalTextAlignment::End => TextAlignment::End,
+    };
+    let (mut x, anchor) = line_alignment.resolve_physical(left, left + text.width());
+    if line_alignment == TextAlignment::Center {
+        x = left + half(text.width_quanta)?;
+    }
+    let placement = if let Some(local) = rotation_origin(text)? {
+        let default = PlannedTextPlacement::baseline(Point2D::new(0., 0.), anchor, 0.);
+        let mut placed = resolve(default, text, None)?;
+        placed.position.x += left - local.x0;
+        placed.position.y += top - local.y1;
+        placed
+    } else {
+        let default = if let Some(y) = baseline {
+            PlannedTextPlacement::baseline(Point2D::new(x, y), anchor, 0.)
+        } else {
+            PlannedTextPlacement::middle(
+                Point2D::new(x, top - half(text.height_quanta)?),
+                anchor,
+                0.,
+            )
+        };
+        resolve(default, text, Some(region))?
+    };
+    Ok((placement, bounds))
+}
+
 pub(crate) fn resolve(
     default: PlannedTextPlacement,
     plan: &ResolvedTextPlan,

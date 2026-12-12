@@ -245,6 +245,14 @@ impl TextPanel {
     }
 }
 
+fn minimum_text_size(appearance: crate::text::TextAppearance<'_>) -> Result<f64, Error> {
+    let preferred = appearance.theme.get_font_size();
+    match appearance.layout.and_then(crate::text::TextLayout::get_fit) {
+        Some(fit) if !appearance.hidden() => Ok(fit.bounds(preferred)?.0),
+        _ => Ok(preferred),
+    }
+}
+
 fn canvas_header(
     start: usize,
     span: usize,
@@ -318,28 +326,6 @@ pub struct Canvas {
     extra_range_groups: Vec<(AxisRef, crate::scales::RangeShare, Vec<usize>)>,
     x_range_shares: Vec<crate::scales::RangeShare>,
     scale_groups: Vec<crate::scales::ScaleGroup>,
-}
-
-fn push_text_requirement(
-    requirements: &mut Vec<crate::layout::PreparedTextRequirement>,
-    address: crate::layout::ComponentAddress,
-    role: crate::layout::PreparedTextRole,
-    local_index: u32,
-    source: &str,
-    appearance: &crate::theme::TextTheme,
-    prepared_stage: &mut crate::layout::kernel::PreparedStage<'_>,
-) -> Result<(), Error> {
-    crate::layout::PreparedTextRequirement::push_into(
-        requirements,
-        address,
-        role,
-        local_index,
-        source,
-        &[],
-        appearance,
-        Some(prepared_stage),
-    )
-    .map_err(|error| Error::from(error).with_prefix("prepared canvas text census"))
 }
 
 impl Canvas {
@@ -1513,7 +1499,7 @@ impl Canvas {
         self.save_with_operation(path, options, operation)
     }
 
-    fn validate_canvas_text(&self, literal_prose: bool) -> Result<(), Error> {
+    fn validate_canvas_text(&self, literal_only: bool) -> Result<(), Error> {
         let mut unsupported = None;
         for (text, role) in self.prose().into_iter().zip([
             "canvas prose: canvas title",
@@ -1521,14 +1507,18 @@ impl Canvas {
             "canvas prose: canvas caption",
         ]) {
             if let Some(text) = text {
-                if literal_prose {
+                if literal_only {
                     text.validate_display_slot(role, &mut unsupported)?;
                 } else {
                     text.validate_content(role)?;
                 }
             }
         }
-        // Headers and text panels checked their trees on insertion.
+        // Headers and text panels checked their trees on insertion. Only
+        // string-only consumers need the additional representability check.
+        if !literal_only {
+            return Ok(());
+        }
         if let Some(error) = unsupported {
             return Err(error);
         }
@@ -3009,39 +2999,29 @@ impl Canvas {
                 u32::try_from(index)
                     .map_err(|_| Error::Render("text-panel census index overflowed".into()))?,
             )?;
-            let [title_style, body_style] = panel.appearances(request);
+            let typography = request.typography.get_composition();
             for (slot, role, source, appearance) in [
                 (
-                    0,
+                    crate::layout::AddressRole::TextPanelTitle,
                     crate::layout::PreparedTextRole::Header,
-                    panel.title(),
-                    title_style.theme,
+                    panel.get_title(),
+                    typography.get_text_panel_title(),
                 ),
                 (
-                    1,
+                    crate::layout::AddressRole::TextPanelBody,
                     crate::layout::PreparedTextRole::Body,
-                    panel.body(),
-                    body_style.theme,
+                    panel.get_body(),
+                    typography.get_body(),
                 ),
             ] {
-                let requirement_address = address.clone();
-                push_text_requirement(
+                crate::layout::PreparedTextRequirement::push_authored(
                     &mut requirements,
-                    requirement_address,
+                    address.child(slot, 0)?,
                     role,
-                    0,
-                    source,
+                    Some(source),
                     appearance,
-                    prepared_stage,
-                )?;
-                push_text_requirement(
-                    &mut requirements,
-                    address.child(crate::layout::AddressRole::PreferenceMetric, slot)?,
-                    crate::layout::PreparedTextRole::PreferenceMetric,
-                    0,
-                    "0",
-                    appearance,
-                    prepared_stage,
+                    true,
+                    Some(prepared_stage),
                 )?;
             }
         }
@@ -4045,20 +4025,26 @@ impl Canvas {
             };
             let intrinsic = root.canvas_text()[index]
                 .expect("configured TextPanel retains prepared intrinsics");
-            match TextPanelPlan::measure(
+            match fit::outcome(TextPanelPlan::measure(
                 text_panel,
                 index,
                 cells[index].expect("configured TextPanel assignment"),
                 request,
                 intrinsic,
                 &scope,
-            )? {
+            ))? {
                 FitOutcome::Measured(plan) => text_panels.push(plan),
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
             }
         }
 
         for text_panel in &text_panels {
+            let source = self
+                .placements
+                .text(text_panel.anchor)
+                .expect("measured TextPanel");
+            round.observe_authored_text(source.get_title())?;
+            round.observe_authored_text(source.get_body())?;
             round.observe_box(text_panel.cell)?;
             round.observe_text_block(&text_panel.title)?;
             round.observe_text_block(&text_panel.body)?;
@@ -4240,12 +4226,12 @@ impl Canvas {
         }
         if !content.grid.row_titles.is_empty() {
             with_paint(backend, &root, PaintRole::RowTitles, None, |backend| {
-                draw_canvas_row_titles(&content.grid.row_titles, backend)
+                draw_canvas_headers("canvas-row-titles", &content.grid.row_titles, backend)
             })?;
         }
         if !content.grid.headers.is_empty() {
             with_paint(backend, &root, PaintRole::Headers, None, |backend| {
-                draw_canvas_headers(&content.grid.headers, backend)
+                draw_canvas_headers("canvas-shared-headers", &content.grid.headers, backend)
             })?;
         }
         if let Some(legend) = &content.shared_guide {
@@ -4442,30 +4428,15 @@ fn plot_category_domain(
 }
 
 fn draw_canvas_headers(
+    layer: &str,
     headers: &[CanvasHeaderPlan],
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
-    if headers.is_empty() {
-        return Ok(());
-    }
-    with_layer(backend, "canvas-shared-headers", |backend| {
+    with_layer(backend, layer, |backend| {
         for header in headers {
-            header.text.draw(backend)?;
-        }
-        Ok(())
-    })
-}
-
-fn draw_canvas_row_titles(
-    titles: &[CanvasHeaderPlan],
-    backend: &mut dyn Backend,
-) -> Result<(), Error> {
-    if titles.is_empty() {
-        return Ok(());
-    }
-    with_layer(backend, "canvas-row-titles", |backend| {
-        for title in titles {
-            title.text.draw(backend)?;
+            if !header.text.plan.lines.is_empty() {
+                header.text.draw(backend)?;
+            }
         }
         Ok(())
     })
@@ -4473,7 +4444,14 @@ fn draw_canvas_row_titles(
 
 fn draw_text_panel(panel: &TextPanelPlan, backend: &mut dyn Backend) -> Result<(), Error> {
     with_layer(backend, &panel.layer, |backend| {
-        backend.draw_planned_text(panel.title_placement, panel.title.plan())?;
-        backend.draw_planned_text(panel.body_placement, panel.body.plan())
+        for (placement, block) in [
+            (panel.title_placement, &panel.title),
+            (panel.body_placement, &panel.body),
+        ] {
+            if !block.plan().lines.is_empty() {
+                backend.draw_planned_text(placement, block.plan())?;
+            }
+        }
+        Ok(())
     })
 }

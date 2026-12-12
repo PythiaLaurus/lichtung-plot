@@ -245,3 +245,257 @@ fn only_visible_real_sources_require_fonts_and_unwired_slots_still_refuse() -> R
         .contains("x-axis title"));
     Ok(())
 }
+
+#[test]
+fn spanning_panel_and_header_bands_publish_each_declaration_once() -> Result<()> {
+    use lichtung_plot::{layout::TextPanel, text::TextAlignment};
+
+    let formula = heading()?;
+    let column = formula
+        .clone()
+        .alt_text("columns")
+        .alignment(TextAlignment::End);
+    let row = formula
+        .clone()
+        .alt_text("rows")
+        .layout(TextLayout::default().rotation(TextRotation::degrees(-90.)?));
+    let row_title = Text::from_markup("<b>Index</b>", TextSyntax::Html)?.alt_text("row title");
+    let body = Text::runs(vec![
+        "Start ".into(),
+        TextRun::scripts("X").subscript("2"),
+        " and enough words to wrap into several lines in a narrow panel ".into(),
+        TextRun::Math(r"\frac{12}{34}".into()),
+    ])
+    .alt_text("panel body");
+    let panel = TextPanel::new(formula.alt_text("panel title"), body.clone())?;
+    assert_eq!(panel.get_body(), &body);
+    let canvas = Canvas::grid(2, 2)?
+        .panel_span(0, 0, 2, 2, panel)?
+        .column_header(0, 2, column.clone())?
+        .row_header(0, 2, row.clone())?
+        .row_title(0, row_title.clone())?;
+    assert_eq!(canvas.get_column_header(0), Some(&column));
+    assert_eq!(canvas.get_row_header(0), Some(&row));
+    assert_eq!(canvas.get_row_title(0), Some(&row_title));
+    assert!(canvas.get_recipe().is_err());
+    let wide = canvas.render()?;
+    let narrow = canvas.width(240);
+    narrow.preflight()?;
+    let out = narrow.render()?;
+    assert!(out.height() > wide.height());
+    let svg = selectable(&out)?;
+    assert!(!svg.contains(r"\frac") && !svg.contains('\u{fffc}'));
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    for (alt, expected) in [
+        ("columns", "Yield 1234"),
+        ("rows", "Yield 1234"),
+        ("row title", "Index"),
+        ("panel title", "Yield 1234"),
+        ("panel body", "Start X2"),
+    ] {
+        let mut groups = doc
+            .descendants()
+            .filter(|n| n.attribute("aria-label") == Some(alt));
+        let group = groups.next().unwrap();
+        assert!(groups.next().is_none());
+        let display: String = group
+            .descendants()
+            .filter(|n| n.has_tag_name("text"))
+            .filter_map(|n| n.text())
+            .collect();
+        assert!(display.starts_with(expected), "{display}");
+        if alt == "rows" {
+            assert!(group.descendants().any(|n| n.has_tag_name("rect")
+                && n.attribute("transform")
+                    .is_some_and(|t| t.starts_with("rotate(-90,"))));
+        }
+    }
+    let outline = out.encode(Format::svg())?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&outline).unwrap()).unwrap();
+    assert!(!doc.descendants().any(|n| n.has_tag_name("text")));
+    assert_eq!(
+        doc.descendants()
+            .filter(|n| n.has_tag_name("rect") && n.attribute("fill") == Some("#034CCE"))
+            .count(),
+        3
+    );
+    assert!(!out.pixels()?.as_bytes().is_empty());
+    Ok(())
+}
+
+#[test]
+fn panel_rows_refit_at_assigned_height_and_clip_the_rotated_display() -> Result<()> {
+    use lichtung_plot::{layout::TextPanel, text::TextAlignment};
+
+    let clipped = heading()?.layout(
+        TextLayout::default()
+            .alignment(TextAlignment::End)
+            .rotation(TextRotation::degrees(30.)?)
+            .bounds(TextBounds::new(Some(24.), None, None)?)
+            .overflow(TextOverflow::clip()),
+    );
+    let body = Text::runs(vec![
+        "Value ".into(),
+        TextRun::Math(r"\frac{12}{34}".into()),
+        "\nNext\nLast".into(),
+    ])
+    .alt_text("readings")
+    .style(
+        Theme::publication()
+            .typography()
+            .get_composition()
+            .get_body()
+            .clone()
+            .font_size(32.)?,
+    )
+    .layout(TextLayout::default().fit(TextFit::shrink_to(6.)?));
+    let canvas = Canvas::grid(1, 1)?.panel(0, 0, TextPanel::new(clipped, body)?)?;
+    let out = canvas.size(360, 170).render()?;
+    let svg = selectable(&out)?;
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let value = doc
+        .descendants()
+        .find(|n| n.has_tag_name("text") && n.text() == Some("Value "))
+        .unwrap();
+    assert!(
+        value
+            .attribute("font-size")
+            .unwrap()
+            .parse::<f64>()
+            .unwrap()
+            < 32.
+    );
+    for tag in ["rect", "text"] {
+        let part = doc
+            .descendants()
+            .find(|n| n.has_tag_name(tag) && n.attribute("fill") == Some("#034CCE"))
+            .unwrap();
+        assert!(part
+            .attribute("transform")
+            .unwrap()
+            .starts_with("rotate(30,"));
+        assert!(part.ancestors().any(|n| n.has_attribute("clip-path")));
+    }
+    assert!(svg.contains("aria-label=\"readings\"") && !svg.contains(r"\frac"));
+    Ok(())
+}
+
+#[test]
+fn composition_reuses_canvas_text_and_refuses_lossy_nested_recipes() -> Result<()> {
+    use lichtung_plot::{
+        composition::{CompositionPlan, Placement},
+        layout::TextPanel,
+    };
+
+    let panel = TextPanel::new("$x_2$", heading()?)?;
+    let nested = Canvas::grid(1, 1)?
+        .reserve(0, 0, (300., 200.))?
+        .panel_placement(Placement::in_slot(&panel, 0, 0)?)?;
+    assert!(nested.get_recipe().is_err());
+    let plan = CompositionPlan::new(&nested, [])?;
+    assert!(plan.get_recipe().is_err());
+    let composed = plan.compose()?;
+    let svg = selectable(composed.output())?;
+    assert!(svg.contains("$x_2$") && svg.contains("aria-label=\"yield ratio\""));
+    let header = Canvas::grid(1, 1)?
+        .reserve(0, 0, (140., 90.))?
+        .row_header(0, 1, heading()?)?;
+    let plan = CompositionPlan::new(
+        TextPanel::new("A", "B")?,
+        [Placement::at(header, (0., 0.))?],
+    )?;
+    assert!(plan.get_recipe().is_err());
+    let composed = plan.compose()?;
+    assert!(selectable(composed.output())?.contains("aria-label=\"yield ratio\""));
+    Ok(())
+}
+
+#[test]
+fn panel_font_admission_follows_visible_runs_and_real_metric_probes() -> Result<()> {
+    use lichtung_plot::layout::TextPanel;
+
+    let missing = FontStack::new([FontFamily::named("Missing panel span")?])?;
+    let native = Theme::publication()
+        .typography()
+        .get_composition()
+        .get_body()
+        .get_stack()
+        .clone();
+    let missing_style = TextTheme::new(
+        missing.clone(),
+        Color::rgb(1, 2, 3),
+        18.,
+        TextWeight::Normal,
+        1.2,
+    )?;
+    let unused = Text::runs(vec![
+        TextRun::from("Unread").style(TextRunStyle::default().family(missing))
+    ])
+    .style(missing_style.clone());
+    let visible = Text::runs(vec![
+        TextRun::from("Readable").style(TextRunStyle::default().family(native))
+    ])
+    .style(missing_style);
+    let hidden = unused
+        .clone()
+        .layout(TextLayout::default().visibility(TextVisibility::hidden()));
+    let base = Canvas::grid(1, 1)?.column_header(0, 1, hidden.clone())?;
+    let good = base
+        .clone()
+        .panel(0, 0, TextPanel::new(hidden, visible.clone())?)?;
+    let svg = selectable(&good.render()?)?;
+    assert!(svg.contains("Readable") && !svg.contains("Unread"));
+    let bad = base.panel(0, 0, TextPanel::new(visible, unused)?)?;
+    assert!(bad
+        .preflight()
+        .unwrap_err()
+        .to_string()
+        .contains("Missing panel span"));
+    Ok(())
+}
+
+#[test]
+fn row_title_fit_and_column_elision_use_the_authored_header_runs() -> Result<()> {
+    let header = Text::runs(vec![
+        TextRun::from("A").style(
+            TextRunStyle::default()
+                .font_size(10.)?
+                .color(Color::rgb(1, 23, 45)),
+        ),
+        "MMMMMMMMMMMMMMMM".into(),
+    ]);
+    let fit = header
+        .clone()
+        .alt_text("fitted")
+        .layout(TextLayout::default().fit(TextFit::shrink_to(4.)?));
+    let ellipsis = header
+        .alt_text("abbreviated")
+        .layout(TextLayout::default().overflow(TextOverflow::ellipsis(
+            TextEllipsis::new(TextElision::End).marker("!"),
+            TextFailure::Error,
+        )));
+    let canvas = Canvas::grid(1, 1)?
+        .reserve(0, 0, (40., 80.))?
+        .column_header(0, 1, ellipsis)?
+        .row_title(0, fit)?
+        .width(166);
+    let svg = selectable(&canvas.render()?)?;
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    for (name, marked) in [("fitted", false), ("abbreviated", true)] {
+        let group = doc
+            .descendants()
+            .find(|n| n.attribute("aria-label") == Some(name))
+            .unwrap();
+        let mut runs = group.descendants().filter(|n| n.has_tag_name("text"));
+        let fixed = runs.next().unwrap();
+        assert_eq!(fixed.attribute("fill"), Some("#01172D"));
+        assert_eq!(fixed.attribute("font-size"), Some("10"));
+        let tail: String = runs.filter_map(|n| n.text()).collect();
+        if marked {
+            assert!(tail.ends_with('!'));
+        } else {
+            assert_eq!(tail, "MMMMMMMMMMMMMMMM");
+        }
+    }
+    Ok(())
+}

@@ -8,11 +8,11 @@ use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::kernel::{
     allocate_grid_axis, nearest_spatial_quanta, FitKind, GridRequirement, TrackSpec,
 };
-use crate::layout::PhysicalTextAlignment;
+use crate::layout::text::placement;
 use crate::layout::{AddressRole, ComponentAddress, PixelRect};
 use crate::orchestrator::registration::PlotRegistration;
 use crate::orchestrator::root::{CanvasHeaderRole, Root};
-use crate::render::backend::{PlacedText, Point2D, TextAnchor};
+use crate::render::backend::PlacedText;
 use crate::Error;
 
 #[expect(
@@ -23,47 +23,15 @@ fn pixels(quanta: i64) -> f64 {
     quanta as f64 / 1024.0
 }
 
-fn position(value: f64) -> Result<f64, Error> {
-    Ok(pixels(nearest_spatial_quanta(value)?))
-}
-
-fn centered_x(
-    left: f64,
-    right: f64,
-    plan: &crate::layout::ResolvedTextPlan,
-) -> Result<(f64, TextAnchor), Error> {
-    // Freeze the whole block origin with its parent's parity, then use the
-    // renderer's canonical text half exactly once. Rounding the span midpoint
-    // and the odd-width text half independently can leak one quantum of ink.
-    let origin = position(left + (right - left - plan.width()) / 2.0)?;
-    let (offset, anchor) = match plan.style.alignment {
-        PhysicalTextAlignment::Start => (0, TextAnchor::Start),
-        PhysicalTextAlignment::Center => (
-            crate::render::backend::nearest_even_text_half(plan.width_quanta)
-                .ok_or_else(|| Error::Render("Canvas header text anchor overflowed".into()))?,
-            TextAnchor::Middle,
-        ),
-        PhysicalTextAlignment::End => (plan.width_quanta, TextAnchor::End),
-    };
-    Ok((origin + pixels(offset), anchor))
-}
-
 fn place_header(
     plan: crate::layout::ResolvedTextPlan,
     region: PixelRect,
-    position: Point2D,
-    anchor: TextAnchor,
     scope: &FitScope,
 ) -> Result<FitOutcome<PlacedText>, Error> {
-    let placement = crate::layout::text::placement::resolve(
-        crate::render::backend::PlannedTextPlacement::middle(position, anchor, 0.0),
-        &plan,
-        Some(region),
-    )?;
+    let (placement, _) =
+        placement::place_block(&plan, region, crate::text::TextAlignment::Center, None)?;
     Ok(
-        match fit::outcome(crate::layout::text::placement::contain(
-            plan, placement, region, scope,
-        ))? {
+        match fit::outcome(placement::contain(plan, placement, region, scope))? {
             FitOutcome::Measured(plan) => FitOutcome::Measured(PlacedText { plan, placement }),
             FitOutcome::Miss(reason) => FitOutcome::Miss(reason),
         },
@@ -72,13 +40,6 @@ fn place_header(
 
 fn required(value: f64) -> Result<i64, Error> {
     nearest_spatial_quanta(crate::layout::kernel::required_length(value)?)
-}
-
-fn centered_y(region: PixelRect, plan: &crate::layout::ResolvedTextPlan) -> Result<f64, Error> {
-    let bottom = position(region.y0 + (region.height() - plan.height()) / 2.0)?;
-    let half = crate::render::backend::nearest_even_text_half(plan.height_quanta)
-        .ok_or_else(|| Error::Render("Canvas header half height overflow".into()))?;
-    Ok(bottom + pixels(plan.height_quanta - half))
 }
 
 fn checked(value: i128) -> Result<i64, Error> {
@@ -451,18 +412,19 @@ fn measure(
             ));
         }
         let appearance = header.text.appearance(header_role).require_single()?;
-        let plan = theme.measure_appearance_text(
-            header.text.as_str(),
-            appearance,
-            header
-                .text
-                .resolved_alignment(crate::text::TextAlignment::Center)
-                .into(),
-            "Canvas row header intrinsic",
+        let (request, display) = theme.authored(&header.text, appearance)?;
+        let plan = placement::reserve_rotation(
+            request.measure_appearance_text(
+                display,
+                appearance,
+                header
+                    .text
+                    .resolved_alignment(crate::text::TextAlignment::Center)
+                    .into(),
+                "Canvas row header intrinsic",
+            )?,
         )?;
-        let padding = theme
-            .header_lengths(appearance.theme.get_font_size())?
-            .row_header;
+        let padding = theme.header_lengths(plan.style.font_size)?.row_header;
         row_header_width = row_header_width.max(crate::theme::composition::hard(
             &padding.horizontal().add_pixels(plan.occupied_size().0)?,
         )?);
@@ -750,20 +712,24 @@ fn measure(
         declared_headers(root, CanvasHeaderRole::Column, column_headers).zip(&header_owners)
     {
         let appearance = header.text.appearance(header_role);
+        let minimum = super::minimum_text_size(appearance)?;
+        let minimum_padding = theme.header_lengths(minimum)?.column_header.horizontal();
         let padding = theme
-            .header_lengths(appearance.theme.get_font_size())?
+            .header_lengths(appearance.theme.get_font_size().max(minimum))?
             .column_header
             .horizontal();
-        let (hard, preferred) = crate::layout::fit::intrinsic_widths(
+        let (hard, preferred) = crate::layout::fit::authored_widths(
             theme,
-            header.text.as_str(),
+            &header.text,
             appearance,
             "Canvas column header intrinsic",
         )?;
         widths.push(GridRequirement {
             start: header.start,
             span: header.span,
-            hard: required(crate::theme::composition::hard(&padding.add_pixels(hard)?)?)?,
+            hard: required(crate::theme::composition::hard(
+                &minimum_padding.add_pixels(hard)?,
+            )?)?,
             preferred: required(crate::theme::composition::hard(
                 &padding.add_pixels(preferred.max(hard))?,
             )?)?,
@@ -795,20 +761,20 @@ fn measure(
         declared_headers(root, CanvasHeaderRole::RowTitle, row_titles).zip(&row_title_owners)
     {
         let appearance = title.text.appearance(header_role);
-        let (hard, preferred) = fit::intrinsic_widths(
-            theme,
-            title.text.as_str(),
-            appearance,
-            "Canvas row title intrinsic",
-        )?;
+        let (hard, preferred) =
+            fit::authored_widths(theme, &title.text, appearance, "Canvas row title intrinsic")?;
+        let minimum = super::minimum_text_size(appearance)?;
+        let minimum_padding = theme.header_lengths(minimum)?.row_title.horizontal();
         let padding = theme
-            .header_lengths(appearance.theme.get_font_size())?
+            .header_lengths(appearance.theme.get_font_size().max(minimum))?
             .row_title
             .horizontal();
         widths.push(GridRequirement {
             start: 0,
             span: columns,
-            hard: required(crate::theme::composition::hard(&padding.add_pixels(hard)?)?)?,
+            hard: required(crate::theme::composition::hard(
+                &minimum_padding.add_pixels(hard)?,
+            )?)?,
             preferred: required(crate::theme::composition::hard(
                 &padding.add_pixels(preferred.max(hard))?,
             )?)?,
@@ -904,14 +870,13 @@ fn measure(
             i128::from(x_positions[end]) + i128::from(columns[end]),
         )?);
         let appearance = header.text.appearance(header_role);
-        let padding = theme
-            .header_lengths(appearance.theme.get_font_size())?
-            .column_header;
-        let plan = match fit::single_text(
-            theme,
-            header.text.as_str(),
+        let mut assigned = *theme;
+        assigned.trial.padding = Some(theme.composition.get_headers().get_column_header_padding());
+        let plan = match fit::single_authored(
+            &assigned,
+            &header.text,
             appearance,
-            crate::theme::composition::capacity(right - left, &padding.horizontal())?,
+            right - left,
             header
                 .text
                 .resolved_alignment(crate::text::TextAlignment::Center)
@@ -919,9 +884,10 @@ fn measure(
             "Canvas column header",
             &FitScope::new(&header_owners[index], 0),
         )? {
-            FitOutcome::Measured(plan) => plan,
+            FitOutcome::Measured(plan) => placement::reserve_rotation(plan)?,
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
         };
+        let padding = theme.header_lengths(plan.style.font_size)?.column_header;
         header_height = header_height.max(crate::theme::composition::hard(
             &padding.vertical().add_pixels(plan.occupied_size().1)?,
         )?);
@@ -944,14 +910,13 @@ fn measure(
     for (index, title) in declared_headers(root, CanvasHeaderRole::RowTitle, row_titles).enumerate()
     {
         let appearance = title.text.appearance(header_role);
-        let padding = theme
-            .header_lengths(appearance.theme.get_font_size())?
-            .row_title;
-        let plan = match fit::single_text(
-            theme,
-            title.text.as_str(),
+        let mut assigned = *theme;
+        assigned.trial.padding = Some(theme.composition.get_headers().get_row_title_padding());
+        let plan = match fit::single_authored(
+            &assigned,
+            &title.text,
             appearance,
-            crate::theme::composition::capacity(title_right - title_left, &padding.horizontal())?,
+            title_right - title_left,
             title
                 .text
                 .resolved_alignment(crate::text::TextAlignment::Center)
@@ -959,9 +924,10 @@ fn measure(
             "Canvas row title",
             &FitScope::new(&row_title_owners[index], 0),
         )? {
-            FitOutcome::Measured(plan) => plan,
+            FitOutcome::Measured(plan) => placement::reserve_rotation(plan)?,
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
         };
+        let padding = theme.header_lengths(plan.style.font_size)?.row_title;
         let reserve = required(crate::theme::composition::hard(
             &padding.vertical().add_pixels(plan.occupied_size().1)?,
         )?)?;
@@ -1155,15 +1121,7 @@ fn measure(
             header_outer.y1,
         );
         let region = padding.inset(bounds)?;
-        let (x, anchor) = centered_x(region.x0, region.x1, &plan)?;
-        let y = centered_y(region, &plan)?;
-        let text = match place_header(
-            plan,
-            region,
-            Point2D::new(x, y),
-            anchor,
-            &FitScope::new(&header_owners[index], 0),
-        )? {
+        let text = match place_header(plan, region, &FitScope::new(&header_owners[index], 0))? {
             FitOutcome::Measured(text) => text,
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
         };
@@ -1189,15 +1147,7 @@ fn measure(
             top,
         );
         let region = padding.inset(bounds)?;
-        let (x, anchor) = centered_x(region.x0, region.x1, &plan)?;
-        let y = centered_y(region, &plan)?;
-        let text = match place_header(
-            plan,
-            region,
-            Point2D::new(x, y),
-            anchor,
-            &FitScope::new(&row_header_owners[index], 0),
-        )? {
+        let text = match place_header(plan, region, &FitScope::new(&row_header_owners[index], 0))? {
             FitOutcome::Measured(text) => text,
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
         };
@@ -1225,15 +1175,7 @@ fn measure(
             lower + pixels(row_title_heights[row]),
         );
         let region = padding.inset(bounds)?;
-        let (x, anchor) = centered_x(region.x0, region.x1, &plan)?;
-        let y = centered_y(region, &plan)?;
-        let text = match place_header(
-            plan,
-            region,
-            Point2D::new(x, y),
-            anchor,
-            &FitScope::new(&row_title_owners[index], 0),
-        )? {
+        let text = match place_header(plan, region, &FitScope::new(&row_title_owners[index], 0))? {
             FitOutcome::Measured(text) => text,
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
         };

@@ -357,7 +357,7 @@ fn real_owner_slots_retain_trees_and_refuse_lossy_string_consumers() -> Result<(
         .title(title.clone());
     assert_eq!(canvas.get_column_header(0), Some(&title));
     assert_eq!(canvas.get_title(), Some(&title));
-    assert!(canvas.preflight().is_err());
+    canvas.preflight()?;
     assert!(canvas.get_recipe().is_err());
     Ok(())
 }
@@ -376,7 +376,7 @@ fn owner_diagnostics_keep_the_slot_run_path_and_formula_span() -> Result<()> {
         assert_eq!(diagnostic.context().span(), Some(*span));
         assert!(diagnostic.message().contains(role), "{error}");
         assert!(diagnostic.message().contains("text run [1, 1]"), "{error}");
-        if role.starts_with("canvas ") {
+        if matches!(role, "canvas title" | "canvas subtitle" | "canvas caption") {
             assert!(diagnostic.message().contains("canvas prose"), "{error}");
         }
     }
@@ -391,6 +391,27 @@ fn owner_diagnostics_keep_the_slot_run_path_and_formula_span() -> Result<()> {
         NumericValues::new("y", [1., 0.]),
     );
     let canvas = Canvas::grid(1, 1)?.panel(0, 0, plot.clone())?;
+    check(
+        &TextPanel::new(bad.clone(), "").unwrap_err(),
+        "text panel title",
+    );
+    check(
+        &TextPanel::new("", bad.clone()).unwrap_err(),
+        "text panel body",
+    );
+    for (result, role) in [
+        (
+            canvas.clone().column_header(0, 1, bad.clone()),
+            "canvas column header",
+        ),
+        (
+            canvas.clone().row_header(0, 1, bad.clone()),
+            "canvas row header",
+        ),
+        (canvas.clone().row_title(0, bad.clone()), "canvas row title"),
+    ] {
+        check(&result.err().expect("invalid nested formula"), role);
+    }
     for (owner, role) in [
         (canvas.clone().title(bad.clone()), "canvas title"),
         (canvas.clone().subtitle(bad.clone()), "canvas subtitle"),

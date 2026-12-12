@@ -5,9 +5,10 @@ use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::kernel::{
     allocate_grid_axis, nearest_spatial_quanta, FitKind, GridRequirement, TrackSpec,
 };
-use crate::layout::{AddressRole, PhysicalTextAlignment, PixelRect, TextBlock};
-use crate::render::backend::{PlannedTextPlacement, Point2D};
-use crate::text::TextAppearance;
+use crate::layout::text::placement;
+use crate::layout::{AddressRole, PhysicalTextAlignment, PixelRect, ResolvedTextPlan, TextBlock};
+use crate::render::backend::PlannedTextPlacement;
+use crate::text::{TextAppearance, TextRequestContext};
 use crate::{text::TextAlignment, Error};
 
 #[expect(
@@ -19,7 +20,7 @@ fn pixels(quanta: i64) -> f64 {
 }
 
 impl TextPanel {
-    pub(super) fn appearances<'a>(
+    fn appearances<'a>(
         &'a self,
         theme: &'a crate::theme::ResolvedTheme,
     ) -> [TextAppearance<'a>; 2] {
@@ -31,8 +32,127 @@ impl TextPanel {
         ]
     }
 
-    fn alignments(&self) -> [TextAlignment; 2] {
-        [&self.title, &self.body].map(|text| text.resolved_alignment(TextAlignment::Start))
+    fn rows<'a, 'src>(
+        &'a self,
+        theme: &'a TextRequestContext<'_, 'src>,
+    ) -> Result<[PanelRow<'a, 'src>; 2], Error> {
+        let [title, body] = self.appearances(theme);
+        let row = |text: &'a crate::Text, style: TextAppearance<'a>, owner| -> Result<_, Error> {
+            let (request, display) = theme.authored(text, style)?;
+            Ok(PanelRow {
+                request,
+                display,
+                style: style.require_single()?,
+                alignment: text.resolved_alignment(TextAlignment::Start),
+                owner,
+            })
+        };
+        Ok([
+            row(&self.title, title, "text panel title")?,
+            row(&self.body, body, "text panel body")?,
+        ])
+    }
+}
+
+// The same prepared display and range map must reach the width pass, the
+// sequence's floor and the final height-constrained fit.
+struct PanelRow<'a, 'src> {
+    request: TextRequestContext<'a, 'src>,
+    display: &'a str,
+    style: TextAppearance<'a>,
+    alignment: TextAlignment,
+    owner: &'static str,
+}
+
+impl PanelRow<'_, '_> {
+    fn measure(&self, width: f64, scope: &FitScope) -> Result<ResolvedTextPlan, fit::PlanError> {
+        let plan = fit::measured(fit::text(
+            &self.request,
+            self.display,
+            self.style,
+            width,
+            self.alignment.into(),
+            self.owner,
+            scope,
+        ))?;
+        Ok(placement::reserve_rotation(plan)?)
+    }
+
+    fn minimum_height(&self, width: f64, preferred: i64, scope: &FitScope) -> Result<i64, Error> {
+        let Some(layout) = self.style.layout.filter(|l| l.get_fit().is_some()) else {
+            return Ok(preferred);
+        };
+        if self.request.trial.styles.is_none() {
+            return Ok(crate::layout::text::font_fit::minimum_height(
+                &self.request,
+                self.display,
+                self.style,
+            )?
+            .unwrap_or(preferred));
+        }
+        // Nominal metrics for a single font cannot bound a formula or a
+        // fixed-size run. Measure the real inline content at its allowed floor.
+        if layout
+            .get_overflow()
+            .is_some_and(|overflow| *overflow != crate::text::TextOverflow::complete())
+        {
+            return Ok(0);
+        }
+        let style = self
+            .style
+            .theme
+            .clone()
+            .font_size(super::minimum_text_size(self.style)?)?;
+        let mut floor = layout.clone();
+        floor.edit_instructions().fit = None;
+        let trial = PanelRow {
+            style: TextAppearance {
+                theme: &style,
+                layout: Some(&floor),
+                ..self.style
+            },
+            ..*self
+        };
+        match fit::outcome(trial.measure(width, scope))? {
+            FitOutcome::Measured(plan) => Ok(plan.occupied_height_quanta()),
+            FitOutcome::Miss(_) => Ok(0),
+        }
+    }
+
+    fn assign_height(
+        &self,
+        plan: ResolvedTextPlan,
+        width: f64,
+        height: i64,
+        scope: &FitScope,
+    ) -> Result<ResolvedTextPlan, fit::PlanError> {
+        if plan.fit_input.is_some() {
+            let assigned = fit::measured(crate::layout::text::request::measure_height(
+                &self.request,
+                self.display,
+                self.style,
+                width,
+                pixels(height),
+                self.alignment.into(),
+                self.owner,
+                scope,
+            ))?;
+            Ok(placement::reserve_rotation(assigned)?)
+        } else {
+            Ok(plan)
+        }
+    }
+
+    fn place(
+        &self,
+        plan: ResolvedTextPlan,
+        region: PixelRect,
+        scope: &FitScope,
+    ) -> Result<(TextBlock, PlannedTextPlacement), fit::PlanError> {
+        let baseline = region.y1 - pixels(plan.first_baseline_quanta.unwrap_or(0));
+        let (placement, _) = placement::place_block(&plan, region, self.alignment, Some(baseline))?;
+        let plan = placement::contain(plan, placement, region, scope)?;
+        Ok((TextBlock::from_resolved(plan), placement))
     }
 }
 
@@ -50,15 +170,15 @@ impl TextPanelIntrinsics {
         theme: &crate::text::TextRequestContext<'_, '_>,
     ) -> Result<Self, Error> {
         let [title_style, body_style] = source.appearances(theme);
-        let title = fit::intrinsic_widths(
+        let title = fit::authored_widths(
             theme,
-            source.title(),
+            source.get_title(),
             title_style,
             "text panel title intrinsics",
         )?;
-        let body = fit::intrinsic_widths(
+        let body = fit::authored_widths(
             theme,
-            source.body(),
+            source.get_body(),
             body_style,
             "text panel body intrinsics",
         )?;
@@ -68,7 +188,18 @@ impl TextPanelIntrinsics {
         )?;
 
         let horizontal = lengths.padding.horizontal();
-        let title_ch = if title_style.hidden() {
+        let title_floor = super::minimum_text_size(title_style)?;
+        let body_floor = super::minimum_text_size(body_style)?;
+        let minimum = theme.text_panel_lengths(title_floor, body_floor)?;
+        let floor_pitch = |appearance: TextAppearance<'_>, size| -> Result<_, Error> {
+            Ok(appearance
+                .theme
+                .clone()
+                .font_size(size)?
+                .line_pitch_exact()?
+                .times(u32::from(!appearance.hidden())))
+        };
+        let title_ch = if title.1 <= title.0 {
             0.0
         } else {
             theme
@@ -81,7 +212,7 @@ impl TextPanelIntrinsics {
                 )?
                 .width()
         };
-        let body_ch = if body_style.hidden() {
+        let body_ch = if body.1 <= body.0 {
             0.0
         } else {
             theme
@@ -100,22 +231,12 @@ impl TextPanelIntrinsics {
             minimum: (
                 crate::theme::composition::hard(&horizontal.add_pixels(title.0.max(body.0))?)?,
                 crate::theme::composition::hard(
-                    &lengths
+                    &minimum
                         .padding
                         .vertical()
-                        .add_length(&lengths.gap)
-                        .add_length(
-                            &title_style
-                                .theme
-                                .line_pitch_exact()?
-                                .times(u32::from(!title_style.hidden())),
-                        )
-                        .add_length(
-                            &body_style
-                                .theme
-                                .line_pitch_exact()?
-                                .times(u32::from(!body_style.hidden())),
-                        ),
+                        .add_length(&minimum.gap)
+                        .add_length(&floor_pitch(title_style, title_floor)?)
+                        .add_length(&floor_pitch(body_style, body_floor)?),
                 )?,
             ),
             preferred_width: crate::theme::composition::hard(
@@ -135,32 +256,19 @@ pub(super) fn natural_height(
     width: f64,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<f64, Error> {
-    let [title, body] = source.appearances(theme);
-    let [title_alignment, body_alignment] = source.alignments();
-    let lengths =
-        theme.text_panel_lengths(title.theme.get_font_size(), body.theme.get_font_size())?;
-
+    let [title, body] = source.rows(theme)?;
+    let lengths = theme.text_panel_lengths(
+        title.style.theme.get_font_size(),
+        body.style.theme.get_font_size(),
+    )?;
     let available = crate::theme::composition::capacity(width, &lengths.padding.horizontal())?;
-    let title = fit::measured(fit::single_text(
-        theme,
-        source.title(),
-        title,
-        available,
-        title_alignment.into(),
-        "natural TextPanel title",
-        &FitScope::root(),
-    ))
-    .map_err(crate::layout::fit::PlanError::into_error)?;
-    let body = fit::measured(fit::single_text(
-        theme,
-        source.body(),
-        body,
-        available,
-        body_alignment.into(),
-        "natural TextPanel body",
-        &FitScope::root(),
-    ))
-    .map_err(crate::layout::fit::PlanError::into_error)?;
+    let title = title
+        .measure(available, &FitScope::root())
+        .map_err(fit::PlanError::into_error)?;
+    let body = body
+        .measure(available, &FitScope::root())
+        .map_err(fit::PlanError::into_error)?;
+    let lengths = theme.text_panel_lengths(title.style.font_size, body.style.font_size)?;
     crate::theme::composition::hard(
         &lengths
             .padding
@@ -183,12 +291,12 @@ impl TextPanelPlan {
         theme: &crate::text::TextRequestContext<'_, '_>,
         intrinsics: TextPanelIntrinsics,
         scope: &FitScope,
-    ) -> Result<FitOutcome<Self>, Error> {
+    ) -> Result<Self, fit::PlanError> {
         let owner = scope.child(AddressRole::TextPanelContent, index)?;
         let title_scope = owner.child(AddressRole::TextPanelTitle, 0)?;
         let body_scope = owner.child(AddressRole::TextPanelBody, 0)?;
-        let [title_style, body_style] = source.appearances(theme);
-        let [title_alignment, body_alignment] = source.alignments();
+        let [title_row, body_row] = source.rows(theme)?;
+        let [title_style, body_style] = [title_row.style, body_row.style];
         let (title_hard, title_preferred) = intrinsics.title;
         let (body_hard, body_preferred) = intrinsics.body;
         let x0 = nearest_spatial_quanta(cell.x0)?;
@@ -253,58 +361,27 @@ impl TextPanelPlan {
         )? {
             FitOutcome::Measured(assigned) => assigned.sizes[0],
             FitOutcome::Miss(_) if content_width < hard => {
-                let role = if title_hard >= body_hard {
-                    AddressRole::TextPanelTitle
-                } else {
-                    AddressRole::TextPanelBody
-                };
-                let child = if role == AddressRole::TextPanelTitle {
+                let child = if title_hard >= body_hard {
                     &title_scope
                 } else {
                     &body_scope
                 };
-                return Ok(FitOutcome::Miss(child.failure(
-                    FitKind::Text,
-                    "TextPanel hard unbroken text exceeds its assigned content width",
-                )));
+                return Err(child
+                    .failure(
+                        FitKind::Text,
+                        "TextPanel hard unbroken text exceeds its assigned content width",
+                    )
+                    .into());
             }
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            FitOutcome::Miss(reason) => return Err(reason.into()),
         };
         let maximum_width = pixels(assigned);
-        let mut title = match fit::single_text(
-            theme,
-            source.title(),
-            title_style,
-            maximum_width,
-            title_alignment.into(),
-            "text panel title",
-            &title_scope,
-        )? {
-            FitOutcome::Measured(plan) => TextBlock::from_resolved(plan),
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
-        };
-        let mut body = match fit::single_text(
-            theme,
-            source.body(),
-            body_style,
-            maximum_width,
-            body_alignment.into(),
-            "text panel body",
-            &body_scope,
-        )? {
-            FitOutcome::Measured(plan) => TextBlock::from_resolved(plan),
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
-        };
-        let title_height =
-            nearest_spatial_quanta(crate::layout::kernel::required_length(title.height())?)?;
-        let body_height =
-            nearest_spatial_quanta(crate::layout::kernel::required_length(body.height())?)?;
-        let title_minimum =
-            crate::layout::text::font_fit::minimum_height(theme, source.title(), title_style)?
-                .unwrap_or(title_height);
-        let body_minimum =
-            crate::layout::text::font_fit::minimum_height(theme, source.body(), body_style)?
-                .unwrap_or(body_height);
+        let title = title_row.measure(maximum_width, &title_scope)?;
+        let body = body_row.measure(maximum_width, &body_scope)?;
+        let title_height = title.occupied_height_quanta();
+        let body_height = body.occupied_height_quanta();
+        let title_minimum = title_row.minimum_height(maximum_width, title_height, &title_scope)?;
+        let body_minimum = body_row.minimum_height(maximum_width, body_height, &body_scope)?;
         let rows = [(title_style, title_height), (body_style, body_height)].map(
             |(appearance, preferred)| {
                 let fits = appearance
@@ -336,11 +413,12 @@ impl TextPanelPlan {
                 address: &body_scope.address,
             },
         ];
+        let lengths = theme.text_panel_lengths(title.style.font_size, body.style.font_size)?;
         let vertical_reserve = lengths.padding.vertical().add_length(&lengths.gap);
         let content_height = nearest_spatial_quanta(
             crate::theme::composition::capacity(pixels(height), &vertical_reserve)?.max(0.0),
         )?;
-        let allocation = match allocate_grid_axis(
+        let allocation = fit::measured(allocate_grid_axis(
             &rows,
             &row_children,
             content_height,
@@ -349,103 +427,41 @@ impl TextPanelPlan {
             None,
             false,
             &owner,
-        )? {
-            FitOutcome::Measured(value) => value,
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
-        };
-        title = match crate::layout::text::request::measure_height(
-            theme,
-            source.title(),
-            title_style,
-            maximum_width,
-            pixels(allocation.sizes[0]),
-            title_alignment.into(),
-            "text panel title",
-            &title_scope,
-        )? {
-            FitOutcome::Measured(plan) => TextBlock::from_resolved(plan),
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
-        };
-        body = match crate::layout::text::request::measure_height(
-            theme,
-            source.body(),
-            body_style,
-            maximum_width,
-            pixels(allocation.sizes[1]),
-            body_alignment.into(),
-            "text panel body",
-            &body_scope,
-        )? {
-            FitOutcome::Measured(plan) => TextBlock::from_resolved(plan),
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
-        };
+        ))?;
+        let title =
+            title_row.assign_height(title, maximum_width, allocation.sizes[0], &title_scope)?;
+        let body = body_row.assign_height(body, maximum_width, allocation.sizes[1], &body_scope)?;
+        let lengths = theme.text_panel_lengths(title.style.font_size, body.style.font_size)?;
         let x = lengths.padding.left.after_pixels(pixels(x0))?;
         let right = lengths.padding.right.before_pixels(pixels(x1))?;
-        let (title_x, title_anchor) = title_alignment.resolve_physical(x, right);
-        let (body_x, body_anchor) = body_alignment.resolve_physical(x, right);
         if i128::from(allocation.sizes[0])
             + i128::from(allocation.sizes[1])
             + i128::from(allocation.trailing_slack)
             != i128::from(content_height)
         {
-            return Err(Error::Render(
-                "TextPanel sequence left inconsistent content slack".into(),
-            ));
+            return Err(
+                Error::Render("TextPanel sequence left inconsistent content slack".into()).into(),
+            );
         }
         let body_offset = lengths
             .padding
             .top
             .add_pixels(pixels(allocation.sizes[0]))?
             .add_length(&lengths.gap);
-        let title_baseline = title.plan().first_baseline_quanta.unwrap_or(0);
-        let body_baseline = body.plan().first_baseline_quanta.unwrap_or(0);
-
         let title_top = lengths.padding.top.before_pixels(pixels(y1))?;
         let body_top = body_offset.before_pixels(pixels(y1))?;
         let bottom = lengths.padding.bottom.after_pixels(pixels(y0))?;
-        let title_placement = crate::layout::text::placement::resolve(
-            PlannedTextPlacement::baseline(
-                Point2D::new(title_x, title_top - pixels(title_baseline)),
-                title_anchor,
-                0.0,
-            ),
-            title.plan(),
-            Some(PixelRect::new(
-                x,
-                right,
-                title_top - pixels(allocation.sizes[0]),
-                title_top,
-            )),
-        )?;
-        let body_placement = crate::layout::text::placement::resolve(
-            PlannedTextPlacement::baseline(
-                Point2D::new(body_x, body_top - pixels(body_baseline)),
-                body_anchor,
-                0.0,
-            ),
-            body.plan(),
-            Some(PixelRect::new(x, right, bottom, body_top)),
-        )?;
-        let title = match crate::layout::fit::outcome(crate::layout::text::placement::contain(
-            title.plan().clone(),
-            title_placement,
+        let (title, title_placement) = title_row.place(
+            title,
             PixelRect::new(x, right, title_top - pixels(allocation.sizes[0]), title_top),
             &title_scope,
-        ))? {
-            FitOutcome::Measured(plan) => TextBlock::from_resolved(plan),
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
-        };
-        let body = match crate::layout::fit::outcome(crate::layout::text::placement::contain(
-            body.plan().clone(),
-            body_placement,
+        )?;
+        let (body, body_placement) = body_row.place(
+            body,
             PixelRect::new(x, right, bottom, body_top),
             &body_scope,
-        ))? {
-            FitOutcome::Measured(plan) => TextBlock::from_resolved(plan),
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
-        };
-
-        Ok(FitOutcome::Measured(Self {
+        )?;
+        Ok(Self {
             anchor: index,
             layer: format!("canvas-text-panel-{index}"),
             cell,
@@ -453,7 +469,7 @@ impl TextPanelPlan {
             body_placement,
             title,
             body,
-        }))
+        })
     }
 }
 
@@ -497,7 +513,7 @@ mod tests {
         let reserve =
             crate::theme::composition::hard(&lengths.padding.vertical().add_length(&lengths.gap))
                 .unwrap();
-        let FitOutcome::Measured(plan) = TextPanelPlan::measure(
+        let plan = TextPanelPlan::measure(
             &source,
             0,
             PixelRect::new(0.0, 160.0, 0.0, reserve + 20.0),
@@ -505,9 +521,7 @@ mod tests {
             intrinsics,
             &FitScope::root(),
         )
-        .unwrap() else {
-            panic!("both assigned rows have feasible fractional sizes")
-        };
+        .expect("both assigned rows have feasible fractional sizes");
         assert!(plan.title.height() > 0.0 && plan.body.height() > 0.0);
         assert!(plan.title.height() + plan.body.height() <= 20.0);
         assert!(plan.body.plan().style.font_size < 10.0);

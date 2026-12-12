@@ -3,7 +3,7 @@
 use crate::layout::fit::{self, FitScope, PlanError};
 use crate::layout::{text::placement, ResolvedInsets};
 use crate::layout::{AddressRole, PixelRect, ResolvedTextPlan};
-use crate::render::backend::{Backend, PlannedTextPlacement, Point2D};
+use crate::render::backend::{Backend, PlannedTextPlacement};
 use crate::theme::spacing::ExactLength;
 use crate::{text::TextAlignment, Error};
 
@@ -112,45 +112,6 @@ impl RootTitleBlockIntrinsics {
         }
         Ok(())
     }
-}
-
-// With no explicit anchor the role owns the reference point. Place the
-// rotated footprint in its reserved band; don't rotate a first baseline
-// already aligned to the unrotated top. Offsets apply only at placement.
-fn rotation_origin(
-    text: &ResolvedTextPlan,
-    alignment: TextAlignment,
-) -> Result<Option<PixelRect>, Error> {
-    let Some(rotation) = text.selected_rotation.filter(|r| r.get_degrees() != 0.) else {
-        return Ok(None);
-    };
-    if text
-        .request
-        .as_ref()
-        .is_some_and(|r| r.instructions().anchor.is_some())
-    {
-        return Ok(None);
-    }
-    let local = placement::at(
-        text,
-        Point2D::new(0., 0.),
-        crate::text::TextAnchor::first_baseline(match alignment {
-            TextAlignment::Start => 0.,
-            TextAlignment::Center => 0.5,
-            TextAlignment::End => 1.,
-        })?,
-        rotation.get_degrees(),
-        false,
-        None,
-    )?;
-    let b = placement::footprint(local, text)?;
-    let floor = |v: f64| (v * 1024.).floor() / 1024.;
-    Ok(Some(PixelRect::new(
-        floor(b.x0),
-        -floor(-b.x1),
-        floor(b.y0),
-        -floor(-b.y1),
-    )))
 }
 
 impl RootTitleBlockPlan {
@@ -370,74 +331,38 @@ impl RootTitleBlockPlan {
                     consumed.add_length(&padding.top).before_pixels(span.y1)?
                 };
                 let alignment = [alignments.title, alignments.subtitle, alignments.caption][index];
-                let occupied_width = text.occupied_size().0;
-                let left = match alignment {
-                    TextAlignment::Start => text_span.x0,
-                    TextAlignment::Center => {
-                        (text_span.x0 * 1024.0 + (text_span.width() - occupied_width) * 512.0)
-                            .round_ties_even()
-                            / 1024.0
-                    }
-                    TextAlignment::End => text_span.x1 - occupied_width,
+                let first = text.first_baseline_quanta.unwrap_or(0);
+                let baseline = if index == 2 && first <= text.occupied_height_quanta() {
+                    crate::theme::spacing::ExactLength::quanta(
+                        crate::layout::kernel::LayoutScalar::from_quanta(
+                            text.occupied_height_quanta(),
+                        ),
+                    )?
+                    .subtract(&crate::theme::spacing::ExactLength::quanta(
+                        crate::layout::kernel::LayoutScalar::from_quanta(first),
+                    )?)
+                    .ok_or_else(|| {
+                        Error::Render("root caption baseline exceeds its extent".into())
+                    })?
+                    .add_length(&padding.bottom)
+                    .after_pixels(span.y0)?
+                } else if index == 2 {
+                    // A clipped caption can end above its first baseline.
+                    top - first as f64 / 1024.0
+                } else {
+                    consumed
+                        .add_quanta(crate::layout::kernel::LayoutScalar::from_quanta(first))?
+                        .add_length(&padding.top)
+                        .before_pixels(span.y1)?
                 };
-                // Clipping retains the start of the original block. Align the
-                // selected extent, then locate the original block's anchor.
-                let (mut x, anchor) = alignment.resolve_physical(left, left + text.width());
-                if alignment == TextAlignment::Center {
-                    x = left
-                        + crate::render::backend::nearest_even_text_half(text.width_quanta)
-                            .ok_or_else(|| Error::Render("root text anchor overflowed".into()))?
-                            as f64
-                            / 1024.0;
-                }
-                let bounds = PixelRect::new(
-                    left,
-                    left + text.occupied_size().0,
+                let region = PixelRect::new(
+                    text_span.x0,
+                    text_span.x1,
                     top - text.occupied_size().1,
                     top,
                 );
-                let first = text.first_baseline_quanta.unwrap_or(0);
-                let placement = PlannedTextPlacement::baseline(
-                    Point2D::new(
-                        x,
-                        if index == 2 && first <= text.occupied_height_quanta() {
-                            crate::theme::spacing::ExactLength::quanta(
-                                crate::layout::kernel::LayoutScalar::from_quanta(
-                                    text.occupied_height_quanta(),
-                                ),
-                            )?
-                            .subtract(&crate::theme::spacing::ExactLength::quanta(
-                                crate::layout::kernel::LayoutScalar::from_quanta(first),
-                            )?)
-                            .ok_or_else(|| {
-                                Error::Render("root caption baseline exceeds its extent".into())
-                            })?
-                            .add_length(&padding.bottom)
-                            .after_pixels(span.y0)?
-                        } else if index == 2 {
-                            // A clipped caption can end above its first baseline.
-                            top - first as f64 / 1024.0
-                        } else {
-                            consumed
-                                .add_quanta(crate::layout::kernel::LayoutScalar::from_quanta(
-                                    first,
-                                ))?
-                                .add_length(&padding.top)
-                                .before_pixels(span.y1)?
-                        },
-                    ),
-                    anchor,
-                    0.0,
-                );
-                let region = PixelRect::new(text_span.x0, text_span.x1, bounds.y0, bounds.y1);
-                let placement = if let Some(local) = rotation_origin(&text, alignment)? {
-                    let mut placed = placement::resolve(placement, &text, None)?;
-                    placed.position.x += bounds.x0 - local.x0 - placement.position.x;
-                    placed.position.y += bounds.y1 - local.y1 - placement.position.y;
-                    placed
-                } else {
-                    placement::resolve(placement, &text, Some(region))?
-                };
+                let (placement, bounds) =
+                    placement::place_block(&text, region, alignment, Some(baseline))?;
                 let text = placement::contain(text, placement, region, scope)?;
                 if index < 2 {
                     consumed =
@@ -497,7 +422,7 @@ impl RootTitleBlockPlan {
             (0..3).map(|index| {
                 sources[index]
                     .map(|source| {
-                        let mut plan = fit::measured(fit::single_authored(
+                        let plan = fit::measured(fit::single_authored(
                             theme,
                             source,
                             appearances[index],
@@ -506,10 +431,7 @@ impl RootTitleBlockPlan {
                             "root title block",
                             &scope.child(addresses[index], 0)?,
                         ))?;
-                        if let Some(local) = rotation_origin(&plan, align[index])? {
-                            plan = plan.with_occupied_rotation(local)?;
-                        }
-                        Ok(plan)
+                        Ok(placement::reserve_rotation(plan)?)
                     })
                     .transpose()
             }),
