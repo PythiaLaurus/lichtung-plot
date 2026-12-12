@@ -88,6 +88,32 @@ def test_header_anchors_and_text_panel():
     assert heading != out.text_metrics(TextTarget.text_panel_body(), panel=notes)
 
 
+def test_panel_text_targets_select_the_declaring_panel_and_slot():
+    for target in (TextTarget.facet_strip, TextTarget.panel_annotation):
+        with pytest.raises(TypeError):
+            target(True)
+        with pytest.raises(OverflowError):
+            target(-1)
+
+    key = PanelPath.root().facet("B")
+    heat = lp.heatmap(x=["a", "a"], y=["r", "r"], fill=[1., 2.]).facet_column(["A", "B"])
+    fmt = lp.NumericFormat(explanation=NumericExplanation.text(lp.Text.math("m")))
+    out = heat.annotations(True).cell_value_format(fmt).size(980, 420).render()
+    strip = out.text_metrics(TextTarget.facet_strip(index=0), panel=key)
+    explanation = out.text_metrics(TextTarget.value_explanation(), panel=key)
+    assert strip.visible_bounds is not None and explanation.visible_bounds is not None
+    assert strip != explanation
+    with pytest.raises(lp.DataError):
+        out.text_metrics(TextTarget.value_explanation())
+
+    notes = scatter().text_annotation(TextPosition.corner("top_left"), "first")
+    notes.text_annotation(TextPosition.corner("bottom_right"), lp.Text.math("b"))
+    out = notes.render()
+    assert out.text_metrics(TextTarget.panel_annotation(index=1)) != out.text_metrics(
+        TextTarget.panel_annotation(0)
+    )
+
+
 def test_native_annotations_and_waterfall_values():
     t = lp.Text.runs(["rate ", TextRun.math("x", alt="x")])
     position = TextPosition.corner("top_left")

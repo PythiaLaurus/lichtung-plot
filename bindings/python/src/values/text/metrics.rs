@@ -64,6 +64,13 @@ impl PyTextTarget {
     }
 
     #[staticmethod]
+    fn facet_strip(#[pyo3(from_py_with = crate::input::numeric_argument)] index: usize) -> Self {
+        Self {
+            native: TextTarget::facet_strip(index),
+        }
+    }
+
+    #[staticmethod]
     fn axis_title(axis: &PyAxisRef) -> Self {
         Self {
             native: TextTarget::axis_title(axis.native.clone()),
@@ -194,6 +201,22 @@ impl PyTextTarget {
     fn scale_combination(scale: &PyScaleRef) -> Self {
         Self {
             native: TextTarget::scale_combination(scale.native.clone()),
+        }
+    }
+
+    #[staticmethod]
+    fn panel_annotation(
+        #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
+    ) -> Self {
+        Self {
+            native: TextTarget::panel_annotation(index),
+        }
+    }
+
+    #[staticmethod]
+    fn value_explanation() -> Self {
+        Self {
+            native: TextTarget::value_explanation(),
         }
     }
 

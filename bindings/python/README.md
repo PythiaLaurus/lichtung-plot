@@ -294,6 +294,12 @@ TextPanel anchor. `column_header(start_column)`, `row_header(start_row)` and
 `row_title(row)` use the same zero-based anchors as the Canvas getters.
 A gap or covered track has no matching header.
 
+Use `TextTarget.facet_strip(index)` at the original facet’s `PanelPath`.
+A single or combined strip has index 0; split grid strips have row 0 and
+column 1. `TextTarget.panel_annotation(index)` follows declaration order,
+including hidden notes. `TextTarget.value_explanation()` selects the local
+explanation for cell values, estimates or totals, separate from a guide.
+
 For axis text, pass a `coordinates.AxisRef` to `text.TextTarget.axis_title`,
 `tick_label`, `minor_tick_label`, `axis_explanation`, `minor_tick_explanation`
 or `time_context`. The two label factories also take a zero-based `index`.
