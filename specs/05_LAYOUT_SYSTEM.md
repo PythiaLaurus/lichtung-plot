@@ -406,6 +406,11 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   for Heatmap cells, Coefficient estimates or eligible Waterfall totals.
   A shared color guide's explanation is independent of local cell blocks.
 
+For scientific labels, select the real `ElementRef` and its original member
+as specified by the [rendering contract](02_RENDERING_CONTRACT.md). A
+scientific overlay exposes only the labels actually planned for that layer.
+In particular, overlaid Waterfall marks have no total shelves.
+
 A repeated declaration requires a unique occurrence after selection. Template
 labels use their original `row_slot` or `row_id`, before masking or visibility
 reduction. Positional selection must match the observation revision. Never
@@ -1056,7 +1061,8 @@ inequality overlaps, equality is tangent. No backtracking or height-driven repac
 insufficient assigned height misses without hiding observations.
 
 Waterfall visits eligible base then terminal total at exact scientific source
-anchors. Choose lowest shelf row whose complete horizontal ink intervals satisfy
+anchors. Shelf, reference lines, bars and ticks use the same effective
+horizontal reversal. Choose lowest shelf row whose complete horizontal ink intervals satisfy
 gap, otherwise append one. Row0 nearest body, increasing upward, with separate
 maximum ascent/descent, common baselines, per-edge padding and row gaps. Store all
 rows/connectors/labels/reserves before capture; do not clamp total labels horizontally.

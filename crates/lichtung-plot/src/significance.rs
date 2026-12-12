@@ -30,6 +30,7 @@ pub(crate) struct SignificancePlan {
 #[derive(Debug)]
 pub(crate) struct PlannedSignificanceBracket {
     pub(crate) source_index: usize,
+    pub(crate) capture: std::sync::Arc<crate::text::target::TextCapture>,
     pub(crate) geometry: SignificanceBracket,
     pub(crate) label: DeferredAnnotationTextPlan,
     pub(crate) style: BracketStyle,
@@ -568,6 +569,7 @@ fn plan_comparisons_at_with_label<'a>(
             let x_right = anchor(comparison.right);
             Ok(PlannedSignificanceBracket {
                 source_index: comparison.source_index,
+                capture: std::sync::Arc::default(),
                 geometry: SignificanceBracket {
                     x_left,
                     x_right,
@@ -610,6 +612,7 @@ fn plan_comparisons_at_with_label<'a>(
         let path_only =
             DeferredAnnotationTextPlan::from_resolved(bracket.label.plan.clone().hide()?);
         geometry.bracket(PlannedSignificanceCall {
+            capture: None,
             bracket: &painted,
             style: &bracket.style,
             label: &path_only,
@@ -1211,6 +1214,7 @@ pub(crate) fn render_selected(
     };
     for bracket in &plan.brackets {
         backend.draw_planned_bracket(PlannedSignificanceCall {
+            capture: (!bracket.label.plan.lines.is_empty()).then_some(&bracket.capture),
             bracket: &bracket.geometry,
             style: &bracket.style,
             label: &bracket.label,

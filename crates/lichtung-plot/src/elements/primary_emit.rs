@@ -443,6 +443,7 @@ struct ChildCapture {
     scatter_batches: Vec<CompactScatterBatch>,
     member_spans: Vec<MemberSpan>,
     hidden_members: Vec<HiddenMember>,
+    brackets: Vec<crate::elements::drawn::BracketText>,
 }
 
 impl ChildCapture {
@@ -514,6 +515,7 @@ impl ChildCapture {
         self.op_ranges.is_empty()
             && self.scatter_batches.is_empty()
             && self.hidden_members.is_empty()
+            && self.brackets.is_empty()
     }
 }
 
@@ -643,6 +645,30 @@ impl<'a> PrimaryOverrideBackend<'a> {
         Ok(())
     }
 
+    /// Brackets paint after the primary root has closed. Bind their
+    /// command slots here, without adding an extractable mark or pick.
+    pub(crate) fn bind_brackets(
+        &mut self,
+        plan: &crate::significance::SignificancePlan,
+        visible: bool,
+    ) -> Result<()> {
+        for bracket in &plan.brackets {
+            let member = MemberKey::index([bracket.source_index])?;
+            let tag = PrimaryMarkTag::role(ElementRole::Significance);
+            if !visible || bracket.label.plan.lines.is_empty() {
+                self.hidden_label(&tag.with_member(member), bracket.label.plan.style.font_size)?;
+            } else {
+                let labels = &mut self.member_capture(&tag).brackets;
+                crate::render::backend::reserve_text_records(labels, 1)?;
+                labels.push(crate::elements::drawn::BracketText {
+                    member,
+                    command: Arc::clone(&bracket.capture),
+                });
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn finish(mut self) -> Result<()> {
         if self.root_composite_open {
             self.scope_table.pop();
@@ -716,7 +742,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     .entry((ElementRole::DataLabel, None, self.ctx.panel_path.clone()))
                     .or_default();
             }
-            for ((role, side, panel), cap) in self.child_captures {
+            for ((role, side, panel), mut cap) in self.child_captures {
                 let bound_label =
                     role == ElementRole::DataLabel && self.source.payload.point_labels.is_some();
                 if cap.is_empty() && !bound_label {
@@ -737,8 +763,10 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     &self.ctx.declaring_panel,
                     Some(obs_rev.clone()),
                 );
+                let brackets = std::mem::take(&mut cap.brackets);
                 let (indexed, hidden) = build_indexed(cap);
-                let metadata_only = bound_label && indexed.is_unpopulated();
+                let metadata_only =
+                    (bound_label || role == ElementRole::Significance) && indexed.is_unpopulated();
                 let mut entry = DrawnEntry::indexed(
                     child_ref,
                     None,
@@ -751,6 +779,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     hidden,
                 );
                 entry.metadata_only = metadata_only;
+                entry.brackets = (!brackets.is_empty()).then(|| brackets.into());
                 guard.push(entry);
             }
             for ((slot, id), cap) in self.aux_captures {

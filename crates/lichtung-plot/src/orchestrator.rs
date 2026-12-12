@@ -221,6 +221,7 @@ fn finish_selected_interior(
         if let Some(significance) = &result.significance {
             for bracket in &significance.brackets {
                 geometry.bracket(crate::render::backend::PlannedSignificanceCall {
+                    capture: None,
                     bracket: &bracket.geometry,
                     style: &bracket.style,
                     label: &bracket.label,
@@ -330,6 +331,14 @@ fn finish_selected_interior(
                 host_cat_vecs.clone(),
                 source.layer_draw_order_spec().to_vec(),
             );
+        }
+    }
+    // Fit and visibility used facet-local indices. The winning declaration
+    // uses the original annotation slot, even after shelf sorting.
+    if let Some(plan) = &mut result.significance {
+        for bracket in &mut plan.brackets {
+            bracket.source_index =
+                context.registered.policy.significance_indices[bracket.source_index];
         }
     }
     result.primary_context = Some(crate::elements::primary_emit::PrimaryRenderContext {

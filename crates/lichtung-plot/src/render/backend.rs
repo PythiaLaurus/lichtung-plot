@@ -398,6 +398,7 @@ pub(crate) struct PlannedSignificanceCall<'a> {
     pub(crate) bracket: &'a SignificanceBracket,
     pub(crate) style: &'a BracketStyle,
     pub(crate) label: &'a DeferredAnnotationTextPlan,
+    pub(crate) capture: Option<&'a crate::text::target::TextCapture>,
 }
 
 /// The `Backend` trait. Every concrete renderer (Plotters,

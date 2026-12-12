@@ -15,6 +15,7 @@ fn text_role(role: ElementRole) -> bool {
             | ElementRole::DataLabel
             | ElementRole::MissingRow
             | ElementRole::StatusLabel
+            | ElementRole::Significance
     )
 }
 
@@ -129,14 +130,14 @@ impl DrawnEntry {
         selection: Option<&ElementSelection>,
     ) -> Result<Option<TextOccurrence<'_>>> {
         let mut found = None;
-        let mut add = |slot: Option<usize>, id: Option<usize>, value| {
-            if let Some((first, first_id, _)) = found {
+        let mut add = |slot: Option<usize>, id: Option<usize>, member, value| {
+            if let Some((first, first_id, first_member, _)) = found {
                 return Err(Error::Data(format!(
-                    "multiple text placements in panel {:?}: row_slot {first:?} row_id {first_id:?}, row_slot {slot:?} row_id {id:?}; select an original row or scientific member",
+                    "multiple text placements in panel {:?}: row_slot {first:?} row_id {first_id:?} member {first_member:?}, row_slot {slot:?} row_id {id:?} member {member:?}; select an original row or scientific member",
                     self.panel
                 ).into()));
             }
-            found = Some((slot, id, value));
+            found = Some((slot, id, member, value));
             Ok(())
         };
         if let DrawnPayload::Indexed(index) = &self.payload {
@@ -147,7 +148,7 @@ impl DrawnEntry {
                 for range in &index.op_ranges {
                     for i in range.clone() {
                         if let Some(text) = index.text_at(i)? {
-                            add(None, None, text)?;
+                            add(None, None, None, text)?;
                         }
                     }
                 }
@@ -158,16 +159,48 @@ impl DrawnEntry {
                     }
                     for i in span.start..span.end {
                         if let Some(text) = index.text_at(i)? {
-                            add(span.row_slot.map(|v| v as usize), span.row_id, text)?;
+                            add(
+                                span.row_slot.map(|v| v as usize),
+                                span.row_id,
+                                span.member_id.map(|i| &index.member_palette[i as usize]),
+                                text,
+                            )?;
                         }
                     }
                 }
             }
         }
+        for bracket in self.brackets.iter().flat_map(|s| s.iter()) {
+            if selection
+                .is_none_or(|s| matches!(s, ElementSelection::Member(m) if m == &bracket.member))
+            {
+                let command = bracket
+                    .command
+                    .get()
+                    .ok_or_else(|| Error::Render("missing final bracket command".into()))?;
+                add(
+                    None,
+                    None,
+                    Some(&bracket.member),
+                    TextOccurrence::new(SelectedText::Placed(command.clone())),
+                )?;
+            }
+        }
         for hidden in self.hidden_members.iter().flat_map(|s| s.iter()) {
-            if let HiddenMember::Text { slot, id, size, .. } = hidden {
+            if let HiddenMember::Text {
+                slot,
+                id,
+                size,
+                member,
+            } = hidden
+            {
                 if selection.is_none_or(|s| hidden.matches(s)) {
-                    add(*slot, *id, TextOccurrence::new(SelectedText::Hidden(*size)))?;
+                    add(
+                        *slot,
+                        *id,
+                        member.as_ref(),
+                        TextOccurrence::new(SelectedText::Hidden(*size)),
+                    )?;
                 }
             }
         }
@@ -180,7 +213,7 @@ impl DrawnEntry {
                 .into(),
             ));
         }
-        Ok(found.map(|(_, _, text)| text))
+        Ok(found.map(|(_, _, _, text)| text))
     }
 }
 

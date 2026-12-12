@@ -627,6 +627,14 @@ them. An ineligible total has no placement. Estimate `DataLabel` and
 `StatusLabel` select distinct occurrences by original observation.
 Preserve scientific member keys even for hidden occurrences.
 
+The `Significance` child selects both attached labels and pairwise bracket
+labels by `MemberKey::index([i])`, the zero-based original position in
+`get_significance()` before facet restriction and shelf assignment. A
+Coefficient attachment also retains its observation slot and source ID.
+Pairwise labels share the text operand of the final bracket command in its
+own paint batch. They do not inherit the primary mark clip or create an
+independently extractable fragment.
+
 Capture shares the canonical text command used for publication, including a
 command whose clip suppresses all paint. Hidden text retains its effective
 size and identity without emitting a command. No second plan, shaping, font

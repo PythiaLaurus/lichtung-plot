@@ -914,6 +914,7 @@ impl PlotRenderResult {
         owner: &crate::layout::PanelPath,
         source: &crate::builder::PlotDescription,
         backend: &mut dyn crate::render::backend::Backend,
+        significance_visible: bool,
     ) -> Result<DecorationMode, Error> {
         let annotations = self
             .annotations
@@ -955,6 +956,9 @@ impl PlotRenderResult {
                     backend, source, pctx,
                 )
                 .with_domain_clip(domain_clip);
+                if let Some(plan) = &self.significance {
+                    wrapped.bind_brackets(plan, significance_visible)?;
+                }
                 wrapped.begin_primary_root_effects()?;
                 let drawn = marks.draw(owner, source, &mut wrapped);
                 let finished = wrapped.finish();

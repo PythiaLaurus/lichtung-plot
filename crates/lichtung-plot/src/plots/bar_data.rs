@@ -534,7 +534,7 @@ pub(crate) struct BarPayload {
     pub(crate) zero: Option<[crate::render::backend::Point2D; 2]>,
     pub(crate) zero_style: crate::render::backend::LineStyle,
     pub(crate) bars: Vec<BarShape>,
-    pub(crate) text: Vec<crate::render::backend::PlacedText>,
+    pub(crate) text: Vec<(usize, crate::render::backend::PlacedText)>,
     pub(crate) points: Vec<BarPointPayload>,
 }
 
@@ -654,12 +654,10 @@ impl BarPayload {
                     )?;
                 }
             }
-            for text in &self.text {
-                with_mark_tag(
-                    backend,
-                    &PrimaryMarkTag::role(ElementRole::Significance),
-                    |b| text.draw(b),
-                )?;
+            for (index, text) in &self.text {
+                PrimaryMarkTag::role(ElementRole::Significance)
+                    .with_member(MemberKey::index([*index])?)
+                    .draw_label(backend, text)?;
             }
             if !self.points.is_empty() {
                 for entry in &self.points {
@@ -715,7 +713,7 @@ impl BarPayload {
         }
         let mut full_text = crate::render::geometry::GeometrySnapshot::new();
 
-        for (index, text) in self.text.iter().enumerate() {
+        for (index, (_, text)) in self.text.iter().enumerate() {
             let mut ink = crate::render::geometry::GeometrySnapshot::new();
             ink.text(text.placement, &text.plan, None)?;
             for bounds in ink.bounds() {
@@ -823,7 +821,7 @@ impl BarPayload {
                 geometry.line(line, &bar.interval_style, Some(clip))?;
             }
         }
-        for text in &self.text {
+        for (_, text) in &self.text {
             geometry.text(text.placement, &text.plan, Some(clip))?;
         }
         for entry in &self.points {
@@ -831,6 +829,7 @@ impl BarPayload {
         }
         for bracket in &significance.brackets {
             geometry.bracket(crate::render::backend::PlannedSignificanceCall {
+                capture: None,
                 bracket: &bracket.geometry,
                 style: &bracket.style,
                 label: &bracket.label,

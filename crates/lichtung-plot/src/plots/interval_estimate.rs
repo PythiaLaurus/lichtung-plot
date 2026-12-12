@@ -23,7 +23,8 @@ pub(crate) struct PreparedEstimate {
     estimates: Vec<Option<EstimateTuple>>,
     alphas: Vec<ObservationAlpha>,
     line_alphas: Vec<ObservationAlpha>,
-    adjacent: Vec<Option<(String, bool)>>,
+    // Optional index in the registered significance subset; None for numeric text.
+    adjacent: Vec<Option<(String, Option<usize>)>>,
     reference: Option<f64>,
     value_presentation: Option<std::sync::Arc<crate::numeric::set::NumericPresentation>>,
 }
@@ -119,10 +120,9 @@ impl PreparedEstimate {
                 if estimate.is_none() {
                     Some((index, NOT_ESTIMABLE_TEXT, false))
                 } else {
-                    self.adjacent
-                        .get(index)
-                        .and_then(Option::as_ref)
-                        .map(|(source, significance)| (index, source.as_str(), *significance))
+                    self.adjacent.get(index).and_then(Option::as_ref).map(
+                        |(source, significance)| (index, source.as_str(), significance.is_some()),
+                    )
                 }
             })
     }
@@ -281,15 +281,16 @@ impl PreparedEstimate {
             .enumerate()
             .filter_map(|(index, adjacent)| Some((index, adjacent.as_ref()?)))
         {
-            let appearance = if adjacent.1 {
+            let appearance = if adjacent.1.is_some() {
                 &significance.label
             } else {
                 &theme.typography.annotations.estimate_detail
             };
             let selected = crate::text::TextAppearance {
                 theme: appearance,
-                exact_override: adjacent.1 && chart.significance_mark_style_override().is_some(),
-                layout: if adjacent.1 {
+                exact_override: adjacent.1.is_some()
+                    && chart.significance_mark_style_override().is_some(),
+                layout: if adjacent.1.is_some() {
                     theme.text_layouts.significance.as_ref()
                 } else {
                     theme.text_layouts.estimate.as_ref()
@@ -297,7 +298,7 @@ impl PreparedEstimate {
             };
             if !selected.includes(
                 index,
-                if adjacent.1 {
+                if adjacent.1.is_some() {
                     &significance_indices
                 } else {
                     &detail_indices
@@ -426,7 +427,14 @@ struct AdjacentTextPlan {
     plan: ResolvedTextPlan,
     position: Point2D,
     anchor: TextAnchor,
-    deferred_annotation: bool,
+    significance: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum EstimateLabel {
+    Status,
+    Value,
+    Significance(usize),
 }
 
 #[derive(Debug)]
@@ -439,7 +447,7 @@ struct EstimateRowPayload {
     point_style: crate::render::backend::PointStyle,
     interval_style: LineStyle,
     text: Option<crate::render::backend::PlacedText>,
-    text_role: crate::elements::ElementRole,
+    text_role: EstimateLabel,
 }
 
 #[derive(Debug)]
@@ -509,8 +517,15 @@ impl EstimatePayload {
                     )?;
                 }
                 if let Some(text) = &row.text {
-                    PrimaryMarkTag::role(row.text_role)
-                        .with_row(row.row_slot, row.row_id)
+                    let tag = match row.text_role {
+                        EstimateLabel::Value => PrimaryMarkTag::role(ElementRole::DataLabel),
+                        EstimateLabel::Status => PrimaryMarkTag::role(ElementRole::StatusLabel),
+                        EstimateLabel::Significance(index) => {
+                            PrimaryMarkTag::role(ElementRole::Significance)
+                                .with_member(crate::elements::MemberKey::index([index])?)
+                        }
+                    };
+                    tag.with_row(row.row_slot, row.row_id)
                         .draw_label(backend, text)?;
                 }
             }
@@ -882,7 +897,7 @@ fn prepare_model<'a>(
     let mut coefficient_significance =
         crate::data::source::collect_source((0..labels.len()).map(|_| Ok(None)))?;
     let category_keys = crate::significance::category_keys(chart, false, &labels)?;
-    for annotation in annotations {
+    for (slot, annotation) in annotations.into_iter().enumerate() {
         let Some(target) = annotation.at_target() else {
             return Err(Error::Data(
                 "coefficient: only attached significance annotations are supported".into(),
@@ -918,9 +933,10 @@ fn prepare_model<'a>(
             )
             .into());
         }
-        coefficient_significance[index] = Some(crate::data::source::copy_source_string(
-            annotation.mark().glyph()?,
-        )?);
+        coefficient_significance[index] = Some((
+            crate::data::source::copy_source_string(annotation.mark().glyph()?)?,
+            Some(slot),
+        ));
     }
     if !reference.is_finite() {
         return Err(Error::Data(
@@ -1034,10 +1050,10 @@ fn prepare_model<'a>(
                     })?;
                     Ok(Some((
                         crate::data::source::copy_source_string(label)?,
-                        false,
+                        None,
                     )))
                 } else {
-                    Ok(mark.map(|mark| (mark, true)))
+                    Ok(mark)
                 }
             },
         ))?;
@@ -1127,10 +1143,10 @@ fn project(
             let Some(tuple) = estimates[index] else {
                 return Ok(None);
             };
-            let Some((source, is_significance)) = prepared.adjacent.get(index).and_then(Option::as_ref) else {
+            let Some((source, annotation)) = prepared.adjacent.get(index).and_then(Option::as_ref) else {
                 return Ok(None);
             };
-            let is_significance = *is_significance;
+            let is_significance = annotation.is_some();
             let scope = context.fit_scope().child(if is_significance { crate::layout::AddressRole::Annotation } else { crate::layout::AddressRole::CategoricalValueLabel }, index)?;
             let (x, y) = layout
                 .projection
@@ -1194,7 +1210,7 @@ fn project(
                 plan,
                 position,
                 anchor,
-                deferred_annotation: is_significance,
+                significance: annotation.map(|i| context.registered.policy.significance_indices[i]),
             }))
         })
         )?;
@@ -1246,7 +1262,7 @@ fn project(
                     .backend_style(),
             ),
             text: None,
-            text_role: crate::elements::ElementRole::StatusLabel,
+            text_role: EstimateLabel::Status,
         };
         if let Some(tuple) = estimates[index] {
             if let Some((lower, upper)) = tuple.lower.zip(tuple.upper) {
@@ -1292,12 +1308,10 @@ fn project(
                 row.point = Some(Point2D::new(x, py));
             }
             if let Some(adjacent) = adjacent {
-                row.text_role = if adjacent.deferred_annotation {
-                    crate::elements::ElementRole::Significance
-                } else {
-                    crate::elements::ElementRole::DataLabel
-                };
-                if adjacent.deferred_annotation {
+                row.text_role = adjacent
+                    .significance
+                    .map_or(EstimateLabel::Value, EstimateLabel::Significance);
+                if adjacent.significance.is_some() {
                     crate::data::source::reserve_source(&mut deferred_annotation_text, 1)?;
                     deferred_annotation_text.push(
                         crate::layout::DeferredAnnotationTextPlan::from_resolved(

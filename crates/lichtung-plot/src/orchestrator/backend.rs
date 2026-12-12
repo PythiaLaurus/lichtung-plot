@@ -816,11 +816,19 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
 
     fn draw_planned_bracket(&mut self, call: PlannedSignificanceCall<'_>) -> Result<(), Error> {
         let plan = &call.label.plan;
-        self.verifier
-            .validate_measured(plan)
-            .map_err(|error| Error::from(error).with_prefix("frozen bracket capture"))?;
+        // A hidden label has no admitted font pair. Its bracket path
+        // still needs the ordinary geometry and style validation below.
+        if !plan.lines.is_empty() {
+            self.verifier
+                .validate_measured(plan)
+                .map_err(|error| Error::from(error).with_prefix("frozen bracket capture"))?;
+        }
         self.reserve_call()?;
         let canonical = CanonicalPlannedBracket::new(call, self.height, Some(self.final_stage))?;
+        if let Some(slot) = call.capture {
+            slot.set(canonical.text.clone())
+                .map_err(|_| Error::Render("duplicate bracket text capture".into()))?;
+        }
         self.calls
             .push(PlannedCall::PlannedBracket(PlannedBracketCall {
                 canonical,

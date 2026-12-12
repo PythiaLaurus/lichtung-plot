@@ -238,13 +238,11 @@ pub(crate) fn measure_marks(
         });
     }
     for (mark, text_plan) in prepared.significance.iter().zip(&attached_label_plans) {
-        payload.text.push(place_bar_significance(
-            &attached,
-            mark,
-            text_plan,
-            series.len(),
-            layout,
-        )?);
+        let index = context.registered.policy.significance_indices[mark.source_index];
+        payload.text.push((
+            index,
+            place_bar_significance(&attached, mark, text_plan, series.len(), layout)?,
+        ));
     }
     for point in &prepared.points {
         let x_center = bar_data::category_center(

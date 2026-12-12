@@ -1,5 +1,5 @@
 use lichtung_plot::{
-    elements::{Pairwise, Significance, SignificanceMark},
+    elements::{ElementQuery, ElementRole, MemberKey, Pairwise, Significance, SignificanceMark},
     plots::BarInput,
     CategoryValues, NumericValues, Plot,
 };
@@ -27,24 +27,51 @@ fn rendered_brackets_stay_inside_axes_clear_data_and_share_only_disjoint_levels(
         comparison("a", "c", 0.01),
         comparison("a", "b", 0.01),
     ];
-    let dir = tempdir("inside-and-levels");
-    let annotated_path = dir.join("annotated.svg");
-    let plain_path = dir.join("plain.svg");
 
     let annotated = identity_bar_chart(&data)
         .size(500, 360)
         .significance(comparisons);
-    annotated.svg_preserve_text(&annotated_path).unwrap();
+    let root = annotated.element_ref(ElementQuery::root()).unwrap();
+    let marks = annotated
+        .element_ref(ElementQuery::children(&root).role(ElementRole::Significance))
+        .unwrap();
+    let out = annotated.render().unwrap();
+    assert!(out.text_metrics(&marks).is_err());
+    let label = |index| out.text_metrics(marks.member(MemberKey::index([index]).unwrap()));
+    let position = |i| label(i).unwrap().lines()[0].page_baseline().unwrap()[0];
+    assert!(position(0).0 > position(1).0 && position(1).0 > position(2).0);
+    assert!(position(1).1 < position(0).1);
+    assert!(label(3).is_err());
+    assert_eq!(
+        label(1).unwrap(),
+        out.text_metrics(root.member(MemberKey::index([1]).unwrap()))
+            .unwrap()
+    );
 
     let plain = identity_bar_chart(&data).size(500, 360);
-    plain.svg_preserve_text(&plain_path).unwrap();
+    let plain_encoded = plain
+        .render()
+        .unwrap()
+        .encode(lichtung_plot::output::Format::svg().preserve_text(true))
+        .unwrap();
 
-    let annotated_svg = std::fs::read_to_string(annotated_path).unwrap();
-    let plain_svg = std::fs::read_to_string(plain_path).unwrap();
-    let annotated_panel = clip_rect(&annotated_svg);
-    let plain_panel = clip_rect(&plain_svg);
-    let bracket_y = bracket_line_y_values(&annotated_svg);
-    let data_top = polygon_top(&annotated_svg);
+    let encoded = out
+        .encode(lichtung_plot::output::Format::svg().preserve_text(true))
+        .unwrap();
+    let annotated_svg = std::str::from_utf8(&encoded).unwrap();
+    let doc = roxmltree::Document::parse(annotated_svg).unwrap();
+    let mut xs = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("text") && n.text() == Some("*"))
+        .map(|n| n.attribute("x").unwrap().parse::<f64>().unwrap())
+        .collect::<Vec<_>>();
+    xs.sort_by(f64::total_cmp);
+    assert_eq!(xs, vec![position(2).0, position(1).0, position(0).0]);
+    let plain_svg = std::str::from_utf8(&plain_encoded).unwrap();
+    let annotated_panel = clip_rect(annotated_svg);
+    let plain_panel = clip_rect(plain_svg);
+    let bracket_y = bracket_line_y_values(annotated_svg);
+    let data_top = polygon_top(annotated_svg);
     let panel_top = annotated_panel.1;
 
     assert_eq!(
@@ -63,7 +90,7 @@ fn rendered_brackets_stay_inside_axes_clear_data_and_share_only_disjoint_levels(
         "lowest bracket ticks must clear rendered bars: bracket_y={bracket_y:?}, data_top={data_top}"
     );
     assert!(
-        data_top > polygon_top(&plain_svg) + 5.0,
+        data_top > polygon_top(plain_svg) + 5.0,
         "automatic y range must add headroom rather than shrink the panel"
     );
 }
@@ -123,20 +150,81 @@ fn identity_bar_chart(data: &SignificanceBarData) -> Plot<lichtung_plot::kind::B
     )
 }
 
-static TEMP_DIRECTORY_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-fn tempdir(name: &str) -> std::path::PathBuf {
-    loop {
-        let sequence = TEMP_DIRECTORY_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let directory = std::env::temp_dir().join(format!(
-            "lichtung-significance-{name}-{}-{}",
-            std::process::id(),
-            sequence
-        ));
-        match std::fs::create_dir(&directory) {
-            Ok(()) => return directory,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => panic!("tempdir: {error}"),
-        }
+#[test]
+fn attached_and_pairwise_members_keep_original_indices_across_facets() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        layout::{FacetCell, FacetSpec, PanelPath},
+        text::{TextLayout, TextVisibility},
+    };
+    let chart = Plot::bar(
+        CategoryValues::new("group", ["A", "B", "C", "A", "B", "C"])?,
+        BarInput::estimates(NumericValues::new("value", [2., 3., 4., 2., 3., 4.])),
+    )
+    .facet(FacetSpec::column(CategoryValues::new(
+        "site",
+        ["a", "a", "a", "b", "b", "b"],
+    )?))
+    .size(1100, 500)
+    .significance([
+        comparison("A", "B", 0.01).facet(FacetCell::single("b")),
+        comparison("A", "B", 0.01).facet(FacetCell::single("a")),
+    ])
+    .significance([Significance::at("C", SignificanceMark::OneStar).facet(FacetCell::single("b"))]);
+    let root = chart.element_ref(ElementQuery::root())?;
+    let marks = chart.element_ref(ElementQuery::children(&root).role(ElementRole::Significance))?;
+    let out = chart.render()?;
+    let a = PanelPath::root().facet("a");
+    let b = PanelPath::root().facet("b");
+    let key = |i| marks.member(MemberKey::index([i]).unwrap());
+    assert!(out.text_metrics_in(&a, key(0)).is_err());
+    assert_eq!(out.text_metrics_in(&a, &marks)?, out.text_metrics(key(1))?);
+    assert!(out.text_metrics_in(&b, &marks).is_err());
+    assert!(
+        out.text_metrics_in(&b, key(2))?
+            .page_ink_bounds()
+            .unwrap()
+            .left()
+            > out
+                .text_metrics_in(&b, key(0))?
+                .page_ink_bounds()
+                .unwrap()
+                .left()
+    );
+    let hidden = chart
+        .significance_text_layout(TextLayout::default().visibility(TextVisibility::hidden()))
+        .render()?;
+    let svg = hidden.encode(lichtung_plot::output::Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&svg).unwrap();
+    assert_eq!(svg.matches("class=\"significance-bracket").count(), 2);
+    assert!(!svg.contains(">*</text>"));
+    for i in 0..3 {
+        assert!(hidden.text_metrics(key(i))?.is_hidden());
     }
+    Ok(())
+}
+
+#[test]
+fn coefficient_stars_keep_the_annotation_and_observation_domains() -> lichtung_plot::Result<()> {
+    let plot = Plot::coefficient(
+        CategoryValues::new("term", ["A", "B"])?,
+        lichtung_plot::plots::CoefficientInput::estimates(NumericValues::new("estimate", [1., 2.])),
+    )
+    .source_rows(lichtung_plot::data::SourceRows::new([42, 17])?)
+    .significance([
+        Significance::at("B", SignificanceMark::OneStar),
+        Significance::at("A", SignificanceMark::OneStar),
+    ]);
+    let root = plot.element_ref(ElementQuery::root())?;
+    let marks = plot.element_ref(ElementQuery::children(&root).role(ElementRole::Significance))?;
+    let out = plot.render()?;
+    assert_eq!(
+        out.text_metrics(marks.member(MemberKey::index([0])?))?,
+        out.text_metrics(marks.row_id(17))?
+    );
+    assert_eq!(
+        out.text_metrics(marks.member(MemberKey::index([1])?))?,
+        out.text_metrics(root.row_slot(0))?
+    );
+    Ok(())
 }

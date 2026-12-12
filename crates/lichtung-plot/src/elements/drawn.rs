@@ -468,6 +468,14 @@ pub(crate) enum DrawnPayload {
     Indexed(Arc<super::drawn_store::IndexedDrawnOps>),
 }
 
+/// Pairwise labels are part of a separate canonical bracket command,
+/// outside the primary mark arena and its clip scopes.
+#[derive(Debug, Clone)]
+pub(crate) struct BracketText {
+    pub(crate) member: MemberKey,
+    pub(crate) command: Arc<crate::text::target::TextCapture>,
+}
+
 /// One captured drawable entry retained by a rendered scene's [`DrawnRegistry`].
 #[derive(Debug, Clone)]
 pub(crate) struct DrawnEntry {
@@ -486,6 +494,7 @@ pub(crate) struct DrawnEntry {
     pub(crate) blocked_by_group: Option<(ElementRef, Option<Arc<str>>)>,
     /// Optional member selections explicitly suppressed by `visible = false` overrides.
     pub(crate) hidden_members: Option<Arc<[HiddenMember]>>,
+    pub(crate) brackets: Option<Arc<[BracketText]>>,
 }
 
 impl DrawnEntry {
@@ -515,6 +524,7 @@ impl DrawnEntry {
             source_root_height,
             blocked_by_group,
             hidden_members: None,
+            brackets: None,
         }
     }
 
@@ -544,6 +554,7 @@ impl DrawnEntry {
             source_root_height,
             blocked_by_group,
             hidden_members,
+            brackets: None,
         }
     }
 
