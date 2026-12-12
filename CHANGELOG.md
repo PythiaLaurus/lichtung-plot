@@ -14,7 +14,9 @@
   import mathtext, Presentation MathML, Markdown and HTML explicitly.
   Measure local lines, baselines and ink with `Text::measure()` (Python:
   `Text.measure()`). Fractions, roots, accents and stretchable delimiters
-  use installed fonts. Plain strings remain literal.
+  use installed fonts. Align equations and matrix cells, and let long
+  formulas wrap at `\allowbreak` or selected outer operators with `MathBreaks`
+  (Python: `math_breaks`). Plain strings remain literal.
 - Opt into `TimeFormat::concise()` (Python: `TimeFormat.concise()`) for
   generated date and instant ticks. Share date and zone context in a measured
   axis note, localize labels with a supported BCP 47 tag, and customize

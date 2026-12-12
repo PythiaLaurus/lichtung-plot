@@ -97,6 +97,16 @@ on the run). A tall radical can need several joined glyphs. If the selected
 font lacks the required construction, the error identifies the symbol and
 face. Choose a math font that provides it and measure again.
 
+To let a long sum wrap after the first plus sign, write
+`Text::math(r"a+\allowbreak b+c")`. The break is optional: at natural width
+the spacing is the same as in `a+b+c`. To allow a break after **any** outer
+binary operator, use `Text::math("a+b+c").math_breaks(MathBreaks::Binary)`
+(Python: `Text.math("a+b+c", math_breaks="binary")`). `Relations` allows
+breaks after operators such as `=`, and `RelationsAndBinary` allows both.
+These options also honor explicit breaks. A unary minus creates no break;
+fractions and matrix cells stay together. `NoSoftWrap` disables
+all optional breaks.
+
 ### References, anchors and local adaptation
 
 PlotTextAnnotation::new anchors to a corner. `at` instead accepts typed

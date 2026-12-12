@@ -260,6 +260,15 @@ ordinary letters yet lack the parts needed for a tall radical. If measurement
 reports a missing construction, choose a suitable installed math font and
 measure the revised label.
 
+For a long formula, `Text.math(r"a+\allowbreak b+c")` offers a break after
+the first plus. To allow breaks after either plus, use
+`Text.math("a+b+c", math_breaks="binary")`. Both `Text.math` and `TextRun.math`
+accept `"explicit"` (the default), `"relations"`, `"binary"` and
+`"relations_and_binary"`. The last three add outer operator boundaries to
+the explicit ones. Use `copy_with(math_breaks="relations")` to change the
+policy without rewriting the formula. A width limit lets the paragraph
+choose among these breaks; `wrapping="no_soft_wrap"` disables them.
+
 `text.TextMetrics` and its tuple of `text.TextLineMetrics` are immutable.
 They describe the selected lines after wrapping, fitting and abbreviation,
 before placement, rotation or clipping. Coordinates are CSS pixels from the

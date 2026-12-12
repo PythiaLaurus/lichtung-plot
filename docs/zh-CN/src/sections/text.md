@@ -84,6 +84,14 @@ Shared 色标标题要求完整 Text 请求相等，包括显式重置。
 接合多个字形。所选字体缺少必要构件时，错误会指出符号和字体面；换成能提供该构件
 的数学字体后可重新测量。
 
+若长算式只允许在第一个加号后换行，写 `Text::math(r"a+\allowbreak b+c")`。
+宽度足够时，间距与 `a+b+c` 相同。要允许在**所有**外层二元运算符后换行，
+用 `Text::math("a+b+c").math_breaks(MathBreaks::Binary)`，Python 写作
+`Text.math("a+b+c", math_breaks="binary")`。`Relations` 允许在等号等关系
+运算符后换行，`RelationsAndBinary` 同时允许这两类断点。三种策略都保留
+显式断点。一元负号不会产生自动断点，分式内部和矩阵格内也不会拆行。
+`NoSoftWrap` 会禁用所有可选断点。
+
 ### 参照、锚点与局部适配
 
 PlotTextAnnotation::new 将注释放到角落；`at` 接收类型化的 Data／Panel／Figure 参照。
