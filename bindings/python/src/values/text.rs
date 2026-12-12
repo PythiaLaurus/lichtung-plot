@@ -466,6 +466,7 @@ pub(super) mod metrics;
 mod orientation;
 mod position;
 mod rich;
+pub(crate) use formula::PyFormulaBox;
 pub(crate) use rich::syntax as text_syntax;
 mod run_style;
 
@@ -956,7 +957,7 @@ fn build_layout(
 }
 
 pub(super) fn register_components(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<formula::PyFormulaBox>()?;
+    m.add_class::<PyFormulaBox>()?;
     m.add_class::<rich::PyTextRun>()?;
     m.add_class::<run_style::PyTextRunStyle>()?;
     m.add_class::<metrics::PyTextTarget>()?;

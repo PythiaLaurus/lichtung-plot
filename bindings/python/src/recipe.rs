@@ -91,13 +91,13 @@ impl PyBindingRequirement {
             .collect()
     }
     #[getter]
-    fn value_type(&self) -> &'static str {
+    fn value_type(&self) -> PyResult<&'static str> {
         use lichtung_plot::recipe::BindingValueType::{
-            Asset, Boolean, Category, ColumnIndex, EstimateStatus, FacetCells, Frozen, Key, Native,
-            Numeric, NumericVariables, RecordId, Rgba8, SignificanceMarks, SignificanceTargets,
-            TextValues,
+            Asset, Boolean, Category, ColumnIndex, EstimateStatus, FacetCells, FormulaBox, Frozen,
+            Key, Native, Numeric, NumericVariables, RecordId, Rgba8, SignificanceMarks,
+            SignificanceTargets, TextValues,
         };
-        match self.native.value_type() {
+        Ok(match self.native.value_type() {
             Numeric => "numeric",
             Category => "category",
             TextValues => "text_values",
@@ -112,10 +112,15 @@ impl PyBindingRequirement {
             NumericVariables => "numeric_variables",
             Rgba8 => "rgba8",
             Asset => "asset",
+            FormulaBox => "formula_box",
             Frozen => "frozen",
             Native => "native",
-            _ => unreachable!("current native value requirements"),
-        }
+            other => {
+                return Err(PyTypeError::new_err(format!(
+                    "unsupported recipe binding requirement: {other:?}"
+                )))
+            }
+        })
     }
     #[getter]
     fn shape(&self) -> Vec<String> {

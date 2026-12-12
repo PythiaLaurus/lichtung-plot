@@ -2,10 +2,11 @@
 
 import pytest
 
-from lichtung_plot import DataError, Text, scatter
+from lichtung_plot import DataError, Drawing, Text, scatter
 from lichtung_plot.composition import ImageAsset
 from lichtung_plot.data import DataRole
 from lichtung_plot.layout import Rect
+from lichtung_plot.recipe import Recipe
 from lichtung_plot.text import FormulaBox, TextRun, TextTarget
 
 
@@ -94,3 +95,69 @@ def test_source_free_label_survives_rebinding_and_asset_removal(tmp_path):
     assert b"data:image/svg+xml;" in svg and "\ufffc".encode() not in svg
     assert out.encode("png").startswith(b"\x89PNG")
     assert out.text_metrics(ref) == placed
+
+
+def test_recipe_requires_a_box_and_style_keeps_the_receivers_input():
+    asset = ImageAsset.from_svg_bytes(BAR)
+    original = FormulaBox.from_asset(asset, baseline=8)
+    run = TextRun.formula(original, alt="bar", offset=(2, -1))
+    donor = Drawing().title(Text.runs([run]))
+    full = donor.get_recipe()
+    binding, = full.bindings()
+    requirement, = binding.requirements
+    assert requirement.value_type == "formula_box"
+    assert requirement.role == "plot.title.runs[0].formula"
+    full.check({binding.name: original})
+    with pytest.raises(DataError, match="FormulaBox"):
+        full.build({binding.name: asset})
+    with pytest.raises(TypeError):
+        full.check({binding.name: run})
+
+    other = FormulaBox.from_asset(asset, baseline=9, width=30)
+    rebuilt = full.build({binding.name: other})
+    assert rebuilt.get_title().parts == (TextRun.formula(other, alt="bar", style=run.style),)
+    assert rebuilt.render().text_metrics(TextTarget.title()).lines[0].advance == 30
+    receiver = TextRun.formula(other, alt="receiver")
+    for style in (full.style(), donor.get_recipe(scope="style")):
+        assert not style.bindings()
+        target = Drawing().title(Text.runs([receiver]))
+        target.apply_style(style)
+        assert target.get_title().parts == (receiver.copy_with(style=run.style),)
+
+
+@pytest.mark.parametrize("selector", [{"key": ("term", 2**80)}, {"index": -1}])
+def test_recipe_recaptures_the_selected_box_and_rebinds_its_geometry(tmp_path, selector):
+    original = FormulaBox.from_asset(ImageAsset.from_svg_bytes(BAR), baseline=8)
+    run = TextRun.span([TextRun.formula(original, alt="bar")])
+    full = Drawing().title(Text.runs([run])).get_recipe()
+    binding, = full.bindings()
+    role = binding.requirements[0].role
+    full.rename_binding(binding.name, "terms").set_selector(role, **selector)
+
+    def inputs(leaf, unused):
+        if "key" in selector:
+            return {"terms": {"unused": unused, selector["key"]: leaf}}
+        return {"terms": [unused, leaf]}
+
+    built = full.build(inputs(original, object()))
+    path = tmp_path / "selected.toml"
+    built.get_recipe().write(path)
+    saved = Recipe.read(path)
+    selected, = saved.bindings()
+    assert selected.name == "terms"
+    req, = selected.requirements
+    assert req.role == role and req.value_type == "formula_box"
+    assert req.selector.key == selector.get("key")
+    assert req.selector.index == selector.get("index")
+    with pytest.raises(DataError, match="FormulaBox"):
+        saved.check(inputs(original.asset, original))
+
+    other = FormulaBox.with_metrics(
+        ImageAsset.from_svg_bytes(BAR.replace(b"red", b"blue")),
+        advance=37, ascent=11, descent=4, viewport=Rect(-5, -10, 20, 12),
+    )
+    rebound = saved.build({"terms": {selector["key"]: other} if "key" in selector else (other,)})
+    assert rebound.get_title().parts[0].children[0].formula_box == other
+    assert rebound.get_title().semantic_text() == "bar"
+    assert rebound.render().text_metrics(TextTarget.title()).lines[0].advance == 37
+    assert built.get_title().parts[0].children[0].formula_box == original

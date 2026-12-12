@@ -13,8 +13,8 @@ use pyo3::{exceptions::PyTypeError, prelude::*};
     skip_from_py_object
 )]
 #[derive(PartialEq)]
-pub(super) struct PyFormulaBox {
-    pub(super) native: FormulaBox,
+pub(crate) struct PyFormulaBox {
+    pub(crate) native: FormulaBox,
 }
 
 #[pymethods]

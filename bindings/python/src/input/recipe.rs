@@ -23,7 +23,7 @@ use crate::values::data::{
     capture_key, PyBooleanValues, PyCategoryValues, PyEstimateStatusBinding, PyNumericValues,
     PyRawKeyValues, PyTextValues,
 };
-use crate::values::PyText;
+use crate::values::{PyFormulaBox, PyText};
 
 pub(crate) type Failures = Arc<Mutex<Option<PyErr>>>;
 
@@ -159,7 +159,19 @@ fn native_value_object<'a>(value: &Bound<'_, PyAny>) -> PyResult<Option<BindingO
     Ok(None)
 }
 
+fn deferred_member<'a>(value: Bound<'_, PyAny>, failures: &Failures) -> BindingObject<'a> {
+    let provider = PythonBinding::new(value.unbind(), failures.clone());
+    BindingObject::deferred(move || {
+        host(&provider.failures, |py| {
+            object(provider.value.bind(py), &provider.failures)
+        })
+    })
+}
+
 fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<BindingObject<'a>> {
+    if let Ok(formula) = value.extract::<PyRef<'_, PyFormulaBox>>() {
+        return Ok(BindingObject::formula_box(formula.native.clone()));
+    }
     if let Some(content) = crate::owner::composition::recipe_binding_content(value)? {
         return Ok(BindingObject::content(content));
     }
@@ -184,13 +196,7 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
         let mut fields = Vec::new();
         for (key, value) in mapping.iter() {
             let key = capture_key(&key)?;
-            let provider = PythonBinding::new(value.unbind(), failures.clone());
-            let value = BindingObject::deferred(move || {
-                host(&provider.failures, |py| {
-                    object(provider.value.bind(py), &provider.failures)
-                })
-            });
-            fields.push((key, value));
+            fields.push((key, deferred_member(value, failures)));
         }
         return Ok(BindingObject::members(fields));
     }
@@ -328,6 +334,14 @@ fn raw_vector<'a>(name: &str, values: Vec<Bound<'_, PyAny>>) -> PyResult<Binding
 fn sequence<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<BindingObject<'a>> {
     use crate::values::{data::access::PyFacetCell, significance::PySignificanceTarget};
     let values = super::entries(value, "recipe input")?;
+    if values.iter().any(Bound::is_instance_of::<PyFormulaBox>) {
+        return Ok(BindingObject::indexed(
+            values
+                .into_iter()
+                .map(|item| deferred_member(item, failures))
+                .collect(),
+        ));
+    }
     if values
         .first()
         .is_some_and(PyAnyMethods::is_instance_of::<PySignificanceTarget>)

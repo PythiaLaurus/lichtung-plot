@@ -198,6 +198,7 @@ def round7_contracts(
         "significance_marks",
         "facet_cells",
         "asset",
+        "formula_box",
         "frozen",
         "native",
     ] = req.value_type
