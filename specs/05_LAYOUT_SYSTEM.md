@@ -359,6 +359,25 @@ A requested visible rule needs representable positive thickness and width.
 An explicitly ruleless stack is a separate layout choice. Missing metrics or
 unusable required glyphs are errors, not reasons to hide or abbreviate content.
 
+A stretchable symbol keeps its admitted face. Use the directional MATH
+construction for its base glyph: compare the target in that face's design
+units with the declared variant lengths, choosing the shortest sufficient
+one. If no variant suffices, assemble bottom to top or left to right. Repeat
+extenders symmetrically. Each joint must advance and overlap by at least
+`MinConnectorOverlap` and at most the available connectors. Keep the base
+glyph, variant or part index, offsets, overlaps and actual glyphs. A part
+need not have its own character mapping. A missing outline, invalid joint
+or insufficient stretch is an error for the required construction.
+
+Center delimiters on the math axis. Size the sides and visible middles from
+the same enclosed material; a script on a middle belongs to that delimiter.
+An invisible side contributes no ink or advance. A vertical assembly takes
+one horizontal advance. Align the radical sign with its rule, allowing
+clearance above the radicand and using the degree's own scale, kern and
+raise. Account for overhangs in bars and wide decorations. A short accent
+uses the actual glyph's attachment where available. These glyphs and rules
+participate in measurement and elision with their owner.
+
 ### Controls And Legal Endpoints
 
 Mandatory separators/bidi controls affect algorithms without standalone painted
