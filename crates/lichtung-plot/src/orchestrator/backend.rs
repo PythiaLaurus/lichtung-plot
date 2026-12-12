@@ -244,6 +244,14 @@ enum PlannedCall {
 }
 
 impl PlannedCall {
+    fn text_clip(&self) -> Option<CanonicalBox> {
+        match self {
+            Self::PlannedText(text) => text.canonical.0.clip,
+            Self::PlannedBracket(bracket) => bracket.canonical.text.0.clip,
+            _ => None,
+        }
+    }
+
     fn emit_svg<S: crate::render::svg_backend::SvgSink>(
         &self,
         serializer: &mut crate::render::svg_backend::SvgSerializer<S>,
@@ -336,6 +344,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         let calls = self.calls;
         let mut depth = 0_usize;
         let mut scopes = 0_usize;
+        let mut text_scopes = 0_usize;
         for call in &calls {
             match call {
                 PlannedCall::BeginLayer(_)
@@ -353,6 +362,13 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
                         Error::Render("prepared scene scope closes without opening".into())
                     })?;
                 }
+                // SVG opens and closes this clip inside one text call. It
+                // affects peak storage but never the next call's depth.
+                _ if call.text_clip().is_some() => {
+                    text_scopes = text_scopes.max(depth.checked_add(1).ok_or_else(|| {
+                        Error::Render("prepared text scope count overflow".into())
+                    })?);
+                }
                 _ => {}
             }
         }
@@ -362,7 +378,9 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         let svg = crate::render::svg_backend::SvgStorage::prepare(
             size,
             self.verifier.retain_fonts().map_err(Error::from)?,
-            crate::render::svg_backend::SvgStorageRequirements { scopes },
+            crate::render::svg_backend::SvgStorageRequirements {
+                scopes: scopes.max(text_scopes),
+            },
             self.final_stage,
             |serializer| {
                 let batches = paint::emit(

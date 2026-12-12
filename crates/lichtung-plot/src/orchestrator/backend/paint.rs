@@ -275,12 +275,7 @@ fn batch_geometry(calls: &[PlannedCall], viewport: Rect) -> Result<(InkExtent, V
                     crate::data::source::reserve_source(&mut clips, 1)?;
                     clips.push(content.frame);
                 }
-                let text_clip = match call {
-                    PlannedCall::PlannedText(text) => text.canonical.0.clip,
-                    PlannedCall::PlannedBracket(bracket) => bracket.canonical.text.0.clip,
-                    _ => None,
-                };
-                if let Some(clip) = text_clip {
+                if let Some(clip) = call.text_clip() {
                     crate::data::source::reserve_source(&mut clips, 1)?;
                     clips.push(Rect::from_canonical(clip)?);
                 }
