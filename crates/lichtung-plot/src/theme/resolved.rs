@@ -496,6 +496,7 @@ impl ResolvedTheme {
 #[derive(Debug, Default)]
 pub(crate) struct TextService {
     pub(crate) fonts: OnceLock<PreparedFontEnvironment>,
+    prose: OnceLock<Vec<std::sync::Arc<crate::layout::text::inline::Prose>>>,
     queries: Mutex<TextQueryCache>,
     pub(crate) guides: Mutex<crate::decorations::legend::GuideMeasurements>,
 }
@@ -516,6 +517,21 @@ impl TextService {
             let environment = census
                 .prepare_system_fonts(presence, prepared_stage)
                 .map_err(|error| Error::from(error).with_prefix("font preflight"))?;
+            // Compile actual mathematical components once the span pairs
+            // exist, in the same open environment and declaration order.
+            let mut prepared = Vec::new();
+            for prose in census
+                .requirements
+                .iter()
+                .filter_map(|item| item.prose.as_ref())
+            {
+                prose.admit(&environment, prepared_stage)?;
+                prepared_stage.reserve_prepared(&mut prepared, 1, "prepared prose")?;
+                prepared.push(prose.clone());
+            }
+            self.prose
+                .set(prepared)
+                .map_err(|_| Error::Render("prose already prepared".into()))?;
             self.fonts
                 .set(environment)
                 .map_err(|_| Error::Render("font environment already prepared".into()))?;
@@ -563,6 +579,30 @@ impl TextService {
         self.fonts.get().ok_or_else(|| {
             Error::Render("font environment was requested before canonical text preparation".into())
         })
+    }
+}
+
+impl<'src> crate::text::TextRequestContext<'_, 'src> {
+    /// Bind the display bytes and range map together. A matching projection
+    /// alone cannot identify an authored request, even within one owner.
+    pub(crate) fn authored<'b>(
+        &'b self,
+        text: &'b crate::Text,
+        appearance: crate::text::TextAppearance<'_>,
+    ) -> Result<(crate::text::TextRequestContext<'b, 'src>, &'b str), Error> {
+        let mut request = *self;
+        let (source, styles) = if text.needs_prose() && !appearance.hidden() {
+            self.text
+                .prose
+                .get()
+                .and_then(|all| all.iter().find(|p| p.matches(text, appearance.theme)))
+                .ok_or_else(|| Error::Render("missing prepared prose for authored text".into()))?
+                .display()
+        } else {
+            (text.as_str(), None)
+        };
+        request.trial.styles = styles;
+        Ok((request, source))
     }
 }
 

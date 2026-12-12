@@ -239,8 +239,7 @@ impl RootTitleBlockPlan {
             .zip(&mut roles)
         {
             if let Some(source) = source {
-                *widths =
-                    fit::intrinsic_widths(theme, source.as_str(), appearance, "root title block")?;
+                *widths = fit::authored_widths(theme, source, appearance, "root title block")?;
             }
         }
         Ok(RootTitleBlockIntrinsics { roles })
@@ -456,9 +455,9 @@ impl RootTitleBlockPlan {
             (0..3).map(|index| {
                 sources[index]
                     .map(|source| {
-                        fit::measured(fit::single_text(
+                        fit::measured(fit::single_authored(
                             theme,
-                            source.as_str(),
+                            source,
                             appearances[index],
                             width,
                             align[index].into(),

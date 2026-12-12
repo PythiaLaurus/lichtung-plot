@@ -186,6 +186,31 @@ pub(crate) fn text<'a>(
     super::text::request::measure(theme, source, appearance, width, alignment, owner, scope)
 }
 
+pub(crate) fn single_authored(
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    source: &crate::Text,
+    appearance: crate::text::TextAppearance<'_>,
+    width: f64,
+    alignment: PhysicalTextAlignment,
+    owner: &str,
+    scope: &FitScope,
+) -> Result<FitOutcome<ResolvedTextPlan>, Error> {
+    let (request, display) = theme.authored(source, appearance)?;
+    single_text(
+        &request, display, appearance, width, alignment, owner, scope,
+    )
+}
+
+pub(crate) fn authored_widths(
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    source: &crate::Text,
+    appearance: crate::text::TextAppearance<'_>,
+    owner: &str,
+) -> Result<(f64, f64), Error> {
+    let (request, display) = theme.authored(source, appearance)?;
+    intrinsic_widths(&request, display, appearance, owner)
+}
+
 /// Independent authored slots accept All/Hidden; reduction programs require a real label group.
 pub(crate) fn single_text<'a>(
     theme: &crate::text::TextRequestContext<'_, '_>,

@@ -628,7 +628,7 @@ fn measure(
                         width = width.max(child_theme.root_outer_width(
                             crate::layout::interior::sizing::text_width(
                                 child_theme,
-                                source.as_str(),
+                                source,
                                 appearance,
                             )?,
                         )?);

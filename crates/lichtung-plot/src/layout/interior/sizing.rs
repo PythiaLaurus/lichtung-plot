@@ -175,12 +175,12 @@ fn pixels(value: i64) -> f64 {
 
 pub(crate) fn text_width<'a>(
     theme: &crate::text::TextRequestContext<'_, '_>,
-    source: &str,
+    source: &crate::Text,
     role: impl Into<crate::text::TextAppearance<'a>>,
 ) -> Result<f64, Error> {
     let role = role.into();
     let (hard, natural) =
-        fit::intrinsic_widths(theme, source, role, "natural root text preference")?;
+        fit::authored_widths(theme, source, role, "natural root text preference")?;
     if natural <= hard {
         return Ok(hard);
     }
@@ -613,7 +613,7 @@ fn outer_width(
         crate::decorations::title_block::plan::RootTitleBlockPlan::appearances(theme, plot.prose()),
     ) {
         if let Some(source) = source {
-            width = width.max(theme.root_outer_width(text_width(theme, source.as_str(), role)?)?);
+            width = width.max(theme.root_outer_width(text_width(theme, source, role)?)?);
         }
     }
     Ok(width)

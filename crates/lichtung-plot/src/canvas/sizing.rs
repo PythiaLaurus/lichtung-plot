@@ -756,11 +756,8 @@ pub(super) fn measure(
             .zip(RootTitleBlockPlan::appearances(theme, sources))
         {
             if let Some(text) = text {
-                preferred_width = preferred_width.max(theme.root_outer_width(text_width(
-                    theme,
-                    text.as_str(),
-                    appearance,
-                )?)?);
+                preferred_width = preferred_width
+                    .max(theme.root_outer_width(text_width(theme, text, appearance)?)?);
             }
         }
     }

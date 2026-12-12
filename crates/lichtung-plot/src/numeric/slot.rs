@@ -94,5 +94,5 @@ pub(crate) fn preferred_width<'a>(
     role: impl Into<crate::text::TextAppearance<'a>>,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<f64, Error> {
-    crate::layout::interior::sizing::text_width(theme, text.as_str(), text.appearance(role))
+    crate::layout::interior::sizing::text_width(theme, text, text.appearance(role))
 }

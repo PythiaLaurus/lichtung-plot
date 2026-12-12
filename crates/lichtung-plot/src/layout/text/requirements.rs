@@ -2,15 +2,17 @@
 
 use std::borrow::Cow;
 
+use super::inline::Prose;
 use crate::builder::PlotDescription;
-#[cfg(test)]
 use crate::font::canonical::RequestedWeight;
 use crate::font::canonical::{
     self, CensusSource, FontPairPreparationRequest, FontStack, PreparedFontEnvironment,
 };
 use crate::layout::kernel::ComponentAddress;
+#[cfg(test)]
 use crate::theme::TextTheme;
 use crate::{plots::PlotKind, text::TextWeight, Error};
+use std::sync::Arc;
 
 const SCALAR_MAP_WORDS: usize = 0x11_0000 / u64::BITS as usize;
 
@@ -36,9 +38,10 @@ pub(crate) struct PreparedTextRequirement {
     pub(crate) text_role: PreparedTextRole,
     pub(crate) local_index: u32,
     pub(crate) source: String,
+    pub(crate) prose: Option<Arc<Prose>>,
     pub(crate) generated_alphabet: Box<[char]>,
     pub(crate) stack: FontStack,
-    pub(crate) weight: TextWeight,
+    pub(crate) weight: RequestedWeight,
     pub(crate) pair_ordinal: u32,
 }
 
@@ -68,7 +71,7 @@ impl PreparedTextRequirement {
         {
             let mut used = false;
             for requirement in requirements.iter() {
-                if requirement.weight == appearance.weight
+                if requirement.weight == appearance.weight.into()
                     && requirement.stack.same(&appearance.stack)
                 {
                     used = true;
@@ -132,7 +135,7 @@ impl PreparedTextRequirement {
             local_index,
             source,
             generated_alphabet,
-            appearance.theme,
+            (&appearance.theme.stack, appearance.theme.weight.into()),
             prepared_stage,
         )?);
         Ok(())
@@ -153,7 +156,7 @@ impl PreparedTextRequirement {
             local_index,
             source,
             generated_alphabet,
-            appearance,
+            (&appearance.stack, appearance.weight.into()),
             None,
         )
     }
@@ -164,14 +167,13 @@ impl PreparedTextRequirement {
         local_index: u32,
         source: impl Into<CensusSource<'a>>,
         generated_alphabet: &[char],
-        appearance: &TextTheme,
+        (stack_source, weight): (&FontStack, RequestedWeight),
         mut prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
     ) -> Result<Self, PreparedTextCensusError> {
         if generated_alphabet.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err(PreparedTextCensusError::GeneratedAlphabetOrder);
         }
         let source = source.into();
-        let stack_source = &appearance.stack;
 
         let (source, formatted) = match source {
             CensusSource::Text(source) => (source, false),
@@ -227,7 +229,8 @@ impl PreparedTextRequirement {
             source: retained_source,
             generated_alphabet: retained_alphabet.into_boxed_slice(),
             stack,
-            weight: appearance.weight,
+            weight,
+            prose: None,
             pair_ordinal: u32::MAX,
         })
     }
@@ -249,7 +252,7 @@ impl PreparedTextRequirement {
 pub(crate) struct PreparedFontPairRequirement {
     pub(crate) pair_ordinal: u32,
     pub(crate) stack: FontStack,
-    pub(crate) weight: TextWeight,
+    pub(crate) weight: RequestedWeight,
     pub(crate) required_scalars: Vec<char>,
 }
 
@@ -422,7 +425,7 @@ impl PreparedTextCensus {
         weight: TextWeight,
     ) -> Result<u32, PreparedTextCensusError> {
         for pair in &self.pairs {
-            if pair.weight == weight && pair.stack.same(stack) {
+            if pair.weight == weight.into() && pair.stack.same(stack) {
                 return Ok(pair.pair_ordinal);
             }
         }
@@ -554,7 +557,7 @@ impl PreparedTextCensus {
                 FontPairPreparationRequest::new(
                     pair.pair_ordinal,
                     &pair.stack,
-                    pair.weight.into(),
+                    pair.weight,
                     &pair.required_scalars,
                 )
             }),
@@ -563,7 +566,7 @@ impl PreparedTextCensus {
         for requirement in &self.requirements {
             environment.admit_text(
                 &requirement.stack,
-                requirement.weight.into(),
+                requirement.weight,
                 &requirement.source,
                 prepared_stage.as_deref_mut(),
             )?;
@@ -1412,6 +1415,35 @@ impl PreparedTextRequirement {
                 return Ok(());
             }
             let appearance = selected.theme;
+            if source.needs_prose() {
+                let prose = Arc::new(Prose::new(source, appearance)?);
+                for (index, (value, stack, weight)) in prose.requirements().enumerate() {
+                    reserve_census_vec(
+                        requirements,
+                        1,
+                        "prepared prose spans",
+                        prepared_stage.as_deref_mut(),
+                    )?;
+                    let mut span = Self::new_with_stage(
+                        address.clone(),
+                        role,
+                        u32::try_from(index).map_err(|_| {
+                            PreparedTextCensusError::Arithmetic("inline span index")
+                        })?,
+                        value,
+                        &[],
+                        (stack, weight),
+                        prepared_stage.as_deref_mut(),
+                    )?;
+                    if index == 0 {
+                        span.prose = Some(prose.clone());
+                    }
+                    requirements.push(span);
+                }
+                // An overridden block family is only needed if the
+                // natural-width program actually reaches its ch probe.
+                return Ok(());
+            }
             let metric_address = preferred_width_metric
                 .then(|| address.child(crate::layout::AddressRole::PreferenceMetric, 0))
                 .transpose()?;

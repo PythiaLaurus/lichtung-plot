@@ -823,3 +823,22 @@ fn retained_math_sources_cover_admitted_clusters_after_sealing() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn uniform_prose_retains_the_declaration_even_without_a_paint_boundary() -> Result<()> {
+    let env = PreparedFontEnvironment::synthetic_faces(&[("Base", &['A'])]);
+    for value in [
+        Text::new("A").alt_text("first"),
+        Text::runs(vec![TextRun::span(vec!["A".into()]).alt_text("second")]),
+        Text::from_markup("<span>A</span>", TextSyntax::Html)?,
+    ] {
+        let plan = selected(&value, env.clone(), "Base")?;
+        let frozen = plan.freeze_selected();
+        assert_eq!(frozen.source, "A");
+        assert_eq!(
+            frozen.inline_coverage.as_ref().unwrap().original(),
+            Some(&value)
+        );
+    }
+    Ok(())
+}

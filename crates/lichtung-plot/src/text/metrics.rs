@@ -244,7 +244,7 @@ impl Text {
                         stage.reserve_scalar_presence_map()?,
                         stage,
                     )?;
-                    prose.admit(&environment, appearance.theme, stage)?;
+                    prose.admit(&environment, stage)?;
                     service
                         .fonts
                         .set(environment)

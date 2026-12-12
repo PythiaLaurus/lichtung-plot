@@ -226,11 +226,8 @@ pub(in crate::orchestrator) fn natural_size(
             .zip(RootTitleBlockPlan::appearances(theme, sources))
         {
             if let Some(text) = text {
-                preferred = preferred.max(theme.root_outer_width(text_width(
-                    theme,
-                    text.as_str(),
-                    appearance,
-                )?)?);
+                preferred =
+                    preferred.max(theme.root_outer_width(text_width(theme, text, appearance)?)?);
             }
         }
     }

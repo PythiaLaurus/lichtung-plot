@@ -174,7 +174,9 @@ pub(crate) struct Styles {
     original: Option<Arc<Text>>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Prose {
+    theme: crate::theme::TextTheme,
     source: String,
     styles: Option<Styles>,
 }
@@ -188,33 +190,49 @@ impl Prose {
         for run in text.parts() {
             append(run, &root, &mut source, &mut spans, true)?;
         }
-        let styles = if spans
-            .iter()
-            .all(|span| span.style == root && span.object.is_none())
-        {
-            None
-        } else {
+        // Uniform and alt-only trees still own their source and semantics.
+        let styles = if text.needs_prose() {
             let mut styles = Styles::new(root, spans, &source)?;
-            if styles.spans.iter().any(|s| s.object.is_some()) {
-                styles.original = Some(Arc::new(text.try_copy()?));
-            }
+            styles.original = Some(Arc::new(text.try_copy()?));
             Some(styles)
+        } else {
+            None
         };
-        Ok(Self { source, styles })
+        Ok(Self {
+            source,
+            styles,
+            theme: theme.try_copy()?,
+        })
+    }
+
+    pub(crate) fn matches(&self, text: &Text, theme: &crate::theme::TextTheme) -> bool {
+        &self.theme == theme
+            && self.styles.as_ref().and_then(|s| s.original.as_deref()) == Some(text)
+    }
+
+    pub(crate) fn requirements(&self) -> impl Iterator<Item = (&str, &FontStack, RequestedWeight)> {
+        self.styles
+            .as_ref()
+            .expect("authored prose")
+            .requests(&self.source)
+            .map(|(value, span)| (value, span.style.stack.as_ref(), span.style.request()))
+    }
+
+    pub(crate) fn display(&self) -> (&str, Option<&Styles>) {
+        (&self.source, self.styles.as_ref())
     }
 
     pub(crate) fn admit(
         &self,
         environment: &PreparedFontEnvironment,
-        theme: &crate::theme::TextTheme,
         stage: &mut crate::layout::kernel::PreparedStage<'_>,
     ) -> crate::Result<()> {
         if let Some(styles) = &self.styles {
             styles.admit(&self.source, environment, Some(stage), true)?;
         } else {
             environment.admit_text(
-                theme.get_stack(),
-                theme.get_weight().into(),
+                self.theme.get_stack(),
+                self.theme.get_weight().into(),
                 &self.source,
                 Some(stage),
             )?;
@@ -433,6 +451,32 @@ impl Styles {
         Ok(view)
     }
 
+    // Keep contiguous selection units together across paint changes.
+    // Objects only register their reference pair, never the placeholder.
+    fn requests<'a>(&'a self, source: &'a str) -> impl Iterator<Item = (&'a str, &'a Span)> {
+        let mut start = 0;
+        self.spans
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, span)| {
+                if self.spans.get(index + 1).is_some_and(|next| {
+                    span.object.is_none()
+                        && next.object.is_none()
+                        && next.style.stack == span.style.stack
+                        && next.style.request() == span.style.request()
+                }) {
+                    return None;
+                }
+                let value = if span.object.is_some() {
+                    ""
+                } else {
+                    &source[start..span.end]
+                };
+                start = span.end;
+                Some((value, span))
+            })
+    }
+
     fn admit(
         &self,
         source: &str,
@@ -440,33 +484,16 @@ impl Styles {
         mut stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
         prepare_objects: bool,
     ) -> Result<(), TextPlanError> {
-        let mut start = 0;
-        for (index, span) in self.spans.iter().enumerate() {
-            // One admission per contiguous font request, independent of
-            // colour, language, decorations and size.
-            if self.spans.get(index + 1).is_some_and(|next| {
-                span.object.is_none()
-                    && next.object.is_none()
-                    && next.style.stack == span.style.stack
-                    && next.style.request() == span.style.request()
-            }) {
-                continue;
-            }
-            let style = &span.style;
+        for (value, span) in self.requests(source) {
             environment.admit_text(
-                &style.stack,
-                style.request(),
-                if span.object.is_some() {
-                    ""
-                } else {
-                    &source[start..span.end]
-                },
+                &span.style.stack,
+                span.style.request(),
+                value,
                 stage.as_deref_mut(),
             )?;
             if let Some(object) = span.object.as_ref().filter(|_| prepare_objects) {
                 object.prepare(environment)?;
             }
-            start = span.end;
         }
         Ok(())
     }

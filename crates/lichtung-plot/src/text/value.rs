@@ -633,12 +633,15 @@ impl Text {
     }
 
     /// A string-only consumer must not discard any part of the declaration.
-    pub(crate) fn require_literal(&self, role: &str) -> crate::Result<()> {
-        if self.is_provided()
+    pub(crate) fn needs_prose(&self) -> bool {
+        self.is_provided()
             && (self.get_alt_text().is_some()
                 || self.get_markup_source().is_some()
                 || !matches!(self.parts(), [run @ TextRun::Plain(_)] if run.get_style().is_none() && run.get_alt_text().is_none()))
-        {
+    }
+
+    pub(crate) fn require_literal(&self, role: &str) -> crate::Result<()> {
+        if self.needs_prose() {
             self.validate_content(role)?;
             return Err(crate::Error::Data(
                 format!("{role}: a literal string cannot represent this rich text declaration")
