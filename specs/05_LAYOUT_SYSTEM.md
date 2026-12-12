@@ -274,6 +274,13 @@ the same path. The guide's shared label-relative metrics consume the maximum
 actual selected entry/number size. Individual line/ink measurements retain their
 own styles and leading, with existing left-positioned block ownership.
 
+Resolve raw categorical names through the label policy. Carry explicitly
+structured layer labels as trees instead: the source projection is neither
+an alias key nor proof that two entries are the same. Shared entries require
+compatible identities, displayed declarations and symbol keys. A numeric
+channel title is measured separately from the scale's representative values;
+only the visible title contributes its own font requirements and spacing.
+
 Canvas headers and row titles carry complete Text through font preparation,
 intrinsics, spanning requirements and frozen placement. Column/row header bands
 take the maximum of each owner's measured text plus selected-size padding; row

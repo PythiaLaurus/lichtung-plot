@@ -582,8 +582,8 @@ canonical accessible text, selected line structure and validated CSS stack,
 without embedding fonts. Conversion never relayouts or changes the scene.
 
 Plot and Canvas headings and captions, TextPanel titles and bodies, Canvas
-headers, row titles and axis titles freeze the selected runs, mathematical
-boxes, decorations and rules.
+headers, row titles, axis titles, guide titles and authored legend labels
+freeze the selected runs, mathematical boxes, decorations and rules.
 Preserve-text SVG emits positioned text in logical order for representable
 tokens; fraction bars and other rules stay geometry. Each block carries its
 logical reading once, with explicit descriptions replacing the corresponding

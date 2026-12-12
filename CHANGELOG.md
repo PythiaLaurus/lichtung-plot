@@ -20,7 +20,8 @@
   independently of paragraph direction. Plain strings remain literal.
 - Use rich text and formulas in Plot and Canvas titles, subtitles and
   captions, Canvas headers and row titles, both fields of a TextPanel, and
-  primary, secondary and floating axis titles.
+  primary, secondary and floating axis titles. Guide titles and layer
+  legend labels also retain their run styles and descriptions.
   Preserve-text SVG keeps selectable tokens where representable
   and identifies any glyph assembly that requires outlined SVG or PNG.
 - Opt into `TimeFormat::concise()` (Python: `TimeFormat.concise()`) for

@@ -125,6 +125,11 @@ or floating axis's `label` method. The fraction bar rotates with the digits.
 An axis-wide numeric explanation or date context remains separate from the
 title, even if the title ends with a superscript.
 
+Use `color_label`, `point_size_label` or `line_width_label` for the
+corresponding guide title. A point layer's `legend_label` sets the text
+beside its symbol. To share a color guide, reuse the same `Text`, including
+its description. Matching visible words alone do not establish compatibility.
+
 Render once. A preserve-text SVG keeps the numerator and denominator as
 separately positioned text and the bar as a shape. If a tall delimiter needs
 several joined glyphs, preserve-text export reports the token it cannot
