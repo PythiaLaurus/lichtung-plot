@@ -745,7 +745,7 @@ pub(crate) fn natural_body_height(
     let annotations = measure_annotations(
         chart,
         marks,
-        levels,
+        columns[columns.len() - 1] - columns[0],
         &columns,
         theme,
         &crate::layout::fit::FitScope::root(),
@@ -1314,7 +1314,7 @@ pub(crate) fn measure(
         let mut measured = measure_annotations(
             chart,
             prepared,
-            levels,
+            column_edges[column_edges.len() - 1] - column_edges[0],
             column_edges,
             theme,
             context.fit_scope(),
@@ -2343,6 +2343,11 @@ pub(crate) fn measure_overlay_marks(
             (center - half, center + half)
         })
         .collect();
+    let full_x_span = col_spans
+        .iter()
+        .copied()
+        .reduce(|(a0, a1), (b0, b1)| (a0.min(b0), a1.max(b1)))
+        .unwrap_or((panel.x0, panel.x1));
     // Build synthetic cumulative edges carrying exact per-column widths for annotation sizing.
     let mut synthetic_cols = Vec::with_capacity(x_count + 1);
     synthetic_cols.push(panel.x0);
@@ -2353,7 +2358,14 @@ pub(crate) fn measure_overlay_marks(
     }
     let mut annotations =
         if chart.heatmap_annotations_spec() || !prepared.null_row_annotations.is_empty() {
-            measure_annotations(chart, prepared, levels, &synthetic_cols, request, fit_scope)?
+            measure_annotations(
+                chart,
+                prepared,
+                full_x_span.1 - full_x_span.0,
+                &synthetic_cols,
+                request,
+                fit_scope,
+            )?
         } else {
             AnnotationPlans {
                 values: vec![None; prepared.cells.len()],
@@ -2385,12 +2397,7 @@ pub(crate) fn measure_overlay_marks(
     }
     crate::layout::text::font_fit::uniform_options(request, &mut annotations.values, fit_scope)?;
     crate::layout::text::font_fit::uniform_options(request, &mut annotations.rows, fit_scope)?;
-    let full_x_span = col_spans
-        .iter()
-        .copied()
-        .reduce(|(a0, a1), (b0, b1)| (a0.min(b0), a1.max(b1)))
-        .unwrap_or((panel.x0, panel.x1));
-    let payload = HeatmapPayload {
+    let mut payload = HeatmapPayload {
         clip: panel,
         cross_style: request
             .marks
@@ -2409,6 +2416,7 @@ pub(crate) fn measure_overlay_marks(
         )?,
         colorbar: None,
     };
+    payload.validate_annotation_ink(request, fit_scope)?;
     let geometry = payload.geometry()?;
     Ok(crate::data::source::source_arc(
         crate::layout::interior::SelectedMarkPlan {
@@ -2621,7 +2629,7 @@ struct AnnotationPlans {
 fn measure_annotations(
     chart: &PlotDescription,
     prepared: &HeatmapData,
-    _levels: [&[String]; 2],
+    merged_width: f64,
     columns: &[f64],
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
@@ -2731,7 +2739,7 @@ fn measure_annotations(
                 &assigned_theme,
                 annotation,
                 appearance,
-                crate::layout::maximum_width_quanta(columns[columns.len() - 1] - columns[0])
+                crate::layout::maximum_width_quanta(merged_width)
                     .map_err(|error| Error::Render(error.to_string().into()))?,
                 annotation
                     .resolved_alignment(crate::text::TextAlignment::Center)

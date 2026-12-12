@@ -1074,6 +1074,28 @@ fn push_deferred_plot_requirements(
             use crate::orchestrator::coordinates_extras::{
                 channel_titles, collect_channel_guide_census_texts,
             };
+            // A scientific Heatmap layer paints its merged cells on the
+            // host's tracks, but its display style belongs to the layer.
+            for overlay in registered
+                .scientific_overlays
+                .iter()
+                .filter_map(|slot| slot.prepared())
+            {
+                if let crate::orchestrator::registration::PreparedFamily::Heatmap(marks) =
+                    &overlay.registration.family
+                {
+                    if overlay.has_visible_target(registered) {
+                        push_null_rows(
+                            requirements,
+                            &body_address,
+                            &mut body_index,
+                            marks,
+                            &overlay.registration.appearance,
+                            prepared_stage.as_deref_mut(),
+                        )?;
+                    }
+                }
+            }
             collect_channel_guide_census_texts(registered, |value, alphabet| {
                 let text = match value {
                     channel_titles::ChannelText::Title(title, slot, kind) => {
@@ -1277,25 +1299,14 @@ fn push_deferred_plot_requirements(
                     prepared_stage.as_deref_mut(),
                 )?;
             }
-            let eligible = crate::data::source::collect_source(
-                marks.null_row_sources().map(|(index, _)| Ok(index)),
+            push_null_rows(
+                requirements,
+                &body_address,
+                &mut body_index,
+                marks,
+                &registered.appearance,
+                prepared_stage.as_deref_mut(),
             )?;
-            for (index, annotation) in marks.null_row_sources() {
-                let role = crate::text::TextAppearance::from(
-                    theme.contrasting_text(marks.missing_cell_fill(theme.theme))?,
-                )
-                .layout(theme.text_layouts.null_row.as_ref());
-                if annotation.appearance(role).includes(index, &eligible) {
-                    push_annotation(
-                        requirements,
-                        &body_address,
-                        &mut body_index,
-                        annotation,
-                        role,
-                        prepared_stage.as_deref_mut(),
-                    )?;
-                }
-            }
         }
     } else if matches!(
         kind,
@@ -1361,6 +1372,36 @@ fn push_deferred_plot_requirements(
                     prepared_stage.as_deref_mut(),
                 )?;
             }
+        }
+    }
+
+    Ok(())
+}
+
+fn push_null_rows(
+    requirements: &mut Vec<PreparedTextRequirement>,
+    body_address: &ComponentAddress,
+    body_index: &mut u32,
+    marks: &crate::plots::heatmap::HeatmapData,
+    theme: &crate::theme::ResolvedTheme,
+    mut prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
+) -> Result<(), Error> {
+    let eligible =
+        crate::data::source::collect_source(marks.null_row_sources().map(|(index, _)| Ok(index)))?;
+    for (index, annotation) in marks.null_row_sources() {
+        let role = crate::text::TextAppearance::from(
+            theme.contrasting_text(marks.missing_cell_fill(theme))?,
+        )
+        .layout(theme.text_layouts.null_row.as_ref());
+        if annotation.appearance(role).includes(index, &eligible) {
+            push_annotation(
+                requirements,
+                body_address,
+                body_index,
+                annotation,
+                role,
+                prepared_stage.as_deref_mut(),
+            )?;
         }
     }
 

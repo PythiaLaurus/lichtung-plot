@@ -314,3 +314,55 @@ fn malformed_math_has_the_actual_annotation_owner_even_when_hidden() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn merged_row_on_a_scientific_overlay_uses_its_own_prepared_appearance() -> Result<()> {
+    let heat = |values| -> Result<_> {
+        Ok(Plot::heatmap(
+            CategoryValues::new("x", ["A", "B", "A", "B"])?,
+            CategoryValues::new("y", ["C", "C", "D", "D"])?,
+            NumericValues::nullable("z", values),
+        ))
+    };
+    let host = heat([Some(1.), Some(2.), Some(3.), Some(4.)])?.size(600, 400);
+    let layer = heat([Some(3.), Some(4.), None, None])?
+        .theme(lichtung_plot::Theme::science())
+        .heatmap_null_row_annotation(HeatmapNullRowAnnotation::new("D", fraction("overlay"))?);
+    check_fraction(&svg(&host.overlay(layer)?.render()?)?, "overlay");
+    Ok(())
+}
+
+#[test]
+fn facet_annotations_bind_each_panels_rows_and_terminal_values() -> Result<()> {
+    let facets = FacetSpec::column(CategoryValues::new("panel", ["a", "a", "b", "b"])?);
+    let heat = Plot::heatmap(
+        CategoryValues::new("x", ["A"; 4])?,
+        CategoryValues::new("y", ["C", "D", "C", "D"])?,
+        NumericValues::nullable("z", [Some(1.), None, Some(2.), None]),
+    )
+    .facet(facets.clone())
+    .size(1100, 500)
+    .heatmap_null_row_annotation(HeatmapNullRowAnnotation::new("D", fraction("empty row"))?);
+    let display = svg(&heat.render()?)?;
+    assert_eq!(display.matches("aria-label=\"empty row\"").count(), 2);
+
+    let totals = Plot::waterfall(
+        CategoryValues::new("step", ["A", "B", "A", "B"])?,
+        NumericValues::new("change", [6., -2., 8., 1.]),
+        10.,
+    )
+    .facet(facets)
+    .size(1100, 500)
+    .x_limits(0., 25.)
+    .total_labels(WaterfallLabels::new("base", fraction("final"))?);
+    let display = svg(&totals.render()?)?;
+    for value in ["14.000", "19.000"] {
+        assert_eq!(
+            display
+                .matches(&format!("aria-label=\"final {value}\""))
+                .count(),
+            1
+        );
+    }
+    Ok(())
+}

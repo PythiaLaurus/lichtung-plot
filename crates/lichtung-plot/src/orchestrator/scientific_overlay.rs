@@ -1496,6 +1496,23 @@ fn minimal_axis(source: &PlotDescription, registered: &PlotRegistration<'_>, sid
     }
 }
 
+impl PreparedScientificOverlay<'_> {
+    /// Apply the same host visibility edits as mark measurement before
+    /// admitting text that belongs only to this layer.
+    pub(crate) fn has_visible_target(&self, host: &PlotRegistration<'_>) -> bool {
+        let scoped = host.scope.numeric_owner.original_facet.is_some()
+            || matches!(host.source.kind(), PlotKind::Marginal | PlotKind::Matrix);
+        self.target_panels.iter().any(|target| {
+            host_layer_group_override(
+                host.source,
+                &self.registration.source.identity,
+                scoped.then_some(target),
+            )
+            .0
+        })
+    }
+}
+
 fn host_layer_group_override(
     host_source: &PlotDescription,
     layer_id: &crate::data::InstanceId,
