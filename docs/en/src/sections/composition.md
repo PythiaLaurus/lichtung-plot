@@ -344,3 +344,41 @@ selector. A numeric explanation keeps its wording and literal unit. To style
 a fragment, supply authored text with `NumericExplanation.text(...)` on the
 receiver. Automatic notes accept block appearance only. These rules also
 apply to ndarray and Polars `apply_style` and to `model.get_recipe().style()`.
+
+### Style a series key and its observation labels
+
+The underline goes to `k`, the key for the whole series. The color and
+opacity apply to the group of point labels. The target still reads `term`
+as math and leaves the second point unlabeled.
+
+```python
+import polars as pl
+import lichtung_plot as lp
+from lichtung_plot.data import DataRole
+from lichtung_plot.text import TextRun
+
+accent = lp.Text.runs([TextRun.math("x", underline=True)])
+model = lp.scatter(x=[0, 1], y=[3, 4]).series_key(accent)
+model.labels_at(["A", "B"], color=lp.Color(24, 80, 140), alpha=0.6)
+
+data = pl.DataFrame({"time": [2, 4], "rate": [5, 1], "term": ["v_1", None]})
+plot = lp.scatter(data, x="time", y="rate").series_key(lp.Text.math("k"))
+plot.labels_at(lp.col["term"], syntax="math")
+plot.apply_style(model.get_recipe().style())
+
+assert plot.get_series_key() == lp.Text.runs([TextRun.math("k", underline=True)])
+rows = plot.data(DataRole.LABELS)
+assert rows.info.selector.key == "term" and list(rows) == ["v_1", None]
+```
+
+`labels_at` transfers only group layout, color and opacity. The receiver
+keeps its field selector, syntax, row IDs, missing entries, rich text and
+individual edits. You can still bind another column from the same table.
+This also holds for ndarray and Polars `apply_style`.
+
+On a Line, `point_layer(legend_label=...)` names the supplemental points;
+`labels_at=` binds their rows. Literal `labels=` cannot receive a `labels_at`
+style. An overlay’s `key=` takes precedence over its inherited `series_key`.
+Match the attachment by name (native slot if unnamed) and kind, and its
+supplemental points by declaration order. Guide titles need the matching
+mapping, such as `point_size` for `point_size_label`.

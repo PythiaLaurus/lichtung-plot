@@ -294,3 +294,38 @@ assert top.label == marked("s") and top.window == (0, 10)
 `axis_in` 按原选择器匹配。数值说明保留目标文字和单位。要给说明中的片段设样式，
 目标端须用 `NumericExplanation.text(...)` 明确提供文字；自动说明只接受整段外观。
 ndarray 和 Polars 的 `apply_style` 以及 `model.get_recipe().style()` 投影遵循相同规则。
+
+### 分别复用整层图例和逐点标签的外观
+
+下划线应用到代表整个系列的图例文字 `k`，颜色和不透明度应用到整组逐点标签。
+目标图仍按数学语法解析 `term` 列，第二个点仍无标签。
+
+```python
+import polars as pl
+import lichtung_plot as lp
+from lichtung_plot.data import DataRole
+from lichtung_plot.text import TextRun
+
+accent = lp.Text.runs([TextRun.math("x", underline=True)])
+model = lp.scatter(x=[0, 1], y=[3, 4]).series_key(accent)
+model.labels_at(["A", "B"], color=lp.Color(24, 80, 140), alpha=0.6)
+
+data = pl.DataFrame({"time": [2, 4], "rate": [5, 1], "term": ["v_1", None]})
+plot = lp.scatter(data, x="time", y="rate").series_key(lp.Text.math("k"))
+plot.labels_at(lp.col["term"], syntax="math")
+plot.apply_style(model.get_recipe().style())
+
+assert plot.get_series_key() == lp.Text.runs([TextRun.math("k", underline=True)])
+rows = plot.data(DataRole.LABELS)
+assert rows.info.selector.key == "term" and list(rows) == ["v_1", None]
+```
+
+`labels_at` 只迁移整组的布局、颜色和不透明度。目标图保留字段选择器、语法、行 ID、
+缺失值、富文本树和逐行编辑，之后仍可换绑原表的其他列。
+ndarray 和 Polars 的 `apply_style` 也遵循这一规则。
+
+在 Line 上，`point_layer(legend_label=...)` 为补充点层设置图例文字，
+`labels_at=` 绑定逐点标签。字面标签 `labels=` 不能接收 `labels_at` 样式。
+叠加时显式指定的 `key=` 优先于继承的 `series_key`。附层按名称（未命名时按原生槽位）
+和类型匹配，层内的补充点层按声明顺序匹配。图例标题需要对应的映射，
+例如 `point_size_label` 需要目标图已映射 `point_size`。
