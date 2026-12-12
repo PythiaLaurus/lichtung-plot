@@ -28,6 +28,7 @@ use super::{
 
 mod layers;
 mod numbers;
+mod time;
 
 pub(super) type StyleEdit = Box<dyn FnOnce(&mut PlotDescription) -> Result<()>>;
 
@@ -762,8 +763,11 @@ pub(crate) fn apply_plot_recipe<K: Marker>(
     recipe: &Recipe,
 ) -> Result<()> {
     let style = PlotStyle::read(recipe.style_root("plot")?, "plot", true)?;
-    style.apply(&mut target.description)?;
-    crate::recipe::figure::check_plot(&target.description)
+    let mut candidate = target.description.clone();
+    style.apply(&mut candidate)?;
+    crate::recipe::figure::check_plot(&candidate)?;
+    target.description = candidate;
+    Ok(())
 }
 
 fn project_fixed_channels(
