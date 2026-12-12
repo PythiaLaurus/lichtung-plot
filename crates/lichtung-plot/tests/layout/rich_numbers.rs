@@ -386,3 +386,65 @@ fn component_guides_keep_one_block_per_original_scale() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn fitted_explanation_owns_real_gutter_and_an_explicit_layout_reset() -> Result<()> {
+    use lichtung_plot::layout::{PanelPath, RectRef};
+    let area = |out: &Output| {
+        out.layout_report()
+            .unwrap()
+            .rect(&RectRef::plot_area(PanelPath::root()))
+            .unwrap()
+    };
+    let base = plot().size(800, 510).x_limits(0., 5.).y_limits(0., 5.);
+    let plain = base
+        .clone()
+        .x_tick_format(NumericFormat::default())
+        .render()?;
+    let hidden = format(
+        missing()?
+            .alt_text("obsolete")
+            .layout(TextLayout::default().visibility(TextVisibility::hidden())),
+    );
+    let inherited = hidden
+        .clone()
+        .set_function(|ctx| Ok(ctx.format_builtin()?.explanation(missing()?)));
+    let suppressed = base.clone().x_tick_format(inherited).render()?;
+    assert_eq!(area(&plain), area(&suppressed));
+    let reset = hidden.set_function(|ctx| {
+        Ok(ctx
+            .format_builtin()?
+            .explanation(ratio("visible").layout(TextLayout::default())))
+    });
+    let visible = base.x_tick_format(reset).render()?;
+    let display = selectable(&visible)?;
+    check_ratio(&display, "visible");
+    assert!(!display.contains("obsolete"));
+    assert!(area(&visible).height() < area(&plain).height());
+    Ok(())
+}
+
+#[test]
+fn callback_structure_is_checked_even_if_hidden_and_disabled_owners_never_run() -> Result<()> {
+    use lichtung_plot::{formatting::NumericTarget, scales::SizeScale};
+    let invalid = NumericFormat::default().set_function(|ctx| {
+        Ok(ctx.format_builtin()?.explanation(
+            Text::math(r"\frac{1}")
+                .alt_text("covered")
+                .layout(TextLayout::default().visibility(TextVisibility::hidden())),
+        ))
+    });
+    let figure = plot()
+        .point_size(
+            NumericValues::new("weight", [1., 2., 3., 4.]),
+            SizeScale::default(),
+        )
+        .numeric_format(&invalid, NumericTarget::POINT_SIZE_LABEL)?;
+    figure.clone().point_size_legend(false).preflight()?;
+    let error = figure.preflight().unwrap_err().to_string();
+    assert!(
+        error.contains("PointSizeLabels") && error.contains("numeric function explanation"),
+        "{error}"
+    );
+    Ok(())
+}
