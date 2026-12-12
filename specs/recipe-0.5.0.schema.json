@@ -841,6 +841,51 @@
                     "density",
                     "qq",
                     "point_interval",
+                    "line",
+                    "trajectory",
+                    "line_path",
+                    "interaction",
+                    "coefficient",
+                    "forest",
+                    "dumbbell",
+                    "bar",
+                    "horizontal_bar",
+                    "stacked_bar",
+                    "stacked_horizontal_bar",
+                    "boxplot",
+                    "violin",
+                    "raincloud",
+                    "regression",
+                    "marginal",
+                    "matrix",
+                    "beeswarm",
+                    "waterfall",
+                    "drawing"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "propertyNames": {
+                "not": {
+                  "enum": [
+                    "heatmap_null_row_annotations"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "authored",
+                    "scatter",
+                    "histogram",
+                    "density",
+                    "qq",
+                    "point_interval",
                     "trajectory",
                     "line_path",
                     "interaction",
@@ -882,6 +927,9 @@
         "properties": {
           "color_label": {
             "$ref": "#/$defs/ProseStyle"
+          },
+          "heatmap_null_row_annotations": {
+            "$ref": "#/$defs/NullRowStyles"
           },
           "kind": {
             "enum": [
@@ -9946,6 +9994,29 @@
         "kind"
       ],
       "type": "object"
+    },
+    "NullRowStyles": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "row": {
+            "not": {
+              "pattern": "[\\u0000-\\u001F\\u007F-\\u009F]"
+            },
+            "pattern": "^\\S(?:.*\\S)?$",
+            "type": "string"
+          },
+          "text": {
+            "$ref": "#/$defs/ProseStyle"
+          }
+        },
+        "required": [
+          "row",
+          "text"
+        ],
+        "type": "object"
+      },
+      "type": "array"
     },
     "NumericAlignment": {
       "enum": [
@@ -39119,22 +39190,7 @@
           "$ref": "#/$defs/bool"
         },
         "heatmap_null_row_annotations": {
-          "items": {
-            "additionalProperties": false,
-            "properties": {
-              "row": {
-                "$ref": "#/$defs/String"
-              },
-              "text": {
-                "$ref": "#/$defs/TextStyle"
-              }
-            },
-            "required": [
-              "row"
-            ],
-            "type": "object"
-          },
-          "type": "array"
+          "$ref": "#/$defs/NullRowStyles"
         },
         "interaction_connectors": {
           "$ref": "#/$defs/bool"
@@ -39232,7 +39288,7 @@
         },
         "panel_text_annotations": {
           "items": {
-            "$ref": "#/$defs/TextStyle"
+            "$ref": "#/$defs/ProseStyle"
           },
           "type": "array"
         },
@@ -39348,10 +39404,10 @@
           "additionalProperties": false,
           "properties": {
             "base": {
-              "$ref": "#/$defs/TextStyle"
+              "$ref": "#/$defs/ProseStyle"
             },
             "terminal": {
-              "$ref": "#/$defs/TextStyle"
+              "$ref": "#/$defs/ProseStyle"
             }
           },
           "required": [],
@@ -42659,22 +42715,7 @@
           "$ref": "#/$defs/bool"
         },
         "heatmap_null_row_annotations": {
-          "items": {
-            "additionalProperties": false,
-            "properties": {
-              "row": {
-                "$ref": "#/$defs/String"
-              },
-              "text": {
-                "$ref": "#/$defs/TextStyle"
-              }
-            },
-            "required": [
-              "row"
-            ],
-            "type": "object"
-          },
-          "type": "array"
+          "$ref": "#/$defs/NullRowStyles"
         },
         "interaction_connectors": {
           "$ref": "#/$defs/bool"
@@ -42772,7 +42813,7 @@
         },
         "panel_text_annotations": {
           "items": {
-            "$ref": "#/$defs/TextStyle"
+            "$ref": "#/$defs/ProseStyle"
           },
           "type": "array"
         },
@@ -42888,10 +42929,10 @@
           "additionalProperties": false,
           "properties": {
             "base": {
-              "$ref": "#/$defs/TextStyle"
+              "$ref": "#/$defs/ProseStyle"
             },
             "terminal": {
-              "$ref": "#/$defs/TextStyle"
+              "$ref": "#/$defs/ProseStyle"
             }
           },
           "required": [],
@@ -46109,19 +46150,6 @@
         },
         "weight": {
           "$ref": "#/$defs/TextWeight"
-        }
-      },
-      "required": [],
-      "type": "object"
-    },
-    "TextStyle": {
-      "additionalProperties": false,
-      "properties": {
-        "layout": {
-          "$ref": "#/$defs/TextLayout"
-        },
-        "style": {
-          "$ref": "#/$defs/TextTheme"
         }
       },
       "required": [],

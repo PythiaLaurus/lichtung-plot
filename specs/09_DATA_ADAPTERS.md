@@ -1120,11 +1120,12 @@ supplemental point legend or a mapped key.
 Each `added_layers` row names one sibling by `name` or, for an unnamed
 layer, by its native `slot`. Require the same scientific plot `kind` or
 `authored` for an authored attachment. The latter accepts only `layer_key`.
-A scientific row can also request that source's guide titles, `labels_at`
-or `point_layers` text roles. Point layers use their existing ordered
-declaration slots within that owner; empty placeholders in a scientific
-row skip slots. Reject duplicate addresses, absent owners and incompatible
-roles. Never search for matching display words or use draw order.
+A scientific row can also request that source's guide titles, `labels_at`,
+`point_layers` text roles or Heatmap merged-row annotations. Point layers
+use their existing ordered declaration slots within that owner; empty
+placeholders in a scientific row skip slots. Reject duplicate addresses,
+absent owners and incompatible roles. Never search for matching display
+words or use draw order.
 
 `labels_at` applies only to an existing Scatter or supplemental point
 binding. It replaces the group's optional `layout`, `color` and `alpha`
@@ -1133,6 +1134,48 @@ its column, syntax, original row IDs, missing values, displayed trees and
 member edits. Per-row text and its fragments belong to the input, even
 when every row looks alike. Literal `labels` cannot satisfy `labels_at`;
 `label_text_layout` is a separate point-layer fallback for either source.
+
+#### Plot annotations
+
+Use structured text appearance for authored annotation text. For example,
+within a Waterfall style:
+
+```toml
+panel_text_annotations = [{}, { fragments = { math = { color = "#113355" } } }]
+waterfall_labels = { base = { fragments = { subscript = { underline = true } } }, terminal = { layout = { alignment = "end" } } }
+```
+
+Panel notes match by declaration slot. An empty placeholder skips that
+slot; the example targets the second note. The receiver keeps its typed
+position, including corner, data and fractional references. A position
+is never a Style field or a matching key.
+
+`waterfall_labels` addresses the authored `base` and `terminal` names
+independently. An appearance requires an existing pair of names; automatic
+fallback strings are not authored targets. Resolve fragments before
+appending the receiving total. Block appearance covers the complete total,
+but a name's inline appearance and description never extend to the formatted
+number. `total_format` remains a separate numeric request.
+
+For a Heatmap style:
+
+```toml
+heatmap_null_row_annotations = [
+  { row = "site_b", text = { fragments = { math = { color = "#113355" } } } },
+]
+```
+
+Match the exact original `row` of an existing merged-row annotation,
+independently of declaration order, current row order or displayed aliases.
+The same field is available on a scientific `added_layers` Heatmap row,
+after matching its attachment address. The receiving cells must satisfy
+the usual fully-null row rules. Duplicate keys, missing targets and
+ambiguous fragments fail the entire application with their owner path.
+
+Capture only requested appearances, retaining necessary slot placeholders.
+Never carry annotation content, coordinates, observations or calculated
+values. Generated cell values, estimates and significance marks keep their
+existing formatting and role layouts.
 
 #### Axis text roles
 

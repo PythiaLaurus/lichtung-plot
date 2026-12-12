@@ -68,34 +68,6 @@ pub(crate) fn style_theme(
     Ok(theme.map(std::sync::Arc::new))
 }
 
-pub(crate) fn capture_text(text: &Text) -> Value {
-    text.appearance_only().encode()
-}
-
-const STYLE_TEXT_FIELDS: &[super::schema::Field] =
-    &[super::text::BLOCK_STYLE, super::text::BLOCK_LAYOUT];
-pub(crate) fn text_schema(ctx: &mut super::schema::Schema) -> serde_json::Value {
-    ctx.named("TextStyle", |ctx| {
-        super::schema::record(ctx, STYLE_TEXT_FIELDS)
-    })
-}
-
-pub(crate) fn read_text(item: &Item) -> Result<Text> {
-    super::text::read_block(
-        Text::UNSET,
-        super::schema::record_fields(item, STYLE_TEXT_FIELDS)?,
-    )
-}
-
-pub(crate) fn text_field(fields: &dyn TableLike, name: &str) -> Result<Text> {
-    fields
-        .get(name)
-        .map(read_text)
-        .transpose()
-        .map(|value| value.unwrap_or(Text::UNSET))
-        .map_err(|error| error.with_prefix(name))
-}
-
 pub(crate) fn copy_fields(
     source: &dyn TableLike,
     target: &mut InlineTable,

@@ -4,18 +4,15 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use crate::{
     elements::{BarPointLayer, GuideGeometry, GuideSpec, PointLayer},
-    recipe::{
-        codec::{array_items, field, invalid, Codec},
-        style::{capture_text, read_text, text_field},
-    },
-    spec::{HeatmapNullRowAnnotation, PlotTextAnnotation, WaterfallLabels},
-    Color, Result, Text,
+    recipe::codec::{array_items, field, invalid, Codec},
+    spec::{PlotTextAnnotation, WaterfallLabels},
+    Color, Result,
 };
 
 use crate::recipe::schema::{self as grammar, Schema};
 
 use super::super::point_labels;
-use super::{PlotDescription, ProseStyle, StyleEdit};
+use super::{null_rows, PlotDescription, ProseStyle, StyleEdit};
 
 const STYLE_GUIDE: &[grammar::Field] = &[
     grammar::custom("kind", true, |_| {
@@ -55,14 +52,10 @@ const STYLE_BAR_POINT: &[grammar::Field] = &[
     grammar::optional::<Option<u32>>("radius"),
 ];
 
-const STYLE_NULL_ROW: &[grammar::Field] = &[
-    grammar::mandatory::<String>("row"),
-    grammar::custom("text", false, crate::recipe::style::text_schema),
-];
-
+const TOTAL_ROLES: [&str; 2] = ["base", "terminal"];
 const STYLE_WATERFALL: &[grammar::Field] = &[
-    grammar::custom("base", false, crate::recipe::style::text_schema),
-    grammar::custom("terminal", false, crate::recipe::style::text_schema),
+    grammar::optional::<ProseStyle>("base"),
+    grammar::optional::<ProseStyle>("terminal"),
 ];
 
 pub(super) fn schema(ctx: &mut Schema, name: &str) -> Option<serde_json::Value> {
@@ -70,14 +63,14 @@ pub(super) fn schema(ctx: &mut Schema, name: &str) -> Option<serde_json::Value> 
         "guides" => grammar::array(grammar::record(ctx, STYLE_GUIDE)),
         "point_layers" => grammar::array(grammar::record(ctx, STYLE_POINT)),
         "bar_point_layers" => grammar::array(grammar::record(ctx, STYLE_BAR_POINT)),
-        "panel_text_annotations" => grammar::array(crate::recipe::style::text_schema(ctx)),
-        "heatmap_null_row_annotations" => grammar::array(grammar::record(ctx, STYLE_NULL_ROW)),
+        "panel_text_annotations" => grammar::array(ctx.reference::<ProseStyle>()),
+        null_rows::FIELD => null_rows::schema(ctx),
         "waterfall_labels" => grammar::record(ctx, STYLE_WATERFALL),
         _ => return None,
     })
 }
 
-fn ordered<T>(
+pub(super) fn ordered<T>(
     fields: &dyn TableLike,
     name: &str,
     mut read: impl FnMut(&Item) -> Result<T>,
@@ -85,7 +78,8 @@ fn ordered<T>(
     fields.get(name).map_or_else(
         || Ok(Vec::new()),
         |item| {
-            array_items(item)?
+            array_items(item)
+                .map_err(|e| e.with_prefix(name))?
                 .enumerate()
                 .map(|(i, item)| read(item).map_err(|e| e.with_prefix(&format!("{name}[{i}]"))))
                 .collect()
@@ -326,57 +320,75 @@ fn apply_ordered<P, T>(
     Ok(())
 }
 
-fn capture_null_row(annotation: &HeatmapNullRowAnnotation) -> Value {
-    let mut fields = InlineTable::new();
-    fields.insert("row", annotation.row_label().into());
-    fields.insert("text", capture_text(annotation.content()));
-    fields.into()
-}
-
-fn read_null_rows(fields: &dyn TableLike) -> Result<Vec<(String, Text)>> {
-    let values = ordered(fields, "heatmap_null_row_annotations", |item| {
-        let fields = grammar::record_fields(item, STYLE_NULL_ROW)?;
-        Ok((
-            field::<String>(fields, "row", None)?,
-            text_field(fields, "text")?,
-        ))
-    })?;
-    let mut seen = std::collections::HashSet::new();
-    for (row, _) in &values {
-        if !seen.insert(row) {
-            return Err(invalid("duplicate null-row style target"));
+fn capture_notes(notes: &[PlotTextAnnotation], fields: &mut InlineTable) -> Result<()> {
+    let mut slots = toml_edit::Array::new();
+    for (index, note) in notes.iter().enumerate() {
+        let style = ProseStyle::capture(note.content())
+            .map_err(|e| e.with_prefix(&format!("panel_text_annotations[{index}]")))?;
+        if style.is_empty() {
+            continue;
         }
+        // Keep the declaration slot without copying its TextPosition.
+        while slots.len() < index {
+            slots.push(Value::from(InlineTable::new()));
+        }
+        slots.push(style.encode());
     }
-    Ok(values)
-}
-
-fn apply_null_rows(
-    patches: Vec<(String, Text)>,
-    targets: &mut [HeatmapNullRowAnnotation],
-) -> Result<()> {
-    for (row, style) in patches {
-        let target = targets
-            .iter_mut()
-            .find(|annotation| annotation.row_label() == row)
-            .ok_or_else(|| invalid(format!("null-row style has no target for {row:?}")))?;
-        let mut text = target.content().clone();
-        text.apply_appearance(style);
-        *target = HeatmapNullRowAnnotation::new(row, text)?;
+    if !slots.is_empty() {
+        fields.insert("panel_text_annotations", slots.into());
     }
     Ok(())
 }
 
-fn apply_waterfall(style: [Text; 2], target: &mut Option<WaterfallLabels>) -> Result<()> {
-    if let Some(labels) = target {
-        let [mut base, mut terminal] = labels.contents().map(Clone::clone);
-        let [base_style, terminal_style] = style;
-        base.apply_appearance(base_style);
-        terminal.apply_appearance(terminal_style);
-        *labels = WaterfallLabels::new(base, terminal)?;
-    } else if style.iter().any(|text| text != &Text::UNSET) {
-        return Err(invalid(
-            "waterfall label style requires target label owners",
-        ));
+fn capture_waterfall(labels: &WaterfallLabels, fields: &mut InlineTable) -> Result<()> {
+    let mut style = InlineTable::new();
+    for (role, name) in TOTAL_ROLES.into_iter().zip(labels.contents()) {
+        ProseStyle::insert(&mut style, role, name)
+            .map_err(|e| e.with_prefix("waterfall_labels"))?;
+    }
+    if !style.is_empty() {
+        fields.insert("waterfall_labels", style.into());
+    }
+    Ok(())
+}
+
+fn read_waterfall(fields: &dyn TableLike) -> Result<Option<[ProseStyle; 2]>> {
+    fields
+        .get("waterfall_labels")
+        .map(|item| {
+            let fields = grammar::record_fields(item, STYLE_WATERFALL)?;
+            Ok([
+                ProseStyle::read(fields, "base")?,
+                ProseStyle::read(fields, "terminal")?,
+            ])
+        })
+        .transpose()
+        .map_err(|e: crate::Error| e.with_prefix("waterfall_labels"))
+}
+
+fn apply_waterfall(styles: [ProseStyle; 2], plot: &mut PlotDescription) -> Result<()> {
+    let Some(index) = styles.iter().position(|style| !style.is_empty()) else {
+        return Ok(());
+    };
+    let payload = plot.payload_mut();
+    let labels = payload
+        .waterfall_labels
+        .as_mut()
+        .filter(|_| payload.primary_present)
+        .ok_or_else(|| {
+            invalid(format!(
+                "waterfall_labels.{}: missing target total names",
+                TOTAL_ROLES[index]
+            ))
+        })?;
+    for ((role, style), name) in TOTAL_ROLES
+        .into_iter()
+        .zip(styles)
+        .zip(labels.contents_mut())
+    {
+        if !style.is_empty() {
+            style.apply(name, &format!("waterfall_labels.{role}"))?;
+        }
     }
     Ok(())
 }
@@ -402,24 +414,12 @@ pub(super) fn capture(description: &PlotDescription, fields: &mut InlineTable) -
         &payload.bar_point_layers,
         BarPointAppearance::capture,
     );
-    put_array(
-        fields,
-        "panel_text_annotations",
-        &payload.panel_text_annotations,
-        |annotation| capture_text(annotation.content()),
-    );
-    put_array(
-        fields,
-        "heatmap_null_row_annotations",
-        &payload.heatmap_null_row_annotations,
-        capture_null_row,
-    );
-    if let Some(labels) = &payload.waterfall_labels {
-        let [base, terminal] = labels.contents();
-        let mut style = InlineTable::new();
-        style.insert("base", capture_text(base));
-        style.insert("terminal", capture_text(terminal));
-        fields.insert("waterfall_labels", style.into());
+    capture_notes(&payload.panel_text_annotations, fields)?;
+    if description.primary_present_spec() {
+        null_rows::capture(&payload.heatmap_null_row_annotations, fields)?;
+        if let Some(labels) = &payload.waterfall_labels {
+            capture_waterfall(labels, fields)?;
+        }
     }
     Ok(())
 }
@@ -428,14 +428,11 @@ pub(super) fn read(fields: &dyn TableLike) -> Result<StyleEdit> {
     let guides = ordered(fields, "guides", GuideAppearance::read)?;
     let points = ordered(fields, "point_layers", PointAppearance::read)?;
     let bar_points = ordered(fields, "bar_point_layers", BarPointAppearance::read)?;
-    let annotations = ordered(fields, "panel_text_annotations", read_text)?;
-    let null_rows = read_null_rows(fields)?;
-    let waterfall = if let Some(item) = fields.get("waterfall_labels") {
-        let fields = grammar::record_fields(item, STYLE_WATERFALL)?;
-        [text_field(fields, "base")?, text_field(fields, "terminal")?]
-    } else {
-        [Text::UNSET, Text::UNSET]
-    };
+    let annotations = ordered(fields, "panel_text_annotations", |item| {
+        ProseStyle::decode(item, None)
+    })?;
+    let rows = null_rows::NullRows::read(fields)?;
+    let waterfall = read_waterfall(fields)?;
     Ok(Box::new(move |description| {
         let payload = description.payload_mut();
         apply_ordered(
@@ -464,14 +461,17 @@ pub(super) fn read(fields: &dyn TableLike) -> Result<StyleEdit> {
             annotations,
             &mut payload.panel_text_annotations,
             |style, target: &mut PlotTextAnnotation| {
-                let mut text = target.content().clone();
-                text.apply_appearance(style);
-                *target = PlotTextAnnotation::at(target.position().clone(), text)?;
+                if !style.is_empty() {
+                    style.apply(target.content_mut(), "text")?;
+                }
                 Ok(())
             },
         )?;
-        apply_null_rows(null_rows, &mut payload.heatmap_null_row_annotations)?;
-        apply_waterfall(waterfall, &mut payload.waterfall_labels)
+        rows.apply(description)?;
+        if let Some(styles) = waterfall {
+            apply_waterfall(styles, description)?;
+        }
+        Ok(())
     }))
 }
 
@@ -515,23 +515,75 @@ pub(super) fn project(source: &dyn TableLike, target: &mut InlineTable) -> Resul
         copy_fields(fields, &mut style, &["color", "radius"])?;
         Ok(style.into())
     })?;
-    project_array(source, target, "panel_text_annotations", |item| {
-        Ok(capture_text(
-            PlotTextAnnotation::decode(item, None)?.content(),
-        ))
+    let notes = ordered(source, "panel_text_annotations", |item| {
+        PlotTextAnnotation::decode(item, None)
     })?;
-    project_array(source, target, "heatmap_null_row_annotations", |item| {
-        Ok(capture_null_row(&HeatmapNullRowAnnotation::decode(
-            item, None,
-        )?))
-    })?;
-    if let Some(labels) = field::<Option<WaterfallLabels>>(source, "waterfall_labels", Some(None))?
-    {
-        let [base, terminal] = labels.contents();
-        let mut style = InlineTable::new();
-        style.insert("base", capture_text(base));
-        style.insert("terminal", capture_text(terminal));
-        target.insert("waterfall_labels", style.into());
+    capture_notes(&notes, target)?;
+    if source.get("primary_present").and_then(Item::as_bool) != Some(false) {
+        null_rows::project(source, target)?;
+        if let Some(labels) =
+            field::<Option<WaterfallLabels>>(source, "waterfall_labels", Some(None))?
+        {
+            capture_waterfall(&labels, target)?;
+        }
     }
+    Ok(())
+}
+
+#[test]
+fn annotation_style_requires_authored_totals_and_commits_only_unique_roles() -> Result<()> {
+    use crate::{
+        recipe::PlotRecipeScope, text::TextAlignment, CategoryValues, NumericValues, Plot, Text,
+        TextRun, TextRunStyle, TextSyntax,
+    };
+    let plot = Plot::waterfall(
+        CategoryValues::new("stage", ["A"])?,
+        NumericValues::new("value", [1.]),
+        10.,
+    );
+    let donor = plot.clone().total_labels(WaterfallLabels::new(
+        Text::new("start").alignment(TextAlignment::End),
+        Text::runs(vec![
+            TextRun::Math("x".into()).style(TextRunStyle::default().underline(true))
+        ]),
+    )?);
+    let style = donor.get_recipe_with_scope(PlotRecipeScope::Style)?;
+    let missing = plot.clone().apply_style(&style).err().unwrap();
+    assert!(
+        missing.to_string().contains("waterfall_labels.base"),
+        "{missing}"
+    );
+
+    let base = Text::from_markup("current $a$", TextSyntax::Mathtext)?.alt_text("initial");
+    let xml = "<math><mi>b</mi></math>";
+    let end = Text::from_markup(xml, TextSyntax::Mathml)?.alt_text("actual");
+    let duplicate = Text::runs(vec![end.parts()[0].clone(), TextRun::Math("y".into())]);
+    let original = WaterfallLabels::new(base.clone(), duplicate)?;
+    let mut target = plot.clone().total_labels(original.clone());
+    let error = super::apply_plot_recipe(&mut target, &style)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("waterfall_labels.terminal") && error.contains("ambiguous fragments.math"),
+        "{error}"
+    );
+    assert_eq!(
+        target.description().waterfall_labels_spec(),
+        Some(&original)
+    );
+    assert!(target.get_theme().is_none());
+
+    let applied = plot
+        .total_labels(WaterfallLabels::new(base.clone(), end)?)
+        .apply_style(&style)?;
+    let [start, last] = applied
+        .description()
+        .waterfall_labels_spec()
+        .unwrap()
+        .contents();
+    assert_eq!(start, &base.alignment(TextAlignment::End));
+    assert_eq!(last.get_markup_source(), None);
+    assert_eq!(last.get_alt_text(), Some("actual"));
+    assert_eq!(last.parts()[0].get_source(), Some(xml));
     Ok(())
 }

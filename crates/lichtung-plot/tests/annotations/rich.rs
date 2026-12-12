@@ -4,7 +4,7 @@ use lichtung_plot::{
     layout::FacetSpec,
     output::Format,
     plots::{HeatmapNullRowAnnotation, LabelEndpoints, WaterfallLabels},
-    recipe::{Bindings, RecipeFigure},
+    recipe::{Bindings, PlotRecipeScope, Recipe, RecipeFigure},
     scales::{ColorExtremes, ContinuousColorScale},
     text::{
         FontFamily, FontStack, TextBounds, TextCoordinate, TextFit, TextLayout, TextOverflow,
@@ -13,6 +13,19 @@ use lichtung_plot::{
     Canvas, CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun,
     TextRunStyle,
 };
+
+fn annotation_style<K: lichtung_plot::kind::Marker>(donor: &Plot<K>) -> Result<Recipe> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("style.toml");
+    donor.recipe_with_scope(&path, PlotRecipeScope::Style)?;
+    let direct = std::fs::read_to_string(&path)?;
+    for excluded in ["donor", "position =", "markup =", "alt =", "runs ="] {
+        assert!(!direct.contains(excluded), "{excluded}");
+    }
+    donor.get_recipe()?.style()?.write(&path)?;
+    assert_eq!(std::fs::read_to_string(&path)?, direct);
+    Recipe::read(&path)
+}
 
 fn fraction(alt: &str) -> Text {
     Text::runs(vec![TextRun::Math(r"\frac{1}{2}".into())
@@ -64,7 +77,7 @@ fn panel_notes_keep_their_own_projection_clip_and_reading() -> Result<()> {
     .y_limits(0., 1.)
     .text_annotation(PlotTextAnnotation::new(
         DataAreaCorner::TopLeft,
-        fraction("corner"),
+        Text::math(r"\frac{1}{2}").alt_text("corner"),
     )?)
     .text_annotation(PlotTextAnnotation::at(
         TextPosition::new(
@@ -94,6 +107,23 @@ fn panel_notes_keep_their_own_projection_clip_and_reading() -> Result<()> {
     let RecipeFigure::Scatter(plot) = plot.get_recipe()?.build_with(&bindings)? else {
         panic!("expected scatter")
     };
+    let source = Plot::scatter(
+        NumericValues::new("x", [53.]),
+        NumericValues::new("y", [83.]),
+    )
+    .text_annotation(PlotTextAnnotation::new(DataAreaCorner::TopLeft, "donor")?)
+    .text_annotation(PlotTextAnnotation::at(
+        TextPosition::new(
+            TextCoordinate::data(DataCoordinate::numeric(53.)?),
+            TextCoordinate::data(DataCoordinate::numeric(83.)?),
+        ),
+        Text::runs(vec![
+            TextRun::Math("x".into()).style(TextRunStyle::default().color(Color::rgb(17, 51, 85)))
+        ])
+        .alt_text("donor"),
+    )?);
+    let style = annotation_style(&source)?;
+    let plot = plot.apply_style(&style)?;
     let out = Canvas::grid(1, 2)?
         .size(960, 420)
         .panel(0, 0, plot)?
@@ -133,30 +163,45 @@ fn merged_row_rebinds_the_prepared_tree_at_assigned_height() -> Result<()> {
     let x = CategoryValues::new("column", ["A", "B", "A", "B", "A", "B"])?;
     let y = CategoryValues::new("row", ["A", "A", "B", "B", "C", "C"])?;
     let fill = NumericValues::nullable("value", [Some(-1.), Some(1.), None, None, None, None]);
-    let plot = Plot::heatmap(x.clone(), y.clone(), fill.clone())
-        .continuous_color_scale(
-            ContinuousColorScale::diverging(0., None, None)?.extremes(ColorExtremes::with(
-                None,
-                None,
-                Some(Color::rgb(0, 0, 0)),
-            )),
-        )
+    let heat = Plot::heatmap(x.clone(), y.clone(), fill.clone()).continuous_color_scale(
+        ContinuousColorScale::diverging(0., None, None)?.extremes(ColorExtremes::with(
+            None,
+            None,
+            Some(Color::rgb(0, 0, 0)),
+        )),
+    );
+    let source = heat
+        .clone()
+        .heatmap_null_row_annotation(HeatmapNullRowAnnotation::new(
+            "B",
+            Text::new("donor").layout(TextLayout::default().visibility(TextVisibility::every(
+                2,
+                0,
+                LabelEndpoints::None,
+            )?)),
+        )?)
         .heatmap_null_row_annotation(HeatmapNullRowAnnotation::new(
             "C",
-            fraction("absent").layout(
+            fraction("donor").layout(
                 TextLayout::default()
                     .bounds(TextBounds::new(Some(40.), None, None)?)
                     .fit(TextFit::range(9., 14.)?),
             ),
         )?);
-    let excluded = missing()?.layout(TextLayout::default().visibility(TextVisibility::every(
-        2,
-        0,
-        LabelEndpoints::None,
-    )?));
+    let style = annotation_style(&source)?;
+    let plot = heat.heatmap_null_row_annotation(HeatmapNullRowAnnotation::new(
+        "C",
+        Text::math(r"\frac{1}{2}").alt_text("absent"),
+    )?);
+    let error = plot.clone().apply_style(&style).err().unwrap().to_string();
+    assert!(
+        error.contains("heatmap_null_row_annotations[0]") && error.contains("\"B\""),
+        "{error}"
+    );
     let selected = plot
         .clone()
-        .heatmap_null_row_annotation(HeatmapNullRowAnnotation::new("B", excluded)?);
+        .heatmap_null_row_annotation(HeatmapNullRowAnnotation::new("B", missing()?)?)
+        .apply_style(&style)?;
     let bindings = Bindings::new()
         .bind("x", x)?
         .bind("y", y)?
@@ -198,16 +243,22 @@ fn totals_append_one_literal_number_outside_name_style_and_description() -> Resu
 
     let layout =
         TextLayout::default().fit(TextFit::shrink_to(5.)?.grouping(TextFitGrouping::Uniform));
-    let base = Text::runs(vec![
-        TextRun::from("H"),
-        TextRun::Subscript("2".into()).style(TextRunStyle::default().color(Color::rgb(17, 51, 85))),
-    ])
-    .alt_text("initial")
-    .layout(layout.clone());
-    let end = Text::from_markup(r"Final $\frac{1}{2}$", TextSyntax::Mathtext)?
-        .layout(layout.bounds(TextBounds::new(Some(55.), None, Some(1))?));
+    let donor = waterfall()?.total_labels(WaterfallLabels::new(
+        Text::runs(vec![TextRun::Subscript("9".into())
+            .style(TextRunStyle::default().color(Color::rgb(17, 51, 85)))])
+        .layout(layout.clone())
+        .alt_text("donor"),
+        Text::runs(vec![
+            TextRun::Math("x".into()).style(TextRunStyle::default().color(Color::rgb(34, 68, 102)))
+        ])
+        .layout(layout.bounds(TextBounds::new(Some(55.), None, Some(1))?)),
+    )?);
+    let style = annotation_style(&donor)?;
+    let base =
+        Text::runs(vec![TextRun::from("H"), TextRun::Subscript("2".into())]).alt_text("initial");
+    let end = Text::from_markup(r"Final $\frac{1}{2}$", TextSyntax::Mathtext)?;
     let labels = WaterfallLabels::new(base, end)?;
-    let plot = waterfall()?.total_labels(labels);
+    let plot = waterfall()?.total_labels(labels).apply_style(&style)?;
     let bindings = Bindings::new()
         .bind("labels", CategoryValues::new("step", ["A", "B"])?)?
         .bind("deltas", NumericValues::new("change", [6., -2.]))?;
@@ -261,7 +312,10 @@ fn totals_append_one_literal_number_outside_name_style_and_description() -> Resu
         token(initial, number, "font-size"),
         token(last, " 14.00", "font-size")
     );
-    assert!(last.descendants().any(|n| n.has_tag_name("rect")));
+    assert!(last
+        .descendants()
+        .any(|n| n.has_tag_name("rect") && n.attribute("fill") == Some("#224466")));
+    assert_ne!(token(last, " 14.00", "fill"), "#224466");
     assert!(!display.contains(r"\frac"));
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     Ok(())
@@ -332,7 +386,14 @@ fn merged_row_on_a_scientific_overlay_uses_its_own_prepared_appearance() -> Resu
     let layer = heat([Some(3.), Some(4.), None, None])?
         .theme(lichtung_plot::Theme::science())
         .heatmap_null_row_annotation(HeatmapNullRowAnnotation::new("D", fraction("overlay"))?);
-    check_fraction(&svg(&host.overlay(layer)?.render()?)?, "overlay");
+    let style = annotation_style(&host.clone().overlay(layer)?)?;
+    let receiver = heat([Some(5.), Some(6.), None, None])?.heatmap_null_row_annotation(
+        HeatmapNullRowAnnotation::new("D", Text::math(r"\frac{1}{2}").alt_text("current"))?,
+    );
+    check_fraction(
+        &svg(&host.overlay(receiver)?.apply_style(&style)?.render()?)?,
+        "current",
+    );
     Ok(())
 }
 

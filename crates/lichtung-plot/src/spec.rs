@@ -207,6 +207,10 @@ impl PlotTextAnnotation {
     pub(crate) const fn content(&self) -> &crate::Text {
         &self.text
     }
+
+    pub(crate) fn content_mut(&mut self) -> &mut crate::Text {
+        &mut self.text
+    }
 }
 
 /// Original-observation overlay for boxplots and violin plots.
@@ -271,7 +275,7 @@ impl HeatmapNullRowAnnotation {
             row_label: row_label.into(),
             text: text.into(),
         };
-        validate_heatmap_annotation_label(&annotation.row_label, "row label")?;
+        Self::validate_row_label(&annotation.row_label)?;
         annotation
             .text
             .validate_content("heatmap fully-null row annotation text")?;
@@ -298,15 +302,19 @@ impl HeatmapNullRowAnnotation {
     pub(crate) const fn content(&self) -> &crate::Text {
         &self.text
     }
-}
 
-fn validate_heatmap_annotation_label(value: &str, role: &str) -> Result<(), crate::Error> {
-    if value.is_empty() || value.trim() != value || value.chars().any(char::is_control) {
-        return Err(crate::Error::Data(format!(
-            "heatmap fully-null row annotation {role} must be nonempty, trimmed, and contain no control characters"
-        ).into()));
+    pub(crate) fn content_mut(&mut self) -> &mut crate::Text {
+        &mut self.text
     }
-    Ok(())
+
+    pub(crate) fn validate_row_label(value: &str) -> Result<(), crate::Error> {
+        if value.is_empty() || value.trim() != value || value.chars().any(char::is_control) {
+            return Err(crate::Error::Data(
+                "heatmap fully-null row annotation row label must be nonempty, trimmed, and contain no control characters".into()
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Explicit endpoint identities and colors for a dumbbell plot.
@@ -451,6 +459,10 @@ impl WaterfallLabels {
     #[must_use]
     pub fn terminal(&self) -> &str {
         self.terminal.as_str()
+    }
+
+    pub(crate) fn contents_mut(&mut self) -> [&mut crate::Text; 2] {
+        [&mut self.base, &mut self.terminal]
     }
 
     pub(crate) const fn contents(&self) -> [&crate::Text; 2] {

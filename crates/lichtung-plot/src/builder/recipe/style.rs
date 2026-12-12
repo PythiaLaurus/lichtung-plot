@@ -29,6 +29,7 @@ use super::{
 mod axis_text;
 mod guide_text;
 mod layers;
+mod null_rows;
 mod numbers;
 mod time;
 
@@ -82,7 +83,7 @@ const FIELDS: &[&str] = &[
     "point_layers",
     "bar_point_layers",
     "panel_text_annotations",
-    "heatmap_null_row_annotations",
+    null_rows::FIELD,
     "waterfall_labels",
     "point_alpha",
     "line_alpha",

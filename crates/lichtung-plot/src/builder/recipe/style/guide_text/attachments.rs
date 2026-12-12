@@ -15,7 +15,10 @@ use crate::{
 };
 
 use super::{
-    super::layers::{PointText, POINT_TEXT},
+    super::{
+        layers::{PointText, POINT_TEXT},
+        null_rows,
+    },
     apply_key, capture_channels, capture_key, point_labels, project_channels, project_key,
     Channels, PlotDescription, ProseStyle, StyleEdit,
 };
@@ -34,6 +37,7 @@ const ROW: &[grammar::Field] = &[
     grammar::optional::<ProseStyle>("point_size_label"),
     grammar::optional::<ProseStyle>("line_width_label"),
     grammar::custom("labels_at", false, point_labels::style_schema),
+    grammar::custom(null_rows::FIELD, false, null_rows::schema),
     grammar::custom("point_layers", false, |ctx| {
         grammar::array(grammar::record(ctx, POINT_TEXT))
     }),
@@ -140,6 +144,7 @@ fn capture_row(entry: &AddedLayerEntry, rows: &mut Array) -> Result<()> {
         // Both inherited and explicit keys live in this single effective slot.
         capture_key(&source.payload.series_key, "layer_key", &mut row)?;
         capture_channels(source, &mut row)?;
+        null_rows::capture(source.heatmap_null_row_annotations_spec(), &mut row)?;
         points(source.point_layers().iter(), &mut row, PointText::capture)?;
         source.kind().name()
     } else {
@@ -169,6 +174,11 @@ fn project_row(item: &Item, rows: &mut Array) -> Result<()> {
     project_key(key, "layer_key", &mut row)?;
     let kind = if let Some(plot) = source {
         project_channels(plot, &mut row)?;
+        null_rows::project(
+            plot.as_table_like()
+                .ok_or_else(|| invalid("expected a plot"))?,
+            &mut row,
+        )?;
         if let Some(items) = plot.get("point_layers") {
             points(array_items(items)?, &mut row, PointText::project)?;
         }
@@ -212,6 +222,7 @@ struct Request {
     key: ProseStyle,
     source: Option<(PlotKind, Channels)>,
     points: Vec<(usize, PointText)>,
+    rows: null_rows::NullRows,
 }
 
 impl Request {
@@ -252,6 +263,7 @@ impl Request {
                 key: ProseStyle::read(fields, "layer_key")?,
                 source,
                 points,
+                rows: null_rows::NullRows::read(fields)?,
             },
         ))
     }
@@ -269,6 +281,7 @@ impl Request {
                     apply_key(&self.key, &mut plot.payload_mut().series_key, "layer_key")?;
                 }
                 channels.apply(plot)?;
+                self.rows.apply(plot)?;
                 for (i, point) in self.points {
                     let path = format!("point_layers[{i}]");
                     let target =
