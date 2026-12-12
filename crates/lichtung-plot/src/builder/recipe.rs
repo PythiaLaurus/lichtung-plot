@@ -1453,7 +1453,7 @@ impl PlotDescription {
                 "{path}: labels_at cannot be represented in a recipe"
             )));
         }
-        self.require_literal_text()?;
+        self.validate_recipe_text()?;
         context.begin_plot();
         let payload = &self.payload;
         let mut fields = InlineTable::new();

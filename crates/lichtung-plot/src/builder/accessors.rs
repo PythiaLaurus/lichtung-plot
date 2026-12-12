@@ -1666,25 +1666,34 @@ impl PlotDescription {
             .all(|(left, right)| left == right)
     }
 
-    pub(super) fn require_literal_text(&self) -> Result<(), Error> {
+    pub(super) fn validate_recipe_text(&self) -> Result<(), Error> {
         let mut unsupported = None;
-        self.visit_display_text(|text, role| text.validate_display_slot(role, &mut unsupported))?;
+        self.visit_display_text(crate::Text::validate_recipe_text, |text, role| {
+            text.validate_display_slot(role, &mut unsupported)
+        })?;
         unsupported.map_or(Ok(()), Err)
     }
 
     pub(crate) fn validate_display_text(&self) -> Result<(), Error> {
-        self.visit_display_text(crate::Text::validate_content)
+        self.visit_display_text(crate::Text::validate_content, crate::Text::validate_content)
     }
 
     fn visit_display_text(
         &self,
+        prose: fn(&crate::Text, &str) -> crate::Result<()>,
         mut authored: impl FnMut(&crate::Text, &str) -> crate::Result<()>,
     ) -> Result<(), Error> {
+        for (value, role) in
+            self.prose()
+                .into_iter()
+                .zip(["plot title", "plot subtitle", "plot caption"])
+        {
+            if let Some(value) = value {
+                prose(value, role)?;
+            }
+        }
         let payload = &self.payload;
         for (value, role) in [
-            (&self.title, "plot title"),
-            (&self.subtitle, "plot subtitle"),
-            (&payload.caption, "plot caption"),
             (&payload.x_label, "x-axis title"),
             (&payload.y_label, "y-axis title"),
             (&payload.raincloud_hue_label, "raincloud hue guide title"),

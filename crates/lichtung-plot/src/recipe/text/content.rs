@@ -121,6 +121,32 @@ fn descend(budget: usize, cost: usize) -> Result<usize> {
         .ok_or_else(|| invalid("text run tree exceeds the recipe nesting limit"))
 }
 
+impl Text {
+    pub(crate) fn validate_recipe_text(&self, role: &str) -> Result<()> {
+        self.validate_content(role)?;
+        if self.get_markup_source().is_some() {
+            return Ok(());
+        }
+        let mut pending = vec![(self.parts().iter(), RUN_BUDGET)];
+        while let Some((siblings, budget)) = pending.last_mut() {
+            if let Some(run) = siblings.next() {
+                let cost = if matches!(run, TextRun::Span(_) | TextRun::Scripts(_)) {
+                    2
+                } else {
+                    1
+                };
+                let remaining = descend(*budget, cost).map_err(|e| e.with_prefix(role))?;
+                if !run.children().is_empty() {
+                    pending.push((run.children().iter(), remaining));
+                }
+            } else {
+                pending.pop();
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Codec for Text {
     fn schema(ctx: &mut Schema) -> Shape {
         let appearance = grammar::object(

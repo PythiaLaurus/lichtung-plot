@@ -58,7 +58,6 @@ fn faceted_root_replays_fractions_and_scripts_in_logical_order() -> Result<()> {
         ["A", "A", "B", "B"],
     )?));
     let plot = facet.title(title).subtitle(subtitle).caption(caption);
-    assert!(plot.get_recipe().is_err());
     let output = plot.render()?;
     let svg = selectable(&output)?;
     assert!(!svg.contains('\u{fffc}') && !svg.contains("\\frac") && !svg.contains("$1_2$"));
@@ -93,6 +92,8 @@ fn faceted_root_replays_fractions_and_scripts_in_logical_order() -> Result<()> {
 
 #[test]
 fn sibling_titles_share_a_projection_but_not_style_or_alt() -> Result<()> {
+    use lichtung_plot::recipe::{Bindings, RecipeFigure};
+
     let styled = |size, color, alt| -> Result<Text> {
         Ok(Text::runs(vec![
             TextRun::from("TEST").style(TextRunStyle::default().font_size(size)?.color(color))
@@ -101,13 +102,23 @@ fn sibling_titles_share_a_projection_but_not_style_or_alt() -> Result<()> {
     };
     let left = styled(28., Color::rgb(7, 123, 20), "first")?;
     let right = styled(16., Color::rgb(201, 14, 65), "second")?;
+    let x = NumericValues::new("x", [1., 2., 3., 4.]);
+    let y = NumericValues::new("y", [3., 1., 4., 2.]);
+    let panel = Plot::scatter(x.clone(), y.clone());
     let canvas = Canvas::grid(1, 2)?
-        .panel(0, 0, scatter().title(left))?
-        .panel(0, 1, scatter().title(right))?
+        .panel(0, 0, panel.clone().title(left))?
+        .panel(0, 1, panel.title(right))?
         .title(heading()?)
         .subtitle(Text::new("TEST").alt_text("third"))
         .caption(Text::from_markup("<span>Source</span>", TextSyntax::Html)?);
-    assert!(canvas.get_recipe().is_err());
+    let bindings = Bindings::new()
+        .bind("panel_0_0_x", &x)?
+        .bind("panel_0_0_y", &y)?
+        .bind("panel_0_1_x", &x)?
+        .bind("panel_0_1_y", &y)?;
+    let RecipeFigure::Canvas(canvas) = canvas.get_recipe()?.build_with(&bindings)? else {
+        panic!("expected canvas")
+    };
     let out = canvas.render()?;
     let svg = selectable(&out)?;
     assert!(!svg.contains("&lt;span"));

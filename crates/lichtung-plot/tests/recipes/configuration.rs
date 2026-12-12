@@ -454,6 +454,109 @@ fn full_text_reads_typed_children_and_rejects_competing_sources() -> lichtung_pl
 }
 
 #[test]
+fn full_prose_rebuilds_current_trees_and_only_live_imports() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        text::{
+            FontFamily, FontStack, FontStyle, MathBreaks, MathDirection, MathStyle, TextWeight,
+        },
+        TextRun, TextRunStyle, TextSyntax, Theme,
+    };
+    let style = TextRunStyle::default()
+        .family(FontStack::new([FontFamily::named("Body")?])?)
+        .math_family(FontStack::new([FontFamily::named("Math")?])?)
+        .font_style(FontStyle::Italic)
+        .weight(TextWeight::Semibold)
+        .relative_size(0.8)?
+        .color(Color::rgba(1, 2, 3, 0.625)?)
+        .offset(-1., 0.5)?
+        .language("fr-CA")?
+        .underline(false)
+        .strikethrough(true)
+        .features([("kern", 0), ("kern", 1)])?;
+    let formula = TextRun::Math(r"\ratio{1}{2}".into())
+        .math_macros([(r"\ratio", r"\frac{#1}{#2}")])?
+        .math_style(MathStyle::ScriptScript)
+        .math_direction(MathDirection::RightToLeft)
+        .math_breaks(MathBreaks::RelationsAndBinary)
+        .alt_text("half");
+    let xml = Text::from_markup(
+        r#"<math display="block"><mi>y</mi></math>"#,
+        TextSyntax::Mathml,
+    )?
+    .math_style(MathStyle::Inline);
+    let scripts = TextRun::scripts(TextRun::span(vec![formula, xml.parts()[0].clone()]))
+        .left_subscript("a")
+        .left_superscript("b")
+        .subscript("c")
+        .superscript("d")
+        .style(style)
+        .alt_text("");
+    let original = Text::from_markup("Rate\r\n$x$", TextSyntax::Mathtext)?.alt_text("original");
+    let current = original
+        .clone()
+        .replace_run([1], scripts)?
+        .style(
+            Theme::publication()
+                .typography()
+                .get_root()
+                .get_title()
+                .clone(),
+        )
+        .layout(TextLayout::default());
+    let plot = Plot::drawing().title(current).subtitle(original).caption(
+        Text::math("a+b")
+            .math_style(MathStyle::Display)
+            .alt_text("a\r\nb"),
+    );
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("prose.toml");
+    let recipe = plot.recipe(&path)?;
+    for source in [recipe, Recipe::read(&path)?] {
+        let RecipeFigure::Drawing(rebuilt) = source.build()? else {
+            panic!("expected drawing")
+        };
+        assert_eq!(rebuilt.get_title(), plot.get_title());
+        assert_eq!(rebuilt.get_subtitle(), plot.get_subtitle());
+        assert_eq!(rebuilt.get_caption(), plot.get_caption());
+    }
+    Ok(())
+}
+
+#[test]
+fn full_text_limits_nesting_before_publishing() -> lichtung_plot::Result<()> {
+    use lichtung_plot::TextRun;
+    let nested = |count| {
+        (0..count).fold(TextRun::from("x"), |child, _| {
+            TextRun::Subscript(child.into())
+        })
+    };
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("bounded.toml");
+    let plot = Plot::drawing()
+        .title_alignment(TextAlignment::End)
+        .subtitle(Text::runs(vec![nested(63)]))
+        .caption("");
+    plot.recipe(&path)?;
+    let error = plot
+        .clone()
+        .title(Text::runs(vec![nested(10000)]))
+        .recipe(&path)
+        .unwrap_err();
+    assert!(error.to_string().contains("plot title"));
+    let RecipeFigure::Drawing(rebuilt) = Recipe::read(&path)?.build()? else {
+        panic!("expected drawing")
+    };
+    assert_eq!(rebuilt.get_title(), None);
+    assert_eq!(rebuilt.get_caption(), Some(&Text::new("")));
+    assert_eq!(rebuilt.get_subtitle(), plot.get_subtitle());
+    assert_eq!(
+        rebuilt.title("X").get_title(),
+        Some(&Text::new("X").alignment(TextAlignment::End))
+    );
+    Ok(())
+}
+
+#[test]
 fn line_recipe_preserves_native_text_locator_and_supplementary_domains() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("complete-line.toml");

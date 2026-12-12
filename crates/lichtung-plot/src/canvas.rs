@@ -1499,28 +1499,24 @@ impl Canvas {
         self.save_with_operation(path, options, operation)
     }
 
-    fn validate_canvas_text(&self, literal_only: bool) -> Result<(), Error> {
-        let mut unsupported = None;
+    fn validate_canvas_text(&self, recipe: bool) -> Result<(), Error> {
         for (text, role) in self.prose().into_iter().zip([
             "canvas prose: canvas title",
             "canvas prose: canvas subtitle",
             "canvas prose: canvas caption",
         ]) {
             if let Some(text) = text {
-                if literal_only {
-                    text.validate_display_slot(role, &mut unsupported)?;
+                if recipe {
+                    text.validate_recipe_text(role)?;
                 } else {
                     text.validate_content(role)?;
                 }
             }
         }
-        // Headers and text panels checked their trees on insertion. Only
-        // string-only consumers need the additional representability check.
-        if !literal_only {
+        // Headers and panels validate on insertion. Their export still
+        // requires literal content.
+        if !recipe {
             return Ok(());
-        }
-        if let Some(error) = unsupported {
-            return Err(error);
         }
         for (headers, role) in [
             (&self.column_headers, "canvas column header"),
@@ -1554,7 +1550,7 @@ impl Canvas {
         error
     }
 
-    fn require_literal_text(&self) -> Result<(), Error> {
+    fn validate_recipe_text(&self) -> Result<(), Error> {
         self.validate_canvas_text(true)
             .map_err(|error| Self::prefer_text_diagnostic(error, self.placements.plots().flatten()))
     }
