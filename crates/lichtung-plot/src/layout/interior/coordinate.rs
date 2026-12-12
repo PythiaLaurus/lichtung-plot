@@ -416,9 +416,7 @@ impl InteriorRoute {
         let y_scale = eff_specs[1].scale.clone();
         let inset_box = crate::orchestrator::coordinates_extras::inset_panel_box_for_panel(
             panel.as_tuple(),
-            source,
-            orig_facet,
-            Some(&panel_path),
+            context.registered,
         );
         let projection = Projection::new(x_range?, y_range?, inset_box)
             .with_categories(

@@ -955,10 +955,10 @@ impl PlotDescription {
         columns
     }
 
-    /// Heatmap colorbar title, if explicitly configured.
+    /// Authored continuous color title, including explicit empty content.
     #[must_use]
-    pub(crate) fn color_label_text(&self) -> Option<&str> {
-        self.payload.color_label.provided().map(crate::Text::as_str)
+    pub(crate) fn color_label_spec(&self) -> &crate::Text {
+        &self.payload.color_label
     }
 
     pub(crate) fn copy_color_title(&self) -> Result<crate::Text, Error> {
@@ -1724,17 +1724,13 @@ impl PlotDescription {
             (&payload.x_label, "x-axis title"),
             (&payload.y_label, "y-axis title"),
             (&payload.raincloud_hue_label, "raincloud hue guide title"),
+            (&payload.color_label, "color guide title"),
+            (&payload.point_size_label, "point-size guide title"),
+            (&payload.line_width_label, "line-width guide title"),
         ] {
             if value.is_provided() {
                 authored(value, role)?;
             }
-        }
-        if let Some(text) = payload
-            .color_label
-            .provided()
-            .filter(|_| self.point_color_spec().is_none())
-        {
-            authored(text, "color guide title")?;
         }
         for (options, role) in payload
             .secondary_axes
@@ -1765,21 +1761,6 @@ impl PlotDescription {
         for entry in &payload.added_layers {
             if let crate::elements::LayerKey::Label(text) = entry.content.layer_key() {
                 authored(text, "layer key")?;
-            }
-        }
-        if let Some(text) = payload
-            .color_label
-            .provided()
-            .filter(|_| self.point_color_spec().is_some())
-        {
-            visit(text, "color guide title")?;
-        }
-        for (value, role) in [
-            (&payload.point_size_label, "point-size guide title"),
-            (&payload.line_width_label, "line-width guide title"),
-        ] {
-            if value.is_provided() {
-                visit(value, role)?;
             }
         }
         for annotation in &payload.panel_text_annotations {

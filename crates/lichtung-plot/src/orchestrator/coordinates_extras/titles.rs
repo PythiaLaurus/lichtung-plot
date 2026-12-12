@@ -94,9 +94,8 @@ pub(crate) fn minimum(
         || kind == crate::plots::PlotKind::Drawing;
     if inset && spans.iter().any(|&span| span > 0.) {
         let (left, right, bottom, top) = super::extra_gutters_for_panel(
-            registered.source,
-            registered.scope.numeric_owner.original_facet.as_ref(),
-            Some(&registered.scope.panel_path()),
+            registered,
+            !super::channel_blocks(registered).is_empty(),
         );
         // Invert the cap in inset_panel_box_for_panel. The assigned body
         // includes the extra bands, but the actual title span excludes them.

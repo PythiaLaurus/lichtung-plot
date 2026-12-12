@@ -161,3 +161,150 @@ fn guide_font_admission_obeys_visibility_and_facets() -> Result<()> {
     check_fraction(&svg(&plot.render()?)?, "facet key", 1);
     Ok(())
 }
+
+fn scatter() -> Plot<kind::Scatter> {
+    Plot::scatter(
+        NumericValues::new("x", [1., 2., 3., 4.]),
+        NumericValues::new("y", [2., 1., 4., 3.]),
+    )
+}
+
+fn channel() -> NumericValues {
+    NumericValues::new("$raw_1$", [1., 2., 3., 4.])
+}
+
+#[test]
+fn numeric_channel_titles_use_fitted_prose_in_real_panels() -> Result<()> {
+    use lichtung_plot::scales::{ColorChannel, SizeScale, WidthScale};
+    let points = scatter()
+        .point_size(channel(), SizeScale::area(2., 5.)?)
+        .point_size_label(fraction("area"))
+        .point_color(ColorChannel::numeric(channel()))
+        .color_label(fraction("colour"));
+    assert!(points.get_recipe().is_err());
+    let lines = line()
+        .line_width(channel(), WidthScale::linear(1., 4.)?)
+        .line_width_label(fraction("width"));
+    assert!(lines.get_recipe().is_err());
+    let display = svg(&Canvas::grid(1, 2)?
+        .size(1300, 550)
+        .panel(0, 0, &points)?
+        .panel(0, 1, &lines)?
+        .render()?)?;
+    for alt in ["area", "colour", "width"] {
+        check_fraction(&display, alt, 1);
+    }
+    assert!(!display.contains("\\frac"));
+    let facet = points
+        .size(1200, 550)
+        .facet(FacetSpec::column(CategoryValues::new(
+            "panel",
+            ["a", "a", "b", "b"],
+        )?));
+    check_fraction(&svg(&facet.render()?)?, "area", 2);
+    let fitted = Text::from_markup("MMMMMMMM $1_2$", TextSyntax::Mathtext)?
+        .alt_text("fitted")
+        .style(
+            lichtung_plot::Theme::publication()
+                .typography()
+                .get_guides()
+                .get_legend_title()
+                .clone()
+                .font_size(20.)?,
+        )
+        .layout(
+            TextLayout::default()
+                .bounds(TextBounds::new(Some(45.), None, None)?)
+                .fit(TextFit::shrink_to(3.)?),
+        );
+    let display = svg(&lines.line_width_label(fitted).render()?)?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    assert!(doc.descendants().any(|n| n.has_tag_name("text")
+        && n.text().map(str::trim) == Some("MMMMMMMM")
+        && n.attribute("font-size").unwrap().parse::<f64>().unwrap() < 20.));
+    Ok(())
+}
+
+#[test]
+fn numeric_channel_visibility_precedes_font_admission_and_fit_errors_propagate() -> Result<()> {
+    use lichtung_plot::scales::SizeScale;
+    let base = scatter().point_size(channel(), SizeScale::area(2., 5.)?);
+    assert!(svg(&base.render()?)?.contains("$raw_1$"));
+    assert!(!svg(&base.clone().point_size_label("").render()?)?.contains("$raw_1$"));
+    let missing = Text::runs(vec![TextRun::from("absent").style(
+        TextRunStyle::default().family(FontStack::new([FontFamily::named(
+            "Missing channel family",
+        )?])?),
+    )]);
+    let plot = base.clone().point_size_label(missing.clone());
+    assert!(plot
+        .preflight()
+        .unwrap_err()
+        .to_string()
+        .contains("Missing channel family"));
+    plot.clone().point_size_legend(false).preflight()?;
+    Canvas::grid(1, 1)?
+        .panel(0, 0, plot)?
+        .legend_policy(CanvasLegendPolicy::Hidden)
+        .preflight()?;
+    let hidden = missing.layout(TextLayout::default().visibility(TextVisibility::hidden()));
+    assert!(!svg(&base.clone().point_size_label(hidden).render()?)?.contains("absent"));
+    let too_narrow = fraction("cannot fit").layout(TextLayout::default().bounds(TextBounds::new(
+        Some(1.),
+        None,
+        None,
+    )?));
+    let bad = base.point_size_label(too_narrow);
+    assert!(bad.preflight().is_err());
+    assert!(bad.render().is_err());
+    Ok(())
+}
+
+#[test]
+fn full_scale_dedup_uses_all_title_semantics() -> Result<()> {
+    use lichtung_plot::{
+        elements::LayerSlot,
+        layout::PanelPath,
+        scales::{ColorChannel, ScaleChannel, ScaleRef, ScaleShare},
+    };
+    let plot = |alt| {
+        scatter()
+            .point_color(ColorChannel::numeric(channel()))
+            .color_label(fraction(alt))
+    };
+    for (other, expected) in [("one", 1), ("two", 2)] {
+        let combined = plot("one")
+            .size(900, 600)
+            .overlay(plot(other))?
+            .scale_group_with(
+                ScaleShare::Full,
+                [LayerSlot::Primary, LayerSlot::Added(0)]
+                    .map(|slot| ScaleRef::at(PanelPath::root(), slot, ScaleChannel::PointColor)),
+            )?;
+        let display = svg(&combined.render()?)?;
+        check_fraction(&display, "one", 1);
+        check_fraction(&display, "two", expected - 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn unbreakable_channel_title_contributes_to_panel_intrinsics() -> Result<()> {
+    use lichtung_plot::scales::SizeScale;
+    let title = Text::runs(vec![
+        TextRun::from("W".repeat(34)).style(TextRunStyle::default().font_size(26.)?)
+    ])
+    .alt_text("channel atom");
+    let plot = scatter()
+        .point_size(channel(), SizeScale::area(2., 5.)?)
+        .point_size_label(title);
+    let display = svg(&plot.render()?)?;
+    assert!(display.contains("aria-label=\"channel atom\""));
+    assert!(plot
+        .width(320)
+        .render()
+        .unwrap_err()
+        .to_string()
+        .contains("layout fit"));
+    Ok(())
+}

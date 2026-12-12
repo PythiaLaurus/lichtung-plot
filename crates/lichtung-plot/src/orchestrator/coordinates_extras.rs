@@ -12,6 +12,7 @@ use crate::numeric::context::{NumericRangeOrigin, NumericRole};
 use crate::numeric::source::{
     format_axis_tick_set, format_minor_axis_ticks, AxisRequest, NumericBinding,
 };
+use crate::orchestrator::registration::PlotRegistration;
 use crate::render::backend::{
     with_clip, Backend, FillStyle, GradientStop, LineStyle, PlacedText, PlannedTextPlacement,
     Point2D, PointStyle, TextAnchor,
@@ -23,29 +24,32 @@ use crate::text::TextRequestContext;
 use crate::theme::ResolvedTheme;
 use crate::{Color, Error, Result};
 
+pub(crate) mod channel_titles;
 pub(crate) mod titles;
+use channel_titles::{numeric_title, ChannelText, Kind};
 
 const SECONDARY_AXIS_STRIDE_PX: f64 = 64.0;
 const MAX_INSET_FRACTION: f64 = 0.6;
 const CHANNEL_GUIDE_WIDTH_PX: f64 = 112.0;
+const CHANNEL_GUIDE_INSET: f64 = 14.0;
 
 /// Compute extra inner-panel inset margins `(left, right, bottom, top)` in CSS px
 /// needed when a plot declares secondary axes or channel guides.
 /// Returns `(0.0, 0.0, 0.0, 0.0)` when none are active so existing `0.3.0` plots
 /// remain byte-identical.
 #[must_use]
-pub(crate) fn extra_gutters_for_panel(
-    source: &PlotDescription,
-    original_facet: Option<&FacetCell>,
-    panel_path: Option<&PanelPath>,
+fn extra_gutters_for_panel(
+    registered: &PlotRegistration<'_>,
+    has_guides: bool,
 ) -> (f64, f64, f64, f64) {
+    let source = registered.source;
+    let original_facet = registered.scope.numeric_owner.original_facet.as_ref();
     let mut left = 0.0_f64;
     let mut right = 0.0_f64;
     let mut bottom = 0.0_f64;
     let mut top = 0.0_f64;
     let mut decl_counts = [0_usize; 4];
-    let default_path = PanelPath::root();
-    let eff_path = panel_path.unwrap_or(&default_path);
+    let eff_path = &registered.scope.panel_path();
     for sec in source.secondary_axes_spec() {
         let slot = match sec.side() {
             AxisSide::Top => 0,
@@ -68,8 +72,7 @@ pub(crate) fn extra_gutters_for_panel(
             AxisSide::Left => left += SECONDARY_AXIS_STRIDE_PX,
         }
     }
-    let heights = estimate_channel_guide_heights(source, original_facet, eff_path);
-    if !heights.is_empty() {
+    if has_guides {
         right += CHANNEL_GUIDE_WIDTH_PX;
     }
     (left, right, bottom, top)
@@ -80,15 +83,12 @@ fn layer_matches_panel(
     original_facet: Option<&FacetCell>,
     panel_path: &PanelPath,
 ) -> bool {
-    if let (Some(cell), Some(target)) = (original_facet, facet_target) {
-        return target.matches_panel(Some(cell), panel_path);
-    }
-    true
+    facet_target.is_none_or(|target| target.matches_panel(original_facet, panel_path))
 }
 
 fn estimate_color_channel_height(ch: &ColorChannel) -> Option<f64> {
     match ch {
-        ColorChannel::Numeric { .. } => Some(116.0),
+        ColorChannel::Numeric { .. } => Some(Kind::Color.block().0),
         ColorChannel::Categorical(cats) => {
             #[expect(clippy::cast_precision_loss, reason = "bounded categorical count")]
             let n = cats.levels().len().max(1) as f64;
@@ -107,27 +107,47 @@ fn estimate_color_channel_height(ch: &ColorChannel) -> Option<f64> {
     }
 }
 
-fn estimate_channel_guide_heights(
-    source: &PlotDescription,
-    original_facet: Option<&FacetCell>,
-    panel_path: &PanelPath,
-) -> Vec<f64> {
-    let mut heights = Vec::new();
-    if source.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
-        return heights;
+// Inset estimates precede the scientific projection. Retain the authored
+// title for the perpendicular intrinsic; the actual stack uses fitted plans.
+fn channel_blocks<'a>(registered: &'a PlotRegistration<'_>) -> Vec<(f64, Option<&'a crate::Text>)> {
+    let source = registered.source;
+    let original_facet = registered.scope.numeric_owner.original_facet.as_ref();
+    let panel_path = &registered.scope.panel_path();
+    let mut blocks = Vec::new();
+    if crate::orchestrator::registration::legend_policy(source, Some(registered))
+        == crate::guides::LegendPolicy::Hidden
+    {
+        return blocks;
     }
-    if source.payload.primary_present {
-        if source.point_size_spec().is_some() && source.point_size_legend_spec() {
-            heights.push(86.0);
+    let plot_blocks = |blocks: &mut Vec<_>, plot: &'a PlotDescription, native_overlay: bool| {
+        if plot.point_size_spec().is_some() && plot.point_size_legend_spec() {
+            blocks.push((
+                Kind::Size.block().0,
+                plot.point_size_label_spec().provided(),
+            ));
         }
-        if source.line_width_spec().is_some() && source.line_width_legend_spec() {
-            heights.push(74.0);
+        if plot.line_width_spec().is_some() && plot.line_width_legend_spec() {
+            blocks.push((
+                Kind::Width.block().0,
+                plot.line_width_label_spec().provided(),
+            ));
         }
-        if let Some(ch) = source.point_color_spec() {
+        if let Some(ch) = plot.point_color_spec() {
             if let Some(h) = estimate_color_channel_height(ch) {
-                heights.push(h);
+                blocks.push((h, plot.color_label_spec().provided()));
             }
+        } else if native_overlay
+            && matches!(
+                plot.kind(),
+                crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
+            )
+            && plot.color_dimension_key().is_some()
+        {
+            blocks.push((Kind::Color.block().0, plot.color_label_spec().provided()));
         }
+    };
+    if source.payload.primary_present {
+        plot_blocks(&mut blocks, source, false);
     }
     for entry in source.added_layers_spec() {
         let content = &entry.content;
@@ -139,50 +159,36 @@ fn estimate_channel_guide_heights(
         }
         match content {
             crate::builder::AddedLayerContent::Scientific(sci) => {
-                let child = &sci.source;
-                if child.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
-                    continue;
-                }
-                if child.point_size_spec().is_some() && child.point_size_legend_spec() {
-                    heights.push(86.0);
-                }
-                if child.line_width_spec().is_some() && child.line_width_legend_spec() {
-                    heights.push(74.0);
-                }
-                if let Some(ch) = child.point_color_spec() {
-                    if let Some(h) = estimate_color_channel_height(ch) {
-                        heights.push(h);
-                    }
-                } else if matches!(
-                    child.kind(),
-                    crate::spec::PlotKind::Heatmap | crate::spec::PlotKind::Beeswarm
-                ) && child
-                    .color_col()
-                    .and_then(|c| child.data_column(c))
-                    .is_some_and(|col| matches!(col, crate::data::DataColumn::Numeric(_)))
+                if sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden
+                    && crate::orchestrator::scientific_overlay::find_prepared_overlay(
+                        &registered.scientific_overlays,
+                        entry.slot,
+                    )
+                    .is_some()
                 {
-                    heights.push(116.0);
+                    plot_blocks(&mut blocks, &sci.source, true);
                 }
             }
             crate::builder::AddedLayerContent::Authored(layer) => {
                 if layer.point_size.is_some() {
-                    heights.push(86.0);
+                    blocks.push((Kind::Size.block().0, None));
                 }
                 if layer.line_width.is_some() {
-                    heights.push(74.0);
+                    blocks.push((Kind::Width.block().0, None));
                 }
-                if let Some(ch) = layer.point_color.as_ref() {
-                    if let Some(h) = estimate_color_channel_height(ch) {
-                        heights.push(h);
-                    }
+                if let Some(h) = layer
+                    .point_color
+                    .as_ref()
+                    .and_then(estimate_color_channel_height)
+                {
+                    blocks.push((h, None));
                 }
             }
         }
     }
-    heights
+    blocks
 }
-
-fn channel_guide_column_count(heights: &[f64], panel_height: f64) -> usize {
+fn channel_guide_column_count(heights: &[(f64, Option<&crate::Text>)], panel_height: f64) -> usize {
     if heights.is_empty() {
         return 0;
     }
@@ -192,7 +198,7 @@ fn channel_guide_column_count(heights: &[f64], panel_height: f64) -> usize {
     let avail = (panel_height - 10.0).max(1.0);
     let mut cols = 1_usize;
     let mut used = 0.0_f64;
-    for &h in heights {
+    for &(h, _) in heights {
         if used > 0.0 && used + h > avail {
             cols += 1;
             used = h;
@@ -203,33 +209,24 @@ fn channel_guide_column_count(heights: &[f64], panel_height: f64) -> usize {
     cols
 }
 
-#[must_use]
-pub(crate) fn has_visible_channel_guide_for_panel(
-    source: &PlotDescription,
-    original_facet: Option<&FacetCell>,
-    panel_path: &PanelPath,
-) -> bool {
-    !estimate_channel_guide_heights(source, original_facet, panel_path).is_empty()
-}
-
 const GUIDE_NUMERIC_ALPHABET: &[char] = &[
     ' ', '%', '(', ')', '+', ',', '-', '.', '/', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
     ':', 'E', 'e', '·', '×', '−',
 ];
 
 fn push_guide_format_census(
-    push: &mut impl FnMut(&str, &[char]) -> Result<()>,
+    push: &mut impl FnMut(ChannelText<'_>, &[char]) -> Result<()>,
     fmt: Option<&crate::numeric::format::NumericFormat>,
 ) -> Result<()> {
     if let Some(f) = fmt {
         if let Some(p) = f.get_prefix() {
             if !p.is_empty() {
-                push(p, GUIDE_NUMERIC_ALPHABET)?;
+                push(ChannelText::Literal(p), GUIDE_NUMERIC_ALPHABET)?;
             }
         }
         if let Some(s) = f.get_suffix() {
             if !s.is_empty() {
-                push(s, GUIDE_NUMERIC_ALPHABET)?;
+                push(ChannelText::Literal(s), GUIDE_NUMERIC_ALPHABET)?;
             }
         }
     }
@@ -245,37 +242,37 @@ fn push_plot_source_guide_census(
     desc: &PlotDescription,
     include_native_color: bool,
     slot: crate::elements::LayerSlot,
-    push: &mut impl FnMut(&str, &[char]) -> Result<()>,
+    push: &mut impl FnMut(ChannelText<'_>, &[char]) -> Result<()>,
 ) -> Result<()> {
     let root = PanelPath::root();
     if let Some((vals, _)) = desc.point_size_spec() {
         if desc.point_size_legend_spec() {
-            let raw = desc.point_size_label_spec().as_str();
-            let title = if raw.is_empty() { vals.name() } else { raw };
-            push(title, GUIDE_NUMERIC_ALPHABET)?;
+            let title = numeric_title(desc.point_size_label_spec(), vals, None)?;
+            push(
+                ChannelText::Title(&title, slot, Kind::Size),
+                GUIDE_NUMERIC_ALPHABET,
+            )?;
             push_guide_format_census(push, desc.point_size_label_format_spec())?;
         }
     }
     if let Some((vals, _)) = desc.line_width_spec() {
         if desc.line_width_legend_spec() {
-            let raw = desc.line_width_label_spec().as_str();
-            let title = if raw.is_empty() { vals.name() } else { raw };
-            push(title, GUIDE_NUMERIC_ALPHABET)?;
+            let title = numeric_title(desc.line_width_label_spec(), vals, None)?;
+            push(
+                ChannelText::Title(&title, slot, Kind::Width),
+                GUIDE_NUMERIC_ALPHABET,
+            )?;
             push_guide_format_census(push, desc.line_width_label_format_spec())?;
         }
     }
     if let Some(ch) = desc.point_color_spec() {
         match ch {
             ColorChannel::Numeric { values, unit } => {
-                let default_title = match unit {
-                    Some(u) => format!("{} ({u})", values.name()),
-                    None => values.name().to_owned(),
-                };
-                let title = desc
-                    .color_label_text()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(&default_title);
-                push(title, GUIDE_NUMERIC_ALPHABET)?;
+                let title = numeric_title(desc.color_label_spec(), values, unit.as_deref())?;
+                push(
+                    ChannelText::Title(&title, slot, Kind::Color),
+                    GUIDE_NUMERIC_ALPHABET,
+                )?;
                 push_guide_format_census(
                     push,
                     host.effective_color_format_for(&root, slot, ScaleChannel::PointColor, None)
@@ -283,12 +280,9 @@ fn push_plot_source_guide_census(
                 )?;
             }
             ColorChannel::Categorical(cats) => {
-                let title = desc
-                    .color_label_text()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| cats.original_name());
+                let title = cats.original_name();
                 if !title.is_empty() {
-                    push(title, &[])?;
+                    push(ChannelText::Literal(title), &[])?;
                 }
                 for raw in cats.levels() {
                     let key = desc.resolve_level_key(Some(cats), raw);
@@ -300,7 +294,7 @@ fn push_plot_source_guide_census(
                             str::to_owned,
                         );
                     if !text.is_empty() {
-                        push(&text, &[])?;
+                        push(ChannelText::Literal(&text), &[])?;
                     }
                 }
             }
@@ -320,7 +314,7 @@ fn push_plot_source_guide_census(
                         Some(u) if !u.is_empty() => format!("{base} ({u})"),
                         _ => base.to_owned(),
                     };
-                    push(&title, GUIDE_NUMERIC_ALPHABET)?;
+                    push(ChannelText::Literal(&title), GUIDE_NUMERIC_ALPHABET)?;
                     push_guide_format_census(
                         push,
                         host.effective_color_format_for(
@@ -342,12 +336,12 @@ fn push_plot_source_guide_census(
         )
     {
         if let Some(col) = desc.color_col() {
-            if let Some(crate::data::DataColumn::Numeric(nv)) = desc.data_column(col) {
-                let title = desc
-                    .color_label_text()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| nv.name());
-                push(title, GUIDE_NUMERIC_ALPHABET)?;
+            if let Some(crate::data::DataColumn::Numeric(_)) = desc.data_column(col) {
+                let title = desc.prepare_color_label(None)?;
+                push(
+                    ChannelText::Title(&title, slot, Kind::Color),
+                    GUIDE_NUMERIC_ALPHABET,
+                )?;
                 let concrete = if desc.kind() == crate::spec::PlotKind::Heatmap {
                     ScaleChannel::FillColor
                 } else {
@@ -371,10 +365,15 @@ fn push_plot_source_guide_census(
     reason = "traverses host primary and visible overlay layer channel guides for font census"
 )]
 pub(crate) fn collect_channel_guide_census_texts(
-    source: &PlotDescription,
-    mut push: impl FnMut(&str, &[char]) -> Result<()>,
+    registered: &PlotRegistration<'_>,
+    mut push: impl FnMut(ChannelText<'_>, &[char]) -> Result<()>,
 ) -> Result<()> {
-    if source.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
+    let source = registered.source;
+    let facet = registered.scope.numeric_owner.original_facet.as_ref();
+    let path = registered.scope.panel_path();
+    if crate::orchestrator::registration::legend_policy(source, Some(registered))
+        == crate::guides::LegendPolicy::Hidden
+    {
         return Ok(());
     }
     if source.payload.primary_present {
@@ -388,23 +387,33 @@ pub(crate) fn collect_channel_guide_census_texts(
     }
     for entry in source.added_layers_spec() {
         let content = &entry.content;
-        if !content.visible() || matches!(content.layer_key(), crate::elements::LayerKey::Hidden) {
+        crate::operation::check()?;
+        if !content.visible()
+            || matches!(content.layer_key(), crate::elements::LayerKey::Hidden)
+            || !layer_matches_panel(content.facet_target(), facet, &path)
+        {
             continue;
         }
         let slot = crate::elements::LayerSlot::Added(entry.slot);
         match content {
             crate::builder::AddedLayerContent::Scientific(sci) => {
-                if sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden {
+                if sci.source.legend_policy_spec() != crate::guides::LegendPolicy::Hidden
+                    && crate::orchestrator::scientific_overlay::find_prepared_overlay(
+                        &registered.scientific_overlays,
+                        entry.slot,
+                    )
+                    .is_some()
+                {
                     push_plot_source_guide_census(source, &sci.source, true, slot, &mut push)?;
                 }
             }
             crate::builder::AddedLayerContent::Authored(layer) => {
                 let root = PanelPath::root();
                 if let Some((vals, _)) = layer.point_size.as_ref() {
-                    push(vals.name(), GUIDE_NUMERIC_ALPHABET)?;
+                    push(ChannelText::Literal(vals.name()), GUIDE_NUMERIC_ALPHABET)?;
                 }
                 if let Some((vals, _)) = layer.line_width.as_ref() {
-                    push(vals.name(), GUIDE_NUMERIC_ALPHABET)?;
+                    push(ChannelText::Literal(vals.name()), GUIDE_NUMERIC_ALPHABET)?;
                 }
                 if let Some(ch) = layer.point_color.as_ref() {
                     match ch {
@@ -413,7 +422,7 @@ pub(crate) fn collect_channel_guide_census_texts(
                                 Some(u) => format!("{} ({u})", values.name()),
                                 None => values.name().to_owned(),
                             };
-                            push(&title, GUIDE_NUMERIC_ALPHABET)?;
+                            push(ChannelText::Literal(&title), GUIDE_NUMERIC_ALPHABET)?;
                             push_guide_format_census(
                                 &mut push,
                                 source.effective_color_format_for(
@@ -426,7 +435,7 @@ pub(crate) fn collect_channel_guide_census_texts(
                         }
                         ColorChannel::Categorical(cats) => {
                             if !cats.original_name().is_empty() {
-                                push(cats.original_name(), &[])?;
+                                push(ChannelText::Literal(cats.original_name()), &[])?;
                             }
                             for raw in cats.levels() {
                                 let key = source.resolve_level_key(Some(cats), raw);
@@ -438,7 +447,7 @@ pub(crate) fn collect_channel_guide_census_texts(
                                         str::to_owned,
                                     );
                                 if !text.is_empty() {
-                                    push(&text, &[])?;
+                                    push(ChannelText::Literal(&text), &[])?;
                                 }
                             }
                         }
@@ -458,7 +467,7 @@ pub(crate) fn collect_channel_guide_census_texts(
                                     Some(u) if !u.is_empty() => format!("{base} ({u})"),
                                     _ => base.to_owned(),
                                 };
-                                push(&title, GUIDE_NUMERIC_ALPHABET)?;
+                                push(ChannelText::Literal(&title), GUIDE_NUMERIC_ALPHABET)?;
                                 push_guide_format_census(
                                     &mut push,
                                     source.effective_color_format_for(
@@ -486,14 +495,10 @@ pub(crate) fn collect_channel_guide_census_texts(
 #[must_use]
 pub(crate) fn inset_panel_box_for_panel(
     panel: (f64, f64, f64, f64),
-    source: &PlotDescription,
-    original_facet: Option<&FacetCell>,
-    panel_path: Option<&PanelPath>,
+    registered: &PlotRegistration<'_>,
 ) -> (f64, f64, f64, f64) {
-    let (dl, mut dr, db, dt) = extra_gutters_for_panel(source, original_facet, panel_path);
-    let default_path = PanelPath::root();
-    let eff_path = panel_path.unwrap_or(&default_path);
-    let heights = estimate_channel_guide_heights(source, original_facet, eff_path);
+    let heights = channel_blocks(registered);
+    let (dl, mut dr, db, dt) = extra_gutters_for_panel(registered, !heights.is_empty());
     if heights.len() > 1 {
         let avail_h = (panel.3 - panel.2 - db - dt).max(1.0);
         let cols = channel_guide_column_count(&heights, avail_h);
@@ -821,7 +826,7 @@ impl CoordinateExtrasSnapshot {
     )]
     pub(crate) fn measure(
         source: &PlotDescription,
-        registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+        registered: &PlotRegistration<'_>,
         result: &mut crate::spec::PlotRenderResult,
         dimensions: crate::orchestrator::assignment::PlotMeasureDimensions,
         body: PixelRect,
@@ -842,7 +847,7 @@ impl CoordinateExtrasSnapshot {
         let has_grids = !source.coordinate_grids_spec().is_empty();
         let has_floating = !source.floating_axes_spec().is_empty();
         let has_secondary = !source.secondary_axes_spec().is_empty();
-        let has_guides = has_visible_channel_guide_for_panel(source, original_facet, panel_path);
+        let has_guides = !channel_blocks(registered).is_empty();
         if !has_coords && !has_grids && !has_floating && !has_secondary && !has_guides {
             return Ok(None);
         }
@@ -993,6 +998,42 @@ impl CoordinateExtrasSnapshot {
             }
             reserve(&snap.texts[reserve_from..])?;
         }
+        // 5. Channel guides (host Primary + visible matching Scientific & Authored overlays),
+        // offset only by *visible* right axes and wrapped across columns when vertical space is tight.
+        let clamp_from = snap.texts.len();
+        if has_guides {
+            let cursor = emit_channel_guides(
+                source,
+                registered,
+                original_facet,
+                panel_path,
+                offsets[1],
+                projection,
+                root_box,
+                theme,
+                request,
+                scope,
+                binding,
+                &mut snap,
+            )?;
+            for (index, txt) in snap.texts.iter_mut().enumerate().skip(clamp_from) {
+                if cursor.titles.binary_search(&index).is_ok() {
+                    reserve(std::slice::from_ref(txt))?;
+                } else {
+                    clamp_placed_text(txt, safe_root);
+                }
+            }
+            // A taller block can move its marks below the original band
+            // or move subsequent blocks into another column.
+            if !cursor.titles.is_empty() {
+                extra.bottom = extra
+                    .bottom
+                    .max(body.y0 - cursor.lowest.min(cursor.cursor_y));
+                extra.right = extra
+                    .right
+                    .max(cursor.origin_x + cursor.col_width - CHANNEL_GUIDE_INSET - body.x1);
+            }
+        }
         if let Some(axes) = &mut result.axes {
             axes.reserve_secondary_text(extra);
         } else if let Some(gutters) = &mut result.grid_axis_gutters {
@@ -1003,30 +1044,6 @@ impl CoordinateExtrasSnapshot {
             {
                 *gutter = gutter.max(value);
             }
-        }
-
-        // 5. Channel guides (host Primary + visible matching Scientific & Authored overlays),
-        // offset only by *visible* right axes and wrapped across columns when vertical space is tight.
-        let clamp_from = snap.texts.len();
-        if has_guides {
-            emit_channel_guides(
-                source,
-                registered,
-                original_facet,
-                panel_path,
-                offsets[1],
-                projection,
-                root_height,
-                theme,
-                request,
-                scope,
-                binding,
-                &mut snap,
-            )?;
-        }
-
-        for txt in &mut snap.texts[clamp_from..] {
-            clamp_placed_text(txt, safe_root);
         }
 
         // Register all frozen geometry into GeometrySnapshot.
@@ -1274,11 +1291,11 @@ fn plan_label(
     pos: Point2D,
     anchor: TextAnchor,
     rotation: f64,
-) -> Option<PlacedText> {
+) -> std::result::Result<Option<PlacedText>, fit::PlanError> {
     if text.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let mut style = theme.typography.axes.tick_label.clone();
+    let mut style = theme.typography.axes.tick_label.try_copy()?;
     style.font_size = (style.font_size * scale_factor).max(6.0);
     let align = match anchor {
         TextAnchor::Start => crate::text::TextAlignment::Start,
@@ -1293,12 +1310,11 @@ fn plan_label(
         align.into(),
         "coordinate axis label",
         scope,
-    ))
-    .ok()?;
-    Some(PlacedText {
+    ))?;
+    Ok(Some(PlacedText {
         plan,
         placement: PlannedTextPlacement::middle(pos, anchor, rotation),
-    })
+    }))
 }
 
 fn emit_host_coordinate_lines(
@@ -1892,7 +1908,7 @@ fn emit_floating_axis(
             label_pt,
             TextAnchor::Middle,
             0.0,
-        ) {
+        )? {
             snap.texts.push(placed);
         }
     }
@@ -1936,7 +1952,7 @@ fn emit_floating_axis(
                     label_pt,
                     TextAnchor::Middle,
                     0.0,
-                ) {
+                )? {
                     snap.texts.push(placed);
                 }
             }
@@ -1990,7 +2006,7 @@ fn emit_floating_axis(
 )]
 fn emit_secondary_axis(
     source: &PlotDescription,
-    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    registered: &PlotRegistration<'_>,
     sec: &SecondaryAxis,
     axis_index: usize,
     offset: f64,
@@ -2406,7 +2422,7 @@ fn emit_secondary_axis(
             continue;
         }
         if let Some(mut placed) =
-            plan_label(request, theme, scope, label, 0.78, lbl_pt, anchor, 0.0)
+            plan_label(request, theme, scope, label, 0.78, lbl_pt, anchor, 0.0)?
         {
             if horiz {
                 clamp_placed_text(
@@ -2484,7 +2500,7 @@ fn emit_secondary_axis(
                     )
                 };
                 if let Some(placed) =
-                    plan_label(request, theme, scope, label, 0.72, lbl_pt, anchor, 0.0)
+                    plan_label(request, theme, scope, label, 0.72, lbl_pt, anchor, 0.0)?
                 {
                     snap.texts.push(placed);
                 }
@@ -2567,33 +2583,37 @@ struct GuideColumnCursor {
     panel_y0: f64,
     panel_y1: f64,
     col_width: f64,
-    col_index: usize,
     cursor_y: f64,
     placed_in_col: bool,
+    root_width: f64,
+    titles: Vec<usize>,
+    lowest: f64,
 }
 
 impl GuideColumnCursor {
-    fn new(origin_x: f64, panel_y0: f64, panel_y1: f64) -> Self {
+    fn new(origin_x: f64, panel_y0: f64, panel_y1: f64, root_width: f64) -> Self {
         Self {
             origin_x,
             panel_y0,
             panel_y1,
             col_width: CHANNEL_GUIDE_WIDTH_PX,
-            col_index: 0,
             cursor_y: panel_y1 - 8.0,
             placed_in_col: false,
+            root_width,
+            titles: Vec::new(),
+            lowest: panel_y1,
         }
     }
 
     fn reserve(&mut self, height: f64) -> f64 {
+        self.lowest = self.lowest.min(self.cursor_y);
         if self.placed_in_col && self.cursor_y - height < self.panel_y0 + 2.0 {
-            self.col_index += 1;
+            self.origin_x += self.col_width;
+            self.col_width = CHANNEL_GUIDE_WIDTH_PX;
             self.cursor_y = self.panel_y1 - 8.0;
         }
         self.placed_in_col = true;
-        #[expect(clippy::cast_precision_loss, reason = "small guide column index")]
-        let x = self.origin_x + (self.col_index as f64) * self.col_width;
-        x
+        self.origin_x
     }
 }
 
@@ -2603,7 +2623,7 @@ struct EmittedFullGuide {
     kind: &'static str,
     mapping_sig: String,
     domains: Vec<(f64, f64)>,
-    titles: Vec<String>,
+    titles: Vec<crate::Text>,
     formats: Vec<Option<std::sync::Arc<crate::numeric::format::NumericFormat>>>,
 }
 
@@ -2613,7 +2633,7 @@ fn should_dedup_full(
     kind: &'static str,
     mapping_sig: String,
     domains: Vec<(f64, f64)>,
-    titles: Vec<String>,
+    titles: Vec<crate::Text>,
     formats: Vec<Option<std::sync::Arc<crate::numeric::format::NumericFormat>>>,
 ) -> bool {
     let Some(gid) = group_id else {
@@ -2653,24 +2673,22 @@ fn should_dedup_full(
 )]
 fn emit_channel_guides(
     host: &PlotDescription,
-    host_registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    host_registered: &PlotRegistration<'_>,
     original_facet: Option<&FacetCell>,
     panel_path: &PanelPath,
     right_secondary_width: f64,
     projection: &Projection,
-    root_height: f64,
+    root_box: PixelRect,
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
     host_binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
-) -> Result<()> {
-    if host.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
-        return Ok(());
-    }
+) -> std::result::Result<GuideColumnCursor, fit::PlanError> {
+    let root_height = root_box.height();
     let (_x0, x1, y0, y1) = projection.pixel_box();
-    let origin_x = x1 + right_secondary_width + 14.0;
-    let mut layout_cursor = GuideColumnCursor::new(origin_x, y0, y1);
+    let origin_x = x1 + right_secondary_width + CHANNEL_GUIDE_INSET;
+    let mut layout_cursor = GuideColumnCursor::new(origin_x, y0, y1, root_box.width());
     let mut seen_full: Vec<EmittedFullGuide> = Vec::new();
 
     if host.payload.primary_present
@@ -2692,41 +2710,30 @@ fn emit_channel_guides(
                     None,
                 ) {
                     let selection = host.continuous_selection_in(theme.color_scales())?;
-                    if let Ok(dom) = resolve_numeric_color_domain(
+                    let dom = resolve_numeric_color_domain(
                         host,
                         Some(&host_registered.scope.scales),
                         crate::elements::LayerSlot::Primary,
                         concrete,
                         nv,
                         &selection,
-                    ) {
-                        let title = host
-                            .color_label_text()
-                            .filter(|s| !s.is_empty())
-                            .map_or_else(
-                                || {
-                                    host.get_labels()
-                                        .resolve(nv.name())
-                                        .unwrap_or_else(|_| nv.name().to_owned())
-                                },
-                                str::to_owned,
-                            );
-                        let fmt = host_registered
-                            .scope
-                            .scales
-                            .color_format(crate::elements::LayerSlot::Primary, concrete, None)
-                            .cloned()
-                            .or_else(|| host.color_label_format_spec().cloned());
-                        let _ = should_dedup_full(
-                            &mut seen_full,
-                            Some(gid),
-                            "color_num",
-                            format!("{selection:?}"),
-                            vec![dom],
-                            vec![title],
-                            vec![fmt],
-                        );
-                    }
+                    )?;
+                    let title = host.prepare_color_label(Some(&host_registered.policy.labels))?;
+                    let fmt = host_registered
+                        .scope
+                        .scales
+                        .color_format(crate::elements::LayerSlot::Primary, concrete, None)
+                        .cloned()
+                        .or_else(|| host.color_label_format_spec().cloned());
+                    let _ = should_dedup_full(
+                        &mut seen_full,
+                        Some(gid),
+                        "color_num",
+                        format!("{selection:?}"),
+                        vec![dom],
+                        vec![title],
+                        vec![fmt],
+                    );
                 }
             }
         }
@@ -2807,7 +2814,7 @@ fn emit_channel_guides(
             }
         }
     }
-    Ok(())
+    Ok(layout_cursor)
 }
 
 #[expect(
@@ -2827,7 +2834,7 @@ fn emit_plot_source_channel_guides(
     scope: &fit::FitScope,
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
-) -> Result<()> {
+) -> std::result::Result<(), fit::PlanError> {
     let primary = crate::elements::LayerSlot::Primary;
 
     if let Some((values, size_scale)) = source.point_size_spec() {
@@ -2838,26 +2845,22 @@ fn emit_plot_source_channel_guides(
                 .or_else(|| size_scale.get_domain())
                 .or_else(|| finite_numeric_domain(values))
                 .unwrap_or((0.0, 1.0));
-            let raw_title = source.point_size_label_spec().as_str();
-            let title = if raw_title.is_empty() {
-                values.name()
-            } else {
-                raw_title
-            };
+            let title = numeric_title(source.point_size_label_spec(), values, None)?;
             let fmt = source
                 .point_size_label_format_spec()
-                .map(|f| std::sync::Arc::new(f.try_copy().unwrap_or_default()));
+                .map(|f| f.try_copy().map(std::sync::Arc::new))
+                .transpose()?;
             if !should_dedup_full(
                 seen_full,
                 scales.full_group(primary, ScaleChannel::PointSize, None),
                 "size",
                 format!("{size_scale:?}"),
                 vec![domain],
-                vec![title.to_owned()],
+                vec![title.try_copy()?],
                 vec![fmt],
             ) {
                 emit_size_guide_block(
-                    title,
+                    &title,
                     size_scale,
                     domain,
                     source.point_size_label_format_spec(),
@@ -2880,26 +2883,22 @@ fn emit_plot_source_channel_guides(
                 .or_else(|| width_scale.get_domain())
                 .or_else(|| finite_numeric_domain(values))
                 .unwrap_or((0.0, 1.0));
-            let raw_title = source.line_width_label_spec().as_str();
-            let title = if raw_title.is_empty() {
-                values.name()
-            } else {
-                raw_title
-            };
+            let title = numeric_title(source.line_width_label_spec(), values, None)?;
             let fmt = source
                 .line_width_label_format_spec()
-                .map(|f| std::sync::Arc::new(f.try_copy().unwrap_or_default()));
+                .map(|f| f.try_copy().map(std::sync::Arc::new))
+                .transpose()?;
             if !should_dedup_full(
                 seen_full,
                 scales.full_group(primary, ScaleChannel::LineWidth, None),
                 "width",
                 format!("{width_scale:?}"),
                 vec![domain],
-                vec![title.to_owned()],
+                vec![title.try_copy()?],
                 vec![fmt],
             ) {
                 emit_width_guide_block(
-                    title,
+                    &title,
                     width_scale,
                     domain,
                     source.line_width_label_format_spec(),
@@ -2924,14 +2923,7 @@ fn emit_plot_source_channel_guides(
             values,
             &selection,
         )?;
-        let default_title = match unit {
-            Some(u) => format!("{} ({u})", values.name()),
-            None => values.name().to_owned(),
-        };
-        let title = source
-            .color_label_text()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&default_title);
+        let title = numeric_title(source.color_label_spec(), values, unit.as_deref())?;
         let fmt_arc = scales
             .color_format(primary, ScaleChannel::PointColor, None)
             .cloned()
@@ -2942,11 +2934,11 @@ fn emit_plot_source_channel_guides(
             "color_num",
             format!("{selection:?}"),
             vec![domain],
-            vec![title.to_owned()],
+            vec![title.try_copy()?],
             vec![fmt_arc.clone()],
         ) {
             emit_numeric_colorbar_block(
-                title,
+                &title,
                 &selection,
                 domain,
                 fmt_arc.as_deref(),
@@ -2980,14 +2972,7 @@ fn emit_plot_source_channel_guides(
                     values,
                     &selection,
                 )?;
-                let default_title = source
-                    .get_labels()
-                    .resolve(values.name())
-                    .unwrap_or_else(|_| values.name().to_owned());
-                let title = source
-                    .color_label_text()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(&default_title);
+                let title = source.prepare_color_label(None)?;
                 let fmt_arc = scales
                     .color_format(primary, concrete, None)
                     .cloned()
@@ -2998,11 +2983,11 @@ fn emit_plot_source_channel_guides(
                     "color_num",
                     format!("{selection:?}"),
                     vec![domain],
-                    vec![title.to_owned()],
+                    vec![title.try_copy()?],
                     vec![fmt_arc.clone()],
                 ) {
                     emit_numeric_colorbar_block(
-                        title,
+                        &title,
                         &selection,
                         domain,
                         fmt_arc.as_deref(),
@@ -3019,10 +3004,7 @@ fn emit_plot_source_channel_guides(
     }
 
     if let Some(ColorChannel::Categorical(cats)) = source.point_color_spec() {
-        let title_text = source
-            .color_label_text()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| cats.original_name());
+        let title_text = cats.original_name();
         let shared_order = scales.categorical_order(primary, ScaleChannel::PointColor, None);
         let explicit_cat = source.categorical_color_scale_spec();
         if !should_dedup_full(
@@ -3031,7 +3013,7 @@ fn emit_plot_source_channel_guides(
             "color_cat",
             format!("{explicit_cat:?}|{shared_order:?}"),
             Vec::new(),
-            vec![title_text.to_owned()],
+            vec![crate::Text::new(title_text)],
             Vec::new(),
         ) {
             emit_categorical_color_block(
@@ -3088,24 +3070,24 @@ fn emit_plot_source_channel_guides(
         let formats: Vec<Option<std::sync::Arc<crate::numeric::format::NumericFormat>>> = (0
             ..scale.arity())
             .map(|idx| {
-                scales
-                    .color_format(primary, ScaleChannel::PointColor, Some(idx))
-                    .cloned()
-                    .or_else(|| {
-                        source
-                            .component_color_format_spec(idx)
-                            .and_then(|f| f.try_copy().ok())
-                            .map(std::sync::Arc::new)
-                    })
+                if let Some(format) =
+                    scales.color_format(primary, ScaleChannel::PointColor, Some(idx))
+                {
+                    return Ok(Some(format.clone()));
+                }
+                source
+                    .component_color_format_spec(idx)
+                    .map(|f| f.try_copy().map(std::sync::Arc::new))
+                    .transpose()
             })
-            .collect();
+            .collect::<Result<_>>()?;
         if !should_dedup_full(
             seen_full,
             scales.full_group(primary, ScaleChannel::PointColor, None),
             "color_comp",
             format!("{scale:?}"),
             domains.clone(),
-            titles.clone(),
+            titles.iter().map(crate::Text::from).collect(),
             formats.clone(),
         ) {
             emit_component_color_block(
@@ -3144,25 +3126,25 @@ fn emit_authored_layer_channel_guides(
     scope: &fit::FitScope,
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
-) -> Result<()> {
+) -> std::result::Result<(), fit::PlanError> {
     if let Some((values, size_scale)) = layer.point_size.as_ref() {
         let domain = host_scales
             .numeric_domain(slot, ScaleChannel::PointSize, None)
             .or_else(|| size_scale.get_domain())
             .or_else(|| finite_numeric_domain(values))
             .unwrap_or((0.0, 1.0));
-        let title = values.name();
+        let title = crate::Text::new(values.name());
         if !should_dedup_full(
             seen_full,
             host_scales.full_group(slot, ScaleChannel::PointSize, None),
             "size",
             format!("{size_scale:?}"),
             vec![domain],
-            vec![title.to_owned()],
+            vec![title.try_copy()?],
             vec![None],
         ) {
             emit_size_guide_block(
-                title,
+                &title,
                 size_scale,
                 domain,
                 None,
@@ -3181,18 +3163,18 @@ fn emit_authored_layer_channel_guides(
             .or_else(|| width_scale.get_domain())
             .or_else(|| finite_numeric_domain(values))
             .unwrap_or((0.0, 1.0));
-        let title = values.name();
+        let title = crate::Text::new(values.name());
         if !should_dedup_full(
             seen_full,
             host_scales.full_group(slot, ScaleChannel::LineWidth, None),
             "width",
             format!("{width_scale:?}"),
             vec![domain],
-            vec![title.to_owned()],
+            vec![title.try_copy()?],
             vec![None],
         ) {
             emit_width_guide_block(
-                title,
+                &title,
                 width_scale,
                 domain,
                 None,
@@ -3227,10 +3209,10 @@ fn emit_authored_layer_channel_guides(
                     values,
                     &selection,
                 )?;
-                let title = match unit {
+                let title = crate::Text::new(match unit {
                     Some(u) => format!("{} ({u})", values.name()),
                     None => values.name().to_owned(),
-                };
+                });
                 let fmt_arc = host_scales
                     .color_format(slot, ScaleChannel::PointColor, None)
                     .cloned();
@@ -3240,7 +3222,7 @@ fn emit_authored_layer_channel_guides(
                     "color_num",
                     format!("{selection:?}"),
                     vec![domain],
-                    vec![title.clone()],
+                    vec![title.try_copy()?],
                     vec![fmt_arc.clone()],
                 ) {
                     emit_numeric_colorbar_block(
@@ -3271,7 +3253,7 @@ fn emit_authored_layer_channel_guides(
                     "color_cat",
                     format!("{explicit_cat:?}|{shared_order:?}"),
                     Vec::new(),
-                    vec![title.to_owned()],
+                    vec![crate::Text::new(title)],
                     Vec::new(),
                 ) {
                     emit_categorical_color_block(
@@ -3334,7 +3316,7 @@ fn emit_authored_layer_channel_guides(
                     "color_comp",
                     format!("{scale:?}"),
                     domains.clone(),
-                    titles.clone(),
+                    titles.iter().map(crate::Text::from).collect(),
                     formats.clone(),
                 ) {
                     emit_component_color_block(
@@ -3363,7 +3345,7 @@ fn emit_authored_layer_channel_guides(
     reason = "renders one bubble size guide block"
 )]
 fn emit_size_guide_block(
-    title: &str,
+    title: &crate::Text,
     size_scale: &crate::scales::SizeScale,
     domain: (f64, f64),
     format: Option<&crate::numeric::format::NumericFormat>,
@@ -3373,22 +3355,16 @@ fn emit_size_guide_block(
     scope: &fit::FitScope,
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
-) -> Result<()> {
-    let base_x = layout_cursor.reserve(86.0);
-    let cursor_y = &mut layout_cursor.cursor_y;
-    if let Some(placed) = plan_label(
-        request,
-        theme,
-        scope,
+) -> std::result::Result<(), fit::PlanError> {
+    let base_x = layout_cursor.start_block(
         title,
-        0.9,
-        Point2D::new(base_x, *cursor_y),
-        TextAnchor::Start,
-        0.0,
-    ) {
-        snap.texts.push(placed);
-        *cursor_y -= 16.0;
-    }
+        Kind::Size,
+        binding.owner.layer_slot,
+        request,
+        scope,
+        snap,
+    )?;
+    let cursor_y = &mut layout_cursor.cursor_y;
     let reps = crate::scales::channels::representative_values(domain);
     let labs = format_guide_values(binding, NumericRole::PointSizeLabels, domain, format, &reps)?;
     let max_r = size_scale.radius_range().1.max(4.0);
@@ -3418,7 +3394,7 @@ fn emit_size_guide_block(
             Point2D::new(base_x + max_r * 2.0 + 6.0, cy),
             TextAnchor::Start,
             0.0,
-        ) {
+        )? {
             snap.texts.push(placed);
         }
         *cursor_y -= step;
@@ -3432,7 +3408,7 @@ fn emit_size_guide_block(
     reason = "renders one line width guide block"
 )]
 fn emit_width_guide_block(
-    title: &str,
+    title: &crate::Text,
     width_scale: &crate::scales::WidthScale,
     domain: (f64, f64),
     format: Option<&crate::numeric::format::NumericFormat>,
@@ -3442,22 +3418,16 @@ fn emit_width_guide_block(
     scope: &fit::FitScope,
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
-) -> Result<()> {
-    let base_x = layout_cursor.reserve(74.0);
-    let cursor_y = &mut layout_cursor.cursor_y;
-    if let Some(placed) = plan_label(
-        request,
-        theme,
-        scope,
+) -> std::result::Result<(), fit::PlanError> {
+    let base_x = layout_cursor.start_block(
         title,
-        0.9,
-        Point2D::new(base_x, *cursor_y),
-        TextAnchor::Start,
-        0.0,
-    ) {
-        snap.texts.push(placed);
-        *cursor_y -= 16.0;
-    }
+        Kind::Width,
+        binding.owner.layer_slot,
+        request,
+        scope,
+        snap,
+    )?;
+    let cursor_y = &mut layout_cursor.cursor_y;
     let reps = crate::scales::channels::representative_values(domain);
     let labs = format_guide_values(binding, NumericRole::LineWidthLabels, domain, format, &reps)?;
     for (&val, label) in reps.iter().zip(&labs) {
@@ -3478,7 +3448,7 @@ fn emit_width_guide_block(
             Point2D::new(base_x + 28.0, cy),
             TextAnchor::Start,
             0.0,
-        ) {
+        )? {
             snap.texts.push(placed);
         }
         *cursor_y -= 14.0;
@@ -3493,7 +3463,7 @@ fn emit_width_guide_block(
     reason = "renders one continuous colorbar block with extremes and ticks"
 )]
 fn emit_numeric_colorbar_block(
-    title: &str,
+    title: &crate::Text,
     selection: &crate::theme::ContinuousColorScale,
     domain: (f64, f64),
     format: Option<&crate::numeric::format::NumericFormat>,
@@ -3503,22 +3473,16 @@ fn emit_numeric_colorbar_block(
     scope: &fit::FitScope,
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
-) -> Result<()> {
-    let base_x = layout_cursor.reserve(116.0);
-    let cursor_y = &mut layout_cursor.cursor_y;
-    if let Some(placed) = plan_label(
-        request,
-        theme,
-        scope,
+) -> std::result::Result<(), fit::PlanError> {
+    let base_x = layout_cursor.start_block(
         title,
-        0.9,
-        Point2D::new(base_x, *cursor_y),
-        TextAnchor::Start,
-        0.0,
-    ) {
-        snap.texts.push(placed);
-        *cursor_y -= 14.0;
-    }
+        Kind::Color,
+        binding.owner.layer_slot,
+        request,
+        scope,
+        snap,
+    )?;
+    let cursor_y = &mut layout_cursor.cursor_y;
     let resolved_color = crate::theme::ContinuousColors::selected(domain, selection)?;
     let bar_h = 84.0_f64;
     let bar_w = 12.0_f64;
@@ -3615,7 +3579,7 @@ fn emit_numeric_colorbar_block(
             Point2D::new(base_x + bar_w + 5.0, ty),
             TextAnchor::Start,
             0.0,
-        ) {
+        )? {
             snap.texts.push(placed);
         }
     }
@@ -3639,7 +3603,7 @@ fn emit_categorical_color_block(
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
     snap: &mut CoordinateExtrasSnapshot,
-) -> Result<()> {
+) -> std::result::Result<(), fit::PlanError> {
     let mut order: Vec<(String, crate::data::RawKey, Option<String>)> = Vec::new();
     let labels_policy = source.get_labels();
     if let Some(shared) = shared_order {
@@ -3694,7 +3658,7 @@ fn emit_categorical_color_block(
             Point2D::new(base_x, *cursor_y),
             TextAnchor::Start,
             0.0,
-        ) {
+        )? {
             snap.texts.push(placed);
         }
         *cursor_y -= 14.0;
@@ -3752,7 +3716,7 @@ fn emit_categorical_color_block(
             Point2D::new(base_x + swatch + 5.0, cy),
             TextAnchor::Start,
             0.0,
-        ) {
+        )? {
             snap.texts.push(placed);
         }
     }
@@ -3783,7 +3747,7 @@ fn emit_component_color_block(
     scope: &fit::FitScope,
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
-) -> Result<()> {
+) -> std::result::Result<(), fit::PlanError> {
     let est_h = if scale.arity() == 2 {
         104.0
     } else {
@@ -3816,7 +3780,7 @@ fn emit_component_color_block(
             Point2D::new(kx0, ky0 + key_size + 7.0),
             TextAnchor::Start,
             0.0,
-        ) {
+        )? {
             snap.texts.push(placed);
         }
         #[expect(clippy::cast_precision_loss, reason = "bounded guide grid")]
@@ -3946,7 +3910,7 @@ fn emit_component_color_block(
                 Point2D::new(tx, ky0 - 8.0),
                 anchor,
                 0.0,
-            ) {
+            )? {
                 snap.texts.push(placed);
             }
         }
@@ -3959,7 +3923,7 @@ fn emit_component_color_block(
             Point2D::new(kx0 + key_size * 0.5, ky0 - 18.0),
             TextAnchor::Middle,
             0.0,
-        ) {
+        )? {
             snap.texts.push(placed);
         }
         for (idx, lab) in y_labs.iter().enumerate() {
@@ -3973,7 +3937,7 @@ fn emit_component_color_block(
                 Point2D::new(kx0 + key_size + 4.0, ty),
                 TextAnchor::Start,
                 0.0,
-            ) {
+            )? {
                 snap.texts.push(placed);
             }
         }
@@ -3987,7 +3951,7 @@ fn emit_component_color_block(
                 Point2D::new(kx0, ky0 - 29.0),
                 TextAnchor::Start,
                 0.0,
-            ) {
+            )? {
                 snap.texts.push(placed);
             }
         }
@@ -4004,7 +3968,7 @@ fn emit_component_color_block(
             Point2D::new(base_x, cy),
             TextAnchor::Start,
             0.0,
-        ) {
+        )? {
             snap.texts.push(placed);
             cy -= 13.0;
         }
@@ -4023,7 +3987,7 @@ fn emit_component_color_block(
                 Point2D::new(base_x, cy),
                 TextAnchor::Start,
                 0.0,
-            ) {
+            )? {
                 snap.texts.push(placed);
                 cy -= 10.0;
             }
@@ -4064,7 +4028,7 @@ fn emit_component_color_block(
                     Point2D::new(lx, cy - bar_h - 7.0),
                     anchor,
                     0.0,
-                ) {
+                )? {
                     snap.texts.push(placed);
                 }
             }

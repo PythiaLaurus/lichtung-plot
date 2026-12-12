@@ -152,9 +152,7 @@ pub(crate) fn measure_probe(
             y,
             coordinates_extras::inset_panel_box_for_panel(
                 entry.body.as_tuple(),
-                source,
-                orig_facet_pre,
-                Some(&panel_path_pre),
+                factory.registered,
             ),
         )
         .with_axis_transforms(

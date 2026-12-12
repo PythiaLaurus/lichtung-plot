@@ -736,7 +736,7 @@ impl PlotDescription {
                 self.point_color_spec(),
                 Some(crate::scales::ColorChannel::Numeric { .. })
             );
-        if (self.color_label_text().is_some() || self.color_label_format_spec().is_some())
+        if (self.color_label_spec().is_provided() || self.color_label_format_spec().is_some())
             && !has_numeric_color
         {
             return Err(Error::Data(

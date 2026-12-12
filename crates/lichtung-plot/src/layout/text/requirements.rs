@@ -1076,20 +1076,40 @@ fn push_deferred_plot_requirements(
         &mut body_index,
         prepared_stage.as_deref_mut(),
     )?;
-    crate::orchestrator::coordinates_extras::collect_channel_guide_census_texts(
-        plot,
-        |text, alphabet| {
-            push_deferred_body(
-                requirements,
-                &body_address,
-                &mut body_index,
-                text,
-                alphabet,
-                &theme.typography.axes.tick_label,
-                prepared_stage.as_deref_mut(),
-            )
-        },
-    )?;
+    if let Some(plots) = plots {
+        for registered in plots {
+            use crate::orchestrator::coordinates_extras::{
+                channel_titles, collect_channel_guide_census_texts,
+            };
+            collect_channel_guide_census_texts(registered, |value, alphabet| {
+                let text = match value {
+                    channel_titles::ChannelText::Title(title, slot, kind) => {
+                        channel_titles::append_requirements(
+                            registered,
+                            title,
+                            slot,
+                            kind,
+                            requirements,
+                            prepared_stage.as_deref_mut(),
+                        )?;
+                        // The numbers still use the tick stack, even when the
+                        // author has replaced every font in the title.
+                        ""
+                    }
+                    channel_titles::ChannelText::Literal(text) => text,
+                };
+                push_deferred_body(
+                    requirements,
+                    &body_address,
+                    &mut body_index,
+                    text,
+                    alphabet,
+                    &theme.typography.axes.tick_label,
+                    prepared_stage.as_deref_mut(),
+                )
+            })?;
+        }
+    }
     for layer in plot.point_layers() {
         if layer
             .label_layout

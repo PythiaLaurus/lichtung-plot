@@ -506,7 +506,10 @@ pub(crate) fn horizontal_gutter_preference(
         .axes
         .get_ticks()
         .map_or(0.0, |ticks| f64::from(ticks.get_stroke().get_width()) / 2.0);
-    let right = edge.right.add_pixels(frame.max(tick))?;
+    let channel = registered.map_or(Ok(0.), |plot| {
+        crate::orchestrator::coordinates_extras::channel_titles::right_overhang(plot, theme)
+    })?;
+    let right = edge.right.add_pixels(frame.max(tick).max(channel))?;
     Ok((
         crate::theme::AxisLengths::hard(&left)?,
         crate::theme::AxisLengths::hard(&right)?,
