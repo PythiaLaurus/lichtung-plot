@@ -222,6 +222,7 @@ impl crate::orchestrator::registration::BaseAxisRef<'_> {
 
     pub(crate) fn numeric_probe(
         self,
+        theme: &crate::text::TextRequestContext<'_, '_>,
         numeric: crate::numeric::source::NumericBinding<'_>,
     ) -> Result<Option<crate::numeric::set::FormattedSet>, Error> {
         let (AxisSlot::Pair(axis_side) | AxisSlot::MarginalCentral(axis_side)) =
@@ -229,11 +230,12 @@ impl crate::orchestrator::registration::BaseAxisRef<'_> {
         else {
             unreachable!("numeric coordinate source")
         };
-        self.numeric_probe_on(numeric, axis_side)
+        self.numeric_probe_on(theme, numeric, axis_side)
     }
 
     pub(crate) fn numeric_probe_on(
         self,
+        theme: &crate::text::TextRequestContext<'_, '_>,
         numeric: crate::numeric::source::NumericBinding<'_>,
         axis_side: crate::layout::AxisSide,
     ) -> Result<Option<crate::numeric::set::FormattedSet>, Error> {
@@ -258,14 +260,18 @@ impl crate::orchestrator::registration::BaseAxisRef<'_> {
         let Some(format) = request.format else {
             return Ok(None);
         };
-        format.materialize(
+        let probe = format.materialize(
             request.binding.operation,
             request.probe_context(
                 &[range.0, f64::midpoint(range.0, range.1), range.1]
                     .map(|value| crate::numeric::operand::Operand::number(value, logarithmic)),
             )?,
             false,
-        )
+        )?;
+        if let Some(set) = &probe {
+            set.admit_explanation(theme, &theme.typography.axes.tick_label)?;
+        }
+        Ok(probe)
     }
 }
 

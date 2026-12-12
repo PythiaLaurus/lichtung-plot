@@ -239,16 +239,16 @@ impl Prose {
     pub(crate) fn admit(
         &self,
         environment: &PreparedFontEnvironment,
-        stage: &mut crate::layout::kernel::PreparedStage<'_>,
+        stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
     ) -> crate::Result<()> {
         if let Some(styles) = &self.styles {
-            styles.admit(&self.source, environment, Some(stage), true)?;
+            styles.admit(&self.source, environment, stage, true)?;
         } else {
             environment.admit_text(
                 self.theme.get_stack(),
                 self.theme.get_weight().into(),
                 &self.source,
-                Some(stage),
+                stage,
             )?;
         }
         Ok(())

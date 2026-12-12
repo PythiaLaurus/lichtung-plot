@@ -295,6 +295,15 @@ fn axis_title_preference(
     else {
         return Ok((role.get_font_size(), role.line_pitch_pixels()));
     };
+    axis_text_preference(theme, text, role, side)
+}
+
+fn axis_text_preference(
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    text: &crate::Text,
+    role: &crate::theme::TextTheme,
+    side: usize,
+) -> Result<(f64, f64), Error> {
     let appearance = text.appearance(role);
     let style = appearance.theme;
     if appearance.hidden() {
@@ -308,12 +317,13 @@ fn axis_title_preference(
     {
         return Ok((style.get_font_size(), style.line_pitch_pixels()));
     }
-    let (request, display) = theme.authored(text, appearance)?;
+    let authored = theme.authored(text, appearance)?;
+    let (request, display) = authored.bind(theme);
     let plan = request.measure_appearance_text(
         display,
         appearance,
         PhysicalTextAlignment::Center,
-        "natural axis title",
+        "natural axis text",
     )?;
     if plan.lines.is_empty() {
         return Ok((style.get_font_size(), 0.));
@@ -413,6 +423,7 @@ pub(crate) fn horizontal_gutter_preference(
                 include_label(&tick.label)?;
             }
         } else if let Some(probe) = base.numeric_probe(
+            theme,
             registered
                 .expect("prepared axis occurrence")
                 .axis_numeric_binding(operation)?,
@@ -458,7 +469,7 @@ pub(crate) fn horizontal_gutter_preference(
                         crate::orchestrator::registration::AxisSlot::MatrixVariable(index),
                     );
                     if let Some(probe) =
-                        base.numeric_probe_on(numeric, crate::layout::AxisSide::Left)?
+                        base.numeric_probe_on(theme, numeric, crate::layout::AxisSide::Left)?
                     {
                         if !theme
                             .tick_text_appearance(crate::layout::AxisSide::Left)
@@ -469,13 +480,16 @@ pub(crate) fn horizontal_gutter_preference(
                             }
                         }
                         if let Some(text) = &probe.explanation {
-                            let appearance = text.appearance(&theme.typography.axes.tick_label);
-                            if !appearance.hidden() {
+                            let (_, extent) = axis_text_preference(
+                                theme,
+                                text,
+                                &theme.typography.axes.tick_label,
+                                1,
+                            )?;
+                            if extent > 0. {
                                 explanation_width =
                                     explanation_width.max(crate::theme::AxisLengths::hard(
-                                        &lengths
-                                            .y_title_tick_label_gap
-                                            .add_pixels(appearance.theme.line_pitch_pixels())?,
+                                        &lengths.y_title_tick_label_gap.add_pixels(extent)?,
                                     )?);
                             }
                         }

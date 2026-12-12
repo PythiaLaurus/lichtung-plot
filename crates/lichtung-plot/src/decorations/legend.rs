@@ -653,7 +653,8 @@ impl Legend {
                     .layout
                     .is_some_and(|layout| layout.instructions().fit.is_some())
                 {
-                    let (context, display) = theme.authored(text, appearance)?;
+                    let authored = theme.authored(text, appearance)?;
+                    let (context, display) = authored.bind(theme);
                     let plan = fit::measured(crate::layout::text::request::measure_quanta(
                         &context,
                         display,

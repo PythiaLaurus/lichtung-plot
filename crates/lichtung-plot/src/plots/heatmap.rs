@@ -1097,7 +1097,8 @@ pub(crate) fn heatmap_minima(
         if !appearance.includes(row, &eligible) {
             continue;
         }
-        let (request, display) = theme.authored(source, appearance)?;
+        let authored = theme.authored(source, appearance)?;
+        let (request, display) = authored.bind(theme);
         let hard = crate::layout::fit::intrinsic_widths(
             &request,
             display,

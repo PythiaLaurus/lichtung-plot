@@ -12,6 +12,7 @@ use super::{
     MarkTheme, RootTextRoles, StrokeTheme, Theme, TickTheme, TypographyTheme,
 };
 use crate::font::canonical::PreparedFontEnvironment;
+use crate::layout::text::inline::Prose;
 use crate::layout::{
     PhysicalTextAlignment, ResolvedTextPlan, TextLineHeight, TextPlanInput, TextPlanProvenance,
 };
@@ -496,7 +497,7 @@ impl ResolvedTheme {
 #[derive(Debug, Default)]
 pub(crate) struct TextService {
     pub(crate) fonts: OnceLock<PreparedFontEnvironment>,
-    prose: OnceLock<Vec<std::sync::Arc<crate::layout::text::inline::Prose>>>,
+    prose: Mutex<Vec<Arc<Prose>>>,
     queries: Mutex<TextQueryCache>,
     pub(crate) guides: Mutex<crate::decorations::legend::GuideMeasurements>,
 }
@@ -525,13 +526,11 @@ impl TextService {
                 .iter()
                 .filter_map(|item| item.prose.as_ref())
             {
-                prose.admit(&environment, prepared_stage)?;
+                prose.admit(&environment, Some(prepared_stage))?;
                 prepared_stage.reserve_prepared(&mut prepared, 1, "prepared prose")?;
                 prepared.push(prose.clone());
             }
-            self.prose
-                .set(prepared)
-                .map_err(|_| Error::Render("prose already prepared".into()))?;
+            *self.prepared_prose()? = prepared;
             self.fonts
                 .set(environment)
                 .map_err(|_| Error::Render("font environment already prepared".into()))?;
@@ -582,31 +581,93 @@ impl TextService {
     }
 }
 
-impl<'src> crate::text::TextRequestContext<'_, 'src> {
-    /// Bind the display bytes and range map together. A matching projection
-    /// alone cannot identify an authored request, even within one owner.
-    pub(crate) fn authored<'b>(
-        &'b self,
-        text: &'b crate::Text,
-        appearance: crate::text::TextAppearance<'_>,
-    ) -> Result<(crate::text::TextRequestContext<'b, 'src>, &'b str), Error> {
-        let mut request = *self;
-        let (source, styles) = if text.needs_prose() && !appearance.hidden() {
-            self.text
-                .prose
-                .get()
-                .and_then(|all| all.iter().find(|p| p.matches(text, appearance.theme)))
-                .ok_or_else(|| Error::Render("missing prepared prose for authored text".into()))?
-                .display()
-        } else {
-            (text.as_str(), None)
+impl TextService {
+    fn prepared_prose(&self) -> Result<std::sync::MutexGuard<'_, Vec<Arc<Prose>>>, Error> {
+        self.prose
+            .lock()
+            .map_err(|_| Error::Render("prepared prose synchronization failed".into()))
+    }
+
+    /// A reached numeric producer can supply a new tree after the census.
+    /// Admit its spans and objects before even testing the candidate's labels.
+    pub(crate) fn admit_explanation(
+        &self,
+        text: &crate::Text,
+        role: &TextTheme,
+    ) -> Result<(), Error> {
+        let appearance = text.appearance(role);
+        if appearance.hidden() {
+            return Ok(());
+        }
+        crate::operation::check()?;
+        let environment = self.prepared_font_environment()?;
+        if environment.prepared_pairs_are_sealed()? {
+            return Err(Error::Render(
+                "numeric explanation requested after font sealing".into(),
+            ));
+        }
+        let style = appearance.theme;
+        if !text.needs_prose() {
+            environment.admit_text(
+                style.get_stack(),
+                style.get_weight().into(),
+                text.as_str(),
+                None,
+            )?;
+            return Ok(());
+        }
+        let mut prepared = self.prepared_prose()?;
+        if !prepared.iter().any(|p| p.matches(text, style)) {
+            let prose = crate::data::source::source_arc(Prose::new(text, style)?)?;
+            prose.admit(environment, None)?;
+            crate::data::source::reserve_source(&mut prepared, 1)?;
+            prepared.push(prose);
+        }
+        Ok(())
+    }
+}
+
+/// Hold the complete paragraph across a trial without borrowing the growing
+/// operation table or holding its lock during layout and nested fit requests.
+#[derive(Clone)]
+pub(crate) enum AuthoredSource<'a> {
+    Literal(&'a str),
+    Inline(Arc<Prose>),
+}
+
+impl AuthoredSource<'_> {
+    pub(crate) fn bind<'a, 'src>(
+        &'a self,
+        theme: &crate::text::TextRequestContext<'a, 'src>,
+    ) -> (crate::text::TextRequestContext<'a, 'src>, &'a str) {
+        let mut request = *theme;
+        let (source, styles) = match self {
+            Self::Literal(source) => (*source, None),
+            Self::Inline(prose) => prose.display(),
         };
         request.trial.styles = styles;
-        Ok((request, source))
+        (request, source)
     }
 }
 
 impl crate::text::TextRequestContext<'_, '_> {
+    pub(crate) fn authored<'a>(
+        &self,
+        text: &'a crate::Text,
+        appearance: crate::text::TextAppearance<'_>,
+    ) -> Result<AuthoredSource<'a>, Error> {
+        if !text.needs_prose() || appearance.hidden() {
+            return Ok(AuthoredSource::Literal(text.as_str()));
+        }
+        self.text
+            .prepared_prose()?
+            .iter()
+            .find(|p| p.matches(text, appearance.theme))
+            .cloned()
+            .map(AuthoredSource::Inline)
+            .ok_or_else(|| Error::Render("missing prepared prose for authored text".into()))
+    }
+
     pub(crate) fn measure_appearance_text<'a>(
         &self,
         source: &str,

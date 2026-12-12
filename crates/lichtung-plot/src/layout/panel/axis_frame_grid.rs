@@ -1206,39 +1206,27 @@ impl Axis {
             .as_ref()
             .and_then(|set| set.explanation.as_ref())
         {
-            let plan = fit::measured(fit::text(
+            if let Some(plan) = Self::measure_title(
                 theme,
-                text.as_str(),
+                text,
                 text.appearance(&standard.tick_label),
                 title_width,
-                text.resolved_alignment(crate::text::TextAlignment::Center)
-                    .into(),
+                side == AxisSide::Left,
                 "numeric axis explanation",
                 scope,
-            ))?;
-            gutter = gutter.add_length(title_gap);
-            let position = AxisLengths::before(&gutter.add_pixels(plan.height() / 2.0)?, anchor)?;
-            let center = match side {
-                AxisSide::Bottom => Point2D::new(f64::midpoint(panel.x0, panel.x1), position),
-                AxisSide::Left => Point2D::new(position, f64::midpoint(panel.y0, panel.y1)),
-            };
-            let placement = Self::title_placement(&plan, center, side)?;
-            let mut thickness = plan.height();
-            if let Some(ink) = crate::render::geometry::planned_text_ink_bounds(
-                &plan,
-                Point2D::new(0.0, 0.0),
-                placement.anchor,
-                placement.rotation,
-                placement.origin,
-                placement.reverse_lines,
-            ) {
-                thickness = thickness.max(match side {
-                    AxisSide::Bottom => plan.height() / 2.0 - ink.bottom,
-                    AxisSide::Left => plan.height() / 2.0 - ink.left,
-                });
+            )? {
+                let mut reserved = gutter.add_length(title_gap);
+                let placed =
+                    Self::place_axis_text(plan, side, panel, anchor, &mut reserved, false, scope)?;
+                if placed.0.lines.is_empty() {
+                    None
+                } else {
+                    gutter = reserved;
+                    Some(placed)
+                }
+            } else {
+                None
             }
-            gutter = gutter.add_pixels(thickness)?;
-            Some((plan, placement))
         } else {
             None
         };

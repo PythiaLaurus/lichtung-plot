@@ -531,7 +531,8 @@ fn measure_section(
                     .resolved_alignment(crate::text::TextAlignment::Start)
                     .into();
                 let plan = if appearance.includes(index, &eligible) {
-                    let (request, display) = theme.authored(&entry.display_label, appearance)?;
+                    let authored = theme.authored(&entry.display_label, appearance)?;
+                    let (request, display) = authored.bind(theme);
                     fit::measured(crate::layout::text::request::measure_quanta(
                         &request,
                         display,
@@ -581,7 +582,8 @@ fn measure_section(
                 scope,
             )
         })
-        .transpose()?;
+        .transpose()?
+        .flatten();
     let explanation_height = if let Some(plan) = &explanation {
         metrics.exact.row_gap.add_pixels(plan.height)?
     } else {

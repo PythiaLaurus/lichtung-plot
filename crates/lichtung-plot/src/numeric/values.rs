@@ -160,7 +160,9 @@ pub(crate) fn axis_preferences(
                 continue;
             }
             let registered = registered.expect("prepared axis occurrence");
-            if let Some(set) = base.numeric_probe(registered.axis_numeric_binding(operation)?)? {
+            if let Some(set) =
+                base.numeric_probe(theme, registered.axis_numeric_binding(operation)?)?
+            {
                 if let Some(text) = set.explanation {
                     let preference = super::slot::preferred_width(
                         &text,
@@ -192,7 +194,9 @@ pub(crate) fn natural_height(
             &FitScope::root(),
         )
         .map_err(PlanError::into_error)?;
-        height = height.max(plan.height + gap(theme)?);
+        if let Some(plan) = plan {
+            height = height.max(plan.height + gap(theme)?);
+        }
         Ok(())
     })?;
     Ok(height)
@@ -224,6 +228,9 @@ pub(crate) fn reserve(
             request,
             fit_scope,
         )?;
+        let Some(plan) = plan else {
+            return Ok((assignment, None));
+        };
         let mut body = assignment.body;
         body.y1 -= plan.height + gap(request)?;
         if body.height() <= 0.0 {

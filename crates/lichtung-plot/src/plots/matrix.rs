@@ -198,7 +198,7 @@ fn matrix_track_minimum(
         (layout::AxisSide::Bottom, &mut column),
         (layout::AxisSide::Left, &mut row),
     ] {
-        let Some(probe) = base.numeric_probe_on(numeric, side)? else {
+        let Some(probe) = base.numeric_probe_on(theme, numeric, side)? else {
             continue;
         };
         let appearance = theme.tick_text_appearance(side);
@@ -216,15 +216,12 @@ fn matrix_track_minimum(
         if let Some(explanation) = &probe.explanation {
             let appearance = explanation.appearance(&theme.typography.axes.tick_label);
             if !appearance.hidden() {
-                *extent = extent.max(
-                    layout::fit::intrinsic_widths(
-                        theme,
-                        explanation.as_str(),
-                        appearance,
-                        "matrix axis explanation",
-                    )?
-                    .0,
-                );
+                *extent = extent.max(layout::Axis::title_span(
+                    theme,
+                    explanation,
+                    appearance,
+                    side == layout::AxisSide::Left,
+                )?);
             }
         }
     }
@@ -335,7 +332,7 @@ pub(crate) fn natural_body_preference(
         .zip(&mut sides)
         {
             let explanation_width = base
-                .numeric_probe_on(numeric, side)?
+                .numeric_probe_on(theme, numeric, side)?
                 .and_then(|set| set.explanation)
                 .filter(|text| !text.appearance(&theme.typography.axes.tick_label).hidden())
                 .map(|text| {

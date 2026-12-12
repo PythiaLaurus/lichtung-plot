@@ -1,7 +1,9 @@
 //! Measured common text, in ordinary role typography and containing geometry.
 
-use crate::layout::fit::{self, FitKind, FitScope, PlanError};
-use crate::render::backend::{PlacedText, PlannedTextPlacement, Point2D, TextAnchor};
+use crate::layout::fit::{self, FitScope, PlanError};
+use crate::layout::text::placement;
+use crate::layout::PixelRect;
+use crate::render::backend::PlacedText;
 use crate::{text::TextAlignment, Error, Text};
 
 #[derive(Debug)]
@@ -19,66 +21,47 @@ impl ExplanationPlan {
         default: TextAlignment,
         theme: &crate::text::TextRequestContext<'_, '_>,
         scope: &FitScope,
-    ) -> Result<Self, PlanError> {
+    ) -> Result<Option<Self>, PlanError> {
         let alignment = text.resolved_alignment(default);
-        let plan = fit::measured(fit::single_text(
+        let plan = fit::measured(fit::single_authored(
             theme,
-            text.as_str(),
+            text,
             text.appearance(role),
             width,
             alignment.into(),
             "numeric explanation",
             scope,
         ))?;
-        let placement =
-            PlannedTextPlacement::middle(Point2D::new(0.0, 0.0), TextAnchor::Start, 0.0);
-        let ink = crate::render::geometry::planned_text_ink_bounds(
-            &plan,
-            placement.position,
-            placement.anchor,
-            0.0,
-            placement.origin,
-            placement.reverse_lines,
-        );
-        let left = ink.map_or(0.0, |ink| ink.left.min(0.0));
-        let right = ink.map_or(plan.width(), |ink| ink.right.max(plan.width()));
-        let top = ink.map_or(plan.height() / 2.0, |ink| ink.top.max(plan.height() / 2.0));
-        let bottom = ink.map_or(-plan.height() / 2.0, |ink| {
-            ink.bottom.min(-plan.height() / 2.0)
-        });
-        let occupied = right - left;
-        if occupied > width {
-            return Err(scope
-                .failure(
-                    FitKind::Text,
-                    "required numeric explanation exceeds its assigned width",
-                )
-                .into());
+        if plan.lines.is_empty() {
+            return Ok(None);
         }
-        let offset = match alignment {
-            TextAlignment::Start => 0.0,
-            TextAlignment::Center => (width - occupied) / 2.0,
-            TextAlignment::End => width - occupied,
-        };
-        let height = crate::layout::kernel::required_length(top - bottom)?;
-        let placement = crate::layout::text::placement::resolve(
-            PlannedTextPlacement {
-                position: Point2D::new(offset - left, -top),
-                ..placement
-            },
-            &plan,
-            Some(crate::layout::PixelRect::new(0.0, width, -height, 0.0)),
-        )?;
-        let plan = crate::layout::text::placement::contain(
-            plan,
-            placement,
-            crate::layout::PixelRect::new(0.0, width, -height, 0.0),
-            scope,
-        )?;
-        Ok(Self {
+        let plan = placement::reserve_rotation(plan)?;
+        let (w, h) = plan.occupied_size();
+        let local = PixelRect::new(0., w, -h, 0.);
+        let (origin, _) = placement::place_block(&plan, local, alignment, None)?;
+        let bounds = placement::footprint(origin, &plan)?;
+        let height = crate::layout::kernel::required_length(bounds.height().max(h))?;
+        let region = PixelRect::new(0., width, -height, 0.);
+        let (mut placement, _) = placement::place_block(&plan, region, alignment, None)?;
+        // Align the complete footprint, including any ink outside the line
+        // metrics. Explicit references and offsets own their own position.
+        if !plan
+            .request
+            .as_ref()
+            .is_some_and(|r| r.instructions().anchor.is_some() || r.instructions().offset.is_some())
+        {
+            placement.position.x += match alignment {
+                TextAlignment::Start => -bounds.x0,
+                TextAlignment::Center => (w - bounds.x0 - bounds.x1) / 2.,
+                TextAlignment::End => w - bounds.x1,
+            };
+            placement.position.y = origin.position.y - bounds.y1;
+        }
+        let plan = placement::contain(plan, placement, region, scope)?;
+        Ok((!plan.lines.is_empty()).then_some(Self {
             text: PlacedText { plan, placement },
             height,
-        })
+        }))
     }
 
     pub(crate) fn at(mut self, x: f64, top: f64) -> PlacedText {

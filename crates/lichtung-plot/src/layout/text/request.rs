@@ -34,7 +34,8 @@ pub(crate) fn measure_authored_occurrence(
             owner,
         )?));
     }
-    let (request, display) = theme.authored(text, appearance)?;
+    let authored = theme.authored(text, appearance)?;
+    let (request, display) = authored.bind(theme);
     measure_quanta(
         &request, display, appearance, width, alignment, owner, scope,
     )

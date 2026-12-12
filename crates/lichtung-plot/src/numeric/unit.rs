@@ -137,7 +137,7 @@ impl NumericExplanation {
         if !self.0.is_provided() && text.as_str().is_empty() {
             return Ok(None);
         }
-        text.required_source("numeric explanation")?;
+        text.validate_content("numeric explanation")?;
         Ok(Some(text))
     }
 }

@@ -38,10 +38,10 @@ impl TextPanel {
     ) -> Result<[PanelRow<'a, 'src>; 2], Error> {
         let [title, body] = self.appearances(theme);
         let row = |text: &'a crate::Text, style: TextAppearance<'a>, owner| -> Result<_, Error> {
-            let (request, display) = theme.authored(text, style)?;
+            let source = theme.authored(text, style)?;
             Ok(PanelRow {
-                request,
-                display,
+                request: *theme,
+                source,
                 style: style.require_single()?,
                 alignment: text.resolved_alignment(TextAlignment::Start),
                 owner,
@@ -58,7 +58,7 @@ impl TextPanel {
 // sequence's floor and the final height-constrained fit.
 struct PanelRow<'a, 'src> {
     request: TextRequestContext<'a, 'src>,
-    display: &'a str,
+    source: crate::theme::AuthoredSource<'a>,
     style: TextAppearance<'a>,
     alignment: TextAlignment,
     owner: &'static str,
@@ -66,9 +66,10 @@ struct PanelRow<'a, 'src> {
 
 impl PanelRow<'_, '_> {
     fn measure(&self, width: f64, scope: &FitScope) -> Result<ResolvedTextPlan, fit::PlanError> {
+        let (request, display) = self.source.bind(&self.request);
         let plan = fit::measured(fit::text(
-            &self.request,
-            self.display,
+            &request,
+            display,
             self.style,
             width,
             self.alignment.into(),
@@ -82,11 +83,10 @@ impl PanelRow<'_, '_> {
         let Some(layout) = self.style.layout.filter(|l| l.get_fit().is_some()) else {
             return Ok(preferred);
         };
-        if self.request.trial.styles.is_none() {
+        let (request, display) = self.source.bind(&self.request);
+        if request.trial.styles.is_none() {
             return Ok(crate::layout::text::font_fit::minimum_height(
-                &self.request,
-                self.display,
-                self.style,
+                &request, display, self.style,
             )?
             .unwrap_or(preferred));
         }
@@ -111,6 +111,7 @@ impl PanelRow<'_, '_> {
                 layout: Some(&floor),
                 ..self.style
             },
+            source: self.source.clone(),
             ..*self
         };
         match fit::outcome(trial.measure(width, scope))? {
@@ -127,9 +128,10 @@ impl PanelRow<'_, '_> {
         scope: &FitScope,
     ) -> Result<ResolvedTextPlan, fit::PlanError> {
         if plan.fit_input.is_some() {
+            let (request, display) = self.source.bind(&self.request);
             let assigned = fit::measured(crate::layout::text::request::measure_height(
-                &self.request,
-                self.display,
+                &request,
+                display,
                 self.style,
                 width,
                 pixels(height),

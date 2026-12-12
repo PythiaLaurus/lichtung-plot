@@ -215,9 +215,10 @@ impl Intrinsics {
                 // using the same indivisible numeric formatter as tick selection.
                 let value = f64::midpoint(axes.ranges()[side].0, axes.ranges()[side].1);
                 let power = axes.logarithmic() && side == 0;
-                let label = if let Some(probe) = pair[side]
-                    .numeric_probe(input.registered.axis_numeric_binding(input.operation)?)?
-                {
+                let label = if let Some(probe) = pair[side].numeric_probe(
+                    theme,
+                    input.registered.axis_numeric_binding(input.operation)?,
+                )? {
                     crate::data::source::copy_source_string(&probe.labels[1])?
                 } else {
                     crate::layout::panel::format_label(value, power, false, 0)?

@@ -185,6 +185,8 @@ pub(crate) struct AxisRequest<'v> {
     pub(crate) format: Option<&'v crate::NumericFormat>,
     pub(crate) generation: &'v crate::coordinates::TickGeneration,
     pub(crate) axis: AxisRef,
+    // Extra axes scale the trial labels independently of the common block.
+    pub(crate) explanation_role: Option<&'v crate::theme::TextTheme>,
     pub(crate) domain: DomainInfo,
     pub(crate) phase: AxisNumericPhase,
     matrix_variable: Option<&'v crate::data::RawKey>,
@@ -248,6 +250,7 @@ impl<'v> AxisRequest<'v> {
                 },
             ),
             phase: AxisNumericPhase::Base,
+            explanation_role: None,
             matrix_variable,
         }))
     }
@@ -307,6 +310,7 @@ impl<'v> AxisRequest<'v> {
                     crate::layout::AxisSide::Left => projection.panel_box().height(),
                 },
             },
+            explanation_role: None,
             matrix_variable,
         }))
     }
@@ -336,6 +340,7 @@ impl<'v> AxisRequest<'v> {
             phase: AxisNumericPhase::Actual {
                 parallel_span: parallel_span.max(1.0),
             },
+            explanation_role: None,
             matrix_variable: None,
         }
     }

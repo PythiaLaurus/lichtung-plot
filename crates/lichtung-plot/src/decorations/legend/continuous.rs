@@ -287,7 +287,8 @@ impl ColorContent {
                     scope,
                 )
             })
-            .transpose()?;
+            .transpose()?
+            .flatten();
         let explanation_height = if let Some(plan) = &explanation {
             metrics.exact.row_gap.add_pixels(plan.height)?
         } else {

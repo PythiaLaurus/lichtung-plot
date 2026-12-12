@@ -616,7 +616,12 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
                     &positions,
                     true,
                 )?;
-                let labs = set.labels.clone();
+                set.admit_explanation(theme, &theme.typography.axes.tick_label)?;
+                let labs = crate::data::source::collect_source(
+                    set.labels
+                        .iter()
+                        .map(|s| crate::data::source::copy_source_string(s)),
+                )?;
                 (labs, Some(crate::data::source::source_arc(set)?))
             } else {
                 let labs = positions

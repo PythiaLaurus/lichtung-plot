@@ -687,19 +687,12 @@ impl NumericTickPlan {
                     ))
                 },
             ))?;
-        if let Some(explanation) = &set.explanation {
-            let appearance = explanation.appearance(&theme.typography.axes.tick_label);
-            theme
-                .text
-                .prepared_font_environment()?
-                .admit_text(
-                    &appearance.theme.stack,
-                    appearance.theme.weight.into(),
-                    explanation.as_str(),
-                    None,
-                )
-                .map_err(|error| Error::from(error).with_prefix("numeric explanation admission"))?;
-        }
+        set.admit_explanation(
+            theme,
+            format
+                .explanation_role
+                .unwrap_or(&theme.typography.axes.tick_label),
+        )?;
         Ok(Some(Self {
             ticks,
             source,

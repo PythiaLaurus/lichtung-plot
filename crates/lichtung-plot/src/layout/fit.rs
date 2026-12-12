@@ -195,7 +195,8 @@ pub(crate) fn single_authored(
     owner: &str,
     scope: &FitScope,
 ) -> Result<FitOutcome<ResolvedTextPlan>, Error> {
-    let (request, display) = theme.authored(source, appearance)?;
+    let authored = theme.authored(source, appearance)?;
+    let (request, display) = authored.bind(theme);
     single_text(
         &request, display, appearance, width, alignment, owner, scope,
     )
@@ -207,7 +208,8 @@ pub(crate) fn authored_widths(
     appearance: crate::text::TextAppearance<'_>,
     owner: &str,
 ) -> Result<(f64, f64), Error> {
-    let (request, display) = theme.authored(source, appearance)?;
+    let authored = theme.authored(source, appearance)?;
+    let (request, display) = authored.bind(theme);
     intrinsic_widths(&request, display, appearance, owner)
 }
 

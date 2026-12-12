@@ -58,7 +58,7 @@ pub use mark_paint::{
     DataFillTheme, DataLineTheme, DataOutlineTheme, FixedFillTheme, OutlineTheme,
     PointOutlineTheme, PointTheme, SolidStrokeTheme, StrokeTheme,
 };
-pub(crate) use resolved::{ResolvedTheme, TextService};
+pub(crate) use resolved::{AuthoredSource, ResolvedTheme, TextService};
 pub use resolved::{SurfaceTheme, TextTheme};
 
 pub(crate) use paint::Color;

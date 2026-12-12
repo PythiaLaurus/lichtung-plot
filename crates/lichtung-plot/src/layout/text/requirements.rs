@@ -1239,13 +1239,12 @@ fn push_deferred_plot_requirements(
                 )?;
             }
             for label in marks.total_explanations() {
-                push_deferred_body(
+                push_annotation(
                     requirements,
                     &body_address,
                     &mut body_index,
-                    label.as_str(),
-                    &[],
-                    label.appearance(role),
+                    label,
+                    &theme.typography.annotations.waterfall_total,
                     prepared_stage.as_deref_mut(),
                 )?;
             }
@@ -1263,14 +1262,12 @@ fn push_deferred_plot_requirements(
                 continue;
             };
             if let Some(text) = marks.numeric_explanation() {
-                push_deferred_body(
+                push_annotation(
                     requirements,
                     &body_address,
                     &mut body_index,
-                    text.as_str(),
-                    &[],
-                    text.appearance(theme.contrasting_text(theme.surfaces.get_plot_panel())?)
-                        .theme,
+                    text,
+                    theme.contrasting_text(theme.surfaces.get_plot_panel())?,
                     prepared_stage.as_deref_mut(),
                 )?;
             }
@@ -1329,14 +1326,12 @@ fn push_deferred_plot_requirements(
                 continue;
             };
             if let Some(text) = marks.numeric_explanation() {
-                push_deferred_body(
+                push_annotation(
                     requirements,
                     &body_address,
                     &mut body_index,
-                    text.as_str(),
-                    &[],
-                    text.appearance(&theme.typography.annotations.estimate_detail)
-                        .theme,
+                    text,
+                    &theme.typography.annotations.estimate_detail,
                     prepared_stage.as_deref_mut(),
                 )?;
             }

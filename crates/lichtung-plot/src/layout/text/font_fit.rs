@@ -760,8 +760,9 @@ pub(crate) fn uniform(
                     let style = member.input.appearance.clone().font_size(size)?;
                     // Bind each member's original paragraph before scaling. A
                     // projection cannot reconstruct formula boxes or run styles.
-                    let (context, display) =
+                    let authored =
                         trial.authored(&member.source, (&member.input.appearance).into())?;
+                    let (context, display) = authored.bind(&trial);
                     match super::request::measure_unfitted(
                         &context,
                         display,
@@ -811,8 +812,9 @@ pub(crate) fn uniform(
                         .request
                         .clone()
                         .fit(crate::text::TextFit::range(minimum, minimum)?);
-                    let (context, display) =
+                    let authored =
                         theme.authored(&member.source, (&member.input.appearance).into())?;
+                    let (context, display) = authored.bind(theme);
                     let result = super::request::measure_quanta(
                         &context,
                         display,
@@ -962,10 +964,11 @@ pub(crate) fn assign_height(
         exact_override: input.exact_override,
         layout: plan.request.as_ref(),
     };
-    let (mut assigned, display) = match plan.inline_coverage.as_ref().and_then(|c| c.original()) {
+    let authored = match plan.inline_coverage.as_ref().and_then(|c| c.original()) {
         Some(text) => theme.authored(text, appearance)?,
-        None => (*theme, plan.original_source()),
+        None => crate::theme::AuthoredSource::Literal(plan.original_source()),
     };
+    let (mut assigned, display) = authored.bind(theme);
     assigned.trial.padding = input.padding.as_ref();
     crate::layout::fit::measured(super::request::measure_height(
         &assigned,
@@ -1002,7 +1005,8 @@ pub(crate) fn hard_height(
         {
             return Ok((0.0, size));
         }
-        let (mut trial, display) = theme.authored(text, (&input.appearance).into())?;
+        let authored = theme.authored(text, (&input.appearance).into())?;
+        let (mut trial, display) = authored.bind(theme);
         trial.trial.padding = input.padding.as_ref();
         let style = input.appearance.clone().font_size(size)?;
         let mut floor = request.clone();

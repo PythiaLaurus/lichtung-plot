@@ -27,6 +27,25 @@ impl PresentationTable {
     }
 }
 
+impl FormattedSet {
+    pub(crate) fn admit_explanation(
+        &self,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        role: &crate::theme::TextTheme,
+    ) -> Result<()> {
+        if let Some(text) = &self.explanation {
+            theme.text.admit_explanation(text, role).map_err(|error| {
+                let error = error.with_prefix("numeric explanation admission");
+                match &self.context {
+                    Some(info) => contextual(error, info),
+                    None => error,
+                }
+            })?;
+        }
+        Ok(())
+    }
+}
+
 impl NumericFormat {
     pub(crate) fn materialize(
         &self,
@@ -91,7 +110,9 @@ impl NumericFormat {
             result.labels = labels;
             result.precision = precision;
             if let Some(explanation) = explanation {
-                explanation.required_source("numeric function explanation")?;
+                explanation
+                    .validate_content("numeric function explanation")
+                    .map_err(|error| contextual(error, &info))?;
                 result.explanation = Some(
                     self.units
                         .explanation

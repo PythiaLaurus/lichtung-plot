@@ -412,7 +412,8 @@ fn measure(
             ));
         }
         let appearance = header.text.appearance(header_role).require_single()?;
-        let (request, display) = theme.authored(&header.text, appearance)?;
+        let authored = theme.authored(&header.text, appearance)?;
+        let (request, display) = authored.bind(theme);
         let plan = placement::reserve_rotation(
             request.measure_appearance_text(
                 display,

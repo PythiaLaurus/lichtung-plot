@@ -1552,7 +1552,7 @@ fn generate_major_ticks_for_axis(
         } else {
             Projection::new((0.0, 1.0), plan_range, dummy_box)
         };
-        let tick_request = AxisRequest::for_axis(
+        let mut tick_request = AxisRequest::for_axis(
             binding,
             axis_ref.clone(),
             format,
@@ -1563,6 +1563,8 @@ fn generate_major_ticks_for_axis(
             raw_opt,
             span,
         );
+        let explanation_role = titles::role(request, false)?;
+        tick_request.explanation_role = Some(&explanation_role);
         let mut scaled_appearance = request.theme.clone();
         scaled_appearance.typography.axes.tick_label.font_size =
             (scaled_appearance.typography.axes.tick_label.font_size * 0.78).max(6.0);
@@ -1643,6 +1645,7 @@ fn generate_major_ticks_for_axis(
             &pos,
             true,
         )?;
+        set.admit_explanation(request, &titles::role(request, false)?)?;
         Ok((pos, set.labels, set.explanation))
     } else {
         let labs = pos
