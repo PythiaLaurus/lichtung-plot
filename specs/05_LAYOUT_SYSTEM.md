@@ -574,8 +574,14 @@ unambiguous. For parameter width `h`, bound the Simpson truncation error
 by `h⁵ sup |speed''''| / 2880`. Allocate `2.5e-8 * h` CSS px per panel
 on the unit source interval. The same bound covers partial panels during
 inverse bisection. Evaluate the original projection and tangent at the
-recovered parameter. Use a maximum of 36 bisections in depth, 32,768
-accepted panels per primitive and 64 inverse iterations. Parametric arcs
+recovered parameter. Accumulate panel lengths with compensation. Domain
+and quadrature subdivision have no cumulative panel limit. Check
+cancellation and allocation, and reject singular or unresolved mandatory
+endpoints before refining towards them. Stop at unit parameter width
+`2⁻⁵²`: splitting further would require Simpson quarter points closer
+than the binary64 spacing immediately below 1. Apply that resolution
+in either direction. Reject accumulated stations whose binary64 spacing
+exceeds 1e-7 CSS px. Allow 64 inverse iterations. Parametric arcs
 require `|start| + |sweep| <= 4096` radians. Fail with a parameter interval
 if a bound cannot be established. These are numerical targets, not a
 correct-rounding guarantee for floating-point transforms or transcendental

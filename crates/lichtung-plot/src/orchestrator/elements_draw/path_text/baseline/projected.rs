@@ -175,6 +175,12 @@ fn magnitude(i: I) -> f64 {
 }
 
 impl Motion {
+    // Simpson remainder <= h^5 max |speed''''| / 2880. Test the
+    // error per unit parameter, so accepted errors sum over [0,1].
+    fn integrable(&self, h: f64) -> bool {
+        magnitude(self.speed.0[4]) * h.powi(4) / 120. <= ACCURACY / 4.
+    }
+
     fn regular(&self, d: f64) -> bool {
         let [x, y] = self.v.map(|v| v.0);
         let cross = x[0].mul(y[1]).add(y[0].mul(x[1]).neg());
@@ -213,8 +219,10 @@ fn halves(t: I) -> [I; 2] {
     ]
 }
 
-const DEPTH: u8 = 36;
-const PANELS: usize = 32_768;
+// At this width on the unit domain, another split would need quarter
+// points closer than the binary64 spacing immediately below 1. Use the
+// same resolution at both ends, independent of the traversal direction.
+const MIN_WIDTH: f64 = f64::EPSILON;
 
 impl Trace {
     fn inputs(&self, t: I) -> [(Jet, Jet); 2] {
@@ -239,21 +247,19 @@ impl Trace {
 
     // Establish the domain before spending the length budget approaching
     // a singularity from its valid side.
-    fn domain(&self, t: I, depth: u8, budget: &mut usize) -> Result<()> {
-        crate::operation::check()?;
-        if *budget == 0 {
-            return Err(interval_error(
-                t,
-                "scale domain subdivision budget exhausted",
-            ));
-        }
-        *budget -= 1;
+    fn domain(&self, t: I) -> Result<()> {
+        crate::operation::checkpoint()?;
         for (i, (x, v)) in self.inputs(t).into_iter().enumerate() {
             let scale = &self.map.scales[i];
             if x.scaled_velocity(v, scale).is_none() {
-                if depth >= DEPTH {
+                // An unresolved point is already necessary for both
+                // children. Subdividing either child cannot remove it.
+                let mid = exact(t.low.midpoint(t.high));
+                let (position, velocity) = self.inputs(mid)[i];
+                let unresolved = position.scaled_velocity(velocity, scale).is_none();
+                if t.high - t.low <= MIN_WIDTH || unresolved {
                     return Err(interval_error(
-                        t,
+                        if unresolved { mid } else { t },
                         &format!(
                             "cannot bound {} {} domain or smooth branch",
                             ["x", "y"][i],
@@ -262,7 +268,7 @@ impl Trace {
                     ));
                 }
                 for half in halves(t) {
-                    self.domain(half, depth + 1, budget)?;
+                    self.domain(half)?;
                 }
                 break;
             }
@@ -335,10 +341,24 @@ impl Trace {
         Ok(p)
     }
 
-    fn derivatives(&self, t: f64) -> Result<(Vec2, Vec2)> {
+    fn derivatives(&self, t: f64, offset: f64) -> Result<(Vec2, Vec2)> {
         let m = self
             .motion(exact(t))
-            .ok_or_else(|| self.error(exact(t), "cannot bound tangent"))?;
+            .ok_or_else(|| interval_error(exact(t), "cannot bound tangent"))?;
+        if !m.regular(offset) {
+            return Err(interval_error(
+                exact(t),
+                "cannot establish regular projected offset",
+            ));
+        }
+        // Do not refine a long tail towards an endpoint whose required
+        // quadrature width already falls below parameter resolution.
+        if !m.integrable(MIN_WIDTH) {
+            return Err(interval_error(
+                exact(t),
+                "arc length bound requires finer parameter resolution",
+            ));
+        }
         let vector = |k: usize| {
             let [x, y] = m.v.map(|j| j.0[k].low.midpoint(j.0[k].high));
             Vec2::new(x, y)
@@ -346,59 +366,56 @@ impl Trace {
         let velocity = vector(0);
         let [dx, dy] = m.v.map(|j| j.0[0].high - j.0[0].low);
         if dx.hypot(dy) > velocity.hypot() * 1e-10 {
-            return Err(self.error(exact(t), "projected velocity loses precision"));
+            return Err(interval_error(
+                exact(t),
+                "projected velocity loses precision",
+            ));
         }
         Ok((velocity, vector(1)))
     }
 
-    fn velocity(&self, t: f64) -> Result<Vec2> {
-        Ok(self.derivatives(t)?.0)
+    fn locate(&self, error: Error) -> Error {
+        error.with_prefix(&format!("command {}", self.command))
     }
 
-    fn split(
-        self: &Rc<Self>,
-        part: &mut Part,
-        t: I,
-        depth: u8,
-        remaining: &mut usize,
-    ) -> Result<()> {
+    fn velocity(&self, t: f64) -> Result<Vec2> {
+        self.derivatives(t, 0.)
+            .map(|(v, _)| v)
+            .map_err(|e| self.locate(e))
+    }
+
+    fn split(self: &Rc<Self>, part: &mut Part, t: I, first: Vec2, last: Vec2) -> Result<()> {
         crate::operation::check()?;
         let h = t.high - t.low;
         let motion = self.motion(t);
         let why = match motion {
             None => "cannot bound scale domain, branch or nonzero velocity",
             Some(m) if !m.regular(part.offset) => "cannot establish regular projected offset",
-            // One Simpson panel: remainder <= h^5 max |speed''''| / 2880.
-            // Give each panel its share of one command's integration budget.
-            Some(m) if magnitude(m.speed.0[4]) * h.powi(4) / 120. > ACCURACY / 4. => {
-                "arc length error bound exceeded"
-            }
+            Some(m) if !m.integrable(h) => "arc length error bound exceeded",
             Some(_) => {
-                if *remaining == 0 {
-                    return Err(interval_error(t, "projection subdivision budget exhausted"));
-                }
-                if remaining.is_multiple_of(64) {
+                if part.edges.len().is_multiple_of(64) {
                     crate::operation::checkpoint()?;
                 }
-                *remaining -= 1;
                 let span = Span {
                     trace: Rc::clone(self),
                     t,
-                    first: self.velocity(t.low)?,
-                    last: self.velocity(t.high)?,
+                    first,
+                    last,
                 };
                 return part
                     .push(Curve::Projected(span), 0)
                     .map_err(|e| e.with_prefix(&format!("t={}..{}", t.low, t.high)));
             }
         };
-        if depth >= DEPTH {
+        if h <= MIN_WIDTH {
             return Err(interval_error(t, why));
         }
-        for half in halves(t) {
-            self.split(part, half, depth + 1, remaining)?;
-        }
-        Ok(())
+        // Check each mandatory endpoint before refining towards it. A
+        // singular offset or indeterminate velocity cannot converge there.
+        let [left, right] = halves(t);
+        let middle = self.derivatives(left.high, part.offset)?.0;
+        self.split(part, left, first, middle)?;
+        self.split(part, right, middle, last)
     }
 }
 
@@ -439,25 +456,30 @@ fn project(part: &mut Part, source: Source, map: &Rc<CurveMap>, command: usize) 
         map: Rc::clone(map),
         command,
     });
-    let mut remaining = PANELS;
     let full = I { low: 0., high: 1. };
     if !map.affine() {
-        let mut budget = 2 * PANELS;
-        trace.domain(full, 0, &mut budget)?;
+        trace.domain(full)?;
     }
     if let Source::Line(a, b) = source {
         if line::axial(a, b, map.before)? {
             // Validated built-in branches are monotone; the final CSS
             // affine preserves this straight image and its traversal.
-            let start = trace.point(0.)?;
-            let end = trace.point(1.)?;
+            let endpoint = |u| {
+                trace
+                    .checked_point(u)
+                    .map_err(|e| e.with_prefix(&format!("t={u}")))
+            };
+            let start = endpoint(0.)?;
+            let end = endpoint(1.)?;
             if start == end {
                 return Err(interval_error(full, "unresolvable projected line"));
             }
             return part.push(Curve::Line(start, end), 0);
         }
     }
-    trace.split(part, full, 0, &mut remaining)
+    let first = trace.derivatives(0., part.offset)?.0;
+    let last = trace.derivatives(1., part.offset)?.0;
+    trace.split(part, full, first, last)
 }
 
 pub(super) struct Span {
@@ -534,7 +556,10 @@ impl Span {
             .is_some_and(|m| m.regular(d) && m.edge_error(h, d).is_some_and(|e| e <= tolerance))
         {
             let end = |u| -> Result<(Point, Vec2)> {
-                let (v, a) = self.trace.derivatives(u)?;
+                let (v, a) = self
+                    .trace
+                    .derivatives(u, d)
+                    .map_err(|e| self.trace.locate(e))?;
                 let q = self.trace.point(u)? + left(v.normalize()) * d;
                 Ok((q, v * ((1. + d * v.cross(a) / v.hypot().powi(3)) * h / 3.)))
             };

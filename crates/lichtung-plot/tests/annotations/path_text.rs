@@ -645,6 +645,12 @@ fn bezier_decoration_uses_the_offset_station_not_the_edge_length() -> Result<()>
     Ok(())
 }
 
+// Primitive of sqrt((k/x)^2 + slope^2) for positive x and slope.
+fn log_line_primitive(x: f64, k: f64, slope: f64) -> f64 {
+    let r = k.hypot(slope * x);
+    r + k * (slope * x / (r + k)).ln()
+}
+
 #[test]
 fn log_source_line_inverts_the_displaced_arc_before_freezing() -> Result<()> {
     use lichtung_plot::{coordinates::AxisScale, TextRunStyle};
@@ -652,10 +658,7 @@ fn log_source_line_inverts_the_displaced_arc_before_freezing() -> Result<()> {
     // x=20..80, y=(x-20)/60. Integrate sqrt((k/x)^2 + 3^2)
     // analytically; the screen chord would put y at 1/2 instead of 1/3.
     let k = 320. / 4_f64.ln();
-    let primitive = |x: f64| {
-        let r = k.hypot(3. * x);
-        r + k * (3. * x / (r + k)).ln()
-    };
+    let primitive = |x| log_line_primitive(x, k, 3.);
     let angle = |x: f64| (-3_f64).atan2(-k / x);
     let distance = |x| primitive(x) - primitive(20.) + 6. * (angle(x) - angle(20.));
     let tf = Transform2D::blend(Transform2D::data(), Transform2D::panel())?
@@ -885,5 +888,27 @@ fn log_axis_traversal_is_straight_after_source_and_page_affines() -> Result<()> 
     assert!((x - 260. / 3. - 5.).hypot(y - 200.) < 1e-7);
     let err = measure((1., 1.), (-1., 1.), Transform2D::data()).unwrap_err();
     assert!(err.to_string().contains("domain"), "{err}");
+    Ok(())
+}
+
+#[test]
+fn steep_oblique_log_line_meets_the_same_arc_length_bound() -> Result<()> {
+    use lichtung_plot::coordinates::AxisScale;
+    // Both inputs vary. Refinement must resolve the fast end of this
+    // curve even when the rest has consumed many quadrature panels.
+    let lo = 1e-9_f64;
+    let guide = Path2D::from_points([(1., 0.), (lo, 3.)], false)?;
+    let plot = Plot::drawing()
+        .size(400, 260)
+        .x_scale(AxisScale::Log10)
+        .x_limits(lo, 1.)
+        .y_limits(0., 3.)
+        .pathtext(guide, "A")?;
+    let m = plot
+        .render()?
+        .text_metrics(plot.element_ref(ElementQuery::root())?)?;
+    let primitive = |x| log_line_primitive(x, 400. / (1. / lo).ln(), 260. / (1. - lo));
+    let expected = primitive(1.) - primitive(lo);
+    assert!((m.path().unwrap().length() - expected).abs() < 1e-7);
     Ok(())
 }

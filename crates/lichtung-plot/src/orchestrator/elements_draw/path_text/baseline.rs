@@ -190,6 +190,8 @@ struct Edge {
 struct Part {
     edges: Vec<Edge>,
     length: f64,
+    // Carry low-order bits across the adaptive quadrature panels.
+    length_residual: f64,
     closed: bool,
     // Work in the original direction. Reversing changes both the sign of
     // the normal and the distance lookup, never the chosen contour index.
@@ -243,7 +245,18 @@ impl Part {
             }
             _ => (),
         }
-        let end = self.length + curve.length(1., self.offset)?;
+        let step = curve.length(1., self.offset)? + self.length_residual;
+        let end = self.length + step;
+        if matches!(curve, Curve::Projected(_)) && end.next_up() - end > ACCURACY {
+            return Err(Error::Render(
+                "projected station loses CSS precision".into(),
+            ));
+        }
+        self.length_residual = if matches!(curve, Curve::Projected(_)) {
+            step - (end - self.length)
+        } else {
+            0.
+        };
         if !end.is_finite() || end <= self.length {
             return Err(Error::Render(
                 "degenerate or unrepresentable pathtext baseline length".into(),
