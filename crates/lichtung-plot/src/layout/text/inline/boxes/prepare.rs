@@ -165,7 +165,11 @@ pub(super) fn compile(
         crate::operation::check()?;
         builder.object(index, &nested, level, 0..1)?;
     }
-    builder.program.order = paint_order(&builder.program.nodes)?;
+    let nodes = &mut builder.program.nodes;
+    builder.program.order = traversal(nodes, false)?;
+    for (rank, index) in traversal(nodes, true)?.into_iter().enumerate() {
+        nodes[index].reading = rank;
+    }
     Ok(builder.program)
 }
 
@@ -181,6 +185,9 @@ impl Builder<'_> {
         push(
             &mut self.program.nodes,
             Node {
+                // Expression siblings are scheduled in declaration order.
+                // Paragraph siblings instead use their logical byte offset.
+                reading: index,
                 op: Op::Row(Vec::new()),
                 style,
                 reference,
@@ -784,6 +791,7 @@ impl Builder<'_> {
                 if let Some(object) = styles.object(range.start) {
                     let index =
                         self.alloc(reference, Arc::new(object.style.clone()), level, false)?;
+                    self.program.nodes[index].reading = range.start;
                     push(&mut self.pending, (index, object.clone(), level))?;
                     push(&mut row, index)?;
                     continue;
@@ -826,6 +834,7 @@ impl Builder<'_> {
                         embedding.number(),
                     )?;
                     let index = self.alloc(reference, style, level, false)?;
+                    self.program.nodes[index].reading = piece.span.range().start;
                     self.program.nodes[index].op = Op::Glyphs(Box::new(glyphs));
                     push(&mut row, index)?;
                     first = end;
@@ -1118,7 +1127,7 @@ fn verify_math_glyphs(
 // Preparation order is not painting order: a row can schedule its children
 // in any order. Preserve bidi order within rows and a deterministic order
 // for superposed material (including lapping boxes).
-fn paint_order(nodes: &[Node]) -> Result<Vec<usize>> {
+fn traversal(nodes: &[Node], logical: bool) -> Result<Vec<usize>> {
     let mut order = Vec::new();
     let mut pending = Vec::new();
     reserve_source(&mut order, nodes.len())?;
@@ -1126,6 +1135,7 @@ fn paint_order(nodes: &[Node]) -> Result<Vec<usize>> {
     while let Some(index) = pending.pop() {
         crate::operation::check()?;
         order.push(index);
+        let children = pending.len();
         match &nodes[index].op {
             Op::Grid(plan) => {
                 for child in plan.cells.clone().rev() {
@@ -1152,6 +1162,14 @@ fn paint_order(nodes: &[Node]) -> Result<Vec<usize>> {
                 push(&mut pending, *numerator)?;
             }
             Op::Fence { body, ends } => {
+                let mut ends = *ends;
+                if logical
+                    && ends.iter().flatten().any(
+                        |&i| matches!(&nodes[i].op, Op::Stretch(s) if rtl(&s.source.declaration)),
+                    )
+                {
+                    ends.reverse();
+                }
                 if let Some(end) = ends[1] {
                     push(&mut pending, end)?;
                 }
@@ -1176,6 +1194,9 @@ fn paint_order(nodes: &[Node]) -> Result<Vec<usize>> {
                 push(&mut pending, *body)?;
             }
             Op::Stretch(_) | Op::Glyphs(_) | Op::Space(_) | Op::Empty(_) => {}
+        }
+        if logical && matches!(nodes[index].op, Op::Row(_) | Op::Scripts { .. }) {
+            pending[children..].sort_unstable_by_key(|&i| std::cmp::Reverse(nodes[i].reading));
         }
     }
     Ok(order)

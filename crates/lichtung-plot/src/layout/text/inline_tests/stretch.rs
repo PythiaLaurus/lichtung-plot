@@ -684,3 +684,35 @@ fn installed_attachments_and_radical_metrics_match_design_units() -> Result<()> 
     }
     Ok(())
 }
+
+#[test]
+fn assembly_refuses_only_selectable_replay_and_paints_every_part() -> Result<()> {
+    use crate::render::backend::{Backend, PlannedTextPlacement, Point2D, TextAnchor};
+    use crate::render::svg_backend::SvgBackend;
+    let env = controlled(2400, 100, 6);
+    let value = Text::math(r"\sum")
+        .math_style(MathStyle::Display)
+        .alt_text("sum term");
+    let plan = selected(&value, env.clone(), "Math")?;
+    env.operation()?.seal_fonts()?;
+    canonical::SealedTextVerifier::new(&env).validate_measured(&plan)?;
+    let mut svg = SvgBackend::in_memory_with_fonts(100., 100., &env);
+    svg.begin(100., 100.)?;
+    svg.draw_planned_text(
+        PlannedTextPlacement::baseline(Point2D::new(5., 50.), TextAnchor::Start, 0.),
+        &plan,
+    )?;
+    svg.end()?;
+    let (size, _, output) = svg.into_output().unwrap().into_parts();
+    let message = output.validate_preserve_text().unwrap_err().to_string();
+    assert!(
+        message.contains("∑") && message.contains("assembled"),
+        "{message}"
+    );
+    let bytes = output.derive_counted(size, output.count_bytes(size)?)?;
+    let outline = std::str::from_utf8(&bytes).unwrap();
+    assert_eq!(outline.matches("<path ").count(), 5);
+    assert_eq!(outline.matches("sum term").count(), 1);
+    assert!(!outline.contains("<text"));
+    Ok(())
+}

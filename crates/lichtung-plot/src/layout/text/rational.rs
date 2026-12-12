@@ -61,7 +61,7 @@ impl ExactRational {
         Ok(Self::Wide(Arc::new((n, d))))
     }
 
-    fn parts(&self) -> (BigInt, BigInt) {
+    pub(super) fn parts(&self) -> (BigInt, BigInt) {
         match self {
             Self::Small(n, d) => ((*n).into(), (*d).into()),
             Self::Wide(pair) => pair.as_ref().clone(),

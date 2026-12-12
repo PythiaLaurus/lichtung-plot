@@ -4,6 +4,7 @@ use std::fmt::{self, Write as _};
 use std::ops::Range;
 mod composition;
 mod frame;
+mod prose;
 pub(crate) use frame::frame_svg;
 
 use crate::theme::{color_from_rgb, Color};
@@ -272,9 +273,18 @@ impl SvgBackend {
         let line = &text.text.lines[outline.line_index];
         let geometry = &text.lines[outline.line_index];
         let rotation_center = (text.center.x.value(), text.center.y.value());
-        let fill = SvgPaint::from(text.text.style.paint).attributes("fill");
-
-        for (run, geometry) in line.runs.iter().zip(&geometry.runs) {
+        let mut rules = geometry.rules.iter().peekable();
+        for (i, geometry) in geometry.runs.iter().enumerate() {
+            while let Some(rule) = rules.next_if(|r| r.before_run == i) {
+                prose::rule(outlined, text, rule)?;
+            }
+            let run = geometry.shaped(line);
+            let fill = SvgPaint::from(
+                run.style
+                    .as_ref()
+                    .map_or(text.text.style.paint, |s| s.paint),
+            )
+            .attributes("fill");
             for (index, (glyph, origin)) in run.glyphs.iter().zip(&geometry.glyphs).enumerate() {
                 if index % 64 == 0 {
                     crate::operation::checkpoint()?;
@@ -322,7 +332,7 @@ impl SvgBackend {
                 }
                 if builder.data.len() != 0 {
                     let path_origin = (origin.x.value(), origin.y.value());
-                    let scale = text.text.style.font_size / f64::from(run.units_per_em);
+                    let scale = geometry.font_size / f64::from(run.units_per_em);
                     let transform = glyph_transform(
                         scale,
                         path_origin.0,
@@ -346,6 +356,9 @@ impl SvgBackend {
                 }
             }
         }
+        for rule in rules {
+            prose::rule(outlined, text, rule)?;
+        }
         Ok(())
     }
 }
@@ -358,7 +371,11 @@ impl<S: SvgSink> SvgSerializer<S> {
         if let Some(clip) = text.0.clip {
             self.begin_canonical_clip(clip)?;
         }
-        let result = self.draw_planned_lines(text);
+        let result = if let Some(reading) = &text.0.reading {
+            self.draw_prose(text, reading)
+        } else {
+            self.draw_planned_lines(text)
+        };
         let end = if text.0.clip.is_some() {
             self.end_clip()
         } else {
@@ -545,8 +562,10 @@ impl SvgOutlinePlan {
             Self::Composed(plan) => return plan.validate_preserve_text(),
         };
         for replacement in &source.replacements {
-            if let ReplacementKind::Fixed { content, .. } = &replacement.kind {
-                content.validate_preserve_text()?;
+            match &replacement.kind {
+                ReplacementKind::Fixed { content, .. } => content.validate_preserve_text()?,
+                ReplacementKind::Text(Some(outline)) => prose::validate_selectable(outline)?,
+                ReplacementKind::Text(None) => {}
             }
         }
         Ok(())

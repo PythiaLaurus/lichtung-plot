@@ -1379,6 +1379,14 @@ impl SealedTextVerifier<'_> {
         &self,
         text: &crate::layout::ResolvedTextPlan,
     ) -> Result<(), FontError> {
+        if text.inline_coverage.is_some() {
+            let core = self
+                .environment
+                .core
+                .read()
+                .map_err(|_| FontError::Synchronization)?;
+            return core.fonts.validate_frozen_plan(text);
+        }
         self.environment.validate_admitted_text(
             &text.style.stack,
             &text.pair_provenance,
@@ -2733,34 +2741,85 @@ impl FrozenFontRegistry {
         &self,
         plan: &crate::layout::ResolvedTextPlan,
     ) -> Result<(), FontError> {
-        self.validate_admitted_text(&plan.style.stack, &plan.pair_provenance, &plan.source)?;
+        let primary = &plan.pair_provenance;
+        let invalid = || FontError::UnadmittedText {
+            pair_ordinal: primary.pair_ordinal,
+        };
+        if let Some(coverage) = &plan.inline_coverage {
+            for (range, stack, pair) in coverage.segments(primary) {
+                self.validate_admitted_text(
+                    stack,
+                    pair,
+                    plan.source.get(range).ok_or_else(invalid)?,
+                )?;
+            }
+        } else {
+            self.validate_admitted_text(&plan.style.stack, primary, &plan.source)?;
+        }
         for line in &plan.lines {
             for run in &line.runs {
-                let metadata = self
-                    .faces
-                    .iter()
-                    .find(|face| face.identity == run.face)
-                    .ok_or(FontError::UnadmittedText {
-                        pair_ordinal: plan.pair_provenance.pair_ordinal,
-                    })?;
-                if !plan.pair_provenance.candidates.contains(&run.face)
-                    || metadata.metrics.units_per_em != run.units_per_em
-                    || metadata.metrics.ascender != run.design_ascender
-                    || metadata.metrics.descender != run.design_descender
-                    || metadata.metrics.source != run.metric_source
-                {
-                    return Err(FontError::UnadmittedText {
-                        pair_ordinal: plan.pair_provenance.pair_ordinal,
-                    });
+                let pair = if let Some(coverage) = &plan.inline_coverage {
+                    coverage.pair(primary, run.source_span.start_byte as usize)
+                } else {
+                    primary
+                };
+                self.validate_run(run, pair)?;
+            }
+            for object in &line.objects {
+                for fragment in &object.runs {
+                    let run = &fragment.run;
+                    let style = run.style.as_ref().ok_or_else(invalid)?;
+                    let pair = fragment
+                        .source
+                        .pairs
+                        .iter()
+                        .find(|pair| pair.pair_ordinal == run.pair_ordinal)
+                        .ok_or_else(invalid)?;
+                    let span =
+                        run.source_span.start_byte as usize..run.source_span.end_byte as usize;
+                    self.validate_admitted_text(
+                        &style.stack,
+                        pair,
+                        fragment.source.display.get(span).ok_or_else(invalid)?,
+                    )?;
+                    self.validate_run(run, pair)?;
                 }
-                for glyph in &run.glyphs {
-                    if glyph.face != run.face {
-                        return Err(FontError::UnadmittedText {
-                            pair_ordinal: plan.pair_provenance.pair_ordinal,
-                        });
+                for rule in &object.rules {
+                    if !self.faces.iter().any(|face| face.identity == rule.face) {
+                        return Err(invalid());
                     }
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn validate_run(
+        &self,
+        run: &crate::layout::text::ShapedTextRun,
+        pair: &PairProvenance,
+    ) -> Result<(), FontError> {
+        let invalid = || FontError::UnadmittedText {
+            pair_ordinal: pair.pair_ordinal,
+        };
+        let metadata = self
+            .faces
+            .iter()
+            .find(|face| face.identity == run.face)
+            .ok_or_else(invalid)?;
+        if pair.pair_ordinal != run.pair_ordinal
+            || run
+                .style
+                .as_ref()
+                .is_some_and(|s| s.request() != pair.weight)
+            || !pair.candidates.contains(&run.face)
+            || metadata.metrics.units_per_em != run.units_per_em
+            || metadata.metrics.ascender != run.design_ascender
+            || metadata.metrics.descender != run.design_descender
+            || metadata.metrics.source != run.metric_source
+            || run.glyphs.iter().any(|g| g.face != run.face)
+        {
+            return Err(invalid());
         }
         Ok(())
     }

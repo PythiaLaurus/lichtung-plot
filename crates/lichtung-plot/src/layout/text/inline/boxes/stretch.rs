@@ -22,7 +22,7 @@ impl Role {
     fn horizontal(self) -> bool {
         matches!(self, Self::Accent(_))
     }
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Left | Self::Middle | Self::Right => "delimiter",
             Self::Radical => "radical",

@@ -211,6 +211,8 @@ pub(crate) struct Rule {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Fragment {
+    /// Logical traversal of the selected expression, independent of paint order.
+    pub(crate) reading: usize,
     pub(crate) source: Arc<Source>,
     pub(crate) node: usize,
     pub(crate) run: ShapedTextRun,
@@ -236,6 +238,7 @@ struct Program {
 }
 
 struct Node {
+    reading: usize,
     op: Op,
     style: Arc<Style>,
     reference: usize,

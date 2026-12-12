@@ -431,6 +431,7 @@ impl Layout<'_> {
                         .scale(&node.style, self.block, &slot.x, &q(slot.y))?
                         .plan;
                     placed.fragment(Fragment {
+                        reading: node.reading,
                         source: glyphs.source.clone(),
                         node: index,
                         run,
@@ -450,6 +451,7 @@ impl Layout<'_> {
                             .scale(piece, &node.style, self.block, &slot.x, &y)?
                             .plan;
                         placed.fragment(Fragment {
+                            reading: node.reading,
                             source: symbol.source.clone(),
                             node: index,
                             run,

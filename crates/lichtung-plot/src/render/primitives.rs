@@ -17,23 +17,13 @@ use crate::{
 };
 use std::sync::Arc;
 
-#[derive(Debug, PartialEq)]
-pub(crate) struct CanonicalTextRun {
-    pub(crate) origin: Option<CanonicalPoint>,
-    pub(crate) glyphs: Vec<CanonicalPoint>,
-}
-
-#[derive(Debug, PartialEq)]
-pub(crate) struct CanonicalTextLine {
-    pub(crate) origin: CanonicalPoint,
-    pub(crate) runs: Vec<CanonicalTextRun>,
-    pub(crate) order: Vec<usize>,
-    pub(crate) isolate_runs: bool,
-}
+mod text;
+pub(crate) use text::{CanonicalRule, CanonicalTextLine};
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct CanonicalTextPayload {
     pub(crate) text: crate::layout::text::FrozenText,
+    pub(crate) reading: Option<String>,
     pub(crate) center: CanonicalPoint,
     pub(crate) rotation: coordinates::CanonicalAngle,
     pub(crate) rotation_sin_cos: (f64, f64),
@@ -83,10 +73,6 @@ impl CanonicalPlannedText {
         Ok(text)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one admitted pass freezes linked line, run, and glyph placement"
-    )]
     pub(crate) fn from_validated(
         canonical: coordinates::CanonicalText,
         placement: PlannedTextPlacement,
@@ -132,80 +118,14 @@ impl CanonicalPlannedText {
                     y.checked_sub(placement.line_y(plan, line.translation_y_quanta).ok()?)
                 })
                 .ok_or_else(overflow)?;
-            let origin = CanonicalPoint {
-                x: CanonicalCoordinate::from_quanta(x),
-                y: CanonicalCoordinate::from_quanta(baseline),
-            }
-            .inverted(height)?;
-            let mut runs = storage(line.runs.len(), stage.as_deref_mut(), "prepared text runs")?;
-            let mut order = storage(
-                line.runs.len(),
+            lines.push(CanonicalTextLine::new(
+                line,
+                &plan.style,
+                x,
+                baseline,
+                height,
                 stage.as_deref_mut(),
-                "prepared text run order",
-            )?;
-            order.extend(0..line.runs.len());
-            order.sort_unstable_by_key(|index| line.runs[*index].source_span.start_byte);
-            for run in &line.runs {
-                let run_origin = run
-                    .glyphs
-                    .first()
-                    .map(|first| {
-                        CanonicalPoint {
-                            x: CanonicalCoordinate::from_quanta(
-                                first
-                                    .glyph_origin_x_quanta
-                                    .checked_sub(first.x_offset_quanta)
-                                    .and_then(|v| x.checked_add(v))
-                                    .ok_or_else(overflow)?,
-                            ),
-                            y: CanonicalCoordinate::from_quanta(
-                                first
-                                    .glyph_origin_y_quanta
-                                    .checked_sub(first.y_offset_quanta)
-                                    .and_then(|v| baseline.checked_add(v))
-                                    .ok_or_else(overflow)?,
-                            ),
-                        }
-                        .inverted(height)
-                    })
-                    .transpose()?;
-                let mut glyphs = storage(
-                    run.glyphs.len(),
-                    stage.as_deref_mut(),
-                    "prepared text glyph origins",
-                )?;
-                for glyph in &run.glyphs {
-                    glyphs.push(
-                        CanonicalPoint {
-                            x: CanonicalCoordinate::from_quanta(
-                                x.checked_add(glyph.glyph_origin_x_quanta)
-                                    .ok_or_else(overflow)?,
-                            ),
-                            y: CanonicalCoordinate::from_quanta(
-                                baseline
-                                    .checked_add(glyph.glyph_origin_y_quanta)
-                                    .ok_or_else(overflow)?,
-                            ),
-                        }
-                        .inverted(height)?,
-                    );
-                }
-                runs.push(CanonicalTextRun {
-                    origin: run_origin,
-                    glyphs,
-                });
-            }
-            lines.push(CanonicalTextLine {
-                origin,
-                runs,
-                order,
-                isolate_runs: line.selected_soft_hyphen.is_some()
-                    || line.runs.len() > 1
-                    || line
-                        .runs
-                        .iter()
-                        .any(|run| run.bidi_level > 1 || run.direction != line.base_direction),
-            });
+            )?);
         }
 
         let clip = crate::layout::text::placement::paint_clip(placement, plan)?;
@@ -221,6 +141,12 @@ impl CanonicalPlannedText {
             .transpose()?;
         Ok(Self(
             Arc::new(CanonicalTextPayload {
+                reading: plan
+                    .inline_coverage
+                    .as_ref()
+                    .and_then(|c| c.original())
+                    .map(crate::Text::semantic_text)
+                    .transpose()?,
                 text: plan.freeze_selected(),
                 center: canonical.position.inverted(height)?,
                 rotation: canonical.rotation,

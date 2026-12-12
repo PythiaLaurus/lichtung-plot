@@ -906,10 +906,6 @@ pub(crate) fn validate_planned_text(
     Ok(canonical)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one protocol validator checks linked immutable style, line, discretionary-break, and glyph spans"
-)]
 pub(crate) fn validate_text_plan(
     placement: PlannedTextPlacement,
     plan: &ResolvedTextPlan,
@@ -1006,24 +1002,67 @@ pub(crate) fn validate_text_plan(
                 "planned text has an invalid line span, translation, or ink box".into(),
             ));
         }
-        for run in &line.runs {
-            if !valid_span(run.source_span.start_byte, run.source_span.end_byte)
-                || run.source_span.start_byte < line.source_span.start_byte
-                || run.source_span.end_byte > line.source_span.end_byte
-                || run.units_per_em == 0
-                || run
-                    .ink_quanta
-                    .is_some_and(|ink| !valid_ink(ink.left, ink.bottom, ink.right, ink.top))
-                || run.glyphs.iter().any(|glyph| {
-                    glyph
-                        .ink_quanta
-                        .is_some_and(|ink| !valid_ink(ink.left, ink.bottom, ink.right, ink.top))
-                })
+        validate_line_runs(line, &plan.source)?;
+    }
+    Ok(())
+}
+
+fn validate_line_runs(line: &crate::layout::text::TextLinePlan, source: &str) -> Result<(), Error> {
+    use crate::layout::text::{ShapedTextRun, TextInkBounds, TextSourceSpan};
+    let invalid =
+        || Error::Render("planned text has an invalid shaped run, object or glyph ink box".into());
+    let within = |span: TextSourceSpan| {
+        span.start_byte >= line.source_span.start_byte && span.end_byte <= line.source_span.end_byte
+    };
+    let valid = |b: TextInkBounds| b.left <= b.right && b.bottom <= b.top;
+    let validate = |run: &ShapedTextRun, display: &str| -> Result<(), Error> {
+        let span = run.source_span.start_byte as usize..run.source_span.end_byte as usize;
+        if run.units_per_em == 0
+            || display.get(span.clone()).is_none()
+            || !run.ink_quanta.is_none_or(valid)
+            || !run.rules.iter().flatten().copied().all(valid)
+            || run.glyphs.iter().any(|g| {
+                let byte = g.cluster as usize;
+                !span.contains(&byte)
+                    || !display.is_char_boundary(byte)
+                    || !g.ink_quanta.is_none_or(valid)
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    };
+    for run in &line.runs {
+        if !within(run.source_span) {
+            return Err(invalid());
+        }
+        validate(run, source)?;
+    }
+    let mut previous = 0;
+    for object in &line.objects {
+        crate::operation::check()?;
+        let range = object.span.start_byte as usize..object.span.end_byte as usize;
+        if !within(object.span)
+            || source.get(range).is_none()
+            || object.before_run < previous
+            || object.before_run > line.runs.len()
+            || !object.ink.is_none_or(valid)
+        {
+            return Err(invalid());
+        }
+        previous = object.before_run;
+        let mut before = 0;
+        for rule in &object.rules {
+            if rule.before_run < before
+                || rule.before_run > object.runs.len()
+                || !valid(rule.bounds)
             {
-                return Err(Error::Render(
-                    "planned text has an invalid shaped run or glyph ink box".into(),
-                ));
+                return Err(invalid());
             }
+            before = rule.before_run;
+        }
+        for fragment in &object.runs {
+            validate(&fragment.run, &fragment.source.display)?;
         }
     }
     Ok(())

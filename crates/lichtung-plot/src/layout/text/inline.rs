@@ -1,7 +1,7 @@
 //! Declaration ranges in logical UTF-8 order. Only the paragraph planner
 //! decides bidi, script, shaping and line boundaries.
 
-pub(super) mod boxes;
+pub(crate) mod boxes;
 
 use super::{
     canonical, ExactRational as Q, FontScale, FontStack, PreparedFontEnvironment, RequestedWeight,
@@ -20,8 +20,8 @@ pub(crate) struct Style {
     pub(crate) stack: Arc<FontStack>,
     math_stack: Option<Arc<FontStack>>,
     native_alphabet: Option<crate::text::math::Alphabet>,
-    weight: crate::text::TextWeight,
-    slant: FontStyle,
+    pub(crate) weight: crate::text::TextWeight,
+    pub(crate) slant: FontStyle,
     pub(crate) language: Option<Arc<String>>,
     pub(crate) features: Arc<Vec<(String, u32)>>,
     // A multiple of the fitted block size or a fixed number of px.
@@ -75,6 +75,20 @@ impl Style {
             && self.fixed == other.fixed
             && self.language == other.language
             && self.features == other.features
+    }
+
+    /// Convert only the final selected em, including fixed-size descendants,
+    /// with the same exact factors used to place the glyphs.
+    pub(crate) fn font_size(&self, block: f64) -> crate::Result<f64> {
+        let (n, d) = self
+            .size
+            .multiply(&number(if self.fixed { 1.0 } else { block })?)?
+            .parts();
+        let size = crate::numeric::binary::signed_ratio(n, d.into_parts().1)?;
+        if size <= 0.0 {
+            return Err(TextPlanError::InvalidFontSize.into());
+        }
+        Ok(size)
     }
 
     pub(super) fn scale<'a>(&'a self, block: FontScale<'a>) -> FontScale<'a> {
@@ -596,9 +610,18 @@ pub(crate) struct Coverage {
 }
 
 impl Coverage {
-    pub(super) fn original(&self) -> Option<&Text> {
+    pub(crate) fn original(&self) -> Option<&Text> {
         self.styles.original.as_deref()
     }
+    pub(crate) fn pair<'a>(
+        &'a self,
+        primary: &'a canonical::PairProvenance,
+        byte: usize,
+    ) -> &'a canonical::PairProvenance {
+        let index = self.indices[self.styles.index(byte)];
+        index.checked_sub(1).map_or(primary, |i| &self.remaining[i])
+    }
+
     pub(crate) fn segments<'a>(
         &'a self,
         primary: &'a canonical::PairProvenance,

@@ -1,0 +1,166 @@
+//! Logical native text and painted rules share a replacement range per line.
+//! Only a preserve-text publication requires a selectable mapping.
+use super::{
+    primitives::{CanonicalRule, CanonicalTextPayload},
+    CanonicalPlannedText, Error, EscapedAttribute, EscapedText, FontWeight, PlannedLineOutline,
+    ReplacementKind, SvgPaint, SvgSerializer, SvgSink,
+};
+use crate::layout::text::inline::boxes::{stretch::Record, Fragment};
+
+fn assembly(fragment: &Fragment) -> bool {
+    fragment
+        .construction
+        .is_some_and(|origin| matches!(origin.record, Record::Part(_)))
+}
+
+pub(super) fn validate_selectable(outline: &PlannedLineOutline) -> Result<(), Error> {
+    let line = &outline.text.0.text.lines[outline.line_index];
+    for fragment in line.objects.iter().flat_map(|object| &object.runs) {
+        crate::operation::check()?;
+        if assembly(fragment) {
+            let origin = fragment.construction.expect("assembly origin");
+            return Err(Error::Render(format!(
+                "preserve_text cannot represent the assembled {} token {:?} (MATH glyph {}, node {}); use outlined SVG or PNG",
+                origin.role.label(), fragment.source.display, origin.base, fragment.node
+            ).into()));
+        }
+    }
+    Ok(())
+}
+
+fn rotation<S: SvgSink>(out: &mut S, text: &CanonicalTextPayload) {
+    if text.rotation.is_rotated() {
+        let _ = write!(
+            out,
+            " transform=\"rotate({},{},{})\"",
+            text.rotation, text.center.x, text.center.y
+        );
+    }
+}
+
+pub(super) fn rule<S: SvgSink>(
+    out: &mut S,
+    text: &CanonicalTextPayload,
+    rule: &CanonicalRule,
+) -> Result<(), Error> {
+    crate::operation::check()?;
+    let bounds = rule.bounds;
+    let fill = SvgPaint::from(rule.paint).attributes("fill");
+    let _ = write!(
+        out,
+        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" {fill}",
+        bounds.x, bounds.y, bounds.width, bounds.height
+    );
+    rotation(out, text);
+    let _ = writeln!(out, "/>");
+    out.check()
+}
+
+impl<S: SvgSink> SvgSerializer<S> {
+    pub(super) fn draw_prose(
+        &mut self,
+        text: &CanonicalPlannedText,
+        reading: &str,
+    ) -> Result<(), Error> {
+        let _ = writeln!(
+            self.buf(),
+            "<g role=\"img\" aria-label=\"{}\">",
+            EscapedAttribute(reading)
+        );
+        for (line_index, geometry) in text.0.lines.iter().enumerate() {
+            let preserve = self.buf();
+            let start = preserve.len();
+            // The range must also exist for a rule-only line or an assembly
+            // whose individual parts have no selectable text.
+            let _ = writeln!(preserve, "<g>");
+            let mut rules = geometry.rules.iter().peekable();
+            for (slot, &index) in geometry.order.iter().enumerate() {
+                while let Some(r) = rules.next_if(|r| r.before_run == slot) {
+                    rule(preserve, &text.0, r)?;
+                }
+                token(preserve, &text.0, line_index, index)?;
+            }
+            for r in rules {
+                rule(preserve, &text.0, r)?;
+            }
+            let _ = writeln!(preserve, "</g>");
+            preserve.check()?;
+            self.append_replacement(
+                start,
+                ReplacementKind::Text((!S::COUNTING).then(|| PlannedLineOutline {
+                    text: text.clone(),
+                    line_index,
+                })),
+            )?;
+        }
+        let _ = writeln!(self.buf(), "</g>");
+        self.buf().check()
+    }
+}
+
+fn token<S: SvgSink>(
+    out: &mut S,
+    text: &CanonicalTextPayload,
+    line_index: usize,
+    index: usize,
+) -> Result<(), Error> {
+    crate::operation::check()?;
+    let line = &text.text.lines[line_index];
+    let geometry = &text.lines[line_index].runs[index];
+    let Some(origin) = geometry.origin else {
+        return Ok(());
+    };
+    let fragment = geometry.fragment(line);
+    if fragment.is_some_and(assembly) {
+        return Ok(());
+    }
+    let display = fragment.map_or(text.text.source.as_str(), |f| f.source.display.as_str());
+    let run = geometry.shaped(line);
+    let style = run.style.as_ref().expect("inline run style");
+    let family = EscapedAttribute(geometry.family.as_deref().expect("inline stack"));
+    let fill = SvgPaint::from(style.paint).attributes("fill");
+    let (direction, anchor) = if run.bidi_level.is_multiple_of(2) {
+        ("ltr", "start")
+    } else {
+        ("rtl", "end")
+    };
+    let _ = write!(out,
+        "<text x=\"{}\" y=\"{}\" font-family=\"{family}\" font-size=\"{}\"{} font-style=\"{}\" xml:space=\"preserve\" {fill} direction=\"{direction}\" unicode-bidi=\"bidi-override\" text-anchor=\"{anchor}\"",
+        origin.x, origin.y, geometry.font_size, FontWeight(style.weight), style.slant.as_str());
+    if let Some(language) = &style.language {
+        let _ = write!(out, " xml:lang=\"{}\"", EscapedAttribute(language));
+    }
+    if !style.features.is_empty() {
+        let _ = out.write_str(" style=\"font-feature-settings:");
+        for (i, (tag, value)) in style.features.iter().enumerate() {
+            if i > 0 {
+                let _ = out.write_str(",");
+            }
+            let _ = out.write_str("'");
+            // Printable ASCII tags can include CSS and XML delimiters.
+            for byte in tag.bytes() {
+                let _ = write!(out, "\\{byte:x} ");
+            }
+            let _ = write!(out, "' {value}");
+        }
+        let _ = out.write_str("\"");
+    }
+    rotation(out, text);
+    let start = run.source_span.start_byte as usize;
+    let end = run.source_span.end_byte as usize;
+    if let Some(soft) = line.selected_soft_hyphen.filter(|s| {
+        fragment.is_none()
+            && s.start_byte >= run.source_span.start_byte
+            && s.end_byte <= run.source_span.end_byte
+    }) {
+        let _ = writeln!(
+            out,
+            ">{}-{}</text>",
+            EscapedText(&display[start..soft.start_byte as usize]),
+            EscapedText(&display[soft.end_byte as usize..end])
+        );
+    } else {
+        let _ = writeln!(out, ">{}</text>", EscapedText(&display[start..end]));
+    }
+    out.check()
+}
