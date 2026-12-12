@@ -538,7 +538,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         .get("color_label_format")
         .map(NumericFormat::from_style_value)
         .transpose()?
-        .and_then(|format| format.unit_reference().map(str::to_owned));
+        .and_then(|style| style.format.unit_reference().map(str::to_owned));
     Ok(Box::new(move |description| {
         if continuous
             .as_ref()

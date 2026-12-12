@@ -1088,7 +1088,12 @@ or changes limited to block style/layout retain the import.
 #### Numeric presentation and application
 
 Numeric presentation preserves the receiving literal unit and authored
-explanation. Explicit color domains and centers require a compatible literal
+explanation. The shared numeric format's `explanation` uses the same block
+and fragment appearance as other structured text, including matrix formats
+addressed by original variable key. Resolve fragments only against an
+authored explanation, never against generated factor or unit text. Block
+appearance alone can also style an automatic explanation.
+Explicit color domains and centers require a compatible literal
 unit reference; the style engine does not infer conversions from display
 text. An omitted numeric presentation restores the native omitted policy.
 If that policy cannot be represented while retaining an explicit unit or

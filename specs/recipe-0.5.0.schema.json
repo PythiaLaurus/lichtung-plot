@@ -9579,7 +9579,7 @@
           "$ref": "#/$defs/i16"
         },
         "explanation": {
-          "$ref": "#/$defs/TextStyle"
+          "$ref": "#/$defs/ProseStyle"
         },
         "field": {
           "$ref": "#/$defs/Option_NumericField"

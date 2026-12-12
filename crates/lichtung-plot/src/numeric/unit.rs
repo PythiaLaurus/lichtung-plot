@@ -77,16 +77,11 @@ impl NumericExplanation {
         self.0.provided()
     }
 
-    pub(crate) fn appearance_only(&self) -> Self {
-        Self(Arc::new(self.0.appearance_only()))
+    pub(super) fn slot(&self) -> &Text {
+        &self.0
     }
-
-    pub(crate) fn has_authored_content(&self) -> bool {
-        self.get_text().is_some()
-    }
-
-    pub(crate) fn apply_appearance(&mut self, source: &Self) {
-        Arc::make_mut(&mut self.0).apply_appearance(source.0.as_ref().clone());
+    pub(super) fn slot_mut(&mut self) -> &mut Text {
+        Arc::make_mut(&mut self.0)
     }
 
     pub(super) fn replace_callback(&self, current: Option<Text>, incoming: Text) -> Result<Text> {

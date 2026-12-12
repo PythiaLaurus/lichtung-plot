@@ -629,7 +629,7 @@ impl Blueprint {
             read_format(fields, "line_alpha_label_format")?.map(std::sync::Arc::new),
             read_format(fields, "fill_alpha_label_format")?.map(std::sync::Arc::new),
         ];
-        let matrix_tick_formats = matrix_numbers::read(fields.get(matrix_numbers::FIELD), false)?;
+        let matrix_tick_formats = matrix_numbers::read(fields.get(matrix_numbers::FIELD))?;
         let labels_at =
             point_labels::read(fields, path, &domain, binding.as_deref(), requirements)?;
         let additional = extras::read(

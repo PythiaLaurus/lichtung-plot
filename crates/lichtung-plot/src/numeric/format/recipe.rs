@@ -25,6 +25,7 @@ use crate::{
 
 use super::{NumericFormat, NumericPrecision};
 use crate::recipe::schema::{self as grammar, Schema};
+use crate::recipe::style::ProseStyle;
 
 choice!(NumericRadix {Decimal=>"decimal",Binary=>"binary",Octal=>"octal",HexLower=>"hex_lower",HexUpper=>"hex_upper"});
 choice!(NumericRounding {NearestEven=>"nearest_even",NearestAway=>"nearest_away",NearestTowardZero=>"nearest_toward_zero",TowardZero=>"toward_zero",AwayFromZero=>"away_from_zero",Floor=>"floor",Ceiling=>"ceiling"});
@@ -59,6 +60,11 @@ const FORMAT_FIELDS: &[grammar::Field] = &[
     grammar::optional::<NumericExplanation>("explanation"),
 ];
 
+pub(crate) struct NumericFormatStyle {
+    pub(crate) format: NumericFormat,
+    explanation: ProseStyle,
+}
+
 impl NumericFormat {
     pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
         ctx.named("NumericFormat", |ctx| grammar::record(ctx, FORMAT_FIELDS))
@@ -67,30 +73,23 @@ impl NumericFormat {
     pub(crate) fn style_schema(ctx: &mut Schema) -> serde_json::Value {
         ctx.named("NumericFormatStyle", |ctx| {
             let mut shape = grammar::record(ctx, FORMAT_FIELDS);
-            grammar::declare_property(
-                &mut shape,
-                "explanation",
-                crate::recipe::style::text_schema(ctx),
-            );
+            grammar::declare_property(&mut shape, "explanation", ctx.reference::<ProseStyle>());
             shape
         })
     }
 
     pub(crate) fn style_recipe_value(&self, retain_unit_reference: bool) -> Result<Value> {
-        let mut style = self.clone();
-        let units = Arc::make_mut(&mut style.units);
-        if !retain_unit_reference {
-            units.unit = None;
-        }
-        units.explanation = units.explanation.appearance_only();
-        style.recipe_value()
+        let mut fields = self.presentation_fields(retain_unit_reference)?;
+        ProseStyle::insert(&mut fields, "explanation", self.units.explanation.slot())?;
+        Ok(fields.into())
     }
 
-    pub(crate) fn from_style_value(item: &Item) -> Result<Self> {
-        if let Some(explanation) = item.get("explanation") {
-            crate::recipe::style::read_text(explanation)?;
-        }
-        Self::from_recipe_value(item)
+    pub(crate) fn from_style_value(item: &Item) -> Result<NumericFormatStyle> {
+        let fields = grammar::record_fields(item, FORMAT_FIELDS)?;
+        Ok(NumericFormatStyle {
+            explanation: ProseStyle::read(fields, "explanation")?,
+            format: Self::read_policy(fields, NumericExplanation::automatic())?,
+        })
     }
 
     // Literal presentation units are not scientific conversion policies. A
@@ -100,12 +99,16 @@ impl NumericFormat {
     }
 
     pub(crate) fn apply_recipe_style(
-        style: Option<Self>,
+        style: Option<NumericFormatStyle>,
         target: Option<&Self>,
     ) -> Result<Option<Self>> {
-        let Some(mut style) = style else {
+        let Some(NumericFormatStyle {
+            mut format,
+            explanation,
+        }) = style
+        else {
             if target.is_some_and(|format| {
-                format.units.unit.is_some() || format.units.explanation.has_authored_content()
+                format.units.unit.is_some() || format.units.explanation.get_text().is_some()
             }) {
                 return Err(invalid(
                     "omitted numeric format cannot retain the target's explicit unit or explanation",
@@ -113,15 +116,14 @@ impl NumericFormat {
             }
             return Ok(None);
         };
-        let appearance = style.units.explanation.clone();
         let mut units = target.map_or_else(UnitPolicy::default, |value| (*value.units).clone());
-        units.explanation.apply_appearance(&appearance);
-        style.units = Arc::new(units);
-        style.validate()?;
-        Ok(Some(style))
+        explanation.apply(units.explanation.slot_mut(), "explanation")?;
+        format.units = Arc::new(units);
+        format.validate()?;
+        Ok(Some(format))
     }
 
-    pub(crate) fn recipe_value(&self) -> Result<Value> {
+    fn presentation_fields(&self, include_unit: bool) -> Result<InlineTable> {
         if !self.emitter.is_builtin() {
             return Err(invalid(
                 "numeric formatting callback cannot be represented as a recipe",
@@ -150,9 +152,14 @@ impl NumericFormat {
             fields.insert("field", field.encode());
         }
         fields.insert("prefixes", self.prefixes.encode());
-        if let Some(unit) = &self.units.unit {
+        if let Some(unit) = self.units.unit.as_ref().filter(|_| include_unit) {
             fields.insert("unit", unit.encode());
         }
+        Ok(fields)
+    }
+
+    pub(crate) fn recipe_value(&self) -> Result<Value> {
+        let mut fields = self.presentation_fields(true)?;
         if self.units.explanation != NumericExplanation::automatic() {
             if let Some(text) = self.units.explanation.get_text() {
                 text.validate_recipe_text("numeric explanation")?;
@@ -164,6 +171,16 @@ impl NumericFormat {
 
     pub(crate) fn from_recipe_value(item: &Item) -> Result<Self> {
         let fields = grammar::record_fields(item, FORMAT_FIELDS)?;
+        Self::read_policy(
+            fields,
+            field(fields, "explanation", Some(NumericExplanation::automatic()))?,
+        )
+    }
+
+    fn read_policy(
+        fields: &dyn toml_edit::TableLike,
+        explanation: NumericExplanation,
+    ) -> Result<Self> {
         let default = Self::default();
         let multiplier: f64 = field(fields, "multiplier", Some(1.0))?;
         // Restore the complete sibling set at once. For example, switching
@@ -193,7 +210,7 @@ impl NumericFormat {
             prefixes: field(fields, "prefixes", Some(default.prefixes))?,
             units: Arc::new(UnitPolicy {
                 unit: field(fields, "unit", Some(None))?,
-                explanation: field(fields, "explanation", Some(NumericExplanation::automatic()))?,
+                explanation,
             }),
             emitter: default.emitter,
         };

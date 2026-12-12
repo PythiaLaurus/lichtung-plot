@@ -171,6 +171,63 @@ fn style_application_keeps_target_values_prose_units_windows_and_layer_geometry(
 }
 
 #[test]
+fn numeric_style_edits_only_the_receivers_explanation_tree() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{formatting::NumericTarget, TextRun, TextRunStyle, TextSyntax};
+    let ink = TextRunStyle::default().underline(true);
+    let explanation = Text::runs(vec![TextRun::Math("old".into()).style(ink.clone())])
+        .alt_text("previous explanation")
+        .alignment(TextAlignment::End);
+    let plot = Plot::line(series("x", [1., 2., 3.]), series("y", [3., 2., 1.]));
+    let source = plot.clone().x_tick_format(
+        format(1, "old-unit", "").explanation(NumericExplanation::text(explanation)),
+    );
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("numeric.toml");
+    let direct = source.recipe_with_scope(&path, PlotRecipeScope::Style)?;
+    let document = std::fs::read_to_string(&path)?;
+    assert!(
+        !document.contains("previous explanation")
+            && !document.contains("old-unit")
+            && !document.contains("\"old\"")
+    );
+    let xml = "<math><mi>x</mi></math>";
+    let actual = Text::from_markup(xml, TextSyntax::Mathml)?.alt_text("live explanation");
+    let target = plot
+        .clone()
+        .x_tick_format(format(3, "kg", "").explanation(NumericExplanation::text(actual.clone())));
+    let expected = actual
+        .clone()
+        .replace_run([0], actual.parts()[0].clone().style(ink))?
+        .alignment(TextAlignment::End);
+    let policy = format(1, "kg", "").explanation(NumericExplanation::text(expected));
+    for style in [
+        direct,
+        lichtung_plot::recipe::Recipe::read(&path)?,
+        source.get_recipe()?.style()?,
+    ] {
+        let applied = target.clone().apply_style(&style)?;
+        assert_eq!(
+            applied.get_numeric_format(NumericTarget::X_TICK)?,
+            Some(&policy)
+        );
+        let err = plot
+            .clone()
+            .x_tick_format(NumericFormat::default())
+            .apply_style(&style)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            err.contains("axes.x.format")
+                && err.contains("explanation")
+                && err.contains("fragments.math"),
+            "{err}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn fragment_styles_follow_roles_without_transferring_formula_content() -> lichtung_plot::Result<()>
 {
     use lichtung_plot::{

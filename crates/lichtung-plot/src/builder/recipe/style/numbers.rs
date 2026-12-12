@@ -6,6 +6,7 @@ use toml_edit::{InlineTable, Item, TableLike};
 use crate::{
     coordinates::{time::TemporalKind, TickGeneration, TimeTicks},
     kind::Capability,
+    numeric::format::NumericFormatStyle,
     recipe::codec::{field, invalid, table},
     NumericFormat, Result,
 };
@@ -64,7 +65,8 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
                         .map_err(|error| error.with_prefix(&format!("axes.{key}.generation")))?,
                 );
             }
-            capture_format(&mut value, "format", axis.format.as_deref(), false)?;
+            capture_format(&mut value, "format", axis.format.as_deref(), false)
+                .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
         }
         capture_format(
             &mut value,
@@ -74,7 +76,8 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
                 .as_deref()
                 .filter(|format| axis.minor_ticks.show_labels || format.is_declarative()),
             false,
-        )?;
+        )
+        .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
         axis_fields.insert(key, value.into());
     }
     time::capture(source, &mut axis_fields, fields)?;
@@ -138,7 +141,7 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
     Ok(())
 }
 
-fn read_format(fields: &dyn TableLike, key: &str) -> Result<Option<NumericFormat>> {
+fn read_format(fields: &dyn TableLike, key: &str) -> Result<Option<NumericFormatStyle>> {
     fields
         .get(key)
         .map(NumericFormat::from_style_value)
@@ -175,12 +178,12 @@ pub(super) fn schema(ctx: &mut Schema, kind: crate::spec::PlotKind) -> serde_jso
 #[derive(Default)]
 struct NumericAxisStyle {
     generation: TickGeneration,
-    format: Option<NumericFormat>,
-    minor_format: Option<NumericFormat>,
+    format: Option<NumericFormatStyle>,
+    minor_format: Option<NumericFormatStyle>,
 }
 
 enum AxisStyle {
-    Numeric(NumericAxisStyle),
+    Numeric(Box<NumericAxisStyle>),
     Time(TimeTicks),
 }
 
@@ -207,23 +210,25 @@ fn read_axes(item: Option<&Item>, kind: crate::spec::PlotKind) -> Result<[Option
                 continue;
             }
             let fields = grammar::record_fields(item, STYLE_AXIS_FIELDS)?;
-            axes[index] = Some(AxisStyle::Numeric(NumericAxisStyle {
-                format: read_format(fields, "format")?,
-                minor_format: read_format(fields, "minor_format")?,
+            axes[index] = Some(AxisStyle::Numeric(Box::new(NumericAxisStyle {
+                format: read_format(fields, "format")
+                    .map_err(|e| e.with_prefix(&format!("axes.{key}")))?,
+                minor_format: read_format(fields, "minor_format")
+                    .map_err(|e| e.with_prefix(&format!("axes.{key}")))?,
                 generation: fields
                     .get("generation")
                     .map(TickGeneration::from_recipe_value)
                     .transpose()
                     .map_err(|error| error.with_prefix(&format!("axes.{key}.generation")))?
                     .unwrap_or_default(),
-            }));
+            })));
         }
     }
     Ok(axes)
 }
 
 fn apply_format(
-    style: Option<NumericFormat>,
+    style: Option<NumericFormatStyle>,
     target: Option<&NumericFormat>,
     key: &str,
 ) -> Result<Option<NumericFormat>> {
@@ -238,7 +243,7 @@ fn apply_axes(source: &mut PlotDescription, styles: [Option<AxisStyle>; 2]) -> R
                 time::apply(source, index, key, &ticks)?;
                 continue;
             }
-            Some(AxisStyle::Numeric(style)) if numeric_axis(source, index) => style,
+            Some(AxisStyle::Numeric(style)) if numeric_axis(source, index) => *style,
             Some(AxisStyle::Numeric(_)) => {
                 return Err(invalid(format!(
                     "axes.{key}: target has no compatible numeric axis"
@@ -281,7 +286,7 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
         read_format(fields, "fill_alpha_label_format")?,
     ];
     let matrix =
-        super::super::matrix_numbers::read(fields.get(super::super::matrix_numbers::FIELD), true)?;
+        super::super::matrix_numbers::read_style(fields.get(super::super::matrix_numbers::FIELD))?;
     Ok(Box::new(move |description| {
         let overrides = time::prepare_local(description, local)?;
         apply_axes(description, axes)?;
@@ -524,13 +529,15 @@ pub(super) fn project(
                     .get("format")
                     .map(NumericFormat::from_recipe_value)
                     .transpose()?;
-                capture_format(&mut style, "format", format.as_ref(), false)?;
+                capture_format(&mut style, "format", format.as_ref(), false)
+                    .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
             }
             let minor_format = axis
                 .get("minor_format")
                 .map(NumericFormat::from_recipe_value)
                 .transpose()?;
-            capture_format(&mut style, "minor_format", minor_format.as_ref(), false)?;
+            capture_format(&mut style, "minor_format", minor_format.as_ref(), false)
+                .map_err(|e| e.with_prefix(&format!("axes.{key}")))?;
         }
         axis_fields.insert(key, style.into());
     }

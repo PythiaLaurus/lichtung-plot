@@ -9,6 +9,7 @@ use toml_edit::{Array, InlineTable, Item, TableLike, Value};
 use crate::{
     data::RawKey,
     formatting::NumericTarget,
+    numeric::format::NumericFormatStyle,
     recipe::{
         capture::portable_key,
         codec::{array_items, field, invalid},
@@ -38,7 +39,19 @@ pub(super) fn style_schema(ctx: &mut Schema) -> serde_json::Value {
     grammar::array(grammar::record(ctx, STYLE_FIELDS))
 }
 
-pub(super) fn read(item: Option<&Item>, style: bool) -> Result<Vec<(RawKey, NumericFormat)>> {
+pub(super) fn read(item: Option<&Item>) -> Result<Vec<(RawKey, NumericFormat)>> {
+    read_entries(item, FULL_FIELDS, NumericFormat::from_recipe_value)
+}
+
+pub(super) fn read_style(item: Option<&Item>) -> Result<Vec<(RawKey, NumericFormatStyle)>> {
+    read_entries(item, STYLE_FIELDS, NumericFormat::from_style_value)
+}
+
+fn read_entries<T>(
+    item: Option<&Item>,
+    spec: &[grammar::Field],
+    decode: fn(&Item) -> Result<T>,
+) -> Result<Vec<(RawKey, T)>> {
     let Some(item) = item else {
         return Ok(Vec::new());
     };
@@ -47,7 +60,7 @@ pub(super) fn read(item: Option<&Item>, style: bool) -> Result<Vec<(RawKey, Nume
     let entries = array_items(item)?;
     crate::data::source::reserve_source(&mut formats, entries.len())?;
     for (index, entry) in entries.enumerate() {
-        let fields = grammar::record_fields(entry, if style { STYLE_FIELDS } else { FULL_FIELDS })?;
+        let fields = grammar::record_fields(entry, spec)?;
         let variable: RawKey = field(fields, "variable", None)?;
         portable_key(&variable)?;
         if !seen.insert(variable.clone()) {
@@ -58,12 +71,8 @@ pub(super) fn read(item: Option<&Item>, style: bool) -> Result<Vec<(RawKey, Nume
         let format = fields
             .get("format")
             .ok_or_else(|| invalid(format!("{FIELD}[{index}]: missing format")))?;
-        let format = if style {
-            NumericFormat::from_style_value(format)
-        } else {
-            NumericFormat::from_recipe_value(format)
-        }
-        .map_err(|error| error.with_prefix(&format!("{FIELD}[{index}].format")))?;
+        let format = decode(format)
+            .map_err(|error| error.with_prefix(&format!("{FIELD}[{index}].format")))?;
         formats.push((variable, format));
     }
     Ok(formats)
@@ -113,7 +122,7 @@ pub(super) fn capture(
     Ok(())
 }
 
-fn validate(description: &PlotDescription, formats: &[(RawKey, NumericFormat)]) -> Result<()> {
+fn validate<T>(description: &PlotDescription, formats: &[(RawKey, T)]) -> Result<()> {
     for (variable, _) in formats {
         description
             .validate_numeric_target(&NumericTarget::matrix_tick(variable.clone()))
@@ -136,7 +145,7 @@ pub(super) fn install(
 
 pub(super) fn apply_style(
     description: &mut PlotDescription,
-    formats: Vec<(RawKey, NumericFormat)>,
+    formats: Vec<(RawKey, NumericFormatStyle)>,
 ) -> Result<()> {
     validate(description, &formats)?;
     let previous = description.matrix_tick_formats();
@@ -176,7 +185,7 @@ pub(super) fn apply_style(
 }
 
 pub(super) fn project(source: &dyn TableLike, target: &mut InlineTable) -> Result<()> {
-    let formats = read(source.get(FIELD), false)?;
+    let formats = read(source.get(FIELD))?;
     let entries = encode(formats.iter().map(|(key, format)| (key, format)), true)?;
     if !entries.is_empty() {
         target.insert(FIELD, entries.into());
