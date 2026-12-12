@@ -322,6 +322,7 @@ __all__: list[str] = [
     "ColorScales",
     "Text",
     "FormulaBox",
+    "LocalLatex",
     "TextRun",
     "TextRunStyle",
     "TextTarget",
@@ -4170,6 +4171,13 @@ class _ScriptSlot:
         underline: bool | None = ..., strikethrough: bool | None = ...,
         offset: tuple[float, float] | None = ..., language: str | None = ..., features: _Features | None = ...,
     ) -> TextRun: ...
+
+@final
+class LocalLatex:
+    def __new__(
+        cls, *, preamble: str = "", tectonic: _Path | None = None, ghostscript: _Path | None = None,
+    ) -> LocalLatex: ...
+    def math(self, source: str, *, size_px: float) -> FormulaBox: ...
 
 @final
 class FormulaBox:

@@ -14,7 +14,7 @@ from lichtung_plot.output import PixelBuffer
 from lichtung_plot.scales import ScaleChannel, ScaleRef
 from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
 from lichtung_plot.text import (
-    FormulaBox, MathBreaks, MathDirection, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
+    FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
     TextRun, TextRunKind, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import TextPanel
@@ -56,6 +56,16 @@ def declaration_contract() -> None:
     TextRun.plain("x", font_style="upright")  # type: ignore[arg-type]
     Text.runs([formula])  # type: ignore[list-item]
     formula.alt = None  # type: ignore[misc]
+
+
+def local_latex_contract() -> None:
+    from pathlib import Path
+
+    tex = LocalLatex(preamble=r"\usepackage{amsmath}", tectonic=Path("tectonic"), ghostscript=b"gs")
+    assert_type(tex.math("x_i", size_px=16), FormulaBox)
+    assert_type(TextRun.formula(LocalLatex().math("x", size_px=12.5)), TextRun)
+    tex.math("x")  # type: ignore[call-arg]
+    tex.math(b"x", size_px=16)  # type: ignore[arg-type]
 
 
 def formula_box_contract(asset: ImageAsset) -> None:
