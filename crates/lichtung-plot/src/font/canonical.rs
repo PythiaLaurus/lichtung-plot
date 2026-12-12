@@ -3397,11 +3397,29 @@ pub(crate) struct ShapingContext<'a> {
     pub(crate) post: &'a str,
     pub(crate) language: Option<&'a str>,
     pub(crate) features: &'a [(String, u32)],
+    /// Omit only the shaper's invisible output placeholders, after GSUB/GPOS.
+    pub(crate) omit_invisible_glyphs: bool,
     /// Run-local source byte of a selected U+00AD, rendered as U+002D.
     pub(crate) soft_hyphen: Option<usize>,
 }
 
 impl ShapingContext<'_> {
+    fn buffer_flags(self) -> rustybuzz::BufferFlags {
+        let mut flags = rustybuzz::BufferFlags::empty();
+        if self.pre.is_empty() {
+            flags |= rustybuzz::BufferFlags::BEGINNING_OF_TEXT;
+        }
+        if self.post.is_empty() {
+            flags |= rustybuzz::BufferFlags::END_OF_TEXT;
+        }
+        if self.omit_invisible_glyphs {
+            // The shaper knows which controls were consumed by substitutions.
+            // Neither a space glyph ID nor a zero advance identifies a placeholder.
+            flags |= rustybuzz::BufferFlags::REMOVE_DEFAULT_IGNORABLES;
+        }
+        flags
+    }
+
     /// Each instruction covers the entire shaped item. Preserve declaration
     /// order, including repeated tags, for rustybuzz's override semantics.
     fn open_type_features(
@@ -3474,14 +3492,7 @@ fn shape_retained_run(
     }
     buffer.set_pre_context(context.pre);
     buffer.set_post_context(context.post);
-    let mut flags = rustybuzz::BufferFlags::empty();
-    if context.pre.is_empty() {
-        flags |= rustybuzz::BufferFlags::BEGINNING_OF_TEXT;
-    }
-    if context.post.is_empty() {
-        flags |= rustybuzz::BufferFlags::END_OF_TEXT;
-    }
-    buffer.set_flags(flags);
+    buffer.set_flags(context.buffer_flags());
     buffer.set_direction(direction.into());
     buffer.set_script(script);
     buffer.set_language(

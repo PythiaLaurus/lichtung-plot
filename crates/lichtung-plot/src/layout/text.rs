@@ -1919,7 +1919,7 @@ fn prepare_line<'a>(
                 group,
                 direction,
                 styles,
-                selected_soft_hyphen,
+                ShapeTarget::Prose(selected_soft_hyphen),
             )?;
             #[cfg(test)]
             TEXT_WORK.with(|work| {
@@ -2006,6 +2006,12 @@ fn prepare_line<'a>(
     })
 }
 
+#[derive(Clone, Copy)]
+enum ShapeTarget {
+    Prose(Option<TextSourceSpan>),
+    Math,
+}
+
 fn shape_group(
     environment: &PreparedFontEnvironment,
     source: &str,
@@ -2013,8 +2019,12 @@ fn shape_group(
     group: ItemGroup,
     direction: ShapingDirection,
     styles: Option<&inline::Styles>,
-    selected_soft_hyphen: Option<TextSourceSpan>,
+    target: ShapeTarget,
 ) -> Result<CanonicalShapedRun, TextPlanError> {
+    let selected_soft_hyphen = match target {
+        ShapeTarget::Prose(soft) => soft,
+        ShapeTarget::Math => None,
+    };
     let text = &source[group.span.range()];
     let style = styles.map(|s| s.style(group.span.start_byte as usize));
     Ok(environment.shape_run_with_context(
@@ -2023,6 +2033,7 @@ fn shape_group(
         direction,
         rustybuzz_script(group.script)?,
         canonical::ShapingContext {
+            omit_invisible_glyphs: matches!(target, ShapeTarget::Math),
             language: style.and_then(|s| s.language.as_ref().map(|lang| lang.as_str())),
             features: style.map_or(&[], |s| s.features.as_slice()),
             pre: &source[line_span.start_byte as usize..group.span.start_byte as usize],

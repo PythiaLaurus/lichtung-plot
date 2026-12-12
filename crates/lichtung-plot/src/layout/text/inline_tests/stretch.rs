@@ -109,6 +109,85 @@ fn math_tables(target: u16, minimum: u16, extender: u16) -> Vec<([u8; 4], Vec<u8
 }
 
 #[test]
+fn invisible_output_is_not_inferred_from_glyph_id_advance_or_cluster() -> Result<()> {
+    let mut tables = math_tables(1200, 100, 6);
+    for (tag, data) in &mut tables {
+        match &*tag {
+            b"cmap" => {
+                // Both space and visible '3' map to the same zero-advance,
+                // empty glyph. '1' + VS1 selects glyph 4 via cmap format 14.
+                *data = words(&[0, 2, 3, 10, 0, 20, 0, 5, 0, 72]);
+                data.extend(words(&[12, 0, 0, 52, 0, 0, 0, 3]));
+                for (scalar, glyph) in [(32, 3), (49, 1), (51, 3)] {
+                    data.extend(words(&[0, scalar, 0, scalar, 0, glyph]));
+                }
+                data.extend(words(&[14, 0, 30, 0, 1]));
+                data.extend([0, 0xfe, 0]);
+                data.extend(words(&[0, 0, 0, 21, 0, 1]));
+                data.extend([0, 0, 49, 0, 4]);
+            }
+            b"loca" => data[8..10].copy_from_slice(&34u16.to_be_bytes()),
+            b"hmtx" => data[12..14].fill(0),
+            _ => {}
+        }
+    }
+    let env = PreparedFontEnvironment::synthetic_shaping_fonts(vec![shaping_tests::sfnt(tables)]);
+    let plan = |s: &str| selected(&Text::math(s), env.clone(), "Math");
+    for (source, gid) in [
+        ("1\u{fe00}", 4),
+        ("1\u{fe0f}", 1),
+        ("1\u{200d}", 1),
+        ("1\u{200c}", 1),
+        ("1\u{034f}", 1),
+    ] {
+        let frozen = plan(source)?.freeze_selected();
+        let fragment = &frozen.lines[0].objects[0].runs[0];
+        assert_eq!(fragment.source.display, source);
+        assert_eq!(fragment.source.atoms.len(), 2);
+        assert_eq!(fragment.run.glyphs.len(), 1);
+        assert_eq!(fragment.run.glyphs[0].glyph_id, gid);
+    }
+    for source in ["3", "3\u{200d}", "\u{200c}3", "1\u{034f}3"] {
+        let error = plan(source).unwrap_err().to_string();
+        assert!(
+            error.contains("math glyph 3") && error.contains("no outline"),
+            "{source:?}: {error}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires installed Cambria Math and DejaVu Math TeX Gyre"]
+fn installed_math_controls_retain_source_and_visible_glyphs() -> Result<()> {
+    let env = PreparedFontEnvironment::discover_system()?;
+    for family in ["Cambria Math", "DejaVu Math TeX Gyre"] {
+        for (source, count) in [
+            ("∅\u{fe00}", 1),
+            ("0\u{fe00}", 1),
+            ("1\u{200d}2", 2),
+            ("1\u{200c}2", 2),
+            ("1\u{fe0f}2", 2),
+            ("1\u{034f}2", 2),
+            ("A\u{200d}V", 2),
+        ] {
+            let text = Text::math(source);
+            let plan = selected(&text, env.clone(), family)?.freeze_selected();
+            assert_eq!(plan.original_source(), source);
+            let runs = &plan.lines[0].objects[0].runs;
+            assert_eq!(
+                runs.iter().map(|r| r.run.glyphs.len()).sum::<usize>(),
+                count,
+                "{family}: {source:?}"
+            );
+            assert!(runs.iter().all(|r| r.source.declaration == text.parts()[0]
+                && r.run.glyphs.iter().all(|g| g.ink_quanta.is_some())));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn directional_fixed_records_and_assembly_are_selected_from_the_same_face() -> Result<()> {
     let env = controlled(1200, 100, 6);
     for (text, gid) in [

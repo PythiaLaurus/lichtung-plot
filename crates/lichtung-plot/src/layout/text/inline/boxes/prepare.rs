@@ -254,7 +254,7 @@ impl Builder<'_> {
             let root = Arc::new(parent);
             let styles = Styles::new(root.clone(), spans, &source.display)?;
             let at = self.alloc(reference, root, level, false)?;
-            self.paragraph(at, source, &styles, false)?;
+            self.paragraph(at, source, &styles, text::ShapeTarget::Prose(None))?;
             Ok(at)
         };
         let base = child(run.get_base().expect("script base"), inherited)?;
@@ -619,6 +619,7 @@ impl Builder<'_> {
         let mut spans = Vec::new();
         let parent = self.program.nodes[at].style.clone();
         let mut prose = false;
+        let mut base_style: Option<Arc<Style>> = None;
         for &id in items {
             crate::operation::check()?;
             let Kind::Atom { text, class } = &tree.nodes[id].kind else {
@@ -627,13 +628,12 @@ impl Builder<'_> {
                 continue;
             };
             prose = *class == Class::Text;
-            let mut base_style: Option<Arc<Style>> = None;
             for (byte, c) in text.char_indices() {
                 crate::operation::check()?;
-                let (c, style) = if let Some(base) = base_style
-                    .as_ref()
-                    .filter(|_| c.general_category_group() == GeneralCategoryGroup::Mark)
-                {
+                let (c, style) = if let Some(base) = base_style.as_ref().filter(|_| {
+                    c.general_category_group() == GeneralCategoryGroup::Mark
+                        || crate::text::is_nonpainting_control(c)
+                }) {
                     (c, base.clone())
                 } else {
                     let (c, style) = alphabet::select(self.env, &parent, *class, ctx.alphabet, c)?;
@@ -651,7 +651,16 @@ impl Builder<'_> {
             }
         }
         let styles = Styles::new(parent, spans, &source.display)?;
-        self.paragraph(at, source, &styles, !prose)
+        self.paragraph(
+            at,
+            source,
+            &styles,
+            if prose {
+                text::ShapeTarget::Prose(None)
+            } else {
+                text::ShapeTarget::Math
+            },
+        )
     }
 
     fn paragraph(
@@ -659,7 +668,7 @@ impl Builder<'_> {
         at: usize,
         mut source: Source,
         styles: &Styles,
-        ltr: bool,
+        target: text::ShapeTarget,
     ) -> Result<()> {
         let value = &source.display;
         if value
@@ -684,10 +693,8 @@ impl Builder<'_> {
                 Op::Empty(self.env.face_metrics(pairs.at(Some(styles), 0).primary)?);
             return Ok(());
         }
-        let bidi = text::ParagraphBidiData::from(ParagraphBidiInfo::new(
-            value,
-            ltr.then(unicode_bidi::Level::ltr),
-        ));
+        let base = matches!(target, text::ShapeTarget::Math).then(unicode_bidi::Level::ltr);
+        let bidi = text::ParagraphBidiData::from(ParagraphBidiInfo::new(value, base));
         let (items, _) = text::selected_paragraph_items(&pairs, value, 0, Some(styles))?;
         source.pairs =
             crate::data::source::collect_source(pairs.pairs.into_iter().map(|p| Ok(p.provenance)))?;
@@ -718,9 +725,16 @@ impl Builder<'_> {
                     push(&mut row, index)?;
                     continue;
                 }
-                let shaped =
-                    text::shape_group(self.env, value, span, group, direction, Some(styles), None)?;
-                if ltr {
+                let shaped = text::shape_group(
+                    self.env,
+                    value,
+                    span,
+                    group,
+                    direction,
+                    Some(styles),
+                    target,
+                )?;
+                if matches!(target, text::ShapeTarget::Math) {
                     verify_math_glyphs(
                         self.env,
                         &shaped,
@@ -925,25 +939,40 @@ fn verify_math_glyphs(
             )
             .into());
         }
-        for glyph in &shaped.glyphs {
+        // Invisible placeholders have been removed by the shaper. A leading
+        // control can now share a cluster with the following visible glyph.
+        // Check the complete source interval once per cluster in logical order.
+        let mut clusters = shaped.glyphs.chunk_by(|a, b| a.cluster == b.cluster);
+        let mut next = || match shaped.direction {
+            ShapingDirection::LeftToRight => clusters.next(),
+            ShapingDirection::RightToLeft => clusters.next_back(),
+        };
+        let mut current = next();
+        while let Some(glyphs) = current {
             crate::operation::check()?;
-            let visible = value[glyph.cluster as usize..]
+            current = next();
+            let end = current.map_or(value.len(), |g| g[0].cluster as usize);
+            if !value[glyphs[0].cluster as usize..end]
                 .chars()
-                .next()
-                .is_some_and(|c| !c.is_whitespace() && !crate::text::is_nonpainting_control(c));
-            if visible
-                && face
+                .any(|c| !c.is_whitespace() && !crate::text::is_nonpainting_control(c))
+            {
+                continue;
+            }
+            for glyph in glyphs {
+                crate::operation::check()?;
+                if face
                     .outline_glyph(ttf_parser::GlyphId(glyph.glyph_id), &mut Outline)
                     .is_none()
-            {
-                return Err(Error::Render(
-                    format!(
-                        "math glyph {} for {value:?} has no outline in {:?}",
-                        glyph.glyph_id, shaped.identity
+                {
+                    return Err(Error::Render(
+                        format!(
+                            "math glyph {} for {value:?} has no outline in {:?}",
+                            glyph.glyph_id, shaped.identity
+                        )
+                        .into(),
                     )
-                    .into(),
-                )
-                .into());
+                    .into());
+                }
             }
         }
         Ok(())
