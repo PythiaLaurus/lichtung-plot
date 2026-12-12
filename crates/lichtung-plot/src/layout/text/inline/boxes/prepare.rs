@@ -9,11 +9,11 @@ use super::{
 };
 use super::{
     stretch::{Outline, Role},
-    Accent, Symbol,
+    Accent, GridPlan, Symbol,
 };
 use crate::data::source::{reserve_source, reserve_source_string};
 use crate::font::canonical::{self, ShapingDirection};
-use crate::text::math::Pair;
+use crate::text::math::{Environment, Pair};
 use std::sync::Arc;
 use unicode_bidi::ParagraphBidiInfo;
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
@@ -35,6 +35,22 @@ struct Context {
     level: Level,
     cramped: bool,
     alphabet: Option<Alphabet>,
+}
+
+// Compact stacks establish script style, including in an operator limit:
+// they must not apply the script scale twice. Preserve a smaller context.
+fn grid_level(environment: Environment, level: Level, raw_lines: bool) -> Level {
+    use Environment::{
+        Aligned, AlignedAt, Array, Cases, Display, Gathered, Matrix, SmallMatrix, Split, Substack,
+    };
+    if matches!(level, Level::Script | Level::ScriptScript) || raw_lines {
+        return level;
+    }
+    match environment {
+        Matrix | Array | Cases => Level::Inline,
+        Aligned | AlignedAt | Gathered | Split | Display => Level::Display,
+        SmallMatrix | Substack => Level::Script,
+    }
 }
 
 impl Context {
@@ -222,9 +238,19 @@ impl Builder<'_> {
         while let Some((at, id, mut ctx)) = work.pop() {
             crate::operation::check()?;
             let kind = &tree.nodes[id].kind;
-            if let Kind::Fraction { options, .. } = kind {
-                ctx.level = options.level.unwrap_or(ctx.level);
-            }
+            let ends = match kind {
+                Kind::Fraction { options, .. } => {
+                    ctx.level = options.level.unwrap_or(ctx.level);
+                    (options.left, options.right)
+                }
+                Kind::Grid(grid) => {
+                    // Only a top-level explicit row break makes the grid
+                    // itself the root (named environments live in a row).
+                    ctx.level = grid_level(grid.environment, ctx.level, id == tree.root);
+                    (grid.left, grid.right)
+                }
+                _ => (None, None),
+            };
             let style = self.scaled(parent, reference, ctx.level)?;
             let node = &mut self.program.nodes[at];
             node.level = ctx.level;
@@ -252,20 +278,29 @@ impl Builder<'_> {
                 }
                 continue;
             }
-            let inner = if let Kind::Fraction { options, .. } = kind {
-                if options.left.is_some() || options.right.is_some() {
-                    let fraction = self.alloc(reference, style, ctx.level, ctx.cramped)?;
-                    self.program.nodes[at].op =
-                        self.fence(at, run, id, fraction, options.left, options.right)?;
-                    fraction
-                } else {
-                    at
-                }
-            } else {
+            let inner = if ends == (None, None) {
                 at
+            } else {
+                let body = self.alloc(reference, style.clone(), ctx.level, ctx.cramped)?;
+                self.program.nodes[at].op = self.fence(at, run, id, body, ends.0, ends.1)?;
+                body
             };
-            self.program.nodes[inner].op =
-                self.expression_node(inner, id, ctx, &expression, &mut work)?;
+            self.program.nodes[inner].op = if let Kind::Grid(grid) = kind {
+                // All roots precede their descendants. No padding through
+                // grid.columns: alignedat may declare enormous unused tails.
+                let start = self.program.nodes.len();
+                for &cell in grid.rows.iter().flatten() {
+                    let child = self.alloc(reference, style.clone(), ctx.level, ctx.cramped)?;
+                    push(&mut work, (child, cell, ctx))?;
+                }
+                Op::Grid(GridPlan {
+                    run: run.clone(),
+                    node: id,
+                    cells: start..self.program.nodes.len(),
+                })
+            } else {
+                self.expression_node(inner, id, ctx, &expression, &mut work)?
+            };
         }
         Ok(())
     }
@@ -819,6 +854,11 @@ fn paint_order(nodes: &[Node]) -> Result<Vec<usize>> {
         crate::operation::check()?;
         order.push(index);
         match &nodes[index].op {
+            Op::Grid(plan) => {
+                for child in plan.cells.clone().rev() {
+                    push(&mut pending, child)?;
+                }
+            }
             Op::Row(items) => {
                 reserve_source(&mut pending, items.len())?;
                 pending.extend(items.iter().rev().copied());

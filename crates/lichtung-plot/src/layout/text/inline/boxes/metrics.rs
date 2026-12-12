@@ -32,6 +32,7 @@ macro_rules! constants {
     }
 }
 constants!(
+    math_leading,
     radical_rule_thickness,
     radical_vertical_gap,
     radical_display_style_vertical_gap,
@@ -124,6 +125,11 @@ impl Reference {
 
     pub fn error(&self, what: &str) -> TextPlanError {
         Error::Render(format!("math {what} for reference face {:?}", self.face).into()).into()
+    }
+
+    pub fn default_rule(&self, scale: FontScale<'_>, what: &str) -> Result<Q> {
+        let thickness = self.thickness.ok_or_else(|| self.error(what))?;
+        text::scale_design(i64::from(thickness), scale, self.upem)
     }
 
     pub fn dimension(

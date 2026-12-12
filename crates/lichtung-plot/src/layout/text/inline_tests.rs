@@ -1,5 +1,6 @@
 //! Semantic checks on real shaping, plus the public operation boundary.
 
+mod grid;
 mod stretch;
 
 use super::*;
@@ -429,15 +430,10 @@ fn standalone_math_and_imported_content_share_metrics() -> Result<()> {
     assert!(
         measured.lines()[0].advance() < Text::new(native.as_str()).measure()?.lines()[0].advance()
     );
-    for source in [r"x\allowbreak y", r"\begin{matrix}x\end{matrix}"] {
-        let result = Text::math(source)
-            .layout(TextLayout::default().overflow(TextOverflow::hide()))
-            .measure();
-        assert!(
-            matches!(result, Err(Error::Data(_))),
-            "{source}: {result:?}"
-        );
-    }
+    let result = Text::math(r"x\allowbreak y")
+        .layout(TextLayout::default().overflow(TextOverflow::hide()))
+        .measure();
+    assert!(matches!(result, Err(Error::Data(_))));
     Ok(())
 }
 

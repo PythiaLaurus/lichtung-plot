@@ -7,7 +7,7 @@ use super::{
 };
 
 impl Reference {
-    fn axis_at(&self, scale: FontScale<'_>) -> Result<i64> {
+    pub(super) fn axis_at(&self, scale: FontScale<'_>) -> Result<i64> {
         text::scale_design(1, scale, self.upem)?
             .multiply(self.axis.as_ref().ok_or_else(|| {
                 self.error("delimiter or operator requires a math axis or x-height")
@@ -36,7 +36,12 @@ impl Reference {
         Ok(value)
     }
 
-    fn gap(&self, scale: FontScale<'_>, field: fn(&Values) -> i16, fallback: i64) -> Result<i128> {
+    pub(super) fn gap(
+        &self,
+        scale: FontScale<'_>,
+        field: fn(&Values) -> i16,
+        fallback: i64,
+    ) -> Result<i128> {
         let value = if let Some(values) = &self.values {
             text::scale_design(i64::from(field(values)), scale, self.upem)?
                 .ceil_i64("minimum math clearance")?
@@ -217,6 +222,7 @@ impl Layout<'_> {
         if !right.greater(&left) {
             let font = &self.program.references[self.program.nodes[at].reference];
             return Err(font.error(match self.program.nodes[at].op {
+                Op::Grid(_) => "array separator requires positive rule width",
                 Op::Fraction { .. } => "fraction requires positive rule width",
                 Op::Radical { .. } => "radical requires positive rule width",
                 _ => "overbar or underbar requires positive rule width",
@@ -227,13 +233,15 @@ impl Layout<'_> {
             left.floor_i64("rule left")?,
             right.ceil_i64("rule right")?,
         );
-        self.slots[at].rule = Some(Box::new(Stroke {
-            left,
-            right,
-            bottom: narrow(bottom)?,
-            top: narrow(top)?,
-        }));
-        Ok(())
+        super::push(
+            &mut self.slots[at].rules,
+            Stroke {
+                left,
+                right,
+                bottom: narrow(bottom)?,
+                top: narrow(top)?,
+            },
+        )
     }
 
     pub(super) fn radical(

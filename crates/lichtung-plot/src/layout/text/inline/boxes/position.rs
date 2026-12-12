@@ -13,6 +13,7 @@ use super::{
 };
 use crate::data::source::reserve_source;
 mod constructs;
+mod grid;
 
 #[derive(Clone)]
 struct Size {
@@ -51,7 +52,7 @@ struct Slot {
     x: Q,
     y: i64,
     hidden: bool,
-    rule: Option<Box<Stroke>>,
+    rules: Vec<Stroke>,
     selection: Option<Selection>,
     adjust: i64,
     ink_x: Option<(i64, i64)>,
@@ -103,7 +104,7 @@ impl Program {
             x: Q::ZERO,
             y: 0,
             hidden: false,
-            rule: None,
+            rules: Vec::new(),
             selection: None,
             adjust: 0,
             ink_x: None,
@@ -125,6 +126,59 @@ impl Program {
 }
 
 impl Placed {
+    fn paint_rules(
+        &mut self,
+        node: &super::Node,
+        slot: &Slot,
+        reference: &Reference,
+    ) -> Result<()> {
+        if slot.rules.is_empty() {
+            return Ok(());
+        }
+        let (run, id) = match &node.op {
+            Op::Grid(plan) => (&plan.run, plan.node),
+            Op::Fraction { run, node, .. }
+            | Op::Accent { run, node, .. }
+            | Op::Radical { run, node, .. } => (run, *node),
+            _ => unreachable!("rule owner"),
+        };
+        for rule in &slot.rules {
+            crate::operation::check()?;
+            let left = add(&slot.x, &rule.left)?.nearest_even_i64("math rule left")?;
+            let right = if matches!(node.op, Op::Grid(_)) {
+                // Quantize the separator origin once. At a half-quantum
+                // tie, rounding both edges could change its thickness.
+                let width = sub(&rule.right, &rule.left)?.nearest_even_i64("array rule width")?;
+                narrow(i128::from(left) + i128::from(width))?
+            } else {
+                add(&slot.x, &rule.right)?.nearest_even_i64("math rule right")?
+            };
+            let bounds = TextInkBounds {
+                left,
+                right,
+                top: narrow(i128::from(slot.y) + i128::from(rule.top))?,
+                bottom: narrow(i128::from(slot.y) + i128::from(rule.bottom))?,
+            };
+            if bounds.right <= bounds.left || bounds.top <= bounds.bottom {
+                return Err(reference.error("rule has no representable width or height"));
+            }
+            self.include(bounds);
+            push(
+                &mut self.rules,
+                Rule {
+                    before_run: self.runs.len(),
+                    formula: run.clone(),
+                    node: id,
+                    face: reference.face,
+                    paint: node.style.paint,
+                    bounds,
+                },
+            )?;
+        }
+
+        Ok(())
+    }
+
     fn fragment(&mut self, fragment: Fragment) -> Result<()> {
         if let Some(bounds) = fragment.run.ink_quanta {
             self.include(bounds);
@@ -205,6 +259,7 @@ impl Layout<'_> {
                 size.descent -= i128::from(rise);
             }
             Op::Row(items) => return self.row(at, items),
+            Op::Grid(plan) => return self.grid(at, plan),
             Op::Stretch(symbol) if symbol.role == Role::Operator => return self.operator(at),
             Op::Stretch(_) => {} // target is supplied by the enclosing construct
             Op::Fence { body, ends } => return self.fence(at, *body, *ends),
@@ -283,6 +338,7 @@ impl Layout<'_> {
             ink: None,
             runs: Vec::new(),
             rules: Vec::new(),
+            grids: Vec::new(),
         };
         self.slots[0].x = x.clone();
         self.slots[0].y = y.nearest_even_i64("math baseline")?;
@@ -290,7 +346,7 @@ impl Layout<'_> {
             crate::operation::check()?;
             let node = &self.program.nodes[index];
             let (prefix, current) = self.slots.split_at_mut(index);
-            let slot = &mut current[0];
+            let (slot, children) = current.split_first_mut().expect("program node");
             if index > 0 {
                 let parent = &prefix[slot.parent];
                 slot.hidden |= parent.hidden;
@@ -300,36 +356,13 @@ impl Layout<'_> {
             if slot.hidden {
                 continue;
             }
-            if let Some(rule) = &slot.rule {
-                let (run, id) = match &node.op {
-                    Op::Fraction { run, node, .. }
-                    | Op::Accent { run, node, .. }
-                    | Op::Radical { run, node, .. } => (run, *node),
-                    _ => unreachable!("rule owner"),
-                };
-                let reference = &self.program.references[node.reference];
-                let bounds = TextInkBounds {
-                    left: add(&slot.x, &rule.left)?.nearest_even_i64("math rule left")?,
-                    right: add(&slot.x, &rule.right)?.nearest_even_i64("math rule right")?,
-                    top: narrow(i128::from(slot.y) + i128::from(rule.top))?,
-                    bottom: narrow(i128::from(slot.y) + i128::from(rule.bottom))?,
-                };
-                if bounds.right <= bounds.left || bounds.top <= bounds.bottom {
-                    return Err(reference.error("rule has no representable width or height"));
-                }
-                placed.include(bounds);
+            if let Op::Grid(plan) = &node.op {
                 push(
-                    &mut placed.rules,
-                    Rule {
-                        before_run: placed.runs.len(),
-                        formula: run.clone(),
-                        node: id,
-                        face: reference.face,
-                        paint: node.style.paint,
-                        bounds,
-                    },
+                    &mut placed.grids,
+                    plan.placement(slot, children, index, placed.rules.len())?,
                 )?;
             }
+            placed.paint_rules(node, slot, &self.program.references[node.reference])?;
             match &node.op {
                 Op::Glyphs(glyphs) => {
                     let run = glyphs
@@ -388,12 +421,9 @@ impl Layout<'_> {
         };
         let thickness = match rule {
             Some(value) => length(value, scale)?,
-            None => text::scale_design(
-                i64::from(reference.thickness.ok_or_else(|| {
-                    reference.error("fraction rule requires positive MATH or underline thickness")
-                })?),
+            None => reference.default_rule(
                 scale,
-                reference.upem,
+                "fraction rule requires positive MATH or underline thickness",
             )?,
         };
         let (up, down) = if rule.is_some() && !thickness.greater(&Q::ZERO) {

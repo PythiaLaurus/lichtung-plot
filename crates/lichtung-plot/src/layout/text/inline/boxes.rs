@@ -9,7 +9,7 @@ use super::super::{
 use super::{canonical, Style, TextPlanError, Q};
 use crate::data::source::reserve_source;
 use crate::text::{
-    math::{Alphabet, Class, Formula, Id, Kind, Length, Limits, Overlay},
+    math::{Alphabet, Class, Formula, Grid, Id, Kind, Length, Limits, Overlay},
     FontStyle, MathStyle as Level, TextWeight,
 };
 use crate::{Error, TextRun};
@@ -27,7 +27,12 @@ use stretch::Symbol;
 type Result<T> = std::result::Result<T, TextPlanError>;
 
 fn push<T>(items: &mut Vec<T>, item: T) -> Result<()> {
-    reserve_source(items, 1)?;
+    crate::operation::check()?;
+    // The number of authored cells and descendants grows independently of
+    // the declared column count. Grow the flat work queues geometrically.
+    items
+        .try_reserve(1)
+        .map_err(|_| TextPlanError::Allocation("math box storage"))?;
     items.push(item);
     Ok(())
 }
@@ -65,14 +70,12 @@ pub(super) fn validate(run: &TextRun) -> crate::Result<()> {
         };
         for node in &leaf.formula()?.nodes {
             crate::operation::check()?;
-            let feature = match &node.kind {
-                Kind::Grid(_) => "grid or explicit lines",
-                Kind::AllowBreak => "explicit break",
-                _ => continue,
-            };
+            if !matches!(node.kind, Kind::AllowBreak) {
+                continue;
+            }
             return Err(Error::Data(
                 format!(
-                    "math {feature} at bytes {:?} is not supported by box layout",
+                    "math explicit break at bytes {:?} is not supported by box layout",
                     node.span
                 )
                 .into(),
@@ -147,6 +150,26 @@ pub(crate) struct Placed {
     pub(crate) ink: Option<TextInkBounds>,
     pub(crate) runs: Vec<Fragment>,
     pub(crate) rules: Vec<Rule>,
+    pub(crate) grids: Vec<PlacedGrid>,
+}
+
+/// Sparse, in authored order. A present empty cell has a position even
+/// when it paints nothing. Implicit tail cells have no source node.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PlacedGrid {
+    pub(crate) formula: TextRun,
+    pub(crate) node: Id,
+    /// Start of this grid's separators in Placed::rules, in spec order.
+    pub(crate) first_rule: usize,
+    pub(crate) rows: Vec<Vec<PlacedCell>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PlacedCell {
+    pub(crate) node: Id,
+    pub(crate) x: i64,
+    pub(crate) baseline: i64,
+    pub(crate) advance: i64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -192,7 +215,27 @@ struct Node {
     cramped: bool,
 }
 
+struct GridPlan {
+    run: TextRun,
+    node: Id,
+    /// Contiguous program roots for just the authored cells, row-major.
+    cells: std::ops::Range<usize>,
+}
+
+impl GridPlan {
+    fn source(&self) -> Result<&Grid> {
+        let TextRun::Math(leaf) = &self.run else {
+            unreachable!("formula grid")
+        };
+        let Kind::Grid(grid) = &leaf.formula()?.nodes[self.node].kind else {
+            unreachable!("grid source")
+        };
+        Ok(grid)
+    }
+}
+
 enum Op {
+    Grid(GridPlan),
     Row(Vec<usize>),
     Space(Length),
     Glyphs(Box<Glyphs>),

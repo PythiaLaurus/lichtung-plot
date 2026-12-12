@@ -8,11 +8,11 @@ fn words(values: &[u16]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_be_bytes()).collect()
 }
 
-fn controlled(target: u16, minimum: u16, extender: u16) -> PreparedFontEnvironment {
+pub(super) fn controlled(target: u16, minimum: u16, extender: u16) -> PreparedFontEnvironment {
     let bytes = canonical::tests::build_test_font_with_coverage(
         "Math",
         &[
-            '(', ')', '-', '1', '2', '3', '[', ']', 'x', '|', '∑', '√', '⏞', '⏟',
+            '(', ')', '-', '1', '2', '3', '=', '[', ']', 'x', '|', '∑', '√', '⏞', '⏟',
         ],
     );
     let raw = ttf_parser::RawFace::parse(&bytes, 0).unwrap();
@@ -65,7 +65,8 @@ fn controlled(target: u16, minimum: u16, extender: u16) -> PreparedFontEnvironme
     let mut math = words(&[1, 0, 10, 0, 224, 70, 50, 0, target]);
     math.resize(224, 0);
     for (field, val) in [
-        (5, 250u16),
+        (4, 100u16),
+        (5, 250),
         (38, 50),
         (43, 100),
         (44, 50),
