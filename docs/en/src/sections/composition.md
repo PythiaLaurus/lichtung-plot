@@ -409,3 +409,42 @@ Heatmap notes match by the original key of a fully missing row, even if
 the notes are declared in a different order. Waterfall names match by
 `base` and `terminal`. Set both names on the receiver with `total_labels`;
 inline styling of a name stops before the formatted number.
+
+### Style a native note and a whole-label edit
+
+The underline goes to `v` in the named layer and to `k` in the existing
+display edit. The note stays at `(1.6, 3.5)`. Clearing the display edit
+reveals `east` at the first point; the second keeps its own edit, `peak`.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.elements import ElementRole, LayerSlot
+from lichtung_plot.text import TextRun
+
+def chart(rows, label, note, x):
+    plot = lp.scatter(x=[1, 2], y=[4, 3]).labels_at(rows)
+    plot.add(lp.Element.text(note).at((x, 3.5), transform="data"), name="note")
+    root = plot.element_ref(LayerSlot.PRIMARY)
+    ref = plot.element_ref(parent=root, role=ElementRole.DATA_LABEL)
+    plot.edit_elements(ref, text=label)
+    return plot, ref
+
+accent = lp.Text.runs([TextRun.math("x", underline=True)])
+model, _ = chart(["A", "B"], accent, accent, 1.2)
+plot, ref = chart(["east", "west"], lp.Text.math("k"), lp.Text.math("v"), 1.6)
+plot.edit_elements(ref.row_slot(1), text="peak")
+plot.apply_style(model.get_recipe(scope="style"))
+assert plot.element_properties(ref).text.parts[0].style.underline
+plot.edit_elements(ref, text=None)
+assert plot.element_properties(ref.row_slot(1)).text == lp.Text("peak")
+```
+
+Native text matches by layer name (slot if unnamed) and declaration path,
+including group indices and a marker’s `symbol`. Replacing required text
+updates the declaration. You can clear a separate `font_size` to reveal
+the block size, but you cannot clear the required text itself.
+
+A whole-label style needs a whole-label edit on the receiver. A column
+or a single edited row cannot supply it. Full recipes retain data-direction
+endpoints. Style keeps the receiver’s directions, including a Line point
+layer’s `label_text_layout` when a new `label_layout` would mask it.

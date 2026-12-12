@@ -355,3 +355,39 @@ assert note.visible_bounds is not None
 热图按整行缺失的原始行键匹配标注，声明顺序可以不同。瀑布图按 `base` 和
 `terminal` 分别匹配总计名称。接收图需用 `total_labels` 设置这两个名称；
 名称的行内样式不延伸到后面的格式化数值。
+
+### 复用原生标注和整层标签编辑的外观
+
+命名层中的 `v` 和整层显示文字 `k` 都获得下划线。标注仍在 `(1.6, 3.5)`。
+清除整层文字编辑后，第一个点重新显示 `east`，第二个点保留自己的编辑 `peak`。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.elements import ElementRole, LayerSlot
+from lichtung_plot.text import TextRun
+
+def chart(rows, label, note, x):
+    plot = lp.scatter(x=[1, 2], y=[4, 3]).labels_at(rows)
+    plot.add(lp.Element.text(note).at((x, 3.5), transform="data"), name="note")
+    root = plot.element_ref(LayerSlot.PRIMARY)
+    ref = plot.element_ref(parent=root, role=ElementRole.DATA_LABEL)
+    plot.edit_elements(ref, text=label)
+    return plot, ref
+
+accent = lp.Text.runs([TextRun.math("x", underline=True)])
+model, _ = chart(["A", "B"], accent, accent, 1.2)
+plot, ref = chart(["east", "west"], lp.Text.math("k"), lp.Text.math("v"), 1.6)
+plot.edit_elements(ref.row_slot(1), text="peak")
+plot.apply_style(model.get_recipe(scope="style"))
+assert plot.element_properties(ref).text.parts[0].style.underline
+plot.edit_elements(ref, text=None)
+assert plot.element_properties(ref.row_slot(1)).text == lp.Text("peak")
+```
+
+原生文字按层名（未命名时按槽位）和声明路径匹配，路径可以包含组内索引和标记原型
+`symbol`。替换必填文字会更新声明。可以清除独立的 `font_size` 以恢复文字块的字号，
+但不能清除必填文字本身。
+
+整层文字编辑的样式要求接收方已有整层文字编辑，绑定列或单行编辑都不能替代它。
+Full 保存数据方向的两个端点。Style 保留接收方的方向；例如给 Line 补充点层新增
+`label_layout` 时，会保留原本由 `label_text_layout` 提供的方向。
