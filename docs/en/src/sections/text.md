@@ -170,6 +170,42 @@ viewport=Rect(-2, -10, 16, 12))`. The image starts 2 px left of the pen
 and ends 6 px before the next pen position. Rust, ndarray and Polars share
 `FormulaBox::with_metrics` and `TextRun::formula`.
 
+### Rebind a formula in a recipe
+
+The `label` above uses in-memory SVG bytes. Its Full recipe asks for a
+complete `FormulaBox` so a replacement supplies the image **and** the
+metrics. Pass the box directly, or select one from a collection:
+
+```python
+from lichtung_plot import Drawing
+
+full = Drawing().title(label).get_recipe()
+binding, = full.bindings()
+req, = binding.requirements
+assert req.value_type == "formula_box"
+full.check({binding.name: box})
+
+larger = FormulaBox.from_asset(asset, width=24, baseline=15)
+full.set_selector(req.role, index=-1)
+built = full.build({binding.name: [box, larger]})
+assert isinstance(built, Drawing)
+title = built.get_title()
+assert title is not None and title.parts[0].formula_box == larger
+assert built.render().text_metrics(TextTarget.title()).lines[0].advance == 24
+assert not full.style().bindings()
+```
+
+`built.get_recipe()` keeps `index=-1`: it selects the last box in the
+next list or tuple. For a dictionary, use
+`full.set_selector(req.role, key="rate")` and `full.build({binding.name: {"rate": larger}})`.
+The run keeps its description and local style. Applying Style transfers
+appearance while keeping the receiver's box and description.
+
+In Rust, ndarray and Polars use the same `recipe::Bindings`. For example,
+with inputs named `data` and `terms`, use
+`Bindings::new().bind("data", source)?.bind("terms", &boxes[..])?`
+for an indexed selection. For `key`, bind a nested `&Bindings` instead.
+
 ### Publishing a title with a fraction
 
 Pass the complete label to `title`, `subtitle` or `caption` on a Plot or

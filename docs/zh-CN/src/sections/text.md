@@ -146,6 +146,39 @@ assert out.text_metrics(TextTarget.title()).lines[0].advance == 16
 viewport=Rect(-2, -10, 16, 12))`。图片左边比起笔位置靠左 2 px，右边与下一次起笔位置
 之间留出 6 px。Rust、ndarray 和 Polars 共用 `FormulaBox::with_metrics` 和 `TextRun::formula`。
 
+### 在配方中换绑公式
+
+上例的 `label` 使用内存中的 SVG 字节。Full 配方要求绑定完整的 `FormulaBox`，
+换绑时图片和度量一起更新。可直接传入盒，也可从集合中选取：
+
+```python
+from lichtung_plot import Drawing
+
+full = Drawing().title(label).get_recipe()
+binding, = full.bindings()
+req, = binding.requirements
+assert req.value_type == "formula_box"
+full.check({binding.name: box})
+
+larger = FormulaBox.from_asset(asset, width=24, baseline=15)
+full.set_selector(req.role, index=-1)
+built = full.build({binding.name: [box, larger]})
+assert isinstance(built, Drawing)
+title = built.get_title()
+assert title is not None and title.parts[0].formula_box == larger
+assert built.render().text_metrics(TextTarget.title()).lines[0].advance == 24
+assert not full.style().bindings()
+```
+
+`built.get_recipe()` 保留 `index=-1`，下次仍取新列表或元组的最后一个盒。
+若使用字典，改用 `full.set_selector(req.role, key="rate")` 和
+`full.build({binding.name: {"rate": larger}})`。换绑后片段保留原说明和局部样式。
+应用 Style 只传递外观，接收方保留自己的盒和说明。
+
+Rust、ndarray 和 Polars 共用 `recipe::Bindings`。例如，输入名为 `data` 和 `terms`
+时，按位置选择可用 `Bindings::new().bind("data", source)?.bind("terms", &boxes[..])?`；
+按 `key` 选择则给 `terms` 绑定嵌套的 `&Bindings`。
+
 ### 发布含分式的标题
 
 把整个标签传给 Plot 或 Canvas 的 `title`、`subtitle` 或 `caption`。

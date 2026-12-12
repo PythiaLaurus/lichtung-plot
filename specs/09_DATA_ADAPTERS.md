@@ -929,7 +929,11 @@ graphic. Check and build adopt the actual local asset or input. Neither
 path accepts a command, preamble or typesetting program.
 
 A named input takes one complete native `FormulaBox`, optionally selected
-by `key` or `index`. In Rust use `recipe.build_with([("equation", &box_)])?`
+by `key` or `index`. Use `key` on nested `&Bindings` (Python: a dict),
+or a signed `index` on an ordered collection of boxes (Rust: a slice;
+Python: a list or tuple). Negative indices count from the end of the
+current collection. Named members have no implicit positions.
+In Rust use `recipe.build_with([("equation", &box_)])?` for a direct input
 or supply it alongside other inputs through `Bindings`. The box supplies
 both image and geometry. Keep the role's `alt` and local style on the run.
 Re-extract the actual binding and selector; an unbound pathless image
