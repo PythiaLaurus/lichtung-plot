@@ -641,6 +641,7 @@ impl CompositionSource {
     pub(crate) fn validate_recipe_content(&self) -> Result<()> {
         let mut context = Capture::new();
         let (root, value) = match &self.0 {
+            Source::Text(text) => return text.require_literal_text(),
             Source::Plot(plot) => ("plot", plot.capture_recipe(&mut context, "plot")?),
             Source::Canvas(canvas) => (
                 "canvas",

@@ -13,6 +13,34 @@ fn rectangle(width: u32, height: u32, color: &str) -> ImageAsset {
 }
 
 #[test]
+fn native_placement_bindings_cannot_project_rich_panel_or_canvas_text() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{layout::TextPanel, Text};
+
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("placement.toml");
+    std::fs::write(
+        &path,
+        r#"recipe_version="0.5.0"
+[bindings.item]
+[[placements]]
+native={binding="item"}
+box={role="plot_area"}
+"#,
+    )?;
+    let recipe = Recipe::read(&path)?;
+    let plain = TextPanel::new("Title", "Body")?;
+    assert_eq!(recipe.placements_with([("item", &plain)])?.len(), 1);
+    let panel = TextPanel::new("Title", Text::new("Body").alt_text("details"))?;
+    assert!(recipe.placements_with([("item", &panel)]).is_err());
+    let canvas = Canvas::grid(1, 1)?
+        .panel(0, 0, plain)?
+        .row_title(0, Text::math("1"))?;
+    assert!(recipe.placements_with([("item", &canvas)]).is_err());
+    Ok(())
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "compare the actual native base, semantic paint cut and independent placement dependencies"
