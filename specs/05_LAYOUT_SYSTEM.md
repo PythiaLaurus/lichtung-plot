@@ -399,6 +399,12 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   `text_metrics`; any extra panel restriction must resolve to that same
   anchor. A component key's titles, representative numbers and explanations
   use `scale.component(i)`; its formula belongs to the whole scale.
+- `TextTarget::panel_annotation(i)` uses the zero-based declaration order
+  of `PlotTextAnnotation` in its Plot, including hidden declarations.
+  Figure-relative coordinates still belong to that Plot's panel.
+- `TextTarget::value_explanation()` selects the panel's actual common block
+  for Heatmap cells, Coefficient estimates or eligible Waterfall totals.
+  A shared color guide's explanation is independent of local cell blocks.
 
 A repeated declaration requires a unique occurrence after selection. Template
 labels use their original `row_slot` or `row_id`, before masking or visibility

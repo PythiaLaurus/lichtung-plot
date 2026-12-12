@@ -758,7 +758,7 @@ pub(crate) struct SelectedAnnotationPlan {
     pub(crate) panel_clip: crate::layout::PixelRect,
     pub(crate) text: Vec<crate::render::backend::PlacedText>,
     pub(crate) geometry: crate::render::geometry::GeometrySnapshot,
-    pub(crate) explanation: Option<crate::render::backend::PlacedText>,
+    pub(crate) explanation: Option<crate::numeric::values::ValueExplanation>,
 }
 
 impl SelectedAnnotationPlan {
@@ -766,6 +766,7 @@ impl SelectedAnnotationPlan {
         &self,
         backend: &mut dyn crate::render::backend::Backend,
     ) -> Result<(), Error> {
+        use crate::{numeric::values::ValueExplanation, text::target::LayoutTextSlot};
         self.guides.draw(backend)?;
         if let Some(authored) = &self.authored {
             authored.draw_after(backend)?;
@@ -773,14 +774,26 @@ impl SelectedAnnotationPlan {
         if let Some(extras) = &self.extras {
             extras.draw_decorations(backend)?;
         }
-        if let Some(explanation) = &self.explanation {
-            explanation.draw(backend)?;
+        match &self.explanation {
+            Some(ValueExplanation::Placed(text)) => backend.draw_layout_text(
+                LayoutTextSlot::ValueExplanation,
+                text.placement,
+                &text.plan,
+            )?,
+            Some(ValueExplanation::Hidden(size)) => {
+                backend.hidden_layout_text(LayoutTextSlot::ValueExplanation, *size)?;
+            }
+            None => {}
         }
         if let Some(layer) = &self.panel_layer {
             crate::render::backend::with_layer(backend, layer, |backend| {
                 crate::render::backend::with_clip(backend, self.panel_clip, |backend| {
-                    for text in &self.text {
-                        text.draw(backend)?;
+                    for (index, text) in self.text.iter().enumerate() {
+                        backend.draw_layout_text(
+                            LayoutTextSlot::PanelAnnotation(index),
+                            text.placement,
+                            &text.plan,
+                        )?;
                     }
                     Ok(())
                 })

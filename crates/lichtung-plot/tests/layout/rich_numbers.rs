@@ -273,6 +273,9 @@ fn shared_color_and_local_values_keep_separate_blocks() -> Result<()> {
         Ok(ctx.format_builtin()?.explanation(ratio("shared")))
     });
     let hidden = heatmap("local")?
+        .cell_value_format(format(
+            missing()?.layout(TextLayout::default().visibility(TextVisibility::hidden())),
+        ))
         .color_label_format(format(
             missing()?.layout(TextLayout::default().visibility(TextVisibility::hidden())),
         ))
@@ -281,6 +284,9 @@ fn shared_color_and_local_values_keep_separate_blocks() -> Result<()> {
             TextLayout::default().visibility(TextVisibility::hidden()),
         )
         .render()?;
+    assert!(hidden
+        .text_metrics(TextTarget::value_explanation())?
+        .is_hidden());
     assert!(hidden
         .text_metrics(TextTarget::guide_number(0, 0))?
         .is_hidden());
@@ -302,6 +308,17 @@ fn shared_color_and_local_values_keep_separate_blocks() -> Result<()> {
     );
     assert!(out.text_metrics(TextTarget::guide_entry(0, 0)).is_err());
     assert!(out.text_metrics(TextTarget::guide_number(0, 2)).is_err());
+    assert!(out.text_metrics(TextTarget::value_explanation()).is_err());
+    let local = |column| {
+        out.text_metrics_in(
+            &lichtung_plot::layout::PanelPath::root().panel(0, column),
+            TextTarget::value_explanation(),
+        )
+    };
+    assert!(
+        local(0)?.page_logical_bounds().unwrap().left()
+            < local(1)?.page_logical_bounds().unwrap().left()
+    );
     for alt in ["shared", "first", "second"] {
         check_ratio(&display, alt);
     }
@@ -344,6 +361,11 @@ fn estimates_totals_and_alpha_use_their_own_census_and_geometry() -> Result<()> 
                 .visible_bounds()
                 .is_some());
             assert!(out.text_metrics(TextTarget::guide_number(0, 0)).is_err());
+        } else {
+            assert!(out
+                .text_metrics(TextTarget::value_explanation())?
+                .visible_bounds()
+                .is_some());
         }
         check_ratio(&selectable(&out)?, alt);
     }

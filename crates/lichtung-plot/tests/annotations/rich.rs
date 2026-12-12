@@ -1,7 +1,7 @@
 use lichtung_plot::{
     coordinates::{DataAreaCorner, DataCoordinate},
     elements::PlotTextAnnotation,
-    layout::FacetSpec,
+    layout::{FacetSpec, PanelPath},
     output::Format,
     plots::{HeatmapNullRowAnnotation, LabelEndpoints, WaterfallLabels},
     recipe::{Bindings, PlotRecipeScope, Recipe, RecipeFigure},
@@ -11,7 +11,7 @@ use lichtung_plot::{
         TextPosition, TextVisibility,
     },
     Canvas, CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun,
-    TextRunStyle,
+    TextRunStyle, TextTarget,
 };
 
 fn annotation_style<K: lichtung_plot::kind::Marker>(donor: &Plot<K>) -> Result<Recipe> {
@@ -129,6 +129,21 @@ fn panel_notes_keep_their_own_projection_clip_and_reading() -> Result<()> {
         .panel(0, 0, plot)?
         .panel(0, 1, lichtung_plot::layout::TextPanel::new("", "")?)?
         .render()?;
+    let note = |index| {
+        out.text_metrics_in(
+            &PanelPath::root().panel(0, 0),
+            TextTarget::panel_annotation(index),
+        )
+    };
+    assert!(note(0)?.is_hidden());
+    let edge = note(2)?;
+    assert!(edge.visible_bounds().unwrap().width() < edge.page_ink_bounds().unwrap().width());
+    assert!(
+        note(1)?.page_logical_bounds().unwrap().left() < edge.page_logical_bounds().unwrap().left()
+    );
+    assert!((note(3)?.page_logical_bounds().unwrap().left() - 720.).abs() < 15.);
+    assert!(out.text_metrics(TextTarget::panel_annotation(3)).is_err());
+    assert!(note(4).is_err());
     let display = svg(&out)?;
     for alt in ["corner", "edge", "figure"] {
         check_fraction(&display, alt);

@@ -203,6 +203,13 @@ pub(crate) fn natural_height(
     Ok(height)
 }
 
+/// One optional operand, kept inline in the selected annotation plan.
+#[derive(Debug)]
+pub(crate) enum ValueExplanation {
+    Placed(PlacedText),
+    Hidden(f64),
+}
+
 pub(crate) fn reserve(
     factory: &crate::orchestrator::assignment::PlotMeasureAssignmentFactory<'_, '_>,
     assignment: crate::orchestrator::assignment::PlotMeasureAssignment,
@@ -212,7 +219,7 @@ pub(crate) fn reserve(
 ) -> std::result::Result<
     (
         crate::orchestrator::assignment::PlotMeasureAssignment,
-        Option<PlacedText>,
+        Option<ValueExplanation>,
     ),
     PlanError,
 > {
@@ -221,16 +228,18 @@ pub(crate) fn reserve(
         let Some(text) = source(&context)? else {
             return Ok((assignment, None));
         };
+        let style = role(context.registered.source, request)?;
         let plan = ExplanationPlan::measure(
             text,
-            role(context.registered.source, request)?,
+            style,
             assignment.body.width(),
             crate::text::TextAlignment::Start,
             request,
             fit_scope,
         )?;
         let Some(plan) = plan else {
-            return Ok((assignment, None));
+            let size = text.appearance(style).theme.get_font_size();
+            return Ok((assignment, Some(ValueExplanation::Hidden(size))));
         };
         let mut body = assignment.body;
         body.y1 -= plan.height + gap(request)?;
@@ -249,6 +258,6 @@ pub(crate) fn reserve(
             assignment,
             crate::orchestrator::assignment::PlotAssignmentChange::NumericExplanation { body },
         )?,
-        Some(text),
+        Some(ValueExplanation::Placed(text)),
     ))
 }

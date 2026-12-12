@@ -57,6 +57,10 @@ pub enum TextTarget {
     ScaleExplanation(ScaleRef),
     /// The combined color key's formula, at the whole scale.
     ScaleCombination(ScaleRef),
+    /// An authored PlotTextAnnotation by declaration index.
+    PanelAnnotation(usize),
+    /// The selected cell, estimate or total labels' common numeric block.
+    ValueExplanation,
     /// An actual text declaration or its unique owning layer, optionally
     /// narrowed to an original member and panel occurrence.
     Element(ElementRef),
@@ -207,6 +211,20 @@ impl TextTarget {
         Self::ScaleCombination(scale)
     }
 
+    /// A PlotTextAnnotation in original zero-based declaration order.
+    /// A figure-relative position does not change the declaring panel.
+    #[must_use]
+    pub const fn panel_annotation(index: usize) -> Self {
+        Self::PanelAnnotation(index)
+    }
+
+    /// The panel's common numeric explanation for Heatmap values,
+    /// Coefficient estimates or Waterfall totals.
+    #[must_use]
+    pub const fn value_explanation() -> Self {
+        Self::ValueExplanation
+    }
+
     /// Select by zero-based starting column, as in
     /// [`Canvas::get_column_header`](crate::Canvas::get_column_header).
     #[must_use]
@@ -277,6 +295,8 @@ pub(crate) enum LayoutTextSlot {
     Guide(usize, GuideText),
     Scale(ScaleGuide, GuideText),
     Decoration(LayoutRole, usize),
+    PanelAnnotation(usize),
+    ValueExplanation,
     TextPanelTitle,
     TextPanelBody,
 }

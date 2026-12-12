@@ -206,12 +206,12 @@ fn measure_plot_with_request(
 fn finish_selected_interior(
     context: &PlotMeasureContext<'_, '_>,
     mut result: PlotRenderResult,
-    explanation: Option<crate::render::backend::PlacedText>,
+    explanation: Option<crate::numeric::values::ValueExplanation>,
     request: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<PlotRenderResult, crate::layout::fit::PlanError> {
     let source = context.registered.source;
     let mut geometry = crate::render::geometry::GeometrySnapshot::new();
-    if let Some(explanation) = &explanation {
+    if let Some(crate::numeric::values::ValueExplanation::Placed(explanation)) = &explanation {
         geometry.text(explanation.placement, &explanation.plan, None)?;
     }
     if matches!(
