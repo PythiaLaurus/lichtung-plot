@@ -76,6 +76,27 @@ uses the independent Canvas roles. Local sizes drive their own padding/gaps.
 Axis-title style also owns its relative clearances, including shared facet titles.
 Shared color-guide titles require complete equal Text requests, including explicit resets.
 
+### Measuring a formula in a label
+
+`Text::new("$x_2$")` prints the dollar signs and underscore literally.
+To write the root mean square of two values, use
+`Text::math(r"\sqrt{\frac{a^2+b^2}{2}}")`. To add a prefix, combine a plain `RMS: ` run and a
+`TextRun::Math` run in `Text::runs`. In Python the corresponding constructors
+are `Text.math`, `TextRun.math` and `Text.runs`.
+
+Call `measure()` on the whole label. The numerator and denominator increase
+the space above and below the baseline within **one** line. Use the line's
+`advance` to continue writing and its `ink_bounds` to locate painted marks;
+trailing spaces can increase the first without changing the second. The
+coordinates are local CSS pixels before rotation, placement or clipping.
+The standalone base style is the Publication theme's TextPanel body.
+
+The formula inherits the surrounding font stack. To use a different installed
+family for math alone, set `TextRunStyle::math_family` (Python: `math_family`
+on the run). A tall radical can need several joined glyphs. If the selected
+font lacks the required construction, the error identifies the symbol and
+face. Choose a math font that provides it and measure again.
+
 ### References, anchors and local adaptation
 
 PlotTextAnnotation::new anchors to a corner. `at` instead accepts typed

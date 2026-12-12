@@ -10,6 +10,11 @@
 
 ### Added
 
+- Compose immutable `Text` runs, paired scripts and native formulas, or
+  import mathtext, Presentation MathML, Markdown and HTML explicitly.
+  Measure local lines, baselines and ink with `Text::measure()` (Python:
+  `Text.measure()`). Fractions, roots, accents and stretchable delimiters
+  use installed fonts. Plain strings remain literal.
 - Opt into `TimeFormat::concise()` (Python: `TimeFormat.concise()`) for
   generated date and instant ticks. Share date and zone context in a measured
   axis note, localize labels with a supported BCP 47 tag, and customize

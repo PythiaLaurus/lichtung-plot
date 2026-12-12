@@ -67,6 +67,23 @@ TextPanel 标题和正文可各自选择完整样式／布局；省略时使用 
 局部字号决定自己的内边距及间隔。轴标题样式也拥有其相对留白，包括共享分面标题。
 Shared 色标标题要求完整 Text 请求相等，包括显式重置。
 
+### 测量标签里的公式
+
+`Text::new("$x_2$")` 会原样显示美元符号和下划线。要写两个值的均方根，用
+`Text::math(r"\sqrt{\frac{a^2+b^2}{2}}")` 直接给出公式正文。要加前缀，可用
+`Text::runs` 把普通的 `RMS: ` 片段和 `TextRun::Math` 片段排在一起。Python
+对应的构造方法是 `Text.math`、`TextRun.math` 和 `Text.runs`。
+
+对整个标签调用 `measure()`。分子、分母需要在基线上下留出更多空间，但标签仍是
+**一行**。接着写字时看该行的 `advance`，确定实际笔迹范围时看 `ink_bounds`；
+末尾空格会增加前者而不改变后者。局部坐标以 CSS 像素计，测量发生在旋转、放置和
+裁剪之前。独立测量的默认样式取 Publication 主题的 TextPanel 正文。
+
+公式默认沿用周围的字体栈。要单独选择已安装的数学字体，设置
+`TextRunStyle::math_family`，Python 则给片段传 `math_family`。高根号可能要
+接合多个字形。所选字体缺少必要构件时，错误会指出符号和字体面；换成能提供该构件
+的数学字体后可重新测量。
+
 ### 参照、锚点与局部适配
 
 PlotTextAnnotation::new 将注释放到角落；`at` 接收类型化的 Data／Panel／Figure 参照。

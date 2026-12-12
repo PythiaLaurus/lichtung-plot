@@ -225,7 +225,8 @@ Use `run.copy_with(font_size=12)` for fixed CSS pixels or `relative_size=1.2`
 for a multiple of the parent size. `run.style` exposes only explicit overrides.
 
 Use `Text.measure(*, style=None, bounds=None, cancel=None)` to measure standalone
-prose. The base `TextTheme` defaults to `Theme.publication().typography.composition.body`
+text, including mixed prose and formulas. The base `TextTheme` defaults to
+`Theme.publication().typography.composition.body`
 (the TextPanel body), even with explicit bounds. The text's own style replaces
 the base. Each supplied maximum intersects the corresponding `TextLayout`
 limit. Without a width limit only mandatory breaks start new lines.
@@ -239,6 +240,25 @@ metrics = note.measure(bounds=TextBounds(max_lines=2))
 assert metrics.line_count == 2
 assert metrics.first_baseline == metrics.lines[0].baseline
 ```
+
+For a label with a fraction under a radical, select an installed math family
+on the formula run. This example uses DejaVu Math TeX Gyre. The fraction adds
+height to the label while the surrounding words stay on one baseline.
+
+```python
+from lichtung_plot import Text
+from lichtung_plot.text import TextRun
+
+rms = TextRun.math(r"\sqrt{\frac{a^2+b^2}{2}}", math_family="DejaVu Math TeX Gyre")
+label = Text.runs(["RMS: ", rms])
+line, = label.measure().lines
+print(line.advance, line.baseline, line.ink_bounds.height)
+```
+
+`math_family` defaults to the surrounding font stack. A font can cover
+ordinary letters yet lack the parts needed for a tall radical. If measurement
+reports a missing construction, choose a suitable installed math font and
+measure the revised label.
 
 `text.TextMetrics` and its tuple of `text.TextLineMetrics` are immutable.
 They describe the selected lines after wrapping, fitting and abbreviation,
