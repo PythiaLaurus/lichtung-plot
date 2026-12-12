@@ -14,8 +14,8 @@ from lichtung_plot.output import PixelBuffer
 from lichtung_plot.scales import ScaleChannel, ScaleRef
 from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
 from lichtung_plot.text import (
-    MathBreaks, MathDirection, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
-    TextRun, TextSyntax, TextTarget,
+    FormulaBox, MathBreaks, MathDirection, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
+    TextRun, TextRunKind, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import TextPanel
 from lichtung_plot.layout import LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, Rect, RectRef
@@ -56,6 +56,24 @@ def declaration_contract() -> None:
     TextRun.plain("x", font_style="upright")  # type: ignore[arg-type]
     Text.runs([formula])  # type: ignore[list-item]
     formula.alt = None  # type: ignore[misc]
+
+
+def formula_box_contract(asset: ImageAsset) -> None:
+    assert_type(FormulaBox.from_asset(asset, baseline=8), FormulaBox)
+    assert_type(FormulaBox.from_asset(asset, baseline=8, width=20), FormulaBox)
+    assert_type(FormulaBox.from_asset(asset, baseline=8, height=10), FormulaBox)
+    FormulaBox.from_asset(asset, baseline=8, width=20, height=10)  # type: ignore[call-overload]
+    box = FormulaBox.with_metrics(asset, advance=24, ascent=8, descent=2, viewport=Rect(-2, -8, 20, 10))
+    assert_type(box.asset, ImageAsset)
+    assert_type(box.viewport, Rect)
+    assert_type((box.advance, box.ascent, box.descent), tuple[float, float, float])
+    run = TextRun.formula(box, alt="ratio", offset=(1, 2))
+    assert_type(run, TextRun)
+    assert_type(run.kind, TextRunKind)
+    assert_type(run.formula_box, FormulaBox | None)
+    assert_type(Text.runs([run]).replace_run([0], run.copy_with(alt=None)), Text)
+    TextRun.formula(asset)  # type: ignore[arg-type]
+    box.advance = 1  # type: ignore[misc]
 
 
 def measurement_contract(text: Text, out: Output, ref: ElementRef) -> None:

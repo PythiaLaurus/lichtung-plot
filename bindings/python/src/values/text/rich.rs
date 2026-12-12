@@ -11,6 +11,7 @@ use pyo3::{
 };
 
 use super::{
+    formula::PyFormulaBox,
     is_omitted, math_breaks_name, math_direction_name, omitted, parse_math_breaks,
     parse_math_direction,
     run_style::{self, PyTextRunStyle},
@@ -212,6 +213,18 @@ impl PyTextRun {
         Self::edited(native, alt, style, options)
     }
 
+    /// Insert a fixed graphic without giving it a synthetic text source.
+    #[staticmethod]
+    #[pyo3(signature = (r#box, *, alt=None, style=None, **options))]
+    fn formula(
+        r#box: &PyFormulaBox,
+        alt: Option<&Bound<'_, PyAny>>,
+        style: Option<&Bound<'_, PyAny>>,
+        options: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Self> {
+        Self::edited(TextRun::formula(r#box.native.clone()), alt, style, options)
+    }
+
     #[staticmethod]
     #[pyo3(signature = (children, *, alt=None, style=None, **options))]
     fn span(
@@ -334,6 +347,13 @@ impl PyTextRun {
     #[getter]
     fn source(&self) -> Option<&str> {
         self.native.get_source()
+    }
+    #[getter]
+    fn formula_box(&self) -> Option<PyFormulaBox> {
+        self.native
+            .get_formula()
+            .cloned()
+            .map(|native| PyFormulaBox { native })
     }
     #[getter]
     fn syntax(&self) -> Option<&'static str> {

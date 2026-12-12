@@ -6,6 +6,7 @@ from ._native import (
     FontFamilyReport,
     FontVariantReport,
     FontSourceIssue,
+    FormulaBox,
     check_fonts,
     font_families,
     TextAnchor,
@@ -31,7 +32,7 @@ FontDiscovery: _TypeAlias = _Literal["found", "not_found", "undetermined"]
 FontSupport: _TypeAlias = _Literal["full", "partial", "none", "not_checked"]
 FontStyle: _TypeAlias = _Literal["normal", "oblique", "italic"]
 TextSyntax: _TypeAlias = _Literal["math", "mathml", "mathtext", "markdown", "html"]
-TextRunKind: _TypeAlias = _Literal["plain", "math", "span", "subscript", "superscript", "scripts"]
+TextRunKind: _TypeAlias = _Literal["plain", "math", "formula", "span", "subscript", "superscript", "scripts"]
 MathStyle: _TypeAlias = _Literal["inline", "display", "script", "script_script"]
 MathBreaks: _TypeAlias = _Literal["explicit", "relations", "binary", "relations_and_binary"]
 MathDirection: _TypeAlias = _Literal["left_to_right", "right_to_left"]
@@ -40,6 +41,7 @@ __all__ = [
     "FontFamilyReport",
     "FontVariantReport",
     "FontSourceIssue",
+    "FormulaBox",
     "FontDiscovery",
     "FontSupport",
     "FontStyle",

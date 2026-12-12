@@ -321,6 +321,7 @@ __all__: list[str] = [
     "DivergingGradient",
     "ColorScales",
     "Text",
+    "FormulaBox",
     "TextRun",
     "TextRunStyle",
     "TextTarget",
@@ -4171,6 +4172,34 @@ class _ScriptSlot:
     ) -> TextRun: ...
 
 @final
+class FormulaBox:
+    def __new__(cls, _unavailable: NoReturn, /) -> FormulaBox: ...
+    @overload
+    @staticmethod
+    def from_asset(
+        asset: ImageAsset, *, baseline: float, width: float | None = None, height: None = None,
+    ) -> FormulaBox: ...
+    @overload
+    @staticmethod
+    def from_asset(
+        asset: ImageAsset, *, baseline: float, width: None = None, height: float | None = None,
+    ) -> FormulaBox: ...
+    @staticmethod
+    def with_metrics(
+        asset: ImageAsset, *, advance: float, ascent: float, descent: float, viewport: Rect,
+    ) -> FormulaBox: ...
+    @property
+    def asset(self) -> ImageAsset: ...
+    @property
+    def advance(self) -> float: ...
+    @property
+    def ascent(self) -> float: ...
+    @property
+    def descent(self) -> float: ...
+    @property
+    def viewport(self) -> Rect: ...
+
+@final
 class TextRun:
     def __new__(cls, _unavailable: NoReturn, /) -> TextRun: ...
     @staticmethod
@@ -4187,6 +4216,15 @@ class TextRun:
         source: str, *, display: bool = False, math_breaks: MathBreaks = "explicit",
         math_direction: MathDirection = "left_to_right", macros: Mapping[str, str] | None = None,
         alt: str | None = None, style: TextRunStyle | None = None,
+        family: str | list[str] | None = ..., math_family: str | list[str] | None = ...,
+        weight: _Weight | None = ..., font_style: FontStyle | None = ..., color: Color | None = ...,
+        font_size: float | None = ..., relative_size: float | None = ...,
+        underline: bool | None = ..., strikethrough: bool | None = ...,
+        offset: tuple[float, float] | None = ..., language: str | None = ..., features: _Features | None = ...,
+    ) -> TextRun: ...
+    @staticmethod
+    def formula(
+        box: FormulaBox, *, alt: str | None = None, style: TextRunStyle | None = None,
         family: str | list[str] | None = ..., math_family: str | list[str] | None = ...,
         weight: _Weight | None = ..., font_style: FontStyle | None = ..., color: Color | None = ...,
         font_size: float | None = ..., relative_size: float | None = ...,
@@ -4230,6 +4268,8 @@ class TextRun:
     def kind(self) -> TextRunKind: ...
     @property
     def source(self) -> str | None: ...
+    @property
+    def formula_box(self) -> FormulaBox | None: ...
     @property
     def syntax(self) -> Literal["math", "mathml"] | None: ...
     @property
