@@ -183,7 +183,7 @@ impl PlotTextAnnotation {
         text: impl Into<crate::Text>,
     ) -> Result<Self, crate::Error> {
         let text = text.into();
-        text.required_source("panel text")?;
+        text.validate_content("panel text")?;
         Ok(Self { position, text })
     }
 
@@ -193,7 +193,12 @@ impl PlotTextAnnotation {
         &self.position
     }
 
-    /// Verbatim caller-owned annotation text.
+    /// Borrow the complete authored annotation.
+    pub const fn get_text(&self) -> &crate::Text {
+        &self.text
+    }
+
+    /// Caller-owned annotation's source view.
     #[must_use]
     pub fn text(&self) -> &str {
         self.text.as_str()
@@ -269,7 +274,7 @@ impl HeatmapNullRowAnnotation {
         validate_heatmap_annotation_label(&annotation.row_label, "row label")?;
         annotation
             .text
-            .required_source("heatmap fully-null row annotation text")?;
+            .validate_content("heatmap fully-null row annotation text")?;
         Ok(annotation)
     }
 
@@ -279,7 +284,12 @@ impl HeatmapNullRowAnnotation {
         &self.row_label
     }
 
-    /// Verbatim text wrapped inside the merged row.
+    /// Borrow the complete text declaration for the merged row.
+    pub const fn get_text(&self) -> &crate::Text {
+        &self.text
+    }
+
+    /// Source view of the text wrapped inside the merged row.
     #[must_use]
     pub fn text(&self) -> &str {
         self.text.as_str()
@@ -414,14 +424,24 @@ impl WaterfallLabels {
             base: base.into(),
             terminal: terminal.into(),
         };
-        labels.base.required_source("waterfall base label")?;
+        labels.base.validate_content("waterfall base label")?;
         labels
             .terminal
-            .required_source("waterfall terminal label")?;
+            .validate_content("waterfall terminal label")?;
         Ok(labels)
     }
 
-    /// Verbatim label for the base or expected output.
+    /// Complete declaration for the base or expected output.
+    pub const fn get_base(&self) -> &crate::Text {
+        &self.base
+    }
+
+    /// Complete declaration for the terminal value.
+    pub const fn get_terminal(&self) -> &crate::Text {
+        &self.terminal
+    }
+
+    /// Source view of the label for the base or expected output.
     #[must_use]
     pub fn base(&self) -> &str {
         self.base.as_str()

@@ -208,13 +208,28 @@ pub struct TextPanel {
 }
 
 impl TextPanel {
+    pub(crate) fn require_literal_text(&self) -> crate::Result<()> {
+        self.title.require_literal("text panel title")?;
+        self.body.require_literal("text panel body")
+    }
+
     /// Construct a text panel, retaining verbatim title/body and mandatory breaks.
     pub fn new(title: impl Into<crate::Text>, body: impl Into<crate::Text>) -> Result<Self, Error> {
         let title = title.into();
         let body = body.into();
-        title.required_source("text panel title")?;
-        body.required_source("text panel body")?;
+        title.validate_content("text panel title")?;
+        body.validate_content("text panel body")?;
         Ok(Self { title, body })
+    }
+
+    /// Borrow the complete title declaration.
+    pub const fn get_title(&self) -> &crate::Text {
+        &self.title
+    }
+
+    /// Borrow the complete body declaration.
+    pub const fn get_body(&self) -> &crate::Text {
+        &self.body
     }
 
     /// Panel title rendered above the body.
@@ -246,7 +261,7 @@ fn canvas_header(
             .into(),
         ));
     }
-    text.required_source(&format!("canvas {role} header"))?;
+    text.validate_content(&format!("canvas {role} header"))?;
     Ok(CanvasHeader { start, span, text })
 }
 
@@ -1149,6 +1164,48 @@ impl Canvas {
         Ok(self)
     }
 
+    /// Borrow the authored `title` declaration, excluding automatic defaults.
+    #[must_use]
+    pub fn get_title(&self) -> Option<&crate::Text> {
+        self.title.provided()
+    }
+
+    /// Borrow the authored `subtitle` declaration, excluding automatic defaults.
+    #[must_use]
+    pub fn get_subtitle(&self) -> Option<&crate::Text> {
+        self.subtitle.provided()
+    }
+
+    /// Borrow the authored `caption` declaration, excluding automatic defaults.
+    #[must_use]
+    pub fn get_caption(&self) -> Option<&crate::Text> {
+        self.caption.provided()
+    }
+
+    /// Borrow the `column_header` anchored at this zero-based index.
+    pub fn get_column_header(&self, start: usize) -> Option<&crate::Text> {
+        self.column_headers
+            .iter()
+            .find(|item| item.start == start)
+            .map(|item| &item.text)
+    }
+
+    /// Borrow the `row_header` anchored at this zero-based index.
+    pub fn get_row_header(&self, start: usize) -> Option<&crate::Text> {
+        self.row_headers
+            .iter()
+            .find(|item| item.start == start)
+            .map(|item| &item.text)
+    }
+
+    /// Borrow the `row_title` anchored at this zero-based index.
+    pub fn get_row_title(&self, start: usize) -> Option<&crate::Text> {
+        self.row_titles
+            .iter()
+            .find(|item| item.start == start)
+            .map(|item| &item.text)
+    }
+
     /// Set one canvas-level title.
     ///
     /// A plain string replaces content while retaining earlier local style and
@@ -1456,7 +1513,26 @@ impl Canvas {
         self.save_with_operation(path, options, operation)
     }
 
+    fn require_literal_text(&self) -> Result<(), Error> {
+        for text in self.prose().into_iter().flatten() {
+            text.require_literal("canvas prose")?;
+        }
+        for header in self
+            .column_headers
+            .iter()
+            .chain(&self.row_headers)
+            .chain(&self.row_titles)
+        {
+            header.text.require_literal("canvas header")?;
+        }
+        for panel in self.placements.texts().flatten() {
+            panel.require_literal_text()?;
+        }
+        Ok(())
+    }
+
     fn validate_structure(&self) -> Result<Vec<Vec<usize>>, Error> {
+        self.require_literal_text()?;
         let bands = if self.category_labels == CanvasCategoryLabels::FirstColumnPerRow {
             self.category_bands()?
         } else {

@@ -575,6 +575,9 @@ impl Canvas {
             return self.capture_style(true);
         }
         let layout = scope == CanvasRecipeScope::Layout;
+        if !layout {
+            self.require_literal_text()?;
+        }
         let mut fields = self.capture_recipe_configuration(context, path, layout)?;
         if layout {
             fields.insert("scope", "layout".into());

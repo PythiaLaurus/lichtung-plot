@@ -54,6 +54,8 @@ gif.workspace = true
 image-webp.workspace = true
 moxcms.workspace = true
 roxmltree.workspace = true
+pulldown-cmark.workspace = true
+quick-xml.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))'.dependencies]

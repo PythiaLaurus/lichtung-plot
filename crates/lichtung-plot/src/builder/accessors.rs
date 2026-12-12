@@ -24,6 +24,21 @@ use crate::{
     NumericFormat,
 };
 
+fn require_literal_element(element: &crate::Element) -> crate::Result<()> {
+    use crate::elements::scene::ElementKind;
+    match &element.kind {
+        ElementKind::Text { text } => text.require_literal("text element")?,
+        ElementKind::Group { children } => {
+            for child in children {
+                require_literal_element(child)?;
+            }
+        }
+        ElementKind::Markers { symbol, .. } => require_literal_element(symbol)?,
+        _ => {}
+    }
+    Ok(())
+}
+
 impl PlotDescription {
     pub(crate) fn text_layouts(&self) -> &crate::text::roles::TextRoles {
         &self.payload.text_layouts
@@ -1659,7 +1674,70 @@ impl PlotDescription {
             .all(|(left, right)| left == right)
     }
 
+    pub(super) fn require_literal_text(&self) -> Result<(), Error> {
+        let payload = &self.payload;
+        for (value, role) in [
+            (&self.title, "plot title"),
+            (&self.subtitle, "plot subtitle"),
+            (&payload.caption, "plot caption"),
+            (&payload.x_label, "x-axis title"),
+            (&payload.y_label, "y-axis title"),
+            (&payload.color_label, "color guide title"),
+            (&payload.raincloud_hue_label, "raincloud hue guide title"),
+            (&payload.point_size_label, "point-size guide title"),
+            (&payload.line_width_label, "line-width guide title"),
+        ] {
+            value.require_literal(role)?;
+        }
+        for options in payload
+            .secondary_axes
+            .iter()
+            .map(crate::coordinates::SecondaryAxis::get_options)
+            .chain(payload.floating_axes.iter().map(|a| &a.options))
+            .chain(payload.local_axis_overrides.iter().map(|(_, _, a)| a))
+        {
+            if let Some(text) = &options.label {
+                text.require_literal("axis title")?;
+            }
+        }
+        for layer in &payload.point_layers {
+            layer
+                .legend_label
+                .require_literal("point layer legend label")?;
+        }
+        for annotation in &payload.panel_text_annotations {
+            annotation.get_text().require_literal("panel text")?;
+        }
+        for annotation in &payload.heatmap_null_row_annotations {
+            annotation
+                .get_text()
+                .require_literal("heatmap fully-null row annotation")?;
+        }
+        if let Some(labels) = &payload.waterfall_labels {
+            for name in labels.contents() {
+                name.require_literal("waterfall label")?;
+            }
+        }
+        for entry in &payload.added_layers {
+            if let crate::elements::LayerKey::Label(text) = entry.content.layer_key() {
+                text.require_literal("layer key")?;
+            }
+            if let Some(layer) = entry.as_authored() {
+                for element in &layer.elements {
+                    require_literal_element(element)?;
+                }
+            }
+        }
+        for edit in payload.element_overrides.values() {
+            if let Some(text) = &edit.text {
+                text.require_literal("element text edit")?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate_display_text(&self) -> Result<(), Error> {
+        self.require_literal_text()?;
         for (source, role) in [
             (self.title_text(), "plot title"),
             (self.subtitle_text(), "plot subtitle"),
@@ -2320,7 +2398,70 @@ impl<K: crate::kind::Facet> Plot<K> {
     }
 }
 
+impl Plot<crate::kind::Scatter> {
+    /// Borrow the authored `point_size_label` declaration, excluding automatic defaults.
+    #[must_use]
+    pub fn get_point_size_label(&self) -> Option<&crate::Text> {
+        self.description.payload.point_size_label.provided()
+    }
+}
+
+impl Plot<crate::kind::Line> {
+    /// Borrow the authored `line_width_label` declaration, excluding automatic defaults.
+    #[must_use]
+    pub fn get_line_width_label(&self) -> Option<&crate::Text> {
+        self.description.payload.line_width_label.provided()
+    }
+}
+
+impl Plot<crate::kind::Raincloud> {
+    /// Borrow the authored `hue_label` declaration, excluding automatic defaults.
+    #[must_use]
+    pub fn get_hue_label(&self) -> Option<&crate::Text> {
+        self.description.payload.raincloud_hue_label.provided()
+    }
+}
+
 impl<K: crate::kind::Marker> Plot<K> {
+    /// Borrow the authored `title` declaration, excluding automatic defaults.
+    #[must_use]
+    pub fn get_title(&self) -> Option<&crate::Text> {
+        self.description.title.provided()
+    }
+
+    /// Borrow the authored `subtitle` declaration, excluding automatic defaults.
+    #[must_use]
+    pub fn get_subtitle(&self) -> Option<&crate::Text> {
+        self.description.subtitle.provided()
+    }
+
+    /// Borrow the authored `caption` declaration, excluding automatic defaults.
+    #[must_use]
+    pub fn get_caption(&self) -> Option<&crate::Text> {
+        self.description.payload.caption.provided()
+    }
+
+    /// Borrow the authored `x_label` declaration, excluding automatic defaults.
+    #[must_use]
+    pub fn get_x_label(&self) -> Option<&crate::Text> {
+        self.description.payload.x_label.provided()
+    }
+
+    /// Borrow the authored `y_label` declaration, excluding automatic defaults.
+    #[must_use]
+    pub fn get_y_label(&self) -> Option<&crate::Text> {
+        self.description.payload.y_label.provided()
+    }
+
+    /// Borrow the authored `color_label` declaration, excluding automatic defaults.
+    #[must_use]
+    pub fn get_color_label(&self) -> Option<&crate::Text>
+    where
+        K: crate::kind::ContinuousColor,
+    {
+        self.description.payload.color_label.provided()
+    }
+
     /// Inspect the original supplied significance annotations in declared order.
     pub fn get_significance(&self) -> Option<&[crate::elements::SignificanceAnnotation]> {
         let annotations = self.description.significance_annotations();

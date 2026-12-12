@@ -602,6 +602,7 @@ pub(crate) fn capture_content(
             );
         }
         Source::Text(text) => {
+            text.require_literal_text()?;
             fields.insert("text", text.encode());
         }
         Source::Fixed(source) => capture_fixed(source, fields, context)?,

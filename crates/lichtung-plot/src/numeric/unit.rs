@@ -72,12 +72,17 @@ impl NumericUnit {
 pub struct NumericExplanation(Arc<Text>);
 
 impl NumericExplanation {
+    /// Borrow the authored explanation, excluding generated factor and unit text.
+    pub fn get_text(&self) -> Option<&Text> {
+        self.0.provided()
+    }
+
     pub(crate) fn appearance_only(&self) -> Self {
         Self(Arc::new(self.0.appearance_only()))
     }
 
     pub(crate) fn has_authored_content(&self) -> bool {
-        self.0.is_provided()
+        self.get_text().is_some()
     }
 
     pub(crate) fn apply_appearance(&mut self, source: &Self) {

@@ -1443,6 +1443,7 @@ impl PlotDescription {
         reason = "explicit portable fields of one native plot owner"
     )]
     pub(crate) fn capture_recipe(&self, context: &mut Capture, path: &str) -> Result<Value> {
+        self.require_literal_text()?;
         context.begin_plot();
         let payload = &self.payload;
         let mut fields = InlineTable::new();

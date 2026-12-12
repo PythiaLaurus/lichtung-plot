@@ -8,6 +8,13 @@ pub use crate::font::canonical::{
 pub use crate::spec::TextWeight;
 
 mod fit;
+mod markup;
+#[cfg(test)]
+mod rich_tests;
+mod run;
+mod run_style;
+pub use run::{MathSource, MathStyle, Run, Scripts, TextRun, TextRunKind, TextSyntax};
+pub use run_style::{TextRunSize, TextRunStyle};
 pub(crate) mod layout;
 pub(crate) mod value;
 pub use fit::{TextFit, TextFitGrouping, TextFitPriority};

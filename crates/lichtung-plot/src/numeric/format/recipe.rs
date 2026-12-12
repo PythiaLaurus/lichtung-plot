@@ -154,6 +154,9 @@ impl NumericFormat {
             fields.insert("unit", unit.encode());
         }
         if self.units.explanation != NumericExplanation::automatic() {
+            if let Some(text) = self.units.explanation.get_text() {
+                text.require_literal("numeric explanation")?;
+            }
             fields.insert("explanation", self.units.explanation.encode());
         }
         Ok(fields.into())

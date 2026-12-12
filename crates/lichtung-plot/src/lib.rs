@@ -141,7 +141,9 @@ pub use elements::{Element, Layer};
 pub use error::{Error, Result};
 pub use numeric::format::NumericFormat;
 pub use output::value::Output;
-pub use text::value::Text;
+pub use text::{
+    value::Text, MathStyle, TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax,
+};
 pub use theme::paint::Color;
 pub use theme::value::Theme;
 pub use values::{BooleanValues, CategoryValues, NumericValues};

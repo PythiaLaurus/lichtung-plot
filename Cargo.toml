@@ -71,6 +71,8 @@ moxcms = { version = "0.8.1", default-features = false, features = ["lut"] }
 tempfile = "3.27.0"
 fontconfig-parser = "0.5.8"
 roxmltree = "0.20.0"
+pulldown-cmark = { version = "0.13.4", default-features = false }
+quick-xml = { version = "0.42.0", features = ["escape-html"] }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 # Test-only Unicode 16 audits of the tables shared with rustybuzz.
 unicode-ccc = "=0.4.0"

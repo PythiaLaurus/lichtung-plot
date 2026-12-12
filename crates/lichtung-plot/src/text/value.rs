@@ -1,6 +1,11 @@
 //! Authored text value and its local appearance requests.
 
-use super::{validate_for, TextAlignment, TextAppearance, TextLayout};
+use super::{
+    markup::Markup, validate_for, MathStyle, TextAlignment, TextAppearance, TextLayout, TextRun,
+    TextSyntax,
+};
+use crate::errors::TextSpan;
+use std::sync::Arc;
 
 /// Authored display text with optional complete appearance and layout instructions.
 ///
@@ -36,26 +41,248 @@ use super::{validate_for, TextAlignment, TextAppearance, TextLayout};
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Text {
-    source: Option<std::sync::Arc<String>>,
+    content: Option<Arc<Content>>,
     style: Option<crate::theme::TextTheme>,
     layout: Option<TextLayout>,
 }
 
-impl Text {
-    /// Retain one verbatim display source.
-    #[must_use]
-    pub fn new(source: impl Into<String>) -> Self {
-        Self {
-            source: Some(std::sync::Arc::new(source.into())),
-            style: None,
-            layout: None,
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Content {
+    parts: Vec<TextRun>,
+    markup: Option<Arc<Markup>>,
+    // A derived view only for trees without a single borrowable source.
+    projection: Option<Arc<str>>,
+    alt: Option<Arc<str>>,
+}
+
+fn validate_run(run: &TextRun, path: &mut Vec<usize>, role: &str) -> crate::Result<()> {
+    if run.children().is_empty() {
+        if let Some(source) = run.get_source() {
+            validate_for(source, role).map_err(|e| e.with_prefix(&format!("text run {path:?}")))?;
+        }
+    } else {
+        for (index, child) in run.children().iter().enumerate() {
+            path.push(index);
+            validate_run(child, path, role)?;
+            path.pop();
+        }
+    }
+    Ok(())
+}
+
+impl Content {
+    fn new(parts: Vec<TextRun>, markup: Option<Markup>) -> Self {
+        let mut result = Self {
+            parts,
+            markup: markup.map(Arc::new),
+            projection: None,
+            alt: None,
+        };
+        if result.markup.is_none() {
+            result.refresh_projection();
+        }
+        result
+    }
+
+    fn direct_source(&self) -> Option<&str> {
+        match self.parts.as_slice() {
+            [one] => one.get_source(),
+            _ => None,
         }
     }
 
-    /// Borrow the original source.
+    fn refresh_projection(&mut self) {
+        fn append(runs: &[TextRun], value: &mut String) {
+            for run in runs {
+                if let Some(source) = run.get_source() {
+                    value.push_str(source);
+                } else {
+                    append(run.children(), value);
+                }
+            }
+        }
+        self.markup = None;
+        self.projection = if self.direct_source().is_some() {
+            None
+        } else {
+            let mut value = String::new();
+            append(&self.parts, &mut value);
+            Some(value.into())
+        };
+    }
+}
+
+impl Text {
+    /// Retain one verbatim display source. Dollar signs are ordinary text.
+    #[must_use]
+    pub fn new(source: impl Into<String>) -> Self {
+        Self::runs(vec![TextRun::from(source.into())])
+    }
+
+    /// Declare a single formula body, without stripping delimiters.
+    pub fn math(source: impl Into<String>) -> Self {
+        Self::runs(vec![TextRun::Math(source.into().into())])
+    }
+
+    /// Retain ordered declaration children. Even zero children is present content.
+    pub fn runs(parts: Vec<TextRun>) -> Self {
+        Self {
+            content: Some(Arc::new(Content::new(parts, None))),
+            ..Self::UNSET
+        }
+    }
+
+    /// Explicitly import markup, retaining exact input and declaration locations.
+    pub fn from_markup(source: impl Into<String>, syntax: TextSyntax) -> crate::Result<Self> {
+        let (parts, markup) = super::markup::parse(source.into(), syntax)?;
+        Ok(Self {
+            content: Some(Arc::new(Content::new(parts, Some(markup)))),
+            ..Self::UNSET
+        })
+    }
+
+    /// Borrow the authoritative declaration children.
+    pub fn parts(&self) -> &[TextRun] {
+        self.content.as_ref().map_or(&[], |c| &c.parts)
+    }
+
+    /// Borrow the original markup only while it still describes the whole tree.
+    pub fn get_markup_source(&self) -> Option<(TextSyntax, &str)> {
+        let markup = self.content.as_ref()?.markup.as_ref()?;
+        Some((markup.syntax, &markup.source))
+    }
+
+    /// Original markup span of a declaration, including its delimiters.
+    pub fn get_markup_span(&self, path: impl AsRef<[usize]>) -> Option<TextSpan> {
+        self.content.as_ref()?.markup.as_ref()?.span(path.as_ref())
+    }
+
+    /// Original markup span of a scalar starting at a UTF-8 byte offset in a leaf.
+    pub fn get_character_span(&self, path: impl AsRef<[usize]>, byte: usize) -> Option<TextSpan> {
+        let path = path.as_ref();
+        let leaf = self.run_at(path).ok()?;
+        if !leaf.children().is_empty() {
+            return None;
+        }
+        let source = leaf.get_source()?;
+        let scalar = source.get(byte..)?.chars().next()?;
+        self.content
+            .as_ref()?
+            .markup
+            .as_ref()?
+            .character(path, byte, scalar.len_utf8())
+    }
+
+    /// Borrow the intact markup or the current leaf-source projection.
+    /// The projection does not encode structure, appearance or descriptions.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        self.source.as_ref().map_or("", |source| source.as_str())
+        let Some(c) = &self.content else { return "" };
+        if let Some(markup) = &c.markup {
+            return &markup.source;
+        }
+        c.direct_source()
+            .or(c.projection.as_deref())
+            .expect("every declaration has a source view")
+    }
+
+    /// Set the formula level for the formulas in this declaration.
+    #[must_use]
+    pub fn math_style(mut self, style: MathStyle) -> Self {
+        if let Some(c) = &mut self.content {
+            let mut parts = c.parts.clone();
+            for part in &mut parts {
+                part.set_math_style(style);
+            }
+            if parts != c.parts {
+                let c = Arc::make_mut(c);
+                c.parts = parts;
+                c.refresh_projection();
+            }
+        }
+        self
+    }
+
+    /// Inspect the level of a single formula.
+    pub fn get_math_style(&self) -> Option<MathStyle> {
+        match self.parts() {
+            [one] => one.get_math_style(),
+            _ => None,
+        }
+    }
+
+    /// Supply an independent description for this complete block.
+    #[must_use]
+    pub fn alt_text(mut self, alt: impl Into<String>) -> Self {
+        if let Some(c) = &mut self.content {
+            Arc::make_mut(c).alt = Some(alt.into().into());
+        }
+        self
+    }
+
+    /// Borrow the author's description, including an explicit empty string.
+    pub fn get_alt_text(&self) -> Option<&str> {
+        self.content.as_ref()?.alt.as_deref()
+    }
+
+    /// Clear the block description only.
+    #[must_use]
+    pub fn clear_alt_text(mut self) -> Self {
+        if let Some(c) = &mut self.content {
+            Arc::make_mut(c).alt = None;
+        }
+        self
+    }
+
+    fn run_at(&self, path: &[usize]) -> crate::Result<&TextRun> {
+        let mut runs = self.parts();
+        for (depth, &index) in path.iter().enumerate() {
+            let run = runs.get(index).ok_or_else(|| {
+                let count = runs.len();
+                crate::Error::Data(
+                    format!("invalid text run path {path:?}: index {index} at depth {depth} outside {count} children").into(),
+                )
+            })?;
+            if depth + 1 == path.len() {
+                return Ok(run);
+            }
+            runs = run.children();
+        }
+        Err(crate::Error::Data(
+            "invalid text run path []: expected a declaration child".into(),
+        ))
+    }
+
+    /// Replace one actual declaration child, copy-on-write along its path.
+    /// The typed payloads enforce arity; no edit can manufacture a missing slot.
+    pub fn replace_run(
+        mut self,
+        path: impl AsRef<[usize]>,
+        replacement: TextRun,
+    ) -> crate::Result<Self> {
+        let path = path.as_ref();
+        let old = self.run_at(path)?;
+        if old == &replacement {
+            return Ok(self);
+        }
+        validate_run(&replacement, &mut path.to_vec(), "replacement")?;
+        let changed = !old.same_meaning(&replacement);
+        let content = Arc::make_mut(self.content.as_mut().expect("checked path"));
+        if changed {
+            content.alt = None;
+        }
+        let mut runs = content.parts.as_mut_slice();
+        let (&index, ancestors) = path.split_last().expect("nonempty path");
+        for &i in ancestors {
+            let ancestor = &mut runs[i];
+            if changed {
+                ancestor.invalidate_alt();
+            }
+            runs = ancestor.children_mut();
+        }
+        runs[index] = replacement;
+        content.refresh_projection();
+        Ok(self)
     }
 
     /// Replace the complete exact appearance.
@@ -127,7 +354,7 @@ impl Text {
 
     pub(crate) fn try_copy(&self) -> crate::Result<Self> {
         Ok(Self {
-            source: self.source.clone(),
+            content: self.content.clone(),
             style: self
                 .style
                 .as_ref()
@@ -139,7 +366,10 @@ impl Text {
 
     pub(crate) fn try_copy_with_source(&self, source: String) -> crate::Result<Self> {
         Ok(Self {
-            source: Some(adopt_text_source_checked(source)?),
+            content: Some(crate::data::source::source_arc(Content::new(
+                vec![TextRun::from(source)],
+                None,
+            ))?),
             style: self
                 .style
                 .as_ref()
@@ -168,14 +398,14 @@ impl Text {
 
 impl Text {
     pub(crate) const UNSET: Self = Self {
-        source: None,
+        content: None,
         style: None,
         layout: None,
     };
 
     pub(crate) fn appearance_only(&self) -> Self {
         Self {
-            source: None,
+            content: None,
             style: self.style.clone(),
             layout: self.layout.clone(),
         }
@@ -187,7 +417,7 @@ impl Text {
     }
 
     pub(crate) const fn is_provided(&self) -> bool {
-        self.source.is_some()
+        self.content.is_some()
     }
 
     pub(crate) const fn provided(&self) -> Option<&Self> {
@@ -198,12 +428,45 @@ impl Text {
         }
     }
 
+    pub(crate) fn validate_content(&self, role: &str) -> crate::Result<()> {
+        if !self.is_provided() {
+            return Err(crate::Error::Render(
+                format!("{role}: required text source is unset").into(),
+            ));
+        }
+        if let [TextRun::Plain(_)] = self.parts() {
+            if self.get_markup_source().is_none() {
+                return validate_for(self.as_str(), role);
+            }
+        }
+        let mut path = Vec::new();
+        for (index, run) in self.parts().iter().enumerate() {
+            path.push(index);
+            validate_run(run, &mut path, role)?;
+            path.pop();
+        }
+        Ok(())
+    }
+
+    /// A string-only consumer must not discard any part of the declaration.
+    pub(crate) fn require_literal(&self, role: &str) -> crate::Result<()> {
+        if self.is_provided()
+            && (self.get_alt_text().is_some()
+                || self.get_markup_source().is_some()
+                || !matches!(self.parts(), [run @ TextRun::Plain(_)] if run.get_style().is_none() && run.get_alt_text().is_none()))
+        {
+            return Err(crate::Error::Data(
+                format!("{role}: a literal string cannot represent this rich text declaration")
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn required_source(&self, role: &str) -> crate::Result<&str> {
-        let source = self.source.as_ref().ok_or_else(|| {
-            crate::Error::Render(format!("{role}: required text source is unset").into())
-        })?;
-        validate_for(source, role)?;
-        Ok(source)
+        self.validate_content(role)?;
+        self.require_literal(role)?;
+        Ok(self.as_str())
     }
 
     pub(crate) fn edit_style(&mut self, style: crate::theme::TextTheme) {
@@ -239,7 +502,7 @@ impl Text {
                 "text replacement: required text source is unset".into(),
             ));
         }
-        self.source = incoming.source;
+        self.content = incoming.content;
         if incoming.style.is_some() {
             self.style = incoming.style;
         }
@@ -248,10 +511,6 @@ impl Text {
         }
         Ok(())
     }
-}
-
-fn adopt_text_source_checked(source: String) -> crate::Result<std::sync::Arc<String>> {
-    crate::data::source::source_arc(source)
 }
 
 impl From<String> for Text {
