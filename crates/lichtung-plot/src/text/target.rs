@@ -1,10 +1,11 @@
 //! Identity of selected text in an accepted native scene.
 
 use crate::coordinates::AxisRef;
-use crate::elements::ElementRef;
+use crate::elements::{ElementRef, LayerSlot};
 use crate::guides::GuideTextRole;
 use crate::layout::{LayoutRole, PanelPath};
 use crate::render::primitives::CanonicalPlannedText;
+use crate::scales::{ScaleChannel, ScaleRef};
 use crate::{Error, Result};
 
 /// An actual native declaration or a layout slot in an [`Output`](crate::Output).
@@ -48,6 +49,12 @@ pub enum TextTarget {
     GuideExplanation(usize),
     /// The missing-value key of a continuous color section.
     GuideMissing(usize),
+    /// A panel channel guide's title (index zero), category or numeric label.
+    Scale(ScaleRef, GuideTextRole, usize),
+    /// A common explanation for one channel or component.
+    ScaleExplanation(ScaleRef),
+    /// The combined color key's formula, at the whole scale.
+    ScaleCombination(ScaleRef),
     /// An actual text declaration or its unique owning layer, optionally
     /// narrowed to an original member and panel occurrence.
     Element(ElementRef),
@@ -157,6 +164,38 @@ impl TextTarget {
         Self::GuideMissing(section)
     }
 
+    /// Title of a panel channel guide. Use the emitting layer, concrete
+    /// channel and, for component color keys, the component's own ScaleRef.
+    /// The reference includes its panel; `text_metrics_in` must agree.
+    #[must_use]
+    pub const fn scale_title(scale: ScaleRef) -> Self {
+        Self::Scale(scale, GuideTextRole::Title, 0)
+    }
+
+    /// Category label by zero-based index in the resolved channel domain.
+    #[must_use]
+    pub const fn scale_entry(scale: ScaleRef, index: usize) -> Self {
+        Self::Scale(scale, GuideTextRole::Entry, index)
+    }
+
+    /// Label by zero-based index in this channel's representative set.
+    #[must_use]
+    pub const fn scale_number(scale: ScaleRef, index: usize) -> Self {
+        Self::Scale(scale, GuideTextRole::Number, index)
+    }
+
+    /// Common numeric explanation for this channel or component.
+    #[must_use]
+    pub const fn scale_explanation(scale: ScaleRef) -> Self {
+        Self::ScaleExplanation(scale)
+    }
+
+    /// The mode or formula of a combined color scale, without a component.
+    #[must_use]
+    pub const fn scale_combination(scale: ScaleRef) -> Self {
+        Self::ScaleCombination(scale)
+    }
+
     /// Select by zero-based starting column, as in
     /// [`Canvas::get_column_header`](crate::Canvas::get_column_header).
     #[must_use]
@@ -225,6 +264,7 @@ impl TextOccurrence<'_> {
 pub(crate) enum LayoutTextSlot {
     Axis(AxisRef, AxisText),
     Guide(usize, GuideText),
+    Scale(ScaleGuide, GuideText),
     Decoration(LayoutRole, usize),
     TextPanelTitle,
     TextPanelBody,
@@ -235,6 +275,40 @@ pub(crate) enum GuideText {
     Label(GuideTextRole, usize),
     Explanation,
     Missing,
+    Combination,
+}
+
+/// Panel comes from the final paint batch, not the numeric callback owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ScaleGuide {
+    pub(crate) layer: LayerSlot,
+    pub(crate) channel: ScaleChannel,
+    pub(crate) component: Option<usize>,
+}
+
+impl ScaleGuide {
+    pub(crate) fn new(layer: LayerSlot, channel: ScaleChannel) -> Self {
+        Self {
+            layer,
+            channel,
+            component: None,
+        }
+    }
+
+    pub(crate) fn component(self, index: usize) -> Self {
+        Self {
+            component: Some(index),
+            ..self
+        }
+    }
+
+    pub(crate) fn title(self) -> LayoutTextSlot {
+        LayoutTextSlot::Scale(self, GuideText::Label(GuideTextRole::Title, 0))
+    }
+
+    pub(crate) fn number(self, index: usize) -> LayoutTextSlot {
+        LayoutTextSlot::Scale(self, GuideText::Label(GuideTextRole::Number, index))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

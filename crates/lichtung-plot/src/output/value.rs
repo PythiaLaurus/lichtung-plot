@@ -97,8 +97,8 @@ impl Output {
     /// Restrict a text query to one actual owner, including a Plot's own
     /// title, subtitle or caption and a TextPanel's title or body.
     /// Canvas names resolve to their frozen anchors; covered cells are
-    /// not owners. An existing occurrence restriction on an element
-    /// reference must agree.
+    /// not owners. A scale reference's panel or an existing occurrence
+    /// restriction on an element reference must agree.
     pub fn text_metrics_in(
         &self,
         panel: &crate::layout::PanelPath,

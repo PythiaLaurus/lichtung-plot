@@ -22,7 +22,7 @@ use crate::render::geometry::GeometrySnapshot;
 use crate::scales::{ColorChannel, ScaleChannel};
 use crate::style::LinePattern;
 use crate::text::{
-    target::{AxisText, LayoutTextSlot},
+    target::{AxisText, GuideText, LayoutTextSlot, ScaleGuide},
     TextRequestContext,
 };
 use crate::theme::ResolvedTheme;
@@ -822,25 +822,38 @@ pub(crate) struct CoordinateExtrasSnapshot {
     texts: Vec<PlacedText>,
     numeric: Vec<Arc<FormattedSet>>,
     // Slots point into the actual text vector, which is clamped in place
-    // after planning. Guide text shares this vector but has no axis slot.
-    axis_slots: Vec<(usize, LayoutTextSlot)>,
+    // after planning. Axis and scale slots are bound before appending each text.
+    text_slots: Vec<(usize, LayoutTextSlot)>,
     hidden_slots: Vec<(LayoutTextSlot, f64)>,
     context_owners: std::collections::BTreeMap<usize, u32>,
 }
 
 impl CoordinateExtrasSnapshot {
-    fn bind_axis_text(&mut self, axis: &AxisRef, role: AxisText) -> Result<()> {
-        crate::render::backend::reserve_text_records(&mut self.axis_slots, 1)?;
-        self.axis_slots
-            .push((self.texts.len(), LayoutTextSlot::Axis(axis.clone(), role)));
+    fn bind_text(&mut self, slot: LayoutTextSlot) -> Result<()> {
+        crate::render::backend::reserve_text_records(&mut self.text_slots, 1)?;
+        self.text_slots.push((self.texts.len(), slot));
         Ok(())
     }
 
-    fn hide_axis_text(&mut self, axis: &AxisRef, role: AxisText, size: f64) -> Result<()> {
+    fn hide_text(&mut self, slot: LayoutTextSlot, size: f64) -> Result<()> {
         crate::render::backend::reserve_text_records(&mut self.hidden_slots, 1)?;
-        self.hidden_slots
-            .push((LayoutTextSlot::Axis(axis.clone(), role), size));
+        self.hidden_slots.push((slot, size));
         Ok(())
+    }
+
+    fn push_guide_text(&mut self, slot: LayoutTextSlot, text: PlacedText) -> Result<()> {
+        crate::render::backend::reserve_text_records(&mut self.texts, 1)?;
+        self.bind_text(slot)?;
+        self.texts.push(text);
+        Ok(())
+    }
+
+    fn bind_axis_text(&mut self, axis: &AxisRef, role: AxisText) -> Result<()> {
+        self.bind_text(LayoutTextSlot::Axis(axis.clone(), role))
+    }
+
+    fn hide_axis_text(&mut self, axis: &AxisRef, role: AxisText, size: f64) -> Result<()> {
+        self.hide_text(LayoutTextSlot::Axis(axis.clone(), role), size)
     }
 
     fn retain_set(&mut self, set: Arc<FormattedSet>) -> Result<()> {
@@ -932,7 +945,7 @@ impl CoordinateExtrasSnapshot {
             unclipped_points: Vec::new(),
             texts: Vec::new(),
             numeric: Vec::new(),
-            axis_slots: Vec::new(),
+            text_slots: Vec::new(),
             hidden_slots: Vec::new(),
             context_owners: std::collections::BTreeMap::new(),
         };
@@ -1307,16 +1320,20 @@ impl CoordinateExtrasSnapshot {
         for (slot, size) in &self.hidden_slots {
             backend.hidden_layout_text(slot.clone(), *size)?;
         }
-        let mut slots = self.axis_slots.iter().peekable();
+        let mut slots = self.text_slots.iter().peekable();
         for (index, txt) in self.texts.iter().enumerate() {
             if let Some((_, slot)) = slots.next_if(|(at, _)| *at == index) {
-                crate::elements::picking::draw_axis_text(
-                    backend,
-                    self.context_owners.get(&index).copied(),
-                    slot.clone(),
-                    &txt.plan,
-                    txt.placement,
-                )?;
+                if let Some(&owner) = self.context_owners.get(&index) {
+                    crate::elements::picking::draw_axis_text(
+                        backend,
+                        Some(owner),
+                        slot.clone(),
+                        &txt.plan,
+                        txt.placement,
+                    )?;
+                } else {
+                    backend.draw_layout_text(slot.clone(), txt.placement, &txt.plan)?;
+                }
             } else {
                 txt.draw(backend)?;
             }
@@ -3157,6 +3174,7 @@ fn emit_plot_source_channel_guides(
             vec![fmt_arc.clone()],
         ) {
             emit_numeric_colorbar_block(
+                ScaleChannel::PointColor,
                 &title,
                 &selection,
                 domain,
@@ -3206,6 +3224,7 @@ fn emit_plot_source_channel_guides(
                     vec![fmt_arc.clone()],
                 ) {
                     emit_numeric_colorbar_block(
+                        concrete,
                         &title,
                         &selection,
                         domain,
@@ -3236,6 +3255,7 @@ fn emit_plot_source_channel_guides(
             Vec::new(),
         ) {
             emit_categorical_color_block(
+                binding.owner.layer_slot,
                 source,
                 cats,
                 title_text,
@@ -3445,6 +3465,7 @@ fn emit_authored_layer_channel_guides(
                     vec![fmt_arc.clone()],
                 ) {
                     emit_numeric_colorbar_block(
+                        ScaleChannel::PointColor,
                         &title,
                         &selection,
                         domain,
@@ -3476,6 +3497,7 @@ fn emit_authored_layer_channel_guides(
                     Vec::new(),
                 ) {
                     emit_categorical_color_block(
+                        slot,
                         host,
                         cats,
                         title,
@@ -3579,7 +3601,7 @@ fn emit_size_guide_block(
     let (base_x, numbers) = layout_cursor.start_block(
         title,
         Kind::Size,
-        binding.owner.layer_slot,
+        ScaleGuide::new(binding.owner.layer_slot, ScaleChannel::PointSize),
         request,
         scope,
         snap,
@@ -3588,7 +3610,7 @@ fn emit_size_guide_block(
     let cursor_y = &mut layout_cursor.cursor_y;
 
     let max_r = size_scale.radius_range().1.max(4.0);
-    for (&val, label) in reps.iter().zip(&numbers.set.labels) {
+    for (index, (&val, label)) in reps.iter().zip(&numbers.set.labels).enumerate() {
         let r = size_scale.map(val, domain);
         let step = (r * 2.0 + 4.0).max(14.0);
         let cy = *cursor_y - step * 0.5;
@@ -3615,7 +3637,7 @@ fn emit_size_guide_block(
             TextAnchor::Start,
             0.0,
         )? {
-            snap.texts.push(placed);
+            snap.push_guide_text(numbers.guide.number(index), placed)?;
         }
         *cursor_y -= step;
     }
@@ -3644,7 +3666,7 @@ fn emit_width_guide_block(
     let (base_x, numbers) = layout_cursor.start_block(
         title,
         Kind::Width,
-        binding.owner.layer_slot,
+        ScaleGuide::new(binding.owner.layer_slot, ScaleChannel::LineWidth),
         request,
         scope,
         snap,
@@ -3652,7 +3674,7 @@ fn emit_width_guide_block(
     )?;
     let cursor_y = &mut layout_cursor.cursor_y;
 
-    for (&val, label) in reps.iter().zip(&numbers.set.labels) {
+    for (index, (&val, label)) in reps.iter().zip(&numbers.set.labels).enumerate() {
         let w = width_scale.map(val, domain);
         let cy = *cursor_y - 7.0;
         #[expect(clippy::cast_possible_truncation, reason = "CSS pixel stroke width")]
@@ -3671,7 +3693,7 @@ fn emit_width_guide_block(
             TextAnchor::Start,
             0.0,
         )? {
-            snap.texts.push(placed);
+            snap.push_guide_text(numbers.guide.number(index), placed)?;
         }
         *cursor_y -= 14.0;
     }
@@ -3686,6 +3708,7 @@ fn emit_width_guide_block(
     reason = "renders one continuous colorbar block with extremes and ticks"
 )]
 fn emit_numeric_colorbar_block(
+    channel: ScaleChannel,
     title: &crate::Text,
     selection: &crate::theme::ContinuousColorScale,
     domain: (f64, f64),
@@ -3705,7 +3728,7 @@ fn emit_numeric_colorbar_block(
     let (base_x, numbers) = layout_cursor.start_block(
         title,
         Kind::Color,
-        binding.owner.layer_slot,
+        ScaleGuide::new(binding.owner.layer_slot, channel),
         request,
         scope,
         snap,
@@ -3792,7 +3815,13 @@ fn emit_numeric_colorbar_block(
         ));
     }
 
-    for (label, f) in numbers.set.labels.iter().zip(fracs.iter().copied()) {
+    for (index, (label, f)) in numbers
+        .set
+        .labels
+        .iter()
+        .zip(fracs.iter().copied())
+        .enumerate()
+    {
         let ty = bar_bot + f * bar_h;
         if let Some(placed) = plan_label(
             request,
@@ -3804,7 +3833,7 @@ fn emit_numeric_colorbar_block(
             TextAnchor::Start,
             0.0,
         )? {
-            snap.texts.push(placed);
+            snap.push_guide_text(numbers.guide.number(index), placed)?;
         }
     }
     *cursor_y -= bar_h + 18.0;
@@ -3818,6 +3847,7 @@ fn emit_numeric_colorbar_block(
     reason = "renders one categorical point_color legend block with RawKey order and zero token leaks"
 )]
 fn emit_categorical_color_block(
+    layer: crate::elements::LayerSlot,
     source: &PlotDescription,
     cats: &crate::CategoryValues,
     title_text: &str,
@@ -3829,6 +3859,7 @@ fn emit_categorical_color_block(
     scope: &fit::FitScope,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> std::result::Result<(), fit::PlanError> {
+    let guide = ScaleGuide::new(layer, ScaleChannel::PointColor);
     let mut order: Vec<(String, crate::data::RawKey, Option<String>)> = Vec::new();
     let labels_policy = source.get_labels();
     if let Some(shared) = shared_order {
@@ -3884,7 +3915,7 @@ fn emit_categorical_color_block(
             TextAnchor::Start,
             0.0,
         )? {
-            snap.texts.push(placed);
+            snap.push_guide_text(guide.title(), placed)?;
         }
         *cursor_y -= 14.0;
     }
@@ -3942,7 +3973,13 @@ fn emit_categorical_color_block(
             TextAnchor::Start,
             0.0,
         )? {
-            snap.texts.push(placed);
+            snap.push_guide_text(
+                LayoutTextSlot::Scale(
+                    guide,
+                    GuideText::Label(crate::guides::GuideTextRole::Entry, idx),
+                ),
+                placed,
+            )?;
         }
     }
     #[expect(
@@ -3973,6 +4010,7 @@ fn emit_component_color_block(
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> std::result::Result<(), fit::PlanError> {
+    let guide = ScaleGuide::new(binding.owner.layer_slot, ScaleChannel::PointColor);
     let est_h = if scale.arity() == 2 {
         104.0
     } else {
@@ -3997,6 +4035,7 @@ fn emit_component_color_block(
             &[dom.0, dom.1],
         )?;
         let member = layout_cursor.measure_numbers(
+            guide.component(index),
             set,
             if scale.arity() == 2 { 0.72 } else { 0.68 },
             request,
@@ -4026,7 +4065,7 @@ fn emit_component_color_block(
             TextAnchor::Start,
             0.0,
         )? {
-            snap.texts.push(placed);
+            snap.push_guide_text(numbers[1].guide.title(), placed)?;
         }
         #[expect(clippy::cast_precision_loss, reason = "bounded guide grid")]
         let (nxf, nyf) = (nx as f64, ny as f64);
@@ -4140,7 +4179,7 @@ fn emit_component_color_block(
                 anchor,
                 0.0,
             )? {
-                snap.texts.push(placed);
+                snap.push_guide_text(numbers[0].guide.number(idx), placed)?;
             }
         }
         if let Some(placed) = plan_label(
@@ -4153,7 +4192,7 @@ fn emit_component_color_block(
             TextAnchor::Middle,
             0.0,
         )? {
-            snap.texts.push(placed);
+            snap.push_guide_text(numbers[0].guide.title(), placed)?;
         }
         for (idx, lab) in numbers[1].set.labels.iter().enumerate() {
             let ty = if idx == 0 { ky0 } else { ky0 + key_size };
@@ -4167,7 +4206,7 @@ fn emit_component_color_block(
                 TextAnchor::Start,
                 0.0,
             )? {
-                snap.texts.push(placed);
+                snap.push_guide_text(numbers[1].guide.number(idx), placed)?;
             }
         }
         if let Some(mode) = scale.get_combination() {
@@ -4181,7 +4220,7 @@ fn emit_component_color_block(
                 TextAnchor::Start,
                 0.0,
             )? {
-                snap.texts.push(placed);
+                snap.push_guide_text(LayoutTextSlot::Scale(guide, GuideText::Combination), placed)?;
             }
         }
         layout_cursor.cursor_y = ky0 - 40.0;
@@ -4201,7 +4240,7 @@ fn emit_component_color_block(
             TextAnchor::Start,
             0.0,
         )? {
-            snap.texts.push(placed);
+            snap.push_guide_text(LayoutTextSlot::Scale(guide, GuideText::Combination), placed)?;
             cy -= 13.0;
         }
         let bar_w = 56.0_f64;
@@ -4220,7 +4259,7 @@ fn emit_component_color_block(
                 TextAnchor::Start,
                 0.0,
             )? {
-                snap.texts.push(placed);
+                snap.push_guide_text(member.guide.title(), placed)?;
                 cy -= 10.0;
             }
             for s in 0..12_u8 {
@@ -4254,7 +4293,7 @@ fn emit_component_color_block(
                     anchor,
                     0.0,
                 )? {
-                    snap.texts.push(placed);
+                    snap.push_guide_text(member.guide.number(li), placed)?;
                 }
             }
             layout_cursor.cursor_y = cy - bar_h - 18.0;

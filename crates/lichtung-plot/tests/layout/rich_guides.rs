@@ -1,9 +1,10 @@
 use lichtung_plot::{
-    elements::{LayerKey, Overlay, PointLayer},
+    elements::{LayerKey, LayerSlot, Overlay, PointLayer},
     guides::{CanvasLegendPolicy, GuideTextRole, LegendComposition, LegendPolicy},
     kind,
     layout::{FacetSpec, PanelPath},
     output::Format,
+    scales::{ScaleChannel, ScaleRef},
     text::{
         FontFamily, FontStack, TextBounds, TextFit, TextFitGrouping, TextLayout, TextVisibility,
     },
@@ -413,11 +414,28 @@ fn numeric_channel_titles_use_fitted_prose_in_real_panels() -> Result<()> {
         .line_width(channel(), WidthScale::linear(1., 4.)?)
         .line_width_label(fraction("width"));
     lines.get_recipe()?;
-    let display = svg(&Canvas::grid(1, 2)?
+    let out = Canvas::grid(1, 2)?
         .size(1300, 550)
         .panel(0, 0, &points)?
+        .name_panel(0, 0, "points")?
         .panel(0, 1, &lines)?
-        .render()?)?;
+        .render()?;
+    let title =
+        |panel, channel| TextTarget::scale_title(ScaleRef::at(panel, LayerSlot::Primary, channel));
+    let area = title(
+        PanelPath::root().panel_named("points"),
+        ScaleChannel::PointSize,
+    );
+    let left = PanelPath::root().panel(0, 0);
+    let right = PanelPath::root().panel(0, 1);
+    assert!(out.text_metrics_in(&right, area.clone()).is_err());
+    let a = out.text_metrics_in(&left, area)?;
+    let color = out.text_metrics(title(left, ScaleChannel::PointColor))?;
+    assert_ne!(
+        a.lines()[0].page_baseline(),
+        color.lines()[0].page_baseline()
+    );
+    let display = svg(&out)?;
     for alt in ["area", "colour", "width"] {
         check_fraction(&display, alt, 1);
     }
@@ -428,7 +446,18 @@ fn numeric_channel_titles_use_fitted_prose_in_real_panels() -> Result<()> {
             "panel",
             ["a", "a", "b", "b"],
         )?));
-    check_fraction(&svg(&facet.render()?)?, "area", 2);
+    let out = facet.render()?;
+    check_fraction(&svg(&out)?, "area", 2);
+    let cell = |name| {
+        out.text_metrics(title(
+            PanelPath::root().facet(name),
+            ScaleChannel::PointSize,
+        ))
+    };
+    assert!(
+        cell("a")?.page_logical_bounds().unwrap().left()
+            < cell("b")?.page_logical_bounds().unwrap().left()
+    );
     let fitted = Text::from_markup("MMMMMMMM $1_2$", TextSyntax::Mathtext)?
         .alt_text("fitted")
         .style(
@@ -444,11 +473,19 @@ fn numeric_channel_titles_use_fitted_prose_in_real_panels() -> Result<()> {
                 .bounds(TextBounds::new(Some(45.), None, None)?)
                 .fit(TextFit::shrink_to(3.)?),
         );
-    let display = svg(&lines.line_width_label(fitted).render()?)?;
+    let out = lines.line_width_label(fitted).render()?;
+    let metrics = out.text_metrics(title(PanelPath::root(), ScaleChannel::LineWidth))?;
+    let display = svg(&out)?;
     let doc = roxmltree::Document::parse(&display).unwrap();
     assert!(doc.descendants().any(|n| n.has_tag_name("text")
         && n.text().map(str::trim) == Some("MMMMMMMM")
-        && n.attribute("font-size").unwrap().parse::<f64>().unwrap() < 20.));
+        && n.attribute("font-size")
+            .unwrap()
+            .parse::<f64>()
+            .unwrap()
+            .to_bits()
+            == metrics.font_size().to_bits()));
+    assert!(metrics.font_size() < 20.);
     Ok(())
 }
 
@@ -469,13 +506,21 @@ fn numeric_channel_visibility_precedes_font_admission_and_fit_errors_propagate()
         .unwrap_err()
         .to_string()
         .contains("Missing channel family"));
-    plot.clone().point_size_legend(false).preflight()?;
+    let target = TextTarget::scale_title(ScaleRef::at(
+        PanelPath::root(),
+        LayerSlot::Primary,
+        ScaleChannel::PointSize,
+    ));
+    let absent = plot.clone().point_size_legend(false).render()?;
+    assert!(absent.text_metrics(target.clone()).is_err());
     Canvas::grid(1, 1)?
         .panel(0, 0, plot)?
         .legend_policy(CanvasLegendPolicy::Hidden)
         .preflight()?;
     let hidden = missing.layout(TextLayout::default().visibility(TextVisibility::hidden()));
-    assert!(!svg(&base.clone().point_size_label(hidden).render()?)?.contains("absent"));
+    let out = base.clone().point_size_label(hidden).render()?;
+    assert!(out.text_metrics(target)?.is_hidden());
+    assert!(!svg(&out)?.contains("absent"));
     let too_narrow = fraction("cannot fit").layout(TextLayout::default().bounds(TextBounds::new(
         Some(1.),
         None,
@@ -487,12 +532,47 @@ fn numeric_channel_visibility_precedes_font_admission_and_fit_errors_propagate()
 }
 
 #[test]
+fn categorical_channel_and_series_key_keep_distinct_owners() -> Result<()> {
+    let out = scatter()
+        .point_color(lichtung_plot::scales::ColorChannel::categorical(
+            CategoryValues::new("site", ["West", "West", "East", "West"])?,
+        ))
+        .overlay(line().series_key(LayerKey::Label("East".into())))?
+        .size(900, 540)
+        .render()?;
+    let color = ScaleRef::at(
+        PanelPath::root(),
+        LayerSlot::Primary,
+        ScaleChannel::PointColor,
+    );
+    let group = out.text_metrics(TextTarget::scale_entry(color.clone(), 1))?;
+    let series = out.text_metrics(TextTarget::guide_entry(0, 0))?;
+    assert_ne!(
+        group.lines()[0].page_baseline(),
+        series.lines()[0].page_baseline()
+    );
+    let display = svg(&out)?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let positions: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("text") && n.text() == Some("East"))
+        .map(|n| {
+            let coord = |attr| n.attribute(attr).unwrap().parse::<f64>().unwrap();
+            (coord("x"), coord("y"))
+        })
+        .collect();
+    for label in [group, series] {
+        assert!(positions.contains(&label.lines()[0].page_baseline().unwrap()[0]));
+    }
+    assert!(out
+        .text_metrics(TextTarget::scale_number(color, 1))
+        .is_err());
+    Ok(())
+}
+
+#[test]
 fn full_scale_dedup_uses_all_title_semantics() -> Result<()> {
-    use lichtung_plot::{
-        elements::LayerSlot,
-        layout::PanelPath,
-        scales::{ColorChannel, ScaleChannel, ScaleRef, ScaleShare},
-    };
+    use lichtung_plot::scales::{ColorChannel, ScaleShare};
     let plot = |alt| {
         scatter()
             .point_color(ColorChannel::numeric(channel()))
@@ -507,7 +587,25 @@ fn full_scale_dedup_uses_all_title_semantics() -> Result<()> {
                 [LayerSlot::Primary, LayerSlot::Added(0)]
                     .map(|slot| ScaleRef::at(PanelPath::root(), slot, ScaleChannel::PointColor)),
             )?;
-        let display = svg(&combined.render()?)?;
+        let out = combined.render()?;
+        let title = |layer| {
+            out.text_metrics(TextTarget::scale_title(ScaleRef::at(
+                PanelPath::root(),
+                layer,
+                ScaleChannel::PointColor,
+            )))
+        };
+        let primary = title(LayerSlot::Primary)?;
+        let added = title(LayerSlot::Added(0));
+        if expected == 1 {
+            assert!(added.is_err());
+        } else {
+            assert_ne!(
+                primary.lines()[0].page_baseline(),
+                added?.lines()[0].page_baseline()
+            );
+        }
+        let display = svg(&out)?;
         check_fraction(&display, "one", 1);
         check_fraction(&display, "two", expected - 1);
     }

@@ -95,6 +95,7 @@ impl RenderedScene {
             text::target::{
                 AxisText, GuideText,
                 LayoutTextSlot::{self, Decoration},
+                ScaleGuide,
             },
             TextTarget,
         };
@@ -106,9 +107,26 @@ impl RenderedScene {
         } else {
             (self, (0., 0.))
         };
-        let panel = panel
+        let mut panel = panel
             .map(|path| scene.layout_report()?.canonical_panel(path))
             .transpose()?;
+        let mut scale_slot = |scale: &crate::scales::ScaleRef, role| -> Result<_, Error> {
+            let owner = scene.layout_report()?.canonical_panel(scale.panel())?;
+            if panel.as_ref().is_some_and(|selected| selected != &owner) {
+                return Err(Error::Data(
+                    format!("scale guide at {owner:?} does not belong to {panel:?}").into(),
+                ));
+            }
+            panel = Some(owner);
+            Ok(LayoutTextSlot::Scale(
+                ScaleGuide {
+                    layer: scale.slot(),
+                    channel: scale.channel(),
+                    component: scale.component_index(),
+                },
+                role,
+            ))
+        };
         let slot = match target {
             TextTarget::Element(reference) => {
                 let registry = scene.drawn_registry().ok_or_else(|| {
@@ -145,6 +163,11 @@ impl RenderedScene {
             TextTarget::GuideMissing(section) => {
                 LayoutTextSlot::Guide(*section, GuideText::Missing)
             }
+            TextTarget::Scale(scale, role, index) => {
+                scale_slot(scale, GuideText::Label(*role, *index))?
+            }
+            TextTarget::ScaleExplanation(scale) => scale_slot(scale, GuideText::Explanation)?,
+            TextTarget::ScaleCombination(scale) => scale_slot(scale, GuideText::Combination)?,
             TextTarget::Title => Decoration(LayoutRole::Title, 0),
             TextTarget::Subtitle => Decoration(LayoutRole::Subtitle, 0),
             TextTarget::Caption => Decoration(LayoutRole::Caption, 0),

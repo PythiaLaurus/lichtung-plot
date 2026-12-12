@@ -402,8 +402,10 @@ fn labeled_minor_sets_have_independent_explanations_on_each_spine() -> Result<()
 #[test]
 fn channel_guides_keep_representatives_and_their_own_explanation() -> Result<()> {
     use lichtung_plot::{
+        elements::LayerSlot,
         formatting::NumericTarget,
-        scales::{ColorChannel, SizeScale, WidthScale},
+        layout::PanelPath,
+        scales::{ColorChannel, ScaleChannel, ScaleRef, SizeScale, WidthScale},
     };
     let values = || NumericValues::new("weight", [1., 2., 3., 4.]);
     let calls = Arc::new(AtomicUsize::new(0));
@@ -434,10 +436,40 @@ fn channel_guides_keep_representatives_and_their_own_explanation() -> Result<()>
         .panel(0, 1, line)?
         .render()?;
     let svg = selectable(&out)?;
-    for alt in ["size", "color", "width"] {
+    let scale = |column, channel| {
+        ScaleRef::at(
+            PanelPath::root().panel(0, column),
+            LayerSlot::Primary,
+            channel,
+        )
+    };
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let mid = doc
+        .descendants()
+        .find(|node| node.has_tag_name("text") && node.text() == Some("$mid$"))
+        .unwrap();
+    let coord = |attr| mid.attribute(attr).unwrap().parse::<f64>().unwrap();
+    let label = out.text_metrics(TextTarget::scale_number(
+        scale(0, ScaleChannel::PointSize),
+        1,
+    ))?;
+    assert_eq!(
+        label.lines()[0].page_baseline().unwrap()[0],
+        (coord("x"), coord("y"))
+    );
+    for (alt, owner) in [
+        ("size", scale(0, ScaleChannel::PointSize)),
+        ("color", scale(0, ScaleChannel::PointColor)),
+        ("width", scale(1, ScaleChannel::LineWidth)),
+    ] {
         check_ratio(&svg, alt);
+        let note = out.text_metrics(TextTarget::scale_explanation(owner.clone()))?;
+        let first = out.text_metrics(TextTarget::scale_number(owner, 0))?;
+        assert_ne!(
+            first.lines()[0].page_baseline(),
+            note.lines()[0].page_baseline()
+        );
     }
-    assert!(svg.contains(">$mid$<"));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
@@ -454,24 +486,59 @@ fn component_guides_keep_one_block_per_original_scale() -> Result<()> {
         },
     };
     let names = ["first", "second", "third"];
-    let scalar = ContinuousColorScale::sequential(None, None)?;
-    let scale = ComponentColorScale::combine(vec![scalar; names.len()], ColorCombination::SrgbAdd)?;
-    let values = names
-        .iter()
-        .map(|&name| NumericValues::new(name, [1., 3., 2., 4.]));
-    let mut figure = plot().point_color(ColorChannel::components(values, scale)?);
-    for (index, &name) in names.iter().enumerate() {
-        let owner = ScaleRef::at(
+    for names in [&names[..2], &names[..]] {
+        let scalar = ContinuousColorScale::sequential(None, None)?;
+        let scale =
+            ComponentColorScale::combine(vec![scalar; names.len()], ColorCombination::SrgbAdd)?;
+        let values = names
+            .iter()
+            .map(|&name| NumericValues::new(name, [1., 3., 2., 4.]));
+        let mut figure = plot().point_color(ColorChannel::components(values, scale)?);
+        let scale = ScaleRef::at(
             PanelPath::root(),
             LayerSlot::Primary,
             ScaleChannel::PointColor,
-        )
-        .component(index);
-        figure = figure.numeric_format(&callback(name), NumericTarget::color_label_for(owner))?;
-    }
-    let display = selectable(&figure.size(960, 540).render()?)?;
-    for name in names {
-        check_ratio(&display, name);
+        );
+        for (index, &name) in names.iter().enumerate() {
+            figure = figure.numeric_format(
+                &callback(name),
+                NumericTarget::color_label_for(scale.clone().component(index)),
+            )?;
+        }
+        let out = figure.size(960, 540).render()?;
+        let display = selectable(&out)?;
+        assert!(out
+            .text_metrics(TextTarget::scale_title(scale.clone()))
+            .is_err());
+        assert!(out
+            .text_metrics(TextTarget::scale_combination(scale.clone()))?
+            .visible_bounds()
+            .is_some());
+        let doc = roxmltree::Document::parse(&display).unwrap();
+        let mut previous = None;
+        for (index, &name) in names.iter().enumerate() {
+            check_ratio(&display, name);
+            let owner = scale.clone().component(index);
+            let note = out.text_metrics(TextTarget::scale_explanation(owner.clone()))?;
+            let title = out.text_metrics(TextTarget::scale_title(owner.clone()))?;
+            let text = doc
+                .descendants()
+                .find(|n| n.has_tag_name("text") && n.text() == Some(name))
+                .unwrap();
+            let coord = |attr| text.attribute(attr).unwrap().parse::<f64>().unwrap();
+            assert_eq!(
+                title.lines()[0].page_baseline().unwrap()[0],
+                (coord("x"), coord("y"))
+            );
+            let number = out.text_metrics(TextTarget::scale_number(owner, 1))?;
+            assert_ne!(
+                number.lines()[0].page_baseline(),
+                title.lines()[0].page_baseline()
+            );
+            let baseline = note.lines()[0].page_baseline();
+            assert_ne!(previous, baseline);
+            previous = baseline;
+        }
     }
     Ok(())
 }

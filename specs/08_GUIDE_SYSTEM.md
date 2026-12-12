@@ -523,3 +523,17 @@ vertical (`component(1)`) axis labels independently honor
 `NumericTarget::color_label_for(scale_ref.component(i))`. Combinations of three
 or more scales render per-component ramps plus the explicit combination formula
 (`srgb_add` or `srgb_sub`) rather than a single misleading scalar colorbar.
+
+Panel-side channel blocks have their own actual `ScaleRef` addresses. Use
+`LayerSlot::Primary` or the true `Added(i)` slot and concrete `PointSize`,
+`LineWidth`, `PointColor` or overlay `FillColor`. An ordinary native color
+section remains a legend section. Channel blocks consume no legend ordinals.
+For `ScaleShare::Full`, only the first emitting slot owns a deduplicated block;
+distinct titles, mappings, domains or formats may retain separate blocks.
+
+Index categorical entries in resolved raw-key order, numeric labels in the
+formatter's representative order and components in original scale order,
+all zero-based. Omitted literal labels leave gaps. The two-component key
+places the vertical title first but it still belongs to component 1. Keep
+common explanations separate per scale or component. Freeze the final
+placement after column wrapping and clamping, with the actual panel owner.

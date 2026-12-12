@@ -10,6 +10,7 @@ use crate::layout::{
 use crate::numeric::{set::FormattedSet, slot::ExplanationPlan};
 use crate::orchestrator::registration::PlotRegistration;
 use crate::render::backend::{PlacedText, Point2D, TextAnchor};
+use crate::text::target::{GuideText, LayoutTextSlot, ScaleGuide};
 use crate::text::{TextAlignment, TextAppearance, TextRequestContext};
 use crate::theme::{ResolvedTheme, TextTheme};
 use crate::{Error, NumericValues, Result, Text};
@@ -133,6 +134,8 @@ pub(crate) fn right_overhang(
 /// A complete guide set contributes its own common block below the
 /// representatives. Both fit and column wrapping use the same measured plan.
 pub(super) struct Numbers {
+    pub guide: ScaleGuide,
+    hidden_explanation: Option<f64>,
     pub set: FormattedSet,
     explanation: Option<ExplanationPlan>,
     pub height: f64,
@@ -147,6 +150,7 @@ struct Heading {
 impl GuideColumnCursor {
     pub(super) fn measure_numbers(
         &self,
+        guide: ScaleGuide,
         set: FormattedSet,
         scale: f64,
         request: &TextRequestContext<'_, '_>,
@@ -183,7 +187,20 @@ impl GuideColumnCursor {
                     .pixels_rounded(crate::layout::kernel::SpatialRounding::Ceil)?;
             }
         }
+        let hidden_explanation = if explanation.is_none() {
+            set.explanation
+                .as_ref()
+                .map(|text| {
+                    let style = super::label_style(request, scale)?;
+                    Ok::<_, Error>(text.appearance(&style).theme.get_font_size())
+                })
+                .transpose()?
+        } else {
+            None
+        };
         Ok(Numbers {
+            guide,
+            hidden_explanation,
             set,
             explanation,
             height,
@@ -198,27 +215,29 @@ impl GuideColumnCursor {
         if numbers.set.context.is_some() {
             snap.retain_set(crate::data::source::source_arc(numbers.set)?)?;
         }
+        let slot = LayoutTextSlot::Scale(numbers.guide, GuideText::Explanation);
         if let Some(plan) = numbers.explanation {
             let bounds = placement::footprint(plan.text.placement, &plan.text.plan)?;
             let top = self.cursor_y;
             self.cursor_y -= numbers.height;
-            self.push_block(plan.at(self.origin_x, top), bounds.x1, snap)?;
+            self.push_block(slot, plan.at(self.origin_x, top), bounds.x1, snap)?;
+        } else if let Some(size) = numbers.hidden_explanation {
+            snap.hide_text(slot, size)?;
         }
         Ok(())
     }
 
     fn push_block(
         &mut self,
+        slot: LayoutTextSlot,
         text: PlacedText,
         width: f64,
         snap: &mut CoordinateExtrasSnapshot,
     ) -> Result<()> {
         self.col_width = self.col_width.max(width + CHANNEL_GUIDE_INSET);
         crate::data::source::reserve_source(&mut self.measured_texts, 1)?;
-        crate::render::backend::reserve_text_records(&mut snap.texts, 1)?;
         self.measured_texts.push(snap.texts.len());
-        snap.texts.push(text);
-        Ok(())
+        snap.push_guide_text(slot, text)
     }
 
     #[expect(
@@ -229,29 +248,35 @@ impl GuideColumnCursor {
         &mut self,
         text: &Text,
         kind: Kind,
-        slot: LayerSlot,
+        guide: ScaleGuide,
         request: &TextRequestContext<'_, '_>,
         scope: &fit::FitScope,
         snap: &mut CoordinateExtrasSnapshot,
         numbers: impl FnOnce() -> Result<FormattedSet>,
     ) -> std::result::Result<(f64, Numbers), fit::PlanError> {
-        let heading = self.measure_title(text, kind, slot, request, scope)?;
+        let heading = self.measure_title(text, kind, guide.layer, request, scope)?;
         let scale = match kind {
             Kind::Color => 0.8,
             Kind::Size | Kind::Width => 0.82,
         };
-        let numbers = self.measure_numbers(numbers()?, scale, request, scope)?;
+        let numbers = self.measure_numbers(guide, numbers()?, scale, request, scope)?;
         let (block, nominal) = kind.block();
         let height = heading.as_ref().map_or(0., |h| h.height);
         let x = self.reserve(block - nominal + height + numbers.height);
         if let Some(heading) = heading {
             let title = heading.text.shifted(x, self.cursor_y);
             if let Some(width) = heading.width {
-                self.push_block(title, width, snap)?;
+                self.push_block(guide.title(), title, width, snap)?;
             } else {
-                snap.texts.push(title);
+                snap.push_guide_text(guide.title(), title)?;
             }
             self.cursor_y -= height;
+        } else {
+            let style = style(request, text)?;
+            snap.hide_text(
+                guide.title(),
+                text.appearance(role(request, &style)).theme.get_font_size(),
+            )?;
         }
         Ok((x, numbers))
     }

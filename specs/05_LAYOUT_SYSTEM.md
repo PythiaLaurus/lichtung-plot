@@ -385,6 +385,13 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   `guide_explanation(s)` and `guide_missing(s)` identify distinct blocks;
   neither consumes a number or entry index. Shared legends belong to the
   root even when routed through a child. A local legend uses its own panel.
+- Panel channel guides use `TextTarget::scale_title(scale)`,
+  `scale_entry(scale, i)`, `scale_number(scale, i)`, `scale_explanation(scale)`
+  and `scale_combination(scale)`. Use the `ScaleRef` of the emitting layer
+  and concrete channel. Its `PanelPath` selects the owner, including in
+  `text_metrics`; any extra panel restriction must resolve to that same
+  anchor. A component key's titles, representative numbers and explanations
+  use `scale.component(i)`; its formula belongs to the whole scale.
 
 A repeated declaration requires a unique occurrence after selection. Template
 labels use their original `row_slot` or `row_id`, before masking or visibility
