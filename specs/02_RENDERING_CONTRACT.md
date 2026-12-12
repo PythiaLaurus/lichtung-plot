@@ -617,7 +617,9 @@ window filtering renumbers rows. Visibility suppression retains the key
 without emitting a label; excluded windows and null inputs have no label.
 
 Heatmap `DataLabel` uses `MemberKey::cell(row, column)` or its original
-observation slot / source ID. A merged null row is one `MissingRow` text
+observation slot / source ID. Explicit triangular reordering can transpose
+a cell for display; the input pair still identifies its label and body.
+A merged null row is one `MissingRow` text
 member under `MemberKey::level(row)`, independent of its polygon and the
 number of missing cells. Neither the merged row nor a missing cell supplies
 a value label. Waterfall `DataLabel` uses `MemberKey::level("base")` and

@@ -253,6 +253,34 @@ fn merged_row_rebinds_the_prepared_tree_at_assigned_height() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn reordered_triangle_keeps_the_original_cell_keys_even_when_hidden() -> Result<()> {
+    use lichtung_plot::{coordinates::CategoryOrder, plots::HeatmapLayout};
+    let heat = Plot::heatmap(
+        CategoryValues::new("x", ["A", "A", "B"])?,
+        CategoryValues::new("y", ["A", "B", "B"])?,
+        NumericValues::new("z", [1., 2., 3.]),
+    )
+    .layout(HeatmapLayout::LowerTriangle { diagonal: true })
+    .x_category_order(CategoryOrder::explicit(["B", "A"]))
+    .annotations(true);
+    let root = heat.element_ref(ElementQuery::root())?;
+    let values = heat.element_ref(ElementQuery::children(&root).role(ElementRole::DataLabel))?;
+    let original = values.member(MemberKey::cell("B", "A")?);
+    let transposed = values.member(MemberKey::cell("A", "B")?);
+    let output = heat.render()?;
+    let value = output.text_metrics(&original)?;
+    assert_eq!(value, output.text_metrics(values.row_slot(1))?);
+    assert!(value.visible_bounds().is_some());
+    assert!(output.text_metrics(&transposed).is_err());
+    let hidden = heat
+        .value_text_layout(TextLayout::default().visibility(TextVisibility::hidden()))
+        .render()?;
+    assert!(hidden.text_metrics(&original)?.is_hidden());
+    assert!(hidden.text_metrics(&transposed).is_err());
+    Ok(())
+}
+
 fn waterfall() -> Result<Plot<lichtung_plot::kind::Waterfall>> {
     Ok(Plot::waterfall(
         CategoryValues::new("step", ["A", "B"])?,

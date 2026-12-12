@@ -2566,6 +2566,25 @@ fn select_cells_spans(
             let color = prepared
                 .resolved_cell_fill(cell_idx, theme.marks.get_cells().get_fill_alpha())
                 .unwrap_or_else(|| prepared.missing_cell_fill(theme));
+            // Explicit triangle order can transpose an observed pair into
+            // the active half. Its input keys still own the cell and label.
+            let member_key = match (prepared.fill_alphas[cell_idx], x_col, y_col) {
+                (Some(observation), Some(x), Some(y))
+                    if prepared.layout != HeatmapLayout::Cartesian =>
+                {
+                    let (row, column) = y
+                        .key_at(observation.slot)
+                        .zip(x.key_at(observation.slot))
+                        .ok_or_else(|| {
+                            Error::Render("heatmap cell lost its original coordinate keys".into())
+                        })?;
+                    crate::elements::MemberKey::cell(row, column)?
+                }
+                _ => crate::elements::MemberKey::cell(
+                    row_keys[y_index].clone(),
+                    col_keys[x_index].clone(),
+                )?,
+            };
             let mut cell = CellPayload {
                 corners: [
                     Point2D::new(left, bottom),
@@ -2591,10 +2610,7 @@ fn select_cells_spans(
                 text: None,
                 text_owner: None,
                 cross: None,
-                member_key: crate::elements::MemberKey::cell(
-                    row_keys[y_index].clone(),
-                    col_keys[x_index].clone(),
-                )?,
+                member_key,
             };
             if value.is_some() {
                 if let Some(plan) = annotations.values.get(cell_idx).and_then(Option::as_ref) {
