@@ -306,3 +306,83 @@ fn labeled_minor_sets_have_independent_explanations_on_each_spine() -> Result<()
     }
     Ok(())
 }
+
+#[test]
+fn channel_guides_keep_representatives_and_their_own_explanation() -> Result<()> {
+    use lichtung_plot::{
+        formatting::NumericTarget,
+        scales::{ColorChannel, SizeScale, WidthScale},
+    };
+    let values = || NumericValues::new("weight", [1., 2., 3., 4.]);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let size = NumericFormat::default().set_function(move |ctx| {
+        assert_eq!(ctx.role(), NumericRole::PointSizeLabels);
+        assert_eq!(ctx.values().len(), 4);
+        count.fetch_add(1, Ordering::SeqCst);
+        Ok(NumericLabels::new(vec![
+            "$min$".into(),
+            "$mid$".into(),
+            "$high$".into(),
+            "$max$".into(),
+        ])
+        .explanation(ratio("size")))
+    });
+    let points = plot()
+        .point_size(values(), SizeScale::area(2., 6.)?)
+        .point_color(ColorChannel::numeric(values()))
+        .numeric_format(&size, NumericTarget::POINT_SIZE_LABEL)?
+        .color_label_format(format(ratio("color")));
+    let line = Plot::line(values(), NumericValues::new("v", [1., 4., 3., 2.]))
+        .line_width(values(), WidthScale::linear(1., 4.)?)
+        .numeric_format(&callback("width"), NumericTarget::LINE_WIDTH_LABEL)?;
+    let out = Canvas::grid(1, 2)?
+        .size(1350, 520)
+        .panel(0, 0, points)?
+        .panel(0, 1, line)?
+        .render()?;
+    let svg = selectable(&out)?;
+    for alt in ["size", "color", "width"] {
+        check_ratio(&svg, alt);
+    }
+    assert!(svg.contains(">$mid$<"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[test]
+fn component_guides_keep_one_block_per_original_scale() -> Result<()> {
+    use lichtung_plot::{
+        elements::LayerSlot,
+        formatting::NumericTarget,
+        layout::PanelPath,
+        scales::{
+            ColorChannel, ColorCombination, ComponentColorScale, ContinuousColorScale,
+            ScaleChannel, ScaleRef,
+        },
+    };
+    for names in [&["first", "second"][..], &["first", "second", "third"][..]] {
+        let scalar = ContinuousColorScale::sequential(None, None)?;
+        let scale =
+            ComponentColorScale::combine(vec![scalar; names.len()], ColorCombination::SrgbAdd)?;
+        let values = names
+            .iter()
+            .map(|&name| NumericValues::new(name, [1., 3., 2., 4.]));
+        let mut figure = plot().point_color(ColorChannel::components(values, scale)?);
+        for (index, &name) in names.iter().enumerate() {
+            let owner = ScaleRef::at(
+                PanelPath::root(),
+                LayerSlot::Primary,
+                ScaleChannel::PointColor,
+            )
+            .component(index);
+            figure =
+                figure.numeric_format(&callback(name), NumericTarget::color_label_for(owner))?;
+        }
+        let display = selectable(&figure.size(960, 540).render()?)?;
+        for name in names {
+            check_ratio(&display, name);
+        }
+    }
+    Ok(())
+}

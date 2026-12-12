@@ -1017,7 +1017,7 @@ impl CoordinateExtrasSnapshot {
                 &mut snap,
             )?;
             for (index, txt) in snap.texts.iter_mut().enumerate().skip(clamp_from) {
-                if cursor.titles.binary_search(&index).is_ok() {
+                if cursor.measured_texts.binary_search(&index).is_ok() {
                     reserve(std::slice::from_ref(txt))?;
                 } else {
                     clamp_placed_text(txt, safe_root);
@@ -1025,7 +1025,7 @@ impl CoordinateExtrasSnapshot {
             }
             // A taller block can move its marks below the original band
             // or move subsequent blocks into another column.
-            if !cursor.titles.is_empty() {
+            if !cursor.measured_texts.is_empty() {
                 extra.bottom = extra
                     .bottom
                     .max(body.y0 - cursor.lowest.min(cursor.cursor_y));
@@ -1278,6 +1278,12 @@ fn solid_line(color: Color, width: f32) -> LineStyle {
     }
 }
 
+fn label_style(theme: &ResolvedTheme, scale_factor: f64) -> Result<crate::theme::TextTheme> {
+    let mut style = theme.typography.axes.tick_label.try_copy()?;
+    style.font_size = (style.font_size * scale_factor).max(6.0);
+    Ok(style)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "places a single measured text label at explicit position, anchor, scale, and rotation"
@@ -1295,8 +1301,7 @@ fn plan_label(
     if text.is_empty() {
         return Ok(None);
     }
-    let mut style = theme.typography.axes.tick_label.try_copy()?;
-    style.font_size = (style.font_size * scale_factor).max(6.0);
+    let style = label_style(theme, scale_factor)?;
     let align = match anchor {
         TextAnchor::Start => crate::text::TextAlignment::Start,
         TextAnchor::Middle => crate::text::TextAlignment::Center,
@@ -2607,7 +2612,7 @@ struct GuideColumnCursor {
     cursor_y: f64,
     placed_in_col: bool,
     root_width: f64,
-    titles: Vec<usize>,
+    measured_texts: Vec<usize>,
     lowest: f64,
 }
 
@@ -2621,7 +2626,7 @@ impl GuideColumnCursor {
             cursor_y: panel_y1 - 8.0,
             placed_in_col: false,
             root_width,
-            titles: Vec::new(),
+            measured_texts: Vec::new(),
             lowest: panel_y1,
         }
     }
@@ -3377,19 +3382,20 @@ fn emit_size_guide_block(
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> std::result::Result<(), fit::PlanError> {
-    let base_x = layout_cursor.start_block(
+    let reps = crate::scales::channels::representative_values(domain);
+    let (base_x, numbers) = layout_cursor.start_block(
         title,
         Kind::Size,
         binding.owner.layer_slot,
         request,
         scope,
         snap,
+        || format_guide_values(binding, NumericRole::PointSizeLabels, domain, format, &reps),
     )?;
     let cursor_y = &mut layout_cursor.cursor_y;
-    let reps = crate::scales::channels::representative_values(domain);
-    let labs = format_guide_values(binding, NumericRole::PointSizeLabels, domain, format, &reps)?;
+
     let max_r = size_scale.radius_range().1.max(4.0);
-    for (&val, label) in reps.iter().zip(&labs) {
+    for (&val, label) in reps.iter().zip(&numbers.labels) {
         let r = size_scale.map(val, domain);
         let step = (r * 2.0 + 4.0).max(14.0);
         let cy = *cursor_y - step * 0.5;
@@ -3421,6 +3427,7 @@ fn emit_size_guide_block(
         *cursor_y -= step;
     }
     *cursor_y -= 10.0;
+    layout_cursor.finish_numbers(numbers, snap)?;
     Ok(())
 }
 
@@ -3440,18 +3447,19 @@ fn emit_width_guide_block(
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> std::result::Result<(), fit::PlanError> {
-    let base_x = layout_cursor.start_block(
+    let reps = crate::scales::channels::representative_values(domain);
+    let (base_x, numbers) = layout_cursor.start_block(
         title,
         Kind::Width,
         binding.owner.layer_slot,
         request,
         scope,
         snap,
+        || format_guide_values(binding, NumericRole::LineWidthLabels, domain, format, &reps),
     )?;
     let cursor_y = &mut layout_cursor.cursor_y;
-    let reps = crate::scales::channels::representative_values(domain);
-    let labs = format_guide_values(binding, NumericRole::LineWidthLabels, domain, format, &reps)?;
-    for (&val, label) in reps.iter().zip(&labs) {
+
+    for (&val, label) in reps.iter().zip(&numbers.labels) {
         let w = width_scale.map(val, domain);
         let cy = *cursor_y - 7.0;
         #[expect(clippy::cast_possible_truncation, reason = "CSS pixel stroke width")]
@@ -3475,6 +3483,7 @@ fn emit_width_guide_block(
         *cursor_y -= 14.0;
     }
     *cursor_y -= 10.0;
+    layout_cursor.finish_numbers(numbers, snap)?;
     Ok(())
 }
 
@@ -3495,13 +3504,19 @@ fn emit_numeric_colorbar_block(
     binding: NumericBinding<'_>,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> std::result::Result<(), fit::PlanError> {
-    let base_x = layout_cursor.start_block(
+    let (reps, fracs) = crate::decorations::legend::descriptor::domain_tick_values_and_fractions(
+        domain,
+        selection.get_center(),
+        Some(selection),
+    )?;
+    let (base_x, numbers) = layout_cursor.start_block(
         title,
         Kind::Color,
         binding.owner.layer_slot,
         request,
         scope,
         snap,
+        || format_guide_values(binding, NumericRole::ContinuousColor, domain, format, &reps),
     )?;
     let cursor_y = &mut layout_cursor.cursor_y;
     let resolved_color = crate::theme::ContinuousColors::selected(domain, selection)?;
@@ -3583,13 +3598,8 @@ fn emit_numeric_colorbar_block(
             FillStyle::new(over, over, 0.0),
         ));
     }
-    let (reps, fracs) = crate::decorations::legend::descriptor::domain_tick_values_and_fractions(
-        domain,
-        selection.get_center(),
-        Some(selection),
-    )?;
-    let labs = format_guide_values(binding, NumericRole::ContinuousColor, domain, format, &reps)?;
-    for (label, f) in labs.iter().zip(fracs.iter().copied()) {
+
+    for (label, f) in numbers.labels.iter().zip(fracs.iter().copied()) {
         let ty = bar_bot + f * bar_h;
         if let Some(placed) = plan_label(
             request,
@@ -3605,6 +3615,7 @@ fn emit_numeric_colorbar_block(
         }
     }
     *cursor_y -= bar_h + 18.0;
+    layout_cursor.finish_numbers(numbers, snap)?;
     Ok(())
 }
 
@@ -3776,13 +3787,33 @@ fn emit_component_color_block(
         let a = scale.arity() as f64;
         20.0 + a * 34.0
     };
-    let base_x = layout_cursor.reserve(est_h);
-    let cursor_y = layout_cursor.cursor_y;
     let resolved = scale.prepare(domains, Some(theme.color_scales()))?;
     let comp_title = |idx: usize| -> String { titles.get(idx).cloned().unwrap_or_default() };
     let comp_fmt = |idx: usize| -> Option<&crate::numeric::format::NumericFormat> {
         formats.get(idx).and_then(Option::as_deref)
     };
+    let mut numbers = Vec::new();
+    crate::data::source::reserve_source(&mut numbers, scale.arity())?;
+    let mut height = est_h;
+    for (index, &dom) in domains.iter().enumerate().take(scale.arity()) {
+        let set = format_guide_values(
+            binding,
+            NumericRole::ContinuousColor,
+            dom,
+            comp_fmt(index),
+            &[dom.0, dom.1],
+        )?;
+        let member = layout_cursor.measure_numbers(
+            set,
+            if scale.arity() == 2 { 0.72 } else { 0.68 },
+            request,
+            scope,
+        )?;
+        height += member.height;
+        numbers.push(member);
+    }
+    let base_x = layout_cursor.reserve(height);
+    let cursor_y = layout_cursor.cursor_y;
     if scale.arity() == 2 {
         let is_circle = scale.get_shape() == Some(crate::scales::TableShape::Circle);
         let (nx, ny) = match (scale.get_lut(), scale.get_sampling()) {
@@ -3899,23 +3930,7 @@ fn emit_component_color_block(
             ));
         }
         // Independent axis 0 (horizontal) & axis 1 (vertical) formatting!
-        let x_vals = [domains[0].0, domains[0].1];
-        let x_labs = format_guide_values(
-            binding,
-            NumericRole::ContinuousColor,
-            domains[0],
-            comp_fmt(0),
-            &x_vals,
-        )?;
-        let y_vals = [domains[1].0, domains[1].1];
-        let y_labs = format_guide_values(
-            binding,
-            NumericRole::ContinuousColor,
-            domains[1],
-            comp_fmt(1),
-            &y_vals,
-        )?;
-        for (idx, lab) in x_labs.iter().enumerate() {
+        for (idx, lab) in numbers[0].labels.iter().enumerate() {
             let tx = if idx == 0 { kx0 } else { kx0 + key_size };
             let anchor = if idx == 0 {
                 TextAnchor::Start
@@ -3947,7 +3962,7 @@ fn emit_component_color_block(
         )? {
             snap.texts.push(placed);
         }
-        for (idx, lab) in y_labs.iter().enumerate() {
+        for (idx, lab) in numbers[1].labels.iter().enumerate() {
             let ty = if idx == 0 { ky0 } else { ky0 + key_size };
             if let Some(placed) = plan_label(
                 request,
@@ -3977,6 +3992,9 @@ fn emit_component_color_block(
             }
         }
         layout_cursor.cursor_y = ky0 - 40.0;
+        for set in numbers {
+            layout_cursor.finish_numbers(set, snap)?;
+        }
     } else if let (Some(comp_scales), Some(mode)) = (scale.get_scales(), scale.get_combination()) {
         // 3+ component combination: explicit per-component ramps + formula label (never 1 scalar bar!).
         let mut cy = cursor_y;
@@ -3995,7 +4013,7 @@ fn emit_component_color_block(
         }
         let bar_w = 56.0_f64;
         let bar_h = 8.0_f64;
-        for (k, cs) in comp_scales.iter().enumerate() {
+        for (k, (cs, set)) in comp_scales.iter().zip(numbers).enumerate() {
             let dom = domains[k];
             let sel = cs.resolved_in(theme.color_scales())?;
             let rc = crate::theme::ContinuousColors::selected(dom, &sel)?;
@@ -4026,14 +4044,7 @@ fn emit_component_color_block(
                     FillStyle::new(c, c, 0.0),
                 ));
             }
-            let labs = format_guide_values(
-                binding,
-                NumericRole::ContinuousColor,
-                dom,
-                comp_fmt(k),
-                &[dom.0, dom.1],
-            )?;
-            for (li, lab) in labs.iter().enumerate() {
+            for (li, lab) in set.labels.iter().enumerate() {
                 let lx = if li == 0 { base_x } else { base_x + bar_w };
                 let anchor = if li == 0 {
                     TextAnchor::Start
@@ -4053,7 +4064,9 @@ fn emit_component_color_block(
                     snap.texts.push(placed);
                 }
             }
-            cy -= bar_h + 18.0;
+            layout_cursor.cursor_y = cy - bar_h - 18.0;
+            layout_cursor.finish_numbers(set, snap)?;
+            cy = layout_cursor.cursor_y;
         }
         layout_cursor.cursor_y = cy;
     }
@@ -4125,9 +4138,9 @@ fn format_guide_values(
     range: (f64, f64),
     format: Option<&crate::NumericFormat>,
     values: &[f64],
-) -> Result<Vec<String>> {
+) -> Result<crate::numeric::set::FormattedSet> {
     if let Some(fmt) = format {
-        Ok(format_axis_tick_set(
+        format_axis_tick_set(
             binding,
             role,
             None,
@@ -4137,12 +4150,15 @@ fn format_guide_values(
             fmt,
             values,
             false,
-        )?
-        .labels)
+        )
     } else {
-        values
-            .iter()
-            .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
-            .collect()
+        Ok(crate::numeric::set::FormattedSet {
+            labels: crate::data::source::collect_source(
+                values
+                    .iter()
+                    .map(|&v| crate::layout::panel::format_label(v, false, false, 0)),
+            )?,
+            ..Default::default()
+        })
     }
 }

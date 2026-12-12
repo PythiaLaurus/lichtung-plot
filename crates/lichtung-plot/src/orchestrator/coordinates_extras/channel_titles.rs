@@ -7,6 +7,7 @@ use crate::elements::LayerSlot;
 use crate::layout::{
     fit, text::placement, AddressRole, PixelRect, PreparedTextRequirement, PreparedTextRole,
 };
+use crate::numeric::{set::FormattedSet, slot::ExplanationPlan};
 use crate::orchestrator::registration::PlotRegistration;
 use crate::render::backend::{PlacedText, Point2D, TextAnchor};
 use crate::text::{TextAlignment, TextAppearance, TextRequestContext};
@@ -129,7 +130,98 @@ pub(crate) fn right_overhang(
     Ok(width - CHANNEL_GUIDE_WIDTH_PX)
 }
 
+/// A complete guide set contributes its own common block below the
+/// representatives. Both fit and column wrapping use the same measured plan.
+pub(super) struct Numbers {
+    pub labels: Vec<String>,
+    explanation: Option<ExplanationPlan>,
+    pub height: f64,
+}
+
+struct Heading {
+    text: PlacedText,
+    height: f64,
+    width: Option<f64>,
+}
+
 impl GuideColumnCursor {
+    pub(super) fn measure_numbers(
+        &self,
+        set: FormattedSet,
+        scale: f64,
+        request: &TextRequestContext<'_, '_>,
+        scope: &fit::FitScope,
+    ) -> std::result::Result<Numbers, fit::PlanError> {
+        let mut explanation = None;
+        let mut height = 0.;
+        if let Some(text) = super::titles::visible(set.explanation.as_ref()) {
+            let style = super::label_style(request, scale)?;
+            set.admit_explanation(request, &style)?;
+            let (hard, _) = fit::authored_widths(
+                request,
+                text,
+                text.appearance(&style),
+                "channel guide explanation",
+            )?;
+            let width = hard
+                .max(CHANNEL_GUIDE_WIDTH_PX - CHANNEL_GUIDE_INSET)
+                .min(self.root_width);
+            explanation = ExplanationPlan::measure(
+                text,
+                &style,
+                width,
+                TextAlignment::Start,
+                request,
+                scope,
+            )?;
+            if let Some(plan) = &explanation {
+                height = request
+                    .legend
+                    .lengths(style.get_font_size(), plan.text.plan.style.font_size)?
+                    .row_gap
+                    .add_pixels(plan.height)?
+                    .pixels_rounded(crate::layout::kernel::SpatialRounding::Ceil)?;
+            }
+        }
+        Ok(Numbers {
+            labels: set.labels,
+            explanation,
+            height,
+        })
+    }
+
+    pub(super) fn finish_numbers(
+        &mut self,
+        numbers: Numbers,
+        snap: &mut CoordinateExtrasSnapshot,
+    ) -> Result<()> {
+        if let Some(plan) = numbers.explanation {
+            let bounds = placement::footprint(plan.text.placement, &plan.text.plan)?;
+            let top = self.cursor_y;
+            self.cursor_y -= numbers.height;
+            self.push_block(plan.at(self.origin_x, top), bounds.x1, snap)?;
+        }
+        Ok(())
+    }
+
+    fn push_block(
+        &mut self,
+        text: PlacedText,
+        width: f64,
+        snap: &mut CoordinateExtrasSnapshot,
+    ) -> Result<()> {
+        self.col_width = self.col_width.max(width + CHANNEL_GUIDE_INSET);
+        crate::data::source::reserve_source(&mut self.measured_texts, 1)?;
+        crate::render::backend::reserve_text_records(&mut snap.texts, 1)?;
+        self.measured_texts.push(snap.texts.len());
+        snap.texts.push(text);
+        Ok(())
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the title and reached numeric set share a column reservation, after title validation"
+    )]
     pub(super) fn start_block(
         &mut self,
         text: &Text,
@@ -138,16 +230,46 @@ impl GuideColumnCursor {
         request: &TextRequestContext<'_, '_>,
         scope: &fit::FitScope,
         snap: &mut CoordinateExtrasSnapshot,
-    ) -> std::result::Result<f64, fit::PlanError> {
-        crate::operation::check()?;
+        numbers: impl FnOnce() -> Result<FormattedSet>,
+    ) -> std::result::Result<(f64, Numbers), fit::PlanError> {
+        let heading = self.measure_title(text, kind, slot, request, scope)?;
+        let scale = match kind {
+            Kind::Color => 0.8,
+            Kind::Size | Kind::Width => 0.82,
+        };
+        let numbers = self.measure_numbers(numbers()?, scale, request, scope)?;
         let (block, nominal) = kind.block();
+        let height = heading.as_ref().map_or(0., |h| h.height);
+        let x = self.reserve(block - nominal + height + numbers.height);
+        if let Some(heading) = heading {
+            let title = heading.text.shifted(x, self.cursor_y);
+            if let Some(width) = heading.width {
+                self.push_block(title, width, snap)?;
+            } else {
+                snap.texts.push(title);
+            }
+            self.cursor_y -= height;
+        }
+        Ok((x, numbers))
+    }
+
+    fn measure_title(
+        &self,
+        text: &Text,
+        kind: Kind,
+        slot: LayerSlot,
+        request: &TextRequestContext<'_, '_>,
+        scope: &fit::FitScope,
+    ) -> std::result::Result<Option<Heading>, fit::PlanError> {
+        crate::operation::check()?;
+        let (_, nominal) = kind.block();
         let scope = scope
             .child(AddressRole::MarkLayer, layer_index(slot)?)?
             .child(AddressRole::GuideTitle, kind as usize)?;
         let style = style(request, text)?;
         let appearance = text.appearance(role(request, &style));
         if appearance.hidden() {
-            return Ok(self.reserve(block - nominal));
+            return Ok(None);
         }
         let literal = super::titles::default_literal(Some(text)) && appearance.layout.is_none();
         let owner = "channel guide title";
@@ -168,18 +290,14 @@ impl GuideColumnCursor {
             &scope,
         ))?;
         if plan.lines.is_empty() {
-            return Ok(self.reserve(block - nominal));
+            return Ok(None);
         }
         if literal && plan.lines.len() == 1 {
-            let x = self.reserve(block);
-            snap.texts.push(PlacedText::middle(
-                plan,
-                Point2D::new(x, self.cursor_y),
-                TextAnchor::Start,
-                0.,
-            )?);
-            self.cursor_y -= nominal;
-            return Ok(x);
+            return Ok(Some(Heading {
+                text: PlacedText::middle(plan, Point2D::new(0., 0.), TextAnchor::Start, 0.)?,
+                height: nominal,
+                width: None,
+            }));
         }
         let plan = placement::reserve_rotation(plan)?;
         let (w, h) = plan.occupied_size();
@@ -192,13 +310,10 @@ impl GuideColumnCursor {
         let (placement, _) = placement::place_block(&plan, region, TextAlignment::Start, None)?;
         let bounds = placement::footprint(placement, &plan)?;
         let height = h.max(-bounds.y0) + gap;
-        let x = self.reserve(block - nominal + height);
-        self.col_width = self.col_width.max(w.max(bounds.x1) + CHANNEL_GUIDE_INSET);
-        crate::data::source::reserve_source(&mut self.titles, 1)?;
-        self.titles.push(snap.texts.len());
-        snap.texts
-            .push(PlacedText { plan, placement }.shifted(x, self.cursor_y));
-        self.cursor_y -= height;
-        Ok(x)
+        Ok(Some(Heading {
+            text: PlacedText { plan, placement },
+            height,
+            width: Some(w.max(bounds.x1)),
+        }))
     }
 }
