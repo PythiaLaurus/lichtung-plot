@@ -1883,8 +1883,7 @@ owner_api! {
     ) -> PyResult<Option<PyNumericFormat>> {
         let (target, slot) = numeric_target(target, variable, owner)?;
         let native = native_snapshot(self.native.as_ref())?;
-        let format = all_families!(call_configs, native.as_ref(), config =>
-            config.native.get_numeric_format(target)).map_err(crate::native_error)?;
+        let format = native.numeric_format(&target).map_err(crate::native_error)?;
         format.map(|format| {
             Ok(PyNumericFormat::from_parts(
                 format.clone(),
@@ -3713,7 +3712,8 @@ owner_api! {
             if !Arc::ptr_eq(&current,&expected){
                 return Err(PyRuntimeError::new_err("plot changed during style preparation; the stale edit was not committed"));
             }
-            (owner.native.replace(Arc::new(prepared)),owner.roots.take_style_replaced())
+            let retired_roots = owner.roots.take_style_replaced(&expected, &prepared);
+            (owner.native.replace(Arc::new(prepared)), retired_roots)
         };
         drop(retired);
         Ok(())

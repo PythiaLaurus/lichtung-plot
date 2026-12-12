@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use lichtung_plot::{data::RawKey, kind};
+use lichtung_plot::{data::RawKey, formatting::NumericTarget, kind};
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError};
 use pyo3::prelude::*;
 use pyo3::PyTraverseError;
@@ -49,6 +49,15 @@ pub(crate) mod publication;
 
 pub(crate) use canvas::PyCanvasOwner;
 pub(crate) use plot::PyPlotOwner;
+
+impl NativePlot {
+    fn numeric_format(
+        &self,
+        target: &NumericTarget,
+    ) -> lichtung_plot::Result<Option<&lichtung_plot::NumericFormat>> {
+        all_families!(call_configs, self, config => config.native.get_numeric_format(target))
+    }
+}
 
 enum CallbackSlot {
     XFormat,
@@ -384,10 +393,32 @@ impl PlotRoots {
     /// `line_width_label_format`, secondary/floating/per-scale dynamic formats, and `extra`
     /// roots such as `added_layers`, `secondary_axes`, `floating_axis`,
     /// `axis_in`, and `point_color` component scales).
-    fn take_style_replaced(&mut self) -> Vec<CallbackRoots> {
+    fn take_style_replaced(
+        &mut self,
+        before: &NativePlot,
+        after: &NativePlot,
+    ) -> Vec<CallbackRoots> {
         let mut retired = Vec::new();
+        // Exact label styles can leave the receiver's formatters dormant.
+        // NumericFormat equality includes the native callback identity.
+        for (slot, target) in [
+            (CallbackSlot::XFormat, NumericTarget::X_TICK),
+            (CallbackSlot::YFormat, NumericTarget::Y_TICK),
+            (CallbackSlot::XMinorFormat, NumericTarget::X_MINOR_TICK),
+            (CallbackSlot::YMinorFormat, NumericTarget::Y_MINOR_TICK),
+        ] {
+            let roots = &mut self.slots[slot.index()];
+            if !roots.is_empty()
+                && !matches!(
+                    (before.numeric_format(&target), after.numeric_format(&target)),
+                    (Ok(Some(old)), Ok(Some(new))) if old == new
+                )
+            {
+                retired.push(std::mem::take(roots));
+            }
+        }
         let [x_time, y_time] = self.temporal_ticks;
-        for idx in 0..=12 {
+        for idx in CallbackSlot::ColorFormat.index()..=CallbackSlot::FillAlphaFormat.index() {
             if (idx == CallbackSlot::X_TICK && x_time) || (idx == CallbackSlot::Y_TICK && y_time) {
                 continue;
             }
@@ -396,7 +427,7 @@ impl PlotRoots {
                 retired.push(old);
             }
         }
-        let color_scale = std::mem::take(&mut self.slots[18]);
+        let color_scale = std::mem::take(&mut self.slots[CallbackSlot::ColorScale.index()]);
         if !color_scale.is_empty() {
             retired.push(color_scale);
         }

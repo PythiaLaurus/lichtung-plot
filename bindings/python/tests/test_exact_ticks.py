@@ -65,6 +65,24 @@ def test_capture_errors_preserve_ticks_and_formatter_readback():
     assert callback() is None
 
 
+def test_exact_label_style_keeps_the_receivers_dormant_formatter_callable():
+    def formatter(ctx):
+        return "live:" + ctx.format_builtin()
+
+    label = Text.runs([TextRun.math("x", underline=True)])
+    style = scatter(x=[0, 1], y=[1, 2]).x_ticks([(0, label)]).get_recipe(scope="style")
+    plot = scatter(x=[2, 3], y=[4, 5]).x_ticks([(2, Text.math("t"))])
+    plot.x_tick_format(NumericFormat.value_function(formatter))
+    callback = weakref.ref(formatter)
+    del formatter
+    plot.apply_style(style)
+    saved = plot.get_numeric_format(target="x_tick")
+    plot.x_tick_format(None)
+    assert callback() is not None
+    other = scatter(x=[1, 2], y=[2, 3]).x_tick_format(saved)
+    assert b"live:" in other.encode("svg", preserve_text=True)
+
+
 def test_position_conversion_cannot_overwrite_a_reentrant_edit():
     plot = scatter(x=[0., 1.], y=[1., 2.])
 
