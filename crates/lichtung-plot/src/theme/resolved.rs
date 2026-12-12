@@ -544,15 +544,17 @@ impl TextService {
             let prose = census
                 .requirements
                 .iter()
-                .filter_map(|item| item.prose.as_ref());
+                .filter_map(|item| item.prose.as_ref().map(|p| (item, p)));
             let mut prepared = Vec::new();
             prepared_stage.reserve_prepared(
                 &mut prepared,
                 prose.clone().count(),
                 "prepared prose",
             )?;
-            for prose in prose {
-                prose.admit(&environment, Some(prepared_stage))?;
+            for (item, prose) in prose {
+                prose
+                    .admit(&environment, Some(prepared_stage))
+                    .map_err(|e| item.annotate(e))?;
                 prepared.push(prose.clone());
             }
             // Lookup order is independent of canonical font admission order.

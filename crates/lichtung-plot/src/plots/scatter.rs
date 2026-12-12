@@ -10,6 +10,7 @@
     clippy::too_many_lines
 )]
 
+use super::point_labels::{LabelAnchor, LabelGroup, PlacedLabel};
 use crate::alpha::{
     marks::{point_ink, push_point, ObservationAlpha},
     AlphaTarget, AlphaUnitKind,
@@ -60,6 +61,7 @@ use crate::elements::drawn_store::{ScatterPointMeta, TaggedDrawOps};
 #[derive(Debug)]
 pub(crate) struct ScatterPayload {
     clip: crate::layout::PixelRect,
+    labels: Vec<PlacedLabel>,
     pub(crate) groups: Vec<(Vec<Point2D>, PointStyle)>,
     pub(crate) point_meta: Vec<Vec<ScatterPointMeta>>,
     pub(crate) vector_override: Option<TaggedDrawOps>,
@@ -119,6 +121,31 @@ pub(crate) fn intrinsic_body_minimum(
             0.0
         },
     ))
+}
+
+/// Use the registered occurrence, including the selected source rows and the
+/// overlay's own theme. No display projection or scale training in the census.
+pub(crate) fn label_census(
+    host: &crate::orchestrator::registration::PlotRegistration<'_>,
+    reg: &crate::orchestrator::registration::PlotRegistration<'_>,
+    push: impl FnMut(usize, &crate::Text, &crate::theme::TextTheme) -> crate::Result<()>,
+) -> crate::Result<()> {
+    let Some(group) = LabelGroup::new(reg) else {
+        return Ok(());
+    };
+    let crate::orchestrator::registration::PreparedFamily::Scatter(marks) = &reg.family else {
+        return Ok(());
+    };
+    let contains = super::point_labels::label_windows(host, reg)?;
+    let mut rows = Vec::new();
+    for point in marks.groups.iter().flat_map(|g| &g.points) {
+        crate::operation::check()?;
+        if contains(point.x, point.y) {
+            crate::render::backend::reserve_text_records(&mut rows, 1)?;
+            rows.push((point.row, ()));
+        }
+    }
+    group.census(rows, push)
 }
 
 impl PreparedScatter {
@@ -350,6 +377,7 @@ impl PreparedScatter {
         has_overrides: bool,
         capture_records: bool,
         facet_panel: Option<&crate::layout::PanelPath>,
+        label_anchors: &mut Vec<(usize, LabelAnchor)>,
     ) -> Result<
         (
             ScatterPayload,
@@ -575,6 +603,7 @@ impl PreparedScatter {
                 theme.marks.get_points().get_radii().get_scatter(),
             );
             for point in &group.points {
+                crate::operation::check()?;
                 if projection
                     .x_breaks()
                     .iter()
@@ -609,25 +638,44 @@ impl PreparedScatter {
                 } else {
                     crate::elements::model::LocalEditRecord::default()
                 };
+                let radius = if let Some(fixed) = fixed_size {
+                    (fixed > 0.).then_some(fixed)
+                } else if let Some((values, scale, domain)) = size_channel {
+                    values
+                        .get(point.row)
+                        .flatten()
+                        .filter(|size| size.is_finite())
+                        .map(|size| scale.map(size, domain))
+                } else {
+                    Some(f64::from(base_style.radius))
+                };
+                // Marker and label visibility are independent. The label uses
+                // the original observation's projected center and resolved radius.
+                if let Some(labels) = &chart.payload.point_labels {
+                    let panel = projection.panel_box();
+                    if labels.display.get(point.row).flatten().is_some()
+                        && x >= panel.x0
+                        && x <= panel.x1
+                        && y >= panel.y0
+                        && y <= panel.y1
+                    {
+                        crate::render::backend::reserve_text_records(label_anchors, 1)?;
+                        label_anchors.push((
+                            point.row,
+                            LabelAnchor {
+                                point: Point2D::new(x, y),
+                                data: (point.x, point.y),
+                                radius: row_override.point_size.or(radius).unwrap_or(0.),
+                            },
+                        ));
+                    }
+                }
                 if row_override.visible == Some(false) {
                     continue;
                 }
+                let Some(mut radius_f) = radius else { continue };
                 let mut pt_style = base_style.clone();
-                let mut radius_f = f64::from(pt_style.radius);
-                if let Some(r_fixed) = fixed_size {
-                    if r_fixed <= 0.0 {
-                        continue;
-                    }
-                    radius_f = r_fixed;
-                    pt_style.radius = r_fixed.round().max(1.0) as u32;
-                } else if let Some((vals, scale, dom)) = size_channel {
-                    let Some(Some(sv)) = vals.get(point.row) else {
-                        continue;
-                    };
-                    if !sv.is_finite() {
-                        continue;
-                    }
-                    radius_f = scale.map(sv, dom);
+                if fixed_size.is_some() || size_channel.is_some() {
                     pt_style.radius = radius_f.round().max(1.0) as u32;
                 }
                 if let Some(ch) = color_channel {
@@ -847,6 +895,7 @@ impl PreparedScatter {
         Ok((
             ScatterPayload {
                 clip: projection.panel_box(),
+                labels: Vec::new(),
                 groups,
                 point_meta,
                 vector_override: None,
@@ -894,7 +943,8 @@ impl ScatterPayload {
                     Ok(())
                 },
             )
-        })
+        })?;
+        PlacedLabel::draw_all(&self.labels, backend, self.clip)
     }
 }
 
@@ -949,6 +999,7 @@ pub(crate) fn measure_marks(
         .original_facet
         .is_some()
         .then_some(&panel_path);
+    let mut label_anchors = Vec::new();
     let (mut payload, point_records) = prepared.project(
         chart,
         context
@@ -962,7 +1013,22 @@ pub(crate) fn measure_marks(
         has_overrides,
         need_vector,
         facet_panel,
+        &mut label_anchors,
     )?;
+    if let Some(labels) = LabelGroup::new(context.registered) {
+        let dimensions = context.assignment.local.dimensions;
+        let (w, h) = dimensions.canvas_size().layout_dimensions()?;
+        let frame =
+            crate::coordinates::space::FrameContext::from_projection(&layout.projection, w, h)
+                .with_secondary_temporal(Some(&context.registered.secondary_temporal));
+        payload.labels = labels.measure(
+            label_anchors,
+            &theme.with_text_projection(context.registered, layout, dimensions),
+            &frame,
+            payload.clip,
+            context.fit_scope(),
+        )?;
+    }
     if need_vector {
         let (root_w, root_h) = context
             .assignment
@@ -1005,6 +1071,9 @@ pub(crate) fn measure_marks(
     let clip = crate::render::backend::validate_clip_region(payload.clip)?.panel();
     for (points, style) in &payload.groups {
         geometry.scatter(points, style, clip)?;
+    }
+    for label in &payload.labels {
+        label.record(&mut geometry, clip)?;
     }
     Ok(MeasuredCoordinateMarks::new(
         crate::data::source::source_arc(crate::layout::interior::SelectedMarkPlan {

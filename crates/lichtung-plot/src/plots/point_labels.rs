@@ -1,0 +1,403 @@
+//! Shared data-label lifecycle. The family supplies original row slots and
+//! projected anchors. Census and layout use the same local display resolver.
+use crate::{
+    builder::PlotDescription,
+    coordinates::{space::FrameContext, DataClip, Transform2D},
+    data::source::{collect_source, reserve_source, sort_source_by},
+    elements::{
+        ops::{primary_row_group_key, resolve_primary_observation_override},
+        point_labels::label_error,
+        primary_emit::{apply_text_theme_override, with_mark_tag, PrimaryMarkTag},
+        ElementRole,
+    },
+    layout::{
+        fit::{self, PlanError},
+        text::{font_fit, visibility},
+        Anchor, PanelPath, PixelRect,
+    },
+    orchestrator::registration::PlotRegistration,
+    render::backend::{with_clip, Backend, PlacedText, Point2D, TextAnchor},
+    text::{TextLayout, TextOverlap, TextRequestContext},
+    theme::TextTheme,
+    Result, Text,
+};
+
+/// The host supplies the effective primary window, including `axis_in`.
+/// Independent secondary assignments replace it on just the selected axis.
+pub(crate) fn label_windows(
+    host: &PlotRegistration<'_>,
+    reg: &PlotRegistration<'_>,
+) -> Result<impl Fn(f64, f64) -> bool> {
+    use crate::coordinates::{AxisRef, SecondaryAxisKind};
+
+    let overlay = reg.scope.id.layer_slot.and_then(|slot| {
+        host.source
+            .added_layers_spec()
+            .iter()
+            .find(|layer| layer.slot == slot)?
+            .as_scientific()
+    });
+    let assigned = [
+        overlay.and_then(|s| s.x_axis.as_ref()),
+        overlay.and_then(|s| s.y_axis.as_ref()),
+    ];
+    let mut axes = [0, 1].map(|side| {
+        let (spec, _) = host.effective_ticks(side);
+        (
+            spec.window.map(crate::layout::RawWindow::pair),
+            spec.breaks.clone(),
+        )
+    });
+    for (i, (window, breaks)) in axes.iter_mut().enumerate() {
+        if let Some(axis @ AxisRef::Secondary { side, index }) = assigned[i] {
+            if let Some(base) = host
+                .source
+                .secondary_axes_spec()
+                .iter()
+                .filter(|s| s.side() == *side)
+                .nth(*index)
+            {
+                let sec = host.source.effective_secondary_axis(
+                    base,
+                    *index,
+                    host.scope.numeric_owner.original_facet.as_ref(),
+                    &host.scope.panel_path(),
+                )?;
+                if matches!(sec.kind(), SecondaryAxisKind::Independent) {
+                    let options = sec.get_options();
+                    *window = host
+                        .source
+                        .shared_secondary_range(axis)
+                        .map(|(range, _)| range)
+                        .or(options.window);
+                    breaks.clone_from(&options.breaks);
+                }
+            }
+        }
+        if let Some(temporal) = &reg.scope.temporal_axes[i] {
+            *window = Some(temporal.display_extent()?);
+        }
+    }
+    Ok(move |x, y| {
+        axes.iter().zip([x, y]).all(|((window, breaks), value)| {
+            window.is_none_or(|(lo, hi)| value >= lo && value <= hi)
+                && !breaks.iter().any(|b| b.contains_open(value))
+        })
+    })
+}
+
+pub(crate) struct LabelGroup<'a> {
+    source: &'a PlotDescription,
+    role: &'a TextTheme,
+    panel: Option<PanelPath>,
+}
+
+struct Label {
+    text: Text,
+    local_anchor: Option<Anchor>,
+    transform: Option<Transform2D>,
+    visible_clip: bool,
+}
+
+impl<'a> LabelGroup<'a> {
+    pub(crate) fn new(reg: &'a PlotRegistration<'_>) -> Option<Self> {
+        let source = reg.source;
+        source.payload.point_labels.as_ref()?;
+        (source.primary_present_spec() && source.primary_visible_spec()).then(|| Self {
+            source,
+            role: &reg.appearance.typography.annotations.point_layer_label,
+            panel: reg
+                .scope
+                .numeric_owner
+                .original_facet
+                .as_ref()
+                .map(|_| reg.scope.panel_path()),
+        })
+    }
+
+    fn label(&self, slot: usize) -> Result<Option<Label>> {
+        let labels = self
+            .source
+            .payload
+            .point_labels
+            .as_ref()
+            .expect("bound labels");
+        let Some(original) = labels.display.get(slot).flatten() else {
+            return Ok(None);
+        };
+        let edit = resolve_primary_observation_override(
+            self.source,
+            ElementRole::DataLabel,
+            None,
+            slot,
+            self.source.source_row_map().and_then(|rows| rows.get(slot)),
+            primary_row_group_key(self.source, slot).as_ref(),
+            self.panel.as_ref(),
+        );
+        if edit.visible == Some(false) {
+            return Ok(None);
+        }
+        let mut text = original.try_copy()?;
+        if let Some(replacement) = &edit.text {
+            text.replace_from(replacement.try_copy()?)?;
+        }
+        if text.get_layout().is_none() {
+            if let Some(layout) = labels.options.get_layout() {
+                text.edit_layout(layout.clone());
+            }
+        }
+        let mut local_anchor = None;
+        crate::orchestrator::elements_draw::apply_text_layout_record(
+            &mut text,
+            &edit,
+            &mut local_anchor,
+        );
+        if text.appearance(self.role).hidden() {
+            return Ok(None);
+        }
+        let options = &labels.options;
+        // Preserve role inheritance (including the theme's fit policy) unless
+        // this declaration really supplies a local appearance.
+        if options.get_color().is_some()
+            || options.get_alpha().is_some()
+            || edit.text_style.is_some()
+            || edit.text_color.is_some()
+            || edit.text_alpha.is_some()
+            || edit.font_size.is_some()
+            || edit.family.is_some()
+            || edit.weight.is_some()
+            || edit.line_height.is_some()
+        {
+            let mut base = text.get_style().unwrap_or(self.role).try_copy()?;
+            if let Some(color) = options.get_color() {
+                base.paint = color;
+            }
+            let mut style = apply_text_theme_override(&base, &edit);
+            if edit.text_alpha.is_none() {
+                if let Some(alpha) = options.get_alpha() {
+                    style.paint = style.paint.with_alpha(alpha);
+                }
+            }
+            text.edit_style(style);
+        }
+        Ok(Some(Label {
+            text,
+            local_anchor,
+            transform: edit.transform,
+            visible_clip: matches!(edit.clip, Some(DataClip::Visible)),
+        }))
+    }
+
+    // Hue grouping can change mark order. Visibility programs and endpoint
+    // protection address original slots in this occurrence, not hue rank.
+    fn visit<A>(
+        &self,
+        mut entries: Vec<(usize, A)>,
+        mut visit: impl FnMut(usize, A, Label, &[usize]) -> std::result::Result<(), PlanError>,
+    ) -> std::result::Result<(), PlanError> {
+        sort_source_by(&mut entries, |a, b| a.0.cmp(&b.0))?;
+        let mut eligible = Vec::new();
+        let mut labels = Vec::new();
+        for (slot, anchor) in entries {
+            crate::operation::check()?;
+            if let Some(label) = self.label(slot)? {
+                crate::render::backend::reserve_text_records(&mut eligible, 1)?;
+                crate::render::backend::reserve_text_records(&mut labels, 1)?;
+                eligible.push(slot);
+                labels.push((anchor, label));
+            }
+        }
+        for (&slot, (anchor, label)) in eligible.iter().zip(labels) {
+            crate::operation::check()?;
+            visit(slot, anchor, label, &eligible).map_err(|error| match error {
+                PlanError::Fatal(error) => {
+                    PlanError::Fatal(label_error(error, self.source.source_row_map(), Some(slot)))
+                }
+                miss @ PlanError::Fit(_) => miss,
+            })?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn census(
+        &self,
+        entries: Vec<(usize, ())>,
+        mut push: impl FnMut(usize, &Text, &TextTheme) -> Result<()>,
+    ) -> Result<()> {
+        self.visit(entries, |slot, (), label, eligible| {
+            if label.text.appearance(self.role).includes(slot, eligible) {
+                push(slot, &label.text, self.role)?;
+            }
+            Ok(())
+        })
+        .map_err(PlanError::into_error)
+    }
+
+    pub(crate) fn measure(
+        &self,
+        anchors: Vec<(usize, LabelAnchor)>,
+        request: &TextRequestContext<'_, '_>,
+        frame: &FrameContext<'_>,
+        panel: PixelRect,
+        scope: &fit::FitScope,
+    ) -> std::result::Result<Vec<PlacedLabel>, PlanError> {
+        let mut plans = Vec::new();
+        let mut indices = Vec::new();
+        let mut metadata = Vec::new();
+        reserve_source(&mut plans, anchors.len())?;
+        reserve_source(&mut indices, anchors.len())?;
+        reserve_source(&mut metadata, anchors.len())?;
+        let width =
+            crate::layout::maximum_width_quanta(panel.width()).map_err(crate::Error::from)?;
+        self.visit(anchors, |slot, anchor, label, eligible| {
+            let Some(point) = label.reference(&anchor, frame) else {
+                return Ok(());
+            };
+            let appearance = label.text.appearance(self.role);
+            let plan = fit::measured(crate::layout::text::request::measure_authored_occurrence(
+                request,
+                &label.text,
+                appearance,
+                width,
+                label
+                    .text
+                    .resolved_alignment(crate::text::TextAlignment::Start)
+                    .into(),
+                "observation label",
+                &scope.child(crate::layout::AddressRole::Annotation, slot)?,
+                (slot, eligible),
+            ))?;
+            if plan.lines.is_empty() {
+                return Ok(());
+            }
+            let explicit = label.local_anchor.is_some()
+                || appearance.layout.is_some_and(|layout| {
+                    layout.get_anchor().is_some() || layout.get_offset().is_some()
+                });
+            let placed = PlacedText::middle(plan, point, TextAnchor::Start, 0.)?;
+            let tag = PrimaryMarkTag::role(ElementRole::DataLabel)
+                .with_row(slot, self.source.source_row_map().and_then(|r| r.get(slot)))
+                .with_group(primary_row_group_key(self.source, slot));
+            plans.push(placed);
+            indices.push(slot);
+            metadata.push((
+                tag,
+                label.visible_clip,
+                (!explicit).then_some(anchor.radius),
+            ));
+            Ok(())
+        })?;
+        font_fit::uniform_placed(request, &mut plans, scope)?;
+        for (placed, (_, _, radius)) in plans.iter_mut().zip(&metadata) {
+            crate::operation::check()?;
+            if let Some(radius) = radius {
+                // Resolve em-relative gaps at the selected size, after uniform fitting.
+                let gap = request
+                    .annotations
+                    .point_label_gap_length(placed.plan.style.font_size)?
+                    .pixels_rounded(crate::layout::kernel::SpatialRounding::NearestEven)?;
+                let offset = radius + gap;
+                let bounds =
+                    crate::layout::text::placement::footprint(placed.placement, &placed.plan)?;
+                let dx = if bounds.x1 + offset > panel.x1 {
+                    -offset - bounds.width()
+                } else {
+                    offset
+                };
+                let dy = if bounds.y1 + offset > panel.y1 {
+                    -offset
+                } else {
+                    offset
+                };
+                *placed = placed.shifted(dx, dy);
+            }
+        }
+        visibility::apply(&mut plans, &indices, panel, false, scope)?;
+        if plans.iter().any(|p| {
+            p.plan.request.as_ref().and_then(TextLayout::get_overlap)
+                == Some(TextOverlap::RequireNonOverlap)
+        }) {
+            visibility::require_nonoverlap(&mut plans, scope)?;
+        }
+        Ok(collect_source(
+            plans
+                .into_iter()
+                .zip(metadata)
+                .filter(|(p, _)| !p.plan.lines.is_empty())
+                .map(|(mut placed, (tag, visible_clip, _))| {
+                    placed.plan = placed.plan.without_analysis();
+                    Ok(PlacedLabel {
+                        placed,
+                        tag,
+                        visible_clip,
+                    })
+                }),
+        )?)
+    }
+}
+
+pub(crate) struct LabelAnchor {
+    pub(crate) point: Point2D,
+    pub(crate) data: (f64, f64),
+    pub(crate) radius: f64,
+}
+
+impl Label {
+    fn reference(&self, anchor: &LabelAnchor, frame: &FrameContext<'_>) -> Option<Point2D> {
+        let mut point = anchor.point;
+        if let Some(transform) = &self.transform {
+            let (x, y) = transform.resolve_css(anchor.data, frame)?;
+            point = Point2D::new(x, frame.figure_height - y);
+        }
+        if let Some(Anchor::Local(dx, dy)) = self.local_anchor {
+            point.x -= dx;
+            point.y += dy;
+        }
+        Some(point)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct PlacedLabel {
+    placed: PlacedText,
+    tag: PrimaryMarkTag,
+    visible_clip: bool,
+}
+
+impl PlacedLabel {
+    pub(crate) fn record(
+        &self,
+        geometry: &mut crate::render::geometry::GeometrySnapshot,
+        panel: PixelRect,
+    ) -> Result<()> {
+        geometry.text(
+            self.placed.placement,
+            &self.placed.plan,
+            (!self.visible_clip).then_some(panel),
+        )
+    }
+
+    pub(crate) fn draw_all(
+        labels: &[Self],
+        backend: &mut dyn Backend,
+        panel: PixelRect,
+    ) -> Result<()> {
+        // A single panel scope for each contiguous run preserves both paint
+        // order and local Visible overrides, including during frozen replay.
+        for run in labels.chunk_by(|a, b| a.visible_clip == b.visible_clip) {
+            let draw = |backend: &mut dyn Backend| {
+                for label in run {
+                    crate::operation::check()?;
+                    with_mark_tag(backend, &label.tag, |b| label.placed.draw(b))?;
+                }
+                Ok(())
+            };
+            if run[0].visible_clip {
+                draw(backend)?;
+            } else {
+                with_clip(backend, panel, draw)?;
+            }
+        }
+        Ok(())
+    }
+}

@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::builder::PlotDescription;
 use crate::coordinates::{DataClip, DataPosition};
-use crate::data::{DomainSlot, GroupKey, InstanceId, SourceRows};
+use crate::data::{GroupKey, InstanceId, SourceRows};
 use crate::elements::drawn::{DrawnCollector, DrawnEntry};
 use crate::elements::drawn_store::{
     CompactScatterBatch, IndexedDrawnOps, MemberSpan, PaletteInterner, ScatterPointMeta, ScopeTable,
@@ -278,10 +278,6 @@ pub(crate) fn resolve_aux_layer_visible(desc: &PlotDescription, identity: &Insta
 /// Apply a local text override record (`text_style`, `text_color`, `text_alpha`,
 /// `font_size`, `family`, `weight`, `line_height`) to a `TextTheme`.
 #[must_use]
-#[allow(
-    dead_code,
-    reason = "shared helper for primary text role shaping overrides"
-)]
 pub(crate) fn apply_text_theme_override(
     base: &crate::theme::TextTheme,
     rec: &LocalEditRecord,
@@ -591,13 +587,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
             self.inner.end_clip()?;
             self.root_clip_open = false;
         }
-        let obs_rev = self
-            .source
-            .payload
-            .domain_revisions
-            .get(&DomainSlot::Observations)
-            .cloned()
-            .unwrap_or_else(|| self.ctx.placement_id.clone());
+        let obs_rev =
+            crate::elements::ops::primary_obs_revision(self.source, &self.ctx.layer_identity);
         let root_h = self.ctx.root_size.1;
         let scopes = self.scope_table.into_arc();
         let ops: Arc<[DrawOp]> = self.ops.into();
@@ -821,6 +812,17 @@ impl<'a> PrimaryOverrideBackend<'a> {
             tag.member_key.as_ref(),
             facet_panel,
         );
+        if tag.role == ElementRole::DataLabel && self.source.payload.point_labels.is_some() {
+            // The complete text, including local edits and position, was
+            // selected before capture. Only the compositing scope remains.
+            return Some(LocalEditRecord {
+                opacity: rec.opacity,
+                blend: rec.blend,
+                isolation: rec.isolation,
+                clip: rec.clip,
+                ..LocalEditRecord::default()
+            });
+        }
         // `plots/scatter.rs` resolves and applies observation-level visual properties itself
         // during measurement; strip those fields here so declaration-level overrides are not
         // double-applied (e.g. squaring `opacity` or overwriting per-row `point_color`).
@@ -1066,13 +1068,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .with_domain_revision(Some(id.clone()));
             (Some(*slot), Some(r))
         } else {
-            let obs_rev = self
-                .source
-                .payload
-                .domain_revisions
-                .get(&DomainSlot::Observations)
-                .cloned()
-                .unwrap_or_else(|| self.ctx.placement_id.clone());
+            let obs_rev =
+                crate::elements::ops::primary_obs_revision(self.source, &self.ctx.layer_identity);
             let r = self
                 .source
                 .payload
@@ -2620,6 +2617,17 @@ impl Backend for PrimaryOverrideBackend<'_> {
         if self.is_suppressed_by_visibility() {
             return Ok(());
         }
+        // Frozen operation ranges have an exclusive u32 end. Check it
+        // before advancing either parallel arena for a tagged text plan.
+        if self.current_tag().is_some_and(|t| !t.is_chrome) {
+            if self.ops.len() >= u32::MAX as usize {
+                return Err(crate::Error::Render(
+                    "primary text capture exceeds u32 operation range".into(),
+                ));
+            }
+            crate::render::backend::reserve_text_records(&mut self.ops, 1)?;
+            crate::render::backend::reserve_text_records(&mut self.op_scopes, 1)?;
+        }
         let rec = self.resolve_override();
         if let Some(ref r) = rec {
             if r.visible == Some(false) {
@@ -2641,8 +2649,12 @@ impl Backend for PrimaryOverrideBackend<'_> {
             let needs_group = r.opacity.is_some()
                 || r.blend.is_some_and(|b| b != BlendMode::Normal)
                 || r.isolation == Some(Isolation::Isolate);
+            let clip = r.clip.as_ref().and_then(|c| self.clip_to_svg_path(c));
+            if let Some((ref path, rule)) = clip {
+                self.begin_path_clip(path, rule)?;
+            }
             if needs_group {
-                self.inner.begin_composite_group(
+                self.begin_composite_group(
                     r.opacity.unwrap_or(1.0),
                     r.blend.unwrap_or(BlendMode::Normal),
                     r.isolation.unwrap_or(Isolation::Auto),
@@ -2696,7 +2708,11 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 self.emit_owned(GeometryKind::Text, |b| b.draw_planned_text(placement, plan))
             };
             if needs_group {
-                self.inner.end_composite_group()?;
+                self.end_composite_group()?;
+            }
+            if clip.is_some() {
+                self.scope_table.pop();
+                self.inner.end_clip()?;
             }
             return res;
         }

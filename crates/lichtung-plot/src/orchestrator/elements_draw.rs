@@ -914,41 +914,48 @@ pub(crate) fn apply_text_record_to_element(
                 ));
             }
         }
-        if let Some(tl) = &rec.text_layout {
-            text.edit_layout(tl.clone());
+        apply_text_layout_record(text, rec, &mut el.anchor);
+    }
+}
+
+pub(crate) fn apply_text_layout_record(
+    text: &mut crate::Text,
+    rec: &crate::elements::model::LocalEditRecord,
+    anchor: &mut Option<Anchor>,
+) {
+    if let Some(tl) = &rec.text_layout {
+        text.edit_layout(tl.clone());
+    }
+    if let Some(rot) = rec.rotation {
+        if let Ok(tr) = crate::text::TextRotation::degrees(rot) {
+            let mut tl = text
+                .get_layout()
+                .cloned()
+                .unwrap_or(crate::text::TextLayout::EMPTY);
+            tl.edit_instructions().orientation = Some(crate::text::TextOrientation::fixed(tr));
+            text.edit_layout(tl);
         }
-        if let Some(rot) = rec.rotation {
-            if let Ok(tr) = crate::text::TextRotation::degrees(rot) {
-                let mut tl = text
-                    .get_layout()
-                    .cloned()
-                    .unwrap_or(crate::text::TextLayout::EMPTY);
-                tl.edit_instructions().orientation = Some(crate::text::TextOrientation::fixed(tr));
-                text.edit_layout(tl);
+    }
+    if let Some(ta) = rec.text_anchor {
+        let mut layout = text.get_layout().cloned().unwrap_or_default();
+        layout.edit_instructions().anchor = match ta {
+            Anchor::Local(..) => {
+                *anchor = Some(ta);
+                None
             }
-        }
-        if let Some(ta) = rec.text_anchor {
-            let mut layout = text.get_layout().cloned().unwrap_or_default();
-            layout.edit_instructions().anchor = match ta {
-                Anchor::Local(..) => {
-                    el.anchor = Some(ta);
-                    None
-                }
-                _ => Some(text::default_anchor(ta)),
-            };
-            text.edit_layout(layout);
-        }
-        if let Some((dx, dy)) = rec.text_offset {
-            if let Ok(off) =
-                crate::text::TextOffset::new(dx, dy, crate::text::TextOffsetFrame::Screen)
-            {
-                let mut tl = text
-                    .get_layout()
-                    .cloned()
-                    .unwrap_or(crate::text::TextLayout::EMPTY);
-                tl.edit_instructions().offset = Some(off);
-                text.edit_layout(tl);
-            }
+            _ => Some(text::default_anchor(ta)),
+        };
+        text.edit_layout(layout);
+    }
+    if let Some((dx, dy)) = rec.text_offset {
+        if let Ok(off) = crate::text::TextOffset::new(dx, dy, crate::text::TextOffsetFrame::Screen)
+        {
+            let mut tl = text
+                .get_layout()
+                .cloned()
+                .unwrap_or(crate::text::TextLayout::EMPTY);
+            tl.edit_instructions().offset = Some(off);
+            text.edit_layout(tl);
         }
     }
 }

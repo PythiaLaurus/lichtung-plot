@@ -22,6 +22,7 @@ pub(crate) mod line;
 pub(crate) mod marginal;
 pub(crate) mod matrix;
 pub(crate) mod point_interval;
+pub(crate) mod point_labels;
 pub(crate) mod qq;
 pub use qq::ProbabilityPlotResult;
 pub(crate) mod regression;

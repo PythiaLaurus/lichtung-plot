@@ -64,12 +64,38 @@ pub(crate) struct BoundLabels {
     pub(crate) options: PointLabels,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LabelRecord {
+    slot: usize,
+    row_id: Option<usize>,
+}
+
+impl LabelRecord {
+    pub(crate) fn new(rows: Option<&SourceRows>, slot: usize) -> Self {
+        Self {
+            slot,
+            row_id: rows.and_then(|r| r.get(slot)),
+        }
+    }
+
+    pub(crate) fn annotate(self, error: Error) -> Error {
+        annotate(error, Some(self))
+    }
+}
+
 pub(crate) fn label_error(error: Error, rows: Option<&SourceRows>, slot: Option<usize>) -> Error {
+    annotate(error, slot.map(|s| LabelRecord::new(rows, s)))
+}
+
+fn annotate(error: Error, record: Option<LabelRecord>) -> Error {
     let annotate = |diagnostic: Diagnostic| {
         let mut context = diagnostic.context().clone().with_role(DataRole::Labels);
         let mut prefix = "labels_at".to_owned();
-        if let Some(index) = slot {
-            let id = rows.and_then(|r| r.get(index));
+        if let Some(LabelRecord {
+            slot: index,
+            row_id: id,
+        }) = record
+        {
             prefix = match id {
                 Some(id) => format!("labels_at[{index}] (row_id {id})"),
                 None => format!("labels_at[{index}]"),

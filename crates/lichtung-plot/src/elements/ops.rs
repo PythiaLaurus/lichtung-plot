@@ -669,6 +669,10 @@ pub(crate) fn editable_fields_for_primary_role(
 ) -> Vec<ElementEditField> {
     use ElementEditField as F;
     let mut fields = editable_fields_for_role(role);
+    if role == ElementRole::DataLabel && desc.payload.point_labels.is_some() {
+        fields.push(F::Text);
+        fields.retain(|f| *f != F::PathEffects);
+    }
     // Primary scientific points do not own box/point-placement anchors.
     if matches!(
         role,
@@ -5369,7 +5373,34 @@ pub(crate) fn edit_elements(
     edits: &[ElementEdit],
 ) -> Result<()> {
     // Always validate batch edit syntax/conflicts even when `refs` is empty (`02` invariant).
-    validate_edit_batch_shape(edits)?;
+    validate_edit_batch_shape(edits).map_err(|error| {
+        let [reference] = refs else { return error };
+        if reference.role() != ElementRole::DataLabel
+            || !edits.iter().any(|e| e.field == ElementEditField::Text)
+        {
+            return error;
+        }
+        let Ok((target, _)) = resolve_ref(desc, root, placement, declaring_panel, reference) else {
+            return error;
+        };
+        let source = match &target {
+            ResolvedTarget::PrimaryChild { .. } => desc,
+            ResolvedTarget::ScientificChild { vec_index, .. } => {
+                &desc.payload.added_layers[*vec_index]
+                    .as_scientific()
+                    .expect("scientific layer")
+                    .source
+            }
+            _ => return error,
+        };
+        if source.payload.point_labels.is_none() {
+            return error;
+        }
+        let slot = reference
+            .selection()
+            .and_then(|sel| selection_row_slot(desc, &target, sel));
+        crate::elements::point_labels::label_error(error, source.source_row_map(), slot)
+    })?;
     if refs.is_empty() {
         return Ok(());
     }

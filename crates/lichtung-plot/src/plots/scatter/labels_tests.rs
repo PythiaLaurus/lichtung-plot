@@ -145,3 +145,328 @@ fn invalid_labels_report_the_original_record_and_span() -> Result<()> {
     }
     Ok(())
 }
+
+fn svg(out: &crate::Output) -> Result<String> {
+    Ok(String::from_utf8(
+        out.encode(crate::output::Format::svg().preserve_text(true))?
+            .to_vec(),
+    )
+    .unwrap())
+}
+
+#[test]
+fn rich_edits_pick_and_replay_with_the_original_identity() -> Result<()> {
+    use crate::elements::{ElementEdit, ElementEditField};
+    let plot = base()?.size(500, 320).labels_at(
+        [
+            Some(Text::math("x_0").alt_text("old")),
+            None,
+            Some(Text::new("$x_2$")),
+        ],
+        PointLabels::default()
+            .color(Color::rgba(17, 51, 85, 0.7)?)
+            .alpha(0.345)?,
+    )?;
+    let reference = labels(&plot, LayerSlot::Primary)?;
+    let first = reference.row_id(71);
+    let invalid = plot
+        .clone()
+        .edit_elements(
+            [reference.row_slot(0)],
+            [ElementEdit::text(Text::math(r"\bad"))],
+        )
+        .err()
+        .unwrap();
+    assert_eq!(
+        invalid.diagnostic().unwrap().context().member(),
+        Some(&MemberAddress::RowId(71))
+    );
+    let old = plot.render()?;
+    let plot = plot.edit_elements(
+        [first.clone()],
+        [
+            ElementEdit::text(Text::math(r"\frac{11}{23}").alt_text("new")),
+            ElementEdit::font_size(22.)?,
+            ElementEdit::text_offset((24., 26.))?,
+        ],
+    )?;
+    let frame = plot.render_for_picking()?;
+    let display = svg(frame.output())?;
+    assert!(display.contains("aria-label=\"new\"") && !display.contains(r"\frac"));
+    assert!(display.contains("$x_2$") && !display.contains("aria-label=\"old\""));
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let group = doc
+        .descendants()
+        .find(|n| n.attribute("aria-label") == Some("new"))
+        .unwrap();
+    assert!(
+        group
+            .descendants()
+            .any(|n| n.attribute("fill") == Some("#113355")
+                && n.attribute("fill-opacity") == Some("0.345")),
+        "{display}"
+    );
+    assert_eq!(
+        frame
+            .elements()
+            .iter()
+            .filter(|e| e.role() == ElementRole::Point)
+            .count(),
+        3
+    );
+    let picked = frame
+        .elements()
+        .iter()
+        .find(|el| el.reference() == Some(&first))
+        .unwrap();
+    let bounds = picked.visible_bounds().unwrap();
+    let point = frame.project((0., 2.))?.unwrap();
+    assert!(bounds.left() > point.0 + 19. && bounds.top() > point.1);
+    assert!(frame
+        .hit_test_with_radius(
+            (
+                bounds.left() + bounds.width() / 2.,
+                bounds.top() + bounds.height() / 2.
+            ),
+            4.
+        )?
+        .iter()
+        .any(|h| h.element().and_then(|el| el.reference()) == Some(&first)));
+    let piece = frame.output().drawn_element(&reference.row_slot(0))?;
+    assert_eq!(piece.role(), ElementRole::DataLabel);
+    let replay = Plot::drawing().size(500, 320).add(piece)?.render()?;
+    assert!(svg(&replay)?.contains("aria-label=\"new\""));
+    let restored = plot.edit_elements(
+        [first.clone()],
+        [ElementEdit::clear(ElementEditField::Text)],
+    )?;
+    assert!(svg(&restored.render()?)?.contains("aria-label=\"old\""));
+    assert!(svg(&old)?.contains("aria-label=\"old\""));
+    assert!(svg(frame.output())?.contains("aria-label=\"new\""));
+    let hidden = restored.edit_elements([first], [ElementEdit::visible(false)])?;
+    assert!(!svg(&hidden.render()?)?.contains("aria-label=\"old\""));
+    Ok(())
+}
+
+#[test]
+fn overlay_and_facets_keep_selected_slots_and_local_edits() -> Result<()> {
+    use crate::{
+        elements::{ElementEdit, Overlay},
+        layout::FacetSpec,
+    };
+    let source = base()?
+        .labels_at(
+            ["aa_0", "bb_1", "aa_2"],
+            PointLabels::default().syntax(TextSyntax::Math),
+        )?
+        .facet(FacetSpec::column(CategoryValues::new(
+            "group",
+            ["a", "b", "a"],
+        )?));
+    let frame = source.render_for_picking()?;
+    let selected = frame
+        .elements()
+        .iter()
+        .find(|e| e.role() == ElementRole::DataLabel && e.source_rows().unwrap().get(0) == Some(93))
+        .unwrap();
+    let at = selected.reference().unwrap();
+    assert!(at.is_occurrence_restricted());
+    let visible = source
+        .clone()
+        .edit_elements(
+            [at.clone()],
+            [ElementEdit::text(Text::math("y_1").alt_text("facet"))],
+        )?
+        .render()?;
+    assert!(svg(&visible)?.contains("aria-label=\"facet\""));
+    let over = base()?.overlay_with(source, Overlay::default().source_view("a"))?;
+    let child = labels(&over, LayerSlot::Added(0))?;
+    let snapshot = over.read_element(&child)?;
+    assert_eq!(
+        snapshot.category(DataRole::Labels)?.get(2),
+        Some(Some("aa_2"))
+    );
+    let last = child.row_id(4);
+    let over = over.edit_elements(
+        [last.clone()],
+        [ElementEdit::text(Text::math("z_2").alt_text("overlay"))],
+    )?;
+    let frame = over.render_for_picking()?;
+    assert!(svg(frame.output())?.contains("aria-label=\"overlay\""));
+    assert_eq!(
+        frame
+            .elements()
+            .iter()
+            .filter(|el| el.role() == ElementRole::DataLabel)
+            .count(),
+        2
+    );
+    assert!(frame
+        .elements()
+        .iter()
+        .any(|el| el.reference() == Some(&last)));
+    assert!(!frame.output().drawn_element(&last)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn layout_uses_the_actual_projection_and_filters_before_font_admission() -> Result<()> {
+    use crate::{
+        coordinates::{DataCoordinate, DataPosition},
+        elements::ElementEdit,
+        plots::LabelEndpoints,
+        text::{TextFit, TextLayout, TextOrientation, TextVisibility},
+    };
+    let point = |y| -> Result<_> {
+        Ok(DataPosition::new(
+            DataCoordinate::numeric(1.)?,
+            DataCoordinate::numeric(y)?,
+        ))
+    };
+    let layout = TextLayout::default()
+        .orientation(TextOrientation::data_direction(point(0.)?, point(2.)?))
+        .fit(TextFit::range(19., 19.)?)
+        .visibility(TextVisibility::every(2, 1, LabelEndpoints::None)?);
+    let opts = PointLabels::default().layout(layout);
+    let configured = base()?
+        .size(480, 320)
+        .hue(CategoryValues::new("hue", ["b", "a", "b"])?);
+    let plain = configured.render_for_picking()?;
+    let plot = configured.labels_at(["\u{10ffff}", "middle", "\u{10ffff}"], opts)?;
+    let frame = plot.render_for_picking()?;
+    assert_eq!(frame.project((1., 1.))?, plain.project((1., 1.))?);
+    let svg = svg(frame.output())?;
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let run = doc
+        .descendants()
+        .find(|n| n.has_tag_name("text") && n.text() == Some("middle"))
+        .unwrap();
+    assert_eq!(run.attribute("font-size"), Some("19"));
+    assert!(run
+        .attribute("transform")
+        .unwrap()
+        .starts_with("rotate(-90,"));
+    let window = base()?
+        .x_limits(0.5, 1.5)
+        .labels_at(["\u{10ffff}", "ok", "\u{10ffff}"], PointLabels::default())?;
+    window.preflight()?;
+    let failing = base()?.labels_at(["ok", "\u{10ffff}", "yes"], PointLabels::default())?;
+    let err = failing.preflight().unwrap_err();
+    let context = err.diagnostic().unwrap().context();
+    assert_eq!(context.role(), Some(DataRole::Labels));
+    assert_eq!(context.member(), Some(&MemberAddress::RowId(93)));
+    let target = labels(&failing, LayerSlot::Primary)?.row_slot(1);
+    failing
+        .edit_elements([target], [ElementEdit::visible(false)])?
+        .render()?;
+    Ok(())
+}
+
+#[test]
+fn overlaid_slots_use_their_own_revision_and_host_window() -> Result<()> {
+    use crate::{
+        coordinates::{AxisSide, SecondaryAxis},
+        elements::{ElementEdit, Overlay},
+    };
+    let overlay = Plot::scatter(
+        NumericValues::new("x", [0., 1., 2.]),
+        NumericValues::new("y", [1., 1., 1.]),
+    )
+    .labels_at(
+        ["\u{10ffff}", "inside", "\u{10ffff}"],
+        PointLabels::default(),
+    )?;
+    let secondary = base()?
+        .secondary_axis(SecondaryAxis::independent(AxisSide::Top).limits(0.5, 1.5)?)?
+        .overlay_with(overlay.clone(), Overlay::default().x_axis(AxisSide::Top))?;
+    let frame = secondary.render_for_picking()?;
+    assert_eq!(
+        frame
+            .elements()
+            .iter()
+            .filter(|e| e.role() == ElementRole::DataLabel)
+            .count(),
+        1
+    );
+    let host = base()?.x_limits(0.5, 1.5).overlay(overlay)?;
+    let reference = labels(&host, LayerSlot::Added(0))?.row_slot(1);
+    let frame = host.render_for_picking()?;
+    let picked = frame
+        .elements()
+        .iter()
+        .find(|e| e.role() == ElementRole::DataLabel)
+        .unwrap();
+    assert_eq!(picked.reference(), Some(&reference));
+    assert!(!frame.output().drawn_element(&reference)?.is_empty());
+    let host = host.edit_elements([reference], [ElementEdit::text("changed")])?;
+    assert!(svg(&host.render()?)?.contains("changed"));
+    Ok(())
+}
+
+#[test]
+fn shared_and_member_paint_and_clipped_layout_survive_extraction() -> Result<()> {
+    use crate::{
+        elements::ElementEdit,
+        scales::AlphaEncoding,
+        text::{TextAnchor, TextBounds, TextLayout, TextOverflow, TextRotation},
+    };
+    let plot = base()?.size(480, 320).point_alpha(0.)?.labels_at(
+        ["start", "middle", "end"],
+        PointLabels::default().alpha(0.25)?,
+    )?;
+    let shared = labels(&plot, LayerSlot::Primary)?;
+    let member = shared.row_id(93);
+    let layout = TextLayout::default()
+        .anchor(TextAnchor::top_left())
+        .bounds(TextBounds::new(Some(14.), None, None)?)
+        .rotation(TextRotation::vertical_down())
+        .overflow(TextOverflow::clip());
+    let plot = plot
+        .edit_elements([shared.clone()], [ElementEdit::font_size(15.)?])?
+        .edit_elements(
+            [member.clone()],
+            [
+                ElementEdit::text_layout(layout),
+                ElementEdit::font_size(20.)?,
+                ElementEdit::text_alpha(Some(AlphaEncoding::fixed(0.6)?)),
+                ElementEdit::opacity(0.5)?,
+            ],
+        )?;
+    let frame = plot.render_for_picking()?;
+    let point = frame.project((1., 1.))?.unwrap();
+    let piece = frame.output().drawn_element(&member)?;
+    let bounds = piece.ink_bounds().unwrap();
+    assert!(bounds.top() >= point.1 - 0.01 && bounds.top() + bounds.height() <= point.1 + 14.01);
+    let display = svg(frame.output())?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    for (word, size, alpha) in [
+        ("start", "15", "0.25"),
+        ("middle", "20", "0.6"),
+        ("end", "15", "0.25"),
+    ] {
+        let run = doc
+            .descendants()
+            .find(|n| n.has_tag_name("text") && n.text() == Some(word))
+            .unwrap();
+        assert_eq!(run.attribute("font-size"), Some(size));
+        assert_eq!(run.attribute("fill-opacity"), Some(alpha));
+    }
+    let drawing = Plot::drawing().size(480, 320).add(piece)?;
+    let replay = drawing.render()?;
+    let moved = replay
+        .drawn_element(&drawing.element_ref(ElementQuery::root())?)?
+        .ink_bounds()
+        .unwrap();
+    assert!((moved.height() - bounds.height()).abs() < 0.01);
+    let display = svg(&replay)?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    assert!(doc
+        .descendants()
+        .any(|n| n.attribute("opacity") == Some("0.5")));
+    let hidden = plot
+        .edit_elements([member.clone()], [ElementEdit::visible(false)])?
+        .render()?;
+    assert!(hidden.drawn_element(&member).is_err());
+    assert!(!hidden.drawn_element(&shared)?.is_empty());
+    Ok(())
+}

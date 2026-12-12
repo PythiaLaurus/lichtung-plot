@@ -39,6 +39,7 @@ pub(crate) struct PreparedTextRequirement {
     pub(crate) local_index: u32,
     pub(crate) source: String,
     pub(crate) prose: Option<Arc<Prose>>,
+    label_record: Option<crate::elements::point_labels::LabelRecord>,
     pub(crate) generated_alphabet: Box<[char]>,
     pub(crate) stack: FontStack,
     pub(crate) weight: RequestedWeight,
@@ -46,6 +47,13 @@ pub(crate) struct PreparedTextRequirement {
 }
 
 impl PreparedTextRequirement {
+    pub(crate) fn annotate(&self, error: Error) -> Error {
+        match self.label_record {
+            Some(record) => record.annotate(error),
+            None => error,
+        }
+    }
+
     /// Role-local `ch` metrics are known actual sources, prepared along with
     /// authored text before bounded layout starts.
     pub(crate) fn append_preference_metrics(
@@ -208,7 +216,7 @@ impl PreparedTextRequirement {
                 if let Some(stage) = prepared_stage.as_deref_mut().filter(|_| !formatted) {
                     stage
                         .reserve_prepared_string(&mut source, 0, "prepared semantic text source")
-                        .map_err(PreparedTextCensusError::Reservation)?;
+                        .map_err(PreparedTextCensusError::Native)?;
                 }
                 source
             }
@@ -231,6 +239,7 @@ impl PreparedTextRequirement {
             stack,
             weight,
             prose: None,
+            label_record: None,
             pair_ordinal: u32::MAX,
         })
     }
@@ -289,7 +298,7 @@ impl PreparedTextCensus {
         )?;
         addresses.extend(groups().map(|group| &group[0].component_address));
         crate::data::source::sort_source_by(&mut addresses, Ord::cmp)
-            .map_err(PreparedTextCensusError::Reservation)?;
+            .map_err(PreparedTextCensusError::Native)?;
         addresses.dedup();
         Ok(addresses.len() as u128)
     }
@@ -512,9 +521,9 @@ impl PreparedTextCensus {
                         *unique_count,
                         "required pair scalars",
                     )
-                    .map_err(PreparedTextCensusError::Reservation)?;
+                    .map_err(PreparedTextCensusError::Native)?;
             } else {
-                crate::operation::check().map_err(PreparedTextCensusError::Reservation)?;
+                crate::operation::check().map_err(PreparedTextCensusError::Native)?;
                 pair.required_scalars
                     .try_reserve_exact(*unique_count)
                     .map_err(|_| PreparedTextCensusError::Allocation("required pair scalars"))?;
@@ -551,29 +560,62 @@ impl PreparedTextCensus {
         self.prepare_pairs_in(environment, None)
     }
 
+    // Pair preparation aggregates scalars across all owners. Attribute
+    // missing resources only to the first requirement that actually used it.
+    fn pair_error(&self, error: canonical::FontError) -> PreparedTextCensusError {
+        use canonical::FontError;
+        let mut cause = &error;
+        while let FontError::Admission { source, .. } = cause {
+            cause = source;
+        }
+        let first = self.requirements.iter().find(|r| match cause {
+            FontError::MissingFamily { pair_ordinal } => *pair_ordinal == r.pair_ordinal,
+            FontError::MissingGlyph {
+                pair_ordinal,
+                scalar,
+            } if *pair_ordinal == r.pair_ordinal => char::from_u32(*scalar).is_some_and(|c| {
+                r.source.contains(c)
+                    || r.generated_alphabet.contains(&c)
+                    || (c == '-' && r.source.contains('\u{00ad}'))
+            }),
+            _ => false,
+        });
+        if let Some(record) = first.and_then(|r| r.label_record) {
+            return PreparedTextCensusError::Native(record.annotate(error.into()));
+        }
+        error.into()
+    }
+
     fn prepare_pairs_in(
         &self,
         environment: &PreparedFontEnvironment,
         mut prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
     ) -> Result<(), PreparedTextCensusError> {
-        environment.prepare_pairs(
-            self.pairs.iter().map(|pair| {
-                FontPairPreparationRequest::new(
-                    pair.pair_ordinal,
-                    &pair.stack,
-                    pair.weight,
-                    &pair.required_scalars,
-                )
-            }),
-            prepared_stage.as_deref_mut(),
-        )?;
-        for requirement in &self.requirements {
-            environment.admit_text(
-                &requirement.stack,
-                requirement.weight,
-                &requirement.source,
+        environment
+            .prepare_pairs(
+                self.pairs.iter().map(|pair| {
+                    FontPairPreparationRequest::new(
+                        pair.pair_ordinal,
+                        &pair.stack,
+                        pair.weight,
+                        &pair.required_scalars,
+                    )
+                }),
                 prepared_stage.as_deref_mut(),
-            )?;
+            )
+            .map_err(|error| self.pair_error(error))?;
+        for requirement in &self.requirements {
+            environment
+                .admit_text(
+                    &requirement.stack,
+                    requirement.weight,
+                    &requirement.source,
+                    prepared_stage.as_deref_mut(),
+                )
+                .map_err(|error| match requirement.label_record {
+                    Some(record) => PreparedTextCensusError::Native(record.annotate(error.into())),
+                    None => error.into(),
+                })?;
         }
         Ok(())
     }
@@ -598,9 +640,9 @@ fn reserve_census_vec<T>(
     if let Some(stage) = prepared_stage {
         stage
             .reserve_prepared(values, additional, payload)
-            .map_err(PreparedTextCensusError::Reservation)
+            .map_err(PreparedTextCensusError::Native)
     } else {
-        crate::operation::check().map_err(PreparedTextCensusError::Reservation)?;
+        crate::operation::check().map_err(PreparedTextCensusError::Native)?;
         values
             .try_reserve_exact(additional)
             .map_err(|_| PreparedTextCensusError::Allocation(payload))
@@ -616,9 +658,9 @@ fn reserve_census_string(
     if let Some(stage) = prepared_stage {
         stage
             .reserve_prepared_string(value, additional, payload)
-            .map_err(PreparedTextCensusError::Reservation)
+            .map_err(PreparedTextCensusError::Native)
     } else {
-        crate::operation::check().map_err(PreparedTextCensusError::Reservation)?;
+        crate::operation::check().map_err(PreparedTextCensusError::Native)?;
         value
             .try_reserve_exact(additional)
             .map_err(|_| PreparedTextCensusError::Allocation(payload))
@@ -1078,6 +1120,38 @@ fn push_deferred_plot_requirements(
             use crate::orchestrator::coordinates_extras::{
                 channel_titles, collect_channel_guide_census_texts,
             };
+            let mut collect_labels =
+                |owner: &crate::orchestrator::registration::PlotRegistration<'_>| {
+                    crate::plots::scatter::label_census(registered, owner, |slot, text, role| {
+                        let start = requirements.len();
+                        push_annotation(
+                            requirements,
+                            &body_address,
+                            &mut body_index,
+                            text,
+                            role,
+                            prepared_stage.as_deref_mut(),
+                        )?;
+                        let record = crate::elements::point_labels::LabelRecord::new(
+                            owner.source.source_row_map(),
+                            slot,
+                        );
+                        for item in &mut requirements[start..] {
+                            item.label_record = Some(record);
+                        }
+                        Ok(())
+                    })
+                };
+            collect_labels(registered)?;
+            for overlay in registered
+                .scientific_overlays
+                .iter()
+                .filter_map(|slot| slot.prepared())
+            {
+                if overlay.has_visible_target(registered) {
+                    collect_labels(&overlay.registration)?;
+                }
+            }
             // A scientific Heatmap layer paints its merged cells on the
             // host's tracks, but its display style belongs to the layer.
             for overlay in registered
@@ -1873,14 +1947,14 @@ pub(crate) enum PreparedTextCensusError {
     #[error("prepared text census could not reserve {0}")]
     Allocation(&'static str),
     #[error("{0}")]
-    Reservation(crate::Error),
+    Native(crate::Error),
 }
 
 impl From<PreparedTextCensusError> for Error {
     fn from(error: PreparedTextCensusError) -> Self {
         match error {
             PreparedTextCensusError::Font(error) => error.into(),
-            PreparedTextCensusError::Reservation(error) => error,
+            PreparedTextCensusError::Native(error) => error,
             error => Error::Render(error.to_string().into()),
         }
     }
