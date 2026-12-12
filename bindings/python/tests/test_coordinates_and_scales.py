@@ -20,6 +20,7 @@ from lichtung_plot.coordinates import (
     SecondaryAxis,
     UnitTransform,
 )
+from lichtung_plot.formatting import NumericExplanation
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import ScaleChannel, ScaleRef, SizeScale, WidthScale
 from lichtung_plot.text import TextTarget
@@ -224,6 +225,49 @@ def test_triangulated_calibration_mesh_and_scatter_points(tmp_path):
     assert len(p.encode("svg", preserve_text=True)) > 200
 
 
+def test_guide_and_scale_addresses_require_nonnegative_indices():
+    def at(layer):
+        return ScaleRef.at(PanelPath.root(), layer=layer, channel=ScaleChannel.POINT_COLOR)
+
+    color = at(0)
+    for make in (
+        at, color.component, TextTarget.guide_title,
+        lambda i: TextTarget.guide_entry(0, i), lambda i: TextTarget.guide_number(i, 0),
+        lambda i: TextTarget.scale_entry(color, i), lambda i: TextTarget.scale_number(color, i),
+    ):
+        with pytest.raises(TypeError):
+            make(True)
+        with pytest.raises(OverflowError):
+            make(-1)
+    with pytest.raises(TypeError):
+        TextTarget.scale_title(ScaleChannel.POINT_COLOR)
+
+
+def test_legend_sections_and_panel_scales_have_distinct_text_addresses():
+    fmt = lp.NumericFormat(explanation=NumericExplanation.text("grams"))
+    heat = lp.heatmap(grid=[[1., 2.], [3., None]]).color_label("Mass").color_label_format(fmt)
+    samples = (
+        lp.scatter(x=[1, 2], y=[2, 3]).series_key("East")
+        .point_color(categories=["East", "West"])
+        .point_size([1, 2], SizeScale.area(3, 10), name="Mass").point_size_label_format(fmt)
+    )
+    out = lp.Canvas.grid(1, 2).panel(0, 0, heat).panel(0, 1, samples).size(1400, 520).render()
+    left, right = PanelPath.root().panel(0, 0), PanelPath.root().panel(0, 1)
+    size = ScaleRef.at(right, channel=ScaleChannel.POINT_SIZE)
+    color = ScaleRef.at(right, channel=ScaleChannel.POINT_COLOR)
+    for legend, channel in (
+        (TextTarget.guide_title(0), TextTarget.scale_title(size)),
+        (TextTarget.guide_explanation(0), TextTarget.scale_explanation(size)),
+    ):
+        assert out.text_metrics(legend, panel=left) != out.text_metrics(channel)
+    assert out.text_metrics(TextTarget.guide_entry(0, 0), panel=right) != out.text_metrics(
+        TextTarget.scale_entry(color, 0)
+    )
+    assert out.text_metrics(TextTarget.guide_number(0, 0), panel=left) != out.text_metrics(
+        TextTarget.guide_missing(0), panel=left
+    )
+
+
 def test_scale_channels_sharing_and_guides():
     # ScaleChannel MUST NOT inherit str.
     assert not isinstance(ScaleChannel.POINT_COLOR, str)
@@ -279,4 +323,10 @@ def test_scale_channels_sharing_and_guides():
         .scale_group(ScaleChannel.POINT_COLOR, ["west", "east"])
         .size(860, 380)
     )
-    assert len(canvas.encode("svg", preserve_text=True)) > 400
+    out = canvas.render()
+    assert len(out.encode("svg", preserve_text=True)) > 400
+    west = ScaleRef.at("west", channel=ScaleChannel.POINT_COLOR)
+    target = TextTarget.scale_number(west, index=0)
+    assert out.text_metrics(target) == out.text_metrics(target, panel=PanelPath.root().panel(0, 0))
+    with pytest.raises(lp.DataError):
+        out.text_metrics(target, panel=PanelPath.root().panel("east"))

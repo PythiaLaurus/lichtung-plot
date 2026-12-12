@@ -838,22 +838,10 @@ impl PyScaleRef {
         let panel_path = crate::values::data::access::panel_selector(panel)?;
         let slot = match layer {
             None => core::elements::LayerSlot::Primary,
-            Some(obj) => {
-                if let Ok(idx) = obj.extract::<usize>() {
-                    core::elements::LayerSlot::Added(idx)
-                } else if obj.hasattr("value")?
-                    && obj
-                        .getattr("value")?
-                        .extract::<String>()
-                        .is_ok_and(|s| s == "primary")
-                {
-                    core::elements::LayerSlot::Primary
-                } else {
-                    return Err(PyTypeError::new_err(
-                        "layer must be None, LayerSlot.PRIMARY, or a non-negative integer index",
-                    ));
-                }
+            Some(obj) if obj.hasattr("__index__")? => {
+                core::elements::LayerSlot::Added(crate::input::numeric_argument(obj)?)
             }
+            Some(obj) => crate::values::data::access::layer_slot_from_py(obj)?,
         };
         let ch = extract_scale_channel(channel)?;
         Ok(Self {
@@ -861,7 +849,10 @@ impl PyScaleRef {
         })
     }
 
-    fn component(&self, index: usize) -> Self {
+    fn component(
+        &self,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
+    ) -> Self {
         Self {
             native: self.native.clone().component(index),
         }

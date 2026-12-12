@@ -300,6 +300,13 @@ or `time_context`. The two label factories also take a zero-based `index`.
 Exact ticks keep their input positions even when a label is empty. Generated
 major and minor sets each have their own indices before label thinning.
 
+For legends, `text.TextTarget.guide_entry(section, entry)` counts from zero
+after merging keys. Query a shared Canvas legend at the root. For a panel
+channel guide, use `scale_number(scale, index)` with the emitting layer’s
+`scales.ScaleRef`. Its panel must agree with any explicit `panel=`. Pass
+`scale.component(i)` for a component label and the whole scale for
+`scale_combination(scale)`. See `specs/08_GUIDE_SYSTEM.md` for guide order.
+
 The returned metrics include page coordinates in CSS pixels from the
 output’s top left. Each line's
 `page_baseline` is a pair of `(x, y)` tuples. `page_logical_bounds` and

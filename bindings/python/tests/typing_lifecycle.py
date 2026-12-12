@@ -11,6 +11,7 @@ from lichtung_plot.elements import ElementRef, PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
+from lichtung_plot.scales import ScaleChannel, ScaleRef
 from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
 from lichtung_plot.text import (
     MathBreaks, MathDirection, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
@@ -83,6 +84,19 @@ def measurement_contract(text: Text, out: Output, ref: ElementRef) -> None:
     assert_type(TextTarget.minor_tick_explanation(axis), TextTarget)
     assert_type(TextTarget.time_context(AxisRef.x()), TextTarget)
     TextTarget.axis_title("x")  # type: ignore[arg-type]
+    assert_type(TextTarget.guide_title(section=0), TextTarget)
+    assert_type(TextTarget.guide_entry(0, entry=1), TextTarget)
+    assert_type(TextTarget.guide_number(0, index=1), TextTarget)
+    assert_type(TextTarget.guide_explanation(0), TextTarget)
+    assert_type(TextTarget.guide_missing(0), TextTarget)
+    color = ScaleRef.at("data", channel=ScaleChannel.POINT_COLOR, layer=0)
+    assert_type(TextTarget.scale_title(scale=color.component(1)), TextTarget)
+    assert_type(TextTarget.scale_entry(color, index=0), TextTarget)
+    assert_type(TextTarget.scale_number(color.component(0), index=1), TextTarget)
+    assert_type(TextTarget.scale_explanation(color), TextTarget)
+    assert_type(out.text_metrics(TextTarget.scale_combination(color)), TextMetrics)
+    TextTarget.scale_title(ScaleChannel.POINT_COLOR)  # type: ignore[arg-type]
+    TextTarget.guide_title(color)  # type: ignore[arg-type]
     target = TextTarget.element(ref.row_id(42))
     assert_type(target, TextTarget)
     assert_type(out.text_metrics(ref), TextMetrics)

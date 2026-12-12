@@ -30,6 +30,7 @@ from lichtung_plot.scales import (
     SequentialGradient,
 )
 from lichtung_plot.style import OpaqueColor
+from lichtung_plot.text import TextTarget
 
 
 def _rgba(plot: lp.Plot, *, scale: float = 1.0, transparent: bool = True) -> np.ndarray:
@@ -475,7 +476,12 @@ def test_22a_bivariate_lut_circle_combine_alpha_and_2d_guide() -> None:
         components=([0.0, 1.0], [0.0, 1.0], [0.0, 1.0]),
         scale=sub3,
     )
-    svg_3 = p3.encode("svg", preserve_text=True).decode("utf-8")
+    out = p3.render()
+    assert out.text_metrics(TextTarget.scale_combination(ref)).visible_bounds is not None
+    assert out.text_metrics(TextTarget.scale_number(ref.component(2), 0)).visible_bounds is not None
+    with pytest.raises(DataError):
+        out.text_metrics(TextTarget.scale_combination(ref.component(2)))
+    svg_3 = out.encode("svg", preserve_text=True).decode("utf-8")
     assert "combine: srgb_sub" in svg_3
 
     # ColorChannel.components readback

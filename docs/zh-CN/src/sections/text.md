@@ -237,6 +237,43 @@ Y 轴、次轴和命名浮动轴。例如，Python 的 `AxisRef.secondary("right
 必须在该轴上存在。分面共享轴标题归整张图所有，局部轴标题则用 `panel=` 指定分面路径
 （Rust 用 `text_metrics_in`）。图嵌入 Canvas 时，从该图的面板锚点开始指定路径。
 
+### 度量图例和通道标尺的文字
+
+下例中的 “East” 出现两次：一处是图例中的系列键，另一处是点颜色标尺上的类别。
+可分别读取它们在页面上的位置。
+
+```python
+from lichtung_plot import scatter
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.scales import ScaleChannel, ScaleRef
+from lichtung_plot.text import TextTarget
+
+plot = scatter(x=[1, 2], y=[3, 4]).series_key("East")
+plot.point_color(categories=["East", "West"])
+out = plot.render()
+color = ScaleRef.at(PanelPath.root(), channel=ScaleChannel.POINT_COLOR)
+series = out.text_metrics(TextTarget.guide_entry(0, 0))
+category = out.text_metrics(TextTarget.scale_entry(color, 0))
+```
+
+`guide_title(section)` 和 `guide_entry(section, entry)` 按最终图例中的分区及区内条目
+从零计数。合并后的键只占一项，隐藏的标签仍占原位。局部图例用 `panel=` 选面板，
+Canvas 共享图例则在根级查询。连续颜色的数值按最终数值集顺序用
+`guide_number(section, index)` 选取，缺失值键单独用 `guide_missing(section)`。
+透明度示例即便标的是数字，也用 `guide_entry`。独立的数值说明用
+`guide_explanation(section)`。
+
+面板的通道标尺用 `ScaleRef` 定位，不占图例分区编号。指定实际绘制标尺的图层和具体通道：
+主层省略 `layer`，第一个附加层用 `layer=0`。`scale_entry(scale, index)` 按解析后的类别顺序，
+`scale_number(scale, index)` 按代表值顺序，均从零计数。多分量颜色按原分量顺序将
+`color.component(i)` 传给 `scale_title`、`scale_number` 和 `scale_explanation`。
+组合公式则对整个标尺调用 `scale_combination(color)`。显式传入的 `panel=` 必须与引用
+指向同一面板。
+
+Rust、ndarray 和 Polars 共用 `Output` 和 `text::TextTarget`：
+`out.text_metrics(TextTarget::guide_entry(0, 0))?` 和
+`out.text_metrics(TextTarget::scale_entry(color, 0))?`。查询局部图例用 `text_metrics_in`。
+
 ### 按元素和面板定位标签
 
 用生成该输出的图取得 `ElementRef`。下例中第二条观测的来源 ID 为 82。

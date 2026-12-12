@@ -280,6 +280,48 @@ Each must exist on the selected axis. For a shared facet title, query the
 plot itself. For a local title, pass the facet path with `panel=` (Rust:
 `text_metrics_in`). For a plot inside a Canvas, start at its panel anchor.
 
+### Measuring legend and channel labels
+
+Here “East” appears twice: once as the series key in the legend and once
+as a category on the point color scale. Each has its own page position.
+
+```python
+from lichtung_plot import scatter
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.scales import ScaleChannel, ScaleRef
+from lichtung_plot.text import TextTarget
+
+plot = scatter(x=[1, 2], y=[3, 4]).series_key("East")
+plot.point_color(categories=["East", "West"])
+out = plot.render()
+color = ScaleRef.at(PanelPath.root(), channel=ScaleChannel.POINT_COLOR)
+series = out.text_metrics(TextTarget.guide_entry(0, 0))
+category = out.text_metrics(TextTarget.scale_entry(color, 0))
+```
+
+For `guide_title(section)` and `guide_entry(section, entry)`, count from
+zero in the final legend after sections and keys have merged. A merged key
+counts once; hidden labels keep their slots. Select a local legend with
+`panel=` and a shared Canvas legend at the root. For continuous color, use
+`guide_number(section, index)` in final numeric order and `guide_missing(section)`
+for the missing key. Alpha samples use `guide_entry` even when their labels
+are numbers. Use `guide_explanation(section)` for a separate numeric note.
+
+Panel channel guides take a `ScaleRef` and do not count as legend sections.
+Select the layer that emitted the guide (omit `layer` for the primary layer,
+or use `layer=0` for the first added layer) and its concrete channel.
+Use `scale_entry(scale, index)` in resolved category order and
+`scale_number(scale, index)` in representative order, both zero-based.
+For component colors, pass `color.component(i)` to `scale_title`,
+`scale_number` and `scale_explanation` in original component order.
+Use `scale_combination(color)` on the whole scale for its formula.
+An explicit `panel=` must match the reference.
+
+Rust, ndarray and Polars use the same `Output` and `text::TextTarget`:
+`out.text_metrics(TextTarget::guide_entry(0, 0))?` and
+`out.text_metrics(TextTarget::scale_entry(color, 0))?`.
+Use `text_metrics_in` for a local legend.
+
 ### Locating a label by element and panel
 
 Use the `ElementRef` from the plot that produced the output. For example,

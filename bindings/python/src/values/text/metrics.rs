@@ -1,7 +1,9 @@
 //! Read-only local and placed geometry from native text metrics.
 
 use crate::values::{
-    data::access::PyElementRef, layout_report::PyRect, numeric::coords::PyAxisRef,
+    data::access::PyElementRef,
+    layout_report::PyRect,
+    numeric::coords::{PyAxisRef, PyScaleRef},
 };
 use lichtung_plot::{TextLineMetrics, TextMetrics, TextTarget};
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
@@ -106,6 +108,92 @@ impl PyTextTarget {
     fn time_context(axis: &PyAxisRef) -> Self {
         Self {
             native: TextTarget::time_context(axis.native.clone()),
+        }
+    }
+
+    #[staticmethod]
+    fn guide_title(#[pyo3(from_py_with = crate::input::numeric_argument)] section: usize) -> Self {
+        Self {
+            native: TextTarget::guide_title(section),
+        }
+    }
+
+    #[staticmethod]
+    fn guide_entry(
+        #[pyo3(from_py_with = crate::input::numeric_argument)] section: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] entry: usize,
+    ) -> Self {
+        Self {
+            native: TextTarget::guide_entry(section, entry),
+        }
+    }
+
+    #[staticmethod]
+    fn guide_number(
+        #[pyo3(from_py_with = crate::input::numeric_argument)] section: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
+    ) -> Self {
+        Self {
+            native: TextTarget::guide_number(section, index),
+        }
+    }
+
+    #[staticmethod]
+    fn guide_explanation(
+        #[pyo3(from_py_with = crate::input::numeric_argument)] section: usize,
+    ) -> Self {
+        Self {
+            native: TextTarget::guide_explanation(section),
+        }
+    }
+
+    #[staticmethod]
+    fn guide_missing(
+        #[pyo3(from_py_with = crate::input::numeric_argument)] section: usize,
+    ) -> Self {
+        Self {
+            native: TextTarget::guide_missing(section),
+        }
+    }
+
+    #[staticmethod]
+    fn scale_title(scale: &PyScaleRef) -> Self {
+        Self {
+            native: TextTarget::scale_title(scale.native.clone()),
+        }
+    }
+
+    #[staticmethod]
+    fn scale_entry(
+        scale: &PyScaleRef,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
+    ) -> Self {
+        Self {
+            native: TextTarget::scale_entry(scale.native.clone(), index),
+        }
+    }
+
+    #[staticmethod]
+    fn scale_number(
+        scale: &PyScaleRef,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] index: usize,
+    ) -> Self {
+        Self {
+            native: TextTarget::scale_number(scale.native.clone(), index),
+        }
+    }
+
+    #[staticmethod]
+    fn scale_explanation(scale: &PyScaleRef) -> Self {
+        Self {
+            native: TextTarget::scale_explanation(scale.native.clone()),
+        }
+    }
+
+    #[staticmethod]
+    fn scale_combination(scale: &PyScaleRef) -> Self {
+        Self {
+            native: TextTarget::scale_combination(scale.native.clone()),
         }
     }
 
