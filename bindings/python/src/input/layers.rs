@@ -15,12 +15,13 @@ use crate::values::{text_intent, PyColor, PyTextLayout, TextIntent};
 
 type Input<'a, 'py> = &'a Bound<'py, PyAny>;
 
-#[derive(Clone, Copy)]
 pub(crate) struct LinePointLayerArgs<'a, 'py> {
     pub(crate) data: Option<Input<'a, 'py>>,
     pub(crate) x: Input<'a, 'py>,
     pub(crate) y: Input<'a, 'py>,
     pub(crate) labels: Input<'a, 'py>,
+    pub(crate) labels_at: Input<'a, 'py>,
+    pub(crate) label_options: Option<core::elements::PointLabels>,
     pub(crate) color: Input<'a, 'py>,
     pub(crate) radius: Input<'a, 'py>,
     pub(crate) alpha: Input<'a, 'py>,
@@ -182,7 +183,10 @@ fn append_line<'py>(
     // All incomplete forms and literal instructions precede source discovery.
     let options = LineOptions::prepare(&args)?;
     let (source, mut local_roots) = families::context(args.data)?;
-    let polars = columns::polars_route(source.as_ref(), &[args.x, args.y, args.labels])?;
+    let polars = columns::polars_route(
+        source.as_ref(),
+        &[args.x, args.y, args.labels, args.labels_at],
+    )?;
     let mut aliases = Vec::new();
     let x = Scalar::prepare(
         source.as_ref(),
@@ -200,41 +204,48 @@ fn append_line<'py>(
         &mut local_roots,
         &mut aliases,
     )?;
-    let layer: core::elements::PointLayer = if polars {
-        let x = x.numeric_on_route("point layer x", 1, true)?;
-        let y = y.numeric_on_route("point layer y", 1, true)?;
+    let x = x.numeric_on_route("point layer x", 1, polars)?;
+    let y = y.numeric_on_route("point layer y", 1, polars)?;
+    let len = x.len();
+    let mut column = |input: Input<'_, 'py>, role: &'static str| {
+        Scalar::prepare(
+            source.as_ref(),
+            input,
+            Role::Category,
+            role,
+            &mut local_roots,
+            &mut aliases,
+        )?
+        .category_on_route(role, 1, polars)
+    };
+    let mut layer: core::elements::PointLayer = if polars {
         let mut layer = pl::elements::PointLayerAdapter::new(x, y).map_err(super::pl_error)?;
         if !args.labels.is_none() {
-            let labels = Scalar::prepare(
-                source.as_ref(),
-                args.labels,
-                Role::Category,
-                "point layer labels",
-                &mut local_roots,
-                &mut aliases,
-            )?
-            .category_on_route("point layer labels", 1, true)?;
-            layer = layer.labels(labels).map_err(super::pl_error)?;
+            layer = layer
+                .labels(column(args.labels, "point layer labels")?)
+                .map_err(super::pl_error)?;
         }
         layer.into()
     } else {
-        let x = x.numeric("point layer x")?;
-        let y = y.numeric("point layer y")?;
         let mut layer = nd::elements::PointLayerAdapter::new(x, y).map_err(super::nd_error)?;
         if !args.labels.is_none() {
-            let labels = Scalar::prepare(
-                source.as_ref(),
-                args.labels,
-                Role::Category,
-                "point layer labels",
-                &mut local_roots,
-                &mut aliases,
-            )?
-            .category("point layer labels")?;
-            layer = layer.labels(labels).map_err(super::nd_error)?;
+            layer = layer
+                .labels(column(args.labels, "point layer labels")?)
+                .map_err(super::nd_error)?;
         }
         layer.into()
     };
+    if let Some(label_options) = args.label_options {
+        let labels = super::labels::capture(
+            args.labels_at,
+            &label_options,
+            || Ok((len, None)),
+            || column(args.labels_at, "labels_at"),
+        )?;
+        layer = layer
+            .labels_at(labels, label_options)
+            .map_err(crate::native_error)?;
+    }
     let layer = options.apply(layer)?;
     if let Some(source) = &source {
         source.verify()?;

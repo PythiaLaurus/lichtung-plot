@@ -400,6 +400,13 @@ See the shipped declarations listed above for exact call forms.
 
 ## Independent observations and supplied results
 
+Scatter `labels_at(values, *, layout=None, color=None, alpha=None, syntax=None)`
+accepts a column selector or a list/tuple of strings, Text and missing entries.
+Only an explicit syntax parses strings. On Line, use `point_layer(...,
+labels_at=col["equation"], label_syntax="math")` or the original `labels=`
+for literal categories. Read `DataRole.LABELS` on the owning layer; mixed
+sequences return `lichtung_plot.data.TextValues`.
+
 Line `point_layer(...)` accepts independent x/y, optional labels and native paint,
 radius, alpha and legend Text instructions. Bar/HorizontalBar layers accept
 category/value, optional positioned series, Color and positive radius;

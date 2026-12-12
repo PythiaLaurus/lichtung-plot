@@ -5,6 +5,7 @@ from typing import Literal as _Literal, TypeAlias as _TypeAlias
 
 from ._native import (
     PlotTextAnnotation,
+    PointLabels,
     CurveShape,
     CustomElementContext,
     DrawnElement,
@@ -204,6 +205,7 @@ SignificanceMark: _TypeAlias = float | _Literal["ns", "*", "**", "***", "****"]
 
 __all__ = [
     "PlotTextAnnotation",
+    "PointLabels",
     "AngleUnitValue",
     "CurveShape",
     "CustomElementContext",

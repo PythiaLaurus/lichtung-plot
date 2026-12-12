@@ -465,6 +465,7 @@ mod metrics;
 mod orientation;
 mod position;
 mod rich;
+pub(crate) use rich::syntax as text_syntax;
 mod run_style;
 
 use fit::PyTextFit;

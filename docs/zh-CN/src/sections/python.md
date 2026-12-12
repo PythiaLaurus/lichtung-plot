@@ -85,6 +85,19 @@ Alpha 是有限的 `[0,1]` 不透明度系数。原生 list／tuple 和外部数
 Alpha mapper 在绑定时、外部借用结束后执行，不作为持久回调存储。
 Alpha 不过滤观测、不改数值，也不改变科学成员关系，见[覆盖度示例](#python-alpha)。
 
+散点图可用 `plot.labels_at(col["equation"], syntax="math")` 将字符串列按公式导入。
+省略 `syntax` 时按字面显示。也可传入 `[Text.math("x_1"), "control", None]`，
+依次表示公式、字面文字和没有标签的点。每条原始观测对应一项。
+`plot.data(DataRole.LABELS).value` 读取绑定时的列：纯字符串列保留原字符串，
+混合列表则返回逐项为 Text 或 `None` 的 `TextValues`。
+
+折线图的 `line.point_layer(samples, x="t", y="v", labels_at=col["eq"],
+label_syntax="math", label_alpha=0.8)` 仅使用 `samples` 的行和字段。
+`label_layout`、`label_color` 和 `label_alpha` 可单独覆盖标签外观，不改点的绘制。
+如需原来的字面类别绑定，单独传 `labels=`。用 `line.read_element(line.element_ref(0))`
+读取首个附加层，在该层调用 `values(DataRole.LABELS)` 读取输入，调用
+`get_point_labels()` 读取显式选项。
+
 Line 的 `point_layer(data=None, *, x, y, ...)` 独立绑定观测点，可附标签、Color、
 半径、alpha 系数 及整层 legend Text 指令。可选 `None` 表示未设置，
 但显式 legend style／layout `None` 会清除相应指令；无 legend label 却给指令是不完整形式。

@@ -28,6 +28,7 @@ from ._native import (
     NamedNumericValues,
 
     CategoryValues,
+    TextValues,
     BooleanValues,
     IntegerValues,
     EstimateStatusBinding,
@@ -290,6 +291,7 @@ class DataRole(_Enum):
 
 
 class DataValueType(_Enum):
+    TEXT_VALUES = "text_values"
     NUMERIC = "numeric"
     CATEGORY = "category"
     RAW_KEYS = "raw_keys"
@@ -390,7 +392,7 @@ if _TYPE_CHECKING:
 
 DataScalar: _TypeAlias = _Union[float, int, bool, str, _date, Timestamp, Duration, RawKey, "Color", "Text", EstimateStatus]
 NativeDataValue: _TypeAlias = _Union[
-    NumericValues, CategoryValues, RawKeyValues, BooleanValues, IntegerValues,
+    NumericValues, CategoryValues, TextValues, RawKeyValues, BooleanValues, IntegerValues,
     DateValues, TimeValues, DurationValues, AxisValues, NdArray[DataScalar],
     tuple[EstimateStatus, ...], VariableValues, KeyColumns,
     "HistogramGeometry", "HistogramKde", "RaincloudGeometry", "Alpha",
@@ -447,6 +449,7 @@ __all__ = [
     "DataScalar",
 
     "CategoryValues",
+    "TextValues",
     "BooleanValues",
     "IntegerValues",
     "EstimateStatusBinding",

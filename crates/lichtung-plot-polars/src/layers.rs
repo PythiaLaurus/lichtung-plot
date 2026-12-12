@@ -74,6 +74,11 @@ impl<'source> PointLayerAdapter<'source> {
         Ok(self)
     }
 
+    /// Borrow the options of the current `labels_at` binding, if present.
+    pub fn get_point_labels(&self) -> Option<&crate::elements::PointLabels> {
+        self.layer.get_point_labels()
+    }
+
     /// Bind one label per layer point, never against the parent plot's source.
     pub fn labels(mut self, labels: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
         let capture = Capture::recapture(self.source, self.source_ref.as_ref());

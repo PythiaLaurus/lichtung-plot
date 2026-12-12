@@ -8,6 +8,7 @@ mod columns;
 mod facets;
 mod families;
 mod geometry;
+pub(crate) mod labels;
 mod layers;
 mod pandas;
 pub(crate) mod polars;

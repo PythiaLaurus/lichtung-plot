@@ -151,3 +151,23 @@ def owner_contract(destination: str) -> None:
 
     # Scatter must not inherit setters for another scientific capability.
     plot.line_alpha(None)  # type: ignore[attr-defined]
+
+
+def point_label_contract(sc: Scatter, line: Line, terms: list[str | Text | None]) -> None:
+    from lichtung_plot import col
+    from lichtung_plot.data import DataRole, TextValues
+    from lichtung_plot.elements import PointLabels
+
+    assert_type(sc.labels_at(col["eq"], syntax="math").labels_at(terms), Scatter)
+    sc.labels_at([Text("x"), None, "y"])
+    raw = sc.data(DataRole.LABELS).value
+    if isinstance(raw, TextValues):
+        assert_type(raw[0], Text | None)
+        assert_type(line.point_layer(x=[0], y=[1], labels_at=raw, label_alpha=.5), Line)
+        raw[0] = Text("new")  # type: ignore[index]
+    layer = line.read_element(line.element_ref(0))
+    assert_type(layer.get_point_labels(), PointLabels | None)
+    sc.labels_at(["x"], syntax="auto")  # type: ignore[arg-type]
+    sc.labels_at([12])  # type: ignore[arg-type]
+    line.labels_at(terms)  # type: ignore[attr-defined]
+    line.point_layer(x=[0], y=[1], labels=["x"], labels_at=["y"])  # type: ignore[call-overload]

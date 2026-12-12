@@ -107,6 +107,21 @@ Alpha mappers run at binding time after foreign loans end; they are not stored a
 a persistent callback. Alpha does not filter observations, alter values or
 change scientific membership. See the [coverage example](#python-alpha).
 
+Use `plot.labels_at(col["equation"], syntax="math")` on a Scatter to import a
+string column as formulas. Omit `syntax` for literal strings. A list such as
+`[Text.math("x_1"), "control", None]` keeps the formula, the literal and a
+point without a label. Supply one entry per original observation. Read
+`plot.data(DataRole.LABELS).value` for the captured column: strings stay
+strings, while a mixed list yields `TextValues` with nullable Text entries.
+
+On a Line, `line.point_layer(samples, x="t", y="v", labels_at=col["eq"],
+label_syntax="math", label_alpha=0.8)` uses only the rows and fields of
+`samples`. `label_layout`, `label_color` and `label_alpha` override label
+appearance independently of marker paint. Use `labels=` alone for the
+original literal category binding. `line.read_element(line.element_ref(0))`
+reads the first added layer; call `values(DataRole.LABELS)` for its input
+and `get_point_labels()` for its explicit options.
+
 Line `point_layer(data=None, *, x, y, ...)` binds independent points, with optional
 labels, Color, radius, opacity coefficients and complete-layer legend Text instructions.
 Optional `None` is absent, except explicit legend style/layout `None` clears that

@@ -224,6 +224,7 @@ __all__: list[str] = [
     "Color",
     "NumericValues",
     "CategoryValues",
+    "TextValues",
     "BooleanValues",
     "IntegerValues",
     "EstimateStatusBinding",
@@ -326,6 +327,7 @@ __all__: list[str] = [
     "TextLineMetrics",
     "TextPanel",
     "PlotTextAnnotation",
+    "PointLabels",
     "HeatmapNullRowAnnotation",
     "WaterfallLabels",
     "TextLayout",
@@ -690,6 +692,16 @@ class NumericValues:
     def __len__(self) -> int: ...
     def __getitem__(self, index: int, /) -> float | None: ...
     def __iter__(self) -> Iterator[float | None]: ...
+    def is_valid(self, index: int) -> bool: ...
+
+@final
+class TextValues:
+    def __new__(cls, _unavailable: NoReturn, /) -> TextValues: ...
+    @property
+    def name(self) -> str: ...
+    def __len__(self) -> int: ...
+    def __getitem__(self, index: int, /) -> Text | None: ...
+    def __iter__(self) -> Iterator[Text | None]: ...
     def is_valid(self, index: int) -> bool: ...
 
 @final
@@ -1891,7 +1903,20 @@ class CustomElementContext:
     def text(self) -> tuple[str | None, ...]: ...
 
 @final
+class PointLabels:
+    def __new__(cls, _unavailable: NoReturn, /) -> PointLabels: ...
+    @property
+    def layout(self) -> TextLayout | None: ...
+    @property
+    def color(self) -> Color | None: ...
+    @property
+    def alpha(self) -> float | None: ...
+    @property
+    def syntax(self) -> TextSyntax | None: ...
+
+@final
 class Element:
+    def get_point_labels(self) -> PointLabels | None: ...
     @staticmethod
     def point(*, x: float | Sequence[float] | None = None, y: float | Sequence[float] | None = None) -> Element: ...
     @staticmethod
@@ -1967,6 +1992,7 @@ class Element:
 
 @final
 class Layer:
+    def get_point_labels(self) -> PointLabels | None: ...
     def __new__(
         cls,
         elements: Element | Sequence[Element],
@@ -7033,10 +7059,15 @@ class _PlotOwner:
     def text_annotation(
         self, position: TextPosition | PlotTextAnnotation, text: _Text, style: object, layout: object, unset: object,
     ) -> None: ...
+    def labels_at(
+        self, values: object, layout: TextLayout | None, color: Color | None,
+        alpha: float | None, syntax: TextSyntax | None,
+    ) -> None: ...
     def line_point_layer(
         self, data: object, x: object, y: object, labels: object, color: object,
         radius: object, alpha: object, legend_label: object, legend_label_style: object,
         legend_label_layout: object, label_text_layout: object, unset: object,
+        labels_at: object, label_layout: object, label_color: object, label_alpha: object, label_syntax: object,
     ) -> None: ...
     def bar_point_layer(
         self, data: object, category: object, value: object, color: object,

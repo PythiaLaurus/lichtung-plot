@@ -128,6 +128,7 @@ def _pack_edits(entries: Sequence[tuple[str, object]]) -> dict[str, object]:
 if TYPE_CHECKING:
     from .composition import _CompositionInput
     from typing import Any
+    from .text import TextSyntax
 
     import numpy as _np
     import pandas as _pd
@@ -207,6 +208,10 @@ if TYPE_CHECKING:
         _NativeNumericRectangle | _Array | _Table | ColumnsSelector
     )
     _CategoryInput: TypeAlias = _NativeCategoryColumn | _Array | _Series | _SingleColumn | _native.CategoryValues | _native.RawKeyValues | _native.AxisValues
+    _LabelInput: TypeAlias = (
+        _CategoryInput | _native.TextValues | list[Text] | list[Text | None]
+        | list[str | Text] | list[str | Text | None] | tuple[str | Text | None, ...]
+    )
     _BooleanColumnInput: TypeAlias = (
         _NativeBooleanColumn | _Array | _Series | _SingleColumn | _native.BooleanValues
     )
@@ -2195,6 +2200,14 @@ class Scatter(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
+    def labels_at(
+        self, values: _LabelInput, *, layout: TextLayout | None = None,
+        color: Color | None = None, alpha: float | None = None, syntax: TextSyntax | None = None,
+    ) -> Scatter:
+        """Bind one label per original point. Only strings use the explicit syntax."""
+        self._owner.labels_at(values, layout, color, alpha, syntax)
+        return self
+
     def point_size(
         self,
         values: _NumericColumnInput,
@@ -2398,6 +2411,29 @@ class Line(
         label_text_layout: TextLayout | None = None,
     ) -> Line: ...
 
+    @overload
+    def point_layer(
+        self, data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
+        labels_at: _LabelInput, color: Color | None = None,
+        radius: int | None = None, alpha: float | None = None,
+        legend_label: None = None, label_text_layout: TextLayout | None = None,
+        label_layout: TextLayout | None = None, label_color: Color | None = None,
+        label_alpha: float | None = None, label_syntax: TextSyntax | None = None,
+    ) -> Line: ...
+
+    @overload
+    def point_layer(
+        self, data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
+        labels_at: _LabelInput, color: Color | None = None,
+        radius: int | None = None, alpha: float | None = None,
+        legend_label: TextInput,
+        legend_label_style: TextTheme | None = ...,
+        legend_label_layout: TextLayout | None = ...,
+        label_text_layout: TextLayout | None = None,
+        label_layout: TextLayout | None = None, label_color: Color | None = None,
+        label_alpha: float | None = None, label_syntax: TextSyntax | None = None,
+    ) -> Line: ...
+
     def point_layer(
         self, data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
         labels: _CategoryInput | None = None, color: Color | None = None,
@@ -2406,10 +2442,14 @@ class Line(
         legend_label_style: TextTheme | None = cast(TextTheme | None, _UNSET),
         legend_label_layout: TextLayout | None = cast(TextLayout | None, _UNSET),
         label_text_layout: TextLayout | None = None,
+        labels_at: _LabelInput | None = None,
+        label_layout: TextLayout | None = None, label_color: Color | None = None,
+        label_alpha: float | None = None, label_syntax: TextSyntax | None = None,
     ) -> Line:
         self._owner.line_point_layer(
             data, x, y, labels, color, radius, alpha, legend_label,
             legend_label_style, legend_label_layout, label_text_layout, _UNSET,
+            labels_at, label_layout, label_color, label_alpha, label_syntax,
         )
         return self
 

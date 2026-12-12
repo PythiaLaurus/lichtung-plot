@@ -2380,8 +2380,46 @@ impl PyElement {
     }
 }
 
+#[pyclass(
+    name = "PointLabels",
+    module = "lichtung_plot.elements",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PyPointLabels(pub(crate) lichtung_plot::elements::PointLabels);
+
+#[pymethods]
+impl PyPointLabels {
+    #[getter]
+    fn layout(&self) -> Option<super::PyTextLayout> {
+        self.0
+            .get_layout()
+            .cloned()
+            .map(|native| super::PyTextLayout { native })
+    }
+    #[getter]
+    fn color(&self) -> Option<super::PyColor> {
+        self.0.get_color().map(|native| super::PyColor { native })
+    }
+    #[getter]
+    fn alpha(&self) -> Option<f64> {
+        self.0.get_alpha()
+    }
+    #[getter]
+    fn syntax(&self) -> Option<&'static str> {
+        self.0.get_syntax().map(lichtung_plot::TextSyntax::as_str)
+    }
+}
+
 #[pymethods]
 impl PyElement {
+    fn get_point_labels(&self, py: Python<'_>) -> PyResult<Option<PyPointLabels>> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(native.get_point_labels().cloned().map(PyPointLabels))
+    }
+
     #[staticmethod]
     #[pyo3(signature = (*, x=None, y=None))]
     fn point(x: Option<&Bound<'_, PyAny>>, y: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
@@ -3148,5 +3186,6 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyArrowStyle>()?;
     module.add_class::<PyPixelData>()?;
     module.add_class::<PyCustomElementContext>()?;
+    module.add_class::<PyPointLabels>()?;
     module.add_class::<PyElement>()
 }

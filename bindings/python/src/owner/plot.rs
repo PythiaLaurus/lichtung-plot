@@ -762,6 +762,11 @@ owner_api! {
 
         fn highlight_cells(values: &Bound<'_, PyAny>): Heatmap => input::highlight_cells(config, roots, values);
 
+        fn labels_at(
+            values: &Bound<'_, PyAny>, layout: &Bound<'_, PyAny>, color: &Bound<'_, PyAny>,
+            alpha: &Bound<'_, PyAny>, syntax: &Bound<'_, PyAny>,
+        ): Scatter => input::labels::scatter(config, roots, values, input::labels::options(layout, color, alpha, syntax)?);
+
         fn line_band(lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>): Line => input::line_band(config, roots, lower, upper);
         fn facet_row(values: &Bound<'_, PyAny>): Facet => input::facet_row(config, roots, values);
         fn facet_column(values: &Bound<'_, PyAny>): Facet => input::facet_column(config, roots, values);
@@ -790,8 +795,21 @@ owner_api! {
             alpha: &Bound<'_, PyAny>, legend_label: &Bound<'_, PyAny>,
             legend_label_style: &Bound<'_, PyAny>, legend_label_layout: &Bound<'_, PyAny>,
             label_text_layout: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
+            labels_at: &Bound<'_, PyAny>, label_layout: &Bound<'_, PyAny>,
+            label_color: &Bound<'_, PyAny>, label_alpha: &Bound<'_, PyAny>, label_syntax: &Bound<'_, PyAny>,
         ): Line => input::line_point_layer(slf.py(), config, roots, LinePointLayerArgs {
             data: (!data.is_none()).then_some(data), x, y, labels, color, radius, alpha,
+            labels_at, label_options: if labels_at.is_none() {
+                if [label_layout, label_color, label_alpha, label_syntax].iter().any(|value| !value.is_none()) {
+                    return Err(PyTypeError::new_err("label options require labels_at"));
+                }
+                None
+            } else {
+                if !labels.is_none() {
+                    return Err(PyTypeError::new_err("labels and labels_at are mutually exclusive"));
+                }
+                Some(input::labels::options(label_layout, label_color, label_alpha, label_syntax)?)
+            },
             legend_label, legend_label_style, legend_label_layout, label_text_layout, unset,
         });
         #[allow(clippy::too_many_arguments, reason = "exclusive source, attached target, marks and facet bindings")]

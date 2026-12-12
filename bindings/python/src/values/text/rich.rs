@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{input::numeric_argument, native_error};
 
-pub(super) fn syntax(name: &str) -> PyResult<TextSyntax> {
+pub(crate) fn syntax(name: &str) -> PyResult<TextSyntax> {
     match name {
         "math" => Ok(TextSyntax::Math),
         "mathtext" => Ok(TextSyntax::Mathtext),

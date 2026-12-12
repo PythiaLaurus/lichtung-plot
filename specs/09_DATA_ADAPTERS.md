@@ -539,6 +539,24 @@ the actual field, selector and validity; pass the original strings or native
 trees to the [rendering contract](02_RENDERING_CONTRACT.md) for validation.
 Structural lookup and alignment failures retain the adapter error type.
 
+Python `Scatter.labels_at(values, *, layout=None, color=None, alpha=None,
+syntax=None)` replaces the binding atomically. Line's append-only
+`point_layer` takes `labels_at=` with `label_layout`, `label_color`,
+`label_alpha` and `label_syntax` on the independent layer. These options
+require `labels_at`; the literal `labels=` slot is mutually exclusive and
+retains its category contract. `label_text_layout` is the layer fallback.
+`PointLayerAdapter.get_point_labels()` and Python `get_point_labels()` on
+the supplemental Layer or data-label Element return the bound requests.
+
+A selector uses the receiving source. A Python list or tuple admits `str`,
+`Text` and `None`. A string-only input stays a string column. If any item is
+Text, snapshot a `data.TextValues` column, importing just the strings under
+the explicit syntax (literal Text otherwise). `DataRole.LABELS` exposes
+the original payload through `DataValue.value`; `DataValueType.TEXT_VALUES`
+supports indexing, validity and iteration, including explicit empty Text.
+A captured TextValues can be rebound without parsing. Import failures on
+mixed sequences retain the original slot or row ID and UTF-8 source span.
+
 ## Alpha And Independent Selector Tables
 
 `point_alpha`, `line_alpha`, `fill_alpha` on Rust adapters accept a fixed f64 coefficient,

@@ -21,7 +21,7 @@ use super::{
     source::{PyBindingSelector, PyDataSourceInfo, PyDataSourceRef},
     status_name, PyArrayValueType, PyBooleanValues, PyCategoryValues, PyDateValues,
     PyDurationValues, PyIntegerValues, PyKeyColumns, PyNdArray, PyNumericValues, PyRawKeyValues,
-    PyTimeValues,
+    PyTextValues, PyTimeValues,
 };
 
 const DATA: &str = "lichtung_plot.data";
@@ -1123,6 +1123,14 @@ impl PyLayer {
         })
     }
 
+    fn get_point_labels(&self) -> PyResult<Option<super::super::elements::PyPointLabels>> {
+        let layer = self.native.as_ref().ok_or_else(Self::cleared)?;
+        Ok(layer
+            .get_point_labels()
+            .cloned()
+            .map(super::super::elements::PyPointLabels))
+    }
+
     fn get_significance<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
         self.native
             .as_ref()
@@ -1772,6 +1780,7 @@ pub(in crate::values) fn payload_object(
         };
     }
     match value {
+        DataPayload::TextValues(native) => wrap!(PyTextValues, native),
         DataPayload::Numeric(native) => wrap!(PyNumericValues, native),
         DataPayload::Category(native) => wrap!(PyCategoryValues, native),
         DataPayload::RawKeys(native) => wrap!(PyRawKeyValues, native),
@@ -1812,6 +1821,7 @@ impl PyDataValue {
     fn vector(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         match self.native.value() {
             DataPayload::Numeric(_)
+            | DataPayload::TextValues(_)
             | DataPayload::Category(_)
             | DataPayload::RawKeys(_)
             | DataPayload::Boolean(_)

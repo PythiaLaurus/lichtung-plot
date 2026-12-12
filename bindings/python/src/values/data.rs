@@ -43,6 +43,9 @@ macro_rules! column_value {
             pub(crate) native: $native,
         }
 
+        column_value!(@methods $class, $element, $read $(, $extra)*);
+    };
+    (@methods $class:ident, $element:ty, $read:expr $(, $extra:item)*) => {
         #[pymethods]
         impl $class {
             #[getter]
@@ -64,6 +67,20 @@ macro_rules! column_value {
         }
     };
 }
+
+#[pyclass(
+    name = "TextValues",
+    module = "lichtung_plot.data",
+    frozen,
+    sequence,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+pub(crate) struct PyTextValues {
+    pub(crate) native: lichtung_plot::data::TextValues,
+}
+
+column_value!(@methods PyTextValues, Option<super::PyText>, |_, value: Option<&lichtung_plot::Text>| Ok(value.map(super::PyText::from)));
 
 column_value!(
     PyNumericValues,
@@ -1675,6 +1692,7 @@ impl PyEstimateStatusBinding {
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyNumericValues>()?;
     module.add_class::<PyCategoryValues>()?;
+    module.add_class::<PyTextValues>()?;
     module.add_class::<PyBooleanValues>()?;
     module.add_class::<PyIntegerValues>()?;
     module.add_class::<PyRawKeyValues>()?;
