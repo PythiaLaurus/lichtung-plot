@@ -1099,13 +1099,57 @@ point_shape_override = {path={text_outline={source="formula", target="title", sp
 ```
 
 The outline itself adds no binding. Its `source` names a scene or the
-declared composition base (`"base"`). The `target` selects that output's
-root `title`, `subtitle` or `caption`. Space defaults to `"page"`
+declared composition base (`"base"`). Space defaults to `"page"`
 (CSS pixels from the top left).
 `"local"` uses the actual first baseline origin and direction. Both use
 the placed glyphs, rules and clipping of the same frozen output as
 `drawn`. A flat asset cannot supply that scene. Propagate extraction
 errors at the consuming path with the source name.
+
+The optional `text_outline.panel` is the source's `PanelPath`: a named
+anchor, `[row,column]`, or a sequence of typed steps (`panel`, `facet`,
+`matrix`, `marginal`). For example:
+
+```toml
+path = {text_outline={source="sheet", panel="trend", target={kind="tick_label", axis="x", index=1}}}
+```
+
+Use a string for a parameterless `target`: `"title"`, `"subtitle"`,
+`"caption"`, `"text_panel_title"`, `"text_panel_body"` or
+`"value_explanation"`. Every other target is a closed table with `kind`
+and exactly the fields below. Element references are not layout targets.
+
+| `kind` | Required fields in addition to `kind` |
+| --- | --- |
+| `column_header` | `column` |
+| `row_header`, `row_title` | `row` |
+| `facet_strip`, `panel_annotation` | `index` |
+| `axis_title`, `axis_explanation`, `minor_tick_explanation`, `time_context` | `axis` |
+| `tick_label`, `minor_tick_label` | `axis`, `index` |
+| `guide` | `section`, `role`, `index` |
+| `guide_explanation`, `guide_missing` | `section` |
+| `scale` | `scale`, `role`, `index` |
+| `scale_explanation`, `scale_combination` | `scale` |
+
+All indices are zero-based. Headers use their starting track, strips
+their cell's strip ordinal and annotations their declaration index.
+`axis` uses `AxisRef`: `"x"`, `"y"`, `{side="top",index=0}` (secondary
+index defaults to zero), or `{floating="name"}`. Major and minor labels
+use their own source slots, before reversal or omission of empty labels.
+
+`role` is a `GuideTextRole`: `"title"` (requires `index=0`), `"entry"`
+or `"number"`. A guide belongs to its final consuming section, including
+shared legends. A scale uses the same `ScaleRef` as a scale group member:
+required `channel`, optional `panel` (root), `layer` (`"primary"` or an
+added slot, default `"primary"`) and `component`. Select the emitting
+channel and component; `scale_combination` belongs to the whole scale.
+For example, `target={kind="scale",scale={panel="trend",channel="point_size"},role="number",index=1}`.
+
+Omitting the outer panel selects the root, except that a scale supplies
+its own owner. If both are given they must resolve to the same panel.
+Resolve addresses as for [frozen text metrics](02_RENDERING_CONTRACT.md):
+reject missing slots, covered cells and wrong owners, even when the same
+text occurs elsewhere. Never search by displayed text or replay callbacks.
 
 Reading, renaming bindings and writing preserve the declaration without
 preparing the source. Each rebuild queries the new output. Existing

@@ -791,6 +791,13 @@ contracts. Extraction never mutates or invalidates the frozen `Output`.
 Hidden, whitespace-only, phantom or clipped-to-empty targets return an
 empty `Path2D`.
 
+Full Recipe [path inputs](09_DATA_ADAPTERS.md#path-commands) select these
+same frozen layout slots. Resolve the optional panel and any scale owner
+against the source's accepted layout, within the caller's operation.
+There is no fallback to a matching string, another panel, a paint ordinal
+or a newly evaluated label. A missing slot is an error, distinct from a
+known empty outline.
+
 For each selected `FormulaBox`, consume only the closed asset and its
 retained outline result. Use the foreign SVG device's offline geometry,
 including resolved `use` instances, groups, transforms and frozen foreign

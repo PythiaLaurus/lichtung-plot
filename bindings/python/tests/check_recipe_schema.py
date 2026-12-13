@@ -55,8 +55,35 @@ kind="scatter"
 input.xy={binding="data",x="day",y="rain_mm"}
 point_shape_override={path={text_outline={source="formula",target="title",space="local"}}}
 '''
+    panel_outline = '''
+[sources.sheet.canvas]
+rows=1
+columns=1
+panels=[{row=0,column=0,name="notes",text={title="O",body="B"}}]
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+added_layers=[{slot=1,elements=[{kind="path",path={text_outline={source="sheet",panel="notes",target="text_panel_body"}}}]}]
+'''
     return [
         ("outline-marker", outline, True, True, True),
+        ("outline-panel", panel_outline, True, True, True),
+        ("outline-wrong-owner", panel_outline.replace("text_panel_body", "title"),
+         True, True, False),
+        ("outline-panel-segment", panel_outline.replace('panel="notes"', 'panel=[{panel="notes",facet="a"}]'),
+         False, False, False),
+        ("outline-target-table-alias", outline.replace('target="title"', 'target={kind="title"}'),
+         False, False, False),
+        ("outline-tick", outline.replace('target="title"', 'target={kind="tick_label",axis={side="top"},index=1}'),
+         True, True, False),
+        ("outline-mixed-target", outline.replace('target="title"', 'target={kind="row_title",row=1,index=0}'),
+         False, False, False),
+        ("outline-guide-title", outline.replace('target="title"', 'target={kind="guide",section=1,role="title",index=2}'),
+         False, False, False),
+        ("outline-scale", outline.replace('target="title"',
+         'target={kind="scale",scale={layer=2,channel="point_color",component=1},role="number",index=1}'),
+         True, True, False),
         ("outline-mixed", outline.replace("text_outline=", 'binding="data",text_outline='),
          False, False, False),
         ("outline-target", outline.replace('target="title"', 'target="tick"'),
