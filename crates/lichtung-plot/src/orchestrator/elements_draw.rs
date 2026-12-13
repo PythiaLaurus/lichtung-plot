@@ -5672,7 +5672,7 @@ fn build_custom_context(
 /// Shared only within this panel and measurement pass. A cached `None`
 /// means this installation had no selected plan in this occurrence.
 struct PanelLines<'a> {
-    gaps: path_text::gap::Panel,
+    gaps: path_text::gap::Panel<'a>,
     members: MemberOverrides,
     carriers: &'a path_text::NativeLayers<'a>,
     panel: &'a crate::layout::PanelPath,

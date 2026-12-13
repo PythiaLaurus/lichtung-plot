@@ -756,13 +756,21 @@ closed band has no ink. Rules within a math box retain the box transform.
 Apply [path-label gaps](05_LAYOUT_SYSTEM.md#path-label-stroke-gaps) to the
 carrier stroke before capturing draw operations. Keep its fill on the
 original path and arrows at the original tips, under the original clips
-and compositing scopes. Preserve joins within retained spans. For a dashed
-span starting at original contour station `s`, use the original CSS dash
-offset plus `s` modulo the resolved cycle. Every original move starts at
-the original phase. The resulting fragments belong to the carrier in
+and compositing scopes. Preserve joins within retained spans and reuse
+the original paint commands on uncut contours. Retain Bézier subcurves
+and emit restricted directed arcs as tolerance-controlled cubics.
+
+For a dashed polyline span starting at original contour station `s`, use
+the original CSS dash offset plus `s` modulo the resolved cycle. Each
+original contour starts at the original phase. Reject cutting a dashed
+contour containing curves:
+device-dependent chord lengths can change the phase after subdivision
+even when the removed length is an exact number of periods.
+The resulting fragments belong to the carrier in
 SVG, raster output, picking and frozen extraction. No background patch or
 new pick owner represents a gap. For frozen extents intersect retained
-linear runs with the clip before taking their union. A rectangular clip
+linear runs with the clip before taking their union. For open solid
+curves clip the same stroke outline used by picking. A rectangular clip
 entirely within the cleared span yields empty stroke ink; a terminal
 off-dash does not extend the visible stroke.
 

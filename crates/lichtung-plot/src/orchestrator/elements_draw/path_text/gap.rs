@@ -7,42 +7,49 @@ use super::super::{
 use super::{
     baseline, native_transform, place_on, shape, FrameContext, PlacedText, PlotDescription,
 };
-use crate::coordinates::DataClip;
+use crate::coordinates::{space::curve::CurveMap, DataClip};
 use crate::data::InstanceId;
 use crate::elements::{ElementRef, Path2D, PathCommand};
 use crate::layout::fit::FitScope;
 use crate::style::{FillRule, LineCap};
 use crate::text::TextRequestContext;
 use crate::{Error, Result};
-use std::collections::{hash_map::Entry, HashMap};
+use std::{
+    collections::{hash_map::Entry, HashMap},
+    ops::Range,
+    rc::Rc,
+};
 
 #[derive(Default)]
-pub(in super::super) struct Panel {
+pub(in super::super) struct Panel<'a> {
     labels: HashMap<InstanceId, Option<PlacedText>>,
     // Leaf births are unique inside this measurement and placement.
-    routes: HashMap<InstanceId, Route>,
+    routes: HashMap<InstanceId, Route<'a>>,
 }
 
-impl Panel {
+impl Panel<'_> {
     pub(in super::super) fn route(
         &self,
         layer: &super::AuthoredLayer,
         el: &Element,
-    ) -> Option<&Route> {
+    ) -> Option<&Route<'_>> {
         self.routes
             .get(&el.id)
             .filter(|route| route.address.domain_revision() == Some(&layer.id))
     }
 }
 
-pub(in super::super) struct Route {
-    address: ElementRef,
+pub(in super::super) struct Route<'a> {
+    address: &'a ElementRef,
     pub(in super::super) path: Path2D,
-    parts: Vec<Travel>,
+    map: Rc<CurveMap>,
+    parts: Vec<Travel<'a>>,
 }
 
-struct Travel {
-    baseline: baseline::Part,
+struct Travel<'a> {
+    ink: Range<usize>,
+    arc_source: Option<(usize, &'a [PathCommand])>,
+    baseline: Option<baseline::Part>,
     holes: Vec<(f64, f64)>,
 }
 
@@ -58,11 +65,11 @@ pub(super) fn placement(
         })
 }
 
-fn visit(
-    elements: &[Element],
+fn visit<'a>(
+    elements: &'a [Element],
     visible: bool,
     clipped: bool,
-    label: &mut impl FnMut(&Element, bool, bool) -> Result<()>,
+    label: &mut impl FnMut(&'a Element, bool, bool) -> Result<()>,
 ) -> Result<()> {
     for el in elements {
         crate::operation::check()?;
@@ -88,14 +95,14 @@ fn visit(
     Ok(())
 }
 
-pub(in super::super) fn prepare(
-    source: &PlotDescription,
+pub(in super::super) fn prepare<'a>(
+    source: &'a PlotDescription,
     owner: label_ops::Scope<'_>,
-    lines: &PanelLines<'_>,
+    lines: &PanelLines<'a>,
     frame: &FrameContext<'_>,
     request: &TextRequestContext<'_, '_>,
     scope: &FitScope,
-) -> Result<Panel> {
+) -> Result<Panel<'a>> {
     let mut panel = Panel::default();
     for host in &lines.carriers.gap_hosts {
         let view = &lines.carriers.views[host];
@@ -128,14 +135,23 @@ pub(in super::super) fn prepare(
                         entry.insert(Route::new(source, owner, lines, frame, address)?)
                     }
                 };
-                if route.address != *address {
+                if route.address != address {
                     return Err(Error::Render("mismatched gap carrier address".into()));
                 }
                 let travel = route
                     .parts
                     .get_mut(guide.part)
                     .ok_or_else(|| Error::Render("missing pathtext part".into()))?;
-                let placed = place_on(&plan, guide, &travel.baseline, frame.figure_height)?;
+                let part = match &mut travel.baseline {
+                    Some(part) => part,
+                    slot @ None => slot.insert(baseline::Part::open(
+                        guide.part,
+                        &route.path.commands()[travel.ink.clone()],
+                        travel.arc_source,
+                        &route.map,
+                    )?),
+                };
+                let placed = place_on(&plan, guide, part, frame.figure_height)?;
                 if visible {
                     let metrics = &placed.plan.path.as_ref().expect("placed pathtext").metrics;
                     let (a, b) = metrics.interval;
@@ -168,13 +184,13 @@ pub(in super::super) fn prepare(
     Ok(panel)
 }
 
-impl Route {
+impl<'a> Route<'a> {
     fn new(
-        source: &PlotDescription,
+        source: &'a PlotDescription,
         owner: label_ops::Scope<'_>,
         lines: &PanelLines<'_>,
         frame: &FrameContext<'_>,
-        address: &ElementRef,
+        address: &'a ElementRef,
     ) -> Result<Self> {
         let label_ops::Carrier::Native(native) = label_ops::resolve(source, owner, address)? else {
             return Err(Error::Render("expected a native gap carrier".into()));
@@ -182,13 +198,9 @@ impl Route {
         let ElementKind::Path { path } = &native.leaf.kind else {
             return Err(Error::Render("gap requires Element::path".into()));
         };
-        if !path
-            .commands()
-            .iter()
-            .all(|c| matches!(c, PathCommand::MoveTo(..) | PathCommand::LineTo(..)))
-        {
+        if path.has_closed_contour() {
             return Err(Error::Render(
-                "gap requires open contours of MoveTo and LineTo only".into(),
+                "gap requires open contours without Close".into(),
             ));
         }
         let mut frame = *frame;
@@ -200,17 +212,28 @@ impl Route {
                 "gap requires affine projection without axis breaks".into(),
             ));
         }
-        let path = project_affine(path, &tf, &frame, &map)?;
-        let parts = baseline::linear_parts(&path)?
-            .into_iter()
-            .map(|baseline| Travel {
-                baseline,
-                holes: Vec::new(),
+        let projected = project_affine(path, &tf, &frame, &map)?;
+        // Affine paint expands each Arc to cubics, preserving contour
+        // ordinals but not command indices. Index both once, and only
+        // measure contours selected by labels.
+        let parts = baseline::contours(path.commands())
+            .zip(baseline::contours(projected.commands()))
+            .map(|(source, ink)| {
+                let range = source?;
+                let commands = &path.commands()[range.clone()];
+                let arc_source = baseline::has_arc(commands).then_some((range.start, commands));
+                Ok(Travel {
+                    ink: ink?,
+                    arc_source,
+                    baseline: None,
+                    holes: Vec::new(),
+                })
             })
-            .collect();
+            .collect::<Result<_>>()?;
         Ok(Self {
-            address: address.clone(),
-            path,
+            address,
+            path: projected,
+            map: Rc::new(map),
             parts,
         })
     }
@@ -240,7 +263,7 @@ impl Route {
         // Different phases require separate stroke operations. Repainting a
         // translucent crossing would change its alpha outside the gap.
         if stroke.dasharray.is_some()
-            && matches!(stroke.paint,CanonicalSvgPaint::Solid(c) if c.get_alpha()<1.)
+            && matches!(stroke.paint, CanonicalSvgPaint::Solid(c) if c.get_alpha() < 1.)
         {
             return Err(Error::Render(
                 "pathtext gap requires opaque dash paint".into(),
@@ -266,15 +289,44 @@ impl Route {
             });
         };
         let mut path = Path2D::new();
-        for travel in &self.parts {
+        let mut runs = kurbo::BezPath::new();
+        for (index, travel) in self.parts.iter().enumerate() {
+            let commands = &self.path.commands()[travel.ink.clone()];
+            if travel.holes.is_empty() {
+                for &command in commands {
+                    crate::operation::check()?;
+                    path.push_projected(command)?;
+                }
+                if period.is_some() {
+                    push(std::mem::take(&mut path), stroke.dashoffset);
+                }
+                continue;
+            }
+            // Raster dash engines measure flattened chords at device
+            // tolerance. Restarting at the exact CSS station cannot recover
+            // their phase after restricting a curved contour.
+            if period.is_some()
+                && commands
+                    .iter()
+                    .any(|c| !matches!(c, PathCommand::MoveTo(..) | PathCommand::LineTo(..)))
+            {
+                return Err(Error::Render(
+                    format!("pathtext gap cannot preserve dash phase on curved contour {index}")
+                        .into(),
+                ));
+            }
+            let part = travel.baseline.as_ref().expect("reserved contour");
+
             // Each original MoveTo starts its own dash cycle. Only a
             // newly exposed fragment consumes the preceding hidden travel.
             let mut cursor = 0_f64;
-            let end = travel.baseline.length();
+            let end = part.length();
             for &(a, b) in travel.holes.iter().chain(std::iter::once(&(end, end))) {
                 crate::operation::check()?;
                 if cursor < a {
-                    travel.baseline.append_lines(&mut path, cursor, a)?;
+                    runs.truncate(0);
+                    part.append_stroke(&mut runs, cursor, a)?;
+                    path.extend_bez(&runs);
                     if let Some(period) = period {
                         let phase = (stroke.dashoffset + cursor).rem_euclid(period);
                         push(std::mem::take(&mut path), phase);

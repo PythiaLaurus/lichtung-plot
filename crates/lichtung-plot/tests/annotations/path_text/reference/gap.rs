@@ -1,4 +1,6 @@
 //! Gap ownership is by traversal, not by page coordinates or paint.
+mod curves;
+
 use super::super::ink::{distance, stroke};
 use lichtung_plot::{
     coordinates::{AxisScale, DataClip, Transform2D},
@@ -268,11 +270,6 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
     }
     for bad in [
         Element::path(path.close()),
-        Element::path(
-            Path2D::new()
-                .move_to(20., 90.)?
-                .quad_to(80., 20., 140., 90.)?,
-        ),
         line(90.)?.path_effects([PathEffect::Normal]),
         line(90.)?
             .stroke(Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 2.)?.pattern(LinePattern::Dashed)),

@@ -29,7 +29,12 @@ fn direction_error() -> Error {
 enum Curve {
     Projected(projected::Span),
     Line(Point, Point),
-    Bezier(CubicBez),
+    // Length and regularity use the raised cubic. Retain the source
+    // degree across subdivisions for the native stroke.
+    Bezier {
+        cubic: CubicBez,
+        quadratic: bool,
+    },
     Circle {
         center: Point,
         radial: Vec2,
@@ -60,7 +65,7 @@ impl Curve {
         Ok(match *self {
             Self::Projected(ref span) => return span.sample(t),
             Self::Line(a, b) => (a.lerp(b, t), (b - a).normalize()),
-            Self::Bezier(c) => (c.eval(t), cubic_direction(c, t)),
+            Self::Bezier { cubic: c, .. } => (c.eval(t), cubic_direction(c, t)),
             Self::Circle {
                 center,
                 radial,
@@ -91,7 +96,7 @@ impl Curve {
             Self::Circle { radial, sweep, .. } => {
                 t * (radial.hypot() + d * sweep.signum()) * sweep.abs()
             }
-            Self::Bezier(c) => {
+            Self::Bezier { cubic: c, .. } => {
                 let length = c.subsegment(0. ..t).arclen(ACCURACY);
                 if d == 0. {
                     return Ok(length);
@@ -188,6 +193,13 @@ struct Edge {
     end: f64,
 }
 
+impl Edge {
+    fn parameter(&self, station: f64, offset: f64) -> Result<f64> {
+        self.curve
+            .parameter(station - self.start, self.end - self.start, offset)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Part {
     source_contour: usize,
@@ -226,8 +238,13 @@ impl Part {
         crate::operation::check()?;
         match curve {
             Curve::Line(a, b) if a == b => return Ok(()),
-            Curve::Bezier(c) if c.p0 == c.p1 && c.p1 == c.p2 && c.p2 == c.p3 => return Ok(()),
-            Curve::Bezier(c) => {
+            Curve::Bezier { cubic: c, .. } if c.p0 == c.p1 && c.p1 == c.p2 && c.p2 == c.p3 => {
+                return Ok(())
+            }
+            Curve::Bezier {
+                cubic: c,
+                quadratic,
+            } => {
                 // Even a regular collinear cubic can have nonuniform speed.
                 // Exact line lookup keeps every station on one pen frame,
                 // instead of comparing independently rounded inversions.
@@ -244,8 +261,9 @@ impl Part {
                         ));
                     }
                     let (a, b) = c.subdivide();
-                    self.push(Curve::Bezier(a), depth + 1)?;
-                    return self.push(Curve::Bezier(b), depth + 1);
+                    let child = |cubic| Curve::Bezier { cubic, quadratic };
+                    self.push(child(a), depth + 1)?;
+                    return self.push(child(b), depth + 1);
                 }
             }
             _ => (),
@@ -303,9 +321,7 @@ impl Part {
             .partition_point(|e| e.end < s)
             .min(self.edges.len() - 1);
         let edge = &self.edges[index];
-        let t = edge
-            .curve
-            .parameter(s - edge.start, edge.end - edge.start, self.offset)?;
+        let t = edge.parameter(s, self.offset)?;
         let (point, tangent) = edge.curve.sample(t)?;
         if need_tangent {
             let neighbor = if (s - edge.end).abs() <= ACCURACY {
@@ -361,7 +377,9 @@ fn circle(segment: ArcSegment, map: &CurveMap) -> Result<Option<Curve>> {
 
 // A bare arc starts a contour, but one inside an open contour includes
 // its connector. Keep indices in the original command array.
-fn contours(commands: &[PathCommand]) -> impl Iterator<Item = Result<std::ops::Range<usize>>> + '_ {
+pub(super) fn contours(
+    commands: &[PathCommand],
+) -> impl Iterator<Item = Result<std::ops::Range<usize>>> + '_ {
     let mut start = 0;
     std::iter::from_fn(move || {
         if start == commands.len() {
@@ -385,60 +403,92 @@ fn contours(commands: &[PathCommand]) -> impl Iterator<Item = Result<std::ops::R
     })
 }
 
-/// Build a station index once for every open contour of a projected
-/// line path. Empty moves still own their original contour ordinal.
-pub(super) fn linear_parts(path: &crate::elements::Path2D) -> Result<Vec<Part>> {
-    let commands = path.commands();
-    contours(commands)
-        .enumerate()
-        .map(|(source_contour, range)| {
-            let range = range?;
-            let mut part = Part {
-                source_contour,
-                ..Part::default()
-            };
-            walk(&commands[range.clone()], range.start, |_, source| {
-                let Source::Line(a, b) = source else {
-                    return Err(Error::Render("pathtext gap needs straight edges".into()));
-                };
-                part.push(Curve::Line(a, b), 0)
-            })?;
-            Ok(part)
-        })
-        .collect()
+pub(super) fn has_arc(commands: &[PathCommand]) -> bool {
+    commands
+        .iter()
+        .any(|c| matches!(c, PathCommand::Arc(s) if !Source::Arc(*s).empty()))
 }
 
 impl Part {
+    fn whole(
+        &mut self,
+        commands: &[PathCommand],
+        base: usize,
+        map: &Rc<CurveMap>,
+        native: &impl Fn(Point) -> Result<Point>,
+    ) -> Result<()> {
+        self.closed = walk(commands, base, |index, source| {
+            breaks::Piece::whole(source, index).visit(map, |s, cell| {
+                push_source(self, s, map, index, cell, native)
+            })
+        })?;
+        Ok(())
+    }
+
+    /// Native affine controls are already in CSS except on an arc
+    /// contour: its unwrapped source, not the paint cubics, owns travel.
+    pub(super) fn open(
+        source_contour: usize,
+        projected: &[PathCommand],
+        arc_source: Option<(usize, &[PathCommand])>,
+        map: &Rc<CurveMap>,
+    ) -> Result<Self> {
+        let mut part = Self {
+            source_contour,
+            ..Self::default()
+        };
+        if let Some((base, commands)) = arc_source {
+            // Bound range reduction and output subdivision for circular
+            // images too, before expanding an unwrapped sweep.
+            for (i, cmd) in commands.iter().enumerate() {
+                if let PathCommand::Arc(arc) = cmd {
+                    Source::Arc(*arc)
+                        .check_angle()
+                        .map_err(|e| e.with_prefix(&format!("command {}", base + i)))?;
+                }
+            }
+            part.whole(commands, base, map, &|p| {
+                map.point(p.into()).map(Point::from)
+            })?;
+        } else {
+            part.whole(projected, 0, map, &Ok)?;
+        }
+        Ok(part)
+    }
+
     pub(super) fn length(&self) -> f64 {
         self.length
     }
 
-    /// Keep every interior join. In particular, never locate a cut by
-    /// spatial proximity: two visits to a crossing are different stations.
-    pub(super) fn append_lines(
+    /// Restrict in original traversal order. Both decoration sides and
+    /// carrier cuts use the same parameters as the measured baseline.
+    fn visit_interval(
         &self,
-        path: &mut crate::elements::Path2D,
-        from: f64,
-        to: f64,
+        a: f64,
+        b: f64,
+        mut visit: impl FnMut(&Curve, f64, f64) -> Result<()>,
     ) -> Result<()> {
-        let first = self.edges.partition_point(|edge| edge.end <= from);
-        for (i, edge) in self.edges[first..].iter().enumerate() {
+        let index = self.edges.partition_point(|e| e.end <= a);
+        for edge in self.edges[index..].iter().take_while(|e| e.start < b) {
             crate::operation::check()?;
-            if edge.start >= to {
-                break;
-            }
-            let Curve::Line(a, b) = edge.curve else {
-                unreachable!("linear part")
-            };
-            let at = |s: f64| a.lerp(b, (s - edge.start) / (edge.end - edge.start));
-            if i == 0 {
-                let p = if from <= edge.start { a } else { at(from) };
-                path.push_projected(PathCommand::MoveTo(p.x, p.y))?;
-            }
-            let p = if to >= edge.end { b } else { at(to) };
-            path.push_projected(PathCommand::LineTo(p.x, p.y))?;
+            visit(
+                &edge.curve,
+                edge.parameter(a, self.offset)?,
+                edge.parameter(b, self.offset)?,
+            )?;
         }
         Ok(())
+    }
+
+    pub(super) fn append_stroke(&self, path: &mut kurbo::BezPath, a: f64, b: f64) -> Result<()> {
+        let mut first = true;
+        self.visit_interval(a, b, |curve, t0, t1| {
+            if first {
+                path.move_to(curve.sample(t0)?.0);
+                first = false;
+            }
+            curve.append_offset(t0, t1, 0., path)
+        })
     }
 }
 
@@ -465,16 +515,17 @@ fn push_source(
         s if s.empty() => Ok(()),
         Source::Line(a, b) if map.affine() => part.push(Curve::Line(native(a)?, native(b)?), 0),
         Source::Quad(q) if map.affine() => part.push(
-            Curve::Bezier(kurbo::QuadBez::new(native(q.p0)?, native(q.p1)?, native(q.p2)?).raise()),
+            Curve::Bezier {
+                cubic: kurbo::QuadBez::new(native(q.p0)?, native(q.p1)?, native(q.p2)?).raise(),
+                quadratic: true,
+            },
             0,
         ),
         Source::Cubic(c) if map.affine() => part.push(
-            Curve::Bezier(CubicBez::new(
-                native(c.p0)?,
-                native(c.p1)?,
-                native(c.p2)?,
-                native(c.p3)?,
-            )),
+            Curve::Bezier {
+                cubic: CubicBez::new(native(c.p0)?, native(c.p1)?, native(c.p2)?, native(c.p3)?),
+                quadratic: false,
+            },
             0,
         ),
         Source::Arc(s) if map.affine() => {
@@ -583,10 +634,7 @@ pub(super) fn project(
         let map = Rc::new(map);
         // Arc joins and secondary bindings need the continuous component
         // map: point projection can also consult an unused primary axis.
-        let continuous = map.uses_secondary()
-            || commands
-                .iter()
-                .any(|c| matches!(c,PathCommand::Arc(s) if !Source::Arc(*s).empty()));
+        let continuous = map.uses_secondary() || has_arc(commands);
         let native = |p: Point| -> Result<Point> {
             if continuous {
                 return map.point(p.into()).map(Point::from);
@@ -595,11 +643,7 @@ pub(super) fn project(
                 .map(Point::from)
                 .ok_or_else(|| Error::Render("cannot project pathtext coordinate".into()))
         };
-        part.closed = walk(commands, range.start, |index, source| {
-            breaks::Piece::whole(source, index).visit(&map, |s, cell| {
-                push_source(&mut part, s, &map, index, cell, &native)
-            })
-        })?;
+        part.whole(commands, range.start, &map, &native)?;
     }
     let Some((first, last)) = part.edges.first().zip(part.edges.last()) else {
         return Err(direction_error());

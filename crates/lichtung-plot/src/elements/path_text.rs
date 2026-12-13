@@ -150,8 +150,9 @@ impl PathText {
     /// whitespace), with `padding` extra CSS pixels at both ends. Zero
     /// clears exactly the advance. The default leaves the stroke intact.
     ///
-    /// Requires an open, affinely projected [`Element::path`] of straight
-    /// edges with a butt-capped solid-color stroke. Opaque dashes retain phase.
+    /// Requires an open, affinely projected [`Element::path`] with a
+    /// butt-capped solid-color stroke. Supports lines, quadratic and cubic
+    /// Béziers, and directed arcs. Opaque dashes require a polyline contour.
     /// Offsets, visible-only selection and path effects are unsupported.
     pub fn gap(mut self, padding: f64) -> Result<Self> {
         if !padding.is_finite() || padding < 0. {

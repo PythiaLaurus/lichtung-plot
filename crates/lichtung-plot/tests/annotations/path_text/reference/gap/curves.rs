@@ -1,0 +1,248 @@
+use super::{distance, stroke};
+use kurbo::{ParamCurve, ParamCurveArclen, PathEl, Point};
+use lichtung_plot::{
+    coordinates::{Affine2D, Transform2D},
+    elements::{AngleUnit, ArcEnd, ElementQuery, LayerOrder, Overlay, Path2D},
+    output::{Format, PngSizing},
+    style::{ArrowEnds, ArrowHead, ArrowStyle, LinePattern, Stroke},
+    text::PathAlign,
+    Color, Element, Plot, Result,
+};
+
+#[test]
+fn mixed_beziers_keep_the_original_stations_fill_and_arrowheads() -> Result<()> {
+    let quad = Path2D::new()
+        .move_to(20., 130.)?
+        .quad_to(50., 20., 120., 90.)?;
+    let join = quad.arc_length();
+    let path = quad.cubic_to(145., 190., 260., 10., 300., 90.)?;
+    let total = path.arc_length();
+    let road = Element::path(path)
+        .transform(Transform2D::figure_px())
+        .fill_paint(Color::rgb(10, 200, 10))
+        .arrow(ArrowStyle::new(
+            ArrowHead::Filled,
+            ArrowEnds::Both,
+            12.,
+            10.,
+        )?);
+    let plot = Plot::drawing().size(320, 200).add_named(road, "road")?;
+    let road = plot.element_ref("road")?;
+    let first = Element::pathtext(&road, "I")
+        .align(PathAlign::End)
+        .at(join - 8.)?;
+    let last = Element::pathtext(&road, "I")
+        .align(PathAlign::Center)
+        .reverse(true)
+        .upright(true)
+        .at(55.)?;
+    let plain = plot
+        .clone()
+        .add_named(first.clone(), "first")?
+        .add_named(last.clone(), "last")?;
+    let before = plain.render()?;
+    let plot = plot
+        .add_with(
+            first.gap(31.)?,
+            Overlay::default().order(LayerOrder::Below).name("first"),
+        )?
+        .add_named(last.gap(4.)?, "last")?;
+    let out = plot.render()?;
+    for name in ["first", "last"] {
+        assert_eq!(
+            out.text_metrics(plot.element_ref(name)?)?,
+            before.text_metrics(plain.element_ref(name)?)?
+        );
+    }
+    let first = out.text_metrics(plot.element_ref("first")?)?;
+    let last = out.text_metrics(plot.element_ref("last")?)?;
+    let (a, b) = first.path().unwrap().interval();
+    let (c, d) = last.path().unwrap().interval();
+    assert!(b < join && b + 31. > join);
+    let ink = stroke(&out)?;
+    let mut lengths = Vec::new();
+    let mut segments = ink.segments();
+    for el in ink.iter() {
+        match el {
+            PathEl::MoveTo(_) => lengths.push(0.),
+            PathEl::QuadTo(..) | PathEl::CurveTo(..) => {
+                *lengths.last_mut().unwrap() += segments.next().unwrap().arclen(1e-9);
+            }
+            _ => panic!("lost curve: {el:?}"),
+        }
+    }
+    assert_eq!(lengths.len(), 3);
+    assert!(matches!(ink.elements()[1], PathEl::QuadTo(..)));
+    let expected = [a - 31., total - d - 4. - (b + 31.), c - 4.];
+    for (actual, expected) in lengths.iter().zip(expected) {
+        assert!((actual - expected).abs() < 1e-4, "{actual} {expected}");
+    }
+    let filled = |out: &lichtung_plot::Output| -> Result<Vec<String>> {
+        let bytes = out.encode(Format::svg().preserve_text(true))?;
+        let svg = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+        Ok(svg
+            .descendants()
+            .filter(|n| n.has_tag_name("path") && n.attribute("fill").is_some_and(|f| f != "none"))
+            .filter_map(|n| n.attribute("d").map(str::to_owned))
+            .collect())
+    };
+    let fills = filled(&before)?;
+    assert_eq!(fills.len(), 3);
+    assert_eq!(filled(&out)?, fills);
+    let replay = Plot::drawing()
+        .size(320, 200)
+        .add(out.drawn_element(&road)?)?
+        .render()?;
+    assert_eq!(stroke(&replay)?, ink);
+    assert_eq!(filled(&replay)?, fills);
+    Ok(())
+}
+
+#[test]
+fn only_the_first_visit_to_a_cubic_crossing_is_cut() -> Result<()> {
+    // B(1/4) = B(3/4) = (100,100), with different tangents.
+    let path = Path2D::new()
+        .move_to(190., 10.)?
+        .cubic_to(30., 230., 30., -30., 190., 190.)?;
+    let kurbo::PathSeg::Cubic(cubic) = path.to_kurbo().segments().next().unwrap() else {
+        unreachable!()
+    };
+    let plot = Plot::drawing().size(240, 200).add_named(
+        Element::path(path)
+            .transform(Transform2D::figure_px())
+            .stroke(Stroke::new(Color::rgb(0, 0, 0), 4.)?),
+        "loop",
+    )?;
+    let road = plot.element_ref("loop")?;
+    let leaf = plot.element_ref(ElementQuery::children(&road))?;
+    let first = cubic.subsegment(0. ..0.25).arclen(1e-9);
+    let plot = plot.add(
+        Element::pathtext(&road, "   ")
+            .align(PathAlign::Center)
+            .at(first)?
+            .gap(12.)?,
+    )?;
+    let frame = plot.render_for_picking()?;
+    let ink = stroke(frame.output())?;
+    let png = frame
+        .output()
+        .encode(Format::png().sizing(PngSizing::Width(240)))?;
+    let pixels = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
+    // t=.28 and .72 pass x=93.232 at y=102.978 and 97.022.
+    assert_eq!(pixels.pixel(93, 103), pixels.pixel(5, 5));
+    assert_ne!(pixels.pixel(93, 97), pixels.pixel(5, 5));
+    for (t, hit) in [
+        (0.22, false),
+        (0.28, false),
+        (0.72, true),
+        (0.75, true),
+        (0.78, true),
+    ] {
+        let p = cubic.eval(t);
+        assert_eq!(distance(&ink, p) < 1e-4, hit, "{t}");
+        assert_eq!(
+            frame
+                .hit_test(p.into())?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(&leaf)),
+            hit,
+            "{t}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn directed_arcs_use_unwrapped_circle_and_ellipse_travel_with_their_connector() -> Result<()> {
+    for scale in [1., 2.] {
+        let path = Path2D::new().move_to(135., 90.)?.append_arc(
+            (80., 90.),
+            45.,
+            0.,
+            ArcEnd::sweep(-450.),
+            AngleUnit::Degree,
+        )?;
+        let plot = Plot::drawing().size(320, 180).add_named(
+            Element::path(path)
+                .transform(Transform2D::figure_px().after(Affine2D::scale(scale, 1.)?)),
+            "arc",
+        )?;
+        let road = plot.element_ref("arc")?;
+        let label = Element::pathtext(&road, "    ")
+            .align(PathAlign::Center)
+            .at(10. * scale
+                + if scale > 1. {
+                    43.454_868_490_000_22
+                } else {
+                    45. * std::f64::consts::FRAC_PI_4
+                })?;
+        let plain = plot.clone().add_named(label.clone(), "label")?;
+        let plot = plot.add_named(label.gap(0.)?, "label")?;
+        let out = plot.render()?;
+        let metrics = out.text_metrics(plot.element_ref("label")?)?;
+        let m = metrics.path().unwrap();
+        assert_eq!(
+            Some(m),
+            plain
+                .render()?
+                .text_metrics(plain.element_ref("label")?)?
+                .path()
+        );
+        let ink = stroke(&out)?;
+        let [start, mid, end] = m.page_samples().map(Point::from);
+        let idx = ink
+            .elements()
+            .iter()
+            .rposition(|e| matches!(e, PathEl::MoveTo(_)))
+            .unwrap();
+        assert!(ink.elements()[idx - 1].end_point().unwrap().distance(start) < 2e-6);
+        assert!(ink.elements()[idx].end_point().unwrap().distance(end) < 2e-6);
+        // The final quarter-turn revisits the very same point.
+        assert!(distance(&ink, mid) < 1e-4);
+        assert_eq!(
+            ink.iter()
+                .filter(|e| matches!(e, PathEl::LineTo(_)))
+                .count(),
+            1
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn dash_phase_restriction_is_local_to_the_cut_contour() -> Result<()> {
+    let path = Path2D::new()
+        .move_to(20., 90.)?
+        .quad_to(80., 20., 140., 90.)?
+        .move_to(20., 120.)?
+        .line_to(280., 120.)?;
+    let plot = Plot::drawing().size(320, 180).add_named(
+        Element::path(path)
+            .transform(Transform2D::figure_px())
+            .stroke(
+                Stroke::new(Color::rgb(0, 0, 0), 2.)?.pattern(LinePattern::dashes([10., 10.], 3.)?),
+            ),
+        "road",
+    )?;
+    let label = Element::pathtext(plot.element_ref("road")?, "I")
+        .align(PathAlign::Center)
+        .gap(10.)?;
+    let err = plot
+        .clone()
+        .add(label.clone())?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("gap") && err.contains("dash phase") && err.contains("contour 0"),
+        "{err}"
+    );
+    let frame = plot.add(label.part(1))?.render_for_picking()?;
+    assert!(matches!(
+        stroke(frame.output())?.elements()[1],
+        PathEl::QuadTo(..)
+    ));
+    assert!(frame.hit_test((144., 120.))?.is_empty());
+    assert!(!frame.hit_test((180., 120.))?.is_empty());
+    Ok(())
+}

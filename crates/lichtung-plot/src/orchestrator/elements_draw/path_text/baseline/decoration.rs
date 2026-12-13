@@ -149,16 +149,8 @@ impl Part {
             if b <= a {
                 continue;
             }
-            let index = self.edges.partition_point(|e| e.end <= a);
-            for edge in self.edges[index..].iter().take_while(|e| e.start < b) {
-                crate::operation::check()?;
-                let cut = |s| {
-                    edge.curve
-                        .parameter(s - edge.start, edge.end - edge.start, self.offset)
-                };
-                let t0 = cut(a.max(edge.start))?;
-                let t1 = cut(b.min(edge.end))?;
-                let (p, t) = edge.curve.sample(t0)?;
+            self.visit_interval(a, b, |curve, t0, t1| {
+                let (p, t) = curve.sample(t0)?;
                 if last.is_some_and(|prev| (prev - t).hypot() > 1e-9) {
                     return Err(join_error());
                 }
@@ -167,10 +159,11 @@ impl Part {
                     if last.is_none() {
                         side.move_to(p + left(t) * d);
                     }
-                    edge.curve.append_offset(t0, t1, d, side)?;
+                    curve.append_offset(t0, t1, d, side)?;
                 }
-                last = Some(edge.curve.sample(t1)?.1);
-            }
+                last = Some(curve.sample(t1)?.1);
+                Ok(())
+            })?;
         }
         let [mut outer, inner] = sides;
         let closed = self.closed && (width - self.length).abs() <= ACCURACY;
@@ -195,7 +188,7 @@ impl Part {
 }
 
 impl Curve {
-    fn append_offset(&self, a: f64, b: f64, d: f64, path: &mut BezPath) -> Result<()> {
+    pub(super) fn append_offset(&self, a: f64, b: f64, d: f64, path: &mut BezPath) -> Result<()> {
         match *self {
             Self::Projected(ref span) => span.append(a, b, d, path, TOLERANCE)?,
             Self::Line(..) => {
@@ -223,7 +216,15 @@ impl Curve {
                     path.push(el);
                 }
             }
-            Self::Bezier(c) => append_cubic(c.subsegment(a..b), d, path, 0)?,
+            Self::Bezier { cubic, quadratic } => {
+                let c = cubic.subsegment(a..b);
+                if quadratic && d == 0. {
+                    // Undo degree elevation on the restricted polynomial.
+                    path.quad_to(c.p0 + (c.p1 - c.p0) * 1.5, c.p3);
+                } else {
+                    append_cubic(c, d, path, 0)?;
+                }
+            }
         }
         Ok(())
     }

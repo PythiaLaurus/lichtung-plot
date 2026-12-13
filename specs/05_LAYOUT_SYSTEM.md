@@ -1000,10 +1000,19 @@ It never changes the centreline, scale training, part numbering or text
 metrics. See the [rendering contract](02_RENDERING_CONTRACT.md) for stroke
 phase, clipping and extraction.
 
-Require a live reference to `Element::path` with only open `MoveTo` and
-`LineTo` contours and affine projection without breaks. Support butt-capped
-solid-color strokes, including ordinary dashes. Reject explicit guides,
-other carrier kinds, closed or curved commands, nonlinear maps,
+Require a live reference to `Element::path` with open contours and affine
+projection without breaks. A reservation can cross lines, quadratic and
+cubic Béziers, directed arcs and their implicit connectors. Invert both
+cuts on the measured continuous part, including its internal subdivisions.
+Restrict the polynomial at those parameters. A collinear traversal may
+use its exact monotone lines. For an arc use the unwrapped circle or
+parametric ellipse under the effective affine, with the 4096 radian
+angle bound above. Never measure the cubic paint approximation or search
+for a spatially nearest cut. Coincident endpoints do not imply `Close`.
+
+Support butt-capped solid-color strokes. Opaque dashes are supported
+when each cut contour is a polyline. Reject explicit guides,
+other carrier kinds, `Close`, nonlinear maps,
 `visible_only`, nonzero normal offsets, group repetition, custom path clips
 on the label branch, carrier path effects, missing strokes, unsupported
 caps or paints, translucent dash paint and separately painted dash gaps.

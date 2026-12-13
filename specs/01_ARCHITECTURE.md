@@ -210,7 +210,10 @@ primary scientific layer while enabling direct authored layers and editing.
   reservations within one actual panel measurement before executing paint
   order. Resolve a live carrier once, index its contours in traversal order,
   and retain each selected text plan and placement for its ordinary label
-  command. Reuse the projected centreline for stroke splitting. Do not
+  command. Build the station index lazily per selected contour using the
+  same continuous parts as ordinary path labels. Keep source arc commands
+  alongside the original paint ranges: one arc can expand to many cubics.
+  Share station inversion with placement and decoration tracing. Do not
   re-run projection callbacks, shaping or placement for capture or replay.
 - Independent segments, directed arcs and curves keep the original row selector
   on the live leaf. Use its actual kind and birth, never just the public
