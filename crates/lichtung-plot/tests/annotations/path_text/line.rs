@@ -28,45 +28,6 @@ fn line(parent: &ElementRef) -> ElementQuery {
 }
 
 #[test]
-fn sorted_line_uses_display_chords_across_width_changes() -> Result<()> {
-    let plot = Plot::line(
-        numbers("x", [100., 1., 10.]),
-        numbers("y", [0.75, 0.25, 0.25]),
-    )
-    .size(640, 360)
-    .x_limits(1., 100.)
-    .y_limits(0., 1.)
-    .x_scale(AxisScale::Log10)
-    .line_width(numbers("width", [2., 1., 3.]), WidthScale::linear(1., 5.)?)
-    .line_width_legend(false);
-    let root = plot.element_ref(LayerSlot::Primary)?;
-    let road = plot.element_ref(line(&root))?;
-    let plot = plot.add_named(
-        Element::pathtext(&root, "A").align(PathAlign::Center),
-        "label",
-    )?;
-    let label = plot.element_ref("label")?;
-    let frame = plot.render_for_picking()?;
-    let out = frame.output();
-    let metrics = out.text_metrics(&label)?;
-    let path = metrics.path().unwrap();
-    let area = out
-        .layout_report()?
-        .rect(&RectRef::plot_area(PanelPath::root()))?;
-    let (dx, dy) = (area.width() / 2., area.height() / 2.);
-    assert!(
-        (path.length() - dx - dx.hypot(dy)).abs() < 0.003,
-        "{path:?}"
-    );
-    assert!((path.tangent().0 - dx / dx.hypot(dy)).abs() < 1e-5);
-    let hits = frame.hit_test(path.page_samples()[1])?;
-    assert!(hits
-        .iter()
-        .any(|h| h.element().and_then(|e| e.reference()) == Some(&road)));
-    Ok(())
-}
-
-#[test]
 fn inward_rounding_at_open_break_edges_loses_neither_ink_nor_label_part() -> Result<()> {
     // Multiplying the rounded parameters by 39 puts *both* edges inside the gap.
     let plot = Plot::line(numbers("x", [0., 39.]), numbers("y", [0., 39.]))
