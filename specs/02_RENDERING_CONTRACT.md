@@ -793,6 +793,11 @@ empty `Path2D`; inline `FormulaBox` fragments currently fail with the
 fragment identity and asset kind rather than skipping or substituting a
 box or alt text.
 
+`Text::outline()` and `Text::outline_with` freeze the standalone selection
+defined in `05_LAYOUT_SYSTEM.md` and use the same glyph, rule, permission,
+fragment diagnostic and region union logic. There is no page or clip scope.
+Use `Output::text_outline` for a particular placed and clipped result.
+
 Axis text belongs to the selected scientific axis and its actual panel.
 Capture the effective title after local overrides, fitting and placement.
 The facet grid owns its shared pair independently of any cell titles.

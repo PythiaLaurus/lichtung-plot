@@ -332,9 +332,10 @@ or shaping cluster with the affected display span.
 
 `Text::measure()` uses Publication's TextPanel body role. `measure_with` takes
 a base role and optional `TextBounds`; intersect each maximum with the authored
-one. Both use the same font service, line planner and fit program. Uniform
-group fitting, group visibility reductions, distinct abbreviation, automatic
-tick angles and projected directions require an actual owner context.
+one. `Text::outline()` and `outline_with` use the same roles, constraints,
+font admission, line planner and fit program. Uniform group fitting, group
+visibility reductions, distinct abbreviation, automatic tick angles and
+projected directions require an actual owner context.
 
 `TextMetrics` reports the selected block size and line count, first and last
 baselines, logical and optional ink rectangles, and per-line `TextLineMetrics`
@@ -516,6 +517,13 @@ or whitespace-only lines still have logical metrics even without ink.
 
 ### Placed Text Outlines
 
+Python `out.text_outline(target, *, panel=None, space="page", cancel=None)`
+accepts the same `TextTarget` or `ElementRef` and optional `PanelPath` as
+`out.text_metrics`. It returns an independent `elements.Path2D`.
+Use `space="page"` for a clip on the original page or
+`space="local"` to reuse the placed shape, for example
+`PointShape.path(out.text_outline(TextTarget.title(), space="local"))`.
+
 `Output::text_outline(target)` and `Output::text_outline_in(&panel, target)`
 extract the clipped, unioned solid vector outline of one resolved native text
 target as a reusable `Path2D` (`FillRule::NonZero`). `text_outline_with`,
@@ -539,6 +547,26 @@ cancellation:
   return their repaintable geometry. Missing, ambiguous, stale or flat-output
   targets and unsupported `FormulaBox` fragments return explicit errors while
   leaving the frozen `Output` reusable.
+
+### Standalone Text Outlines
+
+Python `label.outline(*, style=None, bounds=None, cancel=None)` returns an
+`elements.Path2D` using the same base role and constraints as `label.measure`.
+Both outline methods take a per-call `CancelToken` and can be retried.
+
+`Text::outline()` and `outline_with` prepare and lay out the text once,
+seal the selected fonts and extract a unioned `Path2D` (`FillRule::NonZero`)
+from those frozen lines. `outline_with_operation` and
+`outline_with_options_with_operation` accept cancellation options.
+
+As in `OutlineSpace::Local`, the origin is the first line's pen start, even
+for an empty line. Subtract that pen's x and baseline from the aligned
+block coordinates of `TextMetrics`; CSS pixels run right and down. Preserve
+negative bearings, alignment and line spacing. Rotation, anchors, placement
+offsets and paint clips (including `TextOverflow::clip()`) apply only on
+placement. Transparent paint retains geometry; hidden, whitespace-only and
+`\phantom` text yield an empty path. Errors and cancellation leave the
+declaration reusable.
 
 ### Native Path Ink
 
@@ -574,6 +602,23 @@ power coefficient does not justify reducing the curve's degree, and
 the projection tolerance above is not a fill tolerance.
 
 ### Rigid Path Labels
+
+Python `plot.pathtext(path, text, *, name=..., ...)` returns the same plot.
+Supply an `elements.Path2D` or live `elements.ElementRef` (including a selected
+group or record), or use an [independent track](09_DATA_ADAPTERS.md#forwarding-errors-and-verification-ownership).
+`Element.pathtext(path, text, ...)` builds the corresponding native element;
+the explicit carrier `"layer_xy"` selects the enclosing layer's X and Y.
+Supply a string or a complete `Text`, including its `TextLayout` for fitting
+and overflow. Use `align="start" | "center" | "end"` and `at` in CSS pixels
+or as `text.PathFraction(value)`. Other guide keywords use the native field
+names below; `transform` sets the element frame.
+
+`name` on the plot method names the added layer. Read its
+`ElementRole.PATH_TEXT` child with `read_element`. The returned `Element`
+retains the native declaration; `get_path_text()` gives a read-only
+`elements.PathText` with the actual carrier, original text, transform and
+guide settings, including the station type and optional tuple of line parts.
+Other elements return `None`.
 
 Rust `Plot::pathtext(carrier, text)?` adds a native `ElementRole::PathText`
 leaf. `Element::pathtext(carrier, text)` builds an `elements::PathText`
@@ -1347,6 +1392,12 @@ actual rigid `page_baseline()` segment. `TextLineMetrics::page_baseline()`
 is absent when the line needs multiple transforms. Local line metrics stay
 in the selected line frame. Page logical bounds enclose the transformed
 unit boxes; pre-clip ink and visible bounds use the actual placed marks.
+
+Python `Output.text_metrics(reference)` exposes the same frozen values as
+read-only properties. `TextMetrics.path` and `TextLineMetrics.path` return
+`text.PathTextMetrics` or `None` under the same single-line and placement
+rules. Its `units` is a tuple of `text.PathTextUnit`; samples, intervals,
+tangents and pen endpoints are tuples too.
 
 ### Path Label Stroke Gaps
 

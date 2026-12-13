@@ -142,13 +142,23 @@ impl CanonicalTextLine {
         x: i64,
         baseline: i64,
         height: f64,
-        mut stage: Option<&mut FinalStage<'_>>,
+        stage: Option<&mut FinalStage<'_>>,
     ) -> Result<Self, Error> {
         let origin = CanonicalPoint {
             x: Coord::from_quanta(x),
             y: Coord::from_quanta(baseline),
         }
         .inverted(height)?;
+        Self::at(line, style, path, origin, stage)
+    }
+
+    fn at(
+        line: &TextLinePlan,
+        style: &ResolvedTextStyle,
+        path: Option<(usize, &crate::layout::text::path::PathPlan)>,
+        origin: CanonicalPoint,
+        mut stage: Option<&mut FinalStage<'_>>,
+    ) -> Result<Self, Error> {
         let prose_count = path
             .filter(|(_, p)| p.individual())
             .map_or(line.runs.len(), |(_, p)| p.runs.iter().map(Vec::len).sum());
@@ -379,6 +389,45 @@ impl CanonicalTextLine {
 }
 
 impl super::CanonicalTextPayload {
+    /// Freeze directly in the first pen's top-down frame, before any placement.
+    pub(crate) fn standalone(plan: &super::ResolvedTextPlan) -> Result<Self, Error> {
+        let mut lines = storage(plan.lines.len(), None, "standalone text lines")?;
+        for line in &plan.lines {
+            crate::operation::checkpoint()?;
+            // Subtract in quanta, including the alignment of an empty first line.
+            let first = &plan.lines[0];
+            let relative = |v: i64, start| {
+                v.checked_sub(start)
+                    .map(Coord::from_quanta)
+                    .ok_or_else(overflow)
+            };
+            let origin = CanonicalPoint {
+                x: relative(line.translation_x_quanta, first.translation_x_quanta)?,
+                y: relative(line.translation_y_quanta, first.translation_y_quanta)?,
+            };
+            lines.push(CanonicalTextLine::at(
+                line,
+                &plan.style,
+                None,
+                origin,
+                None,
+            )?);
+        }
+        Ok(Self {
+            text: plan.freeze_selected(),
+            lines,
+            reading: None,
+            center: CanonicalPoint {
+                x: Coord::from_quanta(0),
+                y: Coord::from_quanta(0),
+            },
+            rotation: crate::render::coordinates::CanonicalAngle::ZERO,
+            rotation_sin_cos: (0., 1.),
+            clip: None,
+            suppressed: false,
+        })
+    }
+
     // A straight strip belongs only to the pen on this part. Like curved
     // unit masks it is frozen relative to the common command pivot.
     pub(crate) fn travel_clip(&self, line: usize) -> Option<BezPath> {

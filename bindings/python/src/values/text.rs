@@ -1,12 +1,14 @@
 //! Shared Text preparation and read-only native layout values.
 
 use crate::errors::PyTextSpan;
-use lichtung_plot as core;
+use lichtung_plot::{
+    self as core, operation::OperationOptions, text::TextBounds, theme::TextTheme,
+};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyMapping, PyMappingProxy, PyString, PyTuple};
 
-use super::theme::PyTextTheme;
+use super::{elements::PyPath2D, theme::PyTextTheme};
 use super::{is_omitted, omitted};
 use crate::native_error;
 use crate::operation::{self, PyCancelToken};
@@ -104,6 +106,41 @@ impl PyText {
             native = native.layout(layout.native.clone());
         }
         Self { native }
+    }
+
+    fn standalone<T: Send>(
+        &self,
+        py: Python<'_>,
+        style: Option<&PyTextTheme>,
+        bounds: Option<&PyTextBounds>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+        default: fn(&core::Text, &OperationOptions) -> core::Result<T>,
+        configured: fn(
+            &core::Text,
+            &TextTheme,
+            Option<TextBounds>,
+            &OperationOptions,
+        ) -> core::Result<T>,
+    ) -> PyResult<T> {
+        let bounds = bounds.map(|value| value.native);
+        crate::callbacks::with_operation(
+            py,
+            Vec::new(),
+            None,
+            operation::options(cancel),
+            |options| {
+                let publication;
+                let role = match style {
+                    Some(style) => &style.native,
+                    None if bounds.is_none() => return default(&self.native, options),
+                    None => {
+                        publication = core::Theme::publication();
+                        publication.typography().get_composition().get_body()
+                    }
+                };
+                configured(&self.native, role, bounds, options)
+            },
+        )
     }
 }
 
@@ -240,27 +277,36 @@ impl PyText {
         bounds: Option<&PyTextBounds>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<metrics::PyTextMetrics> {
-        let bounds = bounds.map(|value| value.native);
-        let native = crate::callbacks::with_operation(
+        let native = self.standalone(
             py,
-            Vec::new(),
-            None,
-            operation::options(cancel),
-            |options| {
-                let publication;
-                let role = match style {
-                    Some(style) => &style.native,
-                    None if bounds.is_none() => return self.native.measure_with_operation(options),
-                    None => {
-                        publication = core::Theme::publication();
-                        publication.typography().get_composition().get_body()
-                    }
-                };
-                self.native
-                    .measure_with_options_with_operation(role, bounds, options)
-            },
+            style,
+            bounds,
+            cancel,
+            core::Text::measure_with_operation,
+            core::Text::measure_with_options_with_operation,
         )?;
         Ok(metrics::PyTextMetrics { native })
+    }
+
+    /// Return a reusable Path2D in local CSS pixels, relative to the first baseline start.
+    /// Style and bounds work as in measure(). For placed, clipped text use Output.text_outline().
+    #[pyo3(signature = (*, style=None, bounds=None, cancel=None))]
+    fn outline(
+        &self,
+        py: Python<'_>,
+        style: Option<&PyTextTheme>,
+        bounds: Option<&PyTextBounds>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<PyPath2D> {
+        let native = self.standalone(
+            py,
+            style,
+            bounds,
+            cancel,
+            core::Text::outline_with_operation,
+            core::Text::outline_with_options_with_operation,
+        )?;
+        Ok(PyPath2D { native })
     }
 
     #[getter]
@@ -965,6 +1011,8 @@ pub(super) fn register_components(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<metrics::PyTextTarget>()?;
     m.add_class::<metrics::PyTextMetrics>()?;
     m.add_class::<metrics::PyTextLineMetrics>()?;
+    m.add_class::<metrics::PyPathTextMetrics>()?;
+    m.add_class::<metrics::PyPathTextUnit>()?;
     m.add_class::<PyTextOffset>()?;
     m.add_class::<PyTextBounds>()?;
     m.add_class::<PyTextFit>()?;

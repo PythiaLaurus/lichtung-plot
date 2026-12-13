@@ -3,11 +3,11 @@
 from typing_extensions import assert_type
 from io import BytesIO
 
-from lichtung_plot import Canvas, Output, Text, Theme, compose, scatter
+from lichtung_plot import Canvas, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
 from lichtung_plot.coordinates import AxisRef
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
-from lichtung_plot.elements import ElementRef, PlotTextAnnotation
+from lichtung_plot.elements import ElementRef, PathText, PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
@@ -15,7 +15,7 @@ from lichtung_plot.scales import ScaleChannel, ScaleRef
 from lichtung_plot.plots import Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
 from lichtung_plot.text import (
     FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
-    TextRun, TextRunKind, TextSyntax, TextTarget,
+    PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import TextPanel
 from lichtung_plot.layout import LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, Rect, RectRef
@@ -84,6 +84,21 @@ def formula_box_contract(asset: ImageAsset) -> None:
     assert_type(Text.runs([run]).replace_run([0], run.copy_with(alt=None)), Text)
     TextRun.formula(asset)  # type: ignore[arg-type]
     box.advance = 1  # type: ignore[misc]
+
+
+def path_label_contract(plot: Line, route: ElementRef, text: Text) -> None:
+    assert_type(plot.pathtext(route, text, at=PathFraction(0.5), name="river"), Line)
+    track = {"x": [1, 2], "y": [3, 4]}
+    assert_type(plot.pathtext(text=text, data=track, x="x", y="y"), Line)
+    plot.pathtext(route, text, data=track, x="x", y="y")  # type: ignore[call-overload]
+    label = Element.pathtext("layer_xy", text, line_parts=[1, 0])
+    assert_type(label.get_path_text(), PathText | None)
+    metrics = plot.render().text_metrics(plot.element_ref("river"))
+    assert_type(metrics.path, PathTextMetrics | None)
+    path = metrics.lines[0].path
+    if path is not None:
+        assert_type(path.units, tuple[PathTextUnit, ...])
+        path.part = 0  # type: ignore[misc]
 
 
 def measurement_contract(text: Text, out: Output, ref: ElementRef) -> None:

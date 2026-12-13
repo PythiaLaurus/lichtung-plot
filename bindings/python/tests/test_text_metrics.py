@@ -2,12 +2,15 @@
 
 import pytest
 
-from lichtung_plot import DataError, Text, Theme, coefficient, scatter
-from lichtung_plot.elements import ElementRole, MemberKey
+from lichtung_plot import DataError, Element, Layer, Text, Theme, coefficient, line_path, scatter
+from lichtung_plot.data import DataRole
+from lichtung_plot.elements import ElementRole, LayerSlot, MemberKey
 from lichtung_plot.errors import CancelledError
 from lichtung_plot.layout import Rect
 from lichtung_plot.operation import CancelToken
-from lichtung_plot.text import TextBounds, TextLayout, TextMetrics, TextOverflow, TextRun, TextTarget
+from lichtung_plot.text import (
+    PathFraction, PathTextUnit, TextBounds, TextLayout, TextMetrics, TextOverflow, TextRun, TextTarget,
+)
 
 
 def test_selected_lines_are_frozen_local_geometry():
@@ -19,6 +22,7 @@ def test_selected_lines_are_frozen_local_geometry():
     assert blank.advance == 0 and blank.ink_bounds is None
     assert isinstance(first.ink_bounds, Rect)
     assert first.page_baseline is None
+    assert first.path is None
     assert metrics.page_logical_bounds is metrics.page_ink_bounds is metrics.visible_bounds is None
     with pytest.raises(AttributeError):
         first.baseline = 0
@@ -45,6 +49,51 @@ def test_output_reads_native_metrics_with_typed_targets_and_immutable_baselines(
     with pytest.raises(TypeError):
         out.text_metrics("title")
     assert out.text_metrics(target) == title
+
+
+def test_live_path_label_retains_native_route_and_frozen_member_pens():
+    plot = line_path(x=[0., 1., 1., 0.], y=[1., 1., 2., 2.], group=["a", "a", "b", "b"])
+    route = plot.element_ref(LayerSlot.PRIMARY)
+    label = Text.runs(["Q", TextRun.subscript("i")], alt="flow")
+    assert plot.pathtext(route, label, align="center", at=PathFraction(0.5), upright=True,
+                         repeat_groups=True, name="river") is plot
+    layer = plot.element_ref("river")
+    ref = plot.element_ref(parent=layer, role=ElementRole.PATH_TEXT)
+    decl = plot.read_element(ref).get_path_text()
+    assert decl.carrier == plot.element_ref(parent=route, role=ElementRole.LINE)
+    assert decl.text == label and decl.at == PathFraction(0.5)
+    out = plot.render()
+    before = out.text_metrics(ref.group("b"))
+    assert before.path == before.lines[0].path
+    assert before.path.is_flipped and not out.text_metrics(ref.group("a")).path.is_flipped
+    units = before.path.units
+    assert isinstance(units, tuple) and isinstance(units[0], PathTextUnit)
+    assert sum(u.advance for u in units) == pytest.approx(before.lines[0].advance)
+    plot.edit_elements(ref, text="New")
+    assert plot.read_element(ref).get_path_text().text == Text("New")
+    assert out.text_metrics(ref.group("b")) == before
+
+
+def test_independent_track_binds_its_own_columns_and_preserves_line_assignments():
+    pd = pytest.importorskip("pandas")
+    main = pd.DataFrame({"x": [0., 10.], "y": [0., 10.], "main_only": [1., 2.]})
+    plot = scatter(main, x="x", y="y")
+    track = pd.DataFrame({"x": [1., 9., None, 1., 9.], "y": [2., 2., None, 8., 8.]}, dtype="Float64")
+    with pytest.raises(TypeError):
+        plot.pathtext(text="wrong", x="x", y="y")
+    with pytest.raises(KeyError):
+        plot.pathtext(text="wrong", data=track, x="x", y="main_only", name="track")
+    plot.pathtext(text="upper\nlower", data=track, x="x", y="y", line_parts=[1, 0], name="track")
+    layer = plot.element_ref("track")
+    assert isinstance(plot.read_element(layer), Layer)
+    ref = plot.element_ref(parent=layer, role=ElementRole.PATH_TEXT)
+    leaf = plot.read_element(ref)
+    assert isinstance(leaf, Element) and leaf.get_path_text().carrier == "layer_xy"
+    assert list(leaf.values(DataRole.X)) == [1., 9., None, 1., 9.]
+    assert leaf.values(DataRole.X).info.source != plot.data(DataRole.X).info.source
+    metrics = plot.render().text_metrics(layer)
+    assert metrics.path is None
+    assert tuple(line.path.part for line in metrics.lines) == leaf.get_path_text().line_parts == (1, 0)
 
 
 def test_significance_index_does_not_alias_a_boolean_to_a_declaration():

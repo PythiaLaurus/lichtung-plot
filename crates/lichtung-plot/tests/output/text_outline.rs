@@ -4,9 +4,12 @@ use lichtung_plot::coordinates::{DataClip, Transform2D};
 use lichtung_plot::elements::{Path2D, PathCommand};
 use lichtung_plot::layout::{Anchor, Rect};
 use lichtung_plot::style::FillRule;
-use lichtung_plot::text::{OutlineSpace, PathAlign, PathStation};
+use lichtung_plot::text::{
+    OutlineSpace, PathAlign, PathStation, TextAlignment, TextAnchor, TextLayout, TextOffset,
+    TextOffsetFrame, TextRotation,
+};
 use lichtung_plot::{
-    Color, Element, FormulaBox, Plot, Result, Text, TextRun, TextRunStyle, TextTarget,
+    Color, Element, FormulaBox, Plot, Result, Text, TextRun, TextRunStyle, TextTarget, Theme,
 };
 
 const PNG_1X1: &[u8] = &[
@@ -222,5 +225,37 @@ fn raster_formula_box_reports_fragment_and_keeps_output_reusable() -> Result<()>
         "unexpected diagnostic: {msg}"
     );
     assert!(!out.text_outline(TextTarget::title())?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn standalone_outline_uses_the_first_pen_even_when_the_first_line_is_empty() -> Result<()> {
+    let layout = TextLayout::default()
+        .alignment(TextAlignment::Center)
+        .rotation(TextRotation::degrees(35.)?)
+        .anchor(TextAnchor::bottom_right())
+        .offset(TextOffset::new(40., -20., TextOffsetFrame::Screen)?);
+    let shifted = TextRunStyle::default()
+        .offset(-8., 0.)?
+        .color(Color::rgba(0, 0, 0, 0.)?);
+    let label = Text::runs(vec![
+        TextRun::from("\n"),
+        TextRun::from("H").style(shifted),
+        TextRun::Math(r"\frac{a}{b}".into()),
+    ])
+    .layout(layout);
+
+    let standalone = label.outline()?;
+    let theme = Theme::publication();
+    let body = theme.typography().get_composition().get_body();
+    let plot = Plot::drawing().size(360, 260).add_named(
+        Element::text(label.style(body.clone())).at((180., 130.), Transform2D::figure_px())?,
+        "placed",
+    )?;
+    let placed = plot
+        .render()?
+        .text_outline_with(&plot.element_ref("placed")?, OutlineSpace::Local)?;
+    assert!(!standalone.is_empty());
+    assert_eq!(standalone, placed);
     Ok(())
 }

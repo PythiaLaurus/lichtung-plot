@@ -717,6 +717,15 @@ insufficient capacity remain native projection/layout diagnostics. See
 [the rigid path label contract](05_LAYOUT_SYSTEM.md#rigid-path-labels) and
 [independent `LayerXY` rules](02_RENDERING_CONTRACT.md#paths-layers-and-specialized-inputs).
 
+Python `plot.pathtext(text=label, data=track, x="east", y="north", name="river")`
+uses `plot.add(Layer(Element.pathtext("layer_xy", label), data=track,
+x="east", y="north"), name="river")`. Require all three binding inputs
+together, with `x` and `y` selecting individual columns, mutually exclusive
+with a path or reference. Look up and capture
+coordinates through that layer's own source, never the primary plot table.
+Binding or attachment failure leaves the plot reusable. The same explicit
+template can be grouped or used for replacement inside a bound layer.
+
 Binding returns standard `Result<_, AdapterError>`, without a public result alias.
 AdapterError retains structural/lookup/dtype/shape/slot context and original native
 or upstream sources, with lossless From<native Error> for combined `?` workflows.

@@ -542,10 +542,16 @@ impl PyPlotOwner {
         roots: CallbackRoots,
         edit: impl FnOnce(NativePlot) -> PyResult<NativePlot>,
     ) -> PyResult<()> {
-        let expected = {
-            let owner = slf.try_borrow()?;
-            native_snapshot(owner.native.as_ref())?
-        };
+        let expected = native_snapshot(slf.try_borrow()?.native.as_ref())?;
+        Self::commit_added_layer(slf, &expected, roots, edit)
+    }
+
+    fn commit_added_layer(
+        slf: &Bound<'_, Self>,
+        expected: &Arc<NativePlot>,
+        roots: CallbackRoots,
+        edit: impl FnOnce(NativePlot) -> PyResult<NativePlot>,
+    ) -> PyResult<()> {
         let before = Self::active_layer_slots(expected.as_ref());
         let incoming = Arc::new(edit(expected.as_ref().clone())?);
         let after = Self::active_layer_slots(incoming.as_ref());
@@ -559,7 +565,7 @@ impl PyPlotOwner {
         let result = (|| {
             let mut owner = slf.try_borrow_mut()?;
             let current = native_snapshot(owner.native.as_ref())?;
-            if !Arc::ptr_eq(&current, &expected) {
+            if !Arc::ptr_eq(&current, expected) {
                 return Err(PyRuntimeError::new_err(
                     "plot changed during configuration preparation; the stale edit was not committed",
                 ));
@@ -1509,14 +1515,14 @@ owner_api! {
         })
     }
 
-    #[pyo3(signature = (content, *, facet=None, target=None, split=None, split_row=None, split_column=None, source_view=None, x_axis=None, y_axis=None, order=None, before=None, after=None, domain=None, key=values::omitted(), clip=None, name=None))]
+    #[pyo3(signature = (prepare, *, facet=None, target=None, split=None, split_row=None, split_column=None, source_view=None, x_axis=None, y_axis=None, order=None, before=None, after=None, domain=None, key=values::omitted(), clip=None, name=None))]
     #[expect(
         clippy::too_many_arguments,
         reason = "public Plot.add targeting and overlay keyword bundle"
     )]
     fn add_content(
         slf: &Bound<'_, Self>,
-        content: &Bound<'_, PyAny>,
+        prepare: &Bound<'_, PyAny>,
         facet: Option<&Bound<'_, PyAny>>,
         target: Option<&Bound<'_, PyAny>>,
         split: Option<&Bound<'_, PyAny>>,
@@ -1531,9 +1537,14 @@ owner_api! {
         domain: Option<&str>,
         key: Py<PyAny>,
         clip: Option<&Bound<'_, PyAny>>,
-        name: Option<String>,
+        name: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         let py = slf.py();
+        // Conversion and layer binding may reenter the owner. Keep the original
+        // version through attachment without holding a borrow across Python.
+        let expected = native_snapshot(slf.try_borrow()?.native.as_ref())?;
+        let name = name.map(PyAnyMethods::extract::<String>).transpose()?;
+        let content = &prepare.call0()?;
         let key = values::object_model::attachment_key(&key.into_bound(py))?;
         let mut layer_inputs: Option<crate::input::InputRoots> = None;
         let (snapshot, roots): (core::elements::ElementSnapshot, CallbackRoots) = if let Ok(drawn) =
@@ -1568,7 +1579,7 @@ owner_api! {
             || domain.is_some()
             || key.is_some()
             || clip.is_some();
-        Self::update_added_layer_callback(slf, roots, |native| {
+        Self::commit_added_layer(slf, &expected, roots, |native| {
             let overlay = if has_overlay_opts {
                 let frozen_layer = match &snapshot {
                     core::elements::ElementSnapshot::Layer(layer) => Some(layer),
