@@ -2367,11 +2367,17 @@ rectangle as a surrogate row edge. Only configured anchors are child destination
 from the adapters, a text panel, a local image or a frozen Output. In Rust,
 `panel(0, 1, Text::new("Calibration"))` and borrowed `&Text` supply just the body.
 `TextPanel::new(title, body)` supplies both roles. String paths select images.
-The same conversions apply to spans, named fills and replacements. Python selects prose with
-`panel(row, column, title=..., body=...)`. A footprint occupies a validated
-positive rectangle at zero-based row/column coordinates. Checked exclusive ends
-must remain within the declared Grid. Validate the whole footprint before
-insertion, rejecting overlap with any
+Python `canvas.panel(0, 1, lp.Text("Calibration"))` also supplies only the body.
+Use `TextPanel(title, body)` or `panel(row, column, title=..., body=...)` for
+both roles. Only an actual `Text` selects single-body prose; a bare string
+is an image path. A content item excludes `title=` and `body=`. Prose rejects
+image options even when the supplied value is an image default. The same
+rules apply to spans, named fills and replacements. Validate before mutating
+the owner or releasing the previous panel's callbacks.
+
+A footprint occupies a validated positive rectangle at zero-based row/column
+coordinates. Checked exclusive ends must remain within the declared Grid.
+Validate the whole footprint before insertion, rejecting overlap with any
 other owner in either insertion order, including covered nonanchors.
 
 `reserve` declares an empty owner with finite, nonnegative minimum width and
