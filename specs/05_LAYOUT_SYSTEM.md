@@ -970,6 +970,11 @@ Retain the sign of any resolvable displacement from a join through
 reflection and lap reduction, even when the rounded distance equals the
 join. A whole-turn allowance applies to travel width, not cut position.
 
+An exactly representable native line length incurs no measurement
+uncertainty, regardless of direction. At a join of native affine lines,
+require collinearity and the same direction before normalization.
+Artificial subdivisions of a smooth curve are not new line commands.
+
 For parametrically projected segments, propagate interval Taylor
 coefficients of page velocity `v` through order four. Require the velocity
 box to exclude zero and `|v|³ + d cross(v,v') > 0` throughout a panel,

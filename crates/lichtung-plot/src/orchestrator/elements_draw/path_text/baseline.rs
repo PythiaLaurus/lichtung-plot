@@ -30,7 +30,9 @@ fn direction_error() -> Error {
 #[derive(Clone)]
 enum Curve {
     Projected(projected::Span),
-    Line(Point, Point),
+    // Native affine lines retain source directions for exact joins.
+    // Lines produced by curve reduction have no such endpoint evidence.
+    Line(Point, Point, Option<[Point; 2]>),
     // Length and regularity use the raised cubic. Retain the original
     // quadratic control for endpoint directions and the stroke degree.
     Bezier {
@@ -76,7 +78,7 @@ impl Curve {
     fn sample(&self, t: f64) -> Result<(Point, Vec2)> {
         Ok(match *self {
             Self::Projected(ref span) => return span.sample(t),
-            Self::Line(a, b) => (a.lerp(b, t), (b - a).normalize()),
+            Self::Line(a, b, _) => (a.lerp(b, t), (b - a).normalize()),
             Self::Bezier { cubic: c, .. } => (c.eval(t), cubic_direction(c, t)),
             Self::Circle {
                 center,
@@ -89,6 +91,14 @@ impl Curve {
                 (center + r, -left(r.normalize()) * sweep.signum())
             }
         })
+    }
+
+    fn smooth_join(&self, next: &Self, tolerance: f64) -> Result<bool> {
+        if let (Self::Line(_, _, Some(a)), Self::Line(_, _, Some(b))) = (self, next) {
+            return projected::same_direction(*a, *b);
+        }
+        // Numerical curve limits include artificial subdivision points.
+        Ok((self.ends()?.1 - next.ends()?.0).hypot() <= tolerance)
     }
 
     fn ends(&self) -> Result<(Vec2, Vec2)> {
@@ -123,7 +133,7 @@ impl Curve {
     fn length(&self, t: f64, d: f64) -> Result<f64> {
         Ok(match *self {
             Self::Projected(ref span) => return span.length(t, d),
-            Self::Line(a, b) => t * a.distance(b),
+            Self::Line(a, b, _) => t * a.distance(b),
             Self::Circle { radial, sweep, .. } => {
                 t * (radial.hypot() + d * sweep.signum()) * sweep.abs()
             }
@@ -279,6 +289,28 @@ impl Mileage {
     }
 }
 
+// Scale by one binary place of the measured length. In an exact dyadic
+// right triangle both legs must be integral in these units: if the
+// hypotenuse is even, the sum of two squares modulo four forces both
+// legs to be even too. Each scaled length is at most 2^53.
+fn exact_hypotenuse(dx: f64, dy: f64, length: f64) -> bool {
+    if dx.abs().max(dy.abs()) > length {
+        return false;
+    }
+    let unit = length - length.next_down();
+    let scaled = [dx.abs() / unit, dy.abs() / unit, length / unit];
+    if scaled.iter().any(|&x| x < 1. || x.fract() != 0.) {
+        return false;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "positive integral multiples of the binary64 spacing"
+    )]
+    let [xx, yy, ll] = scaled.map(|x| (x as u128).pow(2));
+    xx + yy == ll
+}
+
 // A pen midpoint is a CSS distance plus a fraction of the measured
 // length. Keep the latter separate: a knot shares part of that length.
 #[derive(Clone, Copy)]
@@ -325,15 +357,17 @@ impl Part {
         if let Some(&straight) = self.straight.get() {
             return Ok(straight);
         }
-        let Curve::Line(origin, next) = self.edges[0].curve else {
+        let Curve::Line(origin, next, _) = self.edges[0].curve else {
             return Ok(false);
         };
         let first = (next - origin).normalize();
-        for edge in &self.edges {
+        // A straight clip bypasses individual unit frames, so it must
+        // establish the same join directions as a midpoint lookup.
+        for pair in self.edges.windows(2) {
             crate::operation::check()?;
-            if !matches!(edge.curve, Curve::Line(a,b)
-                if ((b-a).normalize() - first).hypot() <= 1e-10
-                    && (b - origin).cross(first).abs() <= ACCURACY)
+            if !matches!(pair[1].curve, Curve::Line(_, b, _)
+                if (b - origin).cross(first).abs() <= ACCURACY)
+                || !pair[0].curve.smooth_join(&pair[1].curve, 1e-10)?
             {
                 return Ok(*self.straight.get_or_init(|| false));
             }
@@ -351,18 +385,18 @@ impl Part {
             for t in kurbo::common::solve_quadratic(a, 2. * (b - a), a - 2. * b + c) {
                 if t > 0. && t < 1. {
                     let turn = curve.eval(t);
-                    self.push(Curve::Line(start, turn))?;
+                    self.push(Curve::Line(start, turn, None))?;
                     start = turn;
                 }
             }
         }
-        self.push(Curve::Line(start, curve.p3))
+        self.push(Curve::Line(start, curve.p3, None))
     }
 
     fn push(&mut self, curve: Curve) -> Result<()> {
         crate::operation::check()?;
         match curve {
-            Curve::Line(a, b) if a == b => return Ok(()),
+            Curve::Line(a, b, _) if a == b => return Ok(()),
             Curve::Bezier { cubic: c, .. } if c.p0 == c.p1 && c.p1 == c.p2 && c.p2 == c.p3 => {
                 return Ok(())
             }
@@ -428,11 +462,19 @@ impl Part {
         // entire accumulated length for every edge.
         let arithmetic = 4. * f64::EPSILON * step;
         let step_error = match &curve {
-            // Axis-aligned lines need neither a hypotenuse approximation
-            // nor a generic error allowance for an exact subtraction.
-            Curve::Line(a, b) if a.x - b.x == 0. => Mileage::sum(b.y, -a.y).1.abs(),
-            Curve::Line(a, b) if a.y - b.y == 0. => Mileage::sum(b.x, -a.x).1.abs(),
-            Curve::Line(..) | Curve::Circle { .. } => arithmetic,
+            Curve::Line(a, b, source) => {
+                let Mileage(dx, ex) = Mileage::sum(b.x, -a.x);
+                let Mileage(dy, ey) = Mileage::sum(b.y, -a.y);
+                if dx == 0. || dy == 0. {
+                    ex.abs() + ey.abs()
+                } else if source.is_some() && ex == 0. && ey == 0. && exact_hypotenuse(dx, dy, step)
+                {
+                    0.
+                } else {
+                    arithmetic
+                }
+            }
+            Curve::Circle { .. } => arithmetic,
             Curve::Bezier { .. } => arithmetic + ACCURACY,
             Curve::Projected(span) => arithmetic + span.length_error(),
         };
@@ -448,7 +490,7 @@ impl Part {
     }
 
     fn validate_join(&self, before: &Curve, after: &Curve) -> Result<()> {
-        if self.offset != 0. && (before.ends()?.1 - after.ends()?.0).hypot() > 1e-9 {
+        if self.offset != 0. && !before.smooth_join(after, 1e-9)? {
             return Err(Error::Render(
                 "normal_offset requires a smooth pathtext join".into(),
             ));
@@ -489,11 +531,7 @@ impl Part {
                 + error.fraction.abs() * (last.end_error - prefix)
         };
         let check = |before: &Edge, after: &Edge| -> Result<()> {
-            let incoming = before.curve.ends()?.1;
-            let outgoing = after.curve.ends()?.0;
-            // Compare normalized directions at floating-point precision,
-            // not with a tolerance measured in CSS pixels.
-            if (incoming - outgoing).hypot() > 32. * f64::EPSILON {
+            if !before.curve.smooth_join(&after.curve, 32. * f64::EPSILON)? {
                 return Err(direction_error().with_prefix(&format!("station {}", station.0)));
             }
             Ok(())
@@ -816,7 +854,9 @@ fn push_source(
 ) -> Result<()> {
     match source {
         s if s.empty() => Ok(()),
-        Source::Line(a, b) if map.affine() => part.push(Curve::Line(native(a)?, native(b)?)),
+        Source::Line(a, b) if map.affine() => {
+            part.push(Curve::Line(native(a)?, native(b)?, Some([a, b])))
+        }
         Source::Quad(q) if map.affine() => {
             let q = kurbo::QuadBez::new(native(q.p0)?, native(q.p1)?, native(q.p2)?);
             part.push(Curve::Bezier {

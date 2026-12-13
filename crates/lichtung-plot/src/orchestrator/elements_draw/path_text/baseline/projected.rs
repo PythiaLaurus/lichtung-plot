@@ -4,7 +4,7 @@
 
 mod jet;
 mod line;
-pub(super) use line::axial;
+pub(super) use line::{axial, same_direction};
 
 use super::{left, Curve, Part, ACCURACY};
 use crate::coordinates::{space::curve::CurveMap, Affine2D, AxisScale};
@@ -802,7 +802,7 @@ pub(super) fn push(
             if start == end {
                 return Err(interval_error(full, "unresolvable projected line"));
             }
-            return part.push(Curve::Line(start, end));
+            return part.push(Curve::Line(start, end, None));
         }
     }
     trace.push_interval(part, full)

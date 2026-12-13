@@ -193,7 +193,7 @@ impl Part {
 }
 
 fn check_straight_edge(edge: &super::Edge, expected: &mut Option<(Point, Vec2)>) -> bool {
-    let Curve::Line(p, q) = edge.curve else {
+    let Curve::Line(p, q, _) = edge.curve else {
         return false;
     };
     let dir = (q - p).normalize();
@@ -222,7 +222,7 @@ impl Part {
                     return Ok(());
                 }
                 forward = match curve {
-                    Curve::Line(start, end) => (*end - *start).dot(axis) > 0.,
+                    Curve::Line(start, end, _) => (*end - *start).dot(axis) > 0.,
                     Curve::Circle { sweep, .. } => {
                         (b - a) * sweep.abs() <= std::f64::consts::PI
                             && curve.sample(a)?.1.dot(axis) >= 0.
