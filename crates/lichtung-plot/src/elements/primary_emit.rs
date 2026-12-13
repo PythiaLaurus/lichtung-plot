@@ -1662,19 +1662,22 @@ fn stroke_to_canonical(
     }
 }
 
-fn line_style_to_canonical(style: &LineStyle, w: f64) -> CanonicalSvgStroke {
-    let (dasharray, dashoffset) = match style.pattern.svg_dasharray_for_width(w) {
+fn line_style_to_canonical(
+    color: Color,
+    width: f64,
+    pattern: &LinePattern,
+    ctx: &PrimaryRenderContext,
+) -> CanonicalSvgStroke {
+    let (dasharray, dashoffset) = match pattern.svg_dasharray_for_width(width) {
         Some((arr, off)) => (Some(arr), off),
         None => (None, 0.0),
     };
-    let gap_paint = style
-        .pattern
+    let gap_paint = pattern
         .get_gap_paint()
-        .and_then(Paint::as_solid)
-        .map(CanonicalSvgPaint::Solid);
+        .map(|p| paint_to_canonical(p, &ctx.projection, ctx.root_size));
     CanonicalSvgStroke {
-        paint: CanonicalSvgPaint::Solid(style.color),
-        width: w,
+        paint: CanonicalSvgPaint::Solid(color),
+        width,
         dasharray,
         dashoffset,
         gap_paint,
@@ -2073,55 +2076,36 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     .as_ref()
                     .is_some_and(|p| p.get_gap_paint().is_some());
             if use_vector {
-                let mut st = match &r.stroke {
-                    StyleOverride::Set(s) => {
-                        let mut c =
-                            stroke_to_canonical(s, &self.ctx.projection, self.ctx.root_size);
+                let (width, pattern) = match &r.stroke {
+                    StyleOverride::Set(s) => (
                         if self.preserve_native_line_width() {
-                            c.width = f64::from(style.width);
-                        }
-                        c
-                    }
-                    StyleOverride::Inherited => {
-                        line_style_to_canonical(style, f64::from(style.width))
-                    }
+                            f64::from(style.width)
+                        } else {
+                            s.get_width()
+                        },
+                        s.get_pattern(),
+                    ),
+                    StyleOverride::Inherited => (f64::from(style.width), &style.pattern),
                     StyleOverride::Disabled => return Ok(()),
                 };
+                // Bind only the effective pattern, after both mapped widths
+                // and local edits. A theme paint uses the same panel frame
+                // as a pattern supplied by a vector stroke edit.
+                let mut st = line_style_to_canonical(
+                    style.color,
+                    r.line_width.unwrap_or(width),
+                    r.line_pattern.as_ref().unwrap_or(pattern),
+                    self.ctx,
+                );
+                if let StyleOverride::Set(s) = &r.stroke {
+                    st.paint =
+                        paint_to_canonical(s.get_paint(), &self.ctx.projection, self.ctx.root_size);
+                    st.cap = s.get_cap();
+                    st.join = s.get_join();
+                    st.miter_limit = s.get_miter_limit();
+                }
                 if let Some(c) = r.line_color.as_ref().and_then(ColorChannel::fixed_color) {
                     st.paint = CanonicalSvgPaint::Solid(c);
-                }
-                if let Some(w) = r.line_width {
-                    st.width = w;
-                }
-                // Resolve relative lengths and phase only at the final width,
-                // including mapped widths retained under a complete stroke.
-                let inherited = match &r.stroke {
-                    StyleOverride::Set(s) => s.get_pattern(),
-                    _ => &style.pattern,
-                };
-                if let Some(pat) = r
-                    .line_pattern
-                    .as_ref()
-                    .or_else(|| inherited.dash_pattern().map(|_| inherited))
-                {
-                    match pat.svg_dasharray_for_width(st.width) {
-                        Some((arr, off)) => {
-                            st.dasharray = Some(arr);
-                            st.dashoffset = off;
-                        }
-                        None => {
-                            st.dasharray = None;
-                            st.dashoffset = 0.0;
-                        }
-                    }
-                    // A complete stroke already resolved its material,
-                    // including any tile contents. Only its clock depends
-                    // on the final mapped width.
-                    if r.line_pattern.is_some() || matches!(r.stroke, StyleOverride::Inherited) {
-                        st.gap_paint = pat.get_gap_paint().map(|p| {
-                            paint_to_canonical(p, &self.ctx.projection, self.ctx.root_size)
-                        });
-                    }
                 }
                 if let Some(a) = r
                     .line_alpha
@@ -2210,15 +2194,13 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 }),
                 false,
             )?;
-            let stroke = line_style_to_canonical(style, canonical.width.value());
+            let stroke = line_style_to_canonical(
+                canonical.color,
+                canonical.width.value(),
+                &canonical.pattern,
+                self.ctx,
+            );
             if gap {
-                // A theme may supply even a non-solid gap paint, which
-                // the simple line style conversion cannot represent.
-                if style.pattern.get_gap_paint().is_some() && stroke.gap_paint.is_none() {
-                    return Err(crate::Error::Render(
-                        "scientific pathtext gap cannot add a spatial theme gap paint absent from the uncut simple connector; use a vector stroke edit".into(),
-                    ));
-                }
                 return self.emit_vector_with_wrappers(
                     path,
                     None,
@@ -2231,18 +2213,18 @@ impl Backend for PrimaryOverrideBackend<'_> {
             // The simple polyline backend only draws the main paint.
             // A theme can supply a second paint even without any edit.
             // Replay the very same quantized operand used for capture.
-            let two_color = stroke.gap_paint.is_some();
+            let two_paints = stroke.gap_paint.is_some();
             let vector = CanonicalVectorPath {
                 svg_d: path.to_kurbo().to_svg(),
                 fill: None,
                 fill_rule: FillRule::NonZero,
                 stroke: Some(stroke),
             };
-            if two_color {
+            if two_paints {
                 self.emit_owned(kind, |b| b.draw_vector_path(&vector))?;
             }
             self.record_drawn_op(DrawOp::Path(vector));
-            if two_color {
+            if two_paints {
                 return Ok(());
             }
         } else if self.current_tag().is_some_and(|t| !t.is_chrome) {
@@ -2252,7 +2234,12 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     svg_d: path.to_svg_d(),
                     fill: None,
                     fill_rule: FillRule::NonZero,
-                    stroke: Some(line_style_to_canonical(style, f64::from(style.width))),
+                    stroke: Some(line_style_to_canonical(
+                        style.color,
+                        f64::from(style.width),
+                        &style.pattern,
+                        self.ctx,
+                    )),
                 };
                 self.record_drawn_op(DrawOp::Path(vp));
             }

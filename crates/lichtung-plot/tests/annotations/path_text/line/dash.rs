@@ -255,12 +255,6 @@ fn check_gap_only(
     x: f64,
     y: f64,
 ) -> Result<()> {
-    // The unwrapped theme connector has no spatial gap pass to preserve.
-    let hatch = lichtung_plot::style::Paint::hatch(0., 8., 2., Color::rgb(0, 0, 0))?;
-    let theme = dot_theme(LinePattern::Dashed.gap_paint(hatch))?;
-    assert!(plot.clone().theme(theme).render().is_err_and(|e| e
-        .to_string()
-        .contains("absent from the uncut simple connector")));
     // Transparent main dots leave only the theme pattern's spaces.
     // The installed member and layer must capture the same cut.
     let pattern = LinePattern::dashes([0., 16.], 4.)?.gap_paint(Color::rgb(40, 100, 200));
@@ -290,6 +284,100 @@ fn check_gap_only(
             .render()?;
         assert!(replay_covers(&replay, x + 16., y)?);
         assert!(!replay_covers(&replay, x + 39., y)?);
+    }
+    Ok(())
+}
+
+#[test]
+fn theme_hatch_survives_simple_connectors_with_and_without_label_cuts() -> Result<()> {
+    use lichtung_plot::{output::PixelOptions, style::Paint, Theme};
+    let hatch = Paint::hatch(45., 13., 6., Color::rgb(20, 218, 54))?
+        .background(Color::rgb(82, 40, 181))?
+        .origin((7., 11.))?;
+    let theme = Theme::publication();
+    let lines = theme.marks().get_data_lines();
+    let path = lines
+        .get_path_line()
+        .clone()
+        .width(6.)?
+        .pattern(LinePattern::dashes([20., 17.], 3.)?.gap_paint(hatch.clone()))?;
+    // The installed line inherits its paint but gets its final width
+    // from an edit. Both connectors then have the same clock.
+    let series = lines.get_series_line().clone().pattern(
+        LinePattern::dashes([5., 4.25], 0.75)?
+            .dash_unit(DashUnit::LineWidth)
+            .gap_paint(hatch),
+    )?;
+    let marks = theme
+        .marks()
+        .clone()
+        .data_lines(lines.clone().path_line(path)?.series_line(series)?)?;
+    let x = || numbers("x", [1., 4., 9.]);
+    let base = Plot::line_path(x(), numbers("y", [5.436; 3]))
+        .theme(theme.customize().marks(marks).build()?)
+        .x_limits(0., 10.)
+        .y_limits(0., 10.)
+        .size(840, 380)
+        .show_markers(false)
+        .overlay(Plot::line(x(), numbers("y", [2.4; 3])).show_markers(false))?;
+    let road = |slot| base.element_ref(line(&base.element_ref(slot)?));
+    let path = road(LayerSlot::Primary)?;
+    let series = road(LayerSlot::Added(0))?;
+    let base = base.edit_elements([series.clone()], [ElementEdit::line_width(4.0002)?])?;
+    let roads = [(&path, "path"), (&series, "series")];
+    let opts = PixelOptions::default()
+        .sizing(PngSizing::Width(1680))
+        .transparent(true);
+    for cut in [false, true] {
+        let mut plot = base.clone();
+        for (road, name) in roads {
+            let label = Element::pathtext(road, "    ")
+                .align(PathAlign::Center)
+                .at(180.)?;
+            // Four spaces plus this padding reserve stations 140..220.
+            plot = plot.add_named(if cut { label.gap(29.828_125)? } else { label }, name)?;
+        }
+        let frame = plot.render_for_picking()?;
+        let out = frame.output();
+        let full = out.pixels_with_options(opts.clone())?;
+        for (road, name) in roads {
+            let metrics = out.text_metrics(plot.element_ref(name)?)?;
+            let (mid, y) = metrics.path().unwrap().page_samples()[1];
+            let leaf = Plot::drawing()
+                .size(840, 380)
+                .add(out.drawn_element(road)?)?
+                .render()?
+                .pixels_with_options(opts.clone())?;
+            let mut colors = [false; 2];
+            // One period advances the diagonal hatch by almost two
+            // stripes. Sample across each space, clear of the round caps.
+            for s in (0..15).flat_map(|cycle| [21., 25., 30.].map(|x| 37. * f64::from(cycle) + x)) {
+                let x = mid - 180. + s;
+                let visible = !cut || !(140. ..220.).contains(&s);
+                let picked = frame
+                    .hit_test((x, y))?
+                    .iter()
+                    .any(|h| h.element().and_then(|e| e.reference()) == Some(road));
+                assert_eq!(picked, visible, "{name} at {s}");
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "interior samples on a 2x canvas"
+                )]
+                let i = (2. * y) as usize * full.stride() + (2. * x) as usize * 4;
+                let sample = &full.as_bytes()[i..i + 4];
+                assert_eq!(sample, &leaf.as_bytes()[i..i + 4], "{name} at {s}");
+                assert_eq!(sample[3], if visible { 255 } else { 0 }, "{name} at {s}");
+                if visible {
+                    colors[usize::from(sample[1] > sample[2])] = true;
+                }
+            }
+            assert_eq!(
+                colors,
+                [true, true],
+                "{name} needs both hatch and background"
+            );
+        }
     }
     Ok(())
 }

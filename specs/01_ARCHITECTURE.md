@@ -249,7 +249,10 @@ primary scientific layer while enabling direct authored layers and editing.
   Pass the resulting per-operation cuts with the selected panel to
   primary emission; never mutate a shared scientific plan. Resolve dash
   travel there, on the same effective stroke and painted vertices as
-  the uncut operation. Projecting ends require per-span caps;
+  the uncut operation. Resolve the effective pattern's gap paint in the
+  selected panel for both theme and edited connectors. A second paint
+  requires vector emission but does not change simple-line quantization.
+  Projecting ends require per-span caps;
   the native butt-dash masking sequence cannot represent them.
   Share the polyline dash walk and outline builder with native polylines
   that need projecting caps, two colors or translucent paint. Pass cuts as

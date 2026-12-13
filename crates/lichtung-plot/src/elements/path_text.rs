@@ -182,8 +182,8 @@ impl PathText {
     /// support solid colors, linear and radial gradients, hatches and tiles.
     /// Paint the original spaces with flat caps before the main dashes.
     /// Both passes omit the same label interval and keep their own opacity.
-    /// For scientific lines use a vector stroke or pattern edit for a spatial
-    /// gap paint; a simple theme connector does not draw that pass.
+    /// Scientific lines retain the theme's gap paint when other stroke
+    /// properties are edited. Relative dashes use the effective line width.
     ///
     /// Object gradients use the tight box of the original unstroked path,
     /// before clipping. A flat box contributes no gradient ink. A single

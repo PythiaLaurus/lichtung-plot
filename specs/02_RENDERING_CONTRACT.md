@@ -175,8 +175,11 @@ stroke operation. For `DashUnit::LineWidth` use its effective painted
 width, including canonical width rounding on ordinary polylines. SVG,
 raster, picks and frozen extraction must use the same phase and vertices.
 Named patterns retain their fixed CSS lengths and zero phase.
-For a solid-color dash gap supplied by the theme, use the same quantized
-vector operand for live scientific connectors, picking and capture.
+For primary and installed Line and LinePath, resolve the effective
+pattern's gap paint in the panel frame, whether inherited from the theme
+or supplied by a stroke or pattern edit. A simple connector with a second
+paint uses its quantized vertices and width for both passes in live
+drawing, picking and capture, with or without a path label.
 An independently visible gap paint keeps a stroke visible even when the
 main paint is transparent.
 
@@ -818,10 +821,9 @@ For native and scientific strokes, use the effective resolved paint of
 the original operation for each pass. A solid color, a linear or radial
 gradient, a hatch, or a tile may paint either pass. Preserve the resolved
 coordinates, stops, spread, pattern origin, transform and prepared tile
-contents. Do not repeat material preparation per label or dash. An
-unwrapped scientific theme connector has no spatial gap-paint pass;
-diagnose that combination rather than adding ink absent without a label.
-An effective vector stroke or pattern edit can supply that pass.
+contents. Do not repeat material preparation per label or dash. Edits
+that leave the pattern inherited retain its gap paint and bind its
+lengths and phase at the final width before reserving either pass.
 
 For an object gradient use the tight unstroked bounds of **all** contours
 in the original serialized operation, including removed legs, Bézier
