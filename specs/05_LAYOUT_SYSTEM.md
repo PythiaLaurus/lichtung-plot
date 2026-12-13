@@ -332,9 +332,10 @@ or shaping cluster with the affected display span.
 
 `Text::measure()` uses Publication's TextPanel body role. `measure_with` takes
 a base role and optional `TextBounds`; intersect each maximum with the authored
-one. Both use the same font service, line planner and fit program. Uniform
-group fitting, group visibility reductions, distinct abbreviation, automatic
-tick angles and projected directions require an actual owner context.
+one. `Text::outline()` and `outline_with` use the same roles, constraints,
+font admission, line planner and fit program. Uniform group fitting, group
+visibility reductions, distinct abbreviation, automatic tick angles and
+projected directions require an actual owner context.
 
 `TextMetrics` reports the selected block size and line count, first and last
 baselines, logical and optional ink rectangles, and per-line `TextLineMetrics`
@@ -539,6 +540,22 @@ cancellation:
   return their repaintable geometry. Missing, ambiguous, stale or flat-output
   targets and unsupported `FormulaBox` fragments return explicit errors while
   leaving the frozen `Output` reusable.
+
+### Standalone Text Outlines
+
+`Text::outline()` and `outline_with` prepare and lay out the text once,
+seal the selected fonts and extract a unioned `Path2D` (`FillRule::NonZero`)
+from those frozen lines. `outline_with_operation` and
+`outline_with_options_with_operation` accept cancellation options.
+
+As in `OutlineSpace::Local`, the origin is the first line's pen start, even
+for an empty line. Subtract that pen's x and baseline from the aligned
+block coordinates of `TextMetrics`; CSS pixels run right and down. Preserve
+negative bearings, alignment and line spacing. Rotation, anchors, placement
+offsets and paint clips (including `TextOverflow::clip()`) apply only on
+placement. Transparent paint retains geometry; hidden, whitespace-only and
+`\phantom` text yield an empty path. Errors and cancellation leave the
+declaration reusable.
 
 ### Native Path Ink
 
