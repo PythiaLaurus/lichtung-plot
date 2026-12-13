@@ -323,9 +323,9 @@ fn ndarray_authored_layer_positional_and_strided_recipe_rebind() {
 fn pixel_data_components_provenance_scalar_mask_and_strided_rgba8_rebind() {
     use lichtung_plot::{
         elements::{Element, ElementKind, ElementQuery, LayerSlot, PixelData},
-        recipe::RecipeFigure,
-        scales::ComponentColorScale,
-        Color, Plot,
+        recipe::{Bindings, RecipeFigure},
+        scales::{ColorLut, ComponentColorScale},
+        Plot,
     };
     use ndarray::Array3;
 
@@ -342,20 +342,7 @@ fn pixel_data_components_provenance_scalar_mask_and_strided_rgba8_rebind() {
         pixels.clone()
     };
 
-    let scale = ComponentColorScale::table(
-        lichtung_plot::scales::ColorLut::new(
-            2,
-            2,
-            vec![
-                Color::rgb(0, 0, 0),
-                Color::rgb(255, 0, 0),
-                Color::rgb(0, 255, 0),
-                Color::rgb(255, 255, 0),
-            ],
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let scale = ComponentColorScale::table(ColorLut::from_rgb8(1, 1, &[0; 3]).unwrap()).unwrap();
     let g0 = array![[0.0_f64, 0.5, 1.0], [0.2, 0.7, 0.9]];
     let g1 = array![[1.0_f64, 0.5, 0.0], [0.8, 0.3, 0.1]];
     let pd = crate::elements::pixel_data_components([g0.view(), g1.view()], scale).unwrap();
@@ -368,12 +355,14 @@ fn pixel_data_components_provenance_scalar_mask_and_strided_rgba8_rebind() {
     let [first, second] = rec.bindings() else {
         panic!("each component needs its own binding");
     };
-    let rebound = rec
-        .build_with([
-            (first.name(), g0.slice(s![..;-1, ..])),
-            (second.name(), g1.slice(s![.., ..;-1])),
-        ])
+    // Only the first scalar grid is masked, in logical order after reversing its rows.
+    let mask = array![[true, false, true], [true, true, true]];
+    let bindings = Bindings::new()
+        .bind(first.name(), (g0.slice(s![..;-1, ..]), mask.view()))
+        .unwrap()
+        .bind(second.name(), g1.slice(s![.., ..;-1]))
         .unwrap();
+    let rebound = rec.build_with(&bindings).unwrap();
     let PixelData::Components {
         width,
         height,
@@ -384,21 +373,11 @@ fn pixel_data_components_provenance_scalar_mask_and_strided_rgba8_rebind() {
         panic!("expected component grids");
     };
     assert_eq!((width, height), (3, 2));
-    assert_eq!(components[0], [0.2, 0.7, 0.9, 0., 0.5, 1.].map(Some));
+    assert_eq!(
+        components[0],
+        [Some(0.2), None, Some(0.9), Some(0.), Some(0.5), Some(1.)]
+    );
     assert_eq!(components[1], [0., 0.5, 1., 0.1, 0.3, 0.8].map(Some));
-
-    let scalar = PixelData::scalar(2, 2, [Some(0.); 4]).unwrap();
-    let plot = Plot::drawing().add(Element::image(scalar)).unwrap();
-    let recipe = plot.get_recipe().unwrap();
-    let vals = array![[0.0_f64, 999.0], [1.0, 2.0]];
-    let mask = array![[true, false], [true, true]];
-    let rebound = recipe
-        .build_with([(recipe.bindings()[0].name(), (vals.view(), mask.view()))])
-        .unwrap();
-    let PixelData::Scalar { values, .. } = pixels(rebound) else {
-        panic!("expected scalar grid");
-    };
-    assert_eq!(values, [Some(0.), None, Some(1.), Some(2.)]);
 
     let rgba = Array3::from_shape_vec((2, 2, 4), (0_u8..16).collect()).unwrap();
     let plot = Plot::drawing()

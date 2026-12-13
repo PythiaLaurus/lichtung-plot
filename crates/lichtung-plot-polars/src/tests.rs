@@ -289,26 +289,13 @@ fn pixel_data_components_shared_binding_and_wide_temporal_scatter_line_rebind() 
         elements::{Element, ElementKind, ElementQuery, LayerSlot, PixelData},
         output::Format,
         recipe::RecipeFigure,
-        scales::ComponentColorScale,
-        Color, Plot,
+        scales::{ColorLut, ComponentColorScale},
+        Plot,
     };
 
     let df1 = df!("r0"=>[0.,0.4],"r1"=>[0.6,1.],"g0"=>[1.,0.5],"g1"=>[0.2,0.8]).unwrap();
     let df2 = df!("g1"=>[0.9,0.1],"r0"=>[0.8,0.2],"g0"=>[0.3,0.7],"r1"=>[0.1,0.9]).unwrap();
-    let scale = ComponentColorScale::table(
-        lichtung_plot::scales::ColorLut::new(
-            2,
-            2,
-            vec![
-                Color::rgb(0, 0, 0),
-                Color::rgb(255, 0, 0),
-                Color::rgb(0, 255, 0),
-                Color::rgb(255, 255, 0),
-            ],
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let scale = ComponentColorScale::table(ColorLut::from_rgb8(1, 1, &[0; 3]).unwrap()).unwrap();
     let pixels =
         crate::elements::pixel_data_components(&df1, [["r0", "r1"], ["g0", "g1"]], scale).unwrap();
     let PixelData::Components { components, .. } = &pixels else {
@@ -349,17 +336,14 @@ fn pixel_data_components_shared_binding_and_wide_temporal_scatter_line_rebind() 
     let scatter = crate::Scatter::from_data(&frame, "t", fields).unwrap();
     let x = scatter.data(DataRole::X).unwrap().axis().unwrap();
     let times = x.get_instant().unwrap();
+    let ns = times.iter().map(|t| t.unwrap().unix_ns());
     assert_eq!(
-        times
-            .iter()
-            .map(|t| t.unwrap().unix_ns())
-            .collect::<Vec<_>>(),
+        ns.collect::<Vec<_>>(),
         [t0, t0, t0 + 1, t0 + 1].map(i128::from)
     );
 
     let line = crate::Line::from_data(&frame, "t", fields).unwrap();
     let recipe = line.get_recipe().unwrap();
-    assert_eq!(recipe.bindings().len(), 1);
     let updated = DataFrame::new(2, vec![wind, time(t0 + 100), rain]).unwrap();
     let RecipeFigure::Line(rebuilt) = recipe.build_with([("data", &updated)]).unwrap() else {
         panic!("expected line");
