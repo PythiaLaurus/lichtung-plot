@@ -205,6 +205,37 @@ fn bend_maps_a_single_glyph_and_its_counter_across_the_reverse_seam() -> Result<
 }
 
 #[test]
+fn bend_tracks_a_single_glyph_across_a_cubic_inflection() -> Result<()> {
+    use kurbo::{ParamCurve, ParamCurveArclen, ParamCurveDeriv};
+    let label = Text::runs(vec![
+        TextRun::from("O").style(lichtung_plot::TextRunStyle::default().font_size(32.)?)
+    ]);
+    let pen = label.outline()?.to_kurbo();
+    // At the centre the curvature vanishes, but neither half is straight.
+    let guide = Path2D::new()
+        .move_to(20., 40.)?
+        .cubic_to(60., 120., 100., 40., 140., 120.)?;
+    let curve = guide.to_kurbo().segments().next().unwrap().to_cubic();
+    let item = Element::pathtext(guide, label)
+        .transform(Transform2D::figure_px())
+        .align(PathAlign::Center)
+        .bend(true);
+    let plot = Plot::drawing().size(160, 160).add_named(item, "s")?;
+    let id = plot.element_ref("s")?;
+    let out = plot.render()?;
+    let start = (curve.arclen(1e-10) - out.text_metrics(&id)?.lines()[0].advance()) / 2.;
+    let bent = out.text_outline(&id)?.to_kurbo();
+    for edge in pen.segments() {
+        let p = edge.eval(0.5);
+        let t = curve.inv_arclen(start + p.x, 1e-10);
+        let v = curve.deriv().eval(t).to_vec2().normalize();
+        let target = curve.eval(t) + kurbo::Vec2::new(-v.y, v.x) * p.y;
+        assert!(ink::distance(&bent, target) < 1e-5);
+    }
+    Ok(())
+}
+
+#[test]
 fn bent_mixed_line_freezes_one_owner_and_independent_pen_frames() -> Result<()> {
     use lichtung_plot::TextRunStyle;
     let asset = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="6"><rect width="8" height="6" fill="red"/></svg>"#)?;

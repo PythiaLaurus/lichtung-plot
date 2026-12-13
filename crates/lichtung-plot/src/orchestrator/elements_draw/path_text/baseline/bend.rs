@@ -1,10 +1,13 @@
-//! Freeze the selected visual pen on piecewise constant-curvature travel.
+//! Freeze the selected visual pen on the measured offset guide.
 //! All positions below are top-down CSS pixels relative to the command pivot.
-use super::{left, Curve, Mileage, Station, ACCURACY};
+mod bezier;
+
+use super::{left, Curve, LineSource, Mileage, Station, ACCURACY};
 use crate::font::canonical::PreparedFontEnvironment;
 use crate::layout::text::path::{PathFill, PathPlan};
 use crate::render::primitives::CanonicalTextLine;
 use crate::{Error, Result};
+use bezier::Bezier;
 use kurbo::{BezPath, CubicBez, ParamCurve, PathSeg, Point, Rect, Shape, Vec2};
 
 fn unsupported(reason: &str) -> Error {
@@ -34,12 +37,12 @@ impl Station<'_> {
         }
         for edge in &self.part.edges {
             crate::operation::check()?;
-            if !matches!(
+            if matches!(
                 edge.curve,
-                Curve::Line(_, _, Some(_)) | Curve::Circle { .. }
+                Curve::Line(_, _, LineSource::Projected) | Curve::Projected(_)
             ) {
                 return Err(unsupported(
-                    "requires native straight lines or circle-preserving arcs",
+                    "requires native affine lines, Béziers or circle-preserving arcs",
                 ));
             }
         }
@@ -63,10 +66,11 @@ impl Station<'_> {
         let map = Bend::new(self, reverse, pivot, support)?;
         path.rigid = false;
         for unit in &mut path.metrics.units {
-            unit.bent_endpoints = Some([unit.pen.0, unit.pen.1].map(|x| {
-                let p = map.at(x).point(Point::new(x, 0.)).0;
-                (p.x, p.y)
-            }));
+            let endpoint = |x| -> Result<_> {
+                let p = map.at(x).point(Point::new(x, 0.))?.0;
+                Ok((p.x, p.y))
+            };
+            unit.bent_endpoints = Some([endpoint(unit.pen.0)?, endpoint(unit.pen.1)?]);
         }
         // Feed the ordinary path paint walk coalesced prose rules in pen
         // space. It interleaves them with glyphs and math rules exactly once.
@@ -101,7 +105,13 @@ struct Span {
     origin: Point,
     tangent: Vec2,
     // Signed curvature of Q in reading order, not of the source P.
-    k: f64,
+    curvature: Curvature,
+}
+
+#[derive(Clone, Copy)]
+enum Curvature {
+    Constant(f64),
+    Bezier(Bezier),
 }
 
 impl Bend {
@@ -152,25 +162,33 @@ impl Bend {
                         (before, &edge.curve)
                     };
                     if !a.smooth_join(b, 32. * f64::EPSILON)? {
-                        return Err(unsupported(
-                            "no unique normal at a corner crossed by the pen or ink",
-                        ));
+                        return Err(unsupported(&format!(
+                            "no unique normal at a corner crossed at pen x={start}"
+                        )));
                     }
                 }
                 previous = Some(&edge.curve);
                 let (p, t) = edge.curve.sample(if back { 1. } else { 0. })?;
                 let (origin, tangent) = part.frame(p, t, back)?;
-                let k = match edge.curve {
-                    Curve::Circle { radial, sweep, .. } => {
-                        sign * sweep.signum() / (radial.hypot() + part.offset * sweep.signum())
-                    }
-                    _ => 0.,
+                let curvature = match edge.curve {
+                    Curve::Circle { radial, sweep, .. } => Curvature::Constant(
+                        sign * sweep.signum() / (radial.hypot() + part.offset * sweep.signum()),
+                    ),
+                    Curve::Bezier { cubic, .. } => Curvature::Bezier(Bezier {
+                        cubic,
+                        length: edge.end - edge.start,
+                        offset: part.offset,
+                        sign,
+                        pivot,
+                    }),
+                    Curve::Line(..) => Curvature::Constant(0.),
+                    Curve::Projected(_) => unreachable!("checked native bend guide"),
                 };
                 let span = Span {
                     start,
                     origin: origin - pivot,
                     tangent,
-                    k,
+                    curvature,
                 };
                 spans
                     .try_reserve(3)
@@ -179,18 +197,18 @@ impl Bend {
                     spans.push(Span {
                         start: support.x0,
                         origin: span.origin + tangent * (support.x0 - start),
-                        k: 0.,
+                        curvature: Curvature::Constant(0.),
                         tangent,
                     });
                 }
                 spans.push(span);
                 if !part.closed && i + 1 == part.edges.len() && support.x1 > end {
-                    let (origin, tangent) = span.point(Point::new(end, 0.));
+                    let (origin, tangent, _) = span.point(Point::new(end, 0.))?;
                     spans.push(Span {
                         start: end,
                         origin,
                         tangent,
-                        k: 0.,
+                        curvature: Curvature::Constant(0.),
                     });
                 }
             }
@@ -201,8 +219,8 @@ impl Bend {
         Ok(Self(spans))
     }
 
-    fn at(&self, x: f64) -> Span {
-        self.0[self.0.partition_point(|s| s.start <= x).saturating_sub(1)]
+    fn at(&self, x: f64) -> &Span {
+        &self.0[self.0.partition_point(|s| s.start <= x).saturating_sub(1)]
     }
 
     fn warp(&self, path: &BezPath, ink: bool) -> Result<BezPath> {
@@ -214,7 +232,7 @@ impl Bend {
             for seg in kurbo::segments(contour.iter().copied()) {
                 crate::operation::check()?;
                 if first {
-                    out.move_to(self.at(seg.start().x).point(seg.start()).0);
+                    out.move_to(self.at(seg.start().x).point(seg.start())?.0);
                     first = false;
                 }
                 self.append(seg, ink, &mut out)?;
@@ -264,15 +282,7 @@ impl Bend {
             }
             let piece = seg.subsegment(a..b);
             let span = self.at(piece.eval(0.5).x);
-            if ink && span.k != 0. {
-                let rect = piece.bounding_box();
-                if (span.k * rect.y0).max(span.k * rect.y1) >= 1_f64.next_down() {
-                    return Err(unsupported(
-                        "ink reaches the centre of curvature; the normal map folds",
-                    ));
-                }
-            }
-            span.append(piece, out, 0)?;
+            span.append(piece, ink, out, 0, None)?;
             a = b;
         }
         Ok(())
@@ -280,31 +290,61 @@ impl Bend {
 }
 
 impl Span {
-    fn point(self, p: Point) -> (Point, Vec2) {
+    fn point(&self, p: Point) -> Result<(Point, Vec2, f64)> {
         let u = p.x - self.start;
+        let k = match self.curvature {
+            Curvature::Constant(k) => k,
+            Curvature::Bezier(curve) => return curve.point(u, p.y),
+        };
         let t = self.tangent;
-        if self.k == 0. {
-            return (self.origin + t * u - left(t) * p.y, t);
+        if k == 0. {
+            return Ok((self.origin + t * u - left(t) * p.y, t, k));
         }
-        let angle = u * self.k;
+        let angle = u * k;
         let (s, c) = angle.sin_cos();
         let tangent = t * c - left(t) * s;
         // 1 - cos(angle) would lose the sag of a shallow arc.
-        let q = self.origin + (t * s - left(t) * (2. * (angle * 0.5).sin().powi(2))) / self.k;
-        (q - left(tangent) * p.y, tangent)
+        let q = self.origin + (t * s - left(t) * (2. * (angle * 0.5).sin().powi(2))) / k;
+        Ok((q - left(tangent) * p.y, tangent, k))
     }
 
-    fn append(self, seg: PathSeg, out: &mut BezPath, depth: u8) -> Result<()> {
+    fn append(
+        &self,
+        seg: PathSeg,
+        ink: bool,
+        out: &mut BezPath,
+        depth: u8,
+        parent: Option<[f64; 4]>,
+    ) -> Result<()> {
         crate::operation::check()?;
-        if self.k == 0. {
-            let map = |p| self.point(p).0;
-            match seg {
-                PathSeg::Line(l) => out.line_to(map(l.p1)),
-                PathSeg::Quad(q) => out.quad_to(map(q.p1), map(q.p2)),
-                PathSeg::Cubic(c) => out.curve_to(map(c.p1), map(c.p2), map(c.p3)),
+        let bounds = match self.curvature {
+            Curvature::Constant(0.) => {
+                let map = |p: Point| {
+                    self.origin + self.tangent * (p.x - self.start) - left(self.tangent) * p.y
+                };
+                match seg {
+                    PathSeg::Line(l) => out.line_to(map(l.p1)),
+                    PathSeg::Quad(q) => out.quad_to(map(q.p1), map(q.p2)),
+                    PathSeg::Cubic(c) => out.curve_to(map(c.p1), map(c.p2), map(c.p3)),
+                }
+                return Ok(());
             }
-            return Ok(());
-        }
+            Curvature::Constant(k) => {
+                let rect = seg.bounding_box();
+                if ink && (k * rect.y0).max(k * rect.y1) >= 1_f64.next_down() {
+                    return Err(unsupported(
+                        "ink reaches the centre of curvature; the normal map folds",
+                    ));
+                }
+                Some([k.abs(), 0., 0., 0.])
+            }
+            // A parent's regularity and derivative bounds also hold on
+            // both halves. Re-invert only if a tighter bound can help.
+            Curvature::Bezier(curve) => match parent {
+                Some(k) if fourth_bound(seg.to_cubic(), k) <= 384. * ACCURACY => parent,
+                _ => curve.bounds(self.start, seg, ink)?,
+            },
+        };
         let c = match seg {
             PathSeg::Line(l) => CubicBez::new(
                 l.p0,
@@ -314,31 +354,34 @@ impl Span {
             ),
             _ => seg.to_cubic(),
         };
-        if fourth_bound(c, self.k.abs()) <= 384. * ACCURACY {
+        if bounds.is_some_and(|k| fourth_bound(c, k) <= 384. * ACCURACY) {
             // dF = (1 - k y) T dx + N dy. Controls use one third of
             // the true derivative at each end, including glyph slope.
-            let end = |p: Point, v: Vec2| {
-                let (q, t) = self.point(p);
-                (q, q + t * ((1. - self.k * p.y) * v.x) - left(t) * v.y)
+            let end = |p: Point, v: Vec2| -> Result<_> {
+                let (q, t, k) = self.point(p)?;
+                Ok((q, q + t * ((1. - k * p.y) * v.x) - left(t) * v.y))
             };
-            let (_, a) = end(c.p0, c.p1 - c.p0);
-            let (q, b) = end(c.p3, c.p2 - c.p3);
+            let (_, a) = end(c.p0, c.p1 - c.p0)?;
+            let (q, b) = end(c.p3, c.p2 - c.p3)?;
             out.curve_to(a, b, q);
             return Ok(());
         }
         if depth >= 24 {
-            return Err(unsupported("cannot certify bent outline precision"));
+            let rect = seg.bounding_box();
+            return Err(unsupported(&format!(
+                "cannot certify curvature regularity or outline precision at pen x={}..{}",
+                rect.x0, rect.x1
+            )));
         }
         let (a, b) = c.subdivide();
-        self.append(PathSeg::Cubic(a), out, depth + 1)?;
-        self.append(PathSeg::Cubic(b), out, depth + 1)
+        self.append(PathSeg::Cubic(a), ink, out, depth + 1, bounds)?;
+        self.append(PathSeg::Cubic(b), ink, out, depth + 1, bounds)
     }
 }
 
 // Cubic Hermite error <= sup |F''''| / 384 on the current unit interval.
-// Bound x', x'', x''' (and y) by Bernstein control differences. At fixed
-// y, |∂x^j F| = |1-ky| |k|^(j-1); each derivative of the normal costs |k|.
-fn fourth_bound(c: CubicBez, k: f64) -> f64 {
+// For F=Q(x)+yN(x), bound the pen derivatives by Bernstein differences.
+fn fourth_bound(c: CubicBez, [k, dk, ddk, dddk]: [f64; 4]) -> f64 {
     let [a, b, d] = [c.p1 - c.p0, c.p2 - c.p1, c.p3 - c.p2];
     let bounds = |a: f64, b: f64, d: f64| {
         [
@@ -349,14 +392,19 @@ fn fourth_bound(c: CubicBez, k: f64) -> f64 {
     };
     let [x, xx, xxx] = bounds(a.x, b.x, d.x);
     let [y, yy, yyy] = bounds(a.y, b.y, d.y);
-    let radius = 1.
-        + k * [c.p0, c.p1, c.p2, c.p3]
-            .into_iter()
-            .map(|p| p.y.abs())
-            .fold(0., f64::max);
-    let w = k * x;
-    radius * (w.powi(3) * x + 6. * w * w * xx + k * (3. * xx * xx + 4. * x * xxx))
-        + 4. * y * (w.powi(3) + 3. * w * k * xx + k * xxx)
-        + 6. * yy * (w * w + k * xx)
-        + 4. * yyy * w
+    let height = [c.p0, c.p1, c.p2, c.p3]
+        .into_iter()
+        .map(|p| p.y.abs())
+        .fold(0., f64::max);
+    // Magnitudes of the first four mileage derivatives of T (or N)
+    // from T'=kN, N'=-kT. Only k is constant on a circular arc.
+    let d2 = k * k + dk;
+    let d3 = k.powi(3) + 3. * k * dk + ddk;
+    let d4 = k.powi(4) + 6. * k * k * dk + 3. * dk * dk + 4. * k * ddk + dddk;
+    let fourth = |a, b, c| a * x.powi(4) + 6. * b * x * x * xx + c * (3. * xx * xx + 4. * x * xxx);
+    fourth(d3, d2, k)
+        + height * fourth(d4, d3, d2)
+        + 4. * y * (d3 * x.powi(3) + 3. * d2 * x * xx + k * xxx)
+        + 6. * yy * (d2 * x * x + k * xx)
+        + 4. * yyy * k * x
 }

@@ -48,6 +48,24 @@ impl Source {
         }
     }
 
+    // Signed curvature of the parallel and its first three derivatives
+    // by Q mileage. With v=P', angle rate w=cross(v,v')/|v|², Q speed
+    // is |v|+d*w. No division by curvature, even at an inflection.
+    pub(super) fn curvature_bounds(self, t: I, d: f64) -> Option<[I; 4]> {
+        let [x, y] = self.jets(t).map(|(_, v)| v);
+        let squared = x.mul(x).add(y.mul(y));
+        let cross = x.mul(y.derivative()).add(y.mul(x.derivative()).scale(-1.));
+        let rate = cross.divide(squared)?;
+        let speed = squared.sqrt()?.add(rate.scale(d));
+        let mut k = rate.divide(speed)?;
+        let mut bounds = [k.0[0]; 4];
+        for value in &mut bounds[1..] {
+            k = k.derivative().divide(speed)?;
+            *value = k.0[0];
+        }
+        Some(bounds)
+    }
+
     // (coordinate, derivative), through fourth order. In particular a cubic
     // control outside a log domain does not imply an invalid source point.
     fn jets(self, t: I) -> [(Jet, Jet); 2] {
@@ -802,7 +820,7 @@ pub(super) fn push(
             if start == end {
                 return Err(interval_error(full, "unresolvable projected line"));
             }
-            return part.push(Curve::Line(start, end, None));
+            return part.push(Curve::Line(start, end, super::LineSource::Projected));
         }
     }
     trace.push_interval(part, full)

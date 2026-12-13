@@ -514,8 +514,8 @@ impl PathText {
     }
 
     /// Continuously map the selected glyph outlines and rules along the
-    /// offset baseline. Disabled by default. Supports straight lines and
-    /// circular arcs under circle-preserving projection. Ink overhanging
+    /// offset baseline. Disabled by default. Supports affine lines,
+    /// quadratic and cubic Béziers, and circle-preserving arcs. Ink overhanging
     /// an open end continues along its tangent. Terminal overflow clipping,
     /// external graphics and undefined or folded normals are unsupported.
     /// For curved outlines use outlined SVG or PNG rather than selectable SVG.

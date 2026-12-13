@@ -28,12 +28,19 @@ fn direction_error() -> Error {
     Error::Render("no unique pathtext tangent; choose a regular part or move the station".into())
 }
 
+#[derive(Clone, Copy)]
+enum LineSource {
+    Native([Point; 2]),
+    ReducedBezier,
+    Projected,
+}
+
 #[derive(Clone)]
 enum Curve {
     Projected(projected::Span),
     // Native affine lines retain source directions for exact joins.
     // Lines produced by curve reduction have no such endpoint evidence.
-    Line(Point, Point, Option<[Point; 2]>),
+    Line(Point, Point, LineSource),
     // Length and regularity use the raised cubic. Retain the original
     // quadratic control for endpoint directions and the stroke degree.
     Bezier {
@@ -67,6 +74,16 @@ fn cubic_direction(c: CubicBez, t: f64) -> Vec2 {
     v.normalize()
 }
 
+fn bezier_length(c: CubicBez, t: f64, d: f64, accuracy: f64) -> f64 {
+    let length = c.subsegment(0. ..t).arclen(accuracy);
+    if d == 0. {
+        return length;
+    }
+    let a = cubic_direction(c, 0.);
+    let b = cubic_direction(c, t);
+    length + d * a.cross(b).atan2(a.dot(b))
+}
+
 impl Curve {
     fn domain(&self) -> Range<f64> {
         match self {
@@ -95,7 +112,9 @@ impl Curve {
     }
 
     fn smooth_join(&self, next: &Self, tolerance: f64) -> Result<bool> {
-        if let (Self::Line(_, _, Some(a)), Self::Line(_, _, Some(b))) = (self, next) {
+        if let (Self::Line(_, _, LineSource::Native(a)), Self::Line(_, _, LineSource::Native(b))) =
+            (self, next)
+        {
             return projected::same_direction(*a, *b);
         }
         // Numerical curve limits include artificial subdivision points.
@@ -138,15 +157,7 @@ impl Curve {
             Self::Circle { radial, sweep, .. } => {
                 t * (radial.hypot() + d * sweep.signum()) * sweep.abs()
             }
-            Self::Bezier { cubic: c, .. } => {
-                let length = c.subsegment(0. ..t).arclen(ACCURACY);
-                if d == 0. {
-                    return Ok(length);
-                }
-                let a = self.sample(0.)?.1;
-                let b = self.sample(t)?.1;
-                length + d * a.cross(b).atan2(a.dot(b))
-            }
+            Self::Bezier { cubic: c, .. } => bezier_length(c, t, d, ACCURACY),
         })
     }
 
@@ -386,12 +397,12 @@ impl Part {
             for t in kurbo::common::solve_quadratic(a, 2. * (b - a), a - 2. * b + c) {
                 if t > 0. && t < 1. {
                     let turn = curve.eval(t);
-                    self.push(Curve::Line(start, turn, None))?;
+                    self.push(Curve::Line(start, turn, LineSource::ReducedBezier))?;
                     start = turn;
                 }
             }
         }
-        self.push(Curve::Line(start, curve.p3, None))
+        self.push(Curve::Line(start, curve.p3, LineSource::ReducedBezier))
     }
 
     fn push(&mut self, curve: Curve) -> Result<()> {
@@ -418,8 +429,7 @@ impl Part {
                     // At most 32 dyadic subdivisions of the original command.
                     if domain.end - domain.start <= 2_f64.powi(-32) {
                         return Err(Error::Render(
-                            "cannot establish a regular pathtext tangent or offset near a cusp"
-                                .into(),
+                            format!("cannot establish a regular pathtext tangent or offset near a cusp at t={}..{}", domain.start, domain.end).into(),
                         ));
                     }
                     let (a, b) = c.subdivide();
@@ -468,7 +478,10 @@ impl Part {
                 let Mileage(dy, ey) = Mileage::sum(b.y, -a.y);
                 if dx == 0. || dy == 0. {
                     ex.abs() + ey.abs()
-                } else if source.is_some() && ex == 0. && ey == 0. && exact_hypotenuse(dx, dy, step)
+                } else if matches!(source, LineSource::Native(_))
+                    && ex == 0.
+                    && ey == 0.
+                    && exact_hypotenuse(dx, dy, step)
                 {
                     0.
                 } else {
@@ -855,9 +868,11 @@ fn push_source(
 ) -> Result<()> {
     match source {
         s if s.empty() => Ok(()),
-        Source::Line(a, b) if map.affine() => {
-            part.push(Curve::Line(native(a)?, native(b)?, Some([a, b])))
-        }
+        Source::Line(a, b) if map.affine() => part.push(Curve::Line(
+            native(a)?,
+            native(b)?,
+            LineSource::Native([a, b]),
+        )),
         Source::Quad(q) if map.affine() => {
             let q = kurbo::QuadBez::new(native(q.p0)?, native(q.p1)?, native(q.p2)?);
             part.push(Curve::Bezier {
