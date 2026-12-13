@@ -1,4 +1,4 @@
-//! Portable rigid labels. The owning element retains Text and its frame;
+//! Portable path labels. The owning element retains Text and its frame;
 //! only the source geometry and travel instructions belong to the guide.
 use serde_json::json;
 use toml_edit::{InlineTable, Item, TableLike, Value};
@@ -150,6 +150,7 @@ const GUIDE: &[grammar::Field] = &[
     grammar::optional::<bool>("reverse"),
     grammar::optional::<f64>("normal_offset"),
     grammar::optional::<bool>("upright"),
+    grammar::optional::<bool>("bend"),
 ];
 
 pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
@@ -172,9 +173,6 @@ pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
 }
 
 pub(super) fn encode(guide: &PathTextGuide, plot: Option<&PlotDescription>) -> Result<Value> {
-    if guide.bend {
-        return Err(invalid("pathtext bend=true is not supported in recipes"));
-    }
     let mut fields = InlineTable::new();
     match &guide.carrier {
         PathTextCarrier::Path(path) => fields.insert("path", encode_path2d(path)),
@@ -212,6 +210,7 @@ pub(super) fn encode(guide: &PathTextGuide, plot: Option<&PlotDescription>) -> R
         ("visible_only", guide.visible_only),
         ("reverse", guide.reverse),
         ("upright", guide.upright),
+        ("bend", guide.bend),
     ] {
         if enabled {
             fields.insert(name, true.into());
@@ -290,6 +289,7 @@ pub(super) fn read(
     let reverse = field(guide, "reverse", Some(false))?;
     let offset = field(guide, "normal_offset", Some(0.))?;
     let upright = field(guide, "upright", Some(false))?;
+    let bend = field(guide, "bend", Some(false))?;
     let at = guide
         .get("at")
         .map(|v| PathStation::decode(v, None))
@@ -312,6 +312,7 @@ pub(super) fn read(
             .reverse(reverse)
             .normal_offset(offset)?
             .upright(upright)
+            .bend(bend)
             .repeat_groups(repeat);
         if let Some(at) = at {
             label = label.at(at)?;

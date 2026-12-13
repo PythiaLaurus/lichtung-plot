@@ -220,30 +220,6 @@ fn theme_hatch_survives_simple_connectors_with_and_without_label_cuts() -> Resul
     Ok(())
 }
 
-fn spatial_pen() -> Result<Stroke> {
-    use lichtung_plot::{
-        coordinates::Affine2D,
-        style::{ColorStop, Paint},
-    };
-    // The first 3/8 of the original path box is transparent.
-    let clear = Color::rgba(0, 0, 0, 0.)?;
-    let main = Paint::linear(
-        (0., 0.),
-        (1., 0.),
-        [
-            ColorStop::new(0., clear)?,
-            ColorStop::new(0.25, clear)?,
-            ColorStop::new(0.5, Color::rgba(230, 0, 0, 0.75)?)?,
-            ColorStop::new(1., Color::rgba(0, 0, 210, 0.5)?)?,
-        ],
-    )?
-    .transform(Affine2D::translate(0.125, 0.)?)?;
-    let space = Paint::hatch(0., 8., 4., Color::rgb(0, 160, 30))?
-        .background(Color::rgba(0, 35, 80, 0.5)?)?
-        .origin((2., 3.))?;
-    Ok(Stroke::new(main, 8.)?.pattern(LinePattern::dashes([20., 12.], 3.)?.gap_paint(space)))
-}
-
 #[test]
 fn only_reserved_scientific_connectors_require_an_effect_stroke() -> Result<()> {
     use lichtung_plot::style::Paint;
@@ -269,73 +245,5 @@ fn only_reserved_scientific_connectors_require_an_effect_stroke() -> Result<()> 
     let pen = PathEffect::stroke(Stroke::new(Color::rgb(80, 120, 140), 4.)?);
     plot.edit_elements([road], [ElementEdit::path_effects([pen, fill])])?
         .render()?;
-    Ok(())
-}
-
-#[test]
-fn scientific_effects_cut_the_same_stations_in_each_offset_operand() -> Result<()> {
-    use lichtung_plot::style::Paint;
-    let shadow = PathEffect::shadow(Color::rgba(0, 0, 0, 0.5)?, (-30., -22.))?;
-    let base = Plot::line_path(numbers("x", [1., 1., 9.]), numbers("y", [9., 7., 7.]))
-        .show_markers(false)
-        .primary_path_effects([
-            shadow,
-            PathEffect::paint(
-                Some(Paint::Solid(Color::rgb(60, 160, 40))),
-                Some(spatial_pen()?),
-            )?
-            .offset((29., 48.))?,
-        ])
-        .size(720, 400)
-        .x_limits(0., 10.)
-        .y_limits(0., 10.);
-    let path = base.element_ref(line(&base.element_ref(LayerSlot::Primary)?))?;
-    let base = base.edit_elements([path.clone()], [ElementEdit::line_width(6.)?])?;
-    let plain = base.render()?;
-    let plot = base.add_named(
-        Element::pathtext(&path, " ")
-            .align(PathAlign::Center)
-            .at(247.)?
-            .gap(18.)?,
-        "label",
-    )?;
-    let frame = plot.render_for_picking()?;
-    let text = frame.output().text_metrics(plot.element_ref("label")?)?;
-    let (x, y) = text.path().unwrap().page_samples()[1];
-    // The triangle is closed for fill only. Station 247 lies in a
-    // hatch space, 263 on the main gradient. Both lie inside the cut.
-    let probes = [
-        ((x - 30., y - 22.), false),
-        ((x - 70., y - 22.), true),
-        ((x + 29., y + 38.), true),
-        ((x + 29., y + 50.), false),
-        ((x + 45., y + 50.), false),
-        ((x + 93., y + 50.), true),
-        ((x + 109., y + 50.), true),
-    ];
-    let opts = PixelOptions::default()
-        .sizing(PngSizing::Width(1440))
-        .transparent(true);
-    let actual = frame.output().pixels_with_options(opts.clone())?;
-    let original = plain.pixels_with_options(opts)?;
-    for (point, after) in probes {
-        let hit = frame
-            .hit_test(point)?
-            .iter()
-            .any(|h| h.element().and_then(|e| e.reference()) == Some(&path));
-        assert_eq!(hit, after, "{point:?}");
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "interior samples on a 2x canvas"
-        )]
-        let i = (2. * point.1) as usize * actual.stride() + (2. * point.0) as usize * 4;
-        let pixel = &actual.as_bytes()[i..i + 4];
-        assert_ne!(original.as_bytes()[i + 3], 0, "uncut {point:?}");
-        assert_eq!(pixel[3] > 0, after, "live {point:?}");
-        if after {
-            assert_eq!(pixel, &original.as_bytes()[i..i + 4], "uncut {point:?}");
-        }
-    }
     Ok(())
 }

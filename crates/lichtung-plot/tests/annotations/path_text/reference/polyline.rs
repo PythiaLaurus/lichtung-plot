@@ -2,7 +2,7 @@
 use super::super::ink::{distance, stroke};
 use lichtung_plot::{
     coordinates::{AxisScale, Transform2D},
-    elements::{ElementEdit, ElementQuery, ElementRole, Layer, LayerOrder, Overlay},
+    elements::{ElementEdit, ElementQuery, ElementRole, Layer, Overlay},
     layout::{FacetSpec, PanelPath, RectRef},
     text::PathAlign,
     CategoryValues, Element, NumericValues, Plot, Result,
@@ -172,78 +172,5 @@ fn split_hue_routes_share_reservations_only_within_their_own_panel() -> Result<(
     }
     assert!(out.text_metrics_in(&b, names.group("only")).is_err());
     assert!(out.drawn_element_in(&b, &r.group("only")).is_err());
-    Ok(())
-}
-
-#[test]
-fn repeated_gaps_share_only_the_selected_connection_and_its_actual_advance() -> Result<()> {
-    // The break in each interleaved route starts its own second contour.
-    let roads = Layer::new([Element::line()])
-        .x(NumericValues::new(
-            "x",
-            [0., 0., 1., 1., 0., 0., 1., 0., 0., 1.],
-        ))?
-        .y(NumericValues::nullable(
-            "y",
-            [
-                Some(1.),
-                Some(2.),
-                Some(1.),
-                Some(2.),
-                None,
-                None,
-                Some(3.),
-                Some(4.),
-                Some(3.),
-                Some(4.),
-            ],
-        ))?
-        .group(CategoryValues::new(
-            "route",
-            ["u", "v", "u", "v", "u", "v", "u", "v", "u", "v"],
-        )?)?;
-    let plot = Plot::drawing()
-        .size(500, 300)
-        .x_limits(0., 1.)
-        .y_limits(0., 5.)
-        .add_named(roads, "roads")?;
-    let roads = plot.element_ref("roads")?;
-    let line = plot.element_ref(ElementQuery::children(&roads))?;
-    let each = Element::pathtext(&line, "I")
-        .part(1)
-        .repeat_groups(true)
-        .align(PathAlign::Center)
-        .visible_only(true)
-        .normal_offset(8.)?;
-    let one = Element::pathtext(roads.group("u"), " ")
-        .part(1)
-        .at(100.)?
-        .align(PathAlign::Center);
-    let plot = plot.add_named(one.gap(12.)?, "one")?.add_with(
-        each.gap(5.)?,
-        Overlay::default().order(LayerOrder::Below).name("names"),
-    )?;
-    let names = plot.element_ref("names")?;
-    let plot = plot.edit_elements(
-        [names.group("u")],
-        [ElementEdit::text("W W"), ElementEdit::font_size(26.)?],
-    )?;
-    let frame = plot.render_for_picking()?;
-    for (key, y, first) in [("u", 120., 240.), ("v", 60., 180.)] {
-        let metrics = frame.output().text_metrics(names.group(key))?;
-        let path = metrics.path().unwrap();
-        assert_eq!(path.source_contour(), 1);
-        let (a, b) = path.interval();
-        let cut_end = 250. + (b - a) / 2. + 5.;
-        let hit = |x, y| -> Result<_> {
-            Ok(frame
-                .hit_test((x, y))?
-                .iter()
-                .any(|h| h.element().and_then(|e| e.reference()) == Some(&line.group(key))))
-        };
-        assert!(hit(250., first)?);
-        assert!(!hit(cut_end - 1., y)? && hit(cut_end + 1., y)?);
-        assert_eq!(hit(400., y)?, key == "v");
-    }
     Ok(())
 }

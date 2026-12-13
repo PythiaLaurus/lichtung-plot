@@ -168,6 +168,7 @@ fn path_label_style_keeps_the_receivers_guide_and_member_edits() -> lichtung_plo
     let line = base.element_ref(LayerSlot::Primary)?;
     let target = base.clone().add_named(
         Element::pathtext(&line, Text::new("new").alt_text("local"))
+            .bend(true)
             .repeat_groups(true)
             .gap(4.)?,
         "names",

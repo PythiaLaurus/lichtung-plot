@@ -338,12 +338,13 @@ labels={mode="raw",key_aliases=[{key=7,source_label="First source",label="Only f
 fn path_text_remeasures_the_selected_part_of_the_rebound_layer() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         coordinates::Transform2D,
-        elements::{Layer, PathTextCarrier},
+        elements::{ElementKind, ElementQuery, Layer, PathTextCarrier},
         text::PathStation,
         Element,
     };
     // The original track has no second part. Extraction must not measure it.
     let label = Element::pathtext(PathTextCarrier::LayerXY, "N")
+        .bend(true)
         .transform(Transform2D::figure_px())
         .part(1)
         .at(PathStation::Fraction(0.25))?;
@@ -357,7 +358,13 @@ fn path_text_remeasures_the_selected_part_of_the_rebound_layer() -> lichtung_plo
     else {
         panic!("expected drawing")
     };
-    let metrics = plot.render()?.text_metrics(plot.element_ref("river")?)?;
+    let river = plot.element_ref("river")?;
+    let label = plot.element_ref(ElementQuery::children(&river))?;
+    assert!(matches!(
+        plot.read_element(&label)?.get_element().unwrap().kind(),
+        ElementKind::PathText { guide, .. } if guide.bend
+    ));
+    let metrics = plot.render()?.text_metrics(river)?;
     // A quarter of the new 200 px part, not 0.25 px or a station on the first part.
     assert!((metrics.path().unwrap().interval().0 - 50.).abs() < 1e-7);
     Ok(())

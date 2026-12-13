@@ -182,7 +182,7 @@ primary scientific layer while enabling direct authored layers and editing.
   `remove_elements`), and same-frame hit testing (`render_for_picking` /
   `PickFrame`). Querying or reading declarations never triggers layout or
   user callbacks.
-- A [referenced path label](05_LAYOUT_SYSTEM.md#rigid-path-labels) depends on
+- A [referenced path label](05_LAYOUT_SYSTEM.md#path-labels) depends on
   the carrier leaf's birth identity. Validate attachment and replacement
   before commit. Check the surviving declarations against all identities
   retired by a structural edit, including descendants. Removing the label

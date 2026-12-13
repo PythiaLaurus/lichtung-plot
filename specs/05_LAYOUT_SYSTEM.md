@@ -609,7 +609,7 @@ monotone intervals, keeping shared endpoints identical. A small leading
 power coefficient does not justify reducing the curve's degree, and
 the projection tolerance above is not a fill tolerance.
 
-### Rigid Path Labels
+### Path Labels
 
 Python `plot.pathtext(path, text, *, name=..., ...)` returns the same plot.
 Supply an `elements.Path2D` or live `elements.ElementRef` (including a selected
@@ -619,7 +619,9 @@ the explicit carrier `"layer_xy"` selects the enclosing layer's X and Y.
 Supply a string or a complete `Text`, including its `TextLayout` for fitting
 and overflow. Use `align="start" | "center" | "end"` and `at` in CSS pixels
 or as `text.PathFraction(value)`. Other guide keywords use the native field
-names below; `transform` sets the element frame.
+names below; `transform` sets the element frame. Both methods accept
+`bend=True` for continuous bending on any carrier. The default is `False`
+(rigid units). Read the declared value from `get_path_text().bend`.
 
 `name` on the plot method names the added layer. Read its
 `ElementRole.PATH_TEXT` child with `read_element`. The returned `Element`
@@ -783,7 +785,7 @@ leaves a label without its carrier, or filters away its required rows
 in a destination panel, reject the installation. Actual projected segments
 and continuous parts are checked at measurement.
 
-[Full recipes](09_DATA_ADAPTERS.md#rigid-path-labels) retain explicit
+[Full recipes](09_DATA_ADAPTERS.md#path-labels) retain explicit
 paths, independent layer coordinates and same-Plot dependencies. Resolve
 references to the actual leaves of the rebuilt Plot before restoring
 member edits. [Style](09_DATA_ADAPTERS.md#native-element-text-and-local-text-edits)
@@ -1483,7 +1485,7 @@ reaching the center of curvature.
 Ordinary visual clips apply to the frozen fills. Rendering, picking, page
 ink, collision bounds, outline extraction and replay share those fills.
 Selectable SVG rejects continuously bent outlines at publication; the same
-output supports outlined SVG and PNG. Recipe capture rejects `bend=true`.
+output supports outlined SVG and PNG.
 
 `TextLineMetrics::path()` returns `text::PathTextMetrics` for a placed path
 line. `TextMetrics::path()` is a shorthand only for exactly one line;

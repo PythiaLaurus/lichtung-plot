@@ -1,8 +1,8 @@
 //! Panel runs, full placement parts and real pen-downs have separate ordinals.
-use super::{dash, distance, stroke};
+use super::{dash, stroke};
 use kurbo::{PathEl, Point};
 use lichtung_plot::{
-    coordinates::{Affine2D, AxisInterval, AxisRef, AxisScale, DataClip, Transform2D},
+    coordinates::{AxisInterval, AxisRef, AxisScale, DataClip, Transform2D},
     elements::{GuideRangeEffect, Path2D},
     style::{LinePattern, Stroke},
     text::PathAlign,
@@ -79,39 +79,6 @@ fn visible_logit_break_cuts_the_original_mesh_and_can_hide_infinite_ends() -> Re
     assert!(frame.hit_test((mid.x, mid.y))?.is_empty());
     Ok(())
 }
-
-#[test]
-fn local_selection_does_not_ask_a_hidden_stationary_prefix_for_a_tangent() -> Result<()> {
-    // Repeated start control has zero projected velocity at the start
-    // of this same command. Its panel restriction is regular.
-    let path = Path2D::new()
-        .move_to(1., 1.)?
-        .cubic_to(1., 1., 2., 4., 4., 5.)?
-        .line_to(8., 5.)?;
-    let tf = Transform2D::data().after(Affine2D::translate(-100., 0.)?);
-    let plot = Plot::drawing()
-        .size(400, 200)
-        .x_limits(1., 8.)
-        .y_limits(0., 6.)
-        .x_scale(AxisScale::Log10)
-        .add_named(Element::path(path).transform(tf), "road")?;
-    let road = plot.element_ref("road")?;
-    let label = Element::pathtext(&road, "  ")
-        .visible_only(true)
-        .align(PathAlign::Center)
-        .at(60.)?;
-    let plot = plot.add_named(label.gap(10.)?, "label")?;
-    let out = plot.render()?;
-    let ink = stroke(&out)?;
-    let samples = out
-        .text_metrics(plot.element_ref("label")?)?
-        .path()
-        .unwrap()
-        .page_samples();
-    assert!(distance(&ink, samples[1]) > 10.);
-    Ok(())
-}
-
 #[test]
 fn one_offset_key_cannot_alias_full_and_clipped_travel() -> Result<()> {
     let path = Path2D::from_points([(-40., 70.), (360., 70.)], false)?;

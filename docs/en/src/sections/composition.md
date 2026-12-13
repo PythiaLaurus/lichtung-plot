@@ -237,7 +237,17 @@ full recipe returns the actual `RecipeFigure` variant.
 `CompositionPlan` additionally retains an ordered sequence of actual
 placements over its own native or fixed base.
 
-For a Rust path label, a full recipe keeps the original `Path2D` or
+By default, path labels rotate rigid units along the path. To curve the
+outlines themselves, use `plot.pathtext(route, "North", bend=True)` or
+`Element.pathtext(route, "North", bend=True)` in Python, or append
+`.bend(true)` to `Element::pathtext(...)` in Rust. In Python, `route` can
+be a `Path2D` or a live `ElementRef`. For an independent table, use
+`plot.pathtext(text="North", data=track, x="east", y="north", bend=True)`.
+Read the setting on the label with `element.get_path_text().bend`.
+Use outlined SVG or PNG for continuously bent text.
+
+A full recipe stores this choice as `guide.bend` (default `false`).
+It keeps the original `Path2D` or
 the independent layer's `x` and `y` selections (`PathTextCarrier::LayerXY`).
 Use `recipe.bindings()` to find the track inputs for `build_with`.
 The next render measures the new path, so a fractional station follows
@@ -252,7 +262,7 @@ To reuse the lettering, call `target.apply_style(&full.style()?)?` in Rust
 or `target.apply_style(full.style())` in Python. You can also capture
 Style directly. Match a path label at the same position in the named
 layer and its groups. The target keeps its words, path, direction,
-station, gap and per-group edits. The source path can remain unbound.
+station, bending, gap and per-group edits. The source path can remain unbound.
 An ordinary text element cannot stand in for a path label.
 
 To make a declaration usable without a plotting program, create

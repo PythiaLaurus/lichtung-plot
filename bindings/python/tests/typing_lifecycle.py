@@ -7,7 +7,7 @@ from lichtung_plot import Canvas, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
 from lichtung_plot.coordinates import AxisRef
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
-from lichtung_plot.elements import ElementRef, PathText, PlotTextAnnotation
+from lichtung_plot.elements import ElementRef, Path2D, PathText, PlotTextAnnotation
 from lichtung_plot.formatting import NumericExplanation
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
@@ -87,12 +87,16 @@ def formula_box_contract(asset: ImageAsset) -> None:
 
 
 def path_label_contract(plot: Line, route: ElementRef, text: Text) -> None:
-    assert_type(plot.pathtext(route, text, at=PathFraction(0.5), name="river"), Line)
+    assert_type(plot.pathtext(Path2D.circle(80, 80, 40), text, bend=True), Line)
+    assert_type(plot.pathtext(route, text, at=PathFraction(0.5), bend=True, name="river"), Line)
     track = {"x": [1, 2], "y": [3, 4]}
-    assert_type(plot.pathtext(text=text, data=track, x="x", y="y"), Line)
+    assert_type(plot.pathtext(text=text, data=track, x="x", y="y", bend=True), Line)
     plot.pathtext(route, text, data=track, x="x", y="y")  # type: ignore[call-overload]
-    label = Element.pathtext("layer_xy", text, line_parts=[1, 0])
-    assert_type(label.get_path_text(), PathText | None)
+    label = Element.pathtext("layer_xy", text, bend=True, line_parts=[1, 0]).get_path_text()
+    assert_type(label, PathText | None)
+    if label is not None:
+        assert_type(label.bend, bool)
+        label.bend = False  # type: ignore[misc]
     metrics = plot.render().text_metrics(plot.element_ref("river"))
     assert_type(metrics.path, PathTextMetrics | None)
     path = metrics.lines[0].path

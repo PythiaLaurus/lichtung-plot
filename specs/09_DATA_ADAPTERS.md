@@ -714,7 +714,7 @@ attachment without borrowing the main plot source or drawing a hidden carrier;
 missing columns/indices, invalid shapes and `x`/`y` length mismatches fail at
 binding as `AdapterError`, while missing travel, undefined tangents and
 insufficient capacity remain native projection/layout diagnostics. See
-[the rigid path label contract](05_LAYOUT_SYSTEM.md#rigid-path-labels) and
+[the path label contract](05_LAYOUT_SYSTEM.md#path-labels) and
 [independent `LayerXY` rules](02_RENDERING_CONTRACT.md#paths-layers-and-specialized-inputs).
 
 Python `plot.pathtext(text=label, data=track, x="east", y="north", name="river")`
@@ -1184,7 +1184,7 @@ preparing the source. Each rebuild queries the new output. Existing
 figures and recipes extracted from them retain the installed geometry;
 they never remeasure the text.
 
-#### Rigid Path Labels
+#### Path Labels
 
 In an authored layer or group, `kind="path_text"` requires the same Full
 `text` content as `kind="text"` and one `guide`. For example, these are
@@ -1197,7 +1197,7 @@ name = "river"
 binding = "track"
 x = "east"
 y = "north"
-elements = [{kind="path_text", text={math="Q_i", alt="flow"}, guide={layer_xy=true, align="center", at={fraction=0.4}}}]
+elements = [{kind="path_text", text={math="Q_i", alt="flow"}, guide={layer_xy=true, bend=true, align="center", at={fraction=0.4}}}]
 
 [[plot.added_layers]]
 slot = 1
@@ -1252,8 +1252,11 @@ properties = {text="North"}
 `guide.at` is absent for automatic alignment or contains exactly one
 nonnegative CSS `px` distance or `fraction` in [0, 1]. The guide owns
 `align` (start, center or end), `part`, `continue_parts`, `line_parts`,
-`visible_only`, `reverse`, `normal_offset` and `upright`. Apply the
-[native placement rules](05_LAYOUT_SYSTEM.md#rigid-path-labels), including
+`visible_only`, `reverse`, `normal_offset`, `upright` and `bend`.
+`guide.bend` is an optional boolean (default `false`). Set it to `true`
+to bend outlines continuously on any carrier, including a path resolved
+from a binding or `text_outline` at build time. Apply the
+[native placement rules](05_LAYOUT_SYSTEM.md#path-labels), including
 the conflict between nonempty `line_parts` and a nonzero `part` or
 enabled continuation. For `path` and `layer_xy` the element retains
 its own frame and CSS `offset`.
@@ -1262,8 +1265,9 @@ stations, shaped units or row masks.
 
 Full capture rejects a referenced carrier or LayerXY track filtered
 to a source view when only the old row mask survives. Bind the selected
-track directly instead. Full capture also rejects `bend=true`.
-[Style](#native-element-text-and-local-text-edits) needs no guide geometry.
+track directly instead.
+[Style](#native-element-text-and-local-text-edits) omits the guide and
+preserves the receiving label's `bend` setting.
 
 #### Scientific Configuration
 
