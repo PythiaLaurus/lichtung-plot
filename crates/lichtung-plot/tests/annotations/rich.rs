@@ -245,7 +245,10 @@ fn waterfall_total_style() -> Result<Recipe> {
 
 #[test]
 fn totals_append_one_literal_number_outside_name_style_and_description() -> Result<()> {
-    use lichtung_plot::{formatting::NumericLabels, NumericFormat, TextSyntax};
+    use lichtung_plot::{
+        formatting::{NumericIdentity, NumericLabels, NumericOperand},
+        NumericFormat, TextSyntax,
+    };
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -259,9 +262,25 @@ fn totals_append_one_literal_number_outside_name_style_and_description() -> Resu
     let plot = waterfall()?.total_labels(labels).apply_style(&style)?;
     let calls = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&calls);
-    let format = NumericFormat::default().set_function(move |_| {
+    let format = NumericFormat::default().set_function(move |set| {
         count.fetch_add(1, Ordering::Relaxed);
-        Ok(NumericLabels::new(vec!["$10_0$".into(), "14.00".into()]))
+        let [first, last] = set.values() else {
+            panic!("expected both totals")
+        };
+        let (NumericIdentity::WaterfallBase, NumericOperand::Binary64(base)) =
+            (first.identity(), first.operand())
+        else {
+            panic!("expected base first")
+        };
+        let (NumericIdentity::WaterfallTerminal, NumericOperand::Binary64(terminal)) =
+            (last.identity(), last.operand())
+        else {
+            panic!("expected terminal last")
+        };
+        Ok(NumericLabels::new(vec![
+            format!("${base}_0$"),
+            format!("{terminal:.2}"),
+        ]))
     });
     let plot = plot.total_format(format).x_reversed(true);
     let root = plot.element_ref(ElementQuery::root())?;
