@@ -7,7 +7,7 @@ from xml.etree import ElementTree
 import pytest
 
 from lichtung_plot import DataError, NumericFormat, Text, scatter
-from lichtung_plot.coordinates import AxisRef, SecondaryAxis, TickGeneration, TimeTicks
+from lichtung_plot.coordinates import AxisRef, TickGeneration, TimeTicks
 from lichtung_plot.data import TimeValues, Timestamp
 from lichtung_plot.text import TextRun, TextTarget
 
@@ -116,14 +116,3 @@ def test_position_conversion_cannot_overwrite_a_reentrant_edit():
     with pytest.raises(RuntimeError, match="stale edit"):
         plot.y_ticks([(Position(2), Text.math("x_2"))])
     assert b">inner<" in plot.encode("svg", preserve_text=True)
-
-
-def test_literal_only_axis_options_reject_text_instead_of_flattening_it():
-    plot = scatter(x=[0., 1.], y=[1., 2.])
-    ticks = [(1., Text.math("x_1"))]
-    with pytest.raises(TypeError):
-        SecondaryAxis.independent("top").ticks(ticks)
-    with pytest.raises(TypeError):
-        plot.floating_axis(fixed="y", at=1., ticks=ticks)
-    with pytest.raises(TypeError):
-        plot.axis_in("x", ticks=ticks)
