@@ -1,17 +1,17 @@
 //! Advance a single analyzed paragraph only when the next real carrier
-//! assignment is available. No trial owns a substring or a new bidi paragraph.
+//! assignment is available. Every trial reflows a whole paragraph or view.
 
 mod uniform;
 
 use super::{
-    bound_capacity, scale_design, search, ExactRational, Exhaustion, FitScope, Paragraph, Shared,
-    Stability, TextAppearance, TextFit, TextLayout, TextLinePlan, TextRequestContext,
+    bound_capacity, policy, scale_design, search, ExactRational, Exhaustion, FitScope, Paragraph,
+    Shared, Stability, TextAppearance, TextFit, TextLayout, TextLinePlan, TextRequestContext,
 };
 use crate::layout::text::{
     prepare_line, proposal_prefixes, resolve_line_height, retain_line, BuiltLine, FontScale,
     ResolvedTextPlan, TextLineHeight, TextPlanError, TextPlanInput,
 };
-use crate::text::{TextFailure, TextFitGrouping};
+use crate::text::{TextElision, TextFailure, TextFitGrouping, TextFitPriority};
 use crate::{Error, Result};
 use std::sync::Arc;
 
@@ -22,9 +22,15 @@ pub(crate) struct Flow {
     line_height: f64,
     hide: bool,
     role: Option<crate::theme::TextTheme>,
-    exhausted: bool,
-    capacities: Vec<i64>,
+    parts: Assignments,
     trial: Option<Trial>,
+}
+
+struct Assignments {
+    first: usize,
+    capacities: Vec<i64>,
+    limit: usize,
+    exhausted: bool,
 }
 
 #[derive(Default)]
@@ -42,63 +48,34 @@ struct Resized {
 }
 
 impl Flow {
-    pub(crate) fn new(
+    pub(crate) fn local(
         request: &TextRequestContext<'_, '_>,
         text: &crate::Text,
         appearance: TextAppearance<'_>,
         scope: &FitScope,
         shared: Option<&mut Shared>,
+        first: usize,
+        mut more: impl FnMut() -> Result<Option<f64>>,
     ) -> Result<Self> {
         let layout = appearance.layout.unwrap_or(&TextLayout::EMPTY);
         let fit = layout.get_fit().unwrap_or_else(TextFit::fixed);
         let overflow = layout.get_overflow();
-        if layout
-            .get_bounds()
-            .and_then(|b| b.get_max_lines())
-            .is_some()
-            || layout.get_fit_priority().is_some()
-            || overflow.is_some_and(|o| {
-                !matches!(o.get_failure(), TextFailure::Error | TextFailure::Hide)
-                    || o.get_ellipsis().is_some()
-            })
+        if overflow
+            .is_some_and(|o| !matches!(o.get_failure(), TextFailure::Error | TextFailure::Hide))
         {
-            return Err(Error::Data("pathtext continue_parts requires complete text with Error or Hide overflow, without a line cap or fit priority".into()));
+            return Err(Error::Data(
+                "pathtext continue_parts requires Error or Hide overflow".into(),
+            ));
+        }
+        let uniform = fit.get_grouping() == TextFitGrouping::Uniform;
+        if uniform && policy(layout).is_some() {
+            return Err(Error::Data(
+                "pathtext continue_parts with ellipsis requires Independent fitting".into(),
+            ));
         }
         let preferred = appearance.theme.get_font_size();
         let (minimum, maximum) = fit.bounds(preferred)?;
         let target = preferred.clamp(minimum, maximum);
-        // Only the original analysis is shared. Every member starts from
-        // byte zero, with its own capacity history and selected lines.
-        let analyze = || Self::analyze(request, text, appearance, scope, target);
-        let basis = match shared {
-            Some(shared) => match &mut shared.preferred {
-                Some(plan) => plan.clone(),
-                slot @ None => slot.insert(analyze()?).clone(),
-            },
-            None => analyze()?,
-        };
-        Ok(Self {
-            basis,
-            minimum,
-            maximum,
-            line_height: appearance.theme.get_line_height(),
-            hide: overflow.is_some_and(|o| o.get_failure() == TextFailure::Hide),
-            role: (fit.get_grouping() == TextFitGrouping::Uniform)
-                .then(|| appearance.theme.try_copy())
-                .transpose()?,
-            exhausted: false,
-            capacities: Vec::new(),
-            trial: Some(Trial::default()),
-        })
-    }
-
-    fn analyze(
-        request: &TextRequestContext<'_, '_>,
-        text: &crate::Text,
-        appearance: TextAppearance<'_>,
-        scope: &FitScope,
-        size: f64,
-    ) -> Result<ResolvedTextPlan> {
         let authored = request.authored(text, appearance)?;
         let (bound, display) = authored.bind(request);
         let paragraph = Paragraph {
@@ -107,77 +84,131 @@ impl Flow {
             appearance,
             scope,
         };
-        let direction = appearance
-            .layout
-            .and_then(TextLayout::get_direction)
-            .unwrap_or_default();
-        let plan = paragraph.shape(&paragraph.bound, paragraph.display, direction, size, None)?;
-        if plan.lines.len() != 1 {
-            return Err(Error::Data(
-                "pathtext continue_parts requires one paragraph without mandatory breaks".into(),
-            ));
+        let analyze = || {
+            paragraph.shape(
+                &bound,
+                display,
+                layout.get_direction().unwrap_or_default(),
+                target,
+                None,
+            )
+        };
+        let basis = match shared {
+            Some(shared) => match &mut shared.preferred {
+                Some(plan) => plan.clone(),
+                slot @ None => slot.insert(analyze()?).clone(),
+            },
+            None => analyze()?,
+        };
+        require_paragraph(&basis)?;
+        let limit = super::line_limit(layout).unwrap_or(usize::MAX);
+        let mut flow = Self {
+            basis,
+            minimum,
+            maximum,
+            line_height: appearance.theme.get_line_height(),
+            hide: overflow.is_some_and(|o| o.get_failure() == TextFailure::Hide),
+            role: uniform.then(|| appearance.theme.try_copy()).transpose()?,
+            parts: Assignments {
+                first,
+                capacities: Vec::new(),
+                limit,
+                exhausted: false,
+            },
+            trial: None,
+        };
+        let mut preferred = Trial::default();
+        if let Some(miss) = flow.parts.extend(&flow.basis, &mut preferred, &mut more)? {
+            if limit > 0 {
+                flow.fit(&paragraph, layout, &mut more)?;
+            }
+            if flow.trial.is_none() && !flow.hide {
+                return Err(miss);
+            }
+        } else {
+            flow.trial = Some(preferred);
         }
-        Ok(plan)
+        Ok(flow)
     }
 
-    fn record(&mut self, available: f64) -> Result<i64> {
-        let capacity = bound_capacity(available, i64::MAX)?;
-        if self.minimum < self.maximum || self.role.is_some() {
-            crate::data::source::reserve_source(&mut self.capacities, 1)?;
-            self.capacities.push(capacity);
+    fn fit(
+        &mut self,
+        paragraph: &Paragraph<'_, '_>,
+        layout: &TextLayout,
+        more: &mut impl FnMut() -> Result<Option<f64>>,
+    ) -> Result<()> {
+        let marked = policy(layout);
+        let target = self.basis.style.font_size;
+        let preferred_first = marked.is_some()
+            && layout.get_fit_priority() == Some(TextFitPriority::PreferredSizeFirst);
+        if preferred_first {
+            if let Some(plan) =
+                self.views(paragraph, &Arc::new(Stability::new(target, target)), more)?
+            {
+                self.basis = plan;
+                self.trial = Some(Trial::default());
+                return Ok(());
+            }
         }
-        Ok(capacity)
-    }
-
-    /// Stop the geometry visitor on complete text or a terminal Hide.
-    pub(crate) fn take(&mut self, available: f64) -> Result<bool> {
-        let capacity = self.record(available)?;
-        let trial = self.trial.as_mut().expect("active flow");
-        let advance = self.basis.lines[0].logical_advance_quanta;
-        if trial.start == 0 && advance <= capacity {
-            return Ok(true);
-        }
-        match trial.select(&self.basis, capacity) {
-            Ok(done) => Ok(done),
-            Err(miss @ TextPlanError::Fit(_)) => self.retry(miss.into()),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    // Replay only the capacities, not the carrier. A candidate that still
-    // needs another part suspends the search until that real part arrives.
-    // At end of route every candidate must consume the entire paragraph.
-    fn retry(&mut self, miss: Error) -> Result<bool> {
-        self.trial = None;
         if self.minimum < self.maximum {
-            let selected = search(
+            self.trial = search(
                 self.minimum,
                 self.maximum,
                 &[],
                 Exhaustion::Cells,
                 |trace| {
                     crate::operation::checkpoint()?;
-                    Trial::replay(&self.basis, trace, &self.capacities, self.exhausted)
+                    self.parts.fit(&self.basis, trace, more)
                 },
             )?;
-            if let Some((trial, done)) = selected {
-                self.trial = Some(trial);
-                return Ok(done);
-            }
         }
-        if self.hide {
-            Ok(true)
-        } else {
-            Err(miss)
+        if self.trial.is_some()
+            || marked.is_none()
+            || (preferred_first && self.minimum.to_bits() == self.maximum.to_bits())
+        {
+            return Ok(());
         }
+        if let Some(plan) = search(
+            self.minimum,
+            self.maximum,
+            &[target],
+            Exhaustion::Cells,
+            |trace| self.views(paragraph, trace, more),
+        )? {
+            self.basis = plan;
+            self.trial = Some(Trial::default());
+        }
+        Ok(())
     }
 
-    pub(crate) fn end(&mut self, part: usize) -> Result<()> {
-        self.exhausted = true;
-        self.retry(Error::Render(
-            format!("route exhausted: missing pathtext part {part} for remaining text").into(),
-        ))?;
-        Ok(())
+    fn views(
+        &mut self,
+        paragraph: &Paragraph<'_, '_>,
+        trace: &Arc<Stability>,
+        more: &mut impl FnMut() -> Result<Option<f64>>,
+    ) -> Result<Option<ResolvedTextPlan>> {
+        // Only Middle consults rounded source weights. All other views
+        // depend on source boundaries and the original base direction.
+        let policy = policy(paragraph.appearance.layout.expect("marked layout")).expect("ellipsis");
+        let measured;
+        let basis = if policy.get_position() == TextElision::Middle {
+            measured = paragraph.full(trace.size, Some(trace))?;
+            &measured
+        } else {
+            &self.basis
+        };
+        // Do not certify incidental glyph positions in rejected views.
+        // Replay certifies all reached pen comparisons and constructions
+        // on one shared trace, including views which change the line count.
+        let local = Arc::new(Stability::new(trace.size, trace.size));
+        let selected = paragraph.abbreviate(basis, &local, |plan, _| {
+            require_paragraph(&plan)?;
+            let Some(trial) = self.parts.fit(&plan, trace, more)? else {
+                return Ok(None);
+            };
+            Ok(Some((trial.finish(&plan, self.line_height)?, ())))
+        })?;
+        Ok(selected.map(|(plan, ())| plan))
     }
 
     pub(crate) fn size(&self) -> f64 {
@@ -190,17 +221,111 @@ impl Flow {
     }
 
     pub(crate) fn finish(self) -> Result<Option<ResolvedTextPlan>> {
-        let size = self.size();
-        let Some(trial) = self.trial else {
+        self.trial
+            .map(|trial| trial.finish(&self.basis, self.line_height))
+            .transpose()
+    }
+}
+
+fn require_paragraph(plan: &ResolvedTextPlan) -> Result<()> {
+    if plan.lines.len() != 1 {
+        return Err(Error::Data(
+            "pathtext continue_parts requires one paragraph without mandatory breaks".into(),
+        ));
+    }
+    Ok(())
+}
+
+impl Assignments {
+    fn record(&mut self, available: f64) -> Result<i64> {
+        let capacity = bound_capacity(available, i64::MAX)?;
+        crate::data::source::reserve_source(&mut self.capacities, 1)?;
+        self.capacities.push(capacity);
+        self.exhausted = self.capacities.len() == self.limit;
+        Ok(capacity)
+    }
+
+    fn fit(
+        &mut self,
+        plan: &ResolvedTextPlan,
+        trace: &Arc<Stability>,
+        more: &mut impl FnMut() -> Result<Option<f64>>,
+    ) -> Result<Option<Trial>> {
+        let local = Trial::replay(plan, trace, self)?;
+        self.resume(plan, local, more)
+    }
+
+    fn resume(
+        &mut self,
+        plan: &ResolvedTextPlan,
+        local: Option<(Trial, bool)>,
+        more: &mut impl FnMut() -> Result<Option<f64>>,
+    ) -> Result<Option<Trial>> {
+        let Some((mut trial, done)) = local else {
             return Ok(None);
         };
-        let plan = self.basis;
-        if trial.lines.is_empty() {
-            return Ok(Some(plan.without_analysis()));
+        if !done && self.extend(plan, &mut trial, more)?.is_some() {
+            return Ok(None);
         }
+        Ok(Some(trial))
+    }
+
+    // Both the initial trial and any unfinished replay pull geometry here.
+    // Preserve the spatial diagnostic separately from fatal guide errors.
+    // Even under a zero cap the starting assignment must exist.
+    fn extend(
+        &mut self,
+        plan: &ResolvedTextPlan,
+        trial: &mut Trial,
+        more: &mut impl FnMut() -> Result<Option<f64>>,
+    ) -> Result<Option<Error>> {
+        loop {
+            let part = self.first + self.capacities.len();
+            crate::operation::check()?;
+            let Some(available) = more()? else {
+                self.exhausted = true;
+                return Ok(Some(Error::Render(
+                    format!("route exhausted: missing pathtext part {part} for remaining text")
+                        .into(),
+                )));
+            };
+            if self.limit == 0 {
+                return Ok(Some(Error::Render(
+                    "pathtext cannot fit under a zero line cap".into(),
+                )));
+            }
+            let capacity = self.record(available)?;
+            if trial.start == 0 && plan.lines[0].logical_advance_quanta <= capacity {
+                return Ok(None);
+            }
+            match trial.select(plan, capacity) {
+                Ok(true) => return Ok(None),
+                Ok(false) if self.exhausted => {
+                    return Ok(Some(Error::Render(
+                        format!("pathtext cannot finish within {} lines", self.limit).into(),
+                    )))
+                }
+                Ok(false) => (),
+                Err(miss @ TextPlanError::Fit(_)) => {
+                    return Ok(Some(Error::from(miss).with_prefix(&format!(
+                        "pathtext part {part}, {available} CSS px available"
+                    ))))
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+}
+
+impl Trial {
+    fn finish(self, plan: &ResolvedTextPlan, line_height: f64) -> Result<ResolvedTextPlan> {
+        if self.lines.is_empty() {
+            return Ok(plan.without_analysis());
+        }
+        let size = self.resized.map_or(plan.style.font_size, |r| r.trace.size);
         let analysis = plan.1.as_ref().expect("retained paragraph analysis");
         let style = &plan.style;
-        let line_height = resolve_line_height(TextLineHeight::Multiplier(self.line_height), size)?;
+        let line_height = resolve_line_height(TextLineHeight::Multiplier(line_height), size)?;
         let input = TextPlanInput {
             size_trace: None,
             direction: analysis.direction,
@@ -215,20 +340,15 @@ impl Flow {
             provenance: style.provenance.clone(),
             exact_override: style.exact_override,
         };
-        Ok(Some(
-            analysis
-                .finalize_reflow(input, line_height, trial.lines)?
-                .with_request(plan.request.as_ref()),
-        ))
+        Ok(analysis
+            .finalize_reflow(input, line_height, self.lines)?
+            .with_request(plan.request.as_ref()))
     }
-}
 
-impl Trial {
     fn replay(
         plan: &ResolvedTextPlan,
         trace: &Arc<Stability>,
-        capacities: &[i64],
-        exhausted: bool,
+        parts: &Assignments,
     ) -> Result<Option<(Self, bool)>> {
         let analysis = plan.1.as_ref().expect("retained paragraph analysis");
         let paragraph = &analysis.paragraphs[0];
@@ -239,40 +359,49 @@ impl Trial {
                 .and_then(|s| s.object(o.span.range().start))
                 .is_some_and(|o| !o.fixed_advance())
         });
-        let whole = prepare_line(
-            &analysis.environment,
-            &plan.source,
-            paragraph.span,
-            paragraph.span,
-            original.ending_grapheme_index,
-            FontScale {
-                size: trace.size,
-                factor: None,
-                trace: constructions.then_some(trace),
-            },
-            paragraph
-                .bidi
-                .as_ref()
-                .ok_or_else(|| Error::Render("pathtext requires a nonempty shaped line".into()))?,
-            &paragraph.items,
-            &paragraph.context,
-        )?;
+        // A derived view already has a whole pen at this size. Only a
+        // size change or a construction needing internal rounding evidence
+        // requires us to build that pen again.
+        let rebuilt = if !constructions && plan.style.font_size.to_bits() == trace.size.to_bits() {
+            None
+        } else {
+            Some(prepare_line(
+                &analysis.environment,
+                &plan.source,
+                paragraph.span,
+                paragraph.span,
+                original.ending_grapheme_index,
+                FontScale {
+                    size: trace.size,
+                    factor: None,
+                    trace: constructions.then_some(trace),
+                },
+                paragraph.bidi.as_ref().ok_or_else(|| {
+                    Error::Render("pathtext requires a nonempty shaped line".into())
+                })?,
+                &paragraph.items,
+                &paragraph.context,
+            )?)
+        };
+        let whole = rebuilt.as_ref().map_or(original, |line| &line.plan);
         let mut resized = Resized {
             trace: trace.clone(),
             prefixes: Vec::new(),
             constructions,
-            advance: whole.plan.logical_advance_quanta,
+            advance: whole.logical_advance_quanta,
         };
         let mut trial = Self::default();
-        let first = capacities[0];
-        if resized.measure(&whole.plan, first)? <= first {
-            retain_line(&mut trial.lines, whole)?;
-            trial.resized = Some(resized);
+        let first = parts.capacities[0];
+        if resized.measure(whole, first)? <= first {
+            if let Some(line) = rebuilt {
+                retain_line(&mut trial.lines, line)?;
+                trial.resized = Some(resized);
+            }
             return Ok(Some((trial, true)));
         }
         let wrapping = paragraph.wrapping(&plan.source, original, plan.style.font_size)?;
         resized.prefixes = proposal_prefixes(
-            &whole.plan,
+            whole,
             &wrapping.boundaries,
             FontScale {
                 trace: Some(trace),
@@ -280,7 +409,7 @@ impl Trial {
             },
         )?;
         trial.resized = Some(resized);
-        for &capacity in capacities {
+        for &capacity in &parts.capacities {
             crate::operation::check()?;
             match trial.select(plan, capacity) {
                 Ok(true) => return Ok(Some((trial, true))),
@@ -289,7 +418,7 @@ impl Trial {
                 Err(error) => return Err(error.into()),
             }
         }
-        Ok((!exhausted).then_some((trial, false)))
+        Ok((!parts.exhausted).then_some((trial, false)))
     }
 
     fn select(

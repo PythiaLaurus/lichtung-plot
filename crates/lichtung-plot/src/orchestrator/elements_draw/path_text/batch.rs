@@ -7,7 +7,7 @@ use super::{
     path_fit::{uniform, Line},
     GroupKey, PlacedText, Result,
 };
-use crate::layout::fit::FitScope;
+use crate::layout::{fit::FitScope, ResolvedTextPlan};
 use crate::text::TextRequestContext;
 
 pub(super) struct Placement {
@@ -23,6 +23,14 @@ impl Placement {
             None => error,
         }
     }
+}
+
+fn keep(plan: &ResolvedTextPlan, prior: &[Placement], scope: &FitScope) -> Result<bool> {
+    let earlier = prior
+        .iter()
+        .filter_map(|p| p.placed.as_ref().map(|t| &t.plan));
+    crate::layout::text::visibility::keep_distinct(plan, earlier, scope)
+        .map_err(crate::layout::fit::PlanError::into_error)
 }
 
 pub(super) struct Batch<G> {
@@ -60,11 +68,7 @@ impl<G> Batch<G> {
         scope: &FitScope,
         mut context: C,
         mut next: impl FnMut(&mut C, &mut T, usize) -> Result<Option<super::Assignment>>,
-        mut place: impl FnMut(
-            &mut C,
-            super::Continuation<T>,
-            super::path_fit::Flow,
-        ) -> Result<Option<PlacedText>>,
+        mut place: impl FnMut(&mut C, super::Continuation<T>, ResolvedTextPlan) -> Result<PlacedText>,
     ) -> Result<()> {
         super::path_fit::Flow::uniform(
             &mut members,
@@ -77,9 +81,15 @@ impl<G> Batch<G> {
             |member, e| self.placements[member.slot].locate(e),
         )?;
         for (flow, member) in members {
-            let slot = &mut self.placements[member.slot];
+            let (prior, rest) = self.placements.split_at_mut(member.slot);
+            let slot = &mut rest[0];
             slot.size = flow.size();
-            slot.placed = place(&mut context, member, flow).map_err(|e| slot.locate(e))?;
+            if let Some(plan) = flow.finish().map_err(|e| slot.locate(e))? {
+                if keep(&plan, prior, scope)? {
+                    slot.placed =
+                        Some(place(&mut context, member, plan).map_err(|e| slot.locate(e))?);
+                }
+            }
         }
         Ok(())
     }
@@ -137,12 +147,7 @@ impl<G> Batch<G> {
             let output = &mut rest[0];
             output.size = item.size;
             if let Some(line) = item.line {
-                let earlier = prior
-                    .iter()
-                    .filter_map(|p| p.placed.as_ref().map(|t| &t.plan));
-                if !crate::layout::text::visibility::keep_distinct(&line.plan, earlier, scope)
-                    .map_err(crate::layout::fit::PlanError::into_error)?
-                {
+                if !keep(&line.plan, prior, scope)? {
                     continue;
                 }
                 output.placed =

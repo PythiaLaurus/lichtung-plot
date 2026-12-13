@@ -1,6 +1,6 @@
 //! A common size is a fresh reflow on each actual member. Only the
 //! certificate is shared; a common miss can change at any member's break.
-use super::{search, Arc, Exhaustion, FitScope, Flow, Stability, TextPlanError, Trial};
+use super::{search, Arc, Exhaustion, FitScope, Flow, Stability, Trial};
 use crate::layout::{
     fit::{FitKind, PlanError},
     text::font_fit::{uniform_group, Participant, UniformGroup},
@@ -104,7 +104,7 @@ fn joint<G>(
     // Reject known misses before requesting any new part on another route.
     for &i in &group.indices {
         let flow = &members[i].0;
-        let local = Trial::replay(&flow.basis, trace, &flow.capacities, flow.exhausted)?;
+        let local = Trial::replay(&flow.basis, trace, &flow.parts)?;
         if local.is_none() && !terminal {
             return Ok(None);
         }
@@ -114,24 +114,9 @@ fn joint<G>(
     crate::data::source::reserve_source(&mut selected, trials.len())?;
     for (&i, local) in group.indices.iter().zip(trials) {
         let (flow, geometry) = &mut members[i];
-        let trial = match local {
-            Some((trial, true)) => Some(trial),
-            Some((mut trial, false)) => loop {
-                crate::operation::check()?;
-                let Some(available) = more(geometry)? else {
-                    flow.exhausted = true;
-                    break None;
-                };
-                let capacity = flow.record(available)?;
-                match trial.select(&flow.basis, capacity) {
-                    Ok(true) => break Some(trial),
-                    Ok(false) => (),
-                    Err(TextPlanError::Fit(_)) => break None,
-                    Err(error) => return Err(error.into()),
-                }
-            },
-            None => None,
-        };
+        let trial = flow
+            .parts
+            .resume(&flow.basis, local, &mut || more(geometry))?;
         if trial.is_none() && !terminal {
             return Ok(None);
         }

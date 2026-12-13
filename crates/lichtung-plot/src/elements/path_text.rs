@@ -341,6 +341,15 @@ impl PathText {
     /// single occurrence locally. For [repeated groups](Self::repeat_groups),
     /// reflow each eligible paragraph on its own parts at the common size.
     ///
+    /// With independent [ellipsis](crate::text::TextOverflow::ellipsis),
+    /// try complete text at permitted sizes before reflowing shortened
+    /// views from the starting part. [PreferredSizeFirst](crate::text::TextFitPriority::PreferredSizeFirst)
+    /// tries shortening at the preferred permitted size before shrinking.
+    /// A view can use fewer or more parts. An empty marker must leave
+    /// nonempty text. Both line caps apply to complete and shortened text:
+    /// [ellipsis](crate::text::TextEllipsis::max_lines) defaults to one
+    /// line; set `max_lines(None)` to remove that cap. Zero admits no line.
+    ///
     /// Insufficient travel or running out of parts fails the placement
     /// unless [Hide](crate::text::TextOverflow::hide) is requested. Hide
     /// omits the entire paragraph and all its stroke gaps. A missing first
@@ -348,9 +357,8 @@ impl PathText {
     ///
     /// Apply alignment, station, offset and upright separately per line.
     /// [`Self::reverse`] reverses travel within each part, never part order.
-    /// Requires complete text with Error or Hide. Mandatory breaks,
-    /// line caps, fit priority and separate wrapping
-    /// instructions are unsupported.
+    /// Requires Error or Hide. Uniform fitting with ellipsis, mandatory
+    /// breaks and separate wrapping instructions are unsupported.
     pub fn continue_parts(mut self, enabled: bool) -> Self {
         self.guide.continue_parts = enabled;
         self

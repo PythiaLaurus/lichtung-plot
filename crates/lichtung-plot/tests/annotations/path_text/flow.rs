@@ -659,3 +659,71 @@ fn uniform_continuation_reopens_a_locally_finished_route() -> Result<()> {
     assert!(ink((b - 4., 120.))? && !ink((8., 150.))?);
     Ok(())
 }
+
+#[test]
+fn start_ellipsis_can_unlock_the_next_part_before_shrinking() -> Result<()> {
+    use lichtung_plot::text::{
+        TextElision, TextEllipsis, TextFailure, TextFit, TextFitPriority, TextLayout, TextOverflow,
+    };
+    let style = lichtung_plot::Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone()
+        .font_size(20.)?;
+    let text = |source: &str| Text::new(source).style(style.clone());
+    let width = |s| -> Result<_> { Ok(text(s).measure()?.lines()[0].advance()) };
+    let suffix = "x\u{301}x";
+    let path = Path2D::new()
+        .move_to(-120., 30.)?
+        .line_to(width(".WW ")?, 30.)?
+        .move_to(0., 70.)?
+        .line_to(60., 70.)?;
+    let base = Plot::drawing().size(160, 100).add_named(
+        Element::path(path).transform(Transform2D::figure_px()),
+        "road",
+    )?;
+    let road = base.element_ref("road")?;
+    let stroke = base.element_ref(ElementQuery::children(&road))?;
+    let label = |marker: &str, priority| -> Result<_> {
+        let policy = TextEllipsis::new(TextElision::Start)
+            .marker(marker)
+            .max_lines(None);
+        let layout = TextLayout::default()
+            .fit(TextFit::shrink_to(7.)?)
+            .fit_priority(priority)
+            .overflow(TextOverflow::ellipsis(policy, TextFailure::Error));
+        let source = text(&format!("WWWWWW {suffix}")).layout(layout);
+        base.clone().add_named(
+            Element::pathtext(&road, source)
+                .visible_only(true)
+                .continue_parts(true)
+                .gap(2.)?,
+            "name",
+        )
+    };
+    // Complete text cannot start at 20. A successful shrink must not admit the marker.
+    let full = label("\u{10ffff}", TextFitPriority::ContentFirst)?;
+    assert!(
+        full.render()?
+            .text_metrics(full.element_ref("name")?)?
+            .font_size()
+            < 20.
+    );
+    let plot = label(".", TextFitPriority::PreferredSizeFirst)?;
+    let frame = plot.render_for_picking()?;
+    let m = frame.output().text_metrics(plot.element_ref("name")?)?;
+    assert_eq!(m.font_size().to_bits(), 20_f64.to_bits());
+    assert_eq!(m.line_count(), 2);
+    for (line, word) in m.lines().iter().zip([".WW ", suffix]) {
+        assert_eq!(line.path().unwrap().interval(), (0., width(word)?));
+    }
+    let ink = |x| -> Result<_> {
+        Ok(frame
+            .hit_test((x, 70.))?
+            .iter()
+            .any(|h| h.element().and_then(|e| e.reference()) == Some(&stroke)))
+    };
+    assert!(!ink(width(suffix)? + 1.)? && ink(width(suffix)? + 3.)?);
+    Ok(())
+}

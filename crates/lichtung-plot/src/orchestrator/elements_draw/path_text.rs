@@ -810,8 +810,8 @@ impl Direct {
             scope,
             frame,
             |frame, (resolved, direct), _| direct.next(resolved, frame),
-            |frame, member, flow| {
-                member.finish(flow, |(_, direct), line, window, command| {
+            |frame, member, plan| {
+                member.finish(plan, |(_, direct), line, window, command| {
                     let part = &direct.parts[line.index];
                     line.freeze(window, guide, part, frame.figure_height, command)
                 })
@@ -851,10 +851,15 @@ fn continue_parts(
     let (flow, member) = Continuation::local(label, 0, direct, guide, |direct, _| {
         direct.next(resolved, frame)
     })?;
-    member.finish(flow, |direct, line, window, command| {
-        let part = &direct.parts[line.index];
-        line.freeze(window, guide, part, frame.figure_height, command)
-    })
+    let Some(plan) = flow.finish()? else {
+        return Ok(None);
+    };
+    member
+        .finish(plan, |direct, line, window, command| {
+            let part = &direct.parts[line.index];
+            line.freeze(window, guide, part, frame.figure_height, command)
+        })
+        .map(Some)
 }
 
 type CommandPivot = Option<(PlannedTextPlacement, kurbo::Vec2)>;
@@ -875,33 +880,20 @@ impl<G> Continuation<G> {
         guide: &PathTextGuide,
         mut next: impl FnMut(&mut G, usize) -> Result<Option<Assignment>>,
     ) -> Result<(path_fit::Flow, Self)> {
-        let mut flow = path_fit::Flow::new(
-            label.request,
-            label.text,
-            label.appearance,
-            label.scope,
-            label.shared,
-        )?;
         let mut member = Self {
             slot,
             geometry,
             windows: Vec::new(),
         };
-        loop {
-            let Some(available) = member.more(guide, &mut next)? else {
-                flow.end(guide.part + member.windows.len())?;
-                break;
-            };
-            let (ordinal, contour, _) = member.windows.last().expect("measured part");
-            if flow.take(available).map_err(|e| {
-                let location = format!(
-                    "pathtext part {ordinal}, source contour {contour}, {available} CSS px available"
-                );
-                e.with_prefix(&location)
-            })? {
-                break;
-            }
-        }
+        let flow = path_fit::Flow::local(
+            label.request,
+            label.text,
+            label.appearance,
+            label.scope,
+            label.shared,
+            guide.part,
+            || member.more(guide, &mut next),
+        )?;
         Ok((flow, member))
     }
 
@@ -925,17 +917,14 @@ impl<G> Continuation<G> {
 
     fn finish(
         mut self,
-        flow: path_fit::Flow,
+        plan: crate::layout::ResolvedTextPlan,
         mut place: impl FnMut(
             &mut G,
             LinePlacement<'_>,
             baseline::Window,
             &mut CommandPivot,
         ) -> Result<PathPlan>,
-    ) -> Result<Option<PlacedText>> {
-        let Some(plan) = flow.finish()? else {
-            return Ok(None);
-        };
+    ) -> Result<PlacedText> {
         let mut paths = Vec::new();
         crate::data::source::reserve_source(&mut paths, plan.lines.len())?;
         let mut command = None;
@@ -956,10 +945,10 @@ impl<G> Continuation<G> {
             };
             paths.push(place(&mut self.geometry, line, window, &mut command).map_err(context)?);
         }
-        Ok(Some(PlacedText {
+        Ok(PlacedText {
             placement: command.expect("one or more path lines").0,
             plan: plan.on_paths(paths),
-        }))
+        })
     }
 }
 

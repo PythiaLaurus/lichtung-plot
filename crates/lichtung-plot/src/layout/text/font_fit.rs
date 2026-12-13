@@ -1157,15 +1157,20 @@ pub(crate) fn hard_height(
     Ok((pixels(height), size))
 }
 
+fn line_limit(request: &crate::text::TextLayout) -> Option<usize> {
+    let block = request
+        .get_bounds()
+        .and_then(|bounds| bounds.get_max_lines());
+    let marked = request
+        .get_overflow()
+        .and_then(TextOverflow::get_ellipsis)
+        .and_then(crate::text::TextEllipsis::get_max_lines);
+    block.into_iter().chain(marked).min()
+}
+
 pub(super) fn complete_request(request: &crate::text::TextLayout) -> crate::text::TextLayout {
     let mut complete = request.clone().overflow(TextOverflow::complete());
-    if let Some(lines) = request
-        .instructions()
-        .overflow
-        .as_ref()
-        .and_then(|overflow| overflow.ellipsis.as_ref())
-        .and_then(|ellipsis| ellipsis.lines)
-    {
+    if let Some(lines) = line_limit(request) {
         let bounds = complete
             .instructions()
             .bounds
@@ -1175,7 +1180,7 @@ pub(super) fn complete_request(request: &crate::text::TextLayout) -> crate::text
                 lines: None,
             });
         complete.edit_instructions().bounds = Some(crate::text::TextBounds {
-            lines: Some(bounds.lines.map_or(lines, |value| value.min(lines))),
+            lines: Some(lines),
             ..bounds
         });
     }

@@ -478,11 +478,11 @@ impl Measurements<'_> {
                     .expect("gap route")
                     .assignment(guide, ordinal, key, metrics)
             },
-            |(routes, metrics), member, flow| {
+            |(routes, metrics), member, plan| {
                 let route = routes.get_mut(&member.geometry).expect("gap route");
                 route.finish_paragraph(
                     member,
-                    flow,
+                    plan,
                     guide,
                     &mut metrics.parallels,
                     metrics.frame.figure_height,
@@ -721,13 +721,13 @@ impl<'a> Route<'a> {
     fn finish_paragraph(
         &mut self,
         member: Continuation<Key>,
-        flow: super::path_fit::Flow,
+        plan: crate::layout::ResolvedTextPlan,
         guide: &PathTextGuide,
         parallels: &mut Parallels,
         height: f64,
         visible: bool,
-    ) -> Result<Option<PlacedText>> {
-        member.finish(flow, |key, line, window, command| {
+    ) -> Result<PlacedText> {
+        member.finish(plan, |key, line, window, command| {
             let travel = self.travel(guide, line.ordinal, key, parallels)?;
             let painted = visible && has_paint(line.plan, line.index);
             let path = line.freeze(window, guide, travel.baseline(), height, command)?;

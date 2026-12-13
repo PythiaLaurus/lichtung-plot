@@ -6,8 +6,8 @@ pub(crate) mod uniform;
 pub(crate) use flow::Flow;
 
 use super::{
-    metric_ceiling, pixels, search, stability::Stability, Affine, ExactRational, Exhaustion,
-    PhysicalTextAlignment,
+    line_limit, metric_ceiling, pixels, search, stability::Stability, Affine, ExactRational,
+    Exhaustion, PhysicalTextAlignment,
 };
 use crate::layout::{
     fit::{FitKind, FitOutcome, FitScope, PlanError},
@@ -96,13 +96,42 @@ impl Paragraph<'_, '_> {
             .map(|plan| plan.without_analysis())
     }
 
+    // Single pens and continued paragraphs use exactly the same views.
+    // A failed literal view must not enter the ordinary query cache.
+    fn abbreviate<T>(
+        &self,
+        basis: &ResolvedTextPlan,
+        trace: &Arc<Stability>,
+        mut measure: impl FnMut(
+            ResolvedTextPlan,
+            &TextRequestContext<'_, '_>,
+        ) -> Result<Option<(ResolvedTextPlan, T)>>,
+    ) -> Result<Option<(ResolvedTextPlan, T)>> {
+        let layout = self.appearance.layout.expect("marked request");
+        ellipsis::abbreviate(
+            &self.bound,
+            self.display,
+            layout,
+            basis,
+            policy(layout).expect("ellipsis"),
+            |candidate, view, direction| {
+                // An empty marker can retain real text but cannot create
+                // an empty path placement or reserve a padded gap.
+                if view.chars().all(ellipsis::bidi_control) {
+                    return Ok(None);
+                }
+                let plan = self.shape(candidate, view, direction, trace.size, Some(trace))?;
+                measure(plan, candidate)
+            },
+        )
+    }
+
     /// The original pen has already failed. Keep the original admission,
     /// base direction, inline styles and synthetic fragment map together.
     fn views(&self, basis: &Line, trace: Option<&Arc<Stability>>, floor: bool) -> Result<Views> {
         let layout = self.appearance.layout.expect("marked request");
         let policy = policy(layout).expect("ellipsis");
         let size = basis.plan.style.font_size;
-        // A failed literal view must not enter the ordinary query cache.
         let local;
         let trace = if let Some(trace) = trace {
             trace
@@ -112,32 +141,18 @@ impl Paragraph<'_, '_> {
         };
         // Middle can retain a different pair of endpoints at another size.
         let mut exhausted = floor && policy.position != TextElision::Middle;
-        let selected = ellipsis::abbreviate(
-            &self.bound,
-            self.display,
-            layout,
-            &basis.plan,
-            policy,
-            |candidate, view, direction| {
-                // An empty marker may leave real text, but an empty pen
-                // cannot own a path placement or reserve a padded gap.
-                if view.chars().all(ellipsis::bidi_control) {
-                    return Ok(None);
-                }
-                let plan = self
-                    .shape(candidate, view, direction, size, Some(trace))?
-                    .without_analysis();
-                let units = PathUnits::new(&plan)?;
-                let pen = &plan.lines[0];
-                if pen.logical_advance_quanta <= basis.capacity {
-                    return Ok(Some((plan, units)));
-                }
-                if exhausted && matches!(evidence(pen, candidate)?, Evidence::General) {
-                    exhausted = false;
-                }
-                Ok(None)
-            },
-        )?;
+        let selected = self.abbreviate(&basis.plan, trace, |plan, candidate| {
+            let plan = plan.without_analysis();
+            let units = PathUnits::new(&plan)?;
+            let pen = &plan.lines[0];
+            if pen.logical_advance_quanta <= basis.capacity {
+                return Ok(Some((plan, units)));
+            }
+            if exhausted && matches!(evidence(pen, candidate)?, Evidence::General) {
+                exhausted = false;
+            }
+            Ok(None)
+        })?;
         Ok(Views {
             selected: selected.map(|(plan, units)| Line {
                 plan,
@@ -262,8 +277,7 @@ pub(crate) fn measure(
     let mut local = Shared::default();
     let shared = shared.unwrap_or(&mut local);
     let key = available.to_bits();
-    let no_lines = layout.get_bounds().and_then(|b| b.get_max_lines()) == Some(0)
-        || policy(layout).and_then(TextEllipsis::get_max_lines) == Some(0);
+    let no_lines = line_limit(layout) == Some(0);
     if let Some(natural) = &shared.preferred {
         if !no_lines && natural.lines[0].logical_advance_quanta <= capacity {
             return Ok(FitOutcome::Measured(Line::new(natural.clone(), capacity)?));

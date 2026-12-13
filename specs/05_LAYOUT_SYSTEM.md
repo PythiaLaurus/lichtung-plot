@@ -971,11 +971,11 @@ and stops when its text ends. Members can have different
 sizes, line counts and stroke reservations. Spare travel in another
 group cannot complete an exhausted route.
 
-Continuation requires one complete paragraph with Independent or Uniform
-fitting and Error or Hide overflow. Reject mandatory breaks,
-abbreviation, other terminal actions, line caps, fit priority and
-separate block wrapping instructions. Use the shared paragraph analysis
-and legal grapheme-aligned break opportunities.
+Continuation requires one paragraph with Error or Hide overflow. Complete
+text supports Independent or Uniform fitting; explicit ellipsis requires
+Independent fitting, including on repeated labels. Reject mandatory breaks,
+other terminal actions and separate block wrapping instructions. Use the
+shared paragraph analysis and legal grapheme-aligned break opportunities.
 Use the same prefix proposal, contextual trial, retreat and extension
 rules as rectangular reflow, but test each trial's **rounded logical
 advance** against that part's available travel rounded down to quanta.
@@ -994,10 +994,26 @@ for affine pens the exact comparisons of proposal and rounded contextual
 advance with their assigned capacity suffice. Track internal metric
 roundings for size-dependent constructions.
 
-If no permitted size can place the first legal span on each reached part
-and finish the source, fail or Hide the entire member. This includes
-running out of parts after a real start. A missing starting part, an
-undefined tangent or any other guide error remains fatal.
+For continuation, intersect the `TextBounds` and `TextEllipsis` line caps
+for **both** complete and abbreviated trials. The ellipsis cap defaults to
+one; `max_lines(None)` removes only that cap. Stop before requesting a part
+beyond the limit. Zero admits no view and does not require marker admission;
+still validate the original paragraph and starting assignment.
+
+With ellipsis, follow the priority order below. At each marked size visit
+the same grapheme views as single-part placement, with the original inline
+tree, paragraph direction, controls and marker mapping. Reflow each view
+from the starting part using its own legal breaks; neither total travel nor
+the last complete trial's lines bound the retained text. Certify all reached
+views together, including the source weights used for Middle. A view may
+need a previously unreached part or finish earlier. Only its selected lines
+own placements and gaps. An empty marker may retain a nonempty view, but
+empty or bidi-control-only views cannot place a line.
+
+If no permitted size and display can place the first legal span on each
+reached part and finish the paragraph, fail or Hide the entire member.
+This includes running out of parts after a real start. A missing starting
+part, an undefined tangent or any other guide error remains fatal.
 
 For each line traverse the selected visual bidi runs
 and inline boxes in pen order. Retain glyph clusters (including ligatures
@@ -1018,9 +1034,10 @@ the original prepared fonts and inline tree. Fixed px runs and graphic
 advances keep their sizes; never scale a finished line or trim glyphs to fit.
 Size trials do not project the guide or solve stations again.
 
-Explicit `TextOverflow::ellipsis` uses the ordinary grapheme views, including
-the original paragraph direction, retained controls, inline pieces and
-synthetic marker map. Validate the original single pen first. Admit a
+For single-part placement, `TextOverflow::ellipsis` uses the ordinary
+grapheme views, including the original paragraph direction, retained
+controls, inline pieces and synthetic marker map. Validate the original
+single pen first. Admit a
 marker only when reached. Reshape each view at the trial size and compare
 its entire advance, including spaces and marker, with this same assignment.
 An empty marker can leave a nonempty pen; an empty display cannot be placed.
@@ -1074,7 +1091,7 @@ Invalid stations, a missing starting part, unbounded parts and errors in
 projection, fonts, shaping or placement remain fatal. Reject forced lines,
 negative unit advances, Visible, wrapping and conflicting block layout.
 
-On a real travel miss, `TextOverflow::clip()` and terminal
+On a real single-part travel miss, `TextOverflow::clip()` and terminal
 `TextFailure::Clip` after explicit ellipsis keep the **complete original
 pen** at the permitted floor (the fixed size without fitting). A local
 Clip participates in Uniform but does not count as a fitting trial.
