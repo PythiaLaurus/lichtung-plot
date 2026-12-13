@@ -1724,6 +1724,7 @@ fn prepare_standalone_authored_layer(
                         &ops,
                         &[],
                         frame.figure_height,
+                        None,
                     )
                     .is_none()
                     {
@@ -1742,6 +1743,7 @@ fn prepare_standalone_authored_layer(
                         &ops,
                         &[],
                         frame.figure_height,
+                        None,
                     ) else {
                         return Ok(FixedSource::Empty);
                     };
@@ -2477,6 +2479,7 @@ fn emit_element_captured(
                 &ops[op_start..],
                 &next_clip_rects,
                 root_h,
+                None,
             );
             let child_blend = child.blend.unwrap_or(BlendMode::Normal);
             child_spans.push((span_start..span_end, child_ink, child_blend));
@@ -2538,8 +2541,6 @@ fn emit_element_captured(
             let clean_group_ops = strip_pick_ops(&ops[group_start..], capturing_picks);
             let group_ops =
                 crate::elements::drawn::wrap_with_scopes(ancestor_scopes, &clean_group_ops);
-            let group_ink =
-                crate::elements::drawn::compute_clipped_ink_bounds(&group_ops, &[], root_h);
             drawn_entries.push(crate::elements::drawn::DrawnEntry::owned(
                 group_ref,
                 group_name,
@@ -2547,9 +2548,7 @@ fn emit_element_captured(
                 layer.y_axis.clone().or_else(|| layer.x_axis.clone()),
                 el_path.to_vec(),
                 group_ops,
-                group_ink,
                 root_h,
-                None,
             ));
             drawn_entries.extend(child_drawn);
         }
@@ -2649,9 +2648,7 @@ fn emit_element_captured(
                 layer_axis,
                 el_path.to_vec(),
                 el_ops,
-                None,
                 root_h,
-                None,
             ));
         } else {
             let base_u32 = u32::try_from(inner_start)

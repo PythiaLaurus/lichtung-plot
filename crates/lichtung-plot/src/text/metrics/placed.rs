@@ -3,8 +3,12 @@
 
 use super::{px, TextMetrics};
 use crate::elements::drawn_store::ScopeKind;
+use crate::font::canonical::FrozenFontRegistry;
 use crate::layout::{InkExtent, Rect};
-use crate::render::ink::{geometry, Precision};
+use crate::render::ink::{
+    geometry::{self, ClipPath},
+    Precision,
+};
 use crate::render::primitives::CanonicalPlannedText;
 use crate::scene::RenderedScene;
 use crate::{Error, Result};
@@ -21,27 +25,74 @@ impl TextMetrics {
         let mut metrics = Self::from_content(&text.text)?;
         metrics.path = path_metrics(command, offset);
         let viewport = scene.viewport()?;
-        let mut clip = if text.suppressed {
-            None
-        } else if let Some(local) = text.clip {
-            viewport.intersection(Rect::from_canonical(local)?)
-        } else {
-            Some(viewport)
-        };
+        let mut clip = Some(viewport);
         let fonts = command
             .retained_fonts()
             .cloned()
             .or_else(|| scene.native_frozen_fonts());
-        let mut ink = PageInk::default();
-        ink.apply_scopes(scopes, viewport.height(), &mut clip)?;
-        for ((local, line), placed) in metrics
-            .lines
-            .iter_mut()
-            .zip(&text.text.lines)
-            .zip(&text.lines)
-        {
+        let paths = PageInk::clip_scopes(scopes, viewport.height(), &mut clip)?;
+        let ink = PageInk::measure(command, fonts.as_deref(), clip, &paths)?;
+        for (local, placed) in metrics.lines.iter_mut().zip(&text.lines) {
+            place_logical(
+                local,
+                &mut metrics.page_logical,
+                text,
+                placed.origin.value(),
+                offset,
+            )?;
+        }
+        let shift = |r: Rect| {
+            Rect::new(
+                r.left() + offset.0,
+                r.top() + offset.1,
+                r.width(),
+                r.height(),
+            )
+        };
+        metrics.page_logical = metrics.page_logical.map(shift).transpose()?;
+        metrics.page_ink = ink.full.map(shift).transpose()?;
+        metrics.visible = ink.visible.map(shift).transpose()?;
+        Ok(metrics)
+    }
+
+    // Frozen extraction has the final command and the effective clip,
+    // but does not need logical lines, metrics or another placement.
+    pub(crate) fn clipped_ink(
+        command: &CanonicalPlannedText,
+        fonts: Option<&FrozenFontRegistry>,
+        clip: Rect,
+        paths: &[ClipPath],
+    ) -> Result<Option<Rect>> {
+        Ok(PageInk::measure(command, fonts, Some(clip), paths)?.visible)
+    }
+}
+
+struct PageInk<'a> {
+    paths: &'a [ClipPath],
+    full: Option<Rect>,
+    visible: Option<Rect>,
+}
+
+impl<'a> PageInk<'a> {
+    fn measure(
+        command: &CanonicalPlannedText,
+        fonts: Option<&FrozenFontRegistry>,
+        mut clip: Option<Rect>,
+        paths: &'a [ClipPath],
+    ) -> Result<Self> {
+        let mut ink = Self {
+            paths,
+            full: None,
+            visible: None,
+        };
+        let text = &command.0;
+        if text.suppressed {
+            clip = None;
+        } else if let (Some(region), Some(local)) = (clip, text.clip) {
+            clip = region.intersection(Rect::from_canonical(local)?);
+        }
+        for (line, placed) in text.text.lines.iter().zip(&text.lines) {
             let origin = placed.origin.value();
-            place_logical(local, &mut metrics.page_logical, text, origin, offset)?;
             ink.images(&placed.images, text, clip)?;
             ink.rules(&placed.rules, text, clip)?;
             for placed_run in &placed.runs {
@@ -68,8 +119,8 @@ impl TextMetrics {
                         px(edges.right) - px(edges.left),
                         px(edges.top) - px(edges.bottom),
                     )?;
-                    ink.add(project(rect, rotation)?, clip, |clip| {
-                        let fonts = fonts.as_deref().ok_or_else(|| {
+                    ink.add(project(rect, rotation)?, clip, |clip, boundary| {
+                        let fonts = fonts.ok_or_else(|| {
                             Error::Render("missing frozen fonts for clipped text".into())
                         })?;
                         let scale = placed_run.font_size / f64::from(run.units_per_em);
@@ -79,28 +130,12 @@ impl TextMetrics {
                         if path.elements().is_empty() {
                             return Ok(InkExtent::Empty);
                         }
-                        geometry::filled_path(
-                            &path,
-                            geometry::FillRule::NonZero,
-                            clip,
-                            Precision::OutwardQuantum,
-                        )
+                        clipped_fill(&path, clip, boundary)
                     })?;
                 }
             }
         }
-        let shift = |r: Rect| {
-            Rect::new(
-                r.left() + offset.0,
-                r.top() + offset.1,
-                r.width(),
-                r.height(),
-            )
-        };
-        metrics.page_logical = metrics.page_logical.map(shift).transpose()?;
-        metrics.page_ink = ink.full.map(shift).transpose()?;
-        metrics.visible = ink.visible.map(shift).transpose()?;
-        Ok(metrics)
+        Ok(ink)
     }
 }
 
@@ -160,14 +195,7 @@ fn include(bounds: &mut Option<Rect>, rect: Rect) {
     *bounds = Some(bounds.map_or(rect, |prior| prior.union(rect)));
 }
 
-#[derive(Default)]
-struct PageInk {
-    paths: Vec<(BezPath, geometry::FillRule)>,
-    full: Option<Rect>,
-    visible: Option<Rect>,
-}
-
-impl PageInk {
+impl PageInk<'_> {
     fn rules(
         &mut self,
         rules: &[crate::render::primitives::CanonicalRule],
@@ -183,7 +211,10 @@ impl PageInk {
                 RuleGeometry::Rectangle { bounds, unit } => {
                     let rotation = text.transform(unit);
                     let rect = Rect::from_canonical(bounds)?;
-                    self.add(project(rect, rotation)?, clip, |clip| {
+                    self.add(project(rect, rotation)?, clip, |clip, boundary| {
+                        if boundary.is_some() {
+                            return clipped_fill(&rule.path(text), clip, boundary);
+                        }
                         geometry::rectangle(rect, rotation, clip)
                     })?;
                 }
@@ -191,13 +222,8 @@ impl PageInk {
                     let path = rule.path(text);
                     let b = path.bounding_box();
                     let bounds = Rect::new(b.x0, b.y0, b.width(), b.height())?;
-                    self.add(bounds, clip, |clip| {
-                        geometry::filled_path(
-                            &path,
-                            geometry::FillRule::NonZero,
-                            clip,
-                            Precision::OutwardQuantum,
-                        )
+                    self.add(bounds, clip, |clip, boundary| {
+                        clipped_fill(&path, clip, boundary)
                     })?;
                 }
             }
@@ -215,7 +241,10 @@ impl PageInk {
             if let Some(support) = image.support {
                 let rotation = text.transform(image.unit);
                 let bounds = project(Rect::from_canonical(support)?, rotation)?;
-                self.add(bounds, clip, |clip| {
+                self.add(bounds, clip, |clip, boundary| {
+                    if boundary.is_some() {
+                        return Ok(InkExtent::Unknown);
+                    }
                     let viewport = Rect::from_canonical(image.viewport)?;
                     let transform = rotation * Affine::translate((viewport.left(), viewport.top()));
                     image.graphic.content.projected_ink(transform, clip)
@@ -225,13 +254,13 @@ impl PageInk {
         Ok(())
     }
 
-    fn apply_scopes(
-        &mut self,
+    fn clip_scopes(
         scopes: &[&ScopeKind],
         height: f64,
         clip: &mut Option<Rect>,
-    ) -> Result<()> {
+    ) -> Result<Vec<ClipPath>> {
         use crate::render::{backend::validate_clip_region, coordinates::CanonicalBox};
+        let mut paths = Vec::new();
         for scope in scopes {
             let Some(region) = *clip else { break };
             let bounds = match scope {
@@ -246,21 +275,15 @@ impl PageInk {
                     continue;
                 }
                 ScopeKind::PathClip { svg_d, fill_rule } => {
-                    let path = BezPath::from_svg(svg_d)
-                        .map_err(|_| Error::Render("invalid native text clip path".into()))?;
-                    let path = geometry::close_for_fill(&path);
-                    let bounds = path.bounding_box();
-                    let rule = match fill_rule {
-                        crate::style::FillRule::NonZero => geometry::FillRule::NonZero,
-                        crate::style::FillRule::EvenOdd => geometry::FillRule::EvenOdd,
-                    };
-                    self.paths.push((path, rule));
-                    Rect::new(bounds.x0, bounds.y0, bounds.width(), bounds.height())?
+                    let path = ClipPath::new(svg_d, *fill_rule)?;
+                    let bounds = path.bounds()?;
+                    paths.push(path);
+                    bounds
                 }
             };
             *clip = region.intersection(bounds);
         }
-        Ok(())
+        Ok(paths)
     }
 
     // Never intersect a union box: the clip may lie in whitespace or
@@ -269,28 +292,33 @@ impl PageInk {
         &mut self,
         bounds: Rect,
         clip: Option<Rect>,
-        clipped: impl FnOnce(Rect) -> Result<InkExtent>,
+        clipped: impl FnOnce(Rect, Option<&ClipPath>) -> Result<InkExtent>,
     ) -> Result<()> {
         include(&mut self.full, bounds);
         let Some(clip) = clip else { return Ok(()) };
         let Some(piece) = clip.intersection(bounds) else {
             return Ok(());
         };
-        for (path, rule) in &self.paths {
-            match geometry::covers_rect(path, *rule, piece)? {
+        let mut boundary = None;
+        let mut multiple = false;
+        for path in self.paths {
+            match geometry::covers_rect(&path.path, path.rule, piece)? {
                 Some(true) => {}
                 Some(false) => return Ok(()),
-                None => {
-                    return Err(Error::Render(
-                        "cannot establish text ink across a nonrectangular clip boundary".into(),
-                    ))
-                }
+                None if boundary.is_none() => boundary = Some(path),
+                None => multiple = true,
             }
         }
-        if clip.contains(bounds) {
+        if multiple {
+            return Err(Error::Render(
+                "cannot establish text ink across intersecting clip boundaries".into(),
+            ));
+        }
+        if boundary.is_none() && clip.contains(bounds) {
             include(&mut self.visible, bounds);
         } else {
-            match clipped(clip)? {
+            let region = if boundary.is_some() { piece } else { clip };
+            match clipped(region, boundary)? {
                 InkExtent::Bounds(rect) => include(&mut self.visible, rect),
                 InkExtent::Empty => {}
                 InkExtent::Unknown => {
@@ -299,5 +327,25 @@ impl PageInk {
             }
         }
         Ok(())
+    }
+}
+
+// When a fill covers the entire candidate region (e.g. a straight
+// underline), its visible ink is exactly the clip fill in that region.
+// Never promote an overlap of two bounding boxes to visible ink.
+fn clipped_fill(path: &BezPath, clip: Rect, boundary: Option<&ClipPath>) -> Result<InkExtent> {
+    use geometry::FillRule::NonZero;
+    let Some(boundary) = boundary else {
+        return geometry::filled_path(path, NonZero, clip, Precision::OutwardQuantum);
+    };
+    match geometry::covers_rect(path, NonZero, clip)? {
+        Some(true) => geometry::filled_path(
+            &boundary.path,
+            boundary.rule,
+            clip,
+            Precision::OutwardQuantum,
+        ),
+        Some(false) => Ok(InkExtent::Empty),
+        None => Ok(InkExtent::Unknown),
     }
 }

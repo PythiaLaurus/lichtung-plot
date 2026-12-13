@@ -993,6 +993,14 @@ at each end are CSS distances along the actual label baseline `Q`.
 Apply `reverse` before the left normal offset as above. Upright reading
 does not change the reservation.
 
+Apply the label's effective visual clips **after** placement. A partial
+or empty intersection changes only visible ink. Keep the complete
+advance and padding, the selected part, stations and pre-clip metrics,
+including for each edited group occurrence. A fully clipped placement
+is not hidden. Explicit hiding or zero effective opacity releases its
+reservation. Only `visible_only(true)` requests the panel-rectangle
+selection below; a visual clip never selects a baseline.
+
 Require a live reference to `Element::path`, a native polyline, a scientific
 Line or LinePath, or one independent segment, directed arc or curvature
 connector. Use ordinary record selection for single declarations,
@@ -1128,8 +1136,7 @@ contours and panel selections. Native dash measurement can place a
 station differently on the curve; it cannot
 change the placement, metrics or reservation. Reject explicit guides,
 other carrier kinds, unbounded centreline callbacks, repetition outside
-grouped polylines and scientific lines, custom path clips on the label
-branch and unsupported paint combinations.
+grouped polylines and scientific lines, and unsupported paint combinations.
 
 ### Inline Mathematics And Paired Scripts
 

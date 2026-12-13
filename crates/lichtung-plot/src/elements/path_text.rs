@@ -161,6 +161,8 @@ impl PathText {
     /// Interrupt the referenced stroke over the placed advance (including
     /// whitespace), with `padding` extra CSS pixels at both ends. Zero
     /// clears exactly the advance. The default leaves the stroke intact.
+    /// Clips on this label or its ancestors affect only its ink. Even a
+    /// fully clipped label reserves its complete advance and padding.
     ///
     /// For native ink, reference a path, polyline, segment, arc or curve
     /// with a base or effect stroke. Keep original caps, joins and miter

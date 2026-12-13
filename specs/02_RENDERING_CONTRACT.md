@@ -784,6 +784,13 @@ picking. Even a fully reserved arm keeps its original arrow. On a Data
 connector use the one-sided derivative at the original projected endpoint,
 never a tessellation chord or gap edge.
 
+Emit the placed label under its ordinary clip stack, including edited
+`DataClip::Path` scopes on the leaf, enclosing Groups and layer. Intersect
+them with active outer scopes, preserving each path's fill rule. These
+clips do not transfer to the carrier. Use the same clipped marks for
+SVG, PNG, picking, frozen extraction and placed text metrics. An empty
+intersection leaves a placed command with no visible ink or pick hit.
+
 Use the same effective `PathEffect` list as ordinary drawing. An empty
 list acts as one `Normal`; an explicit list draws only its stated passes.
 Resolve each pass against the **uncut** member. Preserve pass-major

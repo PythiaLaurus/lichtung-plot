@@ -16,6 +16,30 @@ pub(crate) enum FillRule {
     EvenOdd,
 }
 
+pub(crate) struct ClipPath {
+    pub(crate) path: BezPath,
+    pub(crate) rule: FillRule,
+}
+
+impl ClipPath {
+    pub(crate) fn new(svg_d: &str, rule: crate::style::FillRule) -> Result<Self> {
+        let path = BezPath::from_svg(svg_d)
+            .map_err(|_| crate::Error::Render("invalid native clip path".into()))?;
+        Ok(Self {
+            path: close_for_fill(&path),
+            rule: match rule {
+                crate::style::FillRule::NonZero => FillRule::NonZero,
+                crate::style::FillRule::EvenOdd => FillRule::EvenOdd,
+            },
+        })
+    }
+
+    pub(crate) fn bounds(&self) -> Result<Rect> {
+        let b = self.path.bounding_box();
+        Rect::new(b.x0, b.y0, b.width(), b.height())
+    }
+}
+
 impl FillRule {
     fn contains(self, path: &BezPath, point: Point) -> bool {
         let winding = path.winding(point);

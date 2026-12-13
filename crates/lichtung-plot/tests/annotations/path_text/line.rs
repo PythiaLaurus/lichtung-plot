@@ -959,6 +959,7 @@ fn gap_spans_sorted_strokes_with_round_original_ends_and_flat_cuts() -> Result<(
 
 #[test]
 fn line_path_merges_visible_and_full_cuts_on_the_edited_member_only() -> Result<()> {
+    use lichtung_plot::{coordinates::DataClip, elements::Path2D};
     let plot = Plot::line_path_grouped(
         numbers("x", [-1., 0., 0.5, 1., 0.5, 0.9]),
         numbers("y", [0.2, 0.5, 0.2, 0.5, 0.8, 0.8]),
@@ -991,10 +992,17 @@ fn line_path_merges_visible_and_full_cuts_on_the_edited_member_only() -> Result<
         )?;
     let names = plot.element_ref("names")?;
     let plot = plot
+        .edit_elements(
+            [names.clone()],
+            [ElementEdit::clip(
+                DataClip::path(Path2D::rect(0., 0., 10., 10.)?)?
+                    .transform(Transform2D::figure_px())?,
+            )],
+        )?
         .edit_elements([names.group("v")], [ElementEdit::visible(false)])?
         .edit_elements(
             [names.group("u")],
-            [ElementEdit::text("WW"), ElementEdit::font_size(24.)?],
+            [ElementEdit::text(" WW "), ElementEdit::font_size(24.)?],
         )?
         .edit_elements(
             [member.clone()],
@@ -1019,6 +1027,11 @@ fn line_path_merges_visible_and_full_cuts_on_the_edited_member_only() -> Result<
     let (w, h) = (area.width(), area.height());
     let (lo, hi) = (0.8 * h + 7., 0.2 * h + 7.);
     let m = out.text_metrics(names.group("u"))?;
+    // The label clip misses the edited member. Its visible-only station
+    // still starts from the panel edge, and both spaces reserve travel.
+    assert!(!m.is_hidden() && m.page_ink_bounds().is_some() && m.visible_bounds().is_none());
+    assert!(out.drawn_element(&names.group("u"))?.is_empty());
+    assert!((m.path().unwrap().page_samples()[1].0 - area.left() - 70.).abs() < 1e-6);
     let (_, b) = m.path().unwrap().interval();
     assert!(b > 80. && !hit(&member, b + 7., lo)? && hit(&member, b + 9., lo)?);
     assert!(!hit(&member, 0.9 * w - 55., hi)? && hit(&member, 0.9 * w - 10., hi)?);

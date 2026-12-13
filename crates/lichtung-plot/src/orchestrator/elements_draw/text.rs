@@ -347,9 +347,7 @@ impl<'a> HiddenCapture<'a> {
             None,
             path.to_vec(),
             Vec::new(),
-            None,
             self.height,
-            None,
         );
         entry.metadata_only = true;
         entry

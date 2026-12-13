@@ -11,7 +11,7 @@ use super::{
     baseline, member_plan, native_transform, place_on, FrameContext, PathTextGuide, PlacedText,
     PlotDescription,
 };
-use crate::coordinates::{space::curve::CurveMap, DataClip};
+use crate::coordinates::space::curve::CurveMap;
 use crate::data::{GroupKey, InstanceId};
 use crate::elements::{primary_emit::LineGaps, LayerSlot};
 use crate::elements::{ElementRef, ElementSelection, Path2D, PathCommand};
@@ -349,11 +349,12 @@ fn members<'a>(
     apply(address, Key(id.clone(), member), None, None)
 }
 
+// Clips belong to ordinary ink emission. Even an empty intersection
+// leaves the placed advance and its padding on the carrier.
 fn visit<'a>(
     elements: &'a [Element],
     visible: bool,
-    clipped: bool,
-    label: &mut impl FnMut(&'a Element, bool, bool) -> Result<()>,
+    label: &mut impl FnMut(&'a Element, bool) -> Result<()>,
 ) -> Result<()> {
     for el in elements {
         crate::operation::check()?;
@@ -361,11 +362,10 @@ fn visit<'a>(
             continue;
         }
         let visible = visible && el.opacity.is_none_or(|v| v > 0.);
-        let clipped = clipped || matches!(el.clip, Some(DataClip::Path { .. }));
         match &el.kind {
-            ElementKind::Group { children } => visit(children, visible, clipped, label)?,
+            ElementKind::Group { children } => visit(children, visible, label)?,
             ElementKind::PathText { guide, text } if guide.gap.is_some() => {
-                label(el, visible, clipped).map_err(|e| {
+                label(el, visible).map_err(|e| {
                     e.with_prefix(&format!(
                         "pathtext gap {:?} part {}",
                         text.as_str(),
@@ -390,7 +390,7 @@ fn visible_windows(
     for host in &lines.carriers.gap_hosts {
         let layer = &lines.carriers.views[host].layer;
         if layer.visible {
-            visit(&layer.elements, true, false, &mut |el, _, _| {
+            visit(&layer.elements, true, &mut |el, _| {
                 let ElementKind::PathText { guide, .. } = &el.kind else {
                     unreachable!()
                 };
@@ -430,8 +430,7 @@ pub(in super::super) fn prepare<'a>(
         visit(
             &layer.elements,
             view.group.is_none_or(|(opacity, ..)| opacity > 0.),
-            matches!(layer.clip, DataClip::Path { .. }),
-            &mut |el, visible, clipped| {
+            &mut |el, visible| {
                 let ElementKind::PathText { guide, .. } = &el.kind else {
                     unreachable!()
                 };
@@ -456,11 +455,6 @@ pub(in super::super) fn prepare<'a>(
                             });
                             return Ok(());
                         };
-                        if clipped {
-                            return Err(Error::Render(
-                                "custom clip on gap label or its ancestors is unsupported".into(),
-                            ));
-                        }
                         let route = match panel.routes.entry(key.clone()) {
                             Entry::Occupied(entry) => entry.into_mut(),
                             Entry::Vacant(entry) => {

@@ -21,6 +21,7 @@ use crate::font::canonical::FrozenFontRegistry;
 use crate::layout::{PanelPath, PixelRect, Projection, Rect};
 use crate::orchestrator::elements_draw::DrawOp;
 use crate::render::backend::Backend;
+use crate::render::ink::geometry::ClipPath;
 use crate::render::svg_backend::SvgBackend;
 use crate::render::vector::CanonicalSvgPaint;
 use crate::{Error, Output, Result};
@@ -459,11 +460,8 @@ pub(crate) fn render_ops_to_output(
 /// Captured frozen operation payload inside one [`DrawnEntry`].
 #[derive(Debug, Clone)]
 pub(crate) enum DrawnPayload {
-    /// Small standalone owned `DrawOp` stream with precomputed ink bounds.
-    Owned {
-        ops: Vec<DrawOp>,
-        ink_bounds: Option<Rect>,
-    },
+    /// Materialize group ink only after the final text commands have been captured.
+    Owned(Vec<DrawOp>),
     /// Shared immutable compact arena with lazy declaration and sub-member extraction.
     Indexed(Arc<super::drawn_store::IndexedDrawnOps>),
 }
@@ -513,10 +511,6 @@ impl DrawnEntry {
                     && child.domain_revision() == Some(layer.instance())))
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "constructs an owned DrawnEntry directly from captured declaration fields"
-    )]
     pub(crate) fn owned(
         reference: ElementRef,
         name: Option<Arc<str>>,
@@ -524,9 +518,7 @@ impl DrawnEntry {
         axis: Option<AxisRef>,
         element_path: Vec<usize>,
         ops: Vec<DrawOp>,
-        ink_bounds: Option<Rect>,
         source_root_height: f64,
-        blocked_by_group: Option<(ElementRef, Option<Arc<str>>)>,
     ) -> Self {
         Self {
             reference,
@@ -535,9 +527,9 @@ impl DrawnEntry {
             panel,
             axis,
             element_path,
-            payload: DrawnPayload::Owned { ops, ink_bounds },
+            payload: DrawnPayload::Owned(ops),
             source_root_height,
-            blocked_by_group,
+            blocked_by_group: None,
             hidden_members: None,
             brackets: None,
         }
@@ -587,7 +579,7 @@ impl DrawnEntry {
             return false;
         }
         match &self.payload {
-            DrawnPayload::Owned { .. } => false,
+            DrawnPayload::Owned(_) => false,
             DrawnPayload::Indexed(idx) => idx.has_member(sel),
         }
     }
@@ -595,7 +587,7 @@ impl DrawnEntry {
     fn extract_member_ops(&self, sel: &ElementSelection) -> Option<Vec<DrawOp>> {
         if self.reference.selection() == Some(sel) {
             return Some(match &self.payload {
-                DrawnPayload::Owned { ops, .. } => ops.clone(),
+                DrawnPayload::Owned(ops) => ops.clone(),
                 DrawnPayload::Indexed(idx) => idx.materialize_all(),
             });
         }
@@ -603,7 +595,7 @@ impl DrawnEntry {
             return None;
         }
         match &self.payload {
-            DrawnPayload::Owned { .. } => None,
+            DrawnPayload::Owned(_) => None,
             DrawnPayload::Indexed(idx) => idx.extract_member(sel),
         }
     }
@@ -981,7 +973,7 @@ impl DrawnRegistry {
                 combined.extend(ops);
             }
         }
-        let ink = compute_clipped_ink_bounds(&combined, &[], root_h);
+        let ink = compute_clipped_ink_bounds(&combined, &[], root_h, self.fonts.as_deref());
         Ok(DrawnElement::from_captured(
             panel,
             slot,
@@ -1133,21 +1125,15 @@ impl DrawnRegistry {
                 .into(),
             ));
         }
-        let (ops, ink_bounds) = match selection {
-            Some(sel) => {
-                let ops = entry.extract_member_ops(sel).unwrap_or_default();
-                let ink = compute_clipped_ink_bounds(&ops, &[], entry.source_root_height);
-                (ops, ink)
-            }
+        let ops = match selection {
+            Some(sel) => entry.extract_member_ops(sel).unwrap_or_default(),
             None => match &entry.payload {
-                DrawnPayload::Owned { ops, ink_bounds } => (ops.clone(), *ink_bounds),
-                DrawnPayload::Indexed(idx) => {
-                    let ops = idx.materialize_all();
-                    let ink = compute_clipped_ink_bounds(&ops, &[], entry.source_root_height);
-                    (ops, ink)
-                }
+                DrawnPayload::Owned(ops) => ops.clone(),
+                DrawnPayload::Indexed(idx) => idx.materialize_all(),
             },
         };
+        let ink_bounds =
+            compute_clipped_ink_bounds(&ops, &[], entry.source_root_height, self.fonts.as_deref());
         Ok(DrawnElement::from_captured(
             entry.panel.clone(),
             entry.reference.layer_slot(),
@@ -1172,16 +1158,19 @@ pub(crate) fn compute_clipped_ink_bounds(
     ops: &[DrawOp],
     inherited_clips: &[Rect],
     source_root_height: f64,
+    fonts: Option<&FrozenFontRegistry>,
 ) -> Option<Rect> {
-    let mut clip_stack: Vec<Option<Rect>> = inherited_clips.iter().copied().map(Some).collect();
+    let mut paths = Vec::new();
+    // Restore the exact path stack when either kind of clip closes.
+    let mut clip_stack: Vec<_> = inherited_clips.iter().map(|r| (Some(*r), 0)).collect();
     let mut acc: Option<(f64, f64, f64, f64)> = None;
 
-    let current_clip = |stack: &[Option<Rect>]| -> Option<Option<Rect>> {
+    let current_clip = |stack: &[(Option<Rect>, usize)]| -> Option<Option<Rect>> {
         // Returns `None` if an active clip collapsed to empty!
         // Returns `Some(None)` if unclipped.
         // Returns `Some(Some(r))` if clipped to non-empty `r`.
         let mut active: Option<Rect> = None;
-        for c in stack {
+        for (c, _) in stack {
             let rect = (*c)?;
             active = match active {
                 None => Some(rect),
@@ -1191,7 +1180,7 @@ pub(crate) fn compute_clipped_ink_bounds(
         Some(active)
     };
 
-    let mut include_box = |x0: f64, y0: f64, x1: f64, y1: f64, stack: &[Option<Rect>]| {
+    let mut include_box = |x0: f64, y0: f64, x1: f64, y1: f64, stack: &[(Option<Rect>, usize)]| {
         if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
             return;
         }
@@ -1229,29 +1218,22 @@ pub(crate) fn compute_clipped_ink_bounds(
                 suppressed_depth -= 1;
             }
             _ if suppressed_depth > 0 => {}
-            DrawOp::BeginRectClip(r) => {
-                let top = source_root_height - r.y1;
-                let w = r.x1 - r.x0;
-                let h = r.y1 - r.y0;
-                let rect = (w > 0.0 && h > 0.0)
-                    .then(|| Rect::new(r.x0, top, w, h).ok())
-                    .flatten();
-                clip_stack.push(rect);
+            DrawOp::BeginRectClip(_) => {
+                clip_stack.push((clip_op_rect(op, source_root_height), paths.len()));
             }
             DrawOp::BeginPathClip { svg_d, fill_rule } => {
-                let rect = Path2D::from_svg_d(svg_d, *fill_rule)
-                    .and_then(|p| p.bounds())
-                    .and_then(|(x0, y0, x1, y1)| {
-                        let w = x1 - x0;
-                        let h = y1 - y0;
-                        (w > 0.0 && h > 0.0)
-                            .then(|| Rect::new(x0, y0, w, h).ok())
-                            .flatten()
-                    });
-                clip_stack.push(rect);
+                let path = ClipPath::new(svg_d, *fill_rule).ok();
+                let rect = path
+                    .as_ref()
+                    .and_then(|p| p.bounds().ok())
+                    .filter(|r| r.width() > 0. && r.height() > 0.);
+                clip_stack.push((rect, paths.len()));
+                paths.extend(path);
             }
             DrawOp::EndClip => {
-                let _ = clip_stack.pop();
+                if let Some((_, depth)) = clip_stack.pop() {
+                    paths.truncate(depth);
+                }
             }
             DrawOp::Path(vp) => {
                 let visible = |paint: &CanonicalSvgPaint| match paint {
@@ -1338,10 +1320,32 @@ pub(crate) fn compute_clipped_ink_bounds(
                     );
                 }
             }
-            DrawOp::Text { placed, .. } => {
+            DrawOp::Text {
+                placed, capture, ..
+            } => {
                 let Some(active) = current_clip(&clip_stack) else {
                     continue;
                 };
+                // A clip's enclosing box can include a hole or a glyph counter.
+                // Use the same frozen fills as text_metrics when available.
+                let frozen = capture
+                    .as_ref()
+                    .and_then(|c| c.get())
+                    .filter(|_| !paths.is_empty() && placed.plan.path.is_some());
+                if let Some(ink) = frozen.zip(active).and_then(|(command, clip)| {
+                    crate::TextMetrics::clipped_ink(command, fonts, clip, &paths).ok()
+                }) {
+                    if let Some(b) = ink {
+                        include_box(
+                            b.left(),
+                            b.top(),
+                            b.left() + b.width(),
+                            b.top() + b.height(),
+                            &clip_stack,
+                        );
+                    }
+                    continue;
+                }
                 crate::render::geometry::visit_text_ink(
                     placed,
                     active.map(|r| {
@@ -1392,15 +1396,10 @@ pub(crate) fn clip_op_rect(op: &DrawOp, source_root_height: f64) -> Option<Rect>
                 .then(|| Rect::new(r.x0, top, w, h).ok())
                 .flatten()
         }
-        DrawOp::BeginPathClip { svg_d, fill_rule } => Path2D::from_svg_d(svg_d, *fill_rule)
-            .and_then(|p| p.bounds())
-            .and_then(|(x0, y0, x1, y1)| {
-                let w = x1 - x0;
-                let h = y1 - y0;
-                (w > 0.0 && h > 0.0)
-                    .then(|| Rect::new(x0, y0, w, h).ok())
-                    .flatten()
-            }),
+        DrawOp::BeginPathClip { svg_d, fill_rule } => ClipPath::new(svg_d, *fill_rule)
+            .and_then(|path| path.bounds())
+            .ok()
+            .filter(|r| r.width() > 0. && r.height() > 0.),
         _ => None,
     }
 }

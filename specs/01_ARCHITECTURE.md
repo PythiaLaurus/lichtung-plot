@@ -210,7 +210,11 @@ primary scientific layer while enabling direct authored layers and editing.
   reservations within one actual panel measurement before executing paint
   order. Resolve a live carrier once, index its runs in traversal order,
   and retain each selected text plan and placement for its ordinary label
-  command. For nonlinear, broken or panel-selected routes build the run
+  command. Keep visual clip resolution out of reservation collection.
+  Capture the ordinary enclosing scopes with that command. Determine
+  clipped path text ink for extraction and metrics from the same final
+  command and frozen faces, including when extracting a containing Group.
+  For nonlinear, broken or panel-selected routes build the run
   index during native ink projection. Use one ordered source partition
   for full label runs, panel-selected runs and figure-windowed ink.
   Assemble seams separately. Link a panel interval to its containing
