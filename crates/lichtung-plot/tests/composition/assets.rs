@@ -17,9 +17,9 @@ pub(super) fn rgba_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
     bytes
 }
 
-fn frame(output: &Output) -> Rect {
+fn frame(output: &Output, column: usize) -> Rect {
     let report = output.layout_report().unwrap();
-    let node = &report.nodes()[0].children()[0].children()[0];
+    let node = &report.nodes()[0].children()[0].children()[column];
     let frame = node
         .children()
         .iter()
@@ -46,32 +46,35 @@ fn image_panel_contain_and_cover_use_the_actual_fixed_frame() -> lichtung_plot::
         [0, 255, 0, 255],
         [0, 0, 255, 255],
     ];
-    let data: Vec<_> = rows
-        .into_iter()
-        .flat_map(|row| row.repeat(80 * 20))
-        .collect();
-    let asset = ImageAsset::from_png_bytes(&rgba_png(80, 80, &data))?;
-    let render = |fit, position| -> lichtung_plot::Result<_> {
-        let image = PanelImage::new(&asset)
-            .size(80., 60.)
-            .fit(fit)
-            .position(position)
-            .image_rendering(ImageRendering::CrispEdges);
-        let output = Canvas::grid(1, 1)?
-            .size(160, 120)
-            .panel(0, 0, image)?
-            .render()?;
-        let rect = frame(&output);
+    let data: Vec<_> = rows.into_iter().flat_map(|row| row.repeat(4)).collect();
+    let asset = ImageAsset::from_png_bytes(&rgba_png(4, 4, &data))?;
+    let image = PanelImage::new(asset).size(80., 60.);
+    let cover = image
+        .clone()
+        .fit(ObjectFit::Cover)
+        .position(ObjectPosition::bottom())
+        .image_rendering(ImageRendering::CrispEdges);
+    let output = Canvas::grid(1, 2)?
+        .size(320, 120)
+        .panel(0, 0, image.fit(ObjectFit::Contain))?
+        .panel(0, 1, cover)?
+        .render()?;
+    let pixels = &output.pixels()?;
+    let panel = |column| {
+        let rect = frame(&output, column);
         assert_eq!((rect.width(), rect.height()), (80., 60.));
-        let pixels = output.pixels()?;
-        Ok(move |x, y| sample(&pixels, rect.left() + x, rect.top() + y))
+        move |x, y| sample(pixels, rect.left() + x, rect.top() + y)
     };
-    // Contain centers a 60px square; bottom cover crops exactly the 20px red band.
-    let contain = render(ObjectFit::Contain, ObjectPosition::center())?;
+    // Auto centers a 60px square and blends across the first row boundary.
+    let contain = panel(0);
     assert_eq!(contain(9., 5.), [255; 4]);
     assert_eq!(contain(10., 5.), rows[0]);
     assert_eq!(contain(70., 5.), [255; 4]);
-    let cover = render(ObjectFit::Cover, ObjectPosition::bottom())?;
+    assert_eq!(contain(20., 14.), [136, 119, 0, 255]);
+
+    // Bottom cover crops the first source row. Even the first visible
+    // device pixel must be pure green, with no red from outside the clip.
+    let cover = panel(1);
     assert_eq!(cover(5., -1.), [255; 4]);
     assert_eq!(cover(5., 0.), rows[1]);
     assert_eq!(cover(5., 59.), rows[3]);
@@ -112,7 +115,7 @@ fn svg_only_ratio_requires_a_real_constraint_and_local_dependencies_are_sealed(
     let err = canvas.clone().preflight().unwrap_err().to_string();
     assert!(err.contains("no intrinsic CSS width"), "{err}");
     let output = canvas.width(160).render()?;
-    let rect = frame(&output);
+    let rect = frame(&output, 0);
     assert!((rect.height() - rect.width() / 2.).abs() <= 1. / 1024.);
     let pixels = output.pixels()?;
     let at = |x| {
