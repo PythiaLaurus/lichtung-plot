@@ -76,13 +76,19 @@ impl<T> Joint<'_, '_, T> {
             let text = item.edited.as_ref().unwrap_or(self.original);
             let appearance = text.appearance(&self.request.typography.axes.tick_label);
             let allow = allows_view(&self.group, appearance, size, marked);
-            // A locally clipped pen is a participant, not a successful trial.
             if trace.is_none()
-                && local.fits()
                 && item.size.to_bits() == size.to_bits()
                 && (allow || local.plan.display_map.is_none())
             {
-                continue;
+                if local.fits() {
+                    continue;
+                }
+                // At the same floor a mapped Clip already has its full
+                // original pens. Reuse them without counting a success.
+                if local.limits.mapped() {
+                    miss = true;
+                    continue;
+                }
             }
             let authored = self.request.authored(text, appearance).map_err(locate)?;
             let (bound, display) = authored.bind(self.request);
@@ -128,6 +134,15 @@ impl<T> Joint<'_, '_, T> {
     }
 
     fn choose(&self) -> Result<Vec<(usize, Pens)>> {
+        // A locally clipped mapping already exhausted its entire interval,
+        // including the common subinterval. Rebind every changed member at
+        // the shared floor before any line is stationed or reserves a gap.
+        if self.group.indices.iter().any(|&i| {
+            let pens = self.members[i].pens.as_ref().expect("eligible");
+            pens.limits.mapped() && !pens.fits()
+        }) {
+            return Ok(self.trial(self.group.minimum, None, false)?.selected);
+        }
         let program = Program::new(&self.group, |i| {
             let item = &self.members[i];
             let text = item.edited.as_ref().unwrap_or(self.original);
@@ -318,7 +333,7 @@ pub(crate) fn select<T>(
                 .as_ref()
                 .and_then(TextLayout::get_overflow)
                 .map(crate::text::TextOverflow::get_failure);
-            item.pens = if pens.fits() || failure == Some(TextFailure::Clip) {
+            item.pens = if pens.fits() || (failure == Some(TextFailure::Clip) && !pens.over_cap()) {
                 Some(pens)
             } else if failure == Some(TextFailure::Hide) {
                 pens.limits.mapped().then_some(pens)

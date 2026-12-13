@@ -380,11 +380,17 @@ impl PathText {
     /// [Fitting](crate::text::TextFit) chooses one size for all lines.
     /// At each size, every advance including whitespace must fit its own
     /// available travel. [Uniform](crate::text::TextFitGrouping::Uniform)
-    /// can share that size across repeated members. A line cap counts
-    /// empty lines too. If the complete label cannot fit, report an error
-    /// or use [Hide](crate::text::TextOverflow::hide) to hide the entire
-    /// member and release all its gaps. Invalid assignments, fonts and
-    /// geometry remain errors. Ellipsis and overflow clipping are unsupported.
+    /// can share that size across repeated members. Insufficient travel
+    /// after fitting is an error by default. [Hide](crate::text::TextOverflow::hide)
+    /// hides the entire member and releases all its gaps.
+    ///
+    /// [Clip](crate::text::TextOverflow::clip) keeps every original line on
+    /// its assigned part at the minimum permitted size. A locally clipped
+    /// member still participates in Uniform, which uses the common minimum.
+    /// Only overlong lines are clipped to their own travel windows. Fitting
+    /// lines retain overhanging ink. Exceeding the line cap (including empty
+    /// lines) is an error with Clip. Invalid assignments, fonts and geometry
+    /// remain errors. Ellipsis is unsupported.
     pub fn line_parts(mut self, parts: impl IntoIterator<Item = usize>) -> Result<Self> {
         self.guide.line_parts = Some(crate::data::source::collect_source(
             parts.into_iter().map(Ok),

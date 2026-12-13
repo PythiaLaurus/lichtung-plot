@@ -973,7 +973,7 @@ zero-length baseline, and has no units, ink or stroke reservation.
 
 Require complete text. Reject an empty list, a line-count mismatch, a
 missing or invalid assigned part, a nonzero `part`, continuation, ellipsis
-or a terminal action other than Error or Hide. Never spill into another part.
+or a terminal action other than Error, Hide or Clip. Never spill into another part.
 
 Fit all mandatory lines of one member at one block size. Try the preferred
 size clamped to the permitted interval first. At each size require **every**
@@ -986,7 +986,8 @@ ordered assignments across sizes; a cached fit requires the full vector
 of capacities, not just the first or tightest part.
 
 The `TextBounds` line cap applies to the complete block, counting blanks.
-Exceeding it is a spatial miss, not permission to discard lines. Even a
+Exceeding it is a spatial miss for Error or Hide and an error for Clip.
+Never drop a line or combine text across a mandatory break. Even a
 zero cap or an overlong first pen requires validation of the entire source
 and every mapped part, including the stations and required tangents.
 Only a spatial miss may hide a member. Hide all its lines and release
@@ -1006,8 +1007,16 @@ unvisited parts and blank-only visits intact.
 Independent members fit locally. For Uniform use the same role, interval
 intersection and common-size program as single pens below. Exclude locally
 hidden members. Each joint trial must satisfy all the line assignments of
-every participant. On exhaustion apply each member's Error or Hide at
-the common floor without regrouping.
+every participant. A locally clipped member constrains the common interval
+and proves that no complete joint fit exists. On exhaustion apply each
+member's Error, Hide or Clip at the common floor without regrouping.
+
+For terminal Clip use the complete original text at the permitted floor
+(common floor for Uniform). Preserve all mandatory breaks and assignments.
+Do not compress advances or introduce soft breaks. Compare each final
+pen with its own capacity. Apply the travel mask below only to overlong
+lines, leaving overhanging ink on fitting lines intact, even on another
+visit to the same part. Reserve gaps from the final occupied intervals.
 
 `PathText::continue_parts(true)` sets
 `PathTextGuide.continue_parts` (default `false`) for an explicit `Path2D`

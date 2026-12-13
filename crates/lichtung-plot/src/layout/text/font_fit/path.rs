@@ -409,11 +409,9 @@ pub(crate) fn measure(
     let failure = layout
         .get_overflow()
         .map_or(TextFailure::Error, crate::text::TextOverflow::get_failure);
-    if limits.mapped()
-        && (policy(layout).is_some() || !matches!(failure, TextFailure::Error | TextFailure::Hide))
-    {
+    if limits.mapped() && (policy(layout).is_some() || failure == TextFailure::Visible) {
         return Err(crate::Error::Data(
-            "pathtext line_parts requires complete text with Error or Hide overflow".into(),
+            "pathtext line_parts requires complete text with Error, Hide or Clip overflow".into(),
         ));
     }
     let fit = layout.get_fit().unwrap_or_else(TextFit::fixed);
@@ -459,13 +457,18 @@ pub(crate) fn measure(
         return Ok(FitOutcome::Measured(natural));
     }
     let selected = if natural.over_cap() {
+        // A travel mask cannot remove a mandatory line or merge it into
+        // another pen. Reject this before staging any Uniform participant.
+        if failure == TextFailure::Clip {
+            return Ok(FitOutcome::Miss(natural.miss(scope, minimum, false)));
+        }
         None
     } else {
         paragraph.fit(&natural, minimum, maximum)?
     };
     let outcome = if let Some(pens) = selected {
         FitOutcome::Measured(pens)
-    } else if limits.mapped() || (failure == TextFailure::Clip && !natural.over_cap()) {
+    } else if limits.mapped() || failure == TextFailure::Clip {
         // Keep the actual failing line for diagnostics. For mapped Hide,
         // validate the floor pens on their carriers before discarding them.
         let floor = if target.to_bits() == minimum.to_bits() {

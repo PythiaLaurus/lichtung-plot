@@ -807,8 +807,10 @@ stroke reservations. Metrics, bounds, picking,
 extraction and publication consume those frames without reflow.
 
 A terminal travel clip belongs to one line of the command, relative to
-the common rounded pivot. Apply it only to that line, even where different
-lines visit the same page points. Freeze a strip for straight travel or
+the common rounded pivot. For `line_parts` retain the full original pens
+in logical order at the selected floor, including blank assignments.
+Clip only overlong lines, even where a fitting line visits the same part
+or page points. Freeze a strip for straight travel or
 visit-local masks for rigid units on a bend, together with continuous
 bands cut at their displaced stations.
 For a clipped loop freeze the placements and cuts derived from both
