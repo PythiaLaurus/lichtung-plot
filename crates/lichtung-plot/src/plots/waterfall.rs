@@ -210,6 +210,22 @@ mod geometry_tests {
         .unwrap();
         assert!(witnessed);
     }
+
+    #[test]
+    fn bar_width_override_rejects_over_one_and_preserves_narrow_positive_width() {
+        let mut geom = BodyGeometry {
+            breadth: 0.6,
+            low: 0.2,
+            high: 0.8,
+            connector_room: 0.4,
+        };
+        let err = geom
+            .apply_bar_width_override(1.0_f64.next_up())
+            .unwrap_err();
+        assert!(err.to_string().contains("bar_width"));
+        geom.apply_bar_width_override(0.02).unwrap();
+        assert_eq!(geom.breadth.to_bits(), 0.02_f64.to_bits());
+    }
 }
 
 impl BodyGeometry {

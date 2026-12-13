@@ -1268,6 +1268,36 @@ mod tests {
         .is_err());
     }
 
+    #[test]
+    fn unequal_width_bins_select_drawn_geometry_by_bin_bounds() -> crate::Result<()> {
+        use crate::elements::{DrawnSelector, ElementRole, MemberKey};
+        use crate::input::HistogramInput;
+        use crate::plots::HistogramGeometry;
+        use crate::{NumericValues, Plot};
+
+        let out = Plot::histogram(HistogramInput::geometry(HistogramGeometry::bins(
+            NumericValues::new("lo", [10.0, 12.0]),
+            NumericValues::new("hi", [12.0, 20.0]),
+            NumericValues::new("count", [3.0, 3.0]),
+            HistogramStat::Count,
+        )))
+        .size(320, 220)
+        .render()?;
+        let bin = |lo: f64, hi: f64| -> crate::Result<_> {
+            Ok(out
+                .select_drawn(
+                    &DrawnSelector::new()
+                        .role(ElementRole::Bin)
+                        .member(MemberKey::bin(lo, hi)?),
+                )?
+                .ink_bounds()
+                .unwrap())
+        };
+        let (narrow, wide) = (bin(10.0, 12.0)?, bin(12.0, 20.0)?);
+        assert!(narrow.left() < wide.left() && narrow.width() < wide.width());
+        Ok(())
+    }
+
     fn density_integral(histogram: &PreparedHistogram) -> f64 {
         histogram
             .heights

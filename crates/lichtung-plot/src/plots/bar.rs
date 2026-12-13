@@ -388,3 +388,42 @@ fn project_error_bar(
         ],
     ])
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::elements::{BarPointLayer, DrawnSelector, LayerSlot};
+    use crate::plots::BarInput;
+    use crate::{CategoryValues, NumericValues, Plot, Result};
+
+    #[test]
+    fn multiple_bar_point_layers_preserve_added_slot_and_row_attribution() -> Result<()> {
+        let out = Plot::bar(
+            CategoryValues::new("c", ["A", "B"])?,
+            BarInput::estimates(NumericValues::new("v", [2.0, 3.0])),
+        )
+        .point_layer(BarPointLayer::new(
+            CategoryValues::new("c", ["A"])?,
+            NumericValues::new("v", [1.5]),
+        ))
+        .point_layer(BarPointLayer::new(
+            CategoryValues::new("c", ["B", "B"])?,
+            NumericValues::new("v", [1.0, 4.0]),
+        ))
+        .size(280, 200)
+        .render()?;
+        let bounds = |slot, row| -> Result<_> {
+            Ok(out
+                .select_drawn(
+                    &DrawnSelector::new()
+                        .slot(LayerSlot::Added(slot))
+                        .row_slot(row),
+                )?
+                .ink_bounds()
+                .unwrap())
+        };
+        let (slot0, slot1_low, slot1_high) = (bounds(0, 0)?, bounds(1, 0)?, bounds(1, 1)?);
+        assert!(slot0.left() + slot0.width() < slot1_low.left());
+        assert!(slot1_high.top() + slot1_high.height() < slot1_low.top());
+        Ok(())
+    }
+}
