@@ -787,8 +787,10 @@ display's full advance, including spaces and any marker. For continuation
 or explicit `line_parts` on either kind of guide, freeze all selected
 lines at the member's selected size in that same command. Keep the logical
 line order and actual part identities, including empty lines, even when
-the assignments are out of order or repeated. A continued abbreviation
-has one original/synthetic display map across all its lines. Only the
+the assignments are out of order or repeated. An abbreviated label has
+one original/synthetic display map across all its lines. For `line_parts`
+retain each mandatory separator and the original base direction of each
+paragraph, even when the first strong character was omitted. Only the
 final display participates in distinctness and stroke gaps. A terminal
 Hide retains the hidden occurrence but no prefix, placement or gap.
 Per-line stroke gaps belong to the referenced member; they do not split

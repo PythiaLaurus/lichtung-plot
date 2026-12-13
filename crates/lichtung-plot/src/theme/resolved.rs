@@ -931,9 +931,12 @@ impl crate::text::TextRequestContext<'_, '_> {
         }
         // Size trials release failed arrays and certificates immediately.
         // The literal cache key cannot stand in for an inline style map.
-        if self.trial.size_trace.is_some() || self.trial.styles.is_some() {
+        if self.trial.size_trace.is_some()
+            || self.trial.styles.is_some()
+            || self.trial.paragraph_bases.is_some()
+        {
             return environment
-                .plan_with_styles(input, self.trial.styles)
+                .plan_with_styles(input, self.trial.styles, self.trial.paragraph_bases)
                 .map_err(|error| match error {
                     crate::layout::TextPlanError::Fit(miss) => scope
                         .failure(

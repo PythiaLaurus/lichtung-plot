@@ -85,7 +85,7 @@ impl<T> Joint<'_, '_, T> {
                 }
                 // At the same floor a mapped Clip already has its full
                 // original pens. Reuse them without counting a success.
-                if local.limits.mapped() {
+                if local.mapped() {
                     miss = true;
                     continue;
                 }
@@ -109,20 +109,14 @@ impl<T> Joint<'_, '_, T> {
             };
             let mut pens = Pens::new(plan, &local.limits).map_err(locate)?;
             if !pens.fits() {
-                let mut no_views = true;
                 if allow {
-                    let views = paragraph.views(&pens, trace, floor).map_err(locate)?;
-                    no_views = views.exhausted;
-                    if let Some(view) = views.selected {
-                        pens = view;
-                    }
+                    exhausted |= paragraph
+                        .try_views(&mut pens, trace, floor)
+                        .map_err(locate)?;
+                } else if floor && !exhausted {
+                    exhausted = pens.exhausted(&bound).map_err(locate)?;
                 }
-                if !pens.fits() {
-                    miss = true;
-                    if floor && no_views && !exhausted {
-                        exhausted = pens.exhausted(&bound).map_err(locate)?;
-                    }
-                }
+                miss |= !pens.fits();
             }
             changed.push((i, pens));
         }
@@ -135,13 +129,13 @@ impl<T> Joint<'_, '_, T> {
 
     fn choose(&self) -> Result<Vec<(usize, Pens)>> {
         // A locally clipped mapping already exhausted its entire interval,
-        // including the common subinterval. Rebind every changed member at
-        // the shared floor before any line is stationed or reserves a gap.
+        // including the common subinterval. At the shared floor, other
+        // members can still use their own successful marked displays.
         if self.group.indices.iter().any(|&i| {
             let pens = self.members[i].pens.as_ref().expect("eligible");
-            pens.limits.mapped() && !pens.fits()
+            pens.mapped() && !pens.fits()
         }) {
-            return Ok(self.trial(self.group.minimum, None, false)?.selected);
+            return Ok(self.trial(self.group.minimum, None, true)?.selected);
         }
         let program = Program::new(&self.group, |i| {
             let item = &self.members[i];
@@ -336,7 +330,7 @@ pub(crate) fn select<T>(
             item.pens = if pens.fits() || (failure == Some(TextFailure::Clip) && !pens.over_cap()) {
                 Some(pens)
             } else if failure == Some(TextFailure::Hide) {
-                pens.limits.mapped().then_some(pens)
+                pens.mapped().then_some(pens)
             } else {
                 return Err(context(
                     &item.owner,

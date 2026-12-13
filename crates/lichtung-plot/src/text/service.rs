@@ -7,6 +7,8 @@ pub(crate) use crate::theme::TextService;
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct TextTrial<'a> {
     pub(crate) styles: Option<&'a crate::layout::text::inline::Styles>,
+    /// Original paragraph bases for a derived display preserving all breaks.
+    pub(crate) paragraph_bases: Option<&'a [crate::layout::text::TextLinePlan]>,
     pub(crate) size_trace:
         Option<&'a std::sync::Arc<crate::layout::text::font_fit::stability::Stability>>,
     pub(crate) height: Option<i64>,

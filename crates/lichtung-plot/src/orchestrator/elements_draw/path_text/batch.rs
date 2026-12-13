@@ -24,11 +24,16 @@ impl Placement {
     }
 }
 
-fn keep(plan: &ResolvedTextPlan, prior: &[Placement], scope: &FitScope) -> Result<bool> {
+fn keep(
+    plan: &ResolvedTextPlan,
+    prior: &[Placement],
+    scope: &FitScope,
+    mandatory: bool,
+) -> Result<bool> {
     let earlier = prior
         .iter()
         .filter_map(|p| p.placed.as_ref().map(|t| &t.plan));
-    crate::layout::text::visibility::keep_distinct(plan, earlier, scope)
+    crate::layout::text::visibility::keep_distinct(plan, earlier, scope, mandatory)
         .map_err(crate::layout::fit::PlanError::into_error)
 }
 
@@ -89,7 +94,7 @@ impl<'a, 'src, G> Batch<'a, 'src, G> {
             slot.size = flow.size();
             let more = || member.more(guide, |route, ordinal| next(&mut context, route, ordinal));
             if let Some(plan) = flow.finish(more).map_err(|e| slot.locate(e))? {
-                if keep(&plan, prior, self.scope)? {
+                if keep(&plan, prior, self.scope, false)? {
                     slot.placed = place(&mut context, member, plan).map_err(|e| slot.locate(e))?;
                 }
             }
@@ -145,9 +150,17 @@ impl<'a, 'src, G> Batch<'a, 'src, G> {
             let (prior, rest) = self.placements.split_at_mut(item.owner.slot);
             let output = &mut rest[0];
             output.size = item.size;
-            if let Some(pens) = item.pens {
-                if !keep(&pens.plan, prior, self.scope)? {
-                    continue;
+            if let Some(mut pens) = item.pens {
+                if !pens.hidden()
+                    && !keep(&pens.plan, prior, self.scope, pens.mapped())
+                        .map_err(|e| output.locate(e))?
+                {
+                    if !pens.mapped() {
+                        continue;
+                    }
+                    // A duplicate still needs every mandatory frame, even
+                    // for blanks. Validate without retaining ink or gaps.
+                    pens.duplicate = true;
                 }
                 output.placed = place(item.owner, pens).map_err(|e| output.locate(e))?;
             }

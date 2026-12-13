@@ -242,17 +242,22 @@ impl Assignments {
         // Replay certifies all reached pen comparisons and constructions
         // on one shared trace, including views which change the line count.
         let local = Arc::new(Stability::new(trace.size, trace.size));
-        let selected = paragraph.abbreviate(basis, &local, |plan, _| {
+        let selected = paragraph.abbreviate(&basis.lines[0], &local, |plan, _| {
             require_paragraph(&plan)?;
             let Some(trial) = self.fit(&plan, trace, more)? else {
                 return Ok(None);
             };
-            Ok(Some((
-                trial.finish(&plan, paragraph.appearance.theme.get_line_height())?,
-                (),
-            )))
+            Ok(Some(trial.finish(
+                &plan,
+                paragraph.appearance.theme.get_line_height(),
+            )?))
         })?;
-        Ok(selected.map(|(plan, ())| Selected::View(plan)))
+        selected
+            .map(|(plan, map)| {
+                plan.with_display(paragraph.display, map)
+                    .map(Selected::View)
+            })
+            .transpose()
     }
 
     fn record(&mut self, available: f64) -> Result<i64> {
