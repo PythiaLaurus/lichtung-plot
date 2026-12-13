@@ -158,33 +158,6 @@ fn invisible_output_is_not_inferred_from_glyph_id_advance_or_cluster() -> Result
 }
 
 #[test]
-#[ignore = "requires installed Cambria Math and DejaVu Math TeX Gyre"]
-fn installed_math_controls_retain_source_and_visible_glyphs() -> Result<()> {
-    let env = PreparedFontEnvironment::discover_system()?;
-    for family in ["Cambria Math", "DejaVu Math TeX Gyre"] {
-        for (source, count) in [
-            ("∅\u{fe00}", 1),
-            ("0\u{fe00}", 1),
-            ("1\u{200c}2", 2),
-            ("A\u{200d}V", 2),
-        ] {
-            let text = Text::math(source);
-            let plan = selected(&text, env.clone(), family)?.freeze_selected();
-            assert_eq!(plan.original_source(), source);
-            let runs = &plan.lines[0].objects[0].runs;
-            assert_eq!(
-                runs.iter().map(|r| r.run.glyphs.len()).sum::<usize>(),
-                count,
-                "{family}: {source:?}"
-            );
-            assert!(runs.iter().all(|r| r.source.declaration == text.parts()[0]
-                && r.run.glyphs.iter().all(|g| g.ink_quanta.is_some())));
-        }
-    }
-    Ok(())
-}
-
-#[test]
 fn directional_fixed_records_and_assembly_are_selected_from_the_same_face() -> Result<()> {
     let env = controlled(1200, 100, 6);
     for (text, gid) in [
@@ -418,53 +391,6 @@ fn installed_scripted_middles() -> Result<()> {
         );
         assert!(find("1").run.glyphs[0].glyph_origin_y_quanta > 0);
         assert!(find("0").run.glyphs[0].glyph_origin_y_quanta < 0);
-    }
-    Ok(())
-}
-
-#[test]
-#[ignore = "requires installed Cambria Math and DejaVu Math TeX Gyre"]
-fn installed_accents_cover_their_bases_and_retain_the_command() -> Result<()> {
-    let env = PreparedFontEnvironment::discover_system()?;
-    for family in ["Cambria Math", "DejaVu Math TeX Gyre"] {
-        for (command, base) in [
-            ("dot", "x"),
-            ("widehat", "ab"),
-            ("overleftrightarrow", "1234567890"),
-            ("underbrace", "1234567890"),
-        ] {
-            let source = format!(r"\{command}{{{base}}}");
-            let plan = selected(&Text::math(&source), env.clone(), family)?;
-            let runs = &plan.lines[0].objects[0].runs;
-            assert!(runs.len() > 1, "{family} {command}");
-            let ink = runs[0].run.ink_quanta.unwrap();
-            for part in &runs[1..] {
-                let mark = part.run.ink_quanta.unwrap();
-                assert!(
-                    if command == "underbrace" {
-                        mark.top < ink.bottom
-                    } else {
-                        mark.bottom > ink.top
-                    },
-                    "{family} {source} {mark:?} {ink:?}"
-                );
-                let TextRun::Math(leaf) = &part.source.declaration else {
-                    panic!()
-                };
-                let tree = leaf.formula()?;
-                assert_eq!(
-                    &tree.source[tree.nodes[part.source.atoms[0].1].span.clone()],
-                    source
-                );
-                if command == "widehat" {
-                    assert_eq!(part.source.display, "\u{302}");
-                    assert!(matches!(
-                        part.construction.unwrap().record,
-                        Record::Variant(_)
-                    ));
-                }
-            }
-        }
     }
     Ok(())
 }

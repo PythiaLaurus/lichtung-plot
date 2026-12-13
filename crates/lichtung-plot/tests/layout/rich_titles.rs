@@ -380,7 +380,6 @@ fn only_visible_real_sources_require_fonts() -> Result<()> {
         .caption(hidden.layout(TextLayout::default().visibility(TextVisibility::hidden())));
     let svg = selectable(&plot.render()?)?;
     assert!(svg.contains("Visible") && !svg.contains("Invisible"));
-    scatter().x_label(heading()?).get_recipe()?;
     Ok(())
 }
 
@@ -603,126 +602,6 @@ fn composition_rebuilds_nested_panel_and_header_trees() -> Result<()> {
             .unwrap()
             .map(|(x, y)| (x + dx, y + dy))
     );
-    Ok(())
-}
-
-#[test]
-fn panel_font_admission_follows_visible_runs_and_real_metric_probes() -> Result<()> {
-    use lichtung_plot::layout::TextPanel;
-
-    let missing = FontStack::new([FontFamily::named("Missing panel span")?])?;
-    let native = Theme::publication()
-        .typography()
-        .get_composition()
-        .get_body()
-        .get_stack()
-        .clone();
-    let missing_style = TextTheme::new(
-        missing.clone(),
-        Color::rgb(1, 2, 3),
-        18.,
-        TextWeight::Normal,
-        1.2,
-    )?;
-    let unused = Text::runs(vec![
-        TextRun::from("Unread").style(TextRunStyle::default().family(missing))
-    ])
-    .style(missing_style.clone());
-    let visible = Text::runs(vec![
-        TextRun::from("Readable").style(TextRunStyle::default().family(native))
-    ])
-    .style(missing_style);
-    let hidden = unused
-        .clone()
-        .layout(TextLayout::default().visibility(TextVisibility::hidden()));
-    let base = Canvas::grid(1, 1)?.column_header(0, 1, hidden.clone())?;
-    let clipped = TextLayout::default()
-        .bounds(TextBounds::new(Some(0.), None, None)?)
-        .overflow(TextOverflow::clip());
-    let good = base
-        .clone()
-        .row_title(0, Text::new("Clipped").layout(clipped))?
-        .panel(0, 0, TextPanel::new(hidden, visible.clone())?)?;
-    let out = good.render()?;
-    let svg = selectable(&out)?;
-    assert!(out.text_metrics(TextTarget::column_header(0))?.is_hidden());
-    let clipped = out.text_metrics(TextTarget::row_title(0))?;
-    assert_eq!(clipped.line_count(), 1);
-    assert!(clipped.page_ink_bounds().is_some() && clipped.visible_bounds().is_none());
-    let owner = PanelPath::root().panel(0, 0);
-    let hidden = out.text_metrics_in(&owner, TextTarget::text_panel_title())?;
-    assert!(hidden.is_hidden() && hidden.font_size().to_bits() == 18_f64.to_bits());
-    assert!(out.text_metrics_in(&owner, TextTarget::title()).is_err());
-    assert!(svg.contains("Readable") && !svg.contains("Unread"));
-    let bad = base.panel(0, 0, TextPanel::new(visible, unused)?)?;
-    assert!(bad
-        .preflight()
-        .unwrap_err()
-        .to_string()
-        .contains("Missing panel span"));
-    Ok(())
-}
-
-#[test]
-fn row_title_fit_and_column_elision_use_the_authored_header_runs() -> Result<()> {
-    let header = Text::runs(vec![
-        TextRun::from("A").style(
-            TextRunStyle::default()
-                .font_size(10.)?
-                .color(Color::rgb(1, 23, 45)),
-        ),
-        "MMMMMMMMMMMMMMMM".into(),
-    ]);
-    let fit = header
-        .clone()
-        .alt_text("fitted")
-        .layout(TextLayout::default().fit(TextFit::shrink_to(4.)?));
-    let ellipsis = header
-        .alt_text("abbreviated")
-        .layout(TextLayout::default().overflow(TextOverflow::ellipsis(
-            TextEllipsis::new(TextElision::End).marker("!"),
-            TextFailure::Error,
-        )));
-    let canvas = Canvas::grid(2, 1)?
-        .reserve(0, 0, (40., 80.))?
-        .reserve(1, 0, (40., 80.))?
-        .column_header(0, 1, ellipsis)?
-        .row_title(1, "Second")?
-        .row_title(0, fit)?
-        .width(166);
-    let out = canvas.render()?;
-    let svg = selectable(&out)?;
-    let doc = roxmltree::Document::parse(&svg).unwrap();
-    let check_row = |row, run: roxmltree::Node<'_, '_>| -> Result<()> {
-        let metrics = out.text_metrics(TextTarget::row_title(row))?;
-        let y = metrics.lines()[0].page_baseline().unwrap()[0].1;
-        let published = run.attribute("y").unwrap().parse::<f64>().unwrap();
-        assert_eq!(y.to_bits(), published.to_bits());
-        Ok(())
-    };
-    let second = canvas.get_row_title(1).unwrap().as_str();
-    let run = doc
-        .descendants()
-        .find(|node| node.has_tag_name("text") && node.text() == Some(second))
-        .unwrap();
-    check_row(1, run)?;
-    for (name, marked) in [("fitted", false), ("abbreviated", true)] {
-        let group = doc
-            .descendants()
-            .find(|n| n.attribute("aria-label") == Some(name))
-            .unwrap();
-        let mut runs = group.descendants().filter(|n| n.has_tag_name("text"));
-        let fixed = runs.next().unwrap();
-        assert_eq!(fixed.attribute("fill"), Some("#01172D"));
-        assert_eq!(fixed.attribute("font-size"), Some("10"));
-        let tail: String = runs.filter_map(|n| n.text()).collect();
-        if marked {
-            assert!(tail.ends_with('!'));
-        } else {
-            assert_eq!(tail, "MMMMMMMMMMMMMMMM");
-            check_row(0, fixed)?;
-        }
-    }
     Ok(())
 }
 

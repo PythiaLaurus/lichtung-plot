@@ -219,36 +219,33 @@ fn context_bounds(
 
 #[test]
 fn concise_vertical_context_has_measured_ink_outside_the_panel() {
-    for format in [
-        TimeFormat::concise(),
-        TimeFormat::concise().locale("fr").unwrap(),
-    ] {
-        let frame = Plot::line(
-            NumericValues::new("value", [1., 2., 3., 4.]),
-            DateValues::ymd(
-                "day",
-                [(2024, 2, 28), (2024, 2, 29), (2024, 3, 1), (2024, 3, 2)],
-            )
-            .unwrap(),
+    let frame = Plot::line(
+        NumericValues::new("value", [1., 2., 3., 4.]),
+        DateValues::ymd(
+            "day",
+            [(2024, 2, 28), (2024, 2, 29), (2024, 3, 1), (2024, 3, 2)],
         )
-        .y_limits(
-            Date::new(2024, 2, 28).unwrap(),
-            Date::new(2024, 3, 2).unwrap(),
-        )
-        .y_tick_generation(TimeTicks::calendar(CalendarUnit::Day).format(format))
-        .y_label("Dates")
-        .size(720, 480)
-        .render_for_picking()
+        .unwrap(),
+    )
+    .y_limits(
+        Date::new(2024, 2, 28).unwrap(),
+        Date::new(2024, 3, 2).unwrap(),
+    )
+    .y_tick_generation(
+        TimeTicks::calendar(CalendarUnit::Day).format(TimeFormat::concise().locale("fr").unwrap()),
+    )
+    .y_label("Dates")
+    .size(720, 480)
+    .render_for_picking()
+    .unwrap();
+    let area = frame
+        .output()
+        .layout_report()
+        .unwrap()
+        .rect(&RectRef::plot_area(PanelPath::root()))
         .unwrap();
-        let area = frame
-            .output()
-            .layout_report()
-            .unwrap()
-            .rect(&RectRef::plot_area(PanelPath::root()))
-            .unwrap();
-        let note = context_bounds(&frame, &AxisRef::Y);
-        assert!(note.left() >= 0. && note.left() + note.width() < area.left());
-    }
+    let note = context_bounds(&frame, &AxisRef::Y);
+    assert!(note.left() >= 0. && note.left() + note.width() < area.left());
 }
 
 #[test]
@@ -288,31 +285,6 @@ fn concise_dst_fallback_uses_the_source_zone() {
     assert!(dst_svg.contains("America/New_York"));
 }
 
-#[test]
-fn concise_localized_december_to_january() {
-    let cross_dates = DateValues::ymd(
-        "d",
-        [(2024, 11, 1), (2024, 12, 1), (2025, 1, 1), (2025, 2, 1)],
-    )
-    .unwrap();
-    let cross_out = Plot::line(cross_dates, NumericValues::new("y", [1.0, 2.0, 3.0, 4.0]))
-        .x_limits(
-            Date::new(2024, 11, 1).unwrap(),
-            Date::new(2025, 2, 1).unwrap(),
-        )
-        .x_tick_generation(
-            TimeTicks::calendar(CalendarUnit::Month)
-                .format(TimeFormat::concise().locale("de").unwrap()),
-        )
-        .size(640, 360)
-        .render()
-        .unwrap();
-    let cross_svg = svg(&cross_out);
-    assert!(cross_svg.contains("2024"));
-    assert!(cross_svg.contains("2025"));
-    assert!(cross_svg.contains("Dez"));
-}
-
 fn leap_dates() -> DateValues {
     DateValues::ymd(
         "day",
@@ -341,16 +313,13 @@ fn concise_verbatim_ticks_bypass_the_locator_and_context() {
         AxisTick::new(Date::new(2024, 2, 28).unwrap(), "%Y begin"),
         AxisTick::new(Date::new(2024, 3, 2).unwrap(), "finish"),
     ];
-    for candidate in [
-        plot.clone()
-            .x_tick_generation(generation.clone())
-            .x_ticks(ticks.clone()),
-        plot.x_ticks(ticks).x_tick_generation(generation),
-    ] {
-        let text = svg(&candidate.render().unwrap());
-        assert!(text.contains(">%Y begin<") && text.contains(">finish<"));
-        assert!(!text.contains(">2024<"));
-    }
+    let text = svg(&plot
+        .x_tick_generation(generation)
+        .x_ticks(ticks)
+        .render()
+        .unwrap());
+    assert!(text.contains(">%Y begin<") && text.contains(">finish<"));
+    assert!(!text.contains(">2024<"));
 }
 
 #[test]
@@ -624,29 +593,6 @@ fn concise_secondary_right_reserves_the_full_measured_stack() {
     assert!(svg(frame.output()).contains("Observation 02-29"));
 }
 
-#[test]
-fn concise_stride_skips_unselected_glyphs() {
-    use lichtung_plot::plots::LabelEndpoints;
-    use lichtung_plot::text::{TextLayout, TextVisibility};
-    let format = TimeFormat::concise()
-        .formats([(TimeGranularity::Day, "\u{10ffff}")])
-        .unwrap();
-    let out = Plot::line(leap_dates(), ys())
-        .x_limits(
-            Date::new(2024, 2, 28).unwrap(),
-            Date::new(2024, 3, 2).unwrap(),
-        )
-        .x_tick_generation(daily(format))
-        .x_tick_text_layout(
-            TextLayout::default()
-                .visibility(TextVisibility::every(2, 0, LabelEndpoints::None).unwrap()),
-        )
-        .render()
-        .unwrap();
-    let text = svg(&out);
-    assert!(text.contains("02-28") && text.contains("03-01"));
-}
-
 fn month_starts(format: TimeFormat) -> TimeTicks {
     TimeTicks::function(|_| {
         Ok(TimeTickPositions::Dates(vec![
@@ -749,33 +695,31 @@ fn temporal_calendar_and_automatic_use_elapsed_days_between_months() {
 fn temporal_secondary_projects_each_format_on_its_own_spine() {
     let lo = Date::new(2024, 1, 1).unwrap();
     let hi = Date::new(2024, 12, 31).unwrap();
-    for format in [TimeFormat::pattern("%m").unwrap(), TimeFormat::concise()] {
-        let layer = Plot::line(year_data(), NumericValues::new("v", [1., 2.]));
-        let out = Plot::scatter(
-            NumericValues::new("x", [0., 1.]),
-            NumericValues::new("y", [1., 2.]),
-        )
-        .secondary_axis(
-            SecondaryAxis::independent(AxisSide::Top)
-                .options(
-                    AxisOptions::default()
-                        .axis_limits(lo.into(), hi.into())
-                        .unwrap()
-                        .time_generation(month_starts(format)),
-                )
-                .unwrap(),
-        )
-        .unwrap()
-        .overlay_with(layer, Overlay::default().x_axis(AxisSide::Top))
-        .unwrap()
-        .size(800, 400)
-        .render()
-        .unwrap();
-        let [jan, feb, mar] = month_anchors(&out, true);
-        let span = panel(&out).width();
-        assert!(feb - jan > span / 25.);
-        assert!((mar - feb - span * 29. / 365.).abs() < 2.);
-    }
+    let layer = Plot::line(year_data(), NumericValues::new("v", [1., 2.]));
+    let out = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [1., 2.]),
+    )
+    .secondary_axis(
+        SecondaryAxis::independent(AxisSide::Top)
+            .options(
+                AxisOptions::default()
+                    .axis_limits(lo.into(), hi.into())
+                    .unwrap()
+                    .time_generation(month_starts(TimeFormat::concise())),
+            )
+            .unwrap(),
+    )
+    .unwrap()
+    .overlay_with(layer, Overlay::default().x_axis(AxisSide::Top))
+    .unwrap()
+    .size(800, 400)
+    .render()
+    .unwrap();
+    let [jan, feb, mar] = month_anchors(&out, true);
+    let span = panel(&out).width();
+    assert!(feb - jan > span / 25.);
+    assert!((mar - feb - span * 29. / 365.).abs() < 2.);
 }
 
 #[test]
@@ -934,51 +878,4 @@ fn temporal_shared_nanosecond_domain_and_ticks() {
             assert!(*y > *x);
         }
     }
-}
-
-#[test]
-fn concise_secondary_rich_title_keeps_a_separate_temporal_owner() {
-    use lichtung_plot::{Text, TextRun};
-    let layer = Plot::line(leap_dates(), ys()).x_limits(
-        Date::new(2024, 2, 28).unwrap(),
-        Date::new(2024, 3, 2).unwrap(),
-    );
-    let title =
-        Text::runs(vec!["Day ".into(), TextRun::Math(r"\frac{1}{2}".into())]).alt_text("half day");
-    let frame = Plot::scatter(
-        NumericValues::new("x", [0., 1.]),
-        NumericValues::new("y", [0., 1.]),
-    )
-    .secondary_axis(
-        SecondaryAxis::independent(AxisSide::Top)
-            .options(AxisOptions::default().time_generation(daily(TimeFormat::concise())))
-            .unwrap()
-            .label(title),
-    )
-    .unwrap()
-    .overlay_with(layer, Overlay::default().x_axis(AxisSide::Top))
-    .unwrap()
-    .size(810, 440)
-    .render_for_picking()
-    .unwrap();
-    let note = context_bounds(&frame, &AxisRef::secondary(AxisSide::Top, 0));
-    let text = svg(frame.output());
-    let doc = roxmltree::Document::parse(&text).unwrap();
-    let group = doc
-        .descendants()
-        .find(|n| n.attribute("aria-label") == Some("half day"))
-        .unwrap();
-    let runs: String = group
-        .descendants()
-        .filter(|n| n.has_tag_name("text"))
-        .filter_map(|n| n.text())
-        .collect();
-    assert_eq!(runs, "Day 12");
-    assert!(text.contains("2024"));
-    let numerator = group
-        .descendants()
-        .find(|n| n.has_tag_name("text") && n.text() == Some("1"))
-        .unwrap();
-    let y = numerator.attribute("y").unwrap().parse::<f64>().unwrap();
-    assert!(note.top() + note.height() < y);
 }

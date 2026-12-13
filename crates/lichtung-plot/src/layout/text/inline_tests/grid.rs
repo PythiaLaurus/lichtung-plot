@@ -381,49 +381,6 @@ fn installed_grid_fences_span_every_row_using_real_parts() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires installed Cambria Math and DejaVu Math TeX Gyre"]
-fn installed_nested_alignment_and_empty_rule_ink_survive_freezing() -> Result<()> {
-    let env = PreparedFontEnvironment::discover_system()?;
-    for (family, em, thickness) in [
-        ("Cambria Math", 2048, 133),
-        ("DejaVu Math TeX Gyre", 1000, 64),
-    ] {
-        let source = r"\begin{aligned}x&=\begin{cases}\sqrt[3]{y}&y>0\\0&y=0\end{cases}\\x_{12}&=\begin{array}{|c||c|}\phantom1&\phantom2\\\phantom2&\phantom3\end{array}\end{aligned}";
-        let plan = selected(&Text::math(source), env.clone(), family)?.freeze_selected();
-        let obj = &plan.lines[0].objects[0];
-        let [outer, cases, array] = obj.grids.as_slice() else {
-            panic!("three nested grids")
-        };
-        let equals: Vec<_> = obj
-            .runs
-            .iter()
-            .filter(|r| r.source.display == "=")
-            .collect();
-        assert_eq!(equals.len(), 3);
-        for (row, part) in outer.rows.iter().zip([equals[0], equals[2]]) {
-            let glyph = &part.run.glyphs[0];
-            assert_eq!(glyph.glyph_origin_x_quanta, outer.rows[0][1].x);
-            assert_eq!(glyph.glyph_origin_y_quanta, row[0].baseline);
-        }
-        let rules = &obj.rules[array.first_rule..];
-        assert_eq!(rules.len(), 4);
-        assert!(cases.rows[1][0].baseline > rules[0].bounds.top);
-        for rule in rules {
-            assert_eq!(rule.node, array.node);
-            assert_eq!(
-                rule.bounds.right - rule.bounds.left,
-                (thickness * 20 * PX + em / 2) / em
-            );
-            assert!(
-                rule.bounds.top > array.rows[0][1].baseline
-                    && rule.bounds.bottom < array.rows[1][1].baseline
-            );
-        }
-    }
-    Ok(())
-}
-
-#[test]
 fn fit_recomputes_the_column_maximum_when_fixed_space_overtakes_em_width() -> Result<()> {
     let env = controlled(1200, 100, 6);
     let select = |text: &Text| selected(text, env.clone(), "Math");

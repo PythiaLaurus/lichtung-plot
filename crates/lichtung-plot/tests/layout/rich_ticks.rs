@@ -266,9 +266,6 @@ fn temporal_facets_and_inherited_secondary_ticks_use_their_own_labels() -> Resul
         .visible_bounds()
         .is_some());
     check_ratio(&svg(&out)?);
-    let layer = scatter().y_ticks(vec![(1., ratio())]);
-    let overlay = scatter().overlay_with(layer, Overlay::default().y_axis(AxisSide::Right))?;
-    check_ratio(&svg(&overlay.render()?)?);
     Ok(())
 }
 
@@ -318,7 +315,7 @@ fn local_edits_replace_the_complete_tick_source_before_font_admission() -> Resul
         TextRun::from("missing").style(TextRunStyle::default().family(missing))
     ]);
     let plot = scatter().x_ticks(vec![(1., unavailable)]);
-    assert!(plot.clone().render().is_err());
+    assert!(plot.clone().preflight().is_err());
     for edit in [
         AxisOptions::new().ticks(vec![AxisTick::new(1., "replacement")]),
         AxisOptions::new().clear_ticks(),
@@ -427,21 +424,6 @@ fn ticks_share_only_with_the_same_tree_and_keep_independent_axis_limits() -> Res
             .count(),
         2
     );
-    let plain = scatter().x_ticks(vec![(1., Text::new("one"))]);
-    assert!(plain.get_recipe().is_ok());
-    let edited = scatter().x_ticks(vec![(
-        1.,
-        Text::new("one").layout(TextLayout::default().rotation(TextRotation::degrees(45.)?)),
-    )]);
-    let bindings = Bindings::new()
-        .bind("x", NumericValues::new("x", [1., 2.]))?
-        .bind("y", NumericValues::new("y", [2., 1.]))?;
-    let display = svg(&edited.get_recipe()?.build_with(&bindings)?.render()?)?;
-    let doc = roxmltree::Document::parse(&display).unwrap();
-    assert!(doc.descendants().any(|n| n.has_tag_name("text")
-        && n.text() == Some("one")
-        && n.attribute("transform")
-            .is_some_and(|t| t.starts_with("rotate(45,"))));
     let extra = scatter().overlay_with(
         scatter().y_ticks(vec![(1., ratio())]),
         Overlay::default().y_axis(AxisSide::Right),

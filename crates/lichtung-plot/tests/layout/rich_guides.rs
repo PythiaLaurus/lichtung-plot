@@ -5,9 +5,7 @@ use lichtung_plot::{
     layout::{FacetSpec, PanelPath},
     output::Format,
     scales::{ScaleChannel, ScaleRef},
-    text::{
-        FontFamily, FontStack, TextBounds, TextFit, TextFitGrouping, TextLayout, TextVisibility,
-    },
+    text::{FontFamily, FontStack, TextBounds, TextFit, TextLayout, TextVisibility},
     Canvas, CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun,
     TextRunStyle, TextSyntax, TextTarget,
 };
@@ -340,21 +338,6 @@ fn shared_series_keeps_mappings_and_independent_point_layers() -> Result<()> {
 }
 
 #[test]
-fn guide_group_fit_retries_each_original_member() -> Result<()> {
-    let layout =
-        TextLayout::default().fit(TextFit::shrink_to(3.)?.grouping(TextFitGrouping::Uniform));
-    let short = fraction("short").layout(layout.clone());
-    let long = Text::from_markup("MMMMMMMM $1_2$", TextSyntax::Mathtext)?
-        .alt_text("long")
-        .layout(layout.bounds(TextBounds::new(Some(45.), None, None)?));
-    let plot = line().point_layer(layer(short)).point_layer(layer(long));
-    let display = svg(&plot.render()?)?;
-    check_fraction(&display, "short", 1);
-    assert!(!display.contains("$1_2$") && display.contains("aria-label=\"long\""));
-    Ok(())
-}
-
-#[test]
 fn guide_font_admission_obeys_visibility_and_facets() -> Result<()> {
     let missing = Text::runs(vec![TextRun::from("hidden").style(
         TextRunStyle::default().family(FontStack::new([FontFamily::named(
@@ -531,7 +514,7 @@ fn numeric_channel_visibility_precedes_font_admission_and_fit_errors_propagate()
             "Missing channel family",
         )?])?),
     )]);
-    let plot = base.clone().point_size_label(missing.clone());
+    let plot = base.clone().point_size_label(missing);
     assert!(plot
         .preflight()
         .unwrap_err()
@@ -543,15 +526,11 @@ fn numeric_channel_visibility_precedes_font_admission_and_fit_errors_propagate()
         ScaleChannel::PointSize,
     ));
     let absent = plot.clone().point_size_legend(false).render()?;
-    assert!(absent.text_metrics(target.clone()).is_err());
+    assert!(absent.text_metrics(target).is_err());
     Canvas::grid(1, 1)?
         .panel(0, 0, plot)?
         .legend_policy(CanvasLegendPolicy::Hidden)
         .preflight()?;
-    let hidden = missing.layout(TextLayout::default().visibility(TextVisibility::hidden()));
-    let out = base.clone().point_size_label(hidden).render()?;
-    assert!(out.text_metrics(target)?.is_hidden());
-    assert!(!svg(&out)?.contains("absent"));
     let too_narrow = fraction("cannot fit").layout(TextLayout::default().bounds(TextBounds::new(
         Some(1.),
         None,

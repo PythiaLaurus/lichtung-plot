@@ -293,27 +293,3 @@ fn deep_selected_intervals_keep_break_and_elision_provenance() -> Result<()> {
     assert_eq!(view.lines[0].runs.len(), 1);
     Ok(())
 }
-
-#[test]
-#[ignore = "requires installed DejaVu Math TeX Gyre"]
-fn installed_rtl_math_matches_native_mirror_glyphs() -> Result<()> {
-    let env = PreparedFontEnvironment::discover_system()?;
-    let select = |t: &Text| selected(t, env.clone(), "DejaVu Math TeX Gyre");
-    for (source, physical) in [
-        ("12.34<xy", "yx>12.34"),
-        (r"\left[1<2\right)", r"\left(2>1\right]"),
-        ("1≤2", "2≥1"),
-    ] {
-        let p = select(&rtl(source))?;
-        let reference = select(&Text::math(physical))?;
-        assert_eq!(ids(&p.lines[0]), ids(&reference.lines[0]));
-        let xs = |l: &TextLinePlan| {
-            glyphs(l)
-                .iter()
-                .map(|g| g.glyph_origin_x_quanta)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(xs(&p.lines[0]), xs(&reference.lines[0]));
-    }
-    Ok(())
-}

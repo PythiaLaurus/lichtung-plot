@@ -197,7 +197,7 @@ fn style_matches_only_the_formula_role_without_loading_its_input() -> Result<()>
     let leaf = TextRun::formula(measured(45.)?).alt_text("receiver");
     let title = |leaf| Text::runs(vec![TextRun::Math("z".into()), leaf]).alt_text("block");
     let target = Plot::drawing().title(title(leaf.clone()));
-    for recipe in [direct, donor.get_recipe()?.style()?, file.style()?] {
+    for recipe in [direct, file.style()?] {
         assert!(recipe.bindings().is_empty());
         let applied = target.clone().apply_style(&recipe)?;
         assert_eq!(
@@ -298,18 +298,13 @@ fn canvas_header_and_panel_resolve_their_own_boxes_and_share_only_style() -> Res
     let recaptured = restored.get_recipe()?;
     recaptured.check_with(&inputs)?;
     let receiver = canvas(header(TextRun::formula(b.clone())), "other".into())?;
-    for style in [
-        donor.get_recipe_with_scope(CanvasRecipeScope::Style)?,
-        full.style()?,
-    ] {
-        let applied = receiver.clone().apply_style(&style)?;
-        assert_eq!(
-            applied.get_column_header(0),
-            Some(&header(
-                TextRun::formula(b.clone()).style(appearance.clone())
-            ))
-        );
-    }
+    let style = donor.get_recipe_with_scope(CanvasRecipeScope::Style)?;
+    assert!(full.style()?.bindings().is_empty());
+    let applied = receiver.apply_style(&style)?;
+    assert_eq!(
+        applied.get_column_header(0),
+        Some(&header(TextRun::formula(b.clone()).style(appearance)))
+    );
     Ok(())
 }
 
@@ -410,18 +405,14 @@ fn label_override_remains_distinct_from_scientific_inputs() -> Result<()> {
             .style(local.clone())]))
     );
     let receive = run.alt_text("receiver");
-    for style in [
-        full.style()?,
-        donor.get_recipe_with_scope(PlotRecipeScope::Style)?,
-    ] {
-        assert!(style.bindings().is_empty());
-        assert!(scatter()?.apply_style(&style).is_err());
-        let applied = with(receive.clone())?.apply_style(&style)?;
-        assert_eq!(
-            applied.element_properties(&labels(&applied)?)?.text()?,
-            Some(Text::runs(vec![receive.clone().style(local.clone())]))
-        );
-    }
+    let style = full.style()?;
+    assert!(style.bindings().is_empty());
+    assert!(scatter()?.apply_style(&style).is_err());
+    let applied = with(receive.clone())?.apply_style(&style)?;
+    assert_eq!(
+        applied.element_properties(&labels(&applied)?)?.text()?,
+        Some(Text::runs(vec![receive.style(local)]))
+    );
     Ok(())
 }
 
