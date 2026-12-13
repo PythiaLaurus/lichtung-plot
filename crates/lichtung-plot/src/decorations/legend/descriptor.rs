@@ -434,15 +434,20 @@ pub(crate) fn domain_tick_values_and_fractions(
             if norm.is_linear() {
                 crate::numeric::mapping::normalized_fraction(domain, mid)?
             } else {
-                norm.normalize_unclamped(domain, mid)?.clamp(0.0, 1.0)
+                let span = norm.guide_span(domain)?;
+                let position = norm.normalize_unclamped(domain, mid)?;
+                crate::numeric::mapping::normalized_fraction(span, position)?
             }
         } else {
             crate::numeric::mapping::normalized_fraction(domain, mid)?
         };
-        if f > 0.0 && f < 1.0 {
-            vals.push(mid);
-            fracs.push(f);
+        if !(f > 0.0 && f < 1.0) {
+            return Err(Error::Data(
+                "continuous guide center has no distinct position".into(),
+            ));
         }
+        vals.push(mid);
+        fracs.push(f);
     }
     vals.push(domain.1);
     fracs.push(1.0);

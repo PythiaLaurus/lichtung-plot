@@ -472,8 +472,13 @@ missing row without another frame.
 Prepare final lo/interior-center/hi, one constant or every bin boundary with
 their normalized positions. Keep those positions with the formatted set across
 measurement and replay. Binned labels and blocks use the same finite domain
-projection, including subnormal and opposite-extreme spans. Projected outward label
-extents/required adjacent gaps determine hard gradient length, combined with
+projection, including subnormal and opposite-extreme spans. For control points
+and boundary-centered two-slope scales, crop the gradient to the normalized
+interval actually reached by the domain. Project interior ticks and observed
+stops relative to that same interval. A guide extending beyond the control
+point support or collapsing distinct coordinates must fail rather than invent
+a continuous color range. Projected outward label extents and required
+adjacent gaps determine hard gradient length, combined with
 Theme minimum. Endpoint overhang is included outside gradient span, never clipped.
 
 For finite assignment derive maximum from available width/height after measured

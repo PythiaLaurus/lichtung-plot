@@ -329,13 +329,15 @@ impl ContinuousColors {
             stops.push(ColorStop::new(0.0, neutral)?);
             stops.push(ColorStop::new(1.0, neutral)?);
         } else {
-            let at_low = center.to_bits() == pair.0.to_bits();
-            let at_high = center.to_bits() == pair.1.to_bits();
             let c = if norm.is_linear() {
                 normalized_fraction(pair, center)?
             } else {
                 norm.normalize_unclamped(pair, center)?.clamp(0.0, 1.0)
             };
+            // A domain endpoint can still be interior to the gradient.
+            // Discard a branch only at an actual gradient endpoint.
+            let at_low = center.to_bits() == pair.0.to_bits() && c == 0.0;
+            let at_high = center.to_bits() == pair.1.to_bits() && c.to_bits() == 1.0_f64.to_bits();
             if !(at_low || at_high || c > 0.0 && c < 1.0) {
                 return Err(Error::Data(
                     "diverging center has no representable gradient stop".into(),
@@ -372,10 +374,6 @@ impl ContinuousColors {
             extremes,
             alpha_range,
         })
-    }
-
-    pub(crate) fn stops(&self) -> &[ColorStop] {
-        self.gradient.stops()
     }
 
     pub(crate) fn domain(&self) -> (f64, f64) {
@@ -578,6 +576,14 @@ impl ContinuousColors {
 
         let domain = self.domain();
         let constant = domain.0.total_cmp(&domain.1).is_eq();
+        let span = self.normalization.guide_span(domain)?;
+        let cropped;
+        let gradient = if !constant && (span.0 > 0.0 || span.1 < 1.0) {
+            cropped = self.gradient.truncated(span.0, span.1)?;
+            &cropped
+        } else {
+            &self.gradient
+        };
         let midpoint = constant.then(|| self.color(domain.0)).transpose()?;
         if let Some(blocks) = self.binned_blocks()? {
             if !constant {
@@ -644,16 +650,20 @@ impl ContinuousColors {
             push_req(GradientStop::new(0.0, color.as_rgb()))?;
             push_req(GradientStop::new(1.0, color.as_rgb()))?;
         } else {
-            for stop in self.stops() {
+            for stop in gradient.stops() {
                 push_req(stop.backend_stop())?;
             }
             for &value in observed {
                 match self.normalization.normalize(domain, Some(value))? {
-                    NormalizedSample::Fraction(offset) => {
+                    NormalizedSample::Fraction(position)
+                        if position >= span.0 && position <= span.1 =>
+                    {
+                        let offset = normalized_fraction(span, position)?;
                         let color = self.color(value)?;
                         push_req(GradientStop::new(offset, color.as_rgb()))?;
                     }
-                    NormalizedSample::Under
+                    NormalizedSample::Fraction(_)
+                    | NormalizedSample::Under
                     | NormalizedSample::Over
                     | NormalizedSample::Missing => {}
                 }
@@ -682,20 +692,18 @@ impl ContinuousColors {
         // Adaptively subdivide every non-sRGB color space (including Oklab) so linear-sRGB SVG
         // `<linearGradient>` matches exact `gradient.at(t)` within <= 0.5/255 per channel without
         // colliding against already-pinned semantic or observed stops.
-        if !constant
-            && (self.gradient.space() != ColorSpace::Srgb || self.gradient.has_composite_eval())
-        {
+        if !constant && (gradient.space() != ColorSpace::Srgb || gradient.has_composite_eval()) {
             let mut occupied: std::collections::HashSet<i64> =
                 selected.iter().map(|(u, _)| *u).collect();
             let mut synthetic: Vec<(i64, GradientStop)> = Vec::new();
-            let sem_stops = self.stops();
+            let sem_stops = gradient.stops();
             for win in sem_stops.windows(2) {
                 let t0 = win[0].offset();
                 let t1 = win[1].offset();
-                let c0 = self.gradient.at(t0)?.as_rgb();
-                let c1 = self.gradient.at(t1)?.as_rgb();
+                let c0 = gradient.at(t0)?.as_rgb();
+                let c1 = gradient.at(t1)?.as_rgb();
                 subdivide_guide_interval(
-                    &self.gradient,
+                    gradient,
                     t0,
                     c0,
                     t1,

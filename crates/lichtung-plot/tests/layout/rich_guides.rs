@@ -576,3 +576,70 @@ fn binned_and_constant_colorbars_keep_their_own_ticks_beside_shared_heat() -> Re
     assert!(display.contains(">20</text>") && display.contains(">30</text>"));
     Ok(())
 }
+
+#[test]
+fn control_point_colorbars_project_only_the_reached_gradient_interval() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::Orientation,
+        scales::{ColorDomain, ColorStop, ContinuousColorScale, DivergingGradient, Normalization},
+        style::OpaqueColor,
+    };
+    let ramp = DivergingGradient::new([
+        ColorStop::new(0., OpaqueColor::rgb(0, 0, 0))?,
+        ColorStop::new(0.5, OpaqueColor::rgb(255, 255, 255))?,
+        ColorStop::new(1., OpaqueColor::rgb(0, 0, 255))?,
+    ])?;
+    for limit in [f64::MAX, f64::from_bits(1)] {
+        let norm = Normalization::control_points([(-limit, 0.), (limit, 1.)])?;
+        assert_eq!(norm.forward_scalar(0.)?.to_bits(), 0.5_f64.to_bits());
+        assert_eq!(norm.inverse((-limit, limit), 0.5)?.to_bits(), 0);
+        let scale = ContinuousColorScale::diverging(
+            0.,
+            Some(ramp.clone()),
+            Some(ColorDomain::exact(-limit, limit)?),
+        )?
+        .normalization(norm)?;
+        assert_eq!(scale.map_value(Some(0.))?, Color::rgb(255, 255, 255));
+    }
+
+    let domain = ColorDomain::exact(-4., 4.)?;
+    let norm = Normalization::control_points([(-4., 0.25), (0., 0.375), (4., 0.75)])?;
+    for center in [-4., 0., 4.] {
+        let scale =
+            ContinuousColorScale::diverging(center, Some(ramp.clone()), Some(domain.clone()))?
+                .normalization(norm.clone())?;
+        let [lo, hi] = [-4., 4.].map(|v| {
+            let c = scale.map_value(Some(v)).unwrap();
+            format!("#{:02X}{:02X}{:02X}", c.red(), c.green(), c.blue())
+        });
+        let bar = LegendGroup::colorbar(scale)?.orientation(Orientation::Horizontal);
+        let out = Canvas::grid(1, 1)?.panel(0, 0, bar)?.render()?;
+        let display = svg(&out)?;
+        let doc = roxmltree::Document::parse(&display).unwrap();
+        let stops: Vec<_> = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("stop"))
+            .collect();
+        assert_eq!(stops[0].attribute("stop-color"), Some(lo.as_str()));
+        assert_eq!(
+            stops.last().unwrap().attribute("stop-color"),
+            Some(hi.as_str())
+        );
+        if center == 0. {
+            assert!(stops
+                .iter()
+                .any(|n| n.attribute("offset") == Some("0.250000")
+                    && n.attribute("stop-color") == Some("#FFFFFF")));
+            let [a, b, c] = [0, 1, 2].map(|i| {
+                let ink = out
+                    .text_metrics_in(&PanelPath::from((0, 0)), TextTarget::guide_number(0, i))
+                    .unwrap()
+                    .page_ink_bounds()
+                    .unwrap();
+                ink.left() + ink.width() / 2.
+            });
+            assert!((b - a - (c - a) * 0.25).abs() < 0.01);
+        }
+    }
+    Ok(())
+}

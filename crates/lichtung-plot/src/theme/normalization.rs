@@ -583,6 +583,27 @@ impl Normalization {
         }
     }
 
+    /// Interval of the original gradient actually reached by this guide. A
+    /// boundary center or control points need not cover all of [0, 1].
+    pub(crate) fn guide_span(&self, domain: (f64, f64)) -> Result<(f64, f64)> {
+        if !matches!(self, Self::ControlPoints { .. } | Self::TwoSlope { .. }) {
+            return Ok((0., 1.));
+        }
+        let position = |value| match self.normalize(domain, Some(value))? {
+            NormalizedSample::Fraction(t) => Ok(t),
+            _ => Err(Error::Data(
+                "continuous guide domain extends beyond its normalization control points".into(),
+            )),
+        };
+        let span = (position(domain.0)?, position(domain.1)?);
+        if domain.0 < domain.1 && span.0 >= span.1 {
+            return Err(Error::Data(
+                "continuous guide domain has no representable normalized span".into(),
+            ));
+        }
+        Ok(span)
+    }
+
     /// Normalize a finite value `x` WITHOUT clamping outside `[0, 1]` (needed by `22a`
     /// circular radial clamp `c + 0.5 * (p - c) / ||p - c||`).
     pub(crate) fn normalize_unclamped(&self, domain: (f64, f64), x: f64) -> Result<f64> {
@@ -720,16 +741,24 @@ impl Normalization {
 }
 
 fn piecewise_linear(xs: &[f64], ys: &[f64], x: f64) -> f64 {
-    if x <= xs[0] {
-        let span = xs[1] - xs[0];
-        return ys[0] + (ys[1] - ys[0]) * ((x - xs[0]) / span);
+    // The first and last segments also serve extrapolation. Return exact
+    // knots before arithmetic, including the endpoints of the inverse map.
+    let upper = xs.partition_point(|&v| v < x).clamp(1, xs.len() - 1);
+    let (lo, hi) = (xs[upper - 1], xs[upper]);
+    let (a, b) = (ys[upper - 1], ys[upper]);
+    if x.total_cmp(&lo).is_eq() {
+        return a;
     }
-    let last = xs.len() - 1;
-    if x >= xs[last] {
-        let span = xs[last] - xs[last - 1];
-        return ys[last] + (ys[last] - ys[last - 1]) * ((x - xs[last]) / span);
+    if x.total_cmp(&hi).is_eq() {
+        return b;
     }
-    let idx = xs.partition_point(|&v| v <= x).saturating_sub(1);
-    let u = (x - xs[idx]) / (xs[idx + 1] - xs[idx]);
-    ys[idx] + (ys[idx + 1] - ys[idx]) * u
+    let t = linear_fraction((lo, hi), x);
+    let delta = b - a;
+    if delta.is_finite() {
+        delta.mul_add(t, a)
+    } else {
+        // The inverse can span -MAX..MAX. Form a convex combination
+        // instead of constructing the unrepresentable output difference.
+        a * (1.0 - t) + b * t
+    }
 }
