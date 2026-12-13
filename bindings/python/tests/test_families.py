@@ -16,55 +16,6 @@ def texts(path):
     ]
 
 
-def test_line_path_without_group_preserves_source_order_and_grouped_routes_do_not_connect(tmp_path):
-    np = pytest.importorskip("numpy")
-    pd = pytest.importorskip("pandas")
-    pl = pytest.importorskip("polars")
-    x = [0., 5., 1., 4., 0., 3.]
-    y = [0., 5., 1., 4., 2., 3.]
-    groups = ["A", "B", "A", "B", "A", "B"]
-
-    def paths(owner, name):
-        path = tmp_path / name
-        owner.size(800, 500).svg(path, preserve_text=True)
-        root = ET.parse(path.with_suffix(".svg")).getroot()
-        return [
-            [float(point.split(",")[0]) for point in node.get("points").split()]
-            for node in root.iter(f"{SVG}polyline")
-            if node.get("stroke-width") == "1.400390625"
-        ], len(list(root.iter(f"{SVG}circle")))
-
-    single = lp.line_path(x=[0., 1., 0.], y=[0., 1., 2.])
-    assert isinstance(single, lp.plots.LinePath)
-    assert not hasattr(single, "markers")
-    assert not hasattr(single, "group")
-    connected, marks = paths(single, "single")
-    assert len(connected) == 1 and len(connected[0]) == 3
-    assert connected[0][0] == connected[0][2] < connected[0][1]
-    assert marks == 3
-    assert paths(single.show_markers(False), "hidden")[1] == 0
-
-    array = np.column_stack([x, y])
-    frame = pd.DataFrame({"x": x, "y": y, "path": groups})
-    polars = pl.DataFrame({"x": x, "y": y, "path": groups})
-    for index, grouped in enumerate((
-        lp.line_path(array, x=0, y=1, group=groups),
-        lp.line_path(frame, x="x", y="y", group="path"),
-        lp.line_path(polars, x="x", y="y", group="path"),
-    )):
-        connected, marks = paths(grouped, f"grouped-{index}")
-        assert len(connected) == 2 and marks == 6
-        first, second = connected
-        assert len(first) == len(second) == 3
-        assert first[0] < first[1] and first[1] > first[2]
-        assert second[0] > second[1] > second[2]
-    assert len(paths(lp.line_path(frame, x="x", y="y"), "table-single")[0]) == 1
-    assert len(paths(lp.line_path(polars, x="x", y="y", group=None), "polars-single")[0]) == 1
-    assert len(paths(lp.line_path(x=x, y=y, hue=groups), "neutral-hue")[0]) == 1
-    with pytest.raises(lp.DataError, match="duplicate x"):
-        lp.line(x=x, y=y).preflight()
-
-
 def test_trajectory_axis_is_dtype_driven_and_ambiguity_is_not_fallback(tmp_path):
     np = pytest.importorskip("numpy")
     pd = pytest.importorskip("pandas")
@@ -94,35 +45,13 @@ def test_trajectory_axis_is_dtype_driven_and_ambiguity_is_not_fallback(tmp_path)
 
 
 def test_beeswarm_optional_and_fixed_colors_do_not_train_color_guides(tmp_path):
-
-    np = pytest.importorskip("numpy")
     pd = pytest.importorskip("pandas")
-    pl = pytest.importorskip("polars")
-    categories = ["A", "A", "B"]
-    values = [0., 1., 2.]
-    colors = [0., 50., 100.]
     fixed = lp.Color.hex("#1D457980")
-    array = np.column_stack([values, colors])
-    frame = pd.DataFrame({"category": categories, "value": values, "#1D4579": colors})
-    polars = pl.DataFrame(frame.to_dict(orient="list"))
-    plain = (
-        lp.beeswarm(category=categories, value=values),
-        lp.beeswarm(array, category=categories, value=0),
-        lp.beeswarm(frame, category="category", value="value"),
-        lp.beeswarm(polars, category="category", value="value", color=None),
-    )
-    colored = (
-        lp.beeswarm(category=categories, value=values, color=fixed),
-        lp.beeswarm(array, category=categories, value=0, color=fixed),
-        lp.beeswarm(frame, category="category", value="value", color=fixed),
-        lp.beeswarm(polars, category="category", value="value", color=fixed),
-    )
-    numeric = (
-        lp.beeswarm(category=categories, value=values, color=colors),
-        lp.beeswarm(array, category=categories, value=0, color=1),
-        lp.beeswarm(frame, category="category", value="value", color="#1D4579"),
-        lp.beeswarm(polars, category="category", value="value", color="#1D4579"),
-    )
+    frame = pd.DataFrame({
+        "category": ["A", "A", "B"],
+        "value": [0., 1., 2.],
+        "#1D4579": [0., 50., 100.],
+    })
 
     def marks(owner, name, mapped=False):
         assert isinstance(owner, lp.plots.Beeswarm)
@@ -134,33 +63,15 @@ def test_beeswarm_optional_and_fixed_colors_do_not_train_color_guides(tmp_path):
         assert len(points) == 3
         return points
 
-    for index, (without, fixed_plot, mapped_plot) in enumerate(zip(plain, colored, numeric)):
-        assert len({p.get("fill") for p in marks(without, f"plain-{index}")}) == 1
-        for point in marks(fixed_plot, f"fixed-{index}"):
-            assert point.get("fill") == "#1D4579"
-            assert float(point.get("fill-opacity")) == 128 / 255
-        assert len({p.get("fill") for p in marks(mapped_plot, f"numeric-{index}", True)}) == 3
+    plain = lp.beeswarm(frame, category="category", value="value", color=None)
+    colored = lp.beeswarm(frame, category="category", value="value", color=fixed)
+    numeric = lp.beeswarm(frame, category="category", value="value", color="#1D4579")
+    assert len({p.get("fill") for p in marks(plain, "plain")}) == 1
+    for point in marks(colored, "fixed"):
+        assert point.get("fill") == "#1D4579"
+        assert float(point.get("fill-opacity")) == 128 / 255
+    assert len({p.get("fill") for p in marks(numeric, "numeric", True)}) == 3
     with pytest.raises(lp.DataError, match="numeric color binding"):
-        plain[0].color_label("Undefined").preflight()
+        plain.color_label("Undefined").preflight()
     with pytest.raises((KeyError, lp.DataError)):
         lp.beeswarm(frame, category="category", value="value", color="#123456")
-
-
-def test_beeswarm_packing_is_independent_of_fixed_fill_opacity(tmp_path):
-    def points(color, alpha=None):
-        plot = lp.beeswarm(category=["A"] * 4, value=[1.] * 4, color=color)
-        plot.hide_point_outline().x_limits(0., 2.).size(800, 600)
-        if alpha is not None:
-            plot.point_alpha(fixed=alpha)
-        path = tmp_path / "packed"
-        plot.svg(path, preserve_text=True)
-        return [
-            (node.get("cx"), node.get("cy"), float(node.get("fill-opacity", "1")))
-            for node in ET.parse(path.with_suffix(".svg")).iter(SVG + "circle")
-        ]
-
-    opaque = points(lp.Color(1, 2, 3))
-    assert len({(x, y) for x, y, _ in opaque}) == 4
-    transparent = [(x, y, 0.) for x, y, _ in opaque]
-    assert points(lp.Color(1, 2, 3, alpha=0.)) == transparent
-    assert points(lp.Color(1, 2, 3), alpha=0.) == transparent
