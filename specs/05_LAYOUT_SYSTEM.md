@@ -595,12 +595,14 @@ or LinePath with an original connection group domain. A point-paint hue
 alone on Neutral LinePath is insufficient. Reject explicit paths,
 `Element::path`, independent segments, arcs and curves, and single-key selection.
 Keep one declaration and one dependency. In each targeted panel, walk
-the actual route ranges in paint order, sharing the preferred shaped line
-across unchanged members. Measure each member on its own selected baseline.
+the actual route ranges in paint order, sharing the preferred shaped
+paragraph across unchanged members. Apply member edits and pre-hiding
+before requesting geometry or extending a `visible_only` panel index.
+Measure each eligible member on its own selected baseline.
 Never prepare or project the science again. Apply line
 edits, part selection, travel and alignment independently within each route.
-Absent groups produce no placement. A present route without a usable segment
-or selected part fails with its panel, original group and part.
+Absent groups produce no placement. An eligible route without a usable
+segment or selected part fails with its panel, original group and part.
 
 For a native polyline use the inline vertices of `Element::line_xy`; for
 `Element::line()` require both x and y columns on the owning layer.
@@ -949,7 +951,7 @@ reading direction around the same middle station without changing `Q`.
 By default use one naturally laid-out line on the selected part, even
 when more parts are available. `PathText::continue_parts(true)` sets
 `PathTextGuide.continue_parts` (default `false`) for an explicit `Path2D`
-or a single referenced route. Stay within the selected member for the
+or a referenced carrier. Stay within the selected member for the
 entire paragraph: a new native contour, missing vertex or axis
 break can start a part; another connection group, record, installation
 or panel cannot. For scientific lines use the same prepared connector
@@ -961,10 +963,18 @@ ends. Never charge distance across a discontinuity, skip a short part,
 or repeat the last part. Reverse changes travel within each part only.
 Reapply offset, alignment, station and upright independently to each line.
 
+With `repeat_groups(true)`, start the complete effective paragraph at
+`part(k)` independently for each original connection key in this
+installation and panel. Share only the unchanged paragraph analysis.
+Each member chooses breaks using its own successive `Q` capacities and
+stops when its text ends. Members can have different line counts and
+stroke reservations. Exhausting one route is an error even if another
+group has spare travel.
+
 Continuation requires one paragraph at its preferred fixed size with
-complete text and Error overflow. Reject `repeat_groups(true)`,
-mandatory breaks, other fit or overflow policies, line
-caps, fit priority and separate block wrapping instructions. Use the
+complete text and Error overflow. Reject mandatory breaks, other fit
+or overflow policies, line caps, fit priority and separate block wrapping
+instructions. Use the
 shared paragraph analysis and legal grapheme-aligned break opportunities.
 Use the same prefix proposal, contextual trial, retreat and extension
 rules as rectangular reflow, but test each trial's **rounded logical

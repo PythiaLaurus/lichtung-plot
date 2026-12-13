@@ -187,6 +187,10 @@ impl PathText {
     /// Repeat in paint order along the original keyed routes of an unselected
     /// native polyline, scientific Line or LinePath in each target panel.
     /// Select the label's original group key to retrieve one placement.
+    /// With [continuation](Self::continue_parts), each eligible group
+    /// starts its own paragraph at [`Self::part`] on its own route.
+    /// Its edited text and available travel determine its line breaks.
+    ///
     /// Uniform fitting groups eligible members of this label in this panel
     /// with matching block font stack, weight, color and line height. Their
     /// text and preferred sizes may differ. Their permitted sizes must
@@ -324,8 +328,9 @@ impl PathText {
 
     /// Continue one paragraph across successive continuous parts, starting
     /// at [`Self::part`]. Disabled by default. Use an explicit [`Path2D`] or
-    /// one referenced route. Stay within the selected connection group or
-    /// original record. Cannot be combined with [`Self::repeat_groups`].
+    /// a referenced carrier. Stay within the selected connection group or
+    /// original record. With [`Self::repeat_groups`], continue independently
+    /// for each group, including when reserving a [stroke gap](Self::gap).
     ///
     /// Use legal soft breaks and each part's available advance, including
     /// whitespace. No part is skipped to make a word fit. Failure to place

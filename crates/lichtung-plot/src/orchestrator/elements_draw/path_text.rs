@@ -483,8 +483,8 @@ pub(super) fn edited_group(
     Some(edited)
 }
 
-/// The carrier is resolved only for eligible members. Defer shaping and
-/// selection until the actual parallel and its station are available.
+/// Only eligible members request carrier geometry. An unchanged paragraph
+/// can share its analysis, but line selection needs the member's actual Q.
 struct Label<'a, 'src> {
     text: &'a crate::Text,
     appearance: crate::text::TextAppearance<'a>,
@@ -494,12 +494,13 @@ struct Label<'a, 'src> {
 }
 
 fn member<'a, 'src>(
-    el: &crate::Element,
-    item: &'a crate::Element,
+    el: &'a crate::Element,
+    edited: Option<&'a crate::Element>,
     request: &'a crate::text::TextRequestContext<'a, 'src>,
     scope: &'a crate::layout::fit::FitScope,
     shared: &'a mut path_fit::Shared,
 ) -> Result<(Option<Label<'a, 'src>>, f64)> {
+    let item = edited.unwrap_or(el);
     let text = item.kind.declared_text().expect("pathtext");
     let appearance = text
         .appearance(&request.typography.axes.tick_label)
@@ -522,8 +523,7 @@ fn member<'a, 'src>(
             "pathtext requires a single line with path-owned placement and Error, Hide or Clip as the terminal action".into(),
         ));
     }
-    let shared =
-        (std::ptr::eq(el, item) || Some(text) == el.kind.declared_text()).then_some(shared);
+    let shared = (edited.is_none() || Some(text) == el.kind.declared_text()).then_some(shared);
     let hidden_size = fit.and_then(|f| f.get_minimum()).unwrap_or(size);
     Ok((
         Some(Label {
@@ -606,7 +606,7 @@ pub(super) fn emit(
     }
     let mut shared = path_fit::Shared::default();
     if !guide.repeat_groups {
-        let (label, size) = member(el, el, request, scope, &mut shared)?;
+        let (label, size) = member(el, None, request, scope, &mut shared)?;
         let Some(label) = label else {
             return append(None, None, size);
         };
@@ -643,13 +643,7 @@ pub(super) fn emit(
             request.theme,
         );
         let positioned = || -> Result<_> {
-            let (label, size) = member(
-                el,
-                edited.as_ref().unwrap_or(el),
-                request,
-                scope,
-                &mut shared,
-            )?;
+            let (label, size) = member(el, edited.as_ref(), request, scope, &mut shared)?;
             let slot = batch.slot(Some(key), size)?;
             let Some(label) = label else { return Ok(()) };
             let resolved = ResolvedGuide {
@@ -667,6 +661,10 @@ pub(super) fn emit(
                 },
                 transform: tf.clone(),
             };
+            if guide.continue_parts {
+                batch.placed(slot, continue_parts(label, &resolved, &frame)?);
+                return Ok(());
+            }
             let part = baseline::project(&resolved, &frame)?;
             if let Some(measured) = measure_on(label, guide, &part)? {
                 batch.stage(slot, measured, part, place)?;
@@ -707,7 +705,7 @@ fn place(
     frame: &FrameContext<'_>,
 ) -> Result<Option<PlacedText>> {
     if resolved.guide.continue_parts {
-        return continue_parts(&label, resolved, frame).map(Some);
+        return continue_parts(label, resolved, frame).map(Some);
     }
     let part = baseline::project(resolved, frame)?;
     measure_on(label, resolved.guide, &part)?
@@ -762,7 +760,7 @@ fn measure_on<'a>(
 }
 
 fn continue_parts(
-    label: &Label<'_, '_>,
+    label: Label<'_, '_>,
     resolved: &ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
 ) -> Result<PlacedText> {
@@ -801,10 +799,16 @@ struct Continuation<'a> {
 }
 
 impl<'a> Continuation<'a> {
-    fn new(label: &Label<'_, '_>, guide: &'a PathTextGuide) -> Result<Self> {
+    fn new(label: Label<'_, '_>, guide: &'a PathTextGuide) -> Result<Self> {
         Ok(Self {
             guide,
-            flow: path_fit::Flow::new(label.request, label.text, label.appearance, label.scope)?,
+            flow: path_fit::Flow::new(
+                label.request,
+                label.text,
+                label.appearance,
+                label.scope,
+                label.shared,
+            )?,
             windows: Vec::new(),
             next: Some(guide.part),
         })

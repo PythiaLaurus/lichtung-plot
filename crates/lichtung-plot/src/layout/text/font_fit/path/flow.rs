@@ -2,7 +2,8 @@
 //! assignment is available. No trial owns a substring or a new bidi paragraph.
 
 use super::{
-    bound_capacity, FitScope, Paragraph, TextAppearance, TextFit, TextLayout, TextRequestContext,
+    bound_capacity, FitScope, Paragraph, Shared, TextAppearance, TextFit, TextLayout,
+    TextRequestContext,
 };
 use crate::layout::text::{
     retain_line, BuiltLine, ResolvedTextPlan, TextLineHeight, TextPlanInput,
@@ -21,7 +22,32 @@ impl Flow {
         text: &crate::Text,
         appearance: TextAppearance<'_>,
         scope: &FitScope,
+        shared: Option<&mut Shared>,
     ) -> Result<Self> {
+        // Retain the original analysis only. A new member always starts at
+        // byte zero and selects its own lines on its actual parallels.
+        let whole = match shared {
+            Some(shared) => match &mut shared.preferred {
+                Some(plan) => plan.clone(),
+                slot @ None => slot
+                    .insert(Self::analyze(request, text, appearance, scope)?)
+                    .clone(),
+            },
+            None => Self::analyze(request, text, appearance, scope)?,
+        };
+        Ok(Self {
+            whole,
+            start: 0,
+            lines: Vec::new(),
+        })
+    }
+
+    fn analyze(
+        request: &TextRequestContext<'_, '_>,
+        text: &crate::Text,
+        appearance: TextAppearance<'_>,
+        scope: &FitScope,
+    ) -> Result<ResolvedTextPlan> {
         let layout = appearance.layout.unwrap_or(&TextLayout::EMPTY);
         if layout.get_fit().is_some_and(|fit| fit != TextFit::fixed())
             || layout
@@ -55,11 +81,7 @@ impl Flow {
                 "pathtext continue_parts requires one paragraph without mandatory breaks".into(),
             ));
         }
-        Ok(Self {
-            whole,
-            start: 0,
-            lines: Vec::new(),
-        })
+        Ok(whole)
     }
 
     /// Return true once all source has been assigned.

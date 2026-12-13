@@ -329,19 +329,6 @@ fn missing_vertices_stay_in_group_and_transparent_lines_leave_ink() -> Result<()
         TextRun::from("AA ").style(style.clone()),
         TextRun::from("longer").style(style.color(Color::rgba(0, 0, 0, 0.)?)),
     ]);
-    let repeated = Element::pathtext(&roads, "A")
-        .repeat_groups(true)
-        .continue_parts(true);
-    let error = plot
-        .clone()
-        .add(repeated)
-        .err()
-        .expect("repeat rejected")
-        .to_string();
-    assert!(
-        error.contains("repeat_groups") && error.contains("continue_parts"),
-        "{error}"
-    );
     let label = Element::pathtext(roads.group("a"), text)
         .continue_parts(true)
         .visible_only(true)
@@ -385,5 +372,90 @@ fn missing_vertices_stay_in_group_and_transparent_lines_leave_ink() -> Result<()
         error.contains("missing pathtext part") && error.contains("part 2"),
         "{error}"
     );
+    Ok(())
+}
+
+#[test]
+fn repeated_visible_paragraphs_cut_only_their_own_selected_lines() -> Result<()> {
+    use lichtung_plot::{
+        elements::{ElementEdit, Layer},
+        CategoryValues, NumericValues,
+    };
+    // The first leg fits the whole text before panel clipping. Only a
+    // needs its second leg; b fits after editing, c fits unchanged.
+    let rows = [
+        ("a", -160., Some(30.)),
+        ("a", 42., Some(30.)),
+        ("a", 0., None),
+        ("a", 0., Some(60.)),
+        ("a", 220., Some(60.)),
+        ("b", 0., Some(90.)),
+        ("b", 42., Some(90.)),
+        ("c", 0., Some(120.)),
+        ("c", 220., Some(120.)),
+        ("d", -160., Some(150.)),
+        ("d", 2., Some(150.)),
+    ];
+    let layer = Layer::new([Element::line()])
+        .x(NumericValues::new("x", rows.map(|r| r.1)))?
+        .y(NumericValues::nullable("y", rows.map(|r| r.2)))?
+        .group(CategoryValues::new("road", rows.map(|r| r.0))?)?
+        .transform(Transform2D::figure_px())?;
+    let base = Plot::drawing().size(240, 175).add_named(layer, "roads")?;
+    let roads = base.element_ref("roads")?;
+    let stroke = base.element_ref(ElementQuery::children(&roads))?;
+    let each = Element::pathtext(&roads, styled("A longer")?.alt_text("road name"))
+        .repeat_groups(true)
+        .continue_parts(true)
+        .visible_only(true)
+        .gap(4.)?;
+    // Force projection of d. Its pre-hidden repeated member must not
+    // ask for a line on the two visible pixels of this shared route.
+    let plot = base
+        .add(Element::pathtext(roads.group("d"), "I").gap(1.)?)?
+        .add_named(each, "names")?;
+    let names = plot.element_ref("names")?;
+    let plot = plot.edit_elements([names.group("d")], [ElementEdit::visible(false)])?;
+    // No borrowing c's ample travel to complete b.
+    let error = plot.render().unwrap_err().to_string();
+    assert!(
+        error.contains("missing pathtext part") && error.contains("\"b\""),
+        "{error}"
+    );
+    let plot = plot.edit_elements(
+        [names.group("b")],
+        [ElementEdit::text(styled("I")?.alt_text("edited name"))],
+    )?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    assert!(out.text_metrics(names.group("d"))?.is_hidden());
+    for (key, top, words) in [
+        ("a", 30., &["A ", "longer"][..]),
+        ("b", 90., &["I"][..]),
+        ("c", 120., &["A longer"][..]),
+    ] {
+        let target = names.group(key);
+        let m = out.text_metrics(&target)?;
+        assert_eq!(m.line_count(), words.len());
+        assert_eq!(out.drawn_element(&target)?.ink_bounds(), m.visible_bounds());
+        for (i, (line, word)) in m.lines().iter().zip(words).enumerate() {
+            let y = if i == 0 { top } else { 60. };
+            let path = line.path().unwrap();
+            let width = advance(word)?;
+            assert_eq!((path.part(), path.source_contour()), (i, i));
+            assert_eq!(path.interval(), (0., width));
+            let hit = |x| -> Result<_> {
+                Ok(frame
+                    .hit_test((x, y))?
+                    .iter()
+                    .any(|h| h.element().and_then(|e| e.reference()) == Some(&stroke.group(key))))
+            };
+            assert!(!hit(width + 3.)? && hit(width + 5.)?, "{key} part {i}");
+        }
+    }
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&svg).unwrap();
+    assert_eq!(svg.matches("aria-label=\"road name\"").count(), 2);
+    assert_eq!(svg.matches("aria-label=\"edited name\"").count(), 1);
     Ok(())
 }

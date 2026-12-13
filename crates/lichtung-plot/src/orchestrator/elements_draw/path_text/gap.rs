@@ -379,9 +379,10 @@ fn visit<'a>(
 struct Visible<'a> {
     last: usize,
     pending: Vec<&'a Element>,
+    // The enclosing Key fixes the original route and installation. Even
+    // identical labels on two groups need independent paragraph cursors.
+    flows: HashMap<&'a InstanceId, Continuation<'a>>,
 }
-
-type Flows<'a> = HashMap<&'a InstanceId, Continuation<'a>>;
 
 impl Visible<'_> {
     // A route can serve several labels, even if a full-run label causes
@@ -392,13 +393,12 @@ impl Visible<'_> {
         ordinal: usize,
         key: &Key,
         parallels: &mut Parallels,
-        flows: &mut Flows<'_>,
     ) -> Result<bool> {
         let mut i = 0;
         while i < self.pending.len() {
             crate::operation::check()?;
             let el = self.pending[i];
-            let flow = flows.get_mut(&el.id).expect("pending visible label");
+            let flow = self.flows.get_mut(&el.id).expect("pending visible label");
             let guide = flow.guide;
             if ordinal >= guide.part {
                 let mut take = || {
@@ -428,7 +428,6 @@ fn visible_windows<'a>(
     lines: &PanelLines<'a>,
     request: &TextRequestContext<'_, '_>,
     scope: &FitScope,
-    flows: &mut Flows<'a>,
 ) -> Result<HashMap<Key, Visible<'a>>> {
     // Determine which routes need a panel index before the first label
     // (possibly a full-run label) causes native projection.
@@ -440,27 +439,25 @@ fn visible_windows<'a>(
                 let ElementKind::PathText { guide, .. } = &el.kind else {
                     unreachable!()
                 };
-                if guide.visible_only {
-                    members(source, owner, lines, el, |_, key, _, _| {
-                        if guide.continue_parts {
-                            let mut shared = super::path_fit::Shared::default();
-                            let (label, _) = member(el, el, request, scope, &mut shared)?;
-                            if let Some(label) = label {
-                                flows.insert(&el.id, Continuation::new(&label, guide)?);
-                                windows
-                                    .entry(key)
-                                    .or_insert_with(Visible::default)
-                                    .pending
-                                    .push(el);
-                            }
-                        } else {
-                            let plan = windows.entry(key).or_insert_with(Visible::default);
-                            plan.last = plan.last.max(guide.part);
-                        }
-                        Ok(())
-                    })?;
+                if !guide.visible_only {
+                    return Ok(());
                 }
-                Ok(())
+                let mut shared = super::path_fit::Shared::default();
+                members(source, owner, lines, el, |_, key, group, _| {
+                    let edited = group.and_then(|g| {
+                        super::edited_group(source, &lines.members, el, layer, g, request.theme)
+                    });
+                    let (label, _) = member(el, edited.as_ref(), request, scope, &mut shared)?;
+                    let Some(label) = label else { return Ok(()) };
+                    let plan = windows.entry(key).or_insert_with(Visible::default);
+                    if guide.continue_parts {
+                        plan.flows.insert(&el.id, Continuation::new(label, guide)?);
+                        plan.pending.push(el);
+                    } else {
+                        plan.last = plan.last.max(guide.part);
+                    }
+                    Ok(())
+                })
             })?;
         }
     }
@@ -479,8 +476,7 @@ pub(in super::super) fn prepare<'a>(
     // Only placements and P survive measurement. Reuse each signed
     // parallel within this actual panel, including reverse/-d aliases.
     let mut parallels = HashMap::new();
-    let mut flows = HashMap::new();
-    let mut windows = visible_windows(source, owner, lines, request, scope, &mut flows)?;
+    let mut windows = visible_windows(source, owner, lines, request, scope)?;
     for host in &lines.carriers.gap_hosts {
         let view = &lines.carriers.views[host];
         let layer = &view.layer;
@@ -505,13 +501,8 @@ pub(in super::super) fn prepare<'a>(
                         let edited = group.and_then(|g| {
                             super::edited_group(source, &lines.members, el, layer, g, request.theme)
                         });
-                        let (label, size) = member(
-                            el,
-                            edited.as_ref().unwrap_or(el),
-                            request,
-                            scope,
-                            &mut shared,
-                        )?;
+                        let (label, size) =
+                            member(el, edited.as_ref(), request, scope, &mut shared)?;
                         let slot = batch.slot(group, size)?;
                         let Some(label) = label else { return Ok(()) };
                         let route = match panel.routes.entry(key.clone()) {
@@ -525,9 +516,9 @@ pub(in super::super) fn prepare<'a>(
                                         source, owner, lines, frame, address, &key.1, demand,
                                     ),
                                 };
-                                let route = match windows.remove(&key) {
-                                    Some(mut plan) => build(Some(&mut |w, ordinal| {
-                                        plan.more(w, ordinal, &key, &mut parallels, &mut flows)
+                                let route = match windows.get_mut(&key) {
+                                    Some(plan) => build(Some(&mut |w, ordinal| {
+                                        plan.more(w, ordinal, &key, &mut parallels)
                                     }))?,
                                     None => build(None)?,
                                 };
@@ -538,9 +529,13 @@ pub(in super::super) fn prepare<'a>(
                             return Err(Error::Render("mismatched gap carrier address".into()));
                         }
                         if guide.continue_parts {
-                            let flow = match flows.remove(&el.id) {
-                                Some(flow) => flow,
-                                None => Continuation::new(&label, guide)?,
+                            let flow = if guide.visible_only {
+                                windows
+                                    .get_mut(&key)
+                                    .and_then(|plan| plan.flows.remove(&el.id))
+                                    .expect("prepared visible member")
+                            } else {
+                                Continuation::new(label, guide)?
                             };
                             let placed = route.continue_parts(
                                 flow,

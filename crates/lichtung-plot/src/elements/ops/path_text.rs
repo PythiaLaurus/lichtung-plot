@@ -461,11 +461,6 @@ fn bind(
     guide: &mut PathTextGuide,
     text: &crate::Text,
 ) -> Result<()> {
-    if guide.continue_parts && guide.repeat_groups {
-        return Err(Error::Data(
-            "pathtext continue_parts requires one route and cannot repeat_groups".into(),
-        ));
-    }
     if guide.repeat_groups && !matches!(guide.carrier, PathTextCarrier::Element(_)) {
         return Err(repeat_error());
     }
