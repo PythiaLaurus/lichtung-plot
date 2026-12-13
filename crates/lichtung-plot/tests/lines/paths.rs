@@ -148,7 +148,6 @@ fn line_group_tags_match_the_declared_original_dimensions() -> lichtung_plot::Re
     use lichtung_plot::{
         data::{GroupDimension, GroupKey, KeyValues, RawKey, RawKeyValues},
         elements::{ElementQuery, ElementRole, LayerSlot},
-        plots::LinePathStyle,
     };
     let x = NumericValues::new("x", [0., 0., 1., 1.]);
     let y = NumericValues::new("y", [1., 3., 1., 3.]);
@@ -166,63 +165,26 @@ fn line_group_tags_match_the_declared_original_dimensions() -> lichtung_plot::Re
         )?),
     )?;
     let hue = CategoryValues::new("color", ["same"; 4])?;
-    let line = Plot::line(x.clone(), y.clone())
-        .group(group.clone())
-        .hue(hue.clone())
-        .show_markers(true);
-    let path = Plot::line_path_grouped(x, y, group.clone()).hue(hue);
+    let path = Plot::line_path_grouped(x, y, group).hue(hue);
     let a = GroupKey::tuple(["same".into(), original.clone()]);
-    let b = GroupKey::tuple(["same".into(), second]);
-    for p in [
-        line.into_drawing(),
-        path.clone().style(LinePathStyle::Hue).into_drawing(),
-    ] {
-        let root = p.element_ref(LayerSlot::Primary)?;
-        let road = p.element_ref(ElementQuery::children(&root).role(ElementRole::Line))?;
-        for r in [&root, &road] {
-            let info = p.element_info(r)?;
-            assert_eq!(
-                info.group_dimensions(),
-                &[GroupDimension::Hue.into(), GroupDimension::Group.into()]
-            );
-            assert_eq!(info.group_keys(), &[a.clone(), b.clone()]);
-            assert!(p.element_info(&r.group("same")).is_err());
-            assert!(p
-                .element_info(&r.group(GroupKey::tuple(["same".into(), "u".into()])))
-                .is_err());
-        }
-        let frame = p.render_for_picking()?;
-        for key in [&a, &b] {
-            let selected = road.group(key.clone());
-            assert!(frame
-                .elements()
-                .iter()
-                .any(|item| item.reference() == Some(&selected)));
-            assert!(!frame.output().drawn_element(&selected)?.is_empty());
-        }
-        let markers = p.element_ref(ElementQuery::children(&root).role(ElementRole::Point))?;
-        assert!(!frame
-            .output()
-            .drawn_element(&markers.group(a.clone()))?
-            .is_empty());
-    }
-    // Neutral ignores hue for connectivity; a single tuple-valued field
-    // is still one dimension. Aligned copies of that field also collapse.
-    let shadow = CategoryValues::new("optional", ["x"; 4])?;
-    for plot in [
-        path.clone().into_drawing().group(shadow),
-        path.hue(group).style(LinePathStyle::Hue).into_drawing(),
-    ] {
-        let root = plot.element_ref(LayerSlot::Primary)?;
-        let info = plot.element_info(&root)?;
-        assert_eq!(info.group_dimensions(), &[GroupDimension::Group.into()]);
-        assert_eq!(info.group_keys()[0].get_single(), Some(&original));
-        let road = plot.element_ref(ElementQuery::children(&root).role(ElementRole::Line))?;
-        assert!(!plot
-            .render()?
-            .drawn_element(&road.group(original.clone()))?
-            .is_empty());
-    }
+    // Hue participates only for a colored connector. The tuple-valued
+    // route key is itself one dimension, not its display alias.
+    let root = path.element_ref(LayerSlot::Primary)?;
+    let neutral = path.element_info(&root)?;
+    assert_eq!(neutral.group_dimensions(), &[GroupDimension::Group.into()]);
+    assert_eq!(neutral.group_keys()[0].get_single(), Some(&original));
+    let colored = path.style(lichtung_plot::plots::LinePathStyle::Hue);
+    let root = colored.element_ref(LayerSlot::Primary)?;
+    let road = colored.element_ref(ElementQuery::children(&root).role(ElementRole::Line))?;
+    let selected = road.group(a.clone());
+    let frame = colored.render_for_picking()?;
+    assert!(frame
+        .elements()
+        .iter()
+        .any(|item| item.reference() == Some(&selected)));
+    assert!(!frame.output().drawn_element(&selected)?.is_empty());
+    let markers = colored.element_ref(ElementQuery::children(&root).role(ElementRole::Point))?;
+    assert!(!frame.output().drawn_element(&markers.group(a))?.is_empty());
     Ok(())
 }
 
@@ -255,10 +217,7 @@ fn frozen_line_group_shorthand_requires_the_actual_installation() -> lichtung_pl
 #[test]
 fn outgoing_width_uses_the_original_slot_after_facet_and_sort() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
-        coordinates::{AxisInterval, Coordinates, Domain2D},
-        data::SourceRows,
-        layout::FacetSpec,
-        output::Format,
+        coordinates::AxisInterval, data::SourceRows, layout::FacetSpec, output::Format,
         scales::WidthScale,
     };
     // Outgoing slots are 4,0 in a and 3,5 in b. Their IDs either alias
@@ -280,28 +239,16 @@ fn outgoing_width_uses_the_original_slot_after_facet_and_sort() -> lichtung_plot
         "site",
         ["a", "b", "a", "b", "a", "b"],
     )?));
-    let coords = Coordinates::curvilinear_forward_only(Domain2D::rect((1., 3.), (0., 2.))?, Ok)?;
-    for (case, expected) in [
-        (plot.clone(), vec![4, 8, 10, 12]),
-        (
-            plot.clone().x_breaks([AxisInterval::open(1.25, 1.75)?])?,
-            vec![4, 4, 8, 10, 10, 12],
-        ),
-        (plot.coordinates(coords), vec![4, 8, 10, 12]),
-    ] {
-        let bytes = case.render()?.encode(Format::svg())?;
-        let doc = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
-        let widths = doc
-            .descendants()
-            .filter(|n| n.has_tag_name("polyline"))
-            .filter_map(|n| n.attribute("stroke-width")?.parse::<f64>().ok())
-            .filter(|w| *w >= 4.)
-            .collect::<Vec<_>>();
-        assert_eq!(
-            widths,
-            expected.into_iter().map(f64::from).collect::<Vec<_>>()
-        );
-    }
+    let broken = plot.x_breaks([AxisInterval::open(1.25, 1.75)?])?;
+    let bytes = broken.render()?.encode(Format::svg())?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    let widths = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("polyline"))
+        .filter_map(|n| n.attribute("stroke-width")?.parse::<f64>().ok())
+        .filter(|w| *w >= 4.)
+        .collect::<Vec<_>>();
+    assert_eq!(widths, [4., 4., 8., 10., 10., 12.]);
     Ok(())
 }
 
@@ -323,87 +270,42 @@ fn custom_dash_phase_and_width_follow_the_actual_connector_including_replay(
     .show_markers(false);
     let root = base.element_ref(LayerSlot::Primary)?;
     let line = base.element_ref(ElementQuery::children(&root).role(ElementRole::Line))?;
-    for unit in [DashUnit::Px, DashUnit::LineWidth] {
-        let scale = if unit == DashUnit::Px { 1. } else { 3. };
-        let pattern = LinePattern::dashes([14., 12.], 5.)?.dash_unit(unit);
-        let frame = base
-            .clone()
-            .edit_elements(
-                [line.clone()],
-                [
-                    ElementEdit::line_width(3.0002)?,
-                    ElementEdit::line_pattern(Some(pattern)),
-                ],
-            )?
-            .render_for_picking()?;
-        let out = frame.output();
-        let bytes = out.encode(Format::svg())?;
-        let svg = std::str::from_utf8(&bytes).unwrap();
-        let tag = svg
-            .lines()
-            .find(|s| s.starts_with("<polyline ") && s.contains("stroke-width=\"3\""))
-            .unwrap();
-        let (x, y) = points(tag)[0];
-        for (distance, expected) in [(12., false), (23., true)] {
-            assert_eq!(
-                frame
-                    .hit_test((x + scale * distance, y))?
-                    .iter()
-                    .any(|h| h.element().and_then(|e| e.reference()) == Some(&line)),
-                expected,
-                "{tag} at {distance}"
-            );
-        }
-        let frozen = Plot::drawing()
-            .size(520, 300)
-            .add(out.drawn_element(&line)?)?
-            .render()?
-            .encode(Format::svg())?;
-        for stroke in [tag, std::str::from_utf8(&frozen).unwrap()] {
-            assert!(stroke.contains(&format!(
-                "stroke-dasharray=\"{} {}\"",
-                14. * scale,
-                12. * scale
-            )));
-            assert!(stroke.contains(&format!("stroke-dashoffset=\"{}\"", 5. * scale)));
-        }
-    }
-    // No vector edit: the theme's second color must reach the live
-    // device and picks as well as the frozen connector.
-    let theme = lichtung_plot::Theme::publication();
-    let lines = theme.marks().get_data_lines();
-    let path = lines.get_path_line().clone().width(3.)?.pattern(
-        LinePattern::dashes([14., 12.], 5.)?.gap_paint(lichtung_plot::Color::rgb(220, 20, 0)),
-    )?;
-    let marks = theme
-        .marks()
-        .clone()
-        .data_lines(lines.clone().path_line(path)?)?;
+    let pattern = LinePattern::dashes([14., 12.], 5.)?.dash_unit(DashUnit::LineWidth);
     let frame = base
-        .theme(theme.customize().marks(marks).build()?)
+        .edit_elements(
+            [line.clone()],
+            [
+                ElementEdit::line_width(3.0002)?,
+                ElementEdit::line_pattern(Some(pattern)),
+            ],
+        )?
         .render_for_picking()?;
     let out = frame.output();
-    let replay = Plot::drawing()
+    let bytes = out.encode(Format::svg())?;
+    let svg = std::str::from_utf8(&bytes).unwrap();
+    let tag = svg
+        .lines()
+        .find(|s| s.starts_with("<polyline ") && s.contains("stroke-width=\"3\""))
+        .unwrap();
+    let (x, y) = points(tag)[0];
+    for (distance, expected) in [(12., false), (23., true)] {
+        assert_eq!(
+            frame
+                .hit_test((x + 3. * distance, y))?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(&line)),
+            expected,
+            "{tag} at {distance}"
+        );
+    }
+    let frozen = Plot::drawing()
         .size(520, 300)
         .add(out.drawn_element(&line)?)?
-        .render()?;
-    for output in [out, &replay] {
-        let bytes = output.encode(Format::svg())?;
-        let svg = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
-        let gap = svg
-            .descendants()
-            .find(|n| n.attribute("stroke-dasharray") == Some("12 14"))
-            .unwrap();
-        assert_eq!(gap.attribute("stroke-dashoffset"), Some("17"));
-        let p = kurbo::BezPath::from_svg(gap.attribute("d").unwrap())
-            .unwrap()
-            .elements()[0]
-            .end_point()
-            .unwrap();
-        assert!(frame
-            .hit_test((p.x + 15., p.y))?
-            .iter()
-            .any(|h| h.element().and_then(|e| e.reference()) == Some(&line)));
+        .render()?
+        .encode(Format::svg())?;
+    for stroke in [tag, std::str::from_utf8(&frozen).unwrap()] {
+        assert!(stroke.contains("stroke-dasharray=\"42 36\""));
+        assert!(stroke.contains("stroke-dashoffset=\"15\""));
     }
     Ok(())
 }

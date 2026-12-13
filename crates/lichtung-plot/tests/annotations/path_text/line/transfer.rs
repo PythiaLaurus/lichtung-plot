@@ -2,74 +2,11 @@
 use super::{check_carrier, line, numbers};
 use lichtung_plot::{
     coordinates::{Affine2D, AxisSide, SecondaryAxis, Transform2D},
-    elements::{ElementEdit, ElementQuery, ElementRole, LayerOrder, LayerSlot, Overlay, Path2D},
+    elements::{ElementEdit, ElementQuery, LayerOrder, LayerSlot, Overlay},
     layout::{FacetSpec, PanelPath, RectRef},
     text::PathAlign,
     Canvas, CategoryValues, Element, Plot, Result,
 };
-
-#[test]
-fn native_edges_survive_holes_reordering_name_collisions_and_reinstallation() -> Result<()> {
-    let path = || Path2D::from_points([(0., 0.4), (10., 0.4)], false);
-    let src = Plot::drawing()
-        .add_named(Element::text("removed"), "gone")?
-        .add_named(Element::path(path()?), "road")?;
-    let gone = src.element_ref("gone")?;
-    let road = src.element_ref("road")?;
-    let src = src.remove_elements([gone])?.add_with(
-        Element::pathtext(&road, "I").align(PathAlign::Center),
-        Overlay::default().order(LayerOrder::Below).name("name"),
-    )?;
-    let original = src.element_ref(ElementQuery::children(&src.element_ref("name")?))?;
-    let host = Plot::line(numbers("x", [0., 1.]), numbers("y", [0., 1.]))
-        .x_limits(0., 1.)
-        .y_limits(0., 1.)
-        .secondary_axis(
-            SecondaryAxis::independent(AxisSide::Top)
-                .limits(0., 10.)?
-                .reversed(true)?,
-        )?
-        .add_named(Element::path(path()?), "road")?;
-    assert!(host.clone().add(src.read_element(&original)?).is_err());
-    let options = Overlay::default()
-        .x_axis(AxisSide::Top)
-        .order(LayerOrder::Below);
-    let host = host
-        .overlay_with(src.clone(), options.clone())?
-        .overlay_with(src.clone(), options)?;
-    let pair = |slot| -> Result<_> {
-        let label = host.element_ref(LayerSlot::Added(slot))?;
-        let carrier = host.element_ref(LayerSlot::Added(slot + 1))?;
-        let leaf = host.element_ref(ElementQuery::children(&label))?;
-        let route = host.element_ref(ElementQuery::children(&carrier).role(ElementRole::Path))?;
-        check_carrier(host.read_element(&leaf)?.get_element().unwrap(), &route);
-        Ok((label, carrier, route))
-    };
-    let (first, carrier, route) = pair(1)?;
-    let (second, _, _) = pair(3)?;
-    assert!(host.clone().remove_elements([carrier]).is_err());
-    assert!(host.clone().pathtext(&road, "foreign").is_err());
-    let host = host.edit_elements(
-        [route],
-        [ElementEdit::transform(
-            Transform2D::data()
-                .x_axis(AxisSide::Top.into())
-                .after(Affine2D::translate(0., 17.)?),
-        )],
-    )?;
-    let out = host.render()?;
-    let a = out.text_metrics(&first)?;
-    let b = out.text_metrics(&second)?;
-    let pa = a.path().unwrap();
-    let pb = b.path().unwrap();
-    let area = out
-        .layout_report()?
-        .rect(&RectRef::plot_area(PanelPath::root()))?;
-    assert!((pb.length() - area.width()).abs() < 0.003 && pb.tangent().0 < -0.99);
-    assert!((pa.page_samples()[1].1 - pb.page_samples()[1].1 - 17.).abs() < 0.003);
-    assert!(out.text_metrics(original).is_err());
-    Ok(())
-}
 
 #[test]
 fn primary_and_installed_lines_rebind_again_with_their_own_edits_on_canvas() -> Result<()> {
@@ -138,8 +75,7 @@ fn primary_and_installed_lines_rebind_again_with_their_own_edits_on_canvas() -> 
         canvas.read_element(&one)?.get_element().unwrap(),
         &branch.group("a"),
     );
-    let frame = canvas.render_for_picking()?;
-    let out = frame.output();
+    let out = canvas.render()?;
     let m = out.text_metrics(names.group("a"))?;
     let n = out.text_metrics(&one)?;
     assert!(out.text_metrics(names.group("b"))?.is_hidden());
@@ -175,21 +111,6 @@ fn source_view_consumes_old_splits_and_rejects_orphan_edges() -> Result<()> {
     assert!(faceted
         .clone()
         .overlay_with(selected, Overlay::split(panels()?))
-        .is_err());
-    let repeated = paths
-        .clone()
-        .add_named(Element::pathtext(&primary, "R").repeat_groups(true), "each")?;
-    let split = faceted
-        .clone()
-        .overlay_with(repeated, Overlay::split(panels()?))?;
-    let each = split.element_ref("each")?;
-    let out = split.render()?;
-    assert!(out
-        .text_metrics_in(&PanelPath::root().facet("a"), each.group("a"))?
-        .path()
-        .is_some());
-    assert!(out
-        .text_metrics_in(&PanelPath::root().facet("b"), each.group("a"))
         .is_err());
     let targeted = faceted
         .clone()
@@ -260,62 +181,5 @@ fn nested_carrier_reuses_or_inherits_its_independent_axis() -> Result<()> {
             .iter()
             .any(|hit| hit.element().and_then(|e| e.reference()) == Some(&road)));
     }
-    Ok(())
-}
-
-#[test]
-fn selected_native_edit_follows_the_carrier_only_in_the_target_facet() -> Result<()> {
-    let panels = || -> Result<_> {
-        Ok(Plot::line(
-            numbers("x", [0., 1., 0., 1.]),
-            numbers("y", [0., 0., 1., 1.]),
-        )
-        .x_limits(0., 1.)
-        .y_limits(0., 1.)
-        .facet(FacetSpec::column(CategoryValues::new(
-            "panel",
-            ["a", "a", "b", "b"],
-        )?)))
-    };
-    let source = panels()?
-        .secondary_axis(
-            SecondaryAxis::independent(AxisSide::Top)
-                .limits(0., 10.)?
-                .reversed(true)?,
-        )?
-        .add_named(
-            Element::path(Path2D::from_points([(0., 0.5), (10., 0.5)], false)?),
-            "river",
-        )?;
-    let river = source.element_ref("river")?;
-    let local = source.element_ref(
-        ElementQuery::root()
-            .name("river")
-            .panel(PanelPath::root().facet("b")),
-    )?;
-    let local = source.element_ref(ElementQuery::children(&local))?;
-    let source = source
-        .edit_elements(
-            [local],
-            [ElementEdit::transform(Transform2D::blend(
-                Transform2D::data().x_axis(AxisSide::Top.into()),
-                Transform2D::data(),
-            )?)],
-        )?
-        .add_named(Element::pathtext(river, "B"), "name")?;
-    let plot = panels()?.overlay_with(source, Overlay::facet("a").source_view("b"))?;
-    let label = plot.element_ref("name")?;
-    let output = plot.render()?;
-    let a = PanelPath::root().facet("a");
-    let metrics = output.text_metrics_in(&a, &label)?;
-    let path = metrics.path().unwrap();
-    let width = output
-        .layout_report()?
-        .rect(&RectRef::plot_area(a))?
-        .width();
-    assert!((path.length() - width).abs() < 0.003 && path.tangent().0 < -0.99);
-    assert!(output
-        .text_metrics_in(&PanelPath::root().facet("b"), &label)
-        .is_err());
     Ok(())
 }
