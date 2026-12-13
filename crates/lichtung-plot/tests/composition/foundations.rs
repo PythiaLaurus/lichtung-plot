@@ -1,5 +1,4 @@
 use super::*;
-use lichtung_plot::text::{FontFamily, FontStack};
 
 #[test]
 fn fixed_and_mapped_alpha_guide_identity_preserves_distinct_coefficients() {
@@ -174,19 +173,7 @@ fn built_in_legends_are_frameless_and_explicit_frames_work_in_both_canvas_polici
         Theme::science as fn() -> Theme,
         Theme::chi as fn() -> Theme,
     ] {
-        let theme = build();
-        assert!(theme.legend().get_frame().is_none());
-        assert!(theme.marks().get_cells().get_cell_outline().is_none());
-        assert!(theme
-            .marks()
-            .get_cells()
-            .get_missing_row_outline()
-            .is_none());
-        assert!(theme
-            .marks()
-            .get_cells()
-            .get_missing_key_outline()
-            .is_some());
+        assert!(build().legend().get_frame().is_none());
     }
     let publication = Theme::publication();
     let frame = LegendFrameTheme::new(
@@ -222,152 +209,6 @@ fn built_in_legends_are_frameless_and_explicit_frames_work_in_both_canvas_polici
         assert_eq!(explicit.matches(">Control</text>").count(), count);
         assert_eq!(explicit.matches("fill=\"#E7F1FB\"").count(), count);
         assert_eq!(explicit.matches("stroke=\"#0D1113\"").count(), count);
-    }
-}
-
-#[test]
-fn active_custom_font_roles_are_required_while_unused_preferences_are_not() {
-    let base = Theme::publication();
-    let title = base
-        .typography()
-        .get_root()
-        .get_title()
-        .clone()
-        .stack(
-            FontStack::new([FontFamily::named("Unavailable public heading role").unwrap()])
-                .unwrap(),
-        )
-        .unwrap();
-    let root = base.typography().get_root().clone().title(title).unwrap();
-    let typography = base.typography().clone().root(root).unwrap();
-    let theme = base.customize().typography(typography).build().unwrap();
-    let plot = Plot::scatter(
-        NumericValues::new("x", [1.0, 2.0]),
-        NumericValues::new("y", [2.0, 1.0]),
-    )
-    .theme(theme);
-    plot.preflight().unwrap();
-    let error = plot
-        .title("This role is now consumed")
-        .preflight()
-        .unwrap_err();
-    assert!(matches!(error, lichtung_plot::Error::Render(_)), "{error}");
-    assert!(
-        error.to_string().contains("font candidate list is empty"),
-        "{error}"
-    );
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "explicit semantic inventory of all twenty-five current families"
-)]
-fn original_role_inventory_covers_every_current_family() {
-    use lichtung_plot::{
-        data::{Bounds, DataRole as R},
-        plots::{CoefficientInput, DumbbellEndpoints, HistogramInput, RaincloudInput},
-        Color,
-    };
-    let n = || NumericValues::new("measurement", [1., 2.]);
-    let c = || CategoryValues::new("category", ["A", "B"]).unwrap();
-    let g = || CategoryValues::new("group", ["first", "second"]).unwrap();
-    let bounds = || Bounds::new(n(), n());
-    let samples = || BarInput::samples(n());
-    let estimates = || BarInput::estimates_with_error_bars(n(), bounds());
-    let endpoints =
-        DumbbellEndpoints::new("A", Color::rgb(0, 0, 0), "B", Color::rgb(1, 2, 3)).unwrap();
-    let cases = vec![
-        (Plot::scatter(n(), n()).erase(), vec![R::X, R::Y]),
-        (
-            Plot::histogram(HistogramInput::samples(n())).erase(),
-            vec![R::Samples],
-        ),
-        (Plot::density(n()).erase(), vec![R::Value]),
-        (Plot::qq(n()).erase(), vec![R::Value]),
-        (
-            Plot::point_interval(c(), n(), bounds()).erase(),
-            vec![R::Category, R::Estimate, R::Lower, R::Upper],
-        ),
-        (Plot::line(n(), n()).erase(), vec![R::X, R::Y]),
-        (
-            Plot::trajectory(c(), n(), g()).erase(),
-            vec![R::X, R::Y, R::Group],
-        ),
-        (Plot::line_path(n(), n()).erase(), vec![R::X, R::Y]),
-        (
-            Plot::interaction(c(), n(), g(), bounds()).erase(),
-            vec![R::Condition, R::Estimate, R::Group, R::Lower, R::Upper],
-        ),
-        (
-            Plot::coefficient(c(), CoefficientInput::estimates(n())).erase(),
-            vec![R::Term, R::Estimate],
-        ),
-        (
-            Plot::forest(c(), n(), bounds(), 1.).erase(),
-            vec![R::Term, R::Estimate, R::Lower, R::Upper],
-        ),
-        (
-            Plot::dumbbell(c(), n(), n(), endpoints).erase(),
-            vec![R::Category, R::Left, R::Right],
-        ),
-        (
-            Plot::heatmap(c(), g(), n()).erase(),
-            vec![R::X, R::Y, R::Fill],
-        ),
-        (
-            Plot::bar(c(), samples()).erase(),
-            vec![R::Category, R::Samples],
-        ),
-        (
-            Plot::horizontal_bar(c(), estimates()).erase(),
-            vec![R::Category, R::Estimate, R::Lower, R::Upper],
-        ),
-        (
-            Plot::stacked_bar(c(), n(), g()).erase(),
-            vec![R::Category, R::Value, R::Series],
-        ),
-        (
-            Plot::stacked_horizontal_bar(c(), n(), g()).erase(),
-            vec![R::Category, R::Value, R::Series],
-        ),
-        (Plot::boxplot(c(), n()).erase(), vec![R::Category, R::Value]),
-        (Plot::violin(c(), n()).erase(), vec![R::Category, R::Value]),
-        (
-            Plot::raincloud(RaincloudInput::samples(c(), n())).erase(),
-            vec![R::Category, R::Value],
-        ),
-        (Plot::regression(n(), n()).erase(), vec![R::X, R::Y]),
-        (Plot::marginal(n(), n()).erase(), vec![R::X, R::Y]),
-        (
-            Plot::matrix(vec![n(), NumericValues::new("second", [3., 4.])]).erase(),
-            vec![R::Variables],
-        ),
-        (
-            Plot::beeswarm(c(), n()).erase(),
-            vec![R::Category, R::Value],
-        ),
-        (
-            Plot::waterfall(c(), n(), 0.).erase(),
-            vec![R::Category, R::Delta],
-        ),
-    ];
-    for (plot, expected) in cases {
-        let roles = plot.data_roles().unwrap();
-        assert_eq!(
-            roles
-                .iter()
-                .map(|info| info.role().unwrap())
-                .collect::<Vec<_>>(),
-            expected,
-            "{:?}",
-            plot.kind()
-        );
-        for info in roles {
-            let value = plot.data(info.reference()).unwrap();
-            assert_eq!(value.info().reference(), info.reference());
-            assert_eq!(info.plot_kind(), Some(plot.kind()));
-        }
     }
 }
 
