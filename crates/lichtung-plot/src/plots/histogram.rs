@@ -1268,6 +1268,62 @@ mod tests {
         .is_err());
     }
 
+    #[test]
+    fn unequal_width_bins_select_drawn_geometry_by_bin_bounds() {
+        use crate::elements::{DrawnSelector, ElementRole, MemberKey};
+        use crate::input::HistogramInput;
+        use crate::plots::HistogramGeometry;
+        use crate::{NumericValues, Plot};
+
+        let out = Plot::histogram(HistogramInput::geometry(HistogramGeometry::bins(
+            NumericValues::new("lo", [10.0, 12.0, 20.0]),
+            NumericValues::new("hi", [12.0, 20.0, 23.0]),
+            NumericValues::new("count", [3.0, 5.0, 2.0]),
+            HistogramStat::Count,
+        )))
+        .size(320, 220)
+        .render()
+        .expect("render unequal-width histogram");
+
+        let bin_bounds = |lo: f64, hi: f64| {
+            out.select_drawn(
+                &DrawnSelector::new()
+                    .role(ElementRole::Bin)
+                    .member(MemberKey::bin(lo, hi).expect("bin key")),
+            )
+            .expect("select histogram bin by bounds")
+            .ink_bounds()
+            .expect("histogram bin bounds")
+        };
+        let narrow = bin_bounds(10.0, 12.0);
+        let wide = bin_bounds(12.0, 20.0);
+        let right = bin_bounds(20.0, 23.0);
+
+        assert!(
+            narrow.left() < wide.left() && wide.left() < right.left(),
+            "bins should be ordered left to right: {narrow:?}, {wide:?}, {right:?}"
+        );
+        let wide_ratio = wide.width() / narrow.width();
+        let right_ratio = right.width() / narrow.width();
+        assert!(
+            (wide_ratio - 4.0).abs() < 0.15 && (right_ratio - 1.5).abs() < 0.15,
+            "frozen bin widths should match [10,12], [12,20], [20,23] ratios (4x and 1.5x), got {wide_ratio:.3}x and {right_ratio:.3}x"
+        );
+        assert!(
+            wide.height() > narrow.height() && narrow.height() > right.height(),
+            "frozen bin heights should match counts 5 > 3 > 2: {wide:?}, {narrow:?}, {right:?}"
+        );
+        assert!(
+            out.select_drawn(
+                &DrawnSelector::new()
+                    .role(ElementRole::Bin)
+                    .member(MemberKey::index([1]).expect("index key")),
+            )
+            .is_err(),
+            "histogram bins must be tagged by MemberKey::bin, not MemberKey::index"
+        );
+    }
+
     fn density_integral(histogram: &PreparedHistogram) -> f64 {
         histogram
             .heights

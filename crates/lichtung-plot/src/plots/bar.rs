@@ -388,3 +388,54 @@ fn project_error_bar(
         ],
     ])
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::elements::{BarPointLayer, DrawnSelector, LayerSlot};
+    use crate::plots::BarInput;
+    use crate::{CategoryValues, NumericValues, Plot};
+
+    #[test]
+    fn multiple_bar_point_layers_preserve_added_slot_and_row_attribution() {
+        let out = Plot::bar(
+            CategoryValues::new("c", ["A", "B"]).expect("c"),
+            BarInput::estimates(NumericValues::new("v", [2.0, 3.0])),
+        )
+        .point_layer(BarPointLayer::new(
+            CategoryValues::new("c", ["A"]).expect("c"),
+            NumericValues::new("v", [1.5]),
+        ))
+        .point_layer(BarPointLayer::new(
+            CategoryValues::new("c", ["B", "B"]).expect("c"),
+            NumericValues::new("v", [1.0, 4.0]),
+        ))
+        .size(280, 200)
+        .render()
+        .expect("render bar with two point layers");
+
+        let slot0 = out
+            .select_drawn(&DrawnSelector::new().slot(LayerSlot::Added(0)).row_slot(0))
+            .expect("first BarPointLayer slot and row 0")
+            .ink_bounds()
+            .expect("first BarPointLayer bounds");
+        let slot1_low = out
+            .select_drawn(&DrawnSelector::new().slot(LayerSlot::Added(1)).row_slot(0))
+            .expect("second BarPointLayer slot and row 0")
+            .ink_bounds()
+            .expect("second BarPointLayer row 0 bounds");
+        let slot1_high = out
+            .select_drawn(&DrawnSelector::new().slot(LayerSlot::Added(1)).row_slot(1))
+            .expect("second BarPointLayer slot and row 1")
+            .ink_bounds()
+            .expect("second BarPointLayer row 1 bounds");
+
+        assert!(
+            slot0.left() + slot0.width() < slot1_low.left(),
+            "Added(0) point on category A should lie strictly left of Added(1) on category B: {slot0:?} vs {slot1_low:?}"
+        );
+        assert!(
+            slot1_high.top() + slot1_high.height() < slot1_low.top(),
+            "Added(1) row 1 (v=4.0) should lie strictly above row 0 (v=1.0) in CSS pixels: {slot1_high:?} vs {slot1_low:?}"
+        );
+    }
+}

@@ -210,6 +210,28 @@ mod geometry_tests {
         .unwrap();
         assert!(witnessed);
     }
+
+    #[test]
+    fn bar_width_override_rejects_over_one_and_preserves_narrow_positive_width() {
+        let mut geom = BodyGeometry {
+            breadth: 0.6,
+            low: 0.2,
+            high: 0.8,
+            connector_room: 0.4,
+        };
+        let err = geom
+            .apply_bar_width_override(1.0_f64.next_up())
+            .expect_err("waterfall bar_width > 1.0 must fail explicitly")
+            .to_string();
+        assert!(err.contains("bar_width"), "expected bar_width in: {err}");
+        assert_eq!(geom.breadth.to_bits(), 0.6_f64.to_bits());
+
+        geom.apply_bar_width_override(0.03125)
+            .expect("positive waterfall bar_width below 0.05 must not clamp");
+        assert_eq!(geom.breadth.to_bits(), 0.03125_f64.to_bits());
+        assert_eq!(geom.low.to_bits(), 0.484_375_f64.to_bits());
+        assert_eq!(geom.high.to_bits(), 0.515_625_f64.to_bits());
+    }
 }
 
 impl BodyGeometry {
