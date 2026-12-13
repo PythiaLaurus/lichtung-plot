@@ -17,28 +17,15 @@ pub(super) struct Panel<'a> {
 }
 
 impl Panel<'_> {
-    pub(super) fn clip(
-        &self,
-        source: Source,
-        command: usize,
-        spans: Vec<Range<Cut>>,
-    ) -> Result<Vec<Range<Cut>>> {
-        let mut visible = Vec::new();
-        for span in spans {
-            crate::operation::checkpoint()?;
-            let piece = Piece {
-                command,
-                source,
-                span,
-            };
-            let clipped = self
-                .intersect(&piece)
-                .map_err(|e| piece.locate(e.with_prefix("visible_only panel intersection")))?;
-            for interval in clipped {
-                push(&mut visible, interval)?;
-            }
+    pub(super) fn clip(&self, piece: &Piece, visible: &mut Vec<Piece>) -> Result<()> {
+        crate::operation::checkpoint()?;
+        let clipped = self
+            .intersect(piece)
+            .map_err(|e| piece.locate(e.with_prefix("visible_only panel intersection")))?;
+        for span in clipped {
+            push(visible, Piece { span, ..*piece })?;
         }
-        Ok(visible)
+        Ok(())
     }
 
     fn intersect(&self, piece: &Piece) -> Result<Vec<Range<Cut>>> {
@@ -46,7 +33,7 @@ impl Panel<'_> {
         // raw limits need not coincide with any of the four CSS edges.
         let map = self
             .tf
-            .curve_map(self.frame, Some(piece.branch(self.map)?))?;
+            .curve_map(self.frame, Some(piece.branch(self.map)))?;
         let source = piece.source;
         let mut rows = Vec::new();
         for row in axes(&map)? {
@@ -82,20 +69,21 @@ impl Panel<'_> {
                 if map.affine()
                     || u + v == 0.
                         && map.scales[0] == map.scales[1]
-                        && rows[0].same_input(&rows[1], source)?
+                        && Axis::same_input(&rows, source)?
                 {
                     let i = rows.len();
-                    let row = Axis::page(&rows, map.origins, [u, v, shift])?;
+                    let row = Axis::page(&rows, map.origins, [u, v, shift], !map.affine())?;
                     row.exclude(i, source, lo, Sign::Plus, false, &mut hidden)?;
                     row.exclude(i, source, hi, Sign::Minus, false, &mut hidden)?;
                     push(&mut rows, row)?;
                     continue;
                 }
-                let p = map.inputs(source.point(0.).into())?;
+                let p = map.before.apply(source.point(0.).into());
                 for i in 0..2 {
                     if rows[i].constant(source)? {
-                        shift +=
-                            weights[i] * (map.scales[i].forward([p.0, p.1][i])? - map.origins[i]);
+                        shift += weights[i]
+                            * (map.scales[i].forward(map.input(i, [p.0, p.1][i])?)?
+                                - map.origins[i]);
                         weights[i] = 0.;
                     }
                 }

@@ -6,6 +6,7 @@ mod symlog;
 mod viewport;
 
 use super::{projected, CurveMap, FrameContext, PathTextGuide, Source, Transform2D};
+use crate::coordinates::space::curve::{BranchInput, CurveBranch};
 use crate::coordinates::{AxisInterval, AxisScale};
 use crate::elements::{AngleUnit, ArcEnd, ArcSegment};
 use crate::{Error, Result};
@@ -26,6 +27,7 @@ fn push<T>(target: &mut Vec<T>, value: T) -> Result<()> {
 
 struct Boundaries<'a> {
     axes: [Axis; 2],
+    negative: [bool; 2],
     gaps: [&'a [AxisInterval]; 2],
     scales: &'a [AxisScale; 2],
 }
@@ -38,11 +40,19 @@ fn open_domain(s: &AxisScale) -> bool {
 }
 
 fn axes(map: &CurveMap) -> Result<[Axis; 2]> {
+    arm_axes(map, map.negative)
+}
+
+fn arm_axes(map: &CurveMap, negative: [bool; 2]) -> Result<[Axis; 2]> {
     let [a, b, c, d, x, y] = map.before.coeffs();
-    Axis::pair(
+    let mut rows = Axis::pair(
         [[a, c, x], [b, d, y]],
         [map.conversion(0), map.conversion(1)],
-    )
+    )?;
+    for (i, row) in rows.iter_mut().enumerate() {
+        row.reciprocal = map.reciprocal(i).map(|c| (c, negative[i]));
+    }
+    Ok(rows)
 }
 
 impl Boundaries<'_> {
@@ -52,6 +62,10 @@ impl Boundaries<'_> {
         let mut hidden = Vec::new();
         let mut cuts = Vec::new();
         for (i, (axis, gaps)) in self.axes.iter().zip(self.gaps).enumerate() {
+            if let Some((_, negative)) = axis.reciprocal {
+                let keep = if negative { Sign::Minus } else { Sign::Plus };
+                axis.exclude(i, source, crossings::POLE, keep, true, &mut hidden)?;
+            }
             if open_domain(&self.scales[i]) {
                 axis.exclude(i, source, 0., Sign::Plus, true, &mut hidden)?;
                 if matches!(self.scales[i], AxisScale::Logit) {
@@ -123,6 +137,7 @@ fn retained(source: Source, axes: &[Axis], mut hidden: Vec<Range<Cut>>) -> Resul
 
 pub(super) struct Piece {
     pub command: usize,
+    negative: [bool; 2],
     source: Source,
     span: Range<Cut>,
 }
@@ -131,6 +146,7 @@ impl Piece {
     pub(super) fn whole(source: Source, command: usize) -> Self {
         Self {
             command,
+            negative: [false; 2],
             source,
             span: Cut::at(0.)..Cut::at(1.),
         }
@@ -162,7 +178,10 @@ impl Piece {
             && self.span.end.t >= 1.
             && !map.affine()
             && projected::traverse_lines(self.source, 0.0..1.0, |line| {
-                dispatch(&Self::whole(line, self.command))
+                dispatch(&Self {
+                    negative: self.negative,
+                    ..Self::whole(line, self.command)
+                })
             })?
         {
             return Ok(());
@@ -237,9 +256,18 @@ impl Run {
             for cut in [piece.span.start, piece.span.end] {
                 if cut.singular {
                     let (i, level) = cut.edge.expect("domain edge");
+                    let axis = ["x", "y"][i];
+                    let boundary = if level.is_infinite() {
+                        format!("reciprocal inverse pole on secondary {axis}=0")
+                    } else {
+                        format!(
+                            "{} domain endpoint on {axis}={level}",
+                            map.scales[i].kind_name()
+                        )
+                    };
                     let why = format!(
-                        "unbounded {} domain endpoint on {}={level} at t={}; cannot measure full pathtext part",
-                        map.scales[i].kind_name(), ["x", "y"][i], cut.t
+                        "unbounded {boundary} at t={}; cannot measure full pathtext part",
+                        cut.t
                     );
                     return Err(piece
                         .locate(Error::Render(why.into()))
@@ -252,16 +280,16 @@ impl Run {
 
     // Topology was established by crossings. Any interior point now
     // identifies the unique affine branch of each broken scale.
-    pub(super) fn branch(&self, map: &CurveMap) -> Result<[f64; 2]> {
+    pub(super) fn branch(&self, map: &CurveMap) -> Result<CurveBranch> {
         let p = self.pieces.first().ok_or_else(super::direction_error)?;
-        p.branch(map).map_err(|e| p.locate(e))
+        Ok(p.branch(map))
     }
 }
 
 impl Piece {
-    fn branch(&self, map: &CurveMap) -> Result<[f64; 2]> {
+    fn branch(&self, map: &CurveMap) -> CurveBranch {
         let p = self;
-        let (x, y) = map.inputs(
+        let (x, y) = map.before.apply(
             match p.source {
                 Source::Line(..) => p
                     .span
@@ -271,18 +299,21 @@ impl Piece {
                 _ => p.source.point(p.span.start.t.midpoint(p.span.end.t)),
             }
             .into(),
-        )?;
-        let mut branch = [x, y];
+        );
+        let mut values = [x, y].map(BranchInput::BeforeInverse);
         // Adjacent representable cuts have no representable interior
         // parameter. An incident open-strip edge belongs to this branch
         // and identifies it exactly, even if evaluating the midpoint
         // rounds into the gap.
         for cut in [p.span.start, p.span.end] {
             if let Some((axis @ 0..=1, level)) = cut.edge.filter(|_| !cut.singular) {
-                branch[axis] = level;
+                values[axis] = BranchInput::ScaleEdge(level);
             }
         }
-        Ok(branch)
+        CurveBranch {
+            values,
+            negative: self.negative,
+        }
     }
 }
 
@@ -308,7 +339,7 @@ impl Runs {
 
     fn add(
         &mut self,
-        bounds: &Boundaries<'_>,
+        arms: &[Boundaries<'_>],
         command: usize,
         source: Source,
         viewport: Option<&viewport::Panel<'_>>,
@@ -317,21 +348,33 @@ impl Runs {
             return Ok(());
         }
         let mut reaches_end = false;
-        let mut spans = retained(source, &bounds.axes, bounds.hidden(source)?)?;
-        if let Some(panel) = viewport {
-            spans = panel.clip(source, command, spans)?;
+        let mut pieces = Vec::new();
+        for bounds in arms {
+            crate::operation::check()?;
+            for span in retained(source, &bounds.axes, bounds.hidden(source)?)? {
+                let piece = Piece {
+                    command,
+                    source,
+                    span,
+                    negative: bounds.negative,
+                };
+                if let Some(panel) = viewport {
+                    panel.clip(&piece, &mut pieces)?;
+                } else {
+                    push(&mut pieces, piece)?;
+                }
+            }
         }
-        for span in spans {
+        // Signs select equations, never traversal order.
+        pieces.sort_unstable_by(|a, b| a.span.start.t.total_cmp(&b.span.start.t));
+        for piece in pieces {
+            let span = &piece.span;
             if span.start.t > 0. || span.start.singular {
                 self.connected = false;
                 self.cut = true;
             }
             reaches_end = span.end.t >= 1. && !span.end.singular;
-            self.append(Piece {
-                command,
-                source,
-                span,
-            })?;
+            self.append(piece)?;
         }
         if !reaches_end {
             self.connected = false;
@@ -370,14 +413,28 @@ pub(super) fn select(
     if !guide.visible_only
         && gaps.iter().all(|g| g.is_empty())
         && !map.scales.iter().any(open_domain)
+        && (0..2).all(|i| map.reciprocal(i).is_none())
     {
         return Ok(None);
     }
-    let bounds = Boundaries {
-        axes: axes(map)?,
-        gaps,
-        scales: &map.scales,
-    };
+    let mut arms = Vec::new();
+    for negative in [[false, false], [true, false], [false, true], [true, true]] {
+        if (0..2).any(|i| match map.reciprocal(i) {
+            None => negative[i],
+            Some(c) => open_domain(&map.scales[i]) && negative[i] != c.is_sign_negative(),
+        }) {
+            continue;
+        }
+        push(
+            &mut arms,
+            Boundaries {
+                axes: arm_axes(map, negative)?,
+                negative,
+                gaps,
+                scales: &map.scales,
+            },
+        )?;
+    }
     let panel = guide
         .visible_only
         .then_some(viewport::Panel { tf, frame, map });
@@ -387,7 +444,7 @@ pub(super) fn select(
         let range = range?;
         let mut runs = Runs::default();
         let closed = super::walk(&commands[range.clone()], range.start, |index, source| {
-            runs.add(&bounds, index, source, panel.as_ref())
+            runs.add(&arms, index, source, panel.as_ref())
         })
         .map_err(|e| e.with_prefix(&format!("source contour {contour}")))?;
         for mut run in runs.finish(closed)? {

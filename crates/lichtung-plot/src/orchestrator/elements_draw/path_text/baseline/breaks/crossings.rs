@@ -98,11 +98,16 @@ pub(super) fn unresolved() -> Error {
     Error::Render("cannot separate pathtext crossings at binary64 parameter precision".into())
 }
 
+// A non-finite level denotes the pre-inverse zero, never a primary
+// coordinate. Keep the equation available for exact common-root tests.
+pub(super) const POLE: f64 = f64::INFINITY;
+
 pub(super) struct Axis {
     x: BigInt,
     y: BigInt,
     shift: BigInt,
     denominator: BigInt,
+    pub(super) reciprocal: Option<(f64, bool)>,
 }
 
 impl Axis {
@@ -133,6 +138,7 @@ impl Axis {
                 y: units(y)? * &weights[i],
                 shift: (units(shift)? - units(offset)?) * &weights[i],
                 denominator: denominator.clone(),
+                reciprocal: None,
             })
         };
         Ok([row(0)?, row(1)?])
@@ -140,34 +146,62 @@ impl Axis {
 
     /// Compose one mixed linear CSS row with the source rows, retaining
     /// the exact binary products through cancellation at a panel corner.
-    pub(super) fn page(raw: &[Self], origins: [f64; 2], row: [f64; 3]) -> Result<Self> {
+    pub(super) fn page(
+        raw: &[Self],
+        origins: [f64; 2],
+        row: [f64; 3],
+        cancelled: bool,
+    ) -> Result<Self> {
         let [u, v, w] = row;
         let (u, v) = (units(u)?, units(v)?);
         let den = &raw[0].denominator;
         let denominator = den << 1074_usize;
-        let shift = (&raw[0].shift - units(origins[0])? * den) * &u
-            + (&raw[1].shift - units(origins[1])? * den) * &v
-            + units(w)? * &denominator;
+        let offset =
+            units(w)? * &denominator - (units(origins[0])? * &u + units(origins[1])? * &v) * den;
+        // Equal scale images can have different source denominators.
+        // Only the origins and page translation survive cancellation.
+        let combine = |a: &BigInt, b: &BigInt| {
+            if cancelled {
+                BigInt::default()
+            } else {
+                a * &u + b * &v
+            }
+        };
         Ok(Self {
-            x: &raw[0].x * &u + &raw[1].x * &v,
-            y: &raw[0].y * &u + &raw[1].y * &v,
-            shift,
+            x: combine(&raw[0].x, &raw[1].x),
+            y: combine(&raw[0].y, &raw[1].y),
+            shift: offset + combine(&raw[0].shift, &raw[1].shift),
             denominator,
+            reciprocal: None,
         })
     }
 
     /// A mixed row can still be inverted on a nonlinear guide if one
     /// of its inputs is identically constant, not just equal at its ends.
     pub(super) fn constant(&self, source: Source) -> Result<bool> {
-        Ok(match self.equation(source, 0.)? {
+        Ok(match self.raw_equation(source, 0.)? {
             Equation::Line(a, b) => a == b,
             Equation::Bezier(p) => p.iter().all(|v| *v == p[0]),
             Equation::Arc([a, b, _]) => a.sign() == Sign::NoSign && b.sign() == Sign::NoSign,
         })
     }
 
-    pub(super) fn same_input(&self, other: &Self, source: Source) -> Result<bool> {
-        Ok(self.equation(source, 0.)? == other.equation(source, 0.)?)
+    pub(super) fn same_input(raw: &[Self], source: Source) -> Result<bool> {
+        match (raw[0].reciprocal, raw[1].reciprocal) {
+            (None, None) => {
+                Ok(raw[0].raw_equation(source, 0.)? == raw[1].raw_equation(source, 0.)?)
+            }
+            (Some((a, _)), Some((b, _))) => {
+                // a/u == b/v exactly when b*u - a*v vanishes identically.
+                let difference = Self::page(raw, [0., 0.], [b, -a, 0.], false)?;
+                Ok(match difference.raw_equation(source, 0.)? {
+                    Equation::Line(x, y) => x.sign() == Sign::NoSign && y.sign() == Sign::NoSign,
+                    Equation::Bezier(v) => v.iter().all(|n| n.sign() == Sign::NoSign),
+                    Equation::Arc(v) => v.iter().all(|n| n.sign() == Sign::NoSign),
+                })
+            }
+            _ => Ok(false),
+        }
     }
 
     // Verify an input at an exact binary parameter, e.g. when a mixed
@@ -195,6 +229,33 @@ impl Axis {
     }
 
     fn equation(&self, source: Source, level: f64) -> Result<Equation> {
+        let Some((constant, negative)) = self.reciprocal else {
+            return self.raw_equation(source, level);
+        };
+        if level.is_infinite() {
+            return self.raw_equation(source, 0.);
+        }
+        // On one arm, sign(c/u - L) = sign(u) * sign(c - L*u).
+        // A level on the opposite arm is unreachable: keep its sign
+        // constant even outside this arm when sweeping the whole command.
+        let numerator = if negative { -constant } else { constant };
+        let factor = if level.is_sign_negative() == numerator.is_sign_negative() {
+            units(if negative { level } else { -level })?
+        } else {
+            BigInt::default()
+        };
+        let denominator = &self.denominator << 1074_usize;
+        Self {
+            x: &self.x * &factor,
+            y: &self.y * &factor,
+            shift: &self.shift * factor + units(numerator)? * &denominator,
+            denominator,
+            reciprocal: None,
+        }
+        .raw_equation(source, 0.)
+    }
+
+    fn raw_equation(&self, source: Source, level: f64) -> Result<Equation> {
         // One integer unit below is 2^-2148 / denominator.
         let offset = (&self.shift - units(level)? * &self.denominator) << 1074_usize;
         let value = |p: Point| -> Result<BigInt> {

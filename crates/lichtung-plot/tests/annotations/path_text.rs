@@ -1,4 +1,5 @@
 //! A path label consumes an already selected advance on a single CSS contour.
+mod reciprocal;
 mod secondary;
 
 use lichtung_plot::{

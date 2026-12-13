@@ -568,9 +568,32 @@ branch, direction and window. Do not derive a new range from tick labels.
 Carry the signed division through derivatives and interval bounds. For
 crossing tests clear the denominators exactly, preserving the sign even
 for negative scales; rounding the reciprocal into the source matrix can
-move a boundary into a gap. Diagnose `Reciprocal` and unbounded `Function`
-inverses on a used path component. Pointwise validation of callbacks
-cannot supply continuous bounds.
+move a boundary into a gap.
+
+For `UnitTransform::Reciprocal`, let `u` be the selected component
+after source affines. Apply `q = c/u` before the actual primary scale.
+The primary display window must still pass ordinary converted-axis
+validation. It does not restrict the source to just one arm. Intersect
+each command with the strict denominator half-spaces `u < 0` and
+`u > 0`, jointly for both axes when needed. Exclude even an isolated
+zero or a zero at a join or seam. A command on the pole contributes
+no travel. Merge the surviving intervals in **source parameter order**,
+independent of the signs of `c`, `u` or the page direction.
+
+On each arm compare to a reachable primary level `L` by the exact
+sign of `sign(u) * (c - L*u)`, never by a rounded `c/L`. A level on
+the opposite arm or at zero has a constant comparison sign. Apply
+these tests to primary domain limits, open breaks, SymLog thresholds
+and inverted panel edges. For log and logit retain only the arm with
+`q > 0`; logit also requires `q < 1`. Bound `q` and `q' = -q u'/u`
+through the derivative chain before scaling. For mixed viewport rows
+use the proved one-sided infinite limit at a pole. A selected arm
+ending there has unbounded length and must identify the original
+contour, command, component and parameter. Finite arms, including
+ones obtained by explicit viewport clipping, remain selectable.
+
+Reject unbounded `Function` inverses on used path components. Pointwise
+validation of callbacks cannot supply continuous bounds.
 
 On a broken data axis, intersect the source in the scale's input units
 with every raw open break strip. Use exact binary signs for lines and
@@ -645,6 +668,8 @@ through the increasing built-in scale, reversing the half-space for a
 negative coefficient. A constant input of a mixed row must be proved
 constant over the source. Equal inputs to identical scales with opposite
 weights cancel exactly; retain coincident travel along a panel edge.
+For two reciprocal inputs `a/u` and `b/v`, prove equality on the
+open arms by testing that `b*u - a*v` vanishes on the command.
 Do not substitute a scientific data window or a control hull.
 
 Intersect the resulting half-spaces on the original command using the
@@ -681,12 +706,13 @@ Use the existing binary64 resolution, cancellation and capacity checks,
 without a cumulative panel or crossing quota.
 
 For SymLog, `±linthresh` are **integration boundaries within a run**.
-Intersect both pre-affine scale inputs with the thresholds on the
-original source command, using the same root and coincidence proofs as
-for open strips. Restrict to the selected run before projecting. At a
-break edge use only the retained side; simultaneous crossings change
-both branches at one position. Even contacts stay on the incident
-branch and a coordinate identically on a threshold has zero derivative.
+Intersect both scale inputs after source affines and unit inverses
+with the thresholds on the original command. Use the same root and
+coincidence proofs as for open strips. Restrict to the selected run
+before projecting. At a break edge use only the retained side;
+simultaneous crossings change both branches at one position. Even
+contacts stay on the incident branch and a coordinate identically on
+a threshold has zero derivative.
 Thresholds do not consume part numbers, break a closed seam or add gaps.
 
 For `h = linthresh`, use derivative `linscale / (1 - 1/base) / h` on

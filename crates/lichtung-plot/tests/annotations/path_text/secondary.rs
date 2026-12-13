@@ -380,18 +380,13 @@ fn converted_reflection_changes_the_offset_side_on_a_mixed_axis_circle() -> Resu
 }
 
 #[test]
-fn non_affine_unit_inverses_remain_available_for_marks_only() -> Result<()> {
+fn non_affine_units_project_marks_but_only_bounded_inverses_project_guides() -> Result<()> {
     let tf = Transform2D::data().y_axis(AxisRef::secondary(AxisSide::Right, 0));
-    for (transform, why) in [
-        (
-            UnitTransform::function(Ok, Ok),
-            "Function inverse has no derivative bounds",
-        ),
-        (
-            UnitTransform::reciprocal(4.)?,
-            "Reciprocal inverse is unsupported",
-        ),
+    for transform in [
+        UnitTransform::function(Ok, Ok),
+        UnitTransform::reciprocal(4.)?,
     ] {
+        let callback = transform.is_function();
         let panel = Plot::drawing()
             .size(400, 300)
             .x_limits(0., 1.)
@@ -406,13 +401,17 @@ fn non_affine_unit_inverses_remain_available_for_marks_only() -> Result<()> {
             .is_some());
         let guide = Path2D::from_points([(0., 1.), (1., 4.)], false)?;
         let plot = panel.add(Element::pathtext(guide, "X").transform(tf.clone()))?;
+        if !callback {
+            plot.render()?;
+            continue;
+        }
         let err = plot.render().unwrap_err().to_string();
         assert!(
             err.contains("part 0")
                 && err.contains("command 0")
                 && err.contains("y projection")
                 && err.contains("Right[0]")
-                && err.contains(why),
+                && err.contains("Function inverse has no derivative bounds"),
             "{err}"
         );
     }

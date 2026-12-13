@@ -7,12 +7,25 @@ use crate::layout::AxisSide;
 use crate::{Error, Result};
 use std::rc::Rc;
 
+#[derive(Clone, Copy)]
+pub(crate) enum BranchInput {
+    ScaleEdge(f64),
+    BeforeInverse(f64),
+}
+
+pub(crate) struct CurveBranch {
+    pub(crate) values: [BranchInput; 2],
+    // Denominator signs proved on the original parameter interval.
+    pub(crate) negative: [bool; 2],
+}
+
 pub(crate) struct CurveMap {
     pub(crate) before: Affine2D,
     pub(crate) scales: [AxisScale; 2],
     pub(crate) origins: [f64; 2],
     pub(crate) after: Affine2D,
     pub(crate) ranges: [Option<(f64, f64)>; 2],
+    pub(crate) negative: [bool; 2],
     secondary: [Option<Rc<SecondaryProjection>>; 2],
 }
 
@@ -37,6 +50,17 @@ impl CurveMap {
 
     pub(crate) fn affine(&self) -> bool {
         self.scales.iter().all(AxisScale::is_linear)
+            && !(0..2).any(|i| self.reciprocal(i).is_some())
+    }
+
+    pub(crate) fn reciprocal(&self, i: usize) -> Option<f64> {
+        match self.secondary[i].as_deref()? {
+            SecondaryProjection::Converted {
+                transform: UnitTransform::Reciprocal { constant },
+                ..
+            } => Some(*constant),
+            _ => None,
+        }
     }
 
     // Keep the inverse distinct from the source matrix. In particular
@@ -52,19 +76,19 @@ impl CurveMap {
         }
     }
 
+    pub(crate) fn input(&self, i: usize, value: f64) -> Result<f64> {
+        if let Some(SecondaryProjection::Converted { transform, .. }) = self.secondary[i].as_deref()
+        {
+            return transform
+                .inverse(value)
+                .map_err(|e| e.with_prefix(&format!("{} projection", ["x", "y"][i])));
+        }
+        Ok(value)
+    }
+
     pub(crate) fn inputs(&self, p: (f64, f64)) -> Result<(f64, f64)> {
         let (x, y) = self.before.apply(p);
-        let mut values = [x, y];
-        for (i, value) in values.iter_mut().enumerate() {
-            if let Some(SecondaryProjection::Converted { transform, .. }) =
-                self.secondary[i].as_deref()
-            {
-                *value = transform
-                    .inverse(*value)
-                    .map_err(|e| e.with_prefix(&format!("{} projection", ["x", "y"][i])))?;
-            }
-        }
-        Ok(values.into())
+        Ok((self.input(0, x)?, self.input(1, y)?))
     }
 
     pub(crate) fn point(&self, p: (f64, f64)) -> Result<(f64, f64)> {
@@ -109,16 +133,17 @@ impl Transform2D {
     pub(crate) fn curve_map(
         &self,
         frame: &FrameContext<'_>,
-        branch: Option<[f64; 2]>,
+        branch: Option<CurveBranch>,
     ) -> Result<CurveMap> {
-        let x = self.component(frame, false, branch.map(|p| p[0]), None)?;
-        let y = self.component(frame, true, branch.map(|p| p[1]), None)?;
+        let x = self.component(frame, false, branch.as_ref().map(|p| p.values[0]), None)?;
+        let y = self.component(frame, true, branch.as_ref().map(|p| p.values[1]), None)?;
         Ok(CurveMap {
             before: compose(&self.before)?.then(blend(x.before, y.before)?)?,
             scales: [x.scale, y.scale],
             origins: [x.origin, y.origin],
             after: blend(x.after, y.after)?.then(compose(&self.after)?)?,
             ranges: [x.range, y.range],
+            negative: branch.map_or([false; 2], |p| p.negative),
             secondary: [x.secondary, y.secondary],
         })
     }
@@ -127,7 +152,7 @@ impl Transform2D {
         &self,
         frame: &FrameContext<'_>,
         vertical: bool,
-        branch: Option<f64>,
+        branch: Option<BranchInput>,
         inherited: Option<&AxisRef>,
     ) -> Result<Component> {
         let i = usize::from(vertical);
@@ -189,15 +214,14 @@ fn binding(
                 .ok_or_else(|| error("missing secondary axis frame"))?;
             let binding =
                 resolve(id, !vertical).map_err(|e| e.with_prefix(&format!("{name} projection")))?;
-            if let SecondaryProjection::Converted { transform, .. } = binding.as_ref() {
-                let kind = match transform {
-                    UnitTransform::Affine { .. } => None,
-                    UnitTransform::Reciprocal { .. } => Some("Reciprocal inverse is unsupported"),
-                    UnitTransform::Function(_) => Some("Function inverse has no derivative bounds"),
-                };
-                if let Some(reason) = kind {
-                    return Err(error(&format!("secondary axis {side:?}[{index}] {reason}")));
-                }
+            if let SecondaryProjection::Converted {
+                transform: UnitTransform::Function(_),
+                ..
+            } = binding.as_ref()
+            {
+                return Err(error(&format!(
+                    "secondary axis {side:?}[{index}] Function inverse has no derivative bounds"
+                )));
             }
             secondary = Some(binding);
         }
@@ -210,7 +234,7 @@ fn binding(
 fn data_component(
     frame: &FrameContext<'_>,
     vertical: bool,
-    branch: Option<f64>,
+    branch: Option<BranchInput>,
     axis: Option<&AxisRef>,
 ) -> Result<Component> {
     let i = usize::from(vertical);
@@ -246,8 +270,8 @@ fn data_component(
                 map.as_ref(),
             )
         }
-        // Converted coordinates have already been pulled back to primary
-        // units when selecting a branch. Tick spacing is not a second scale.
+        // Converted coordinates use primary branches. Tick spacing is not
+        // a second scale.
         Some(SecondaryProjection::Converted { .. }) | None => {
             if p.has_slot_remap(i) {
                 return Err(error("piecewise category remap"));
@@ -265,7 +289,18 @@ fn data_component(
             )
         }
     };
-    let ((lo, hi), (start, end)) = if let (Some(map), Some(value)) = (pieces, branch) {
+    let ((lo, hi), (start, end)) = if let (Some(map), Some(input)) = (pieces, branch) {
+        // Only a broken axis needs an interior value. Inverting an
+        // unselected pole tail before viewport clipping can overflow.
+        let value = match (input, secondary.as_deref()) {
+            (
+                BranchInput::BeforeInverse(u),
+                Some(SecondaryProjection::Converted { transform, .. }),
+            ) => transform
+                .inverse(u)
+                .map_err(|e| e.with_prefix(&format!("{name} projection")))?,
+            (BranchInput::BeforeInverse(x) | BranchInput::ScaleEdge(x), _) => x,
+        };
         map.piece_at(scale.forward(value)?)
             .ok_or_else(|| error("cannot resolve continuous break branch"))?
     } else {

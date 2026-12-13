@@ -337,25 +337,38 @@ impl Trace {
         })
     }
 
+    // Keep the denominator jet until its sign is certified on this
+    // interval. q = c/u, q' = -q * u'/u through fourth order.
+    fn primary(&self, i: usize, (u, v): (Jet, Jet)) -> Option<(Jet, Jet)> {
+        let Some(c) = self.map.reciprocal(i) else {
+            return Some((u, v));
+        };
+        let sign = if self.map.negative[i] { -1. } else { 1. };
+        let denominator = u.scale(sign);
+        let q = Jet::constant(c * sign).divide(denominator)?;
+        let derivative = q.mul(v.scale(-sign).divide(denominator)?);
+        Some((q, derivative))
+    }
+
     // Establish the domain before spending the length budget approaching
     // a singularity from its valid side.
     fn domain(&self, t: I) -> Result<()> {
         crate::operation::checkpoint()?;
-        for (i, (x, v)) in self.inputs(t).into_iter().enumerate() {
+        for (i, input) in self.inputs(t).into_iter().enumerate() {
             let scale = &self.map.scales[i];
             // SymLog has a real domain on both sides of either threshold.
             // Its one-sided derivative is chosen by the source partition.
-            if matches!(scale, AxisScale::SymLog { .. }) {
-                continue;
-            }
-            if x.scaled_velocity(v, scale, self.cell.branches[i]).is_none() {
+            let valid = |input| {
+                self.primary(i, input).is_some_and(|(x, v)| {
+                    matches!(scale, AxisScale::SymLog { .. })
+                        || x.scaled_velocity(v, scale, self.cell.branches[i]).is_some()
+                })
+            };
+            if !valid(input) {
                 // An unresolved point is already necessary for both
                 // children. Subdividing either child cannot remove it.
                 let mid = exact(t.low.midpoint(t.high));
-                let (position, velocity) = self.inputs(mid)[i];
-                let unresolved = position
-                    .scaled_velocity(velocity, scale, self.cell.branches[i])
-                    .is_none();
+                let unresolved = !valid(self.inputs(mid)[i]);
                 if t.high - t.low <= MIN_WIDTH || unresolved {
                     return Err(interval_error(
                         if unresolved { mid } else { t },
@@ -377,9 +390,8 @@ impl Trace {
 
     fn page_velocity(&self, inputs: &[(Jet, Jet); 2]) -> Option<[Jet; 2]> {
         let scale = |i: usize| {
-            inputs[i]
-                .0
-                .scaled_velocity(inputs[i].1, &self.map.scales[i], self.cell.branches[i])
+            let (x, v) = self.primary(i, inputs[i])?;
+            x.scaled_velocity(v, &self.map.scales[i], self.cell.branches[i])
         };
         Some(linear(self.map.after, [scale(0)?, scale(1)?]))
     }
@@ -417,22 +429,54 @@ impl Trace {
 
     fn page_box(&self, inputs: [I; 2], open: bool) -> Result<[I; 2]> {
         let scaled = |i: usize| -> Result<I> {
-            let x = inputs[i];
+            let mut x = inputs[i];
+            if let Some(c) = self.map.reciprocal(i) {
+                // Topology proves the open arm even if a denominator
+                // enclosure at its end contains zero. Only clipping can
+                // use the infinite limit; a station must be finite.
+                let (u, n) = if self.map.negative[i] {
+                    (x.neg(), -c)
+                } else {
+                    (x, c)
+                };
+                if !open && u.low <= 0. {
+                    return Err(Error::Render(
+                        "cannot bound reciprocal denominator away from zero".into(),
+                    ));
+                }
+                let magnitude = I {
+                    low: if u.high > 0. {
+                        (n.abs() / u.high).next_down()
+                    } else {
+                        f64::MAX
+                    },
+                    high: if u.low <= 0. {
+                        f64::INFINITY
+                    } else {
+                        (n.abs() / u.low).next_up()
+                    },
+                };
+                x = if n < 0. { magnitude.neg() } else { magnitude };
+            }
             let axis = &self.map.scales[i];
             // The source partition already proved the open domain.
             // Infinite one-sided limits can exclude a whole pole tail
             // from a finite rectangle without choosing an epsilon.
             let lo = if open
-                && x.low <= 0.
-                && matches!(
-                    axis,
-                    AxisScale::Log10 | AxisScale::Log { .. } | AxisScale::Logit
-                ) {
+                && (x.low == f64::NEG_INFINITY
+                    || x.low <= 0.
+                        && matches!(
+                            axis,
+                            AxisScale::Log10 | AxisScale::Log { .. } | AxisScale::Logit
+                        ))
+            {
                 f64::NEG_INFINITY
             } else {
                 axis.forward(x.low)?
             };
-            let hi = if open && x.high >= 1. && matches!(axis, AxisScale::Logit) {
+            let hi = if open
+                && (x.high == f64::INFINITY || x.high >= 1. && matches!(axis, AxisScale::Logit))
+            {
                 f64::INFINITY
             } else {
                 axis.forward(x.high)?
