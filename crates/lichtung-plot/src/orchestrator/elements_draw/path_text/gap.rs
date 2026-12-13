@@ -5,7 +5,7 @@ mod solid;
 
 use super::super::{
     frame_with_secondary_temporal, label_ops, project_affine, CanonicalSvgPaint,
-    CanonicalSvgStroke, Element, ElementKind, PanelLines, PreparedShape, PreparedShapes,
+    CanonicalSvgStroke, CanonicalVectorPath, DrawOp, Element, ElementKind, PanelLines,
 };
 use super::{
     baseline, member_plan, native_transform, place_on, FrameContext, PathTextGuide, PlacedText,
@@ -13,12 +13,11 @@ use super::{
 };
 use crate::coordinates::{space::curve::CurveMap, DataClip};
 use crate::data::{GroupKey, InstanceId};
-use crate::elements::{
-    drawn_store::ScatterPointMeta, ElementRef, ElementSelection, Path2D, PathCommand,
-};
 use crate::elements::{primary_emit::LineGaps, LayerSlot};
+use crate::elements::{ElementRef, ElementSelection, Path2D, PathCommand};
 use crate::layout::fit::FitScope;
-use crate::style::{FillRule, LineCap};
+use crate::render::vector::effect;
+use crate::style::{BlendMode, FillRule, Isolation, LineCap};
 use crate::text::{PathTextMetrics, TextRequestContext};
 use crate::{Error, Result};
 use std::{
@@ -749,35 +748,13 @@ impl<'a> Route<'a> {
         Ok(tips)
     }
 
-    pub(in super::super) fn paint(
-        &self,
-        el: &Element,
-        fill: Option<CanonicalSvgPaint>,
-        rule: FillRule,
-        stroke: Option<&CanonicalSvgStroke>,
-        member: Option<&ScatterPointMeta>,
-        shapes: &mut PreparedShapes,
-    ) -> Result<()> {
-        if fill.is_some() {
-            shapes.paths.push(PreparedShape {
-                path_css: self.path.clone(),
-                base_fill: fill,
-                base_stroke: None,
-                fill_rule: rule,
-                member: member.cloned(),
-            });
-        }
-        self.stroke(el, stroke, member, shapes)
-    }
-
     // One outline for the linear contours. Uncut curves can keep their
     // device operand even when the stroke has projecting caps.
     fn outlined_dashes(
         &self,
         printed: &Path2D,
         stroke: &CanonicalSvgStroke,
-        member: Option<&ScatterPointMeta>,
-        shapes: &mut Vec<PreparedShape>,
+        shapes: &mut Vec<CanonicalVectorPath>,
     ) -> Result<()> {
         use crate::render::ink::polyline;
         let mut cuts = Vec::new();
@@ -797,7 +774,7 @@ impl<'a> Route<'a> {
                 if travel.reserved() {
                     return Err(polyline::curved());
                 }
-                for &command in commands {
+                for &command in &printed.commands()[travel.ink.clone()] {
                     crate::operation::check()?;
                     untouched.push_projected(command)?;
                 }
@@ -814,16 +791,15 @@ impl<'a> Route<'a> {
             }
         }
         if !untouched.is_empty() {
-            shapes.push(stroked(stroke, untouched, stroke.dashoffset, None, member));
+            shapes.push(stroked(&untouched, stroke, stroke.dashoffset, None));
         }
         let outline = polyline::outline(printed, stroke, &cuts)?;
         if !outline.is_empty() {
-            shapes.push(PreparedShape {
-                path_css: outline,
-                base_fill: Some(stroke.paint.clone()),
-                base_stroke: None,
+            shapes.push(CanonicalVectorPath {
+                svg_d: outline.to_svg_d(),
+                fill: Some(stroke.paint.clone()),
+                stroke: None,
                 fill_rule: FillRule::NonZero,
-                member: member.cloned(),
             });
         }
         Ok(())
@@ -831,18 +807,10 @@ impl<'a> Route<'a> {
 
     pub(in super::super) fn stroke(
         &self,
-        el: &Element,
-        stroke: Option<&CanonicalSvgStroke>,
-        member: Option<&ScatterPointMeta>,
-        shapes: &mut PreparedShapes,
+        offset: (f64, f64),
+        stroke: &CanonicalSvgStroke,
+        ops: &mut Vec<DrawOp>,
     ) -> Result<()> {
-        if !el.path_effects.is_empty() {
-            return Err(Error::Render(
-                "pathtext gap does not support carrier path effects".into(),
-            ));
-        }
-        let stroke =
-            stroke.ok_or_else(|| Error::Render("pathtext gap requires a carrier stroke".into()))?;
         // A spatial paint, like a translucent one, must cover all
         // retained spans of a linear operation in the same fill.
         let whole = stroke.gap_paint.is_some()
@@ -854,8 +822,12 @@ impl<'a> Route<'a> {
             || (stroke.dasharray.is_some() && stroke.cap != LineCap::Butt)
         {
             use crate::elements::path::fmt_coord;
+            // Geometry-dependent paints and outlined dashes see the
+            // shifted device operand. Keep source cuts in the original
+            // frame, translating retained spans before serialization.
+            let (dx, dy) = offset;
             printed = self.path.try_map_affine(
-                |(x, y)| Ok((fmt_coord(x), fmt_coord(y))),
+                |(x, y)| Ok((fmt_coord(x + dx), fmt_coord(y + dy))),
                 |_| crate::operation::check(),
             )?;
             &printed
@@ -864,16 +836,18 @@ impl<'a> Route<'a> {
         };
         stroke.visit_gap_pens(device, |pen| {
             let Some(array) = pen.dasharray.as_deref() else {
-                shapes.paths.extend(self.solid(pen, member)?);
+                if let Some(path) = self.solid(pen, offset)? {
+                    ops.push(DrawOp::Path(path));
+                }
                 return Ok(());
             };
-            let start = shapes.paths.len();
+            let mut fragments = Vec::new();
             if pen.cap != LineCap::Butt || linear {
-                self.outlined_dashes(device, pen, member, &mut shapes.paths)?;
+                self.outlined_dashes(device, pen, &mut fragments)?;
             } else {
-                self.butt_dashes(pen, array, whole, member, &mut shapes.paths)?;
+                self.butt_dashes(pen, array, whole, offset, &mut fragments)?;
             }
-            shapes.isolate_stroke(start, &pen.paint)
+            emit_fragments(fragments, &pen.paint, ops)
         })
     }
 
@@ -882,16 +856,18 @@ impl<'a> Route<'a> {
         stroke: &CanonicalSvgStroke,
         array: &str,
         whole: bool,
-        member: Option<&ScatterPointMeta>,
-        shapes: &mut Vec<PreparedShape>,
+        offset: (f64, f64),
+        shapes: &mut Vec<CanonicalVectorPath>,
     ) -> Result<()> {
         let cycle = crate::render::vector::parse_svg_dasharray(array);
         let period = cycle.iter().sum::<f64>();
         if period <= 0. || !period.is_finite() {
             return Err(Error::Render("invalid pathtext gap dash period".into()));
         }
-        let mut push = |path_css, phase, array| {
-            shapes.push(stroked(stroke, path_css, phase, array, member));
+        let mut push = |path_css: &Path2D, phase, array| -> Result<()> {
+            let shifted = effect::shifted(path_css, offset)?;
+            shapes.push(stroked(&shifted, stroke, phase, array));
+            Ok(())
         };
         let mut runs = kurbo::BezPath::new();
         let retained = self.pens.iter().filter(|p| p.ink.len() > 1 && !p.covered());
@@ -920,7 +896,7 @@ impl<'a> Route<'a> {
                     let (length, holes) = run.dash_stations()?;
                     let (array, phase) =
                         dash::plan(&path, length, &cycle, stroke.dashoffset, &holes)?;
-                    push(path, phase, Some(array));
+                    push(&path, phase, Some(array))?;
                 } else if let Some((index, part)) = reservation {
                     let (array, phase) = dash::plan(
                         &path,
@@ -930,9 +906,9 @@ impl<'a> Route<'a> {
                         &travel.holes,
                     )
                     .map_err(|e| e.with_prefix(&format!("pathtext gap part {index}")))?;
-                    push(path, phase, Some(array));
+                    push(&path, phase, Some(array))?;
                 } else {
-                    push(path, stroke.dashoffset, None);
+                    push(&path, stroke.dashoffset, None)?;
                 }
                 continue;
             }
@@ -952,7 +928,7 @@ impl<'a> Route<'a> {
                     let mut path = Path2D::new();
                     path.extend_bez(&runs);
                     let phase = (stroke.dashoffset + cursor).rem_euclid(period);
-                    push(path, phase, None);
+                    push(&path, phase, None)?;
                 }
                 cursor = b;
             }
@@ -983,22 +959,54 @@ fn needs_dash_plan(run: Option<&baseline::ink::Run>, commands: &[PathCommand]) -
 }
 
 fn stroked(
+    path: &Path2D,
     stroke: &CanonicalSvgStroke,
-    path_css: Path2D,
     phase: f64,
     array: Option<String>,
-    member: Option<&ScatterPointMeta>,
-) -> PreparedShape {
+) -> CanonicalVectorPath {
     let mut st = stroke.clone();
     if let Some(array) = array {
         st.dasharray = Some(array);
     }
     st.dashoffset = phase;
-    PreparedShape {
-        path_css,
-        base_fill: None,
-        base_stroke: Some(st),
+    CanonicalVectorPath {
+        svg_d: path.to_svg_d(),
+        fill: None,
+        stroke: Some(st),
         fill_rule: FillRule::NonZero,
-        member: member.cloned(),
     }
+}
+
+// One pen can need different dash sequences on different moves. Its
+// opacity scope stays inside the pass, alongside any other pen or fill.
+fn emit_fragments(
+    mut paths: Vec<CanonicalVectorPath>,
+    material: &CanonicalSvgPaint,
+    ops: &mut Vec<DrawOp>,
+) -> Result<()> {
+    let alpha = if paths.len() > 1 {
+        material.stroke_opacity()?
+    } else {
+        1.
+    };
+    if alpha < 1. {
+        for path in &mut paths {
+            let paint = match (&mut path.stroke, &mut path.fill) {
+                (Some(stroke), None) => &mut stroke.paint,
+                (None, Some(fill)) => fill,
+                _ => unreachable!("stroke fragments only"),
+            };
+            paint.make_opaque()?;
+        }
+        ops.push(DrawOp::BeginGroup {
+            opacity: alpha,
+            blend: BlendMode::Normal,
+            isolation: Isolation::Isolate,
+        });
+    }
+    ops.extend(paths.into_iter().map(DrawOp::Path));
+    if alpha < 1. {
+        ops.push(DrawOp::EndGroup);
+    }
+    Ok(())
 }

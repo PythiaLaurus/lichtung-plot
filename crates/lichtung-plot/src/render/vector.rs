@@ -66,6 +66,7 @@ pub(crate) struct CanonicalSvgStroke {
     pub(crate) miter_limit: f64,
 }
 
+pub(crate) mod effect;
 mod gap;
 
 /// One resolved top-down CSS-pixel vector path with optional fill and stroke.

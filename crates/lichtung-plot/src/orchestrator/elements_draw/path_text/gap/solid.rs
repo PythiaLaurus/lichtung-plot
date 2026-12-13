@@ -1,8 +1,8 @@
 //! Keep one paint operation for a compound stroke. Most cuts can still
 //! use a native stroke; only mixed end caps require an expanded fill.
 use super::{
-    stroked, CanonicalSvgStroke, FillRule, LineCap, Path2D, PathCommand, PreparedShape, Route,
-    ScatterPointMeta, Source,
+    effect, stroked, CanonicalSvgStroke, CanonicalVectorPath, FillRule, LineCap, Path2D,
+    PathCommand, Route, Source,
 };
 use crate::elements::path::fmt_coord;
 use crate::render::ink;
@@ -39,20 +39,20 @@ impl Retained {
     fn finish(
         self,
         stroke: &CanonicalSvgStroke,
-        member: Option<&ScatterPointMeta>,
-    ) -> Result<Option<PreparedShape>> {
+        offset: (f64, f64),
+    ) -> Result<Option<CanonicalVectorPath>> {
         let Some(&[cap, _]) = self.caps.first() else {
             return Ok(None);
         };
+        let shifted = effect::shifted(&self.center, offset)?;
         if self.caps.iter().all(|pair| *pair == [cap; 2]) {
             let mut st = stroke.clone();
             st.cap = cap;
-            return Ok(Some(stroked(&st, self.center, st.dashoffset, None, member)));
+            return Ok(Some(stroked(&shifted, &st, st.dashoffset, None)));
         }
         // Expand on the actual vector operand. In particular, the
         // direction at an original square end uses the printed controls.
-        let center = self
-            .center
+        let center = shifted
             .map_affine(|(x, y)| (fmt_coord(x), fmt_coord(y)))
             .to_kurbo();
         let mut outline = Path2D::new();
@@ -62,12 +62,11 @@ impl Retained {
                 ink::append_span(&mut outline, span, stroke, start, end)?;
             }
         }
-        Ok((!outline.is_empty()).then(|| PreparedShape {
-            path_css: outline,
-            base_fill: Some(stroke.paint.clone()),
-            base_stroke: None,
+        Ok((!outline.is_empty()).then(|| CanonicalVectorPath {
+            svg_d: outline.to_svg_d(),
+            fill: Some(stroke.paint.clone()),
+            stroke: None,
             fill_rule: FillRule::NonZero,
-            member: member.cloned(),
         }))
     }
 }
@@ -76,8 +75,8 @@ impl Route<'_> {
     pub(super) fn solid(
         &self,
         stroke: &CanonicalSvgStroke,
-        member: Option<&ScatterPointMeta>,
-    ) -> Result<Option<PreparedShape>> {
+        offset: (f64, f64),
+    ) -> Result<Option<CanonicalVectorPath>> {
         let commands = self.path.commands();
         let mut out = Retained::default();
         let mut untouched = 0;
@@ -125,6 +124,6 @@ impl Route<'_> {
             }
         }
         out.original(&commands[untouched..], stroke.cap)?;
-        out.finish(stroke, member)
+        out.finish(stroke, offset)
     }
 }

@@ -4,7 +4,7 @@ use lichtung_plot::{
     elements::{ElementEdit, ElementRef, LayerSlot, PickFrame},
     layout::{PanelPath, RectRef},
     output::{Format, PngSizing},
-    style::{DashUnit, LineCap, LineJoin, LinePattern, Stroke},
+    style::{DashUnit, LineCap, LineJoin, LinePattern, PathEffect, Stroke},
     text::PathAlign,
     Color, Element, Plot, Result,
 };
@@ -40,9 +40,10 @@ fn exact_dash_edges_lose_caps_without_restarting_the_remaining_pattern() -> Resu
         )?
         .add(Element::pathtext(&road, " ").at(80.5)?.gap(0.)?)?
         .add_named(Element::pathtext(&road, " ").at(11.)?.gap(0.)?, "space")?;
-    let wrapped = plot
-        .clone()
-        .edit_elements([road.clone()], [ElementEdit::line_cap(LineCap::Round)])?;
+    let wrapped = plot.clone().edit_elements(
+        [road.clone()],
+        [ElementEdit::path_effects([PathEffect::Normal])],
+    )?;
     let two_color = [
         ElementEdit::stroke(
             Stroke::new(Color::rgba(130, 0, 0, 0.5)?, 4.)?
@@ -511,4 +512,139 @@ fn spatial_pen() -> Result<Stroke> {
         .background(Color::rgba(0, 35, 80, 0.5)?)?
         .origin((2., 3.))?;
     Ok(Stroke::new(main, 8.)?.pattern(LinePattern::dashes([20., 12.], 3.)?.gap_paint(space)))
+}
+
+#[test]
+fn scientific_effects_cut_the_same_stations_in_each_offset_operand() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{DataClip, Transform2D},
+        elements::Path2D,
+        style::Paint,
+    };
+    let shadow = PathEffect::shadow(Color::rgba(0, 0, 0, 0.5)?, (-30., -22.))?;
+    let base = Plot::line_path(numbers("x", [1., 1., 9.]), numbers("y", [9., 7., 7.]))
+        .show_markers(false)
+        .primary_path_effects([
+            shadow.clone(),
+            PathEffect::paint(
+                Some(Paint::Solid(Color::rgb(60, 160, 40))),
+                Some(spatial_pen()?),
+            )?
+            .offset((29., 48.))?,
+        ])
+        .overlay(
+            Plot::line(numbers("x", [1., 4., 9.]), numbers("y", [2.6; 3])).show_markers(false),
+        )?
+        .size(720, 400)
+        .x_limits(0., 10.)
+        .y_limits(0., 10.);
+    let path = base.element_ref(line(&base.element_ref(LayerSlot::Primary)?))?;
+    let series = base.element_ref(line(&base.element_ref(LayerSlot::Added(0))?))?;
+    let base = base
+        .edit_elements([path.clone()], [ElementEdit::line_width(6.)?])?
+        .edit_elements(
+            [series.clone()],
+            [
+                ElementEdit::stroke(Stroke::new(Color::rgb(150, 70, 0), 6.)?),
+                ElementEdit::opacity(0.7)?,
+                ElementEdit::clip(
+                    DataClip::path(Path2D::rect(20., 0., 500., 400.)?)?
+                        .transform(Transform2D::figure_px())?,
+                ),
+                ElementEdit::path_effects([
+                    shadow,
+                    PathEffect::stroke(Stroke::new(Color::rgb(0, 40, 200), 12.)?)
+                        .offset((29., 28.))?,
+                    PathEffect::Normal,
+                ]),
+            ],
+        )?;
+    let build = |cut| {
+        let mut plot = base.clone();
+        for (road, name) in [(&path, "p"), (&series, "s")] {
+            let label = Element::pathtext(road, " ")
+                .align(PathAlign::Center)
+                .at(247.)?;
+            plot = plot.add_named(if cut { label.gap(18.)? } else { label }, name)?;
+        }
+        Ok::<_, lichtung_plot::Error>(plot)
+    };
+    let original = build(false)?;
+    let plain = original.render_for_picking()?;
+    let plot = build(true)?;
+    let frame = plot.render_for_picking()?;
+    for (road, name) in [(&path, "p"), (&series, "s")] {
+        let text = frame.output().text_metrics(plot.element_ref(name)?)?;
+        assert_eq!(
+            text,
+            plain.output().text_metrics(original.element_ref(name)?)?
+        );
+        let (x, y) = text.path().unwrap().page_samples()[1];
+        let mut probes = vec![
+            ((x - 30., y - 22.), true, false),
+            ((x - 70., y - 22.), true, true),
+            ((x, y), road == &series, false),
+            ((x + 80., y), road == &series, road == &series),
+        ];
+        if road == &path {
+            // The paint closes the triangle for fill only. Station 247
+            // lies in a hatch space, 263 on the main gradient.
+            probes.extend([
+                ((x + 29., y + 38.), true, true),
+                ((x + 29., y + 50.), true, false),
+                ((x + 45., y + 50.), true, false),
+                ((x + 93., y + 50.), true, true),
+                ((x + 109., y + 50.), true, true),
+            ]);
+        } else {
+            probes.extend([
+                ((x + 29., y + 33.), true, false),
+                ((x + 65., y + 33.), true, true),
+                ((x + 185., y + 28.), false, false),
+            ]);
+        }
+        check_passes(&plain, &frame, road, &probes)?;
+    }
+    Ok(())
+}
+
+fn check_passes(
+    plain: &PickFrame,
+    frame: &PickFrame,
+    road: &ElementRef,
+    probes: &[((f64, f64), bool, bool)],
+) -> Result<()> {
+    use lichtung_plot::output::PixelOptions;
+    let replay = Plot::drawing()
+        .size(720, 400)
+        .add(frame.output().drawn_element(road)?)?
+        .render()?;
+    let opts = PixelOptions::default()
+        .sizing(PngSizing::Width(1440))
+        .transparent(true);
+    let frozen = replay.pixels_with_options(opts.clone())?;
+    let actual = frame.output().pixels_with_options(opts.clone())?;
+    let original = plain.output().pixels_with_options(opts)?;
+    for &(point, before, after) in probes {
+        for (scene, expected) in [(plain, before), (frame, after)] {
+            let hit = scene
+                .hit_test(point)?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(road));
+            assert_eq!(hit, expected, "{point:?}, {road:?}");
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "interior samples on a 2x canvas"
+        )]
+        let i = (2. * point.1) as usize * actual.stride() + (2. * point.0) as usize * 4;
+        let pixel = &actual.as_bytes()[i..i + 4];
+        assert_eq!(pixel, &frozen.as_bytes()[i..i + 4], "frozen {point:?}");
+        assert_eq!(pixel[3] > 0, after, "live {point:?}");
+        if after {
+            assert_eq!(pixel, &original.as_bytes()[i..i + 4], "uncut {point:?}");
+        }
+    }
+    Ok(())
 }

@@ -54,12 +54,12 @@ use crate::render::primitives::{
     CanonicalPlannedText, CanonicalScatter,
 };
 use crate::render::vector::{
-    CanonicalInlineImage, CanonicalSvgPaint, CanonicalSvgStroke, CanonicalVectorPath,
+    effect, CanonicalInlineImage, CanonicalSvgPaint, CanonicalSvgStroke, CanonicalVectorPath,
 };
 use crate::scales::ColorChannel;
 use crate::style::{
-    BlendMode, FillRule, Isolation, LineCap, LineJoin, LinePattern, Paint, PathEffect, PointShape,
-    Stroke, StyleOverride,
+    BlendMode, FillRule, Isolation, LineCap, LineJoin, LinePattern, Paint, PointShape, Stroke,
+    StyleOverride,
 };
 use crate::{Color, Result};
 
@@ -1351,19 +1351,6 @@ impl<'a> PrimaryOverrideBackend<'a> {
         geom_kind: GeometryKind,
     ) -> Result<()> {
         let path_css = apply_path_transform(path_css, rec);
-        let gap_paths = if let Some(gap) = self.connector_gap() {
-            let paths = gap.outlines(
-                &path_css,
-                stroke.as_ref().expect("line connector stroke"),
-                rec,
-            )?;
-            if paths.is_empty() {
-                return Ok(());
-            }
-            Some(paths)
-        } else {
-            None
-        };
         let clip_svg = rec.clip.as_ref().and_then(|c| self.clip_to_svg_path(c));
         if let Some((ref d, rule)) = clip_svg {
             self.inner.begin_path_clip(d, rule)?;
@@ -1387,146 +1374,65 @@ impl<'a> PrimaryOverrideBackend<'a> {
             self.inner.begin_pick_owner(id);
         }
         let emit_res: Result<()> = (|| {
-            if let Some(paths) = gap_paths {
-                for vp in paths {
-                    self.inner.draw_vector_path(&vp)?;
-                    self.record_drawn_op(DrawOp::Path(vp));
-                }
-            } else if effects.is_empty() {
-                let vp = CanonicalVectorPath {
-                    svg_d: path_css.to_svg_d(),
-                    fill: fill.clone(),
-                    fill_rule,
-                    stroke: stroke.clone(),
+            for fx in effect::passes(effects) {
+                let Some(pass) = effect::EffectPass::resolve(
+                    fx,
+                    fill.as_ref(),
+                    stroke.as_ref(),
+                    |p| {
+                        Ok(paint_to_canonical(
+                            p,
+                            &self.ctx.projection,
+                            self.ctx.root_size,
+                        ))
+                    },
+                    |s| {
+                        Ok(stroke_to_canonical(
+                            s,
+                            &self.ctx.projection,
+                            self.ctx.root_size,
+                        ))
+                    },
+                )?
+                else {
+                    continue;
                 };
-                self.inner.draw_vector_path(&vp)?;
-                self.record_drawn_op(DrawOp::Path(vp));
-            } else {
-                for fx in effects {
-                    let (dx, dy) = fx.get_offset();
-                    let shifted = if dx == 0.0 && dy == 0.0 {
-                        path_css.clone()
-                    } else {
-                        path_css.map_affine(|(x, y)| (x + dx, y + dy))
-                    };
-                    match fx {
-                        PathEffect::Normal => {
-                            let vp = CanonicalVectorPath {
-                                svg_d: shifted.to_svg_d(),
-                                fill: fill.clone(),
-                                fill_rule,
-                                stroke: stroke.clone(),
-                            };
-                            self.inner.draw_vector_path(&vp)?;
-                            self.record_drawn_op(DrawOp::Path(vp));
-                        }
-                        PathEffect::Shadow { color, .. } => {
-                            if color.get_alpha() <= 0.0 {
-                                continue;
-                            }
-                            let shadow_opaque = color.with_alpha(1.0);
-                            let shadow_alpha = color.get_alpha();
-                            let sf = fill.as_ref().map(|_| {
-                                CanonicalSvgPaint::Solid(
-                                    if shadow_alpha < 1.0 && stroke.is_some() {
-                                        shadow_opaque
-                                    } else {
-                                        *color
-                                    },
-                                )
-                            });
-                            let ss = stroke.as_ref().map(|st| CanonicalSvgStroke {
-                                paint: CanonicalSvgPaint::Solid(
-                                    if shadow_alpha < 1.0 && fill.is_some() {
-                                        shadow_opaque
-                                    } else {
-                                        *color
-                                    },
-                                ),
-                                width: st.width,
-                                dasharray: st.dasharray.clone(),
-                                dashoffset: st.dashoffset,
-                                gap_paint: None,
-                                cap: st.cap,
-                                join: st.join,
-                                miter_limit: st.miter_limit,
-                            });
-                            if sf.is_some() || ss.is_some() {
-                                let isolate = shadow_alpha < 1.0 && sf.is_some() && ss.is_some();
-                                if isolate {
-                                    self.inner.begin_composite_group(
-                                        shadow_alpha,
-                                        BlendMode::Normal,
-                                        Isolation::Isolate,
-                                    )?;
-                                    self.scope_table.push_group(
-                                        shadow_alpha,
-                                        BlendMode::Normal,
-                                        Isolation::Isolate,
-                                    );
-                                }
-                                let vp = CanonicalVectorPath {
-                                    svg_d: shifted.to_svg_d(),
-                                    fill: sf,
-                                    fill_rule,
-                                    stroke: ss,
-                                };
-                                self.inner.draw_vector_path(&vp)?;
-                                self.record_drawn_op(DrawOp::Path(vp));
-                                if isolate {
-                                    self.scope_table.pop();
-                                    self.inner.end_composite_group()?;
-                                }
-                            }
-                        }
-                        PathEffect::Stroke { stroke: fx_st, .. } => {
-                            if !fx_st.is_invisible() {
-                                let st = stroke_to_canonical(
-                                    fx_st,
-                                    &self.ctx.projection,
-                                    self.ctx.root_size,
-                                );
-                                let vp = CanonicalVectorPath {
-                                    svg_d: shifted.to_svg_d(),
-                                    fill: None,
-                                    fill_rule,
-                                    stroke: Some(st),
-                                };
-                                self.inner.draw_vector_path(&vp)?;
-                                self.record_drawn_op(DrawOp::Path(vp));
-                            }
-                        }
-                        PathEffect::Paint {
-                            fill: fx_fill,
-                            stroke: fx_st,
-                            ..
-                        } => {
-                            let f =
-                                fx_fill
-                                    .as_ref()
-                                    .filter(|p| !p.is_fully_transparent())
-                                    .map(|p| {
-                                        paint_to_canonical(
-                                            p,
-                                            &self.ctx.projection,
-                                            self.ctx.root_size,
-                                        )
-                                    });
-                            let st = fx_st.as_ref().filter(|s| !s.is_invisible()).map(|s| {
-                                stroke_to_canonical(s, &self.ctx.projection, self.ctx.root_size)
-                            });
-                            if f.is_some() || st.is_some() {
-                                let vp = CanonicalVectorPath {
-                                    svg_d: shifted.to_svg_d(),
-                                    fill: f,
-                                    fill_rule,
-                                    stroke: st,
-                                };
-                                self.inner.draw_vector_path(&vp)?;
-                                self.record_drawn_op(DrawOp::Path(vp));
-                            }
-                        }
+                let shifted = effect::shifted(&path_css, fx.get_offset())?;
+                if let Some(alpha) = pass.shadow_opacity {
+                    self.inner.begin_composite_group(
+                        alpha,
+                        BlendMode::Normal,
+                        Isolation::Isolate,
+                    )?;
+                    self.scope_table
+                        .push_group(alpha, BlendMode::Normal, Isolation::Isolate);
+                }
+                // A Paint pass can fill the original open polyline. Only
+                // its stroke uses the connector's vertex reservations.
+                if let (Some(gap), Some(st)) = (self.connector_gap(), pass.stroke.as_ref()) {
+                    let outlines = gap.outlines(&shifted, st, rec)?;
+                    if pass.fill.is_some() {
+                        self.emit_path(CanonicalVectorPath {
+                            svg_d: shifted.to_svg_d(),
+                            fill: pass.fill,
+                            fill_rule,
+                            stroke: None,
+                        })?;
                     }
+                    for path in outlines {
+                        self.emit_path(path)?;
+                    }
+                } else {
+                    self.emit_path(CanonicalVectorPath {
+                        svg_d: shifted.to_svg_d(),
+                        fill: pass.fill,
+                        fill_rule,
+                        stroke: pass.stroke,
+                    })?;
+                }
+                if pass.shadow_opacity.is_some() {
+                    self.scope_table.pop();
+                    self.inner.end_composite_group()?;
                 }
             }
             Ok(())
@@ -1544,6 +1450,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
             self.scope_table.pop();
             self.inner.end_clip()?;
         }
+        Ok(())
+    }
+    fn emit_path(&mut self, path: CanonicalVectorPath) -> Result<()> {
+        self.inner.draw_vector_path(&path)?;
+        self.record_drawn_op(DrawOp::Path(path));
         Ok(())
     }
 }

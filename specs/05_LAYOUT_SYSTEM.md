@@ -1030,6 +1030,12 @@ introduce another placement or reset label travel. Resolve gradient
 frames and pattern phase on the original drawing operation, independently
 of the selected part, offset baseline and visible window.
 
+Carrier path effects do not introduce label runs. Measure and position
+the label once on its ordinary guide, even when the effect list omits
+`Normal`. A pass's CSS translation moves the ink and its cuts together;
+it does not move the guide, select another visible window, or change
+the station interval. Use the same reservation for every stroke pass.
+
 Require the same certified continuous projection of the centreline as
 ordinary placement. This includes logarithmic, Logit, SymLog and Asinh
 scales, affine and reciprocal secondary units,
@@ -1117,7 +1123,8 @@ station differently on the curve; it cannot
 change the placement, metrics or reservation. Reject explicit guides,
 other carrier kinds, unbounded centreline callbacks, repetition outside
 grouped polylines and scientific lines, custom path clips on the label
-branch, carrier path effects, missing strokes and unsupported paints.
+branch, missing carrier strokes without a replacement and unsupported
+paint combinations.
 
 ### Inline Mathematics And Paired Scripts
 

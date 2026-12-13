@@ -6,7 +6,7 @@ use super::{
     PrimaryOverrideBackend,
 };
 use crate::render::ink::polyline::{self, Site};
-use crate::{Error, Result};
+use crate::Result;
 use std::{collections::HashMap, ops::Range};
 
 #[derive(Clone, Debug, Default)]
@@ -69,11 +69,6 @@ impl Gap {
         stroke: &CanonicalSvgStroke,
         edit: &LocalEditRecord,
     ) -> Result<Vec<CanonicalVectorPath>> {
-        if edit.path_effects.as_ref().is_some_and(|v| !v.is_empty()) {
-            return Err(Error::Render(
-                "scientific pathtext gap does not support carrier path effects".into(),
-            ));
-        }
         let last = (path.commands().len() - 1, 0.);
         let covered = matches!(&self.0[..],[hole] if hole.start==(0,0.) && hole.end==last);
 

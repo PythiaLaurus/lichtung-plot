@@ -3,6 +3,7 @@ mod breaks;
 mod closed;
 mod curves;
 mod dash;
+mod effects;
 mod material;
 mod nonlinear;
 mod offset;
@@ -111,9 +112,10 @@ fn only_the_selected_traversal_loses_the_union_of_live_advances() -> Result<()> 
 fn dash_phase_and_frozen_ink_follow_original_stations_in_both_backends() -> Result<()> {
     let paint =
         Stroke::new(Color::rgb(210, 0, 0), 6.)?.pattern(LinePattern::dashes([10., 10.], 3.)?);
-    let plot = Plot::drawing()
-        .size(320, 180)
-        .add_named(line(90.)?.stroke(paint), "road")?;
+    let plot = Plot::drawing().size(320, 180).add_named(
+        line(90.)?.stroke(paint).path_effects([PathEffect::Normal]),
+        "road",
+    )?;
     let road = plot.element_ref("road")?;
     let leaf = plot.element_ref(ElementQuery::children(&road))?;
     let plain = plot.render()?;
@@ -258,23 +260,6 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
 }
 
 fn reject_unsupported_carriers(path: Path2D) -> Result<()> {
-    let science = Plot::line(
-        lichtung_plot::NumericValues::new("x", [0., 1.]),
-        lichtung_plot::NumericValues::new("y", [0., 1.]),
-    );
-    let primary = science.element_ref(lichtung_plot::elements::LayerSlot::Primary)?;
-    let connector = science.element_ref(
-        ElementQuery::children(&primary).role(lichtung_plot::elements::ElementRole::Line),
-    )?;
-    let label = Element::pathtext(primary, "I").gap(0.)?;
-    assert!(science
-        .add(label)?
-        .edit_elements(
-            [connector],
-            [ElementEdit::path_effects([PathEffect::Normal])]
-        )?
-        .render()
-        .is_err_and(|e| e.to_string().contains("gap")));
     let curve = Element::path(
         Path2D::new()
             .move_to(20., 90.)?
@@ -283,7 +268,6 @@ fn reject_unsupported_carriers(path: Path2D) -> Result<()> {
     .transform(Transform2D::figure_px());
     for (bad, reason) in [
         (Element::path(path.close()).no_stroke(), "gap"),
-        (line(90.)?.path_effects([PathEffect::Normal]), "gap"),
         (
             curve.clone().stroke(
                 Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 2.)?

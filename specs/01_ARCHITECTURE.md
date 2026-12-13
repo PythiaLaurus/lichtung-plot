@@ -234,6 +234,14 @@ primary scientific layer while enabling direct authored layers and editing.
   and panel selections on the carrier's original paint contour.
   Do not re-run projection callbacks, shaping or placement for capture
   or replay.
+  Keep each native carrier's original path and stroke reservations
+  together until pass-major emission. Native shapes and scientific
+  vector connectors share the effect-pass resolver, binding materials
+  in their own frames. Within each pass, keep the original shifted
+  fill and apply the reservations only to the resolved stroke, before
+  expanding any outlines. Capture the entire member pass, including
+  shadow isolation and any inner stroke opacity scopes. Arrowheads
+  remain independent shapes in the original pass order.
   For native polylines use the registered panel partition both to collect
   requested visible windows and to enumerate repeated labels. Resolve a
   sole keyed route to the same key as an explicit selection. Index the

@@ -4,7 +4,7 @@ use lichtung_plot::{
     coordinates::{Affine2D, Transform2D},
     elements::{AngleUnit, ArcEnd, ElementEdit, ElementQuery, LayerOrder, Overlay, Path2D},
     output::{Format, PngSizing},
-    style::{ArrowEnds, ArrowHead, ArrowStyle, LineCap, LinePattern, Stroke},
+    style::{ArrowEnds, ArrowHead, ArrowStyle, LineCap, LinePattern, PathEffect, Stroke},
     text::PathAlign,
     Color, Element, Plot, Result,
 };
@@ -272,6 +272,7 @@ fn dash_reservations_are_local_to_the_cut_contour() -> Result<()> {
     assert!(!quad.hit_test((144., 120.))?.is_empty());
     let on_quad = (74., 54.); // t = 0.45, inside the [57,67] dash but outside the fill.
     assert!(quad.hit_test(on_quad)?.is_empty());
+    check_displaced_shadow(plot.clone(), label.clone())?;
     let original = plot.render()?;
     let both = plot
         .clone()
@@ -330,6 +331,34 @@ fn dash_reservations_are_local_to_the_cut_contour() -> Result<()> {
         let png = super::dash::png(frame.output(), 640)?;
         assert_eq!(png.pixel(88, 240), before.pixel(88, 240));
         assert_eq!(png.pixel(148, 108), before.pixel(148, 108));
+    }
+    Ok(())
+}
+
+fn check_displaced_shadow(
+    plot: lichtung_plot::Drawing,
+    label: lichtung_plot::elements::PathText,
+) -> Result<()> {
+    let road = plot.element_ref("road")?;
+    // A shadow retains the main clock, not the complementary paint.
+    // Its displaced curve uses the same reservation and original fill.
+    let shadow = plot.edit_elements(
+        [road],
+        [ElementEdit::path_effects([PathEffect::shadow(
+            Color::rgba(0, 0, 0, 0.5)?,
+            (12., 8.),
+        )?])],
+    )?;
+    let uncut = shadow.render_for_picking()?;
+    let cut = shadow.add(label)?.render_for_picking()?;
+    for (point, before, after) in [
+        ((86., 62.), true, false),
+        ((92., 85.), true, true),
+        ((76., 128.), true, true),
+        ((84., 128.), false, false),
+    ] {
+        assert_eq!(!uncut.hit_test(point)?.is_empty(), before, "{point:?}");
+        assert_eq!(!cut.hit_test(point)?.is_empty(), after, "{point:?}");
     }
     Ok(())
 }

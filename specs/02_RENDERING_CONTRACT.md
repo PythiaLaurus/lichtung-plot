@@ -784,6 +784,29 @@ picking. Even a fully reserved arm keeps its original arrow. On a Data
 connector use the one-sided derivative at the original projected endpoint,
 never a tessellation chord or gap edge.
 
+Use the same effective `PathEffect` list as ordinary drawing. An empty
+list acts as one `Normal`; an explicit list draws only its stated passes.
+Resolve each pass against the **uncut** member. Preserve pass-major
+collection order, the original scientific operation order, and the
+placement of each member's fills and arrowheads. Do not apply an effect
+to a retained fragment or to a stroke expanded into a fill.
+
+For `Normal` interrupt the base stroke. For `Stroke` and `Paint` interrupt
+their own strokes, even when they replace an absent base pen. Keep each
+fill on the complete shifted geometry, including when the entire stroke
+is reserved. A `Shadow` uses its ordinary silhouette: the base stroke's
+width, caps, joins and main dash clock in the shadow color, with no
+second dash paint. Apply translucent shadow alpha once to a combined
+fill and stroke. Preserve the outer clip and compositing scopes.
+
+Map the same source occurrences and fractions onto every pass. Apply
+its CSS offset to geometry before device rounding, preserving the
+original start of each dash clock. Anchor object gradients to the full
+shifted path; keep coordinate paints and pattern origins in their
+ordinary frames. Apply stroke support and precision checks to the
+actual pens used by that pass. Picking and frozen extraction consume
+these same operations under the original member.
+
 For solid native strokes keep each original butt, round or square cap
 and the effective join and miter limit. A new endpoint is always flat.
 When one cap suffices, retain a native stroke. Otherwise expand the
@@ -813,9 +836,9 @@ the effective edited vector path when drawn as a vector. Retain the
 effective cap, join and miter limit; use flat ends at cuts. Emit the
 retained outlines together as one nonzero fill per paint per operation,
 including for translucent paint. Keep its original order, group, clip,
-compositing, pick and extraction owners. Omit fully covered operations.
+compositing, pick and extraction owners. Omit fully covered strokes.
 Do not cut markers, bands or observation labels, or change domains or
-legends. Reject carrier path effects on affected operations.
+legends.
 
 For native and scientific strokes, use the effective resolved paint of
 the original operation for each pass. A solid color, a linear or radial

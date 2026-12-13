@@ -163,7 +163,7 @@ impl PathText {
     /// clears exactly the advance. The default leaves the stroke intact.
     ///
     /// For native ink, reference a path, polyline, segment, arc or curve
-    /// with a stroke. Keep original caps, joins and miter
+    /// with a base or effect stroke. Keep original caps, joins and miter
     /// limit, with flat ends at cuts. Translucent dashes apply stroke
     /// alpha once across all contours. With round or square dash caps,
     /// a partially cut contour must use only straight drawing commands
@@ -177,6 +177,12 @@ impl PathText {
     /// and dashed strokes with the effective caps and joins. Each operation
     /// keeps its own dash phase. Ends touching a cut are flat. Markers, bands
     /// and observation labels keep their own ink.
+    ///
+    /// With [path effects](crate::style::PathEffect), interrupt each
+    /// stroke at the same stations on the original carrier. Each pass
+    /// keeps its screen offset, width, dash phase and paints. Effects
+    /// do not move the label. A replacement list without `Normal` does
+    /// not add the base stroke. Fills and arrowheads are never cut.
     ///
     /// Native and scientific strokes and [dash gap paints](crate::style::LinePattern::gap_paint)
     /// support solid colors, linear and radial gradients, hatches and tiles.
@@ -220,7 +226,6 @@ impl PathText {
     /// native capacity or cannot preserve the original phase. Outlined
     /// dashes also reject oblique zero-length square dots where raster
     /// and pick orientations disagree.
-    /// Carrier path effects are unsupported.
     pub fn gap(mut self, padding: f64) -> Result<Self> {
         if !padding.is_finite() || padding < 0. {
             return Err(Error::Data(

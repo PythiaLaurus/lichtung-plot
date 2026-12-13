@@ -3,7 +3,7 @@ use super::{
     append_arrowheads, apply_stroke_fields, authored_row_meta, axis_coord,
     frame_with_secondary_temporal, project_native_path, resolve_style_stroke, ArrowEnds, ArrowTips,
     AuthoredLayer, AuthoredLayerScaleContext, Element, ElementKind, FrameContext, NativeInk,
-    Path2D, PreparedShape, PreparedShapes, ResolvedTheme, Transform2D,
+    Path2D, PreparedShape, ResolvedTheme, ShapePath, Transform2D,
 };
 use crate::data::InstanceId;
 use crate::elements::{model::LocalEditRecord, ops::record, ArcEnd, ElementRef, LineSpace};
@@ -296,16 +296,16 @@ fn arc_fill(
     clippy::too_many_arguments,
     reason = "one record collection in its effective layer, recording pass-major shapes"
 )]
-pub(super) fn prepare(
+pub(super) fn prepare<'a>(
     el: &Element,
     layer: Option<&AuthoredLayer>,
-    scales: Option<&AuthoredLayerScaleContext<'_>>,
+    scales: Option<&AuthoredLayerScaleContext<'a>>,
     mask: Option<&[bool]>,
     tf: &Transform2D,
     frame: &FrameContext<'_>,
     theme: &ResolvedTheme,
     mut recorder: Option<&mut crate::elements::drawn_store::MemberSpanRecorder>,
-    shapes: &mut PreparedShapes,
+    shapes: &mut Vec<PreparedShape<'a>>,
 ) -> Result<()> {
     let default = Stroke::new(Color::rgb(20, 40, 60), 1.5)?;
     let base_frame = frame_with_secondary_temporal(frame, tf);
@@ -374,34 +374,18 @@ pub(super) fn prepare(
             .and_then(|e| e.fill_rule)
             .or(el.fill_rule)
             .unwrap_or_default();
-        if let Some(route) = gap.filter(|route| route.reserved()) {
-            route
-                .paint(
-                    el,
-                    base_fill,
-                    fill_rule,
-                    stroke.as_ref(),
-                    member.as_ref(),
-                    shapes,
-                )
-                .map_err(|e| e.with_prefix(&format!("native {} row_slot({slot})", name(el))))?;
-        } else {
-            shapes.paths.push(PreparedShape {
-                path_css: path_css.into_owned(),
-                base_fill,
-                base_stroke: stroke.clone(),
-                fill_rule,
-                member: member.clone(),
-            });
-        }
+        shapes.push(PreparedShape {
+            path_css: match gap {
+                Some(route) => ShapePath::Carrier(route, name(el)),
+                None => ShapePath::Plain(path_css.into_owned()),
+            },
+            base_fill,
+            base_stroke: stroke.clone(),
+            fill_rule,
+            member: member.clone(),
+        });
         if let Some(arrow) = arrow {
-            append_arrowheads(
-                arrow,
-                tips,
-                stroke.as_ref(),
-                member.as_ref(),
-                &mut shapes.paths,
-            )?;
+            append_arrowheads(arrow, tips, stroke.as_ref(), member.as_ref(), shapes)?;
         }
     }
     Ok(())
