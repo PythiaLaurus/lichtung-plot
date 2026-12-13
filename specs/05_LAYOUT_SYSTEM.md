@@ -971,9 +971,9 @@ and stops when its text ends. Members can have different
 sizes, line counts and stroke reservations. Spare travel in another
 group cannot complete an exhausted route.
 
-Continuation requires one paragraph with Error, Hide or Independent Clip
-overflow. Complete text and explicit ellipsis support Independent and Uniform fitting,
-including on repeated labels. Reject mandatory breaks,
+Continuation requires one paragraph with Error, Hide or Clip overflow.
+Complete text and explicit ellipsis support Independent and Uniform
+fitting, including on repeated labels. Reject mandatory breaks,
 other terminal actions and separate block wrapping instructions. Use the
 shared paragraph analysis and legal grapheme-aligned break opportunities.
 Use the same prefix proposal, contextual trial, retreat and extension
@@ -1076,7 +1076,9 @@ the original route and panel index on demand. Never treat a local line
 count as a part limit. Use one joint metric certificate for the reached
 decisions, including when opposite endpoints fail on different members.
 If no common size succeeds, keep complete or abbreviated fits at the
-shared floor and apply Error or Hide to each remaining miss there.
+shared floor and apply Error, Hide or Clip to each remaining miss there.
+A local Clip constrains the intersection and proves a joint fit impossible.
+Defer its terminal reflow until the common floor is known.
 
 As for native rows, check explicit `distinct(true)` against earlier
 surviving displays of the same repeated leaf in actual route order,
@@ -1101,9 +1103,9 @@ Clip participates in Uniform but does not count as a fitting trial.
 Use the common floor for a joint miss. A zero line cap still admits no
 placement. A successful complete or marked pen has no overflow clip.
 
-For Independent continuation, only after complete and requested abbreviated
-trials fail, restart the original paragraph at byte zero at the permitted
-floor. Apply both line caps. Select the usual legal breaks on successive
+For continuation, only after complete and requested abbreviated trials
+fail, restart the original paragraph at byte zero at the applicable floor.
+Apply both line caps. Select the usual legal breaks on successive
 parts; if even the first legal span fails, keep that span and continue
 from its end. The final part (route exhaustion or line limit) takes the
 entire remaining suffix as one pen. Request another part only when text
@@ -1205,15 +1207,16 @@ Apply `reverse` before the left normal offset as above. Upright reading
 does not change the reservation.
 
 For a continued reference, reserve each painted line independently
-only after selecting a complete fit. Discarded trials and hidden
-members reserve nothing, even on parts that accepted a prefix.
+after final size, display and distinctness selection. This includes
+terminally clipped lines. Discarded trials and hidden members reserve
+nothing, even on parts that accepted a prefix.
 Use each line's occupied interval and padding on its actual `Q`, then map
 back to the corresponding occurrence on `P` before unioning reservations.
 Never use a first-line or block width, carry unused padding across a
 break, or cut an unconsumed part. A transparent line consumes its part
 without reserving stroke. For `visible_only`, retain the source
 partition and its ink occurrences during carrier traversal. Extend the
-shared panel index only when a local or joint trial needs another part.
+shared panel index only when a trial or terminal reflow needs another part.
 Reuse previously measured parallels without repeating carrier projection.
 
 A terminally clipped loop reserves the complete source turn directly,

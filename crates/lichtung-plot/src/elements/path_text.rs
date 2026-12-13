@@ -355,9 +355,11 @@ impl PathText {
     /// line; set `max_lines(None)` to remove that cap. Zero admits no line.
     ///
     /// If all permitted displays fail, [Hide](crate::text::TextOverflow::hide)
-    /// omits the entire paragraph and its gaps. Independent
-    /// [Clip](crate::text::TextOverflow::clip) starts again at the minimum
-    /// size with the original text. A part too short for the first legal
+    /// omits the entire paragraph and its gaps.
+    /// [Clip](crate::text::TextOverflow::clip) starts again with the original
+    /// text at the minimum permitted size. A locally clipped member still
+    /// participates in Uniform fitting and uses the common minimum.
+    /// A part too short for the first legal
     /// span takes that span; the last part allowed by the route or line
     /// caps takes all remaining text. Only overlong lines are clipped,
     /// each to its own travel window. Advances stay complete.

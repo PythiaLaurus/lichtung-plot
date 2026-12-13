@@ -846,10 +846,9 @@ fn continue_parts(
 ) -> Result<Option<PlacedText>> {
     let guide = resolved.guide;
     let direct = Direct::new(resolved, frame)?;
-    let (flow, member) = Continuation::local(label, 0, direct, guide, |direct, _| {
-        direct.next(resolved, frame)
-    })?;
-    let Some(plan) = flow.finish()? else {
+    let next = |direct: &mut Direct, _| direct.next(resolved, frame);
+    let (flow, mut member) = Continuation::local(label, 0, direct, guide, next)?;
+    let Some(plan) = flow.finish(|| member.more(guide, next))? else {
         return Ok(None);
     };
     member

@@ -80,11 +80,12 @@ impl<'a, 'src, G> Batch<'a, 'src, G> {
             |member| member.more(guide, |route, ordinal| next(&mut context, route, ordinal)),
             |member, e| self.placements[member.slot].locate(e),
         )?;
-        for (flow, member) in members {
+        for (flow, mut member) in members {
             let (prior, rest) = self.placements.split_at_mut(member.slot);
             let slot = &mut rest[0];
             slot.size = flow.size();
-            if let Some(plan) = flow.finish().map_err(|e| slot.locate(e))? {
+            let more = || member.more(guide, |route, ordinal| next(&mut context, route, ordinal));
+            if let Some(plan) = flow.finish(more).map_err(|e| slot.locate(e))? {
                 if keep(&plan, prior, self.scope)? {
                     slot.placed =
                         Some(place(&mut context, member, plan).map_err(|e| slot.locate(e))?);

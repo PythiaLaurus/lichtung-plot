@@ -20,7 +20,7 @@ pub(crate) struct Flow {
     minimum: f64,
     maximum: f64,
     line_height: f64,
-    hide: bool,
+    failure: TextFailure,
     role: Option<crate::theme::TextTheme>,
     parts: Assignments,
     selected: Option<Selected>,
@@ -31,6 +31,8 @@ pub(crate) struct Flow {
 enum Selected {
     Complete(Trial),
     View(ResolvedTextPlan),
+    // The common floor can change which parts the terminal pen needs.
+    Clip,
 }
 
 struct Assignments {
@@ -70,9 +72,9 @@ impl Flow {
             .get_overflow()
             .map_or(TextFailure::Error, crate::text::TextOverflow::get_failure);
         let uniform = fit.get_grouping() == TextFitGrouping::Uniform;
-        if failure == TextFailure::Visible || (uniform && failure == TextFailure::Clip) {
+        if failure == TextFailure::Visible {
             return Err(Error::Data(
-                "pathtext continue_parts requires Error, Hide or independent Clip overflow".into(),
+                "pathtext continue_parts requires Error, Hide or Clip overflow".into(),
             ));
         }
         let preferred = appearance.theme.get_font_size();
@@ -109,7 +111,7 @@ impl Flow {
             minimum,
             maximum,
             line_height: appearance.theme.get_line_height(),
-            hide: failure == TextFailure::Hide,
+            failure,
             role: uniform.then(|| appearance.theme.try_copy()).transpose()?,
             parts: Assignments {
                 first,
@@ -123,18 +125,24 @@ impl Flow {
         if let Some(miss) = flow.parts.extend(&flow.basis, &mut preferred, &mut more)? {
             if limit > 0 {
                 flow.fit(&paragraph, layout, &mut more)?;
-                if flow.selected.is_none() && failure == TextFailure::Clip {
-                    let trial = flow.parts.clip(&flow.basis, minimum, &mut more)?;
-                    flow.selected = Some(Selected::Complete(trial));
-                }
             }
-            if flow.selected.is_none() && !flow.hide {
-                return Err(miss);
+            if flow.selected.is_none() {
+                flow.terminal(minimum, || miss)?;
             }
         } else {
             flow.selected = Some(Selected::Complete(preferred));
         }
         Ok(flow)
+    }
+
+    fn terminal(&mut self, floor: f64, miss: impl FnOnce() -> Error) -> Result<()> {
+        self.minimum = floor;
+        self.selected = match self.failure {
+            TextFailure::Hide => None,
+            TextFailure::Clip if self.parts.limit > 0 => Some(Selected::Clip),
+            _ => return Err(miss()),
+        };
+        Ok(())
     }
 
     fn fit(
@@ -180,7 +188,7 @@ impl Flow {
 
     pub(crate) fn size(&self) -> f64 {
         match &self.selected {
-            None => self.minimum,
+            None | Some(Selected::Clip) => self.minimum,
             Some(Selected::Complete(trial)) => trial
                 .resized
                 .as_ref()
@@ -189,14 +197,17 @@ impl Flow {
         }
     }
 
-    pub(crate) fn finish(self) -> Result<Option<ResolvedTextPlan>> {
-        match self.selected {
-            None => Ok(None),
-            Some(Selected::Complete(trial)) => {
-                trial.finish(&self.basis, self.line_height).map(Some)
-            }
-            Some(Selected::View(plan)) => Ok(Some(plan)),
-        }
+    pub(crate) fn finish(
+        mut self,
+        mut more: impl FnMut() -> Result<Option<f64>>,
+    ) -> Result<Option<ResolvedTextPlan>> {
+        let trial = match self.selected {
+            None => return Ok(None),
+            Some(Selected::Complete(trial)) => trial,
+            Some(Selected::View(plan)) => return Ok(Some(plan)),
+            Some(Selected::Clip) => self.parts.clip(&self.basis, self.minimum, &mut more)?,
+        };
+        trial.finish(&self.basis, self.line_height).map(Some)
     }
 }
 
