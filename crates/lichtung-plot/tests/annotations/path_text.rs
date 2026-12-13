@@ -99,15 +99,18 @@ fn upright_flips_the_box_without_moving_the_reversed_offset() -> Result<()> {
 #[test]
 fn centered_unit_distinguishes_both_interiors_from_the_corner() -> Result<()> {
     let measure = |station, end| {
-        let path = Path2D::from_points([(40., 50.), (60., 50.), end], false)?;
+        // Reversing rounds both adjacent stations to the same source
+        // knot in binary64. The subtraction remainder selects the edge.
+        let path = Path2D::from_points([end, (60., 50.), (40., 50.)], false)?;
         let item = Element::pathtext(path, "H")
             .transform(Transform2D::figure_px())
+            .reverse(true)
             .align(PathAlign::Center)
             .at(station)?;
         path_metrics(&Plot::drawing().size(194, 186).add(item)?)
     };
     let down = (60., 150.);
-    for (s, direction) in [(20. - 1e-8, (1., 0.)), (20. + 1e-8, (0., 1.))] {
+    for (s, direction) in [(20_f64.next_down(), (1., 0.)), (20_f64.next_up(), (0., 1.))] {
         let path = measure(s, down)?;
         assert_eq!(path.tangent(), direction);
         assert_eq!(path.units()[0].tangent(), direction);

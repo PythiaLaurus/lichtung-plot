@@ -218,6 +218,67 @@ fn linear_velocity(c: CubicBez) -> Option<[f64; 3]> {
         .then(|| edges.map(|v| axis.dot(v) / scale))
 }
 
+/// A station and the low part discarded by rounding. Select the incident
+/// edge before reducing the coordinate to one f64 for curve evaluation.
+/// Finite normalized expansions compare in lexicographic order.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+struct Mileage(f64, f64);
+
+impl From<f64> for Mileage {
+    fn from(s: f64) -> Self {
+        Self(s, 0.)
+    }
+}
+
+impl Mileage {
+    // Error-free addition (FastTwoSum with the larger operand first).
+    fn sum(a: f64, b: f64) -> Self {
+        let (a, b) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
+        let s = a + b;
+        Self(s, (a - s) + b)
+    }
+
+    fn shift(self, delta: f64) -> Self {
+        let Self(s, err) = Self::sum(self.0, delta);
+        Self::sum(s, err + self.1)
+    }
+
+    fn difference(self, other: Self) -> f64 {
+        self.shift(-other.0).shift(-other.1).0
+    }
+
+    fn midpoint(self, other: Self) -> Self {
+        Self(self.0 * 0.5, self.1 * 0.5)
+            .shift(other.0 * 0.5)
+            .shift(other.1 * 0.5)
+    }
+
+    fn clamp(self, lo: Self, hi: Self) -> Self {
+        if self < lo {
+            lo
+        } else if self > hi {
+            hi
+        } else {
+            self
+        }
+    }
+
+    fn reflected(self, length: f64) -> Self {
+        Self(-self.0, -self.1).shift(length)
+    }
+
+    fn wrapped(self, length: f64) -> Self {
+        let rem = Self::sum(self.0 % length, self.1);
+        if rem < 0.0.into() {
+            rem.shift(length)
+        } else if rem >= length.into() {
+            rem.shift(-length)
+        } else {
+            rem
+        }
+    }
+}
+
 // A pen midpoint is a CSS distance plus a fraction of the measured
 // length. Keep the latter separate: a knot shares part of that length.
 #[derive(Clone, Copy)]
@@ -235,9 +296,12 @@ struct Edge {
 }
 
 impl Edge {
-    fn parameter(&self, station: f64, offset: f64) -> Result<f64> {
-        self.curve
-            .parameter(station - self.start, self.end - self.start, offset)
+    fn parameter(&self, station: impl Into<Mileage>, offset: f64) -> Result<f64> {
+        self.curve.parameter(
+            station.into().shift(-self.start).0,
+            self.end - self.start,
+            offset,
+        )
     }
 }
 
@@ -337,7 +401,7 @@ impl Part {
             _ => (),
         }
         let step = curve.length(1., self.offset)? + self.length_residual;
-        let end = self.length + step;
+        let Mileage(end, lost) = Mileage::sum(self.length, step);
         if matches!(curve, Curve::Projected(_)) && end.next_up() - end > ACCURACY {
             return Err(Error::Render(
                 "projected station loses CSS precision".into(),
@@ -362,16 +426,17 @@ impl Part {
         // Analytical distances only incur arithmetic roundoff. Track the
         // discarded low part of each addition rather than charging the
         // entire accumulated length for every edge.
-        let lost = (self.length.max(step) - end) + self.length.min(step);
-        let integration = match &curve {
-            Curve::Line(..) | Curve::Circle { .. } => 0.,
-            Curve::Bezier { .. } => ACCURACY,
-            Curve::Projected(span) => span.length_error(),
+        let arithmetic = 4. * f64::EPSILON * step;
+        let step_error = match &curve {
+            // Axis-aligned lines need neither a hypotenuse approximation
+            // nor a generic error allowance for an exact subtraction.
+            Curve::Line(a, b) if a.x - b.x == 0. => Mileage::sum(b.y, -a.y).1.abs(),
+            Curve::Line(a, b) if a.y - b.y == 0. => Mileage::sum(b.x, -a.x).1.abs(),
+            Curve::Line(..) | Curve::Circle { .. } => arithmetic,
+            Curve::Bezier { .. } => arithmetic + ACCURACY,
+            Curve::Projected(span) => arithmetic + span.length_error(),
         };
-        let end_error = self.edges.last().map_or(0., |e| e.end_error)
-            + lost.abs()
-            + 4. * f64::EPSILON * step
-            + integration;
+        let end_error = self.edges.last().map_or(0., |e| e.end_error) + lost.abs() + step_error;
         self.edges.push(Edge {
             end_error,
             curve,
@@ -402,20 +467,18 @@ impl Part {
     // within those errors. An interior derivative is not a one-sided limit.
     fn check_tangent(
         &self,
-        station: f64,
-        s: f64,
+        station: Mileage,
+        s: Mileage,
         reverse: bool,
         mut error: StationError,
     ) -> Result<()> {
         let last = self.edges.last().expect("measured part");
         // A valid pen frame lies at most one turn outside the base lap.
-        if self.closed && !(0. ..self.length).contains(&station) {
-            error.fraction -= station.signum();
-            error.roundoff += f64::EPSILON * self.length;
+        if self.closed && (station < 0.0.into() || station >= self.length.into()) {
+            error.fraction -= station.0.signum();
         }
         if reverse {
             error.fraction = 1. - error.fraction;
-            error.roundoff += f64::EPSILON * self.length;
         }
         // For L = prefix + suffix, the displacement from the knot has
         // coefficients (f - 1) and f. In particular a reversed pixel
@@ -431,23 +494,25 @@ impl Part {
             // Compare normalized directions at floating-point precision,
             // not with a tolerance measured in CSS pixels.
             if (incoming - outgoing).hypot() > 32. * f64::EPSILON {
-                return Err(direction_error().with_prefix(&format!("station {station}")));
+                return Err(direction_error().with_prefix(&format!("station {}", station.0)));
             }
             Ok(())
         };
-        if self.closed && (s <= radius(0.) || self.length - s <= radius(last.end_error)) {
+        if self.closed
+            && (s <= radius(0.).into() || s.shift(-self.length).0.abs() <= radius(last.end_error))
+        {
             check(last, &self.edges[0])?;
         }
         // Include both ends of a short edge, even when one join is smooth.
         let reach = radius(0.).max(radius(last.end_error));
-        let first = self.edges.partition_point(|e| e.end < s - reach);
+        let first = self.edges.partition_point(|e| e.end < s.0 - reach);
         for pair in self.edges[first..].windows(2) {
             let knot = &pair[0];
-            if knot.end > s + reach {
+            if knot.end > s.0 + reach {
                 break;
             }
             crate::operation::check()?;
-            if (s - knot.end).abs() <= radius(knot.end_error) {
+            if s.shift(-knot.end).0.abs() <= radius(knot.end_error) {
                 check(knot, &pair[1])?;
             }
         }
@@ -456,23 +521,16 @@ impl Part {
 
     fn sample(
         &self,
-        station: f64,
+        station: impl Into<Mileage>,
         reverse: bool,
         uncertainty: Option<StationError>,
     ) -> Result<(Point, Vec2)> {
-        let s = if self.closed {
-            station.rem_euclid(self.length)
-        } else {
-            station
-        };
-        let s = if reverse { self.length - s } else { s };
+        let station = station.into();
+        let s = self.source_position(station, reverse);
         if let Some(error) = uncertainty {
             self.check_tangent(station, s, reverse, error)?;
         }
-        let edge = &self.edges[self.edge_at(s)];
-        let t = edge.parameter(s, self.offset)?;
-        let (point, tangent) = edge.curve.sample(t)?;
-        self.frame(point, tangent, reverse)
+        self.source_frame(s, reverse, s == 0.0.into())
     }
 
     fn frame(&self, point: Point, tangent: Vec2, reverse: bool) -> Result<(Point, Vec2)> {
@@ -679,16 +737,23 @@ impl Part {
         self.closed
     }
 
+    fn interval_edges(&self, a: Mileage, b: Mileage) -> impl Iterator<Item = &Edge> {
+        let index = self.edges.partition_point(|e| a >= e.end.into());
+        self.edges[index..]
+            .iter()
+            .take_while(move |e| a < b && b > e.start.into())
+    }
+
     /// Restrict in original traversal order. Both decoration sides and
     /// carrier cuts use the same parameters as the measured baseline.
     fn visit_interval(
         &self,
-        a: f64,
-        b: f64,
+        a: impl Into<Mileage>,
+        b: impl Into<Mileage>,
         mut visit: impl FnMut(&Curve, f64, f64) -> Result<()>,
     ) -> Result<()> {
-        let index = self.edges.partition_point(|e| e.end <= a);
-        for edge in self.edges[index..].iter().take_while(|e| e.start < b) {
+        let (a, b) = (a.into(), b.into());
+        for edge in self.interval_edges(a, b) {
             crate::operation::check()?;
             visit(
                 &edge.curve,
@@ -935,8 +1000,32 @@ impl Parts {
 // positions coincide, but their one-sided directions need not agree.
 #[derive(Clone, Copy)]
 struct Ports {
-    limits: (f64, f64),
+    limits: (Mileage, Mileage),
     frames: [(Point, Vec2); 2],
+}
+
+impl Ports {
+    // Only rigid frames may extend past a port. The cut and the signed
+    // excess must refer to the same unwrapped occurrence.
+    fn extension(ports: Option<Self>, s: Mileage) -> Result<Option<(Point, Vec2)>> {
+        let Some(Self {
+            limits: (lo, hi),
+            frames,
+        }) = ports
+        else {
+            return Ok(None);
+        };
+        if lo < s && s < hi {
+            return Ok(None);
+        }
+        let tail = s >= hi;
+        let (p, t) = frames[usize::from(tail)];
+        let point = p + t * s.difference(if tail { hi } else { lo });
+        if !point.is_finite() {
+            return Err(direction_error());
+        }
+        Ok(Some((point, t)))
+    }
 }
 
 pub(super) struct Station<'a> {
@@ -946,9 +1035,9 @@ pub(super) struct Station<'a> {
     pub(super) closed: bool,
     // Full station arithmetic belongs to the pen. Only its intersection
     // with the carrier can supply samples or reserve the stroke.
-    pen: (f64, f64),
+    pen: (Mileage, Mileage),
     uncertainty: StationError,
-    pub(super) interval: (f64, f64),
+    interval: (Mileage, Mileage),
     pub(super) pen_middle: Point,
     ports: Option<Ports>,
     pub(super) straight_clip: bool,
@@ -961,15 +1050,33 @@ pub(super) struct Station<'a> {
 }
 
 impl Station<'_> {
-    fn pen_stations(&self, start: f64, end: f64) -> (f64, f64) {
-        if self.flipped {
-            (self.pen.1 - end, self.pen.1 - start)
+    pub(super) fn interval(&self) -> (f64, f64) {
+        let (start, end) = self.interval;
+        (start.0, end.0)
+    }
+
+    // Keep source distances unwrapped until the interval is split at the seam.
+    fn source_interval(
+        &self,
+        (start, end): (Mileage, Mileage),
+        reverse: bool,
+    ) -> (Mileage, Mileage) {
+        if reverse {
+            (end.reflected(self.length), start.reflected(self.length))
         } else {
-            (self.pen.0 + start, self.pen.0 + end)
+            (start, end)
         }
     }
 
-    pub(super) fn stations(&self, start: f64, end: f64) -> (f64, f64) {
+    fn pen_stations(&self, start: f64, end: f64) -> (Mileage, Mileage) {
+        if self.flipped {
+            (self.pen.1.shift(-end), self.pen.1.shift(-start))
+        } else {
+            (self.pen.0.shift(start), self.pen.0.shift(end))
+        }
+    }
+
+    fn occupied(&self, start: f64, end: f64) -> (Mileage, Mileage) {
         let (a, b) = self.pen_stations(start, end);
         if let Some(ports) = self.ports {
             let (lo, hi) = ports.limits;
@@ -979,14 +1086,27 @@ impl Station<'_> {
         }
     }
 
+    pub(super) fn stations(&self, start: f64, end: f64) -> (f64, f64) {
+        let (a, b) = self.occupied(start, end);
+        (a.0, b.0)
+    }
+
+    fn unit_station(&self, a: f64, b: f64) -> Mileage {
+        // The unit's pen coordinates are CSS quanta. Add their midpoint
+        // once, retaining the low part of the anchored pen endpoint.
+        let mid = a.midpoint(b);
+        if self.flipped {
+            self.pen.1.shift(-mid)
+        } else {
+            self.pen.0.shift(mid)
+        }
+    }
+
     pub(super) fn unit(&self, reverse: bool, a: f64, b: f64) -> Result<(Point, Vec2)> {
-        let (start, end) = self.pen_stations(a, b);
-        let (point, tangent) = self.part.pen_frame(
-            start.midpoint(end),
-            reverse,
-            self.ports,
-            Some(self.uncertainty),
-        )?;
+        let mid = self.unit_station(a, b);
+        let (point, tangent) =
+            self.part
+                .pen_frame(mid, reverse, self.ports, Some(self.uncertainty))?;
         Ok((point, if self.flipped { -tangent } else { tangent }))
     }
 }
@@ -996,21 +1116,13 @@ impl Part {
     // extended distance to the inverse length, a stroke cut or a gap.
     fn pen_frame(
         &self,
-        s: f64,
+        s: Mileage,
         reverse: bool,
         ports: Option<Ports>,
         uncertainty: Option<StationError>,
     ) -> Result<(Point, Vec2)> {
-        if let Some(ports) = ports {
-            let (lo, hi) = ports.limits;
-            if s <= lo || s >= hi {
-                let (p, t) = ports.frames[usize::from(s >= hi)];
-                let point = p + t * (s - s.clamp(lo, hi));
-                if !point.is_finite() {
-                    return Err(direction_error());
-                }
-                return Ok((point, t));
-            }
+        if let Some(frame) = Ports::extension(ports, s)? {
+            return Ok(frame);
         }
         // Without an upright decision the common pivot is only a
         // coordinate origin. A corner between units is admissible.
@@ -1019,26 +1131,15 @@ impl Part {
 
     fn start_frame(
         &self,
-        pen: (f64, f64),
+        pen: (Mileage, Mileage),
         reverse: bool,
         ports: Option<Ports>,
         flipped: bool,
     ) -> Result<(Point, Vec2)> {
         let s = if flipped { pen.1 } else { pen.0 };
-        let (point, tangent) = if let Some(ports) = ports {
-            let (lo, hi) = ports.limits;
-            if s <= lo || s >= hi {
-                let (p, t) = ports.frames[usize::from(s >= hi)];
-                let point = p + t * (s - s.clamp(lo, hi));
-                if !point.is_finite() {
-                    return Err(direction_error());
-                }
-                (point, t)
-            } else {
-                self.side_frame(s, reverse, !flipped)?
-            }
-        } else {
-            self.side_frame(s, reverse, !flipped)?
+        let (point, tangent) = match Ports::extension(ports, s)? {
+            Some(frame) => frame,
+            None => self.side_frame(s, reverse, !flipped)?,
         };
         Ok((point, if flipped { -tangent } else { tangent }))
     }
@@ -1095,6 +1196,39 @@ impl Window {
         })
     }
 
+    fn span(&self, width: f64) -> (Mileage, Mileage) {
+        (
+            Mileage::sum(self.anchor, -self.factor * width),
+            Mileage::sum(self.anchor, (1. - self.factor) * width),
+        )
+    }
+
+    fn ports(&self, part: &Part, reverse: bool, pen: (Mileage, Mileage)) -> Result<Ports> {
+        let length = part.length;
+        let (lo, hi) = if part.closed {
+            self.span(length)
+        } else {
+            (0.0.into(), length.into())
+        };
+        if [pen.0, pen.1, lo, hi, length.into()]
+            .iter()
+            .any(|s| s.0.abs().next_up() - s.0.abs() > ACCURACY)
+        {
+            return Err(Error::Render(
+                "clipped pathtext station loses CSS precision".into(),
+            ));
+        }
+        // The closed ports are two sides of the same occurrence.
+        let frames = [
+            part.side_frame(lo, reverse, true)?,
+            part.side_frame(if part.closed { lo } else { hi }, reverse, false)?,
+        ];
+        Ok(Ports {
+            limits: (lo, hi),
+            frames,
+        })
+    }
+
     pub(super) fn locate<'a>(
         self,
         guide: &super::PathTextGuide,
@@ -1104,58 +1238,48 @@ impl Window {
     ) -> Result<Station<'a>> {
         let Self { anchor, factor, .. } = self;
         let length = part.length;
-        let start = anchor - factor * advance;
-        let end = anchor + (1. - factor) * advance;
-        let pen = (start, end);
-        let ports = if clip {
-            let limits = if part.closed {
-                (anchor - factor * length, anchor + (1. - factor) * length)
-            } else {
-                (0., length)
-            };
-            if [start, end, length, limits.0, limits.1]
-                .iter()
-                .any(|s| s.abs().next_up() - s.abs() > ACCURACY)
-            {
-                return Err(Error::Render(
-                    "clipped pathtext station loses CSS precision".into(),
-                ));
-            }
-            let frames = if part.closed {
-                part.cut_frames(limits.0, guide.reverse)?
-            } else {
-                [
-                    part.sample(0., guide.reverse, None)?,
-                    part.sample(length, guide.reverse, None)?,
-                ]
-            };
-            Some(Ports { limits, frames })
-        } else {
-            None
-        };
+        let pen = self.span(advance);
+        let pen_mid = Mileage::sum(anchor, (0.5 - factor) * advance);
+        let ports = clip
+            .then(|| self.ports(part, guide.reverse, pen))
+            .transpose()?;
         let (start, end) = match ports {
             Some(p) if part.closed => p.limits,
-            Some(p) => (start.max(p.limits.0), end.min(p.limits.1)),
+            Some(Ports {
+                limits: (lo, hi), ..
+            }) => (pen.0.clamp(lo, hi), pen.1.clamp(lo, hi)),
             None => pen,
         };
-        // Allow for the anchor, pen endpoint and unit midpoint arithmetic,
-        // including cancellation when subtracting from the flipped pen end.
+        // A pixel anchor is supplied exactly. For a fractional anchor
+        // retain only the actual rounding error of its product.
         let uncertainty = StationError {
-            roundoff: 4. * f64::EPSILON * (anchor + advance),
+            roundoff: if self.fraction == 0. {
+                0.
+            } else {
+                self.fraction.mul_add(length, -anchor).abs()
+            },
             fraction: self.fraction,
         };
-        let mid = start.midpoint(end);
+        let mid = if clip { start.midpoint(end) } else { pen_mid };
         // A reporting sample at the opposite vertex is not a rigid frame.
         // The actual units still require unique interior tangents.
         let (middle, tangent) = if clip && part.closed {
-            part.cut_frames(mid, guide.reverse)?[0]
+            part.side_frame(mid, guide.reverse, true)?
         } else {
             let mut occupied = uncertainty;
             if clip {
                 // A clamped endpoint is fixed at 0 or L, independently
                 // of the pen anchor. Only the reporting midpoint changes.
-                let a = if pen.0 < 0. { 0. } else { self.fraction };
-                let b = if pen.1 > length { 1. } else { self.fraction };
+                let a = if pen.0 < 0.0.into() {
+                    0.
+                } else {
+                    self.fraction
+                };
+                let b = if pen.1 > length.into() {
+                    1.
+                } else {
+                    self.fraction
+                };
                 occupied.fraction = a.midpoint(b);
             }
             part.sample(mid, guide.reverse, Some(occupied))?
@@ -1170,7 +1294,7 @@ impl Window {
             )
         } else if clip {
             part.pen_frame(
-                pen.0.midpoint(pen.1),
+                pen_mid,
                 guide.reverse,
                 ports,
                 (!part.closed || guide.upright).then_some(uncertainty),

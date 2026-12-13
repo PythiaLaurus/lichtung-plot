@@ -964,6 +964,12 @@ limiting unit directions there. Different directions make the tangent
 unavailable; a smooth join must not fail because the curve has turned
 between an interior sample and the join.
 
+Use the same edge selection for the reading start, midpoint frames and
+Clip ports. A centred pixel anchor gives the pen midpoint directly.
+Retain the sign of any resolvable displacement from a join through
+reflection and lap reduction, even when the rounded distance equals the
+join. A whole-turn allowance applies to travel width, not cut position.
+
 For parametrically projected segments, propagate interval Taylor
 coefficients of page velocity `v` through order four. Require the velocity
 box to exclude zero and `|v|³ + d cross(v,v') > 0` throughout a panel,

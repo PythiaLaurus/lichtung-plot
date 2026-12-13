@@ -267,18 +267,30 @@ fn closed_corner_uses_the_departing_and_arriving_frames_at_the_selected_cut() ->
     }
     // Centering puts the reporting midpoint at the opposite corner,
     // between two units, and extends the pen beyond both ports.
-    let item = Element::pathtext(
-        Path2D::rect(60., 60., 42., 40.)?,
-        clipped(Text::runs(vec![red_box()?; 10])),
-    )
-    .transform(Transform2D::figure_px())
-    .align(PathAlign::Center)
-    .at(124.)?;
-    let plot = Plot::drawing().size(180, 160).add_named(item, "center")?;
-    let m = plot.render()?.text_metrics(plot.element_ref("center")?)?;
-    let units = m.path().unwrap().units();
+    let centered = |s| {
+        let item = Element::pathtext(
+            Path2D::rect(60., 60., 42., 40.)?,
+            clipped(Text::runs(vec![red_box()?; 10])),
+        )
+        .transform(Transform2D::figure_px())
+        .align(PathAlign::Center)
+        .at(s)?;
+        path_metrics(&Plot::drawing().size(180, 160).add(item)?)
+    };
+    let path = centered(124.)?;
+    let units = path.units();
     assert_eq!(units[0].page_baseline(), [(102., 42.), (102., 62.)]);
     assert_eq!(units[9].page_baseline(), [(100., 60.), (120., 60.)]);
+    // The unwrapped tail rounds to 206 on both sides of the cut.
+    // Only the exact corner has distinct departing and arriving frames.
+    for (s, dir) in [
+        (124_f64.next_down(), (1., 0.)),
+        (124_f64.next_up(), (0., 1.)),
+    ] {
+        let path = centered(s)?;
+        assert_eq!(path.units()[0].tangent(), dir);
+        assert_eq!(path.units()[9].tangent(), dir);
+    }
     Ok(())
 }
 
