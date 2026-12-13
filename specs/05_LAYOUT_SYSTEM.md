@@ -536,8 +536,11 @@ The label owns its text, station, normal offset, clip, metrics, pick target
 and frozen output. Reject a second placement or axis binding on the label.
 Only terminal native path leaves qualify: reject other labels, scientific
 or member carriers, group ancestors, marker prototypes, local viewports,
-targeted or split carriers, and ambiguous layers. Relocating live dependencies
-through Canvas or plot overlay requires rebinding and is unsupported.
+targeted or split carriers, and ambiguous layers. Whole Plot placement on a
+Canvas binds internal references to the installed leaves. Readback, edits,
+measurement and picking use the same panel owner. Rebinding by replacement
+requires a live carrier in that placement. Plot overlay cannot yet relocate
+live dependencies.
 Full and style recipe export of a path label is unsupported.
 
 Select the zero-based continuous `part` (default 0) in declaration order

@@ -6,8 +6,8 @@ use super::{
     InstanceId, PanelPath, PlotDescription, ResolvedTarget, Result,
 };
 use crate::elements::{
-    path_text::conflicting_layout, ElementEditField, ElementRole, ElementSnapshot,
-    LayerDeclaration, PathTextCarrier,
+    path_text::conflicting_layout, ElementEditField, ElementSnapshot, LayerDeclaration,
+    PathTextCarrier,
 };
 use std::collections::HashSet;
 
@@ -28,30 +28,57 @@ fn contains_dependency(el: &Element) -> bool {
     }
 }
 
-pub(crate) fn reject_relocation(desc: &PlotDescription) -> Result<()> {
-    if desc
-        .added_layers_spec()
+fn has_dependencies(desc: &PlotDescription) -> bool {
+    desc.added_layers_spec()
         .iter()
         .filter_map(|entry| entry.as_authored())
         .any(|layer| layer.elements.iter().any(contains_dependency))
-    {
-        return Err(Error::Data("pathtext carrier references require direct Plot attachment; relocating the plot requires rebinding".into()));
+}
+
+pub(crate) fn reject_relocation(desc: &PlotDescription) -> Result<()> {
+    if has_dependencies(desc) {
+        return Err(Error::Data("pathtext carrier references require a whole Plot placement; this attachment cannot rebind them".into()));
     }
     Ok(())
+}
+
+/// The declaration owner used by queries, structural edits and frozen capture.
+/// An occurrence (for example a facet) doesn't own the shared declarations.
+#[derive(Clone, Copy)]
+pub(crate) struct Scope<'a> {
+    pub root: &'a InstanceId,
+    pub placement: &'a InstanceId,
+    pub declaring_panel: &'a PanelPath,
+}
+
+impl<'a> Scope<'a> {
+    fn plot(desc: &'a PlotDescription, panel: &'a PanelPath) -> Self {
+        Self {
+            root: &desc.identity,
+            placement: &desc.identity,
+            declaring_panel: panel,
+        }
+    }
 }
 
 /// Resolve through the same owner/placement/parent checks as read_element.
 /// Never interpret a slot alone as the identity of a path.
 pub(crate) fn resolve<'a>(
     desc: &'a PlotDescription,
+    scope: Scope<'_>,
     reference: &ElementRef,
 ) -> Result<(&'a AuthoredLayer, &'a Element)> {
-    let id = &desc.identity;
-    let (target, _) = resolve_ref(desc, id, id, &PanelPath::root(), reference)
-        .map_err(|e| e.with_prefix("pathtext carrier"))?;
+    let (target, _) = resolve_ref(
+        desc,
+        scope.root,
+        scope.placement,
+        scope.declaring_panel,
+        reference,
+    )
+    .map_err(|e| e.with_prefix("pathtext carrier"))?;
     if reference.selection().is_some() || reference.is_occurrence_restricted() {
         return Err(Error::Data(
-            "pathtext requires a declaration-level carrier on this Plot".into(),
+            "pathtext requires a declaration-level carrier in the same panel".into(),
         ));
     }
     let (index, path) = match target {
@@ -114,47 +141,77 @@ pub(crate) fn resolve<'a>(
 
 /// A layer is input shorthand only. Store the leaf's birth identity even
 /// in detached snapshots: a sibling fork can replace it under the same layer.
-fn bind(desc: &PlotDescription, el: &mut Element) -> Result<()> {
+fn bind(
+    desc: &PlotDescription,
+    source: Scope<'_>,
+    target: Scope<'_>,
+    el: &mut Element,
+) -> Result<()> {
     let ElementKind::PathText { text, guide } = &mut el.kind else {
         return Ok(());
     };
     if let PathTextCarrier::Element(reference) = &mut guide.carrier {
-        let (owner, path) = resolve(desc, reference)
+        let (owner, path) = resolve(desc, source, reference)
             .map_err(|e| e.with_prefix(&format!("pathtext {:?}", text.as_str())))?;
-        if reference.role() == ElementRole::Layer {
-            *reference = ElementRef::child(
-                &desc.identity,
-                &desc.identity,
-                &owner.id,
-                &path.id,
-                reference.layer_slot(),
-                path.role(),
-                None,
-                reference.panel(),
-                reference.declaring_panel(),
-                Some(owner.id.clone()),
-            );
+        *reference = ElementRef::child(
+            target.root,
+            target.placement,
+            &owner.id,
+            &path.id,
+            reference.layer_slot(),
+            path.role(),
+            None,
+            target.declaring_panel,
+            target.declaring_panel,
+            Some(owner.id.clone()),
+        );
+    }
+    Ok(())
+}
+
+/// Only a complete Plot installation carries both endpoints across owners.
+/// Resolve against the original tree before publishing the fresh placement.
+pub(crate) fn install(desc: &mut PlotDescription, target: Scope<'_>) -> Result<()> {
+    if !has_dependencies(desc) {
+        return Ok(());
+    }
+    let original = desc.clone();
+    let panel = PanelPath::root();
+    let source = Scope::plot(&original, &panel);
+    for layer in desc
+        .added_layers_mut()
+        .iter_mut()
+        .filter_map(|entry| entry.as_authored_mut())
+    {
+        for el in &mut layer.elements {
+            bind(&original, source, target, el)?;
         }
     }
     Ok(())
 }
 
 pub(crate) fn bind_layer(desc: &PlotDescription, layer: &mut AuthoredLayer) -> Result<()> {
+    let panel = PanelPath::root();
+    let scope = Scope::plot(desc, &panel);
     for el in &mut layer.elements {
-        bind(desc, el)?;
+        bind(desc, scope, scope, el)?;
     }
     validate_placement(desc, layer)
 }
 
 pub(super) fn bind_replacement(
     desc: &PlotDescription,
+    scope: Scope<'_>,
     replacement: &mut ElementSnapshot,
 ) -> Result<()> {
+    // A replacement never imports authority from its snapshot's former owner.
     match replacement {
-        ElementSnapshot::Element(el) => bind(desc, el),
+        ElementSnapshot::Element(el) => bind(desc, scope, scope, el),
         ElementSnapshot::Layer(layer) => {
             if let LayerDeclaration::Authored(layer) = &mut layer.declaration {
-                bind_layer(desc, layer)?;
+                for el in &mut layer.elements {
+                    bind(desc, scope, scope, el)?;
+                }
             }
             Ok(())
         }
@@ -225,12 +282,9 @@ pub(super) fn validate_placement(desc: &PlotDescription, layer: &AuthoredLayer) 
 pub(super) fn validate_change(
     before: &PlotDescription,
     after: &PlotDescription,
-    root: &InstanceId,
+    scope: Scope<'_>,
     dead: &HashSet<InstanceId>,
 ) -> Result<()> {
-    if root != &after.identity {
-        return reject_relocation(after);
-    }
     for layer in after
         .added_layers_spec()
         .iter()
@@ -241,7 +295,7 @@ pub(super) fn validate_change(
                 continue;
             };
             if dead.contains(reference.instance()) {
-                let (owner, _) = resolve(before, reference)?;
+                let (owner, _) = resolve(before, scope, reference)?;
                 return Err(Error::Data(format!(
                     "cannot remove or replace pathtext carrier {:?} ({:?}); still required by pathtext {:?}",
                     owner.name, reference.layer_slot(), el.kind.declared_text().expect("pathtext").as_str()

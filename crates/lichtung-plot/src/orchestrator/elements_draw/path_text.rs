@@ -29,7 +29,8 @@ pub(super) fn resolve<'a>(
                 Error::Data("referenced pathtext requires its owning Plot".into())
             })?;
             let source = context.source;
-            let (layer, leaf) = crate::elements::ops::path_text::resolve(source, reference)?;
+            let (layer, leaf) =
+                crate::elements::ops::path_text::resolve(source, context.owner, reference)?;
             let path = leaf.get_path().expect("resolved native path");
             let overrides = &source.payload.element_overrides;
             let patched;

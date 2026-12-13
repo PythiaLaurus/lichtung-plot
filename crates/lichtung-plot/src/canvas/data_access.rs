@@ -59,7 +59,7 @@ impl Canvas {
         let (declaring, canonical) = self.canonical_panel_paths(index, panel);
         crate::elements::ops::query_elements(
             plot,
-            &self.identity,
+            &self.placements.root_id,
             identity,
             &declaring,
             &canonical,
@@ -122,7 +122,13 @@ impl Canvas {
             .plot_identity(index)
             .expect("actual plot identity");
         let (declaring, _) = self.canonical_panel_paths(index, reference.panel());
-        crate::elements::ops::element_info(plot, &self.identity, identity, &declaring, reference)
+        crate::elements::ops::element_info(
+            plot,
+            &self.placements.root_id,
+            identity,
+            &declaring,
+            reference,
+        )
     }
 
     /// Read local property directives for one live declaration or member in the canvas (`02`).
@@ -136,7 +142,7 @@ impl Canvas {
         let (declaring, _) = self.canonical_panel_paths(index, reference.panel());
         crate::elements::ops::element_properties(
             plot,
-            &self.identity,
+            &self.placements.root_id,
             identity,
             &declaring,
             reference,
@@ -152,7 +158,13 @@ impl Canvas {
             .plot_identity(index)
             .expect("actual plot identity");
         let (declaring, _) = self.canonical_panel_paths(index, reference.panel());
-        crate::elements::ops::read_element(plot, &self.identity, identity, &declaring, reference)
+        crate::elements::ops::read_element(
+            plot,
+            &self.placements.root_id,
+            identity,
+            &declaring,
+            reference,
+        )
     }
 
     /// Atomically apply typed edits to one or more references across placed panels (`02`).
@@ -193,7 +205,7 @@ impl Canvas {
             let idx = staged.panel_index(r.panel())?;
             by_panel.entry(idx).or_default().push(r);
         }
-        let root_id = staged.identity.clone();
+        let root_id = staged.placements.root_id.clone();
         let cols = staged.columns;
         for (idx, group) in by_panel {
             let id = staged.placements.plot_identity(idx).expect("id").clone();
@@ -223,7 +235,7 @@ impl Canvas {
         let idx = self.panel_index(reference.panel())?;
         let id = self.placements.plot_identity(idx).expect("id").clone();
         let declaring = PanelPath::root().panel(idx / self.columns, idx % self.columns);
-        let root_id = self.identity.clone();
+        let root_id = self.placements.root_id.clone();
         let plot = std::sync::Arc::make_mut(&mut self.placements)
             .plot_mut(idx)
             .expect("plot");
@@ -263,7 +275,7 @@ impl Canvas {
         }
         let id = self.placements.plot_identity(idx).expect("id").clone();
         let declaring = PanelPath::root().panel(idx / self.columns, idx % self.columns);
-        let root_id = self.identity.clone();
+        let root_id = self.placements.root_id.clone();
         let plot = std::sync::Arc::make_mut(&mut self.placements)
             .plot_mut(idx)
             .expect("plot");
@@ -287,7 +299,7 @@ impl Canvas {
             let idx = staged.panel_index(r.panel())?;
             by_panel.entry(idx).or_default().push(r);
         }
-        let root_id = staged.identity.clone();
+        let root_id = staged.placements.root_id.clone();
         let cols = staged.columns;
         for (idx, group) in by_panel {
             let id = staged.placements.plot_identity(idx).expect("id").clone();

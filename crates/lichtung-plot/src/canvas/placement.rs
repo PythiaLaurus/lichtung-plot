@@ -105,6 +105,8 @@ fn panel_content_from_snapshot(
 ) -> crate::Result<PanelContent> {
     if let crate::elements::ElementSnapshot::Layer(ref layer) = snapshot {
         if let crate::elements::LayerDeclaration::Primary(desc) = &layer.declaration {
+            // A primary snapshot is not authority to import sibling layers.
+            crate::elements::ops::path_text::reject_relocation(desc)?;
             return Ok(PanelContent(Payload::Plot(desc.clone())));
         }
     }
@@ -298,6 +300,7 @@ enum Overlap {
 
 #[derive(Clone)]
 pub(super) struct Placements {
+    pub(super) root_id: crate::data::InstanceId,
     rows: usize,
     columns: usize,
     owners: Vec<Option<Owner>>,
@@ -309,6 +312,7 @@ impl Placements {
             .checked_mul(columns)
             .ok_or_else(|| Error::Data("Canvas topology overflows storage".into()))?;
         Ok(Self {
+            root_id: crate::data::InstanceId::new(),
             rows,
             columns,
             owners: crate::data::source::collect_source((0..count).map(|_| Ok(None)))?,
@@ -503,12 +507,9 @@ impl Placements {
     fn place(
         &mut self,
         mut footprint: Footprint,
-        payload: Payload,
+        mut payload: Payload,
         overlap: Overlap,
     ) -> Result<(), Error> {
-        if let Payload::Plot(plot) = &payload {
-            crate::elements::ops::path_text::reject_relocation(plot)?;
-        }
         // Filling an empty declared anchor consumes its whole slot; an explicit
         // different spanning rectangle still follows the normal overlap rules.
         let vacant = if matches!(overlap, Overlap::Reject)
@@ -563,6 +564,18 @@ impl Placements {
             .as_ref()
             .filter(|owner| owner.footprint == footprint)
             .and_then(|owner| owner.name.clone());
+        let identity = crate::data::InstanceId::new();
+        if let Payload::Plot(plot) = &mut payload {
+            let panel = crate::layout::PanelPath::root().panel(footprint.row, footprint.column);
+            crate::elements::ops::path_text::install(
+                plot,
+                crate::elements::ops::path_text::Scope {
+                    root: &self.root_id,
+                    placement: &identity,
+                    declaring_panel: &panel,
+                },
+            )?;
+        }
         // All validation and fallible resources precede mutation. Removing a
         // whole owner clears repeated occupancy hits without a second index.
         if let Some(index) = vacant {
@@ -577,7 +590,7 @@ impl Placements {
             }
         }
         self.owners[anchor] = Some(Owner {
-            identity: crate::data::InstanceId::new(),
+            identity,
             footprint,
             payload,
             content_origin: None,

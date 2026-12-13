@@ -5948,7 +5948,12 @@ pub(crate) fn replace_element(
     let (target, _) = resolve_ref(&staged, root, placement, declaring_panel, reference)?;
     let mut dead_ids: HashSet<InstanceId> = HashSet::new();
 
-    path_text::bind_replacement(desc, &mut replacement)?;
+    let scope = path_text::Scope {
+        root,
+        placement,
+        declaring_panel,
+    };
+    path_text::bind_replacement(desc, scope, &mut replacement)?;
     let new_ref = match target {
         ResolvedTarget::PrimaryRoot => {
             if !staged.payload.drawing_editable {
@@ -6094,7 +6099,23 @@ pub(crate) fn replace_element(
                     "replacing a layer declaration requires a Layer value".into(),
                 ));
             };
-            let fresh = new_layer.into_added_content(0)?.with_fresh_identity();
+            let mut fresh = new_layer.into_added_content(0)?.with_fresh_identity();
+            // Replacing an authored declaration retains the destination attachment
+            // unless the replacement explicitly supplies a different directive.
+            if let (Some(old), crate::builder::AddedLayerContent::Authored(new)) = (
+                staged.payload.added_layers[vec_index].as_authored(),
+                &mut fresh,
+            ) {
+                if new.name.is_none() {
+                    new.name.clone_from(&old.name);
+                }
+                if new.x_axis.is_none() {
+                    new.x_axis.clone_from(&old.x_axis);
+                }
+                if new.y_axis.is_none() {
+                    new.y_axis.clone_from(&old.y_axis);
+                }
+            }
             if let crate::builder::AddedLayerContent::Scientific(ref sci) = fresh {
                 crate::elements::overlay::validate_scientific_overlay_compatibility(
                     &staged,
@@ -6194,7 +6215,7 @@ pub(crate) fn replace_element(
         .payload_mut()
         .element_overrides
         .retain(|k, _| !dead_ids.contains(&k.instance));
-    path_text::validate_change(desc, &staged, root, &dead_ids)?;
+    path_text::validate_change(desc, &staged, scope, &dead_ids)?;
     *desc = staged;
     Ok(new_ref)
 }
@@ -6608,7 +6629,12 @@ pub(crate) fn remove_elements(
         .payload_mut()
         .element_overrides
         .retain(|k, _| !dead_ids.contains(&k.instance));
-    path_text::validate_change(desc, &staged, root, &dead_ids)?;
+    let scope = path_text::Scope {
+        root,
+        placement,
+        declaring_panel,
+    };
+    path_text::validate_change(desc, &staged, scope, &dead_ids)?;
     *desc = staged;
     Ok(())
 }

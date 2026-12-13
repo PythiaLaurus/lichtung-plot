@@ -189,6 +189,13 @@ primary scientific layer while enabling direct authored layers and editing.
   and carrier together is legal; replacing the carrier with identical
   content while the dependency survives is not. Reordering siblings and
   editing properties preserve identity.
+- Each whole Plot installed on a Canvas has a fresh placement identity.
+  Resolve internal path references in the original tree, then bind the
+  same leaves under the Canvas root, placement and canonical anchor before
+  committing occupancy. Named and spanning slots use that same anchor.
+  Canvas clones retain installed identities; overwriting an anchor retires
+  its entire subtree. A detached label or layer cannot import a dependency
+  from the source plot, another placement or a retired subtree.
 - `Output::drawn_element` extracts frozen vector/image/text fragments as
   `DrawnElement` without re-running callbacks or retaining source declarations,
   preserving exact clipped ink bounds, zero-size known-empty fragments (which

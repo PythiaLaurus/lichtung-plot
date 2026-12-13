@@ -304,7 +304,6 @@ fn validate_header_overlap(
 /// scene per call.
 #[derive(Clone)]
 pub struct Canvas {
-    identity: crate::data::InstanceId,
     guide_text_layouts: [Option<crate::text::TextLayout>; 3],
     rows: usize,
     columns: usize,
@@ -351,7 +350,6 @@ impl Canvas {
             ));
         }
         Ok(Self {
-            identity: crate::data::InstanceId::new(),
             rows,
             guide_text_layouts: [None, None, None],
             columns,
@@ -1393,7 +1391,7 @@ impl Canvas {
         let index = row.checked_mul(self.columns)?.checked_add(column)?;
         let placement = self.placements.plot_identity(index)?;
         Some((
-            self.identity.clone(),
+            self.placements.root_id.clone(),
             placement.clone(),
             crate::layout::PanelPath::root().panel(row, column),
         ))

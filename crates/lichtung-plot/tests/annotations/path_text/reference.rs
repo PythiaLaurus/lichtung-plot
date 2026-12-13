@@ -3,8 +3,8 @@
 use lichtung_plot::{
     coordinates::{AxisRef, AxisScale, AxisSide, SecondaryAxis, Transform2D},
     elements::{
-        ElementEdit, ElementKind, ElementQuery, ElementRole, Layer, LayerOrder, LayerSlot, Overlay,
-        Path2D, PathTextCarrier,
+        ElementEdit, ElementKind, ElementQuery, ElementRef, ElementRole, Layer, LayerOrder,
+        LayerSlot, Overlay, Path2D, PathTextCarrier,
     },
     layout::{PanelPath, RectRef},
     output::Format,
@@ -176,7 +176,9 @@ fn attachment_checks_owner_kind_ambiguity_and_duplicate_positioning() -> Result<
         )
         .is_err());
     assert!(Plot::drawing().add(p.read_element(&label)?).is_err());
-    assert!(Canvas::grid(1, 1)?.panel(0, 0, &p).is_err());
+    assert!(Canvas::grid(1, 1)?
+        .panel(0, 0, p.read_element(&label)?)
+        .is_err());
     let p = p.add_named(Element::group([route()?]), "group")?;
     let group = p.element_ref(ElementQuery::children(&p.element_ref("group")?))?;
     let nested = p.element_ref(ElementQuery::children(&group))?;
@@ -185,5 +187,185 @@ fn attachment_checks_owner_kind_ambiguity_and_duplicate_positioning() -> Result<
         .replace_element(&nested, Element::pathtext(r, "nested"))
         .is_err());
     assert!(p.pathtext(nested, "nested").is_err());
+    Ok(())
+}
+
+fn labelled_plot() -> Result<lichtung_plot::Drawing> {
+    let p = Plot::drawing()
+        .add_named(route()?.transform(Transform2D::panel_px()), "river")?
+        .add_named(
+            route()?
+                .transform(Transform2D::panel_px())
+                .offset(0., 50.)?,
+            "branch",
+        )?;
+    let river = p.element_ref("river")?;
+    let ink = TextRun::from("    ").style(TextRunStyle::default().font_size(32.)?.underline(true));
+    p.add_named(
+        Element::pathtext(&river, Text::runs(vec![ink])).align(PathAlign::Center),
+        "label",
+    )
+}
+
+fn layer(c: &Canvas, col: usize, name: &str) -> Result<ElementRef> {
+    c.element_ref(ElementQuery::root().panel((0, col).into()).name(name))
+}
+
+fn child(c: &Canvas, col: usize, name: &str) -> Result<ElementRef> {
+    c.element_ref(ElementQuery::children(&layer(c, col, name)?))
+}
+
+fn carrier(c: &Canvas, leaf: &ElementRef) -> Result<ElementRef> {
+    let snapshot = c.read_element(leaf)?;
+    let ElementKind::PathText { guide, .. } = snapshot.get_element().unwrap().kind() else {
+        panic!("expected pathtext");
+    };
+    let PathTextCarrier::Element(r) = &guide.carrier else {
+        panic!("lost carrier identity");
+    };
+    Ok(r.clone())
+}
+
+#[test]
+fn canvas_installs_each_live_guide_on_its_own_anchor_and_freezes_each_branch() -> Result<()> {
+    let plot = labelled_plot()?;
+    let original = plot.element_ref(ElementQuery::children(&plot.element_ref("river")?))?;
+    let canvas = Canvas::grid(1, 3)?
+        .size(960, 260)
+        .panel(0, 0, &plot)?
+        .panel_span(0, 1, 1, 2, &plot)?
+        .name_panel(0, 1, "east")?;
+    let left = child(&canvas, 0, "label")?;
+    let right = child(&canvas, 1, "label")?;
+    let river = child(&canvas, 0, "river")?;
+    let east = canvas.element_ref(
+        ElementQuery::root()
+            .panel(PanelPath::root().panel_named("east"))
+            .name("river"),
+    )?;
+    assert_eq!(carrier(&canvas, &left)?, river);
+    assert_eq!(
+        carrier(&canvas, &right)?,
+        canvas.element_ref(ElementQuery::children(&east))?
+    );
+    assert_ne!(river, carrier(&canvas, &right)?);
+    assert!(canvas.read_element(&original).is_err() && plot.read_element(&river).is_err());
+    assert!(child(&canvas, 2, "river").is_err());
+    let frozen = canvas.render()?;
+    let svg = frozen.encode(Format::svg())?;
+    let changed = canvas
+        .clone()
+        .move_elements([layer(&canvas, 0, "label")?], LayerOrder::Below)?
+        .edit_elements(
+            [river.clone()],
+            [ElementEdit::transform(Transform2D::panel_px().after(
+                lichtung_plot::coordinates::Affine2D::translate(0., 24.)?,
+            ))],
+        )?;
+    assert_eq!(carrier(&changed, &left)?, river);
+    let frame = changed.render_for_picking()?;
+    let out = frame.output();
+    for (col, leaf, delta) in [(0, &left, 24.), (1, &right, 0.)] {
+        let area = out.layout_report()?.rect(&RectRef::plot_area((0, col)))?;
+        let old = frozen.text_metrics(leaf)?.path().unwrap().page_samples()[1];
+        let metrics = out.text_metrics(leaf)?;
+        let (x, y) = metrics.path().unwrap().page_samples()[1];
+        assert_eq!(metrics, out.text_metrics(layer(&changed, col, "label")?)?);
+        assert!((x - area.left() - 110.).hypot(y - area.top() - 90. - delta) < 1e-7);
+        assert!((y - old.1 - delta).abs() < 1e-7);
+        assert!(frame
+            .hit_test((x, y + 4.))?
+            .iter()
+            .any(|hit| hit.element().and_then(|e| e.reference()) == Some(leaf)));
+    }
+    assert_eq!(svg, frozen.encode(Format::svg())?);
+    assert_ne!(svg, out.encode(Format::svg())?);
+    assert!(out.drawn_element(&left)?.width() > 0.);
+    assert_eq!(
+        canvas.render()?.text_metrics(&left)?,
+        frozen.text_metrics(&left)?
+    );
+    Ok(())
+}
+
+#[test]
+fn canvas_rebind_and_retirement_require_the_live_placement() -> Result<()> {
+    let plot = labelled_plot()?;
+    let canvas = Canvas::grid(1, 2)?.panel(0, 0, &plot)?.panel(0, 1, &plot)?;
+    let left = child(&canvas, 0, "label")?;
+    let right = child(&canvas, 1, "label")?;
+    let river = layer(&canvas, 0, "river")?;
+    let branch = layer(&canvas, 0, "branch")?;
+    let other = Canvas::grid(1, 1)?.panel(0, 0, &plot)?;
+    for foreign in [
+        plot.element_ref("river")?,
+        layer(&canvas, 1, "river")?,
+        layer(&other, 0, "river")?,
+    ] {
+        assert!(canvas
+            .clone()
+            .replace_element(&left, Element::pathtext(foreign, "bad"))
+            .is_err());
+    }
+    assert!(canvas
+        .clone()
+        .replace_element(&left, canvas.read_element(&right)?)
+        .is_err());
+    assert!(canvas
+        .clone()
+        .replace_element(
+            &layer(&canvas, 0, "label")?,
+            plot.read_element(&plot.element_ref("label")?)?
+        )
+        .is_err());
+    assert!(canvas
+        .clone()
+        .replace_element(&carrier(&canvas, &left)?, route()?)
+        .is_err());
+    assert!(canvas
+        .clone()
+        .remove_elements([river.clone(), layer(&canvas, 1, "label")?])
+        .is_err());
+    let rebound = canvas
+        .clone()
+        .replace_element(&left, Element::pathtext(&branch, "south"))?
+        .remove_elements([river.clone()])?;
+    let new = child(&rebound, 0, "label")?;
+    assert!(rebound.read_element(&left).is_err());
+    assert_eq!(carrier(&rebound, &new)?, child(&canvas, 0, "branch")?);
+    assert_eq!(carrier(&rebound, &right)?, child(&canvas, 1, "river")?);
+    assert!(rebound
+        .clone()
+        .replace_element(&new, canvas.read_element(&left)?)
+        .is_err());
+    assert!(rebound
+        .clone()
+        .replace_element(&branch, Layer::new([route()?]))
+        .is_err());
+    let both = rebound
+        .clone()
+        .remove_elements([branch.clone(), layer(&rebound, 0, "label")?])?;
+    assert!(both.read_element(&new).is_err() && both.read_element(&right).is_ok());
+    let detached = rebound
+        .replace_element(&new, Element::text("free"))?
+        .remove_elements([branch])?;
+    assert!(detached.read_element(&new).is_err());
+    let installed = canvas.clone().set_panel(0, 0, plot)?;
+    let fresh = child(&installed, 0, "label")?;
+    assert_ne!(fresh, left);
+    assert!(installed
+        .clone()
+        .replace_element(&fresh, canvas.read_element(&left)?)
+        .is_err());
+    assert_eq!(carrier(&installed, &fresh)?, child(&installed, 0, "river")?);
+    let name = layer(&installed, 0, "label")?;
+    let replaced = installed
+        .clone()
+        .replace_element(&name, installed.read_element(&name)?)?;
+    assert!(replaced.read_element(&fresh).is_err());
+    assert_eq!(
+        carrier(&replaced, &child(&replaced, 0, "label")?)?,
+        child(&installed, 0, "river")?
+    );
     Ok(())
 }

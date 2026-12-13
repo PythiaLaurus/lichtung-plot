@@ -134,7 +134,12 @@ impl AuthoredElementsSnapshot {
             return Ok(None);
         }
         let default_panel_path = crate::layout::PanelPath::root();
-        let active_panel_path = pick_ref.map_or(&default_panel_path, |(_, _, _, p)| p);
+        let (root, placement, declaring_panel, active_panel) = pick_ref.unwrap_or((
+            &source.identity,
+            &source.identity,
+            &default_panel_path,
+            &default_panel_path,
+        ));
         let resolved = std::cell::RefCell::new(std::collections::HashMap::new());
         let sec_mapper = |axis: &AxisRef, horiz: bool| -> Result<Rc<SecondaryProjection>> {
             let AxisRef::Secondary { side, index } = axis else {
@@ -155,7 +160,7 @@ impl AuthoredElementsSnapshot {
                     Error::Render(format!("missing secondary axis {side:?}[{index}]").into())
                 })?;
             let sec =
-                source.effective_secondary_axis(base_sec, *index, facet_cell, active_panel_path)?;
+                source.effective_secondary_axis(base_sec, *index, facet_cell, active_panel)?;
             let binding = Rc::new(match sec.kind() {
                 SecondaryAxisKind::Converted(tf) => {
                     let perp = if horiz {
@@ -199,7 +204,7 @@ impl AuthoredElementsSnapshot {
                                 *index,
                                 horiz,
                                 facet_cell,
-                                Some(active_panel_path),
+                                Some(active_panel),
                                 &slices,
                             )
                         })
@@ -242,8 +247,11 @@ impl AuthoredElementsSnapshot {
         let mut after_primary: Vec<MeasuredAddedOp> = Vec::new();
         let capturing_picks = operation.is_some_and(|o| o.pick_collector.is_some());
         let capturing_drawn = operation.is_some() && pick_ref.is_some();
-        let default_panel = crate::layout::PanelPath::root();
-        let active_panel = pick_ref.map_or(&default_panel, |(_, _, _, p)| p);
+        let owner = crate::elements::ops::path_text::Scope {
+            root,
+            placement,
+            declaring_panel,
+        };
         for (entry, is_before) in ordered_entries {
             let target_items = if is_before {
                 &mut before_primary
@@ -399,6 +407,7 @@ impl AuthoredElementsSnapshot {
             let occ_for_members = facet_cell.is_some().then_some(active_panel);
             let layer_scales = AuthoredLayerScaleContext::for_layer(
                 source,
+                owner,
                 host_context.map(|ctx| &ctx.registered.scope.scales),
                 entry.slot,
                 effective_layer,
@@ -5777,6 +5786,7 @@ fn build_custom_context(
 
 struct AuthoredLayerScaleContext<'a> {
     source: &'a PlotDescription,
+    owner: crate::elements::ops::path_text::Scope<'a>,
     shared_size_domain: Option<(f64, f64)>,
     shared_color_domain: Option<(f64, f64)>,
     shared_line_width_domain: Option<(f64, f64)>,
@@ -5799,6 +5809,7 @@ struct MemberOverrides {
 impl<'a> AuthoredLayerScaleContext<'a> {
     fn for_layer(
         source: &'a PlotDescription,
+        owner: crate::elements::ops::path_text::Scope<'a>,
         scope_scales: Option<&crate::orchestrator::registration::EffectiveScaleOverrides>,
         slot: usize,
         layer: &AuthoredLayer,
@@ -5881,6 +5892,7 @@ impl<'a> AuthoredLayerScaleContext<'a> {
                 .clone()
                 .or_else(|| source.categorical_color_scale_spec().cloned()),
             source,
+            owner,
             members: MemberOverrides::new(source, occurrence),
         }
     }
