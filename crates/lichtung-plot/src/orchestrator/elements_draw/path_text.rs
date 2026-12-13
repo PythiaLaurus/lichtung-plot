@@ -518,7 +518,7 @@ fn member<'a, 'src>(
             .is_some_and(crate::elements::path_text::conflicting_layout)
     {
         return Err(Error::Data(
-            "pathtext requires a single line with path-owned placement and complete or hide overflow".into(),
+            "pathtext requires a single line with path-owned placement and error or hide as the terminal action".into(),
         ));
     }
     let shared =

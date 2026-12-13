@@ -952,8 +952,24 @@ miss use the common measured size program down to the inclusive floor.
 Compare the complete rounded pen, including leading and trailing spaces,
 to the available travel without rounding the assignment up. Reshape with
 the original prepared fonts and inline tree. Fixed px runs and graphic
-advances keep their sizes; never scale a finished line or truncate it.
+advances keep their sizes; never scale a finished line or cut its glyphs.
 Size trials do not project the guide or solve stations again.
+
+Explicit `TextOverflow::ellipsis` uses the ordinary grapheme views, including
+the original paragraph direction, retained controls, inline pieces and
+synthetic marker map. Validate the original single pen first. Admit a
+marker only when reached. Reshape each view at the trial size and compare
+its entire advance, including spaces and marker, with this same assignment.
+An empty marker can leave a nonempty pen; an empty display cannot be placed.
+Intersect the ellipsis and text line caps with one: zero permits no line,
+and removing the extra cap never permits a second line. A marker that
+cannot fit leaves the terminal action in force. Preserve the original
+reading and alt text independently of the selected display.
+
+The default `ContentFirst` exhausts complete sizes before marked views.
+`PreferredSizeFirst` tries a marked view at the preferred permitted size
+after the complete pen there fails, before shrinking. Without a size
+program the only trial size is the preferred size.
 
 For `TextFitGrouping::Uniform`, follow the [native row role](02_RENDERING_CONTRACT.md#display-text)
 within one label leaf, installation and actual panel. A single occurrence
@@ -962,17 +978,26 @@ Independent members. Intersect the original permitted intervals of the
 remaining members after edits. An empty intersection fails even with Hide.
 Try their smallest local selection clamped to the common interval. Remeasure
 changed sizes with each member's own content and available advance on `Q`.
-If necessary search for a complete common size before applying each member's
-terminal action at the common floor. Do not regroup after a terminal Hide.
-Freeze sizes before solving stations or reserving any of these members' gaps.
+Search for a complete common size first, allowing each `PreferredSizeFirst`
+exception at that member's preference clamped to the common interval.
+Then allow all requested abbreviations. At each size derive each member's
+view from its original paragraph, never another route's abbreviation.
+Apply terminal actions at the common floor only after both passes fail.
+Do not regroup after a terminal Hide.
+
+As for native rows, check explicit `distinct(true)` against earlier
+surviving displays of the same repeated leaf in actual route order,
+including independently sized members and ignoring bidi controls.
+The later member's failure policy determines error or hiding. Freeze
+the final view and size before stationing and reserving its gap.
 
 Omitted overflow and `TextOverflow::complete()` fail on exhaustion.
-`TextOverflow::hide()` alone converts that miss to a frozen hidden occurrence
-under its original owner and group, with no path placement or stroke gap.
+Only an explicit Hide action, via `TextOverflow::hide()` or the failure
+policy of `TextOverflow::ellipsis`, converts that miss to a frozen hidden
+occurrence under its original owner and group, with no placement or gap.
 Invalid stations, missing or unbounded parts, projection, font, shaping
 and placement errors remain errors. Reject forced lines, negative unit
-advances, explicit fit priority, ellipsis, Clip, Visible,
-wrapping and conflicting block layout.
+advances, Clip, Visible, wrapping and conflicting block layout.
 
 Choose the interval `[s0,s1]` and upright direction once. For pen interval
 `[a,b]` use stations `[s0+a,s0+b]`, or `[s1-b,s1-a]` when flipped. Place

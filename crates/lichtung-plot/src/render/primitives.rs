@@ -148,7 +148,7 @@ impl CanonicalPlannedText {
                     Some(original.reading()?)
                 } else if plan.path.is_some() {
                     Some(crate::text::value::Reading {
-                        text: crate::data::source::copy_source_string(&plan.source)?,
+                        text: crate::data::source::copy_source_string(plan.original_source())?,
                         missing: false,
                     })
                 } else {

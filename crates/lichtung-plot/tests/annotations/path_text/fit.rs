@@ -2,7 +2,10 @@
 use super::*;
 use lichtung_plot::{
     elements::{ElementEdit, Layer},
-    text::{TextFit, TextFitGrouping, TextLayout, TextOverflow},
+    text::{
+        TextElision, TextEllipsis, TextFailure, TextFit, TextFitGrouping, TextFitPriority,
+        TextLayout, TextOverflow,
+    },
     CategoryValues, NumericValues, TextRunStyle, Theme,
 };
 
@@ -151,6 +154,13 @@ fn hide_cannot_turn_a_forced_break_into_a_spatial_miss() -> Result<()> {
 }
 
 fn uniform_roads(gap: bool) -> Result<Plot<lichtung_plot::kind::Drawing>> {
+    roads(
+        gap,
+        Text::new("WWW").layout(uniform(TextFit::shrink_to(8.)?)),
+    )
+}
+
+fn roads(gap: bool, label: Text) -> Result<Plot<lichtung_plot::kind::Drawing>> {
     let roads = Layer::new([Element::line()])
         .x(NumericValues::new("x", [20., 65., 20., 260., 20., 260.]))?
         .y(NumericValues::new("y", [40., 40., 90., 90., 140., 140.]))?
@@ -160,16 +170,14 @@ fn uniform_roads(gap: bool) -> Result<Plot<lichtung_plot::kind::Drawing>> {
         )?)?
         .transform(Transform2D::figure_px())?;
     let plot = Plot::drawing().size(300, 180).add_named(roads, "roads")?;
-    let label = Text::new("WWW")
-        .style(
-            Theme::publication()
-                .typography()
-                .get_root()
-                .get_title()
-                .clone()
-                .font_size(24.)?,
-        )
-        .layout(uniform(TextFit::shrink_to(8.)?));
+    let label = label.style(
+        Theme::publication()
+            .typography()
+            .get_root()
+            .get_title()
+            .clone()
+            .font_size(24.)?,
+    );
     let item = Element::pathtext(plot.element_ref("roads")?, label)
         .repeat_groups(true)
         .align(PathAlign::Center);
@@ -283,5 +291,162 @@ fn a_prehidden_route_constrains_the_uniform_interval_only_when_revealed() -> Res
     assert!(local.text_metrics(other)?.is_hidden());
     let err = plot.render().unwrap_err().to_string();
     assert!(err.contains("no common permitted font size"), "{err}");
+    Ok(())
+}
+
+fn marked(marker: &str) -> TextOverflow {
+    TextOverflow::ellipsis(
+        TextEllipsis::new(TextElision::End).marker(marker),
+        TextFailure::Hide,
+    )
+}
+
+fn path_label(text: Text, length: f64) -> Result<lichtung_plot::text::TextMetrics> {
+    let plot = single_label(text, length)?;
+    plot.render()?.text_metrics(plot.element_ref("label")?)
+}
+
+fn single_label(text: Text, length: f64) -> Result<Plot<lichtung_plot::kind::Drawing>> {
+    let path = Path2D::from_points([(20., 60.), (20. + length, 60.)], false)?;
+    Plot::drawing().size(240, 120).add_named(
+        Element::pathtext(path, text).transform(Transform2D::figure_px()),
+        "label",
+    )
+}
+
+#[test]
+fn priority_orders_whole_and_marked_pens_and_admits_only_reached_markers() -> Result<()> {
+    let style = Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone()
+        .font_size(24.)?;
+    let source = "  WWWW  ";
+    let text = Text::new(source).style(style.clone());
+    let view = Text::new("  W. ").style(style);
+    let length = view.measure()?.lines()[0].advance();
+    let layout = TextLayout::default()
+        .fit(TextFit::shrink_to(6.)?)
+        .overflow(marked("\u{10ffff}"));
+    let full = path_label(text.clone().layout(layout.clone()), length)?;
+    assert!(full.font_size() < 24. && !full.is_hidden());
+    let first = layout.fit_priority(TextFitPriority::PreferredSizeFirst);
+    let err = path_label(text.clone().layout(first.clone()), length).unwrap_err();
+    assert!(err.to_string().contains("10FFFF"), "{err}");
+
+    let plot = single_label(text.layout(first.overflow(marked(". "))), length)?;
+    let out = plot.render()?;
+    let selected = out.text_metrics(plot.element_ref("label")?)?;
+    assert_eq!(selected.font_size().to_bits(), 24_f64.to_bits());
+    assert_eq!(selected.path().unwrap().interval(), (0., length));
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    assert!(doc
+        .descendants()
+        .any(|n| n.attribute("aria-label") == Some(source)));
+    let painted: String = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("text"))
+        .filter_map(|n| n.text())
+        .collect();
+    assert_eq!(painted, view.as_str());
+    assert_eq!(
+        out.encode(Format::png())?,
+        single_label(view, length)?
+            .render()?
+            .encode(Format::png())?
+    );
+    Ok(())
+}
+
+#[test]
+fn empty_marker_retains_a_whole_box_but_never_creates_an_empty_placement() -> Result<()> {
+    let fraction = TextRun::Math(r"\frac{a}{b}".into());
+    let role = Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone();
+    let width = Text::runs(vec![fraction.clone()])
+        .style(role.clone())
+        .measure()?
+        .lines()[0]
+        .advance();
+    let text = Text::runs(vec![fraction, "WWWW".into()])
+        .style(role)
+        .alt_text("original formula");
+    let layout = TextLayout::default().overflow(marked(""));
+    let plot = single_label(text.clone().layout(layout.clone()), width)?;
+    let out = plot.render()?;
+    assert_eq!(
+        out.text_metrics(plot.element_ref("label")?)?
+            .path()
+            .unwrap()
+            .units()
+            .len(),
+        1
+    );
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&svg).unwrap();
+    assert_eq!(svg.matches("aria-label=\"original formula\"").count(), 1);
+    assert!(path_label(text.clone().layout(layout.clone()), 1.)?.is_hidden());
+    let capped = layout.overflow(TextOverflow::ellipsis(
+        TextEllipsis::new(TextElision::End).max_lines(Some(0)),
+        TextFailure::Hide,
+    ));
+    assert!(path_label(text.layout(capped), 200.)?.is_hidden());
+    // A required marker cannot silently turn into an empty marker.
+    let required =
+        TextLayout::default()
+            .fit(TextFit::shrink_to(8.)?)
+            .overflow(TextOverflow::ellipsis(
+                TextEllipsis::new(TextElision::End).marker("WW"),
+                TextFailure::Error,
+            ));
+    let err = path_label(Text::new("iiiiiiiiiiii").layout(required), 8.).unwrap_err();
+    assert!(
+        err.to_string().contains("no nonempty ellipsis view"),
+        "{err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn uniform_reselects_each_view_before_distinctness_and_reservation() -> Result<()> {
+    let layout = uniform(TextFit::shrink_to(8.)?)
+        .fit_priority(TextFitPriority::PreferredSizeFirst)
+        .overflow(marked("."));
+    let plot = roads(true, Text::new("WWWWWW").layout(layout.clone()))?;
+    let names = plot.element_ref("labels")?;
+    let other = names.group("other");
+    let line = plot.element_ref(ElementQuery::children(&plot.element_ref("roads")?))?;
+    let distinct = layout.overflow(TextOverflow::ellipsis(
+        TextEllipsis::new(TextElision::End)
+            .marker(".")
+            .distinct(true),
+        TextFailure::Hide,
+    ));
+    let plot = plot.edit_elements(
+        [other.clone()],
+        [
+            ElementEdit::text("WW."),
+            ElementEdit::font_size(16.)?,
+            ElementEdit::text_layout(distinct),
+        ],
+    )?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let short = out.text_metrics(names.group("short"))?;
+    let wide = out.text_metrics(names.group("wide"))?;
+    assert_eq!(short.font_size().to_bits(), 16_f64.to_bits());
+    assert_eq!(short.font_size().to_bits(), wide.font_size().to_bits());
+    assert_eq!(short.path().unwrap().units().len(), 3);
+    assert_eq!(wide.path().unwrap().units().len(), 6);
+    assert!(out.text_metrics(other)?.is_hidden());
+    assert!(frame
+        .hit_test((140., 140.))?
+        .iter()
+        .any(|h| h.element().and_then(|e| e.reference()) == Some(&line.group("other"))));
     Ok(())
 }

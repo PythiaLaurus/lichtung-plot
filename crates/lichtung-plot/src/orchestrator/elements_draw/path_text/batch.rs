@@ -1,4 +1,4 @@
-//! Stage eligible uniform members within one leaf and one actual panel.
+//! Stage members needing joint sizing or ordered distinctness within one panel.
 //! Ordinary routes keep Q itself; gaps keep a key into the panel's measured
 //! route and parallel maps. Other members can release geometry immediately.
 
@@ -54,13 +54,13 @@ impl<G> Batch<G> {
             line,
             edited,
         } = measured;
-        if line
-            .plan
-            .request
-            .as_ref()
-            .and_then(crate::text::TextLayout::get_fit)
-            .is_some_and(|fit| fit.get_grouping() == crate::text::TextFitGrouping::Uniform)
-        {
+        if line.plan.request.as_ref().is_some_and(|r| {
+            r.get_fit()
+                .is_some_and(|fit| fit.get_grouping() == crate::text::TextFitGrouping::Uniform)
+                || r.get_overflow()
+                    .and_then(crate::text::TextOverflow::get_ellipsis)
+                    .is_some_and(|e| e.get_distinct() == Some(true))
+        }) {
             self.pending
                 .try_reserve(1)
                 .map_err(|_| crate::Error::Render("uniform pathtext allocation failed".into()))?;
@@ -91,9 +91,18 @@ impl<G> Batch<G> {
         )?;
         for item in self.pending {
             let (slot, window, geometry) = item.owner;
-            let output = &mut self.placements[slot];
+            let (prior, rest) = self.placements.split_at_mut(slot);
+            let output = &mut rest[0];
             output.size = item.size;
             if let Some(line) = item.line {
+                let earlier = prior
+                    .iter()
+                    .filter_map(|p| p.placed.as_ref().map(|t| &t.plan));
+                if !crate::layout::text::visibility::keep_distinct(&line.plan, earlier, scope)
+                    .map_err(crate::layout::fit::PlanError::into_error)?
+                {
+                    continue;
+                }
                 output.placed =
                     Some(place(geometry, window, line).map_err(|e| {
                         e.with_prefix(&format!("pathtext group {:?}", output.group))

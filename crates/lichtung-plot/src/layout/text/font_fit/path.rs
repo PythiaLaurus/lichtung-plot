@@ -1,23 +1,28 @@
 //! Fit one unwrapped visual pen. Ink, leading and local displacements
-//! never consume travel. Only a complete advance can miss this assignment.
+//! never consume travel. Each derived view has its own measured pen.
 
 pub(crate) mod uniform;
 
 use super::{
-    metric_ceiling, pixels, search, Affine, ExactRational, Exhaustion, PhysicalTextAlignment,
+    metric_ceiling, pixels, search, stability::Stability, Affine, ExactRational, Exhaustion,
+    PhysicalTextAlignment,
 };
 use crate::layout::{
     fit::{FitKind, FitOutcome, FitScope, PlanError},
-    text::{path::PathUnits, request::bound_capacity, scale_design, TextLinePlan},
+    text::{ellipsis, path::PathUnits, request::bound_capacity, scale_design, TextLinePlan},
     ResolvedTextPlan,
 };
-use crate::text::{TextAppearance, TextFit, TextRequestContext};
+use crate::text::{
+    TextAppearance, TextDirection, TextElision, TextEllipsis, TextFit, TextFitPriority, TextLayout,
+    TextRequestContext,
+};
 use crate::Result;
+use std::sync::Arc;
 
 pub(crate) struct Line {
     pub(crate) plan: ResolvedTextPlan,
     pub(crate) units: PathUnits,
-    pub(crate) capacity: i64,
+    capacity: i64,
 }
 
 impl Line {
@@ -29,41 +34,203 @@ impl Line {
             capacity,
         })
     }
+
+    fn fits(&self) -> bool {
+        self.plan.lines[0].logical_advance_quanta <= self.capacity
+    }
 }
 
-fn shape(
-    request: &TextRequestContext<'_, '_>,
-    display: &str,
-    appearance: TextAppearance<'_>,
-    scope: &FitScope,
-    size: f64,
-    trace: Option<&std::sync::Arc<super::stability::Stability>>,
-) -> Result<ResolvedTextPlan> {
-    crate::operation::checkpoint()?;
-    let style = appearance.theme.clone().font_size(size)?;
-    let mut trial = *request;
-    trial.trial.size_trace = trace;
-    let plan = trial
-        .plan_text_quanta_scoped(
-            display,
-            &style,
-            i64::MAX,
-            PhysicalTextAlignment::Start,
-            "pathtext",
-            appearance.exact_override,
-            appearance
-                .layout
-                .and_then(|r| r.instructions().direction)
-                .unwrap_or_default(),
-            scope,
+fn policy(layout: &TextLayout) -> Option<&TextEllipsis> {
+    layout.get_overflow()?.get_ellipsis()
+}
+
+struct Paragraph<'a, 'src> {
+    bound: TextRequestContext<'a, 'src>,
+    display: &'a str,
+    appearance: TextAppearance<'a>,
+    scope: &'a FitScope,
+}
+
+struct Views {
+    selected: Option<Line>,
+    exhausted: bool,
+}
+
+impl Paragraph<'_, '_> {
+    fn shape(
+        &self,
+        request: &TextRequestContext<'_, '_>,
+        display: &str,
+        direction: TextDirection,
+        size: f64,
+        trace: Option<&Arc<Stability>>,
+    ) -> Result<ResolvedTextPlan> {
+        crate::operation::checkpoint()?;
+        let style = self.appearance.theme.clone().font_size(size)?;
+        let mut trial = *request;
+        trial.trial.size_trace = trace;
+        let plan = trial
+            .plan_text_quanta_scoped(
+                display,
+                &style,
+                i64::MAX,
+                PhysicalTextAlignment::Start,
+                "pathtext",
+                self.appearance.exact_override,
+                direction,
+                self.scope,
+            )
+            .map_err(PlanError::into_error)?;
+        Ok(plan.without_analysis().with_request(self.appearance.layout))
+    }
+
+    fn full(&self, size: f64, trace: Option<&Arc<Stability>>) -> Result<ResolvedTextPlan> {
+        let direction = self
+            .appearance
+            .layout
+            .and_then(TextLayout::get_direction)
+            .unwrap_or_default();
+        self.shape(&self.bound, self.display, direction, size, trace)
+    }
+
+    /// The original pen has already failed. Keep the original admission,
+    /// base direction, inline styles and synthetic fragment map together.
+    fn views(&self, basis: &Line, trace: Option<&Arc<Stability>>, floor: bool) -> Result<Views> {
+        let layout = self.appearance.layout.expect("marked request");
+        let policy = policy(layout).expect("ellipsis");
+        let size = basis.plan.style.font_size;
+        // A failed literal view must not enter the ordinary query cache.
+        let local;
+        let trace = if let Some(trace) = trace {
+            trace
+        } else {
+            local = Arc::new(Stability::new(size, size));
+            &local
+        };
+        // Middle can retain a different pair of endpoints at another size.
+        let mut exhausted = floor && policy.position != TextElision::Middle;
+        let selected = ellipsis::abbreviate(
+            &self.bound,
+            self.display,
+            layout,
+            &basis.plan,
+            policy,
+            |candidate, view, direction| {
+                // An empty marker may leave real text, but an empty pen
+                // cannot own a path placement or reserve a padded gap.
+                if view.chars().all(ellipsis::bidi_control) {
+                    return Ok(None);
+                }
+                let plan = self.shape(candidate, view, direction, size, Some(trace))?;
+                let units = PathUnits::new(&plan)?;
+                let pen = &plan.lines[0];
+                if pen.logical_advance_quanta <= basis.capacity {
+                    return Ok(Some((plan, units)));
+                }
+                if exhausted && matches!(evidence(pen, candidate)?, Evidence::General) {
+                    exhausted = false;
+                }
+                Ok(None)
+            },
+        )?;
+        Ok(Views {
+            selected: selected.map(|(plan, units)| Line {
+                plan,
+                units,
+                capacity: basis.capacity,
+            }),
+            exhausted,
+        })
+    }
+
+    fn complete(
+        &self,
+        natural: &Line,
+        minimum: f64,
+        maximum: f64,
+        available: f64,
+    ) -> Result<Option<Line>> {
+        let target = natural.plan.style.font_size;
+        let capacity = natural.capacity;
+        let pen = &natural.plan.lines[0];
+        let advance = pixels(pen.logical_advance_quanta);
+        // A ratio is only a proposal: objects can have absolute components
+        // and choose different constructions at the new size.
+        let proposal = (target * (available / advance)).clamp(minimum, target);
+        let bounds = match evidence(pen, &self.bound)? {
+            Evidence::Affine(advance) => metric_ceiling(minimum, target, |size| {
+                let value = advance.at(&ExactRational::design(1, size, 1024)?)?;
+                Ok(value.nearest_even_i64("pathtext advance")? <= capacity)
+            })?
+            .map(|size| (size, Exhaustion::Floor)),
+            Evidence::Nondecreasing => Some((proposal, Exhaustion::Floor)),
+            Evidence::General => Some((maximum, Exhaustion::Cells)),
+        };
+        let Some((upper, exhaustion)) = bounds else {
+            return Ok(None);
+        };
+        search(minimum, upper, &[proposal], exhaustion, |trace| {
+            let candidate = Line::new(self.full(trace.size, Some(trace))?, capacity)?;
+            Ok(candidate.fits().then_some(candidate))
+        })
+    }
+
+    fn fit(
+        &self,
+        natural: &Line,
+        minimum: f64,
+        maximum: f64,
+        available: f64,
+    ) -> Result<Option<Line>> {
+        let target = natural.plan.style.font_size;
+        let layout = self.appearance.layout.unwrap_or(&TextLayout::EMPTY);
+        let marked = policy(layout);
+        let preferred_first = marked.is_some()
+            && layout.get_fit_priority() == Some(TextFitPriority::PreferredSizeFirst);
+        if preferred_first {
+            if let Some(line) = self.views(natural, None, false)?.selected {
+                return Ok(Some(line));
+            }
+        }
+        if minimum < maximum {
+            if let Some(line) = self.complete(natural, minimum, maximum, available)? {
+                return Ok(Some(line));
+            }
+        }
+        let Some(policy) = marked else {
+            return Ok(None);
+        };
+        if minimum.to_bits() == maximum.to_bits() {
+            return if preferred_first {
+                Ok(None)
+            } else {
+                Ok(self.views(natural, None, false)?.selected)
+            };
+        }
+        // No complete size fits. Test real views, never a scaled marker
+        // or an estimate based on the width of the omitted source.
+        Ok(
+            search(minimum, maximum, &[target], Exhaustion::Cells, |trace| {
+                let floor = trace.size.to_bits() == minimum.to_bits();
+                let measured;
+                let basis = if trace.size.to_bits() == target.to_bits()
+                    && policy.position != TextElision::Middle
+                {
+                    natural
+                } else {
+                    measured = Line::new(self.full(trace.size, Some(trace))?, natural.capacity)?;
+                    &measured
+                };
+                let views = self.views(basis, Some(trace), floor)?;
+                Ok((views.exhausted || views.selected.is_some()).then_some(views.selected))
+            })?
+            .flatten(),
         )
-        .map_err(PlanError::into_error)?;
-    Ok(plan.without_analysis().with_request(appearance.layout))
+    }
 }
 
-/// One unchanged declaration in one panel. Uniform local selections live
-/// through the joint pass. Identical assignments can reuse those payloads;
-/// no failed size trial enters this table.
+/// One unchanged declaration in one panel. Only equal assignments may
+/// reuse a selected view. The preferred plan always holds the full source.
 #[derive(Default)]
 pub(crate) struct Shared {
     preferred: Option<ResolvedTextPlan>,
@@ -79,19 +246,21 @@ pub(crate) fn measure(
     shared: Option<&mut Shared>,
 ) -> Result<FitOutcome<Line>> {
     let preferred = appearance.theme.get_font_size();
-    let fit = appearance
-        .layout
-        .and_then(crate::text::TextLayout::get_fit)
-        .unwrap_or_else(TextFit::fixed);
+    let layout = appearance.layout.unwrap_or(&TextLayout::EMPTY);
+    let fit = layout.get_fit().unwrap_or_else(TextFit::fixed);
     let (minimum, maximum) = fit.bounds(preferred)?;
     let target = preferred.clamp(minimum, maximum);
     let capacity = bound_capacity(available, i64::MAX)?;
-    let cache = shared.is_some() && fit.get_grouping() == crate::text::TextFitGrouping::Uniform;
+    let cache = shared.is_some()
+        && (fit.get_grouping() == crate::text::TextFitGrouping::Uniform
+            || policy(layout).is_some());
     let mut local = Shared::default();
     let shared = shared.unwrap_or(&mut local);
     let key = available.to_bits();
+    let no_lines = layout.get_bounds().and_then(|b| b.get_max_lines()) == Some(0)
+        || policy(layout).and_then(TextEllipsis::get_max_lines) == Some(0);
     if let Some(natural) = &shared.preferred {
-        if natural.lines[0].logical_advance_quanta <= capacity {
+        if !no_lines && natural.lines[0].logical_advance_quanta <= capacity {
             return Ok(FitOutcome::Measured(Line::new(natural.clone(), capacity)?));
         }
         if let Some(previous) = shared.fitted.get(&key) {
@@ -105,55 +274,48 @@ pub(crate) fn measure(
     }
     let authored = request.authored(text, appearance)?;
     let (bound, display) = authored.bind(request);
+    let paragraph = Paragraph {
+        bound,
+        display,
+        appearance,
+        scope,
+    };
     let natural = match &mut shared.preferred {
         Some(plan) => plan,
-        slot @ None => slot.insert(shape(&bound, display, appearance, scope, target, None)?),
+        slot @ None => slot.insert(paragraph.full(target, None)?),
     };
     let line = Line::new(natural.clone(), capacity)?;
-    let pen = &natural.lines[0];
-    if pen.logical_advance_quanta <= capacity {
+    if no_lines {
+        return Ok(FitOutcome::Miss(scope.failure(
+            FitKind::Text,
+            "pathtext cannot fit a single line under a zero line cap",
+        )));
+    }
+    if line.fits() {
         return Ok(FitOutcome::Measured(line));
     }
-    drop(line);
     if cache {
-        shared.fitted.try_reserve(1).map_err(|_| {
-            crate::Error::Render("uniform pathtext assignment allocation failed".into())
-        })?;
+        shared
+            .fitted
+            .try_reserve(1)
+            .map_err(|_| crate::Error::Render("pathtext assignment allocation failed".into()))?;
     }
-    let advance = pixels(pen.logical_advance_quanta);
-    if minimum < maximum {
-        // A ratio is only a proposal: objects can have absolute components
-        // and choose different constructions at the new size.
-        let proposal = (target * (available / advance)).clamp(minimum, target);
-        let bounds = match evidence(pen, &bound)? {
-            Evidence::Affine(advance) => metric_ceiling(minimum, target, |size| {
-                let value = advance.at(&ExactRational::design(1, size, 1024)?)?;
-                Ok(value.nearest_even_i64("pathtext advance")? <= capacity)
-            })?
-            .map(|size| (size, Exhaustion::Floor)),
-            Evidence::Nondecreasing => Some((proposal, Exhaustion::Floor)),
-            Evidence::General => Some((maximum, Exhaustion::Cells)),
-        };
-        if let Some((upper, exhaustion)) = bounds {
-            if let Some(line) = search(minimum, upper, &[proposal], exhaustion, |trace| {
-                let candidate = Line::new(
-                    shape(&bound, display, appearance, scope, trace.size, Some(trace))?,
-                    capacity,
-                )?;
-                Ok((candidate.plan.lines[0].logical_advance_quanta <= capacity)
-                    .then_some(candidate))
-            })? {
-                if cache {
-                    shared
-                        .fitted
-                        .insert(key, FitOutcome::Measured(line.plan.clone()));
-                }
-                return Ok(FitOutcome::Measured(line));
-            }
+    if let Some(selected) = paragraph.fit(&line, minimum, maximum, available)? {
+        if cache {
+            shared
+                .fitted
+                .insert(key, FitOutcome::Measured(selected.plan.clone()));
         }
+        return Ok(FitOutcome::Measured(selected));
     }
+    let advance = pixels(natural.lines[0].logical_advance_quanta);
+    let views = if policy(layout).is_some() {
+        "; no nonempty ellipsis view fits"
+    } else {
+        ""
+    };
     let miss = scope.failure(FitKind::Text, format!(
-        "pathtext advance {advance} does not fit available length {available} CSS px at permitted sizes (minimum {minimum})"
+        "pathtext advance {advance} does not fit available length {available} CSS px at permitted sizes (minimum {minimum}){views}"
     ));
     if cache {
         shared.fitted.insert(key, FitOutcome::Miss(miss.clone()));

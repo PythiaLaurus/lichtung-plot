@@ -765,7 +765,10 @@ birth identity, occurrence and original member spans. A text leaf includes
 an authored `Element::text` inside a group and a [rigid path label](05_LAYOUT_SYSTEM.md#rigid-path-labels).
 The `PathText` leaf owns one frozen text command per placement including the unit
 placements defined in `05_LAYOUT_SYSTEM.md`. Freeze the selected size and
-complete line before capture. A fit-hidden occurrence retains hidden metrics
+single complete or explicitly abbreviated display before capture. Preserve
+the original source and reading, including alt text. Stationing, extraction
+and stroke reservations use the selected display's full advance, including
+spaces and any marker. A fit-hidden occurrence retains hidden metrics
 under the original selection and contributes no command. Its guide and glyphs do not
 create observations or additional pick owners. Collision bounds, picking,
 ink, replay and publication use those same placements. Selectable SVG

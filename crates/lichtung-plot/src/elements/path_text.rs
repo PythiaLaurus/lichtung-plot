@@ -63,15 +63,14 @@ pub(crate) fn conflicting_layout(layout: &crate::text::TextLayout) -> bool {
         || r.offset.is_some()
         || r.orientation.is_some()
         || r.rotation_mode.is_some()
-        || r.fit_priority.is_some()
-        || r.bounds.is_some()
+        || r.bounds
+            .is_some_and(|b| b.width.is_some() || b.height.is_some())
         || r.wrapping.is_some()
         || r.overflow.as_ref().is_some_and(|overflow| {
-            overflow.get_ellipsis().is_some()
-                || !matches!(
-                    overflow.get_failure(),
-                    crate::text::TextFailure::Error | crate::text::TextFailure::Hide
-                )
+            !matches!(
+                overflow.get_failure(),
+                crate::text::TextFailure::Error | crate::text::TextFailure::Hide
+            )
         })
         || r.overlap.is_some()
         || layout.get_alignment().is_some()
@@ -145,7 +144,14 @@ impl Element {
     /// spatial miss, retaining hidden metrics and releasing the stroke gap.
     /// [Uniform](crate::text::TextFitGrouping::Uniform) fits a single occurrence
     /// locally or selects a common size for [repeated labels](PathText::repeat_groups).
-    /// Wrapping, ellipsis, fit priority and other overflow modes are unsupported.
+    ///
+    /// With [ellipsis](crate::text::TextOverflow::ellipsis), try the complete
+    /// line at permitted sizes before shortening it. Select
+    /// [PreferredSizeFirst](crate::text::TextFitPriority::PreferredSizeFirst)
+    /// to try shortening at the preferred permitted size before shrinking.
+    /// Measure the resulting line including spaces and the marker. An empty
+    /// marker may retain a nonempty view. A zero line cap admits no view.
+    /// Wrapping, clipping overflow and visible overflow are unsupported.
     pub fn pathtext(carrier: impl Into<PathTextCarrier>, text: impl Into<Text>) -> PathText {
         PathText {
             guide: PathTextGuide {
@@ -173,7 +179,9 @@ impl PathText {
     /// text and preferred sizes may differ. Their permitted sizes must
     /// intersect, even with hide overflow. If no common size fits, apply
     /// each member's overflow action at the shared minimum.
-    /// With [`Self::gap`], each member reserves its own fitted advance.
+    /// At the shared size each member selects its own view on its own route.
+    /// [Distinctness](crate::text::TextEllipsis::distinct) compares final
+    /// displays in route order before [`Self::gap`] reserves their advances.
     /// Disabled by default.
     pub fn repeat_groups(mut self, repeat: bool) -> Self {
         self.guide.repeat_groups = repeat;

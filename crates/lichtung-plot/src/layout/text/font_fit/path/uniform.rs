@@ -1,11 +1,11 @@
-//! Joint selection for one repeated path label in one panel. Retain the
-//! measured assignment, never the projected carrier, in the size program.
-use super::{evidence, search, shape, Evidence, Exhaustion, Line};
+//! Joint selection for one repeated path label in one panel. Only a
+//! complete pen can be reused across different assignments.
+use super::{evidence, policy, search, Evidence, Exhaustion, Line, Paragraph, Stability};
 use crate::layout::{
     fit::{FitKind, FitScope, PlanError},
-    text::font_fit::{stability::Stability, uniform_group, Participant, UniformGroup},
+    text::font_fit::{uniform_group, Participant, UniformGroup},
 };
-use crate::text::{TextFailure, TextRequestContext};
+use crate::text::{TextFailure, TextFitGrouping, TextFitPriority, TextLayout, TextRequestContext};
 use crate::{Result, Text};
 use std::sync::Arc;
 
@@ -19,63 +19,103 @@ pub(crate) struct Member<T> {
 struct Trial {
     changed: Vec<(usize, Line)>,
     miss: bool,
-    // One nondecreasing pen already exceeds its assignment at the floor.
     exhausted: bool,
 }
 
-impl UniformGroup {
-    fn trial<T>(
-        &self,
-        members: &[Member<T>],
-        original: &Text,
-        request: &TextRequestContext<'_, '_>,
-        scope: &FitScope,
-        size: f64,
-        trace: Option<&Arc<Stability>>,
-    ) -> Result<Trial> {
+struct Joint<'a, 'src, T> {
+    group: UniformGroup,
+    members: &'a [Member<T>],
+    original: &'a Text,
+    request: &'a TextRequestContext<'a, 'src>,
+    scope: &'a FitScope,
+}
+
+impl<T> Joint<'_, '_, T> {
+    fn preferred(&self, i: usize) -> Option<f64> {
+        let text = self.members[i].edited.as_ref().unwrap_or(self.original);
+        let layout = text.get_layout()?;
+        policy(layout)?;
+        if layout.get_fit_priority() != Some(TextFitPriority::PreferredSizeFirst) {
+            return None;
+        }
+        let role = &self.request.typography.axes.tick_label;
+        Some(
+            text.appearance(role)
+                .theme
+                .get_font_size()
+                .clamp(self.group.minimum, self.group.maximum),
+        )
+    }
+
+    fn trial(&self, size: f64, trace: Option<&Arc<Stability>>, marked: bool) -> Result<Trial> {
         let mut changed = Vec::new();
-        crate::data::source::reserve_source(&mut changed, self.indices.len())?;
+        crate::data::source::reserve_source(&mut changed, self.group.indices.len())?;
         let mut miss = false;
         let mut exhausted = false;
-        // An unchanged label needs only one shaping per common size, even
-        // when many routes have different capacities. Traced retries need
-        // their own certificate for every reached rounding.
+        let floor = size.to_bits() == self.group.minimum.to_bits();
+        // A local abbreviation belongs only to its own Q. Even identical
+        // declarations can require different retained graphemes.
         let mut shared = if trace.is_none() {
-            self.indices.iter().find_map(|&i| {
-                let item = &members[i];
-                (item.edited.is_none() && item.size.to_bits() == size.to_bits())
-                    .then(|| item.line.as_ref().expect("eligible").plan.clone())
+            self.group.indices.iter().find_map(|&i| {
+                let item = &self.members[i];
+                let plan = &item.line.as_ref()?.plan;
+                (item.edited.is_none()
+                    && item.size.to_bits() == size.to_bits()
+                    && plan.display_map.is_none())
+                .then(|| plan.clone())
             })
         } else {
             None
         };
-        for &i in &self.indices {
+        for &i in &self.group.indices {
             crate::operation::check()?;
-            let item = &members[i];
-            if trace.is_none() && item.size.to_bits() == size.to_bits() {
-                continue; // Already validated against this member's own Q.
+            let item = &self.members[i];
+            let local = item.line.as_ref().expect("eligible");
+            let allow = marked
+                || self
+                    .preferred(i)
+                    .is_some_and(|s| s.to_bits() == size.to_bits());
+            if trace.is_none()
+                && item.size.to_bits() == size.to_bits()
+                && (allow || local.plan.display_map.is_none())
+            {
+                continue;
             }
-            let text = item.edited.as_ref().unwrap_or(original);
-            let appearance = text.appearance(&request.typography.axes.tick_label);
+            let text = item.edited.as_ref().unwrap_or(self.original);
+            let appearance = text.appearance(&self.request.typography.axes.tick_label);
+            let authored = self.request.authored(text, appearance)?;
+            let (bound, display) = authored.bind(self.request);
+            let paragraph = Paragraph {
+                bound,
+                display,
+                appearance,
+                scope: self.scope,
+            };
             let plan = if let Some(plan) = shared.as_ref().filter(|_| item.edited.is_none()) {
                 plan.clone()
             } else {
-                let authored = request.authored(text, appearance)?;
-                let (bound, display) = authored.bind(request);
-                let plan = shape(&bound, display, appearance, scope, size, trace)?;
+                let plan = paragraph.full(size, trace)?;
                 if item.edited.is_none() {
                     shared = Some(plan.clone());
                 }
                 plan
             };
-            let line = Line::new(plan, item.line.as_ref().expect("eligible").capacity)?;
-            let pen = &line.plan.lines[0];
-            if pen.logical_advance_quanta > line.capacity {
-                miss = true;
-                if size.to_bits() == self.minimum.to_bits() && !exhausted {
-                    let authored = request.authored(text, appearance)?;
-                    let (bound, _) = authored.bind(request);
-                    exhausted = !matches!(evidence(pen, &bound)?, Evidence::General);
+            let mut line = Line::new(plan, local.capacity)?;
+            if !line.fits() {
+                let mut no_views = true;
+                if allow && appearance.layout.and_then(policy).is_some() {
+                    let views = paragraph.views(&line, trace, floor)?;
+                    no_views = views.exhausted;
+                    if let Some(view) = views.selected {
+                        line = view;
+                    }
+                }
+                if !line.fits() {
+                    miss = true;
+                    if floor && no_views && !exhausted {
+                        exhausted =
+                            !matches!(evidence(&line.plan.lines[0], &bound)?, Evidence::General);
+                    }
                 }
             }
             changed.push((i, line));
@@ -85,6 +125,71 @@ impl UniformGroup {
             miss,
             exhausted,
         })
+    }
+
+    fn pass(&self, marked: bool, proposals: &[f64]) -> Result<Trial> {
+        let group = &self.group;
+        let mut trial = self.trial(group.target, None, marked)?;
+        if !trial.miss
+            || group.minimum.to_bits() == group.maximum.to_bits()
+            || (trial.exhausted && proposals.is_empty())
+        {
+            return Ok(trial);
+        }
+        // One certificate spans all reached pens. Discrete preferred-size
+        // exceptions must be visited even when the floor proves a full miss.
+        let selected = search(
+            group.minimum,
+            group.maximum,
+            proposals,
+            Exhaustion::Cells,
+            |trace| {
+                let floor = trace.size.to_bits() == group.minimum.to_bits();
+                if floor && group.target.to_bits() == group.minimum.to_bits() && !trial.exhausted {
+                    return Ok(None);
+                }
+                let candidate = self.trial(trace.size, (!floor).then_some(trace), marked)?;
+                if !candidate.miss || candidate.exhausted {
+                    return Ok(Some(candidate));
+                }
+                if floor {
+                    trial = candidate;
+                }
+                Ok(None)
+            },
+        )?;
+        Ok(selected.unwrap_or(trial))
+    }
+
+    fn choose(&self) -> Result<Trial> {
+        let mut proposals = Vec::new();
+        let mut marked = false;
+        for &i in &self.group.indices {
+            let local = self.members[i].line.as_ref().expect("eligible");
+            if local.plan.request.as_ref().and_then(policy).is_some() {
+                marked = true;
+                if let Some(preferred) = self.preferred(i) {
+                    if preferred > self.group.minimum
+                        && preferred.to_bits() != self.group.target.to_bits()
+                    {
+                        proposals.try_reserve(1).map_err(|_| {
+                            crate::Error::Render("pathtext size proposals allocation failed".into())
+                        })?;
+                        proposals.push(preferred);
+                    }
+                } else if local.plan.display_map.is_some() {
+                    // ContentFirst already exhausted this member's entire
+                    // complete interval, including the common subinterval.
+                    return self.pass(true, &[]);
+                }
+            }
+        }
+        let complete = self.pass(false, &proposals)?;
+        if complete.miss && marked {
+            self.pass(true, &[])
+        } else {
+            Ok(complete)
+        }
     }
 }
 
@@ -109,7 +214,10 @@ pub(crate) fn select<T>(
             Some(Participant {
                 style: appearance.theme,
                 contrast: None,
-                fit: appearance.layout?.get_fit()?,
+                fit: appearance
+                    .layout?
+                    .get_fit()
+                    .filter(|fit| fit.get_grouping() == TextFitGrouping::Uniform)?,
                 selected: item.size,
             })
         })
@@ -124,58 +232,32 @@ pub(crate) fn select<T>(
         {
             continue;
         }
-        let mut trial = group.trial(members, original, request, scope, group.target, None)?;
-        if trial.miss && !trial.exhausted && group.minimum < group.maximum {
-            // A construction can change across sizes. Probe complete pens
-            // together with one stability certificate, before any Hide.
-            let selected = search(
-                group.minimum,
-                group.maximum,
-                &[],
-                Exhaustion::Cells,
-                |trace| {
-                    let floor = trace.size.to_bits() == group.minimum.to_bits();
-                    if floor && group.target.to_bits() == group.minimum.to_bits() {
-                        return Ok(None); // The initial trial already holds this miss.
-                    }
-                    let candidate = group.trial(
-                        members,
-                        original,
-                        request,
-                        scope,
-                        trace.size,
-                        (!floor).then_some(trace),
-                    )?;
-                    if !candidate.miss || candidate.exhausted {
-                        return Ok(Some(candidate));
-                    }
-                    if floor {
-                        trial = candidate;
-                    }
-                    Ok(None)
-                },
-            )?;
-            if let Some(selected) = selected {
-                trial = selected;
-            }
+        let minimum = group.minimum;
+        let trial = Joint {
+            group,
+            members,
+            original,
+            request,
+            scope,
         }
+        .choose()?;
         for (index, line) in trial.changed {
             let item = &mut members[index];
             item.size = line.plan.style.font_size;
-            item.line = if line.plan.lines[0].logical_advance_quanta <= line.capacity {
+            item.line = if line.fits() {
                 Some(line)
             } else if line
                 .plan
                 .request
                 .as_ref()
-                .and_then(crate::text::TextLayout::get_overflow)
+                .and_then(TextLayout::get_overflow)
                 .is_some_and(|o| o.get_failure() == TextFailure::Hide)
             {
                 None
             } else {
                 return Err(scope.failure(FitKind::Text, format!(
                     "uniform pathtext advance exceeds available length {} CSS px at common minimum {}",
-                    super::pixels(line.capacity), group.minimum,
+                    super::pixels(line.capacity), minimum,
                 )).into_error());
             };
         }
