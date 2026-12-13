@@ -1418,6 +1418,20 @@ drawn = { source = "ghost_source", selector = { name = "x" } }
         base_err.contains("undeclared source") && base_err.contains("ghost_source"),
         "expected undeclared source error, got: {base_err}"
     );
+    let source = r##"
+[sources.ghost_source.plot]
+kind = "drawing"
+input.blank = {}
+primary_present = false
+[[sources.ghost_source.plot.added_layers]]
+slot = 0
+elements = [{ kind = "rect", name = "x", x = 10.0, y = 15.0, width = 31.0, height = 19.0, fill = "#112233" }]
+"##;
+    let composed = read_toml(&format!("{bad_base}{source}"))?
+        .composition()?
+        .compose()?;
+    let svg = composed.output().encode(Format::svg())?;
+    assert!(std::str::from_utf8(&svg).unwrap().contains("#112233"));
     Ok(())
 }
 
@@ -1603,7 +1617,7 @@ fn detached_text_rebound_through_a_frozen_recipe_keeps_its_glyphs() -> lichtung_
         .get_recipe()?;
     let old = recipe.bindings()[0].name().to_owned();
     recipe.rename_binding(&old, "kept")?;
-    let rebuilt = recipe
+    let rebuilt = read_toml(&recipe_toml(&recipe))?
         .build_with(&Bindings::new().bind("kept", &piece)?)?
         .render()?;
     assert_eq!(rebuilt.encode(Format::png())?, expected_png);
@@ -1619,13 +1633,15 @@ fn detached_text_rebound_through_a_frozen_recipe_keeps_its_glyphs() -> lichtung_
 }
 
 #[test]
-fn standalone_fresh_text_uses_the_selected_panel_and_expands_custom_units_once(
+fn standalone_fresh_text_uses_the_selected_panel_and_prepares_groups_once(
 ) -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         composition::{ComposeOptions, ImageAsset, Placement},
         coordinates::Transform2D,
         elements::{CustomElementCallback, CustomElementScope},
         operation::{CancelToken, OperationOptions},
+        scales::ColorChannel,
+        text::{FontFamily, FontStack},
         CategoryValues, Error,
     };
     use std::sync::{Arc, Mutex};
@@ -1645,7 +1661,19 @@ fn standalone_fresh_text_uses_the_selected_panel_and_expands_custom_units_once(
         .panel(0, 0, panel(1.))?
         .panel(0, 1, panel(20.))?
         .render()?;
-    let data_label = Element::text("Peak").at((5., 10.), Transform2D::data())?;
+    let data_label = {
+        let peak = Element::text("Peak").at((5., 10.), Transform2D::data())?;
+        let source = Plot::drawing().add(peak.name("peak")?)?;
+        let label = source.element_ref(ElementQuery::default().name("peak"))?;
+        let mono = FontStack::new([FontFamily::parse_selection("monospace")?])?;
+        let edits = [
+            ElementEdit::family(mono),
+            ElementEdit::font_size(19.)?,
+            ElementEdit::text_color(Some(ColorChannel::fixed(Color::rgb(180, 30, 20)))),
+        ];
+        let edited = source.edit_elements([label.clone()], edits)?;
+        edited.read_element(&label)?
+    };
     let borrowed = two_panel.compose([
         Placement::at(data_label, (0., 0.))?.projection_from(PanelPath::root().panel(0, 1))
     ])?;
@@ -1655,37 +1683,43 @@ fn standalone_fresh_text_uses_the_selected_panel_and_expands_custom_units_once(
         .descendants()
         .find(|n| n.has_tag_name("text") && n.text() == Some("Peak"))
         .unwrap();
+    assert_eq!(peak.attribute("font-size"), Some("19"));
+    assert_eq!(peak.attribute("fill"), Some("#B41E14"));
+    assert!(peak.attribute("font-family").unwrap().contains("monospace"));
     let x = peak.attribute("x").unwrap().parse::<f64>().unwrap();
-    assert!(
-        (two_panel.width() / 2. ..two_panel.width()).contains(&x),
-        "{x}"
-    );
+    let width = two_panel.width();
+    assert!(x > width / 2. && x < width, "{x}");
 
     // The local fallback on a flat base has no borrowed font environment.
     let flat = ImageAsset::from_svg_bytes(
         br#"<svg xmlns="http://www.w3.org/2000/svg" width="230" height="140"></svg>"#,
     )?;
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let seen = calls.clone();
-    let groups = Layer::new([Element::custom(
-        CustomElementScope::Group,
-        CustomElementCallback::new(move |ctx| {
+    let groups = |cancel: Option<CancelToken>| -> lichtung_plot::Result<_> {
+        let seen = calls.clone();
+        let callback = CustomElementCallback::new(move |ctx| {
             let Some(lichtung_plot::data::RawKey::String(key)) = &ctx.group else {
                 panic!("expected an original string key")
             };
             seen.lock()
                 .unwrap()
                 .push((key.clone(), ctx.row_slots.clone()));
-            Ok(vec![Element::text(format!("Group {key}"))
-                .transform(Transform2D::figure_px())
-                .offset(50., if key == "B" { 40. } else { 80. })?])
-        }),
-    )
-    .viewport(lichtung_plot::layout::Rect::new(0., 0., 230., 140.)?)])
-    .x(NumericValues::new("x", [1., 2., 3.]))?
-    .y(NumericValues::new("y", [4., 5., 6.]))?
-    .group(CategoryValues::new("g", ["B", "A", "B"])?)?;
-    let composed = flat.compose([Placement::at(groups, (0., 0.))?])?;
+            if let Some(token) = &cancel {
+                token.cancel();
+            }
+            let y = if key == "B" { 40. } else { 80. };
+            Ok(vec![
+                Element::text(format!("Group {key}")).at((50., y), Transform2D::figure_px())?
+            ])
+        });
+        let viewport = lichtung_plot::layout::Rect::new(0., 0., 230., 140.)?;
+        let element = Element::custom(CustomElementScope::Group, callback).viewport(viewport);
+        Layer::new([element])
+            .x(NumericValues::new("x", [1., 2., 3.]))?
+            .y(NumericValues::new("y", [4., 5., 6.]))?
+            .group(CategoryValues::new("g", ["B", "A", "B"])?)
+    };
+    let composed = flat.compose([Placement::at(groups(None)?, (0., 0.))?])?;
     let expected = [("B".to_owned(), vec![0, 2]), ("A".to_owned(), vec![1])];
     assert_eq!(*calls.lock().unwrap(), expected);
     let svg = display(composed.output())?;
@@ -1693,30 +1727,15 @@ fn standalone_fresh_text_uses_the_selected_panel_and_expands_custom_units_once(
     composed.output().encode(Format::png())?;
     assert_eq!(*calls.lock().unwrap(), expected);
 
-    // Cancel during expansion, after the first real row has been reached.
-    let base = Plot::drawing().size(230, 140).render()?;
-    let mid_token = CancelToken::new();
-    let mid_token_cb = mid_token.clone();
-    let mid_calls = Arc::new(Mutex::new(Vec::<usize>::new()));
-    let mid_calls_cb = Arc::clone(&mid_calls);
-    let mid_layer = Layer::new([Element::custom(
-        CustomElementScope::Row,
-        CustomElementCallback::new(move |ctx| {
-            mid_calls_cb.lock().unwrap().push(ctx.row_slots[0]);
-            mid_token_cb.cancel();
-            Ok(vec![Element::text("Row 0")])
-        }),
-    )])
-    .x(NumericValues::new("x", [1.0, 2.0]))?
-    .y(NumericValues::new("y", [3.0, 4.0]))?;
-    let mid_err = base
-        .compose_with_operation(
-            [Placement::at(mid_layer, (0., 0.))?],
-            ComposeOptions::default(),
-            &OperationOptions::default().cancellation(mid_token),
-        )
+    // The same preparation must stop between groups if the first callback cancels.
+    calls.lock().unwrap().clear();
+    let token = CancelToken::new();
+    let item = Placement::at(groups(Some(token.clone()))?, (0., 0.))?;
+    let operation = OperationOptions::default().cancellation(token);
+    let err = flat
+        .compose_with_operation([item], ComposeOptions::default(), &operation)
         .unwrap_err();
-    assert!(matches!(mid_err, Error::Cancelled));
-    assert_eq!(*mid_calls.lock().unwrap(), vec![0]);
+    assert!(matches!(err, Error::Cancelled));
+    assert_eq!(*calls.lock().unwrap(), expected[..1]);
     Ok(())
 }
