@@ -5,6 +5,7 @@ mod curves;
 mod dash;
 mod nonlinear;
 mod offset;
+mod visible;
 
 use super::super::ink::{distance, stroke};
 use lichtung_plot::{
@@ -234,10 +235,6 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
         .add(label.clone().gap(1.)?.normal_offset(1.)?)?
         .render()
         .is_err_and(|e| e.to_string().contains("smooth")));
-    assert!(plot
-        .clone()
-        .add(label.clone().visible_only(true).gap(1.)?)
-        .is_err());
     let frame = plot.add(label.gap(500.)?)?.render_for_picking()?;
     for (p, expected) in [
         ((160., 110.), true),

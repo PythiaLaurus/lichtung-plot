@@ -31,6 +31,42 @@ pub(in super::super) struct Panel<'a> {
 }
 
 impl Panel<'_> {
+    fn finish(&mut self) -> Result<()> {
+        for route in self.routes.values_mut() {
+            if let Some(windows) = route.index.as_mut().and_then(|i| i.windows.take()) {
+                windows.distribute(route.pens.iter_mut().map(|p| match &mut p.source {
+                    Source::Run(r) => r,
+                    Source::Whole(_) => unreachable!(),
+                }))?;
+            }
+            for travel in &mut route.pens {
+                crate::operation::check()?;
+                if let Source::Run(run) = &mut travel.source {
+                    if run.reserved() {
+                        run.merge(travel.baseline.as_ref().map(|(_, p)| p), &travel.holes)?;
+                        travel.holes.clear();
+                        continue;
+                    }
+                }
+                travel.holes.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+                travel.holes.dedup_by(|next, prev| {
+                    let overlap = next.0 <= prev.1;
+                    if overlap {
+                        prev.1 = prev.1.max(next.1);
+                    }
+                    overlap
+                });
+            }
+        }
+        self.routes.retain(|_, route| {
+            route
+                .pens
+                .iter()
+                .any(|t| !t.holes.is_empty() || matches!(&t.source,Source::Run(r) if r.reserved()))
+        });
+        Ok(())
+    }
+
     pub(in super::super) fn route(
         &self,
         layer: &super::AuthoredLayer,
@@ -46,7 +82,7 @@ pub(in super::super) struct Route<'a> {
     address: &'a ElementRef,
     pub(in super::super) path: Path2D,
     map: Rc<CurveMap>,
-    // Only finite label parts are one-to-one with native pen-downs.
+    // Full and panel ordinals name different domains, even on the same pen.
     index: Option<baseline::ink::Index>,
     pens: Vec<Travel<'a>>,
 }
@@ -172,6 +208,28 @@ pub(in super::super) fn prepare<'a>(
     // Only placements and P survive measurement. Reuse each signed
     // parallel within this actual panel, including reverse/-d aliases.
     let mut parallels = HashMap::new();
+    // Determine which routes need a panel index before the first label
+    // (possibly a full-run label) causes native projection.
+    let mut windows = HashMap::new();
+    for host in &lines.carriers.gap_hosts {
+        let layer = &lines.carriers.views[host].layer;
+        if layer.visible {
+            visit(&layer.elements, true, false, &mut |el, _, _| {
+                let ElementKind::PathText { guide, .. } = &el.kind else {
+                    unreachable!()
+                };
+                if guide.visible_only {
+                    if let Some(address) = label_ops::dependency(el) {
+                        let last = windows
+                            .entry(address.instance().clone())
+                            .or_insert(guide.part);
+                        *last = (*last).max(guide.part);
+                    }
+                }
+                Ok(())
+            })?;
+        }
+    }
     for host in &lines.carriers.gap_hosts {
         let view = &lines.carriers.views[host];
         let layer = &view.layer;
@@ -199,19 +257,29 @@ pub(in super::super) fn prepare<'a>(
                     .ok_or_else(|| Error::Render("missing gap carrier".into()))?;
                 let route = match panel.routes.entry(address.instance().clone()) {
                     Entry::Occupied(entry) => entry.into_mut(),
-                    Entry::Vacant(entry) => {
-                        entry.insert(Route::new(source, owner, lines, frame, address)?)
-                    }
+                    Entry::Vacant(entry) => entry.insert(Route::new(
+                        source,
+                        owner,
+                        lines,
+                        frame,
+                        address,
+                        windows.get(address.instance()).copied(),
+                    )?),
                 };
                 if route.address != address {
                     return Err(Error::Render("mismatched gap carrier address".into()));
                 }
-                let (holes, part) = route.select(guide.part)?;
+                let (holes, part) = route.select(guide)?;
                 let d = guide.source_offset();
                 let offset: Option<&baseline::Offset> = if d == 0. {
                     None
                 } else {
-                    let key = (address.instance().clone(), guide.part, d.to_bits());
+                    let key = (
+                        address.instance().clone(),
+                        guide.visible_only,
+                        guide.part,
+                        d.to_bits(),
+                    );
                     Some(match parallels.entry(key) {
                         Entry::Occupied(entry) => entry.into_mut(),
                         Entry::Vacant(entry) => entry.insert(baseline::Offset::new(part, d)?),
@@ -228,28 +296,23 @@ pub(in super::super) fn prepare<'a>(
             },
         )?;
     }
-    panel
-        .routes
-        .retain(|_, route| route.pens.iter().any(|t| !t.holes.is_empty()));
-    for route in panel.routes.values_mut() {
-        for travel in &mut route.pens {
-            travel.holes.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-            travel.holes.dedup_by(|next, prev| {
-                let overlap = next.0 <= prev.1;
-                if overlap {
-                    prev.1 = prev.1.max(next.1);
-                }
-                overlap
-            });
-        }
-    }
+    panel.finish()?;
     Ok(panel)
 }
 
 type Holes = Vec<(f64, f64)>;
 
 impl<'a> Route<'a> {
-    fn select(&mut self, ordinal: usize) -> Result<(&mut Holes, &baseline::Part)> {
+    fn select(&mut self, guide: &PathTextGuide) -> Result<(&mut Holes, &baseline::Part)> {
+        let ordinal = guide.part;
+        if guide.visible_only {
+            return self
+                .index
+                .as_mut()
+                .and_then(|i| i.windows.as_mut())
+                .expect("requested panel index")
+                .select(ordinal);
+        }
         let pen = match &self.index {
             Some(index) => index.resolve(ordinal)?,
             None => ordinal,
@@ -283,6 +346,7 @@ impl<'a> Route<'a> {
         lines: &PanelLines<'_>,
         frame: &FrameContext<'_>,
         address: &'a ElementRef,
+        visible: Option<usize>,
     ) -> Result<Self> {
         let label_ops::Carrier::Native(native) = label_ops::resolve(source, owner, address)? else {
             return Err(Error::Render("expected a native gap carrier".into()));
@@ -294,8 +358,19 @@ impl<'a> Route<'a> {
         let tf = native_transform(&native, source, lines, &mut frame)?;
         let frame = frame_with_secondary_temporal(&frame, &tf);
         let map = tf.curve_map(&frame, None)?;
-        if !map.affine() || map.gaps(&frame).iter().any(|g| !g.is_empty()) {
-            let (projected, runs, index) = baseline::ink::indexed(path, &tf, &frame, &map)?;
+        let affine = map.affine() && map.gaps(&frame).iter().all(|g| g.is_empty());
+        if !affine || visible.is_some() {
+            let (projected, runs, index) = if affine {
+                baseline::ink::affine_indexed(
+                    path,
+                    &tf,
+                    &frame,
+                    &map,
+                    visible.expect("panel index"),
+                )?
+            } else {
+                baseline::ink::indexed(path, &tf, &frame, &map, visible)?
+            };
             let pens = runs
                 .into_iter()
                 .map(|run| Travel {
@@ -313,7 +388,7 @@ impl<'a> Route<'a> {
                 pens,
             });
         }
-        let projected = project_affine(path, &tf, &frame, &map)?;
+        let projected = project_affine(path, &tf, &frame, &map, |_| Ok(()))?;
         // Affine paint expands each Arc to cubics, preserving contour
         // ordinals but not command indices. Index both once, and only
         // measure contours selected by labels.
@@ -355,19 +430,8 @@ impl<'a> Route<'a> {
         if period.is_some_and(|p| p <= 0. || !p.is_finite()) {
             return Err(Error::Render("invalid pathtext gap dash period".into()));
         }
-        let mut push = |path_css, phase, array: Option<String>| {
-            let mut st = stroke.clone();
-            if let Some(array) = array {
-                st.dasharray = Some(array);
-            }
-            st.dashoffset = phase;
-            shapes.push(PreparedShape {
-                path_css,
-                base_fill: None,
-                base_stroke: Some(st),
-                fill_rule: FillRule::NonZero,
-                member: None,
-            });
+        let mut push = |path_css, phase, array| {
+            shapes.push(stroked(stroke, path_css, phase, array));
         };
         let mut path = Path2D::new();
         let mut runs = kurbo::BezPath::new();
@@ -384,21 +448,30 @@ impl<'a> Route<'a> {
                 Source::Whole(_) => None,
                 Source::Run(run) => Some(run),
             };
-            let contour_dash = cycle.as_deref().filter(|_| match run {
-                Some(run) => run.needs_dash_plan(),
-                None => commands.iter().any(|c| {
-                    matches!(
-                        c,
-                        PathCommand::QuadTo(..) | PathCommand::CubicTo(..) | PathCommand::Close
-                    )
-                }),
-            });
+            let window = run.filter(|run| run.reserved());
+            if let Some(run) = window {
+                if run.covered() {
+                    continue;
+                }
+                if cycle.is_none() {
+                    runs.truncate(0);
+                    run.append_retained(self.path.commands(), &mut runs)?;
+                    path.extend_bez(&runs);
+                    continue;
+                }
+            }
+            let contour_dash = cycle.as_deref().filter(|_| needs_dash_plan(run, commands));
             if reservation.is_none() || contour_dash.is_some() {
                 for &command in commands {
                     crate::operation::check()?;
                     path.push_projected(command)?;
                 }
-                if let (Some((index, part)), Some(cycle)) = (reservation, contour_dash) {
+                if let (Some(run), Some(cycle)) = (window, cycle.as_deref()) {
+                    let (length, holes) = run.dash_stations()?;
+                    let (array, phase) =
+                        dash::plan(&path, length, cycle, stroke.dashoffset, &holes)?;
+                    push(std::mem::take(&mut path), phase, Some(array));
+                } else if let (Some((index, part)), Some(cycle)) = (reservation, contour_dash) {
                     let (array, phase) = dash::plan(
                         &path,
                         part.length(),
@@ -447,6 +520,38 @@ impl<'a> Route<'a> {
             push(path, stroke.dashoffset, None);
         }
         Ok(())
+    }
+}
+
+fn needs_dash_plan(run: Option<&baseline::ink::Run>, commands: &[PathCommand]) -> bool {
+    match run {
+        Some(run) => run.needs_dash_plan(),
+        None => commands.iter().any(|c| {
+            matches!(
+                c,
+                PathCommand::QuadTo(..) | PathCommand::CubicTo(..) | PathCommand::Close
+            )
+        }),
+    }
+}
+
+fn stroked(
+    stroke: &CanonicalSvgStroke,
+    path_css: Path2D,
+    phase: f64,
+    array: Option<String>,
+) -> PreparedShape {
+    let mut st = stroke.clone();
+    if let Some(array) = array {
+        st.dasharray = Some(array);
+    }
+    st.dashoffset = phase;
+    PreparedShape {
+        path_css,
+        base_fill: None,
+        base_stroke: Some(st),
+        fill_rule: FillRule::NonZero,
+        member: None,
     }
 }
 

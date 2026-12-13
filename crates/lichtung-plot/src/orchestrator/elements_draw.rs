@@ -4545,7 +4545,7 @@ fn project_native_path(
     if !map.affine() || map.gaps(frame).iter().any(|g| !g.is_empty()) {
         return path_text::project_ink(path, tf, frame, &map, connector);
     }
-    let mapped = project_affine(path, tf, frame, &map)?;
+    let mapped = project_affine(path, tf, frame, &map, |_| Ok(()))?;
     if let Some((_, tips)) = connector {
         *tips = arrow_tips(&mapped);
     }
@@ -4557,17 +4557,21 @@ fn project_affine(
     tf: &Transform2D,
     frame: &FrameContext<'_>,
     map: &crate::coordinates::space::curve::CurveMap,
+    record: impl FnMut(std::ops::Range<usize>) -> Result<()>,
 ) -> Result<Path2D> {
     // Match the guide's continuous component mapping on secondary axes:
     // point projection can also consult an unused primary component.
-    path.try_map_affine(|p| {
-        if map.uses_secondary() {
-            map.point(p)
-        } else {
-            tf.resolve_css(p, frame)
-                .ok_or_else(|| Error::Render("cannot project native path coordinate".into()))
-        }
-    })
+    path.try_map_affine(
+        |p| {
+            if map.uses_secondary() {
+                map.point(p)
+            } else {
+                tf.resolve_css(p, frame)
+                    .ok_or_else(|| Error::Render("cannot project native path coordinate".into()))
+            }
+        },
+        record,
+    )
 }
 
 fn project_path(path: &Path2D, tf: &Transform2D, frame: &FrameContext<'_>) -> Path2D {

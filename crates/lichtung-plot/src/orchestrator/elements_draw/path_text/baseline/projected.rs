@@ -199,20 +199,23 @@ pub(super) struct Cell {
     // A restricted subcurve has a new unit parameter, but only its
     // original fraction of the retained piece's quadrature tolerance.
     pub share: f64,
+    // Original command bounds before restricting a smooth SymLog cell.
+    pub span: Option<[f64; 2]>,
 }
 
 impl Cell {
     pub(super) const WHOLE: Self = Self {
         branches: [Branch::Central; 2],
         share: 1.,
+        span: None,
     };
 }
 
 pub(super) struct Trace {
-    cell: Cell,
-    source: Source,
-    map: Rc<CurveMap>,
-    command: usize,
+    pub(super) cell: Cell,
+    pub(super) source: Source,
+    pub(super) map: Rc<CurveMap>,
+    pub(super) command: usize,
 }
 
 struct Motion {
@@ -486,6 +489,46 @@ impl Trace {
             self.chords(half, emit)?;
         }
         Ok(())
+    }
+
+    // Dash origins require travel through hidden parts, but not a
+    // tangent there. Near a stationary point, bound the contribution
+    // by the velocity box instead of demanding a unit tangent.
+    pub(super) fn travel(&self, end: f64) -> Result<f64> {
+        self.integrate(I { low: 0., high: end })
+    }
+
+    fn integrate(&self, t: I) -> Result<f64> {
+        crate::operation::check()?;
+        let h = t.high - t.low;
+        if self
+            .motion(t)
+            .is_some_and(|m| m.integrable(h, self.cell.share))
+        {
+            let speed = |u| {
+                self.motion(exact(u))
+                    .map(|m| m.speed.0[0])
+                    .filter(|v| v.high - v.low <= ACCURACY * self.cell.share / 4.)
+                    .map(|v| v.low.midpoint(v.high))
+            };
+            let (Some(a), Some(b), Some(c)) =
+                (speed(t.low), speed(t.low.midpoint(t.high)), speed(t.high))
+            else {
+                return Err(self.error(t, "native dash speed loses CSS precision"));
+            };
+            return Ok(h * (a + 4. * b + c) / 6.);
+        }
+        if let Some([x, y]) = self.page_velocity(&self.inputs(t)) {
+            let bound = magnitude(x.0[0]).hypot(magnitude(y.0[0]));
+            if bound <= ACCURACY * self.cell.share / 4. {
+                return Ok(h * bound / 2.);
+            }
+        }
+        if h <= MIN_WIDTH {
+            return Err(self.error(t, "cannot certify native dash travel"));
+        }
+        let [a, b] = halves(t);
+        Ok(self.integrate(a)? + self.integrate(b)?)
     }
 
     // The analytic truncation bound cannot recover digits lost to e.g.

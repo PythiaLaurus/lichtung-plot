@@ -960,16 +960,18 @@ impl Path2D {
     /// Transform this path using an affine callback (preserving exact `QuadTo`/`CubicTo`).
     #[must_use]
     pub fn map_affine(&self, map: impl Fn((f64, f64)) -> (f64, f64)) -> Self {
-        self.try_map_affine(|p| Ok(map(p)))
+        self.try_map_affine(|p| Ok(map(p)), |_| Ok(()))
             .unwrap_or_else(|never: std::convert::Infallible| match never {})
     }
 
     pub(crate) fn try_map_affine<E>(
         &self,
         map: impl Fn((f64, f64)) -> std::result::Result<(f64, f64), E>,
+        mut record: impl FnMut(std::ops::Range<usize>) -> std::result::Result<(), E>,
     ) -> std::result::Result<Self, E> {
         let mut out = Vec::with_capacity(self.commands.len());
         for &cmd in &self.commands {
+            let first = out.len();
             match cmd {
                 PathCommand::MoveTo(x, y) => {
                     let (nx, ny) = map((x, y))?;
@@ -1014,6 +1016,7 @@ impl Path2D {
                 }
                 PathCommand::Close => out.push(PathCommand::Close),
             }
+            record(first..out.len())?;
         }
         Ok(Self {
             commands: out,

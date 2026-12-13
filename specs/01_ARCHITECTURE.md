@@ -210,24 +210,27 @@ primary scientific layer while enabling direct authored layers and editing.
   reservations within one actual panel measurement before executing paint
   order. Resolve a live carrier once, index its runs in traversal order,
   and retain each selected text plan and placement for its ordinary label
-  command. On nonlinear or broken axes build the run index during native
-  ink projection. Use one ordered source partition for full label runs
-  and figure-windowed ink. Associate finite parts with native pen-downs
-  by source occurrence after seam assembly. Keep unbounded ordinals
-  independently of how many ink fragments survive. Each pen-down links
-  one-sided restricted traces to paint ranges and subdivision parameters.
+  command. For nonlinear, broken or panel-selected routes build the run
+  index during native ink projection. Use one ordered source partition
+  for full label runs, panel-selected runs and figure-windowed ink.
+  Assemble seams separately. Link a panel interval to its containing
+  pen-down by source occurrence and parameter span, including when one
+  infinite arm yields several ink fragments. Keep full-run ordinals
+  independently of how many fragments survive. Each pen-down links
+  restricted traces to paint ranges and subdivision parameters. Record
+  affine command expansion in the original mapping pass.
   Do not repartition per label or infer parts from painted subpaths. Build
   stations lazily for selected runs only: an unselected run need not have
   a regular tangent. Keep the directed arc source even when a single arc
   expands to many cubics or chords.
   Share station inversion with placement and decoration tracing. Each
   part owns its `Close` topology, including any nonzero closing edge.
-  Within the measurement, reuse each parallel by leaf, continuous part and
-  signed source-direction offset. Refine the projected source edges,
-  retaining each child's parent occurrence and parameter range. Only
-  original stroke stations enter the union across different parallels.
-  Freeze dash reservations for curves and closed parts in the carrier's
-  canonical stroke operand on the original paint contour.
+  Within the measurement, reuse each parallel by leaf, selection domain
+  (full or panel), part and signed source-direction offset. Refine the
+  projected source edges, retaining each child's parent occurrence and
+  parameter range. Only original stroke positions enter the union across
+  different parallels. Freeze dash reservations for curves, closed parts
+  and panel selections on the carrier's original paint contour.
   Do not re-run projection callbacks, shaping or placement for capture
   or replay.
 - Independent segments, directed arcs and curves keep the original row selector

@@ -999,7 +999,7 @@ Logit, SymLog and Asinh scales, affine and reciprocal secondary units,
 mixed CSS rows and axis breaks. Apply the same domain, one-sided branch,
 regularity, inversion and precision checks to the selected baseline.
 
-Select `part` as for an ordinary full label. With domain or break
+By default select `part` as for an ordinary full label. With domain or break
 selection, combine both axes' exclusions and join retained seams before
 numbering maximal runs. Empty or wholly excluded contours contribute no
 run. Without domain or break selection, retain original contour ordinals,
@@ -1011,6 +1011,14 @@ An infinite arm occupies one part even if figure clipping yields no ink
 or several subpaths. Selecting it must report the original unbounded
 endpoint. Never promote a clipped fragment to a finite label baseline.
 Other finite parts retain their complete off-panel travel.
+
+With `visible_only(true)`, apply the ordinary panel intersection above
+to `P` before numbering parts, reversing travel or constructing `Q`.
+This can expose a measurable part of an infinite arm. Use the actual
+panel rectangle independently of the carrier clip or figure window.
+Neither the displaced line nor its padding is clipped a second time.
+Clamp padding to this selected traversal even if the same pen leaves
+and re-enters the panel, or the selected traversal crosses its old seam.
 
 Select the run before constructing `Q`. Clamp padded intervals on open
 parts, including a joined tail and head with open break ends. Padding
@@ -1030,11 +1038,15 @@ match parameter domains, not internal edge numbers. Neither equal
 distances nor a ratio of whole lengths gives this correspondence in
 general. Reject unresolved or degenerate offsets as for ordinary labels.
 
-Take the union in `P` stations per carrier leaf, actual panel and
-continuous part across all offsets and both travel directions. Open and
-closed contours may coexist in one path. Hidden placements and zero-opacity
-branches contribute nothing. A cut may span a vertex but must leave other
-visits to the same point, other contours and other declarations intact.
+Take the union on `P` per carrier leaf, actual panel and native pen-down
+across all offsets, selection domains and both travel directions.
+Match restricted parameters within the same source occurrence, retaining
+the original domains of smooth cells. Multiple visible parts may share
+one pen with a full label. No other part needs a valid text tangent.
+Open and closed contours may coexist in one path. Hidden placements and
+zero-opacity branches contribute nothing. A cut may span a vertex but
+must leave other visits to the same point, other contours and other
+declarations intact.
 It never changes the centreline, scale training, part numbering or text
 metrics. See the [rendering contract](02_RENDERING_CONTRACT.md) for stroke
 phase, clipping and extraction.
@@ -1049,11 +1061,11 @@ angle bound above. Never measure the ink approximation or search
 for a spatially nearest cut. Coincident endpoints do not imply `Close`.
 
 Support butt-capped solid-color strokes, including opaque dashes. For
-dashed curves and closed contours use the same measured CSS stations
-as off intervals in the original traversal's dash sequence. Native dash
+dashed curves, closed contours and panel selections use measured CSS
+stations as off intervals in the original traversal's dash sequence. Native dash
 measurement can place a station differently on the curve; it cannot
 change the placement, metrics or reservation. Reject explicit guides,
-other carrier kinds, unbounded callbacks, `visible_only`, group repetition,
+other carrier kinds, unbounded callbacks, group repetition,
 custom path clips on the label branch, carrier path effects, missing
 strokes, unsupported caps or paints, translucent dash paint and
 separately painted dash gaps.

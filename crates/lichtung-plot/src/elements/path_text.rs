@@ -164,9 +164,11 @@ impl PathText {
     /// Requires a referenced [`Element::path`] with a butt-capped solid-color
     /// stroke. Supports lines, Béziers and directed arcs on the same
     /// bounded projections as ordinary path labels, including nonlinear
-    /// scales and axis breaks. [`Self::part`] selects a continuous run
-    /// before ink clipping. A run with an infinite end keeps its number
-    /// but cannot be selected. Padding stops at the selected run's ends.
+    /// scales and axis breaks. By default an infinite run keeps its
+    /// [`Self::part`] number but cannot be measured. [`Self::visible_only`]
+    /// first clips the centerline to the panel, so a finite portion of
+    /// such a run can be selected. Padding stops at the selected run's
+    /// ends. The stroke keeps its own clipping and dash origin.
     ///
     /// Only an uninterrupted `Close` loop wraps the advance and padding.
     /// Coincident open endpoints do not wrap. Full coverage suppresses
@@ -181,7 +183,7 @@ impl PathText {
     /// and CSS dash stations. Devices may locate those stations
     /// differently along a curve. Rendering fails if the dash plan exceeds
     /// native capacity or cannot preserve the original phase.
-    /// Visible-only selection and path effects are unsupported.
+    /// Carrier path effects are unsupported.
     pub fn gap(mut self, padding: f64) -> Result<Self> {
         if !padding.is_finite() || padding < 0. {
             return Err(Error::Data(

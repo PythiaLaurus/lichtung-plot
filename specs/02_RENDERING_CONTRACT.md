@@ -768,6 +768,13 @@ parameter order and evaluate new cuts on the continuous branch, without
 retessellating the rest of the run. For a proven straight image use the
 exact CSS line station: its source parameter can have nonuniform speed.
 
+`visible_only` changes the domain of placement, not the carrier operand.
+An entry into the panel does not start a new pen. Keep the original ink
+outside the panel, including the figure-bounded prefix of an infinite
+arm. Map each cut to the corresponding one-sided trace before taking
+the union. A panel run crossing the original seam can contribute two
+intervals on the same closed pen.
+
 When a closed solid's seam survives, emit the retained suffix
 and prefix as one open run. Traverse the actual closing edge and turn
 through the original join; neither insert a cap at the seam nor close
@@ -776,17 +783,23 @@ the run with a chord. Preserve `Close` on untouched contours.
 Each native `MoveTo` starts at the original dash phase, including a
 re-entry after an axis break. A retained tail and head joined through
 an old closing seam share one origin at the tail's re-entry. Neither
-the old seam nor a source subdivision resets the pattern. For an open
-dashed polyline span starting at station `s` from that origin, use the
-original CSS dash offset plus `s` modulo the resolved cycle.
+the old seam nor a source subdivision resets the pattern. When emitting
+separate open dashed polyline spans, use the original CSS dash offset
+plus each span's start station `s` from that origin modulo the cycle.
 
-For a cut dashed run that is closed or contains curves, keep its
-original `MoveTo`, Béziers, arc expansion, connectors and any `Close`.
+For a cut dashed run that is closed, contains curves or has panel
+reservations, keep its original `MoveTo`, Béziers, arc expansion,
+connectors and any `Close`.
 This retains the join when the original terminal and initial dashes
 meet across an unreserved seam. A source line under nonlinear projection
 follows the curved rule unless its straight image is established. Keep
 the complete native chord sequence for such curves, even if only a
 single chord was needed.
+
+Measure dash travel from the actual pen origin through any off-panel
+prefix. This requires a length bound, not a text tangent. Near an
+isolated stationary point bound the remaining contribution by interval
+speed times parameter width. Reject an uncertifiable phase.
 
 Use one dash sequence on that run alone. Intersect the original on
 windows (including the initial offset) with the complement of the union

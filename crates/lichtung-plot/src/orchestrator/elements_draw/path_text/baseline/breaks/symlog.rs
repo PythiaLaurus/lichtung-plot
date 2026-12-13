@@ -79,7 +79,14 @@ impl Piece {
         events.sort_unstable_by(|a, b| a.t.total_cmp(&b.t));
         let mut cell = |start: Cut, end: Cut, branches| {
             let share = (end.t - start.t) / (self.span.end.t - self.span.start.t);
-            visit(start..end, Cell { branches, share })
+            visit(
+                start..end,
+                Cell {
+                    branches,
+                    share,
+                    span: Some([start.t, end.t]),
+                },
+            )
         };
         let mut start = self.span.start;
         let end = self.span.end;

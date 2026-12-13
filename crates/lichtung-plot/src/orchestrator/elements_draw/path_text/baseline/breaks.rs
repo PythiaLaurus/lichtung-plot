@@ -4,6 +4,8 @@
 mod crossings;
 mod symlog;
 mod viewport;
+mod windows;
+pub(in super::super) use windows::Windows;
 
 use super::{projected, CurveMap, FrameContext, Source, Transform2D};
 use crate::coordinates::space::curve::{BranchInput, CurveBranch};
@@ -255,6 +257,11 @@ pub(super) struct Run {
 }
 
 impl Run {
+    pub(super) fn reparameterized(&self, i: usize, trace: &projected::Trace) -> bool {
+        matches!(trace.source, Source::Line(..))
+            && !matches!(self.pieces[i].source, Source::Line(..))
+    }
+
     // A connector starts with one MoveTo. A break edge or viewport cut
     // is never a replacement for either declared endpoint.
     pub(super) fn connector_ends(&self, commands: usize) -> (bool, bool) {
@@ -522,6 +529,7 @@ pub(super) fn select(
 pub(in super::super) struct Index {
     slots: Vec<Slot>,
     painted: usize,
+    pub(in super::super) windows: Option<Windows>,
 }
 
 enum Slot {
@@ -600,10 +608,9 @@ struct Full {
 }
 
 impl Full {
-    fn add(&mut self, pieces: &mut [Piece]) -> Result<()> {
-        for piece in pieces.iter_mut() {
+    fn add(&mut self, pieces: &[Piece]) -> Result<()> {
+        for _ in pieces {
             crate::operation::check()?;
-            piece.occurrence = self.origins.len();
             push(&mut self.origins, None)?;
         }
         self.runs.connect(pieces.iter().cloned())
@@ -663,24 +670,47 @@ pub(super) fn visit_runs<T>(
     for (contour, range) in super::contours(commands).enumerate() {
         let range = range?;
         let mut runs = Runs::default();
+        let mut clipped = index
+            .as_ref()
+            .and_then(|i| i.windows.as_ref())
+            .is_some_and(Windows::pending)
+            .then(Runs::default);
+        let mut ordinal = 0;
         let mut full = dual.then(Full::default);
         let closed = super::walk(&commands[range.clone()], range.start, |index, source| {
             if source.empty() {
                 return Ok(());
             }
             let mut pieces = partition(&arms, index, source)?;
-            if let Some(full) = &mut full {
-                full.add(&mut pieces)?;
+            if full.is_some() || clipped.is_some() {
+                for piece in &mut pieces {
+                    piece.occurrence = ordinal;
+                    ordinal += 1;
+                }
             }
-            let pieces = match panel.as_ref() {
-                Some(panel) => window(pieces, panel)?,
-                None => pieces,
+            if let Some(full) = &mut full {
+                full.add(&pieces)?;
+            }
+            let pieces = match (panel.as_ref(), &mut clipped) {
+                (Some(panel), Some(visible)) => windows::split(pieces, panel, visible)?,
+                (Some(panel), None) => window(pieces, panel)?,
+                (None, _) => pieces,
             };
             runs.connect(pieces)
         })
         .map_err(|e| e.with_prefix(&format!("source contour {contour}")))?;
         let runs = runs.finish(closed)?;
         if let Some(index) = index.as_deref_mut() {
+            if let Some(clipped) = clipped {
+                let viewport = clipped.finish(closed)?;
+                index.windows.as_mut().expect("panel index").record(
+                    &runs,
+                    viewport,
+                    ordinal,
+                    contour,
+                    panel.as_ref().expect("ink"),
+                )?;
+            }
             index.record(full, &runs, closed, contour, map, raw)?;
         }
         for mut run in runs {

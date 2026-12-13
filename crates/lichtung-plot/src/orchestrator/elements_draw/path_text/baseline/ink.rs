@@ -1,7 +1,8 @@
 //! Native Path ink shares the source partition with rigid labels, but
 //! requires neither a regular tangent nor a measurable advance.
 
-pub(in super::super) use super::breaks::Index;
+pub(in super::super) use super::breaks::{Index, Windows};
+mod cuts;
 use super::{breaks, projected::Trace, FrameContext, Part, PathCommand, Transform2D};
 use crate::elements::Path2D;
 use crate::orchestrator::elements_draw::ArrowTips;
@@ -26,9 +27,12 @@ pub(in super::super) struct Run {
     closed: bool,
     curved: bool,
     pieces: Vec<Piece>,
+    cuts: Vec<(cuts::Site, cuts::Site)>,
 }
 
 struct Piece {
+    parent: usize,
+    reparameterized: bool,
     trace: Trace,
     commands: Range<usize>,
     // Interior parameters of the native chord approximation, if any.
@@ -52,6 +56,11 @@ impl Run {
         for piece in &mut self.pieces {
             crate::operation::check()?;
             let start = part.length;
+            piece
+                .trace
+                .source
+                .check_angle()
+                .map_err(|e| piece.trace.locate(e))?;
             piece
                 .trace
                 .measure(&mut part)
@@ -95,17 +104,7 @@ impl Run {
             let hi = b.min(piece.stations.end);
             let commands = &ink[piece.commands.clone()];
             if lo <= piece.stations.start && hi >= piece.stations.end {
-                for &cmd in commands {
-                    crate::operation::check()?;
-                    match cmd {
-                        PathCommand::LineTo(x, y) => path.line_to((x, y)),
-                        PathCommand::QuadTo(u, v, x, y) => path.quad_to((u, v), (x, y)),
-                        PathCommand::CubicTo(r, s, u, v, x, y) => {
-                            path.curve_to((r, s), (u, v), (x, y));
-                        }
-                        _ => unreachable!("one native drawing trace"),
-                    }
-                }
+                piece.replay(commands, path)?;
             } else if matches!(commands[0], PathCommand::LineTo(..)) {
                 // Flattening and measurement subdivide independently. Keep
                 // interior vertices by source parameter, never by proximity
@@ -131,16 +130,7 @@ impl Run {
                         "pathtext gap loses native paint parameter precision".into(),
                     ));
                 }
-                let begin = piece.knots.partition_point(|&t| t <= start);
-                let finish = piece.knots.partition_point(|&t| t < end);
-                for cmd in &commands[begin..finish] {
-                    crate::operation::check()?;
-                    let PathCommand::LineTo(x, y) = *cmd else {
-                        unreachable!()
-                    };
-                    path.line_to((x, y));
-                }
-                path.line_to(piece.trace.point(end)?);
+                piece.append(commands, path, start, end, piece.trace.point(end)?)?;
             } else {
                 part.visit_interval(lo, hi, |curve, t0, t1| {
                     curve.append_offset(t0, t1, 0., path)
@@ -152,7 +142,7 @@ impl Run {
 }
 
 impl Part {
-    fn trace_parameter(&self, station: f64) -> Result<f64> {
+    pub(super) fn trace_parameter(&self, station: f64) -> Result<f64> {
         let edge = &self.edges[self.edge_at(station)];
         let t = edge.parameter(station, 0.)?;
         let domain = edge.curve.domain();
@@ -175,8 +165,10 @@ pub(in super::super) fn indexed(
     tf: &Transform2D,
     frame: &FrameContext<'_>,
     map: &super::CurveMap,
+    visible: Option<usize>,
 ) -> Result<(Path2D, Vec<Run>, Index)> {
     let mut index = Index::default();
+    index.windows = visible.map(Windows::new);
     let mut runs = Vec::new();
     let ink = project_with(path, tf, frame, map, None, Some((&mut index, &mut runs)))?;
     Ok((ink, runs, index))
@@ -206,7 +198,7 @@ fn project_with(
         let mut curved = false;
         let mut terminal = None;
         let mut start = true;
-        run.visit(tf, frame, map, |_, trace| {
+        run.visit(tf, frame, map, |parent, trace| {
             if start {
                 let p = trace.point(0.)?;
                 ink.push_projected(PathCommand::MoveTo(p.x, p.y))?;
@@ -228,6 +220,8 @@ fn project_with(
                 push(
                     &mut pieces,
                     Piece {
+                        parent,
+                        reparameterized: run.reparameterized(parent, &trace),
                         trace,
                         commands: first_cmd..ink.commands().len(),
                         knots,
@@ -254,10 +248,76 @@ fn project_with(
                     closed: run.closed,
                     curved,
                     pieces,
+                    cuts: Vec::new(),
                 },
             )?;
         }
         Ok(ControlFlow::Continue(()))
     })?;
     Ok(ink)
+}
+
+// The ordinary affine projector expands each arc in place. Its command
+// ranges distinguish the connector from the sweep without a second map.
+pub(in super::super) fn affine_indexed(
+    path: &Path2D,
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    map: &super::CurveMap,
+    last: usize,
+) -> Result<(Path2D, Vec<Run>, Index)> {
+    let mut ranges = Vec::new();
+    let ink = super::super::super::project_affine(path, tf, frame, map, |range| {
+        push(&mut ranges, range)
+    })?;
+    let contours = super::contours(ink.commands()).collect::<Result<Vec<_>>>()?;
+    let mut index = Index::default();
+    index.windows = Some(Windows::new(last));
+    let mut pens = Vec::new();
+    breaks::visit_runs::<()>(
+        path,
+        tf,
+        frame,
+        map,
+        breaks::Clip::Ink(Some(&mut index)),
+        |run| {
+            let mut pieces = Vec::new();
+            let mut curved = false;
+            run.visit(tf, frame, map, |parent, trace| {
+                let mut commands = ranges[trace.command].clone();
+                if matches!(path.commands()[trace.command], PathCommand::Arc(_)) {
+                    if matches!(trace.source, super::Source::Arc(_)) {
+                        commands.start += 1;
+                    } else {
+                        commands.end = commands.start + 1;
+                    }
+                }
+                curved |= !matches!(trace.source, super::Source::Line(..));
+                push(
+                    &mut pieces,
+                    Piece {
+                        trace,
+                        parent,
+                        reparameterized: false,
+                        commands,
+                        knots: Vec::new(),
+                        stations: 0. ..0.,
+                    },
+                )
+            })?;
+            push(
+                &mut pens,
+                Run {
+                    ink: contours[run.contour].clone(),
+                    contour: run.contour,
+                    closed: run.closed,
+                    curved,
+                    pieces,
+                    cuts: Vec::new(),
+                },
+            )?;
+            Ok(ControlFlow::Continue(()))
+        },
+    )?;
+    Ok((ink, pens, index))
 }
