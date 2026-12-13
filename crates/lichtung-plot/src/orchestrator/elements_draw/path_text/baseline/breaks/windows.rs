@@ -71,6 +71,10 @@ fn mismatch() -> Error {
 }
 
 impl Windows {
+    pub(super) fn count(&self) -> usize {
+        self.parts.len()
+    }
+
     pub(super) fn record(
         &mut self,
         ink: &[Run],

@@ -667,9 +667,18 @@ impl<'a> Route<'a> {
         parallels: &mut Parallels,
         height: f64,
         visible: bool,
-    ) -> Result<PlacedText> {
+    ) -> Result<Option<PlacedText>> {
         let guide = continuation.guide;
+        let count = self
+            .index
+            .as_ref()
+            .map_or(self.pens.len(), |index| index.count(guide.visible_only));
         while let Some(ordinal) = continuation.next {
+            // Only exhaustion after a real start is a spatial miss. Resolve
+            // every existing slot, including empty and unbounded parts.
+            if ordinal > guide.part && ordinal == count {
+                break;
+            }
             let travel = self
                 .travel(guide, ordinal, key, parallels)
                 .map_err(|e| e.with_prefix(&format!("part {ordinal}")))?;

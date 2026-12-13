@@ -780,9 +780,11 @@ placements defined in `05_LAYOUT_SYSTEM.md`. Freeze the selected size and
 complete or explicitly abbreviated display before capture. Preserve
 the original source and reading, including alt text. Place the selected
 display's full advance, including spaces and any marker. For continuation
-on an explicit or referenced guide, freeze all selected lines in that
-same command. Per-line stroke gaps belong to the referenced member;
-they do not split the label or duplicate its description. Index
+on an explicit or referenced guide, freeze all selected lines at the
+member's selected size in that same command. A terminal Hide retains
+the hidden occurrence but no prefix, placement or gap. Per-line stroke
+gaps belong to the referenced member; they do not split the label or
+duplicate its description. Index
 each run, object and decoration by its own line and local frame relative
 to the common pivot. End decorations at each break. Keep a single member,
 source and description in reading order. For repeated labels this unit

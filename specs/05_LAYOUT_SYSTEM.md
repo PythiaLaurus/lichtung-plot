@@ -966,23 +966,38 @@ Reapply offset, alignment, station and upright independently to each line.
 With `repeat_groups(true)`, start the complete effective paragraph at
 `part(k)` independently for each original connection key in this
 installation and panel. Share only the unchanged paragraph analysis.
-Each member chooses breaks using its own successive `Q` capacities and
-stops when its text ends. Members can have different line counts and
-stroke reservations. Exhausting one route is an error even if another
-group has spare travel.
+Each member chooses its size and breaks using its own successive `Q`
+capacities and stops when its text ends. Members can have different
+sizes, line counts and stroke reservations. Spare travel in another
+group cannot complete an exhausted route.
 
-Continuation requires one paragraph at its preferred fixed size with
-complete text and Error overflow. Reject mandatory breaks, other fit
-or overflow policies, line caps, fit priority and separate block wrapping
-instructions. Use the
-shared paragraph analysis and legal grapheme-aligned break opportunities.
+Continuation requires one complete paragraph with Independent fitting
+and Error or Hide overflow. Reject mandatory breaks, Uniform fitting,
+abbreviation, other terminal actions, line caps, fit priority and
+separate block wrapping instructions. Use the shared paragraph analysis
+and legal grapheme-aligned break opportunities.
 Use the same prefix proposal, contextual trial, retreat and extension
 rules as rectangular reflow, but test each trial's **rounded logical
 advance** against that part's available travel rounded down to quanta.
 Include leading and trailing whitespace and any selected soft hyphen;
 ignore ink overhangs. Keep the paragraph bidi levels, line-specific visual
-order, original source spans and inline styles. Fail the whole label if
-the first legal span cannot fit or the parts end before the source does.
+order, original source spans and inline styles.
+
+Try the preferred size clamped to the permitted interval first. Each size
+trial starts at the first byte with the original prepared fonts and
+chooses every line anew at one size. Reuse measured capacities in order;
+request the next part only for a still viable unfinished trial. Do not
+resolve or project the route again. A smaller size can admit an extra
+word early and strand a longer word on a short later part. Neither
+endpoint failure proves exhaustion. Use the certified metric cell search:
+for affine pens the exact comparisons of proposal and rounded contextual
+advance with their assigned capacity suffice. Track internal metric
+roundings for size-dependent constructions.
+
+If no permitted size can place the first legal span on each reached part
+and finish the source, fail or Hide the entire member. This includes
+running out of parts after a real start. A missing starting part, an
+undefined tangent or any other guide error remains fatal.
 
 For each line traverse the selected visual bidi runs
 and inline boxes in pen order. Retain glyph clusters (including ligatures
@@ -1044,9 +1059,9 @@ Omitted overflow and `TextOverflow::complete()` fail on exhaustion.
 Only an explicit Hide action, via `TextOverflow::hide()` or the failure
 policy of `TextOverflow::ellipsis`, converts that miss to a frozen hidden
 occurrence under its original owner and group, with no placement or gap.
-Invalid stations, missing or unbounded parts, projection, font, shaping
-and placement errors remain errors. Reject forced lines, negative unit
-advances, Visible, wrapping and conflicting block layout.
+Invalid stations, a missing starting part, unbounded parts and errors in
+projection, fonts, shaping or placement remain fatal. Reject forced lines,
+negative unit advances, Visible, wrapping and conflicting block layout.
 
 On a real travel miss, `TextOverflow::clip()` and terminal
 `TextFailure::Clip` after explicit ellipsis keep the **complete original
@@ -1148,8 +1163,10 @@ at each end are CSS distances along the actual label baseline `Q`.
 Apply `reverse` before the left normal offset as above. Upright reading
 does not change the reservation.
 
-For a continued reference, reserve each painted line independently.
-Use its own occupied interval and padding on its actual `Q`, then map
+For a continued reference, reserve each painted line independently
+only after selecting a complete fit. Discarded trials and hidden
+members reserve nothing, even on parts that accepted a prefix.
+Use each line's occupied interval and padding on its actual `Q`, then map
 back to the corresponding occurrence on `P` before unioning reservations.
 Never use a first-line or block width, carry unused padding across a
 break, or cut an unconsumed part. A transparent line consumes its part
@@ -1446,12 +1463,14 @@ explicit complete wrapping replaces it with no alternate elision implementation.
 
 Local font fitting uses exact design-space lower bounds and measured proposals,
 then a finite traversal of quantized metric cells if the proposals/endpoints fail.
-Every reached affine metric rounding contributes its exact downward stability
-interval, found by ordered-positive-binary64 bisection with real tie ownership.
-All glyph edges/origins, proposal widths, leading, wrap decisions and derived-view
-weights are unchanged inside their intersection. Exclude only that certified cell,
-then visit its represented predecessor; at least one finite bit pattern is removed
-per iteration. No global wrapping monotonicity or sampled-size quota is assumed.
+Every affine rounding used by the fit decision contributes its exact downward
+stability interval, found by ordered-positive-binary64 bisection with real tie
+ownership. When only a comparison with the assigned capacity is consumed
+(a prefix proposal or a path pen), certify that comparison directly. The
+intersection preserves all reached fit, wrap and view decisions. Exclude only
+that certified cell, then visit its represented predecessor; at least one finite
+bit pattern is removed per iteration. No global wrapping monotonicity or
+sampled-size quota is assumed.
 The true floor and permitted upper boundary remain included unless an exact
 optimistic metric bound proves them impossible. Accepted plans are fully reshaped,
 scaled, wrapped and transformed at the selected size, not scaled SVG groups.
@@ -1574,11 +1593,12 @@ Font fitting retains exact design/shape inputs and positive finite fractional
 size bounds. Metric-derived proposals, the real floor/upper boundary and clamped
 preferred size are measured, not accepted from a scale estimate. Optimistic exact
 metric bounds may exclude proven nonfits. Further refinement excludes only
-certified intervals where every reached rounded metric and resulting wrap/view
-decision is unchanged; each step removes at least one represented size. This
-finite program does not assume globally monotone wrapping or use an integer grid
-or arbitrary sampling quota as nonfit evidence. Uniform fitting consumes the full
-actual eligible role group without coupling independent slots or contrast roles.
+certified intervals where every consumed metric or capacity comparison and
+resulting wrap/view decision is unchanged; each step removes at least one
+represented size. This finite program does not assume globally monotone
+wrapping or use an integer grid or arbitrary sampling quota as nonfit
+evidence. Uniform fitting consumes the full actual eligible role group
+without coupling independent slots or contrast roles.
 
 Every selected size updates origins, outward ink, leading, transformed containment
 and its declared font-relative gaps. Explicit pixel gaps, unrelated mark metrics

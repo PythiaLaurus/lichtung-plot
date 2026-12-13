@@ -285,7 +285,7 @@ fn search<T>(
         if lower <= minimum {
             return Ok(None);
         }
-        // Every reached rounded metric and derived decision is unchanged
+        // Every observed metric or capacity comparison is unchanged
         // on [lower,size]. Visit its represented predecessor.
         let size = f64::from_bits(lower.to_bits() - 1);
         if size <= minimum {

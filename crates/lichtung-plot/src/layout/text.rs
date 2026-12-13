@@ -867,6 +867,7 @@ impl ResolvedTextPlan {
                     start,
                     input.maximum_width_quanta,
                     paragraph.whole_width,
+                    None,
                     exact_line_width,
                 )?;
                 retain_line(&mut lines, line)?;
@@ -1051,13 +1052,17 @@ impl AnalyzedParagraph {
         start: usize,
         capacity: i64,
         failed_whole: i64,
-        width: fn(&BuiltLine) -> Result<i64, TextPlanError>,
+        trial: Option<(FontScale<'_>, &[ExactRational])>,
+        width: impl Fn(&BuiltLine) -> Result<i64, TextPlanError>,
     ) -> Result<(Option<usize>, BuiltLine), TextPlanError> {
         let original = &analysis.original;
         let source = &original.source;
         let size = original.style.font_size;
         let wrapping = self.wrapping(source, self.whole(original).0, size)?;
         let boundaries = &wrapping.boundaries;
+        // Legal breaks and shaping context belong to the paragraph. Size
+        // trials supply their own advances, including inline constructions.
+        let (scale, prefixes) = trial.unwrap_or((size.into(), &wrapping.prefixes));
         let bidi = self
             .bidi
             .as_ref()
@@ -1069,7 +1074,7 @@ impl AnalyzedParagraph {
             )
         };
         let (end, line) = select_line(
-            &wrapping.prefixes,
+            prefixes,
             start,
             capacity,
             (start == 0).then_some(failed_whole),
@@ -1086,7 +1091,7 @@ impl AnalyzedParagraph {
                         boundaries[end],
                         self.grapheme_start,
                     )?,
-                    size,
+                    scale,
                     bidi,
                     &self.items,
                     &self.context,
@@ -1559,7 +1564,7 @@ fn select_line(
     maximum_width_quanta: i64,
     failed_paragraph_width: Option<i64>,
     first_span: TextSourceSpan,
-    measure: fn(&BuiltLine) -> Result<i64, TextPlanError>,
+    measure: impl Fn(&BuiltLine) -> Result<i64, TextPlanError>,
     mut shape: impl FnMut(usize) -> Result<BuiltLine, TextPlanError>,
 ) -> Result<(usize, BuiltLine), TextPlanError> {
     let last = prefixes.len() - 1;
@@ -1572,8 +1577,8 @@ fn select_line(
                 work
             });
         });
-        if prefix_difference(&prefixes[candidate], &prefixes[start])?.ceil_i64("proposal width")?
-            > maximum_width_quanta
+        if prefix_difference(&prefixes[candidate], &prefixes[start])?
+            .proposal_exceeds(maximum_width_quanta)?
         {
             end = candidate.saturating_sub(1).max(start + 1);
             break;

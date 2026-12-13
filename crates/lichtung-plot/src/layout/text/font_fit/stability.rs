@@ -3,7 +3,7 @@
 use crate::layout::TextPlanError;
 use std::sync::Mutex;
 
-/// Intersection of the downward stability intervals of every reached rounding.
+/// Intersection of downward stability intervals for the observed decisions.
 /// Positive finite binary64 values have the same ordering as their bit patterns.
 #[derive(Debug)]
 pub(crate) struct Stability {
@@ -24,8 +24,9 @@ impl Stability {
             .map(|value| f64::from_bits(*value))
             .map_err(|_| TextPlanError::Arithmetic("font fit certificate lock"))
     }
-    /// `value` is a monotone rounded affine metric. Bisection finds the exact
-    /// first represented size with the observed value, including tie ownership.
+    /// `value` is a monotone rounded affine metric or its comparison with
+    /// a fixed capacity. Bisection finds the first represented size with
+    /// the observed value, including tie ownership.
     pub(crate) fn observe(
         &self,
         observed: i64,

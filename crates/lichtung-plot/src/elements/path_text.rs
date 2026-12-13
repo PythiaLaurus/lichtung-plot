@@ -333,13 +333,20 @@ impl PathText {
     /// for each group, including when reserving a [stroke gap](Self::gap).
     ///
     /// Use legal soft breaks and each part's available advance, including
-    /// whitespace. No part is skipped to make a word fit. Failure to place
-    /// all text is an error. Stop as soon as all text is placed.
+    /// whitespace. No part is skipped to make a word fit. Stop as soon as
+    /// all text is placed. With independent [fitting](crate::text::TextFit),
+    /// choose one size for the whole paragraph, reselecting breaks at each
+    /// trial size. Repeated groups may select different sizes.
+    ///
+    /// Insufficient travel or running out of parts fails the placement
+    /// unless [Hide](crate::text::TextOverflow::hide) is requested. Hide
+    /// omits the entire paragraph and all its stroke gaps. A missing first
+    /// part or an invalid guide still fails.
     ///
     /// Apply alignment, station, offset and upright separately per line.
     /// [`Self::reverse`] reverses travel within each part, never part order.
-    /// Requires the preferred fixed size and complete text with Error
-    /// overflow. Mandatory breaks, line caps and separate wrapping
+    /// Requires complete text with Error or Hide. Uniform fitting,
+    /// mandatory breaks, line caps, fit priority and separate wrapping
     /// instructions are unsupported.
     pub fn continue_parts(mut self, enabled: bool) -> Self {
         self.guide.continue_parts = enabled;

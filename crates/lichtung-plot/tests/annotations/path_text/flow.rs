@@ -459,3 +459,124 @@ fn repeated_visible_paragraphs_cut_only_their_own_selected_lines() -> Result<()>
     assert_eq!(svg.matches("aria-label=\"edited name\"").count(), 1);
     Ok(())
 }
+
+#[test]
+fn fitting_rebreaks_the_paragraph_in_a_narrow_interior_cell() -> Result<()> {
+    use lichtung_plot::{
+        text::{TextFit, TextLayout},
+        Theme,
+    };
+    let style = Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone();
+    let width = |s: &str, size| -> Result<_> {
+        Ok(Text::new(s)
+            .style(style.clone().font_size(size)?)
+            .measure()?
+            .lines()[0]
+            .advance())
+    };
+    // At 10 the first pen takes both short words, stranding WWWW on
+    // the second. At 16 the third pen is too short. Leave only a quantum
+    // between admitting the last word and swallowing the second.
+    let middle = 12.345;
+    let first = width("W W ", middle)? - 1. / 1024.;
+    let last = width("WWWW", middle)?;
+    let path = Path2D::new()
+        .move_to(-100., 30.)?
+        .line_to(first, 30.)?
+        .move_to(0., 60.)?
+        .line_to(first, 60.)?
+        .move_to(0., 90.)?
+        .line_to(last, 90.)?;
+    let base = Plot::drawing().size(200, 120).add_named(
+        Element::path(path).transform(Transform2D::figure_px()),
+        "road",
+    )?;
+    let road = base.element_ref("road")?;
+    let stroke = base.element_ref(ElementQuery::children(&road))?;
+    let label = Text::new("W W WWWW")
+        .style(style.clone().font_size(16.)?)
+        .layout(TextLayout::default().fit(TextFit::shrink_to(10.)?));
+    let plot = base.add_named(
+        Element::pathtext(&road, label)
+            .continue_parts(true)
+            .visible_only(true)
+            .gap(2.)?,
+        "words",
+    )?;
+    let frame = plot.render_for_picking()?;
+    let metrics = frame.output().text_metrics(plot.element_ref("words")?)?;
+    let size = metrics.font_size();
+    assert!(width("W W ", size)? > first && width("WWWW", size)? <= last);
+    assert_eq!(metrics.line_count(), 3);
+    for (line, word) in metrics.lines().iter().zip(["W ", "W ", "WWWW"]) {
+        assert_eq!(line.path().unwrap().interval(), (0., width(word, size)?));
+    }
+    let edge = width("W ", size)? + 2.;
+    for (x, painted) in [(edge - 1., false), (edge + 1., true)] {
+        assert_eq!(
+            frame
+                .hit_test((x, 30.))?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(&stroke)),
+            painted
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn exhaustion_hides_the_whole_label_but_requires_a_real_start() -> Result<()> {
+    use lichtung_plot::text::{TextLayout, TextOverflow};
+    let length = advance("word ")?;
+    let path = Path2D::new()
+        .move_to(0., 40.)?
+        .line_to(length, 40.)?
+        .move_to(0., 80.)?
+        .line_to(length, 80.)?;
+    let base = Plot::drawing().size(200, 120).add_named(
+        Element::path(path).transform(Transform2D::figure_px()),
+        "road",
+    )?;
+    let road = base.element_ref("road")?;
+    let stroke = base.element_ref(ElementQuery::children(&road))?;
+    let text =
+        styled("word word word")?.layout(TextLayout::default().overflow(TextOverflow::hide()));
+    let label = Element::pathtext(&road, text.clone())
+        .continue_parts(true)
+        .gap(3.)?;
+    let plot = base.clone().add_named(label.clone(), "words")?;
+    let frame = plot.render_for_picking()?;
+    assert!(frame
+        .output()
+        .text_metrics(plot.element_ref("words")?)?
+        .is_hidden());
+    for y in [40., 80.] {
+        assert!(frame
+            .hit_test((10., y))?
+            .iter()
+            .any(|h| h.element().and_then(|e| e.reference()) == Some(&stroke)));
+    }
+    let error = base
+        .clone()
+        .add(label.part(2))?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("missing pathtext part"), "{error}");
+    let point = Path2D::new().move_to(10., 10.)?.line_to(10., 10.)?;
+    let error = base
+        .add(
+            Element::pathtext(point, text)
+                .continue_parts(true)
+                .transform(Transform2D::figure_px()),
+        )?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("tangent"), "{error}");
+    Ok(())
+}

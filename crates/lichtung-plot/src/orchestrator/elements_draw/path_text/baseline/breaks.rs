@@ -486,16 +486,16 @@ fn needs_partition(map: &CurveMap, frame: &FrameContext<'_>) -> bool {
     map.gaps(frame).iter().any(|g| !g.is_empty()) || can_have_poles(map)
 }
 
-pub(super) fn select<T>(
+pub(super) fn select(
     resolved: &super::super::ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
     map: &CurveMap,
-    mut visit: impl FnMut(usize, Run) -> Result<ControlFlow<T>>,
-) -> Result<Option<T>> {
+    mut visit: impl FnMut(usize, Run) -> Result<bool>,
+) -> Result<bool> {
     let guide = resolved.guide;
     let tf = &resolved.transform;
     if !guide.visible_only && !needs_partition(map, frame) {
-        return Ok(None);
+        return Ok(false);
     }
     let clip = if guide.visible_only {
         Clip::Panel
@@ -503,16 +503,16 @@ pub(super) fn select<T>(
         Clip::None
     };
     let mut ordinal = 0;
-    let selected = visit_runs(resolved.geometry.path(), tf, frame, map, clip, |run| {
+    visit_runs(resolved.geometry.path(), tf, frame, map, clip, |run| {
         let part = ordinal;
         ordinal += 1;
-        if part < guide.part {
-            return Ok(ControlFlow::Continue(()));
+        if part >= guide.part && visit(part, run)? {
+            return Ok(ControlFlow::Break(()));
         }
-        visit(part, run)
+        Ok(ControlFlow::Continue(()))
     })?;
-    if let Some(run) = selected {
-        return Ok(Some(run));
+    if ordinal > guide.part {
+        return Ok(true);
     }
     let stage = if guide.visible_only {
         "visible_only panel clipping"
@@ -541,6 +541,14 @@ enum Slot {
 }
 
 impl Index {
+    pub(in super::super) fn count(&self, visible: bool) -> usize {
+        if visible {
+            self.windows.as_ref().expect("panel index").count()
+        } else {
+            self.slots.len()
+        }
+    }
+
     pub(in super::super) fn resolve(&self, part: usize) -> Result<usize> {
         match self.slots.get(part) {
             Some(Slot::Pen(i)) => Ok(*i),

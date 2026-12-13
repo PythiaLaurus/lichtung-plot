@@ -30,6 +30,25 @@ impl PartialEq for Tracked {
 }
 impl Eq for Tracked {}
 
+impl Tracked {
+    fn observed(
+        &self,
+        mode: u8,
+        resource: &'static str,
+        decision: impl Fn(i64) -> i64,
+    ) -> Result<i64, TextPlanError> {
+        let result = self.value.rounded(mode, resource)?;
+        self.trace.observe(decision(result), |size| {
+            let metric = self
+                .slope
+                .multiply(&ExactRational::design(1, size, 1024)?)?
+                .add(&self.constant, resource)?;
+            Ok(decision(metric.rounded(mode, resource)?))
+        })?;
+        Ok(result)
+    }
+}
+
 impl ExactRational {
     pub const ZERO: Self = Self::Small(0, 1);
 
@@ -166,15 +185,7 @@ impl ExactRational {
 
     fn rounded(&self, mode: u8, resource: &'static str) -> Result<i64, TextPlanError> {
         if let Self::Tracked(value) = self {
-            let result = value.value.rounded(mode, resource)?;
-            value.trace.observe(result, |size| {
-                value
-                    .slope
-                    .multiply(&Self::design(1, size, 1024)?)?
-                    .add(&value.constant, resource)?
-                    .rounded(mode, resource)
-            })?;
-            return Ok(result);
+            return value.observed(mode, resource, std::convert::identity);
         }
         if let Self::Small(n, d) = self {
             let q = n.div_euclid(*d);
@@ -232,6 +243,24 @@ impl ExactRational {
             }
         }
         Ok(n)
+    }
+
+    // A prefix proposal or path pen can only affect line selection
+    // by crossing its assigned capacity. Certify that comparison, rather
+    // than visiting every intervening quantum of irrelevant ink motion.
+    fn compared(&self, limit: i64, mode: u8, resource: &'static str) -> Result<i64, TextPlanError> {
+        let Self::Tracked(value) = self else {
+            return self.rounded(mode, resource);
+        };
+        value.observed(mode, resource, |rounded| i64::from(rounded > limit))
+    }
+
+    pub(super) fn proposal_exceeds(&self, limit: i64) -> Result<bool, TextPlanError> {
+        Ok(self.compared(limit, 1, "proposal width")? > limit)
+    }
+
+    pub(super) fn path_advance(&self, limit: i64) -> Result<i64, TextPlanError> {
+        self.compared(limit, 2, "line logical advance")
     }
 
     pub fn floor_i64(&self, resource: &'static str) -> Result<i64, TextPlanError> {

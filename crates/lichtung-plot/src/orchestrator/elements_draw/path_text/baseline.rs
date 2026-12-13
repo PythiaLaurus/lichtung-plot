@@ -9,10 +9,7 @@ mod projected;
 
 use crate::coordinates::{space::curve::CurveMap, Affine2D};
 use projected::Source;
-use std::{
-    ops::{ControlFlow, Range},
-    rc::Rc,
-};
+use std::{ops::Range, rc::Rc};
 
 use super::{FrameContext, Transform2D};
 use crate::elements::{ArcSegment, PathCommand};
@@ -745,16 +742,21 @@ pub(super) fn project(
     resolved: &super::ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
 ) -> Result<Part> {
-    visit_parts(resolved, frame, |_, part| Ok(ControlFlow::Break(part)))
+    let mut selected = None;
+    visit_parts(resolved, frame, |_, part| {
+        selected = Some(part);
+        Ok(true)
+    })?;
+    Ok(selected.expect("starting part required"))
 }
 
-/// Walk only as far as the last consumed part, preserving ordinals before
-/// reversal and contour identity through domain and viewport splits.
-pub(super) fn visit_parts<T>(
+/// Require a real starting part, then stop on request or at route end.
+/// Preserve pre-reversal ordinals and original contour identity through cuts.
+pub(super) fn visit_parts(
     resolved: &super::ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
-    mut visit: impl FnMut(usize, Part) -> Result<ControlFlow<T>>,
-) -> Result<T> {
+    mut visit: impl FnMut(usize, Part) -> Result<bool>,
+) -> Result<()> {
     let guide = resolved.guide;
     let tf = &resolved.transform;
     let map = tf
@@ -765,13 +767,13 @@ pub(super) fn visit_parts<T>(
         source_contour: resolved.geometry.source_contour(contour),
         ..Default::default()
     };
-    if let Some(value) = breaks::select(resolved, frame, &map, |ordinal, run| {
+    if breaks::select(resolved, frame, &map, |ordinal, run| {
         let mut part = new_part(run.contour);
         part.closed = run.closed;
         run.visit(tf, frame, &map, |_, trace| trace.measure(&mut part))?;
         visit(ordinal, part.finish()?)
     })? {
-        return Ok(value);
+        return Ok(());
     }
     let all = resolved.geometry.path().commands();
     let map = Rc::new(map);
@@ -796,9 +798,12 @@ pub(super) fn visit_parts<T>(
                 .ok_or_else(|| Error::Render("cannot project pathtext coordinate".into()))
         };
         part.whole(commands, range.start, &map, &native)?;
-        if let ControlFlow::Break(value) = visit(ordinal, part.finish()?)? {
-            return Ok(value);
+        if visit(ordinal, part.finish()?)? {
+            return Ok(());
         }
+    }
+    if count > guide.part {
+        return Ok(());
     }
     Err(Error::Render(
         format!("missing pathtext part; {count} continuous parts").into(),

@@ -705,7 +705,7 @@ fn place(
     frame: &FrameContext<'_>,
 ) -> Result<Option<PlacedText>> {
     if resolved.guide.continue_parts {
-        return continue_parts(label, resolved, frame).map(Some);
+        return continue_parts(label, resolved, frame);
     }
     let part = baseline::project(resolved, frame)?;
     measure_on(label, resolved.guide, &part)?
@@ -763,8 +763,7 @@ fn continue_parts(
     label: Label<'_, '_>,
     resolved: &ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
-) -> Result<PlacedText> {
-    use std::ops::ControlFlow;
+) -> Result<Option<PlacedText>> {
     let guide = resolved.guide;
     let mut continuation = Continuation::new(label, guide)?;
     let mut parts = Vec::new();
@@ -774,11 +773,7 @@ fn continue_parts(
             .try_reserve(1)
             .map_err(|_| Error::Render("pathtext part allocation failed".into()))?;
         parts.push(part);
-        Ok(if done {
-            ControlFlow::Break(())
-        } else {
-            ControlFlow::Continue(())
-        })
+        Ok(done)
     })?;
     continuation.finish(|line, window, command| {
         let part = &parts[line.index];
@@ -839,12 +834,17 @@ impl<'a> Continuation<'a> {
             baseline::Window,
             &mut CommandPivot,
         ) -> Result<PathPlan>,
-    ) -> Result<PlacedText> {
-        let plan = self.flow.finish()?;
+    ) -> Result<Option<PlacedText>> {
+        let Some(plan) = self.flow.finish(self.next)? else {
+            return Ok(None);
+        };
         let mut paths = Vec::new();
-        crate::data::source::reserve_source(&mut paths, self.windows.len())?;
+        crate::data::source::reserve_source(&mut paths, plan.lines.len())?;
         let mut command = None;
-        for (index, (ordinal, contour, window)) in self.windows.into_iter().enumerate() {
+        // A smaller selected pen may finish before the last trialled part.
+        for (index, (ordinal, contour, window)) in
+            self.windows.into_iter().take(plan.lines.len()).enumerate()
+        {
             let context =
                 |e: Error| e.with_prefix(&format!("part {ordinal}, source contour {contour}"));
             let units =
@@ -858,10 +858,10 @@ impl<'a> Continuation<'a> {
             };
             paths.push(place(line, window, &mut command).map_err(context)?);
         }
-        Ok(PlacedText {
+        Ok(Some(PlacedText {
             placement: command.expect("one or more path lines").0,
             plan: plan.on_paths(paths),
-        })
+        }))
     }
 }
 
