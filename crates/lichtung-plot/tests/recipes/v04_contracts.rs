@@ -785,7 +785,7 @@ fn drawing_raster_frozen_host_axes_arrows_tiles_canvas_roles_and_edits() {
     use lichtung_plot::coordinates::{AxisRef, AxisSide, SecondaryAxis, Transform2D};
     use lichtung_plot::data::{DataRole, Date, DateValues};
     use lichtung_plot::elements::{
-        AngleUnit, CurveShape, Element, ElementEdit, ElementRole, Layer, Path2D, PixelData,
+        AngleUnit, ArcEnd, CurveShape, Element, ElementEdit, ElementRole, Layer, Path2D, PixelData,
     };
     use lichtung_plot::layout::Rect;
     use lichtung_plot::scales::{ColorChannel, SizeScale};
@@ -1040,6 +1040,18 @@ fn drawing_raster_frozen_host_axes_arrows_tiles_canvas_roles_and_edits() {
         tile_svg.contains("97 90") && tile_svg.contains("103 90"),
         "expected cubic Bézier arrowhead aligned to vertical tangent (97,90)/(103,90)"
     );
+    // Adding this sweep to its start loses precision before a reader can recover it.
+    let arc = Path2D::arc(
+        (0., 0.),
+        116.,
+        2_f64.powi(41),
+        ArcEnd::sweep(-90.0002),
+        AngleUnit::Degree,
+    )
+    .unwrap();
+    let tile_plot = tile_plot
+        .add_named(Element::path(arc.clone()), "arc")
+        .unwrap();
     let tile_toml = recipe_toml(&tile_plot.get_recipe().expect("tile recipe"));
     assert!(
         tile_toml.contains("kind = \"tile\"")
@@ -1048,10 +1060,17 @@ fn drawing_raster_frozen_host_axes_arrows_tiles_canvas_roles_and_edits() {
             && tile_toml.contains("space = \"data\""),
         "missing tile/curve recipe fields:\n{tile_toml}"
     );
-    let _ = read_toml(&tile_toml)
+    let RecipeFigure::Drawing(rebuilt) = read_toml(&tile_toml)
         .expect("read tile")
         .build()
-        .expect("rebuild tile/curve");
+        .expect("rebuild tile/curve")
+    else {
+        panic!("expected drawing")
+    };
+    let layer = rebuilt.element_ref("arc").unwrap();
+    let leaf = rebuilt.element_ref(ElementQuery::children(&layer)).unwrap();
+    let snapshot = rebuilt.read_element(&leaf).unwrap();
+    assert_eq!(snapshot.get_element().unwrap().get_path(), Some(&arc));
 
     // 6. Fill-rule-aware filled_area (same-winding concentric squares: EvenOdd subtracts hole, NonZero keeps outer)
     //    and SizeMode::Area rejects zero-area open path without reference_area.

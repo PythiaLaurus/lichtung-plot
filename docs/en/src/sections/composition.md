@@ -237,6 +237,13 @@ full recipe returns the actual `RecipeFigure` variant.
 `CompositionPlan` additionally retains an ordered sequence of actual
 placements over its own native or fixed base.
 
+For a Rust path label, a full recipe keeps the original `Path2D` or
+the independent layer's `x` and `y` selections (`PathTextCarrier::LayerXY`).
+Use `recipe.bindings()` to find the track inputs for `build_with`.
+The next render measures the new path, so a fractional station follows
+the new length. Full recipes reject live `ElementRef` guides. Style
+recipes do not support path labels.
+
 To make a declaration usable without a plotting program, create
 `measurements.csv` containing two columns `day,rain` with rows `1,2`
 and `3,5`, then save the following as `trend.toml` beside it:

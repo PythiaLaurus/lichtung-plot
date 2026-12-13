@@ -16,6 +16,8 @@ use crate::{
 
 use super::{layers::ordered, ProseStyle};
 
+const UNSUPPORTED_PATH_TEXT: &str = "pathtext is not supported in style recipes";
+
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 enum Step {
     Index(usize),
@@ -78,9 +80,7 @@ impl Leaves {
     fn capture(&mut self, step: Step, element: &Element) -> Result<()> {
         self.path.push(step);
         match &element.kind {
-            ElementKind::PathText { .. } => {
-                return Err(invalid("pathtext is not supported in style recipes"))
-            }
+            ElementKind::PathText { .. } => return Err(invalid(UNSUPPORTED_PATH_TEXT)),
             ElementKind::Text { text } => self.text(text)?,
             ElementKind::Group { children } => {
                 for (i, child) in children.iter().enumerate() {
@@ -102,6 +102,7 @@ impl Leaves {
                 .ok_or_else(|| invalid(format!("missing element {key}")))
         };
         match element.get("kind").and_then(Item::as_str) {
+            Some(super::super::path_text::KIND) => return Err(invalid(UNSUPPORTED_PATH_TEXT)),
             Some("text") => self.text(&Text::decode(required("text")?, None)?)?,
             Some("group") => {
                 for (i, child) in array_items(required("children")?)?.enumerate() {
