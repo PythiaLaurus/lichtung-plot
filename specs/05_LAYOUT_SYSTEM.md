@@ -332,9 +332,10 @@ or shaping cluster with the affected display span.
 
 `Text::measure()` uses Publication's TextPanel body role. `measure_with` takes
 a base role and optional `TextBounds`; intersect each maximum with the authored
-one. Both use the same font service, line planner and fit program. Uniform
-group fitting, group visibility reductions, distinct abbreviation, automatic
-tick angles and projected directions require an actual owner context.
+one. `Text::outline()` and `outline_with` use the same roles, constraints,
+font admission, line planner and fit program. Uniform group fitting, group
+visibility reductions, distinct abbreviation, automatic tick angles and
+projected directions require an actual owner context.
 
 `TextMetrics` reports the selected block size and line count, first and last
 baselines, logical and optional ink rectangles, and per-line `TextLineMetrics`
@@ -370,6 +371,14 @@ For unsupported effects a conservative viewport may reserve space, but a
 metrics query that cannot establish ink must diagnose uncertainty. Preserve,
 outline and raster capability failures belong to the requesting device.
 Publication and metric readback never reopen the asset or re-enter text layout.
+
+Both standalone and placed outline queries use the selected image viewport
+and pen transform, independently of the ink proof. A vector outline can
+therefore be available even when the metrics query reports unknown ink.
+Apply the asset's own `viewBox` mapping within its frozen source size, then
+scale each axis to fill the quantized formula viewport. The viewport clips
+the image even for standalone outlines. See `02_RENDERING_CONTRACT.md` for
+the supported geometry and fragment diagnostics.
 
 #### Local LaTeX Producer
 
@@ -516,6 +525,13 @@ or whitespace-only lines still have logical metrics even without ink.
 
 ### Placed Text Outlines
 
+Python `out.text_outline(target, *, panel=None, space="page", cancel=None)`
+accepts the same `TextTarget` or `ElementRef` and optional `PanelPath` as
+`out.text_metrics`. It returns an independent `elements.Path2D`.
+Use `space="page"` for a clip on the original page or
+`space="local"` to reuse the placed shape, for example
+`PointShape.path(out.text_outline(TextTarget.title(), space="local"))`.
+
 `Output::text_outline(target)` and `Output::text_outline_in(&panel, target)`
 extract the clipped, unioned solid vector outline of one resolved native text
 target as a reusable `Path2D` (`FillRule::NonZero`). `text_outline_with`,
@@ -539,6 +555,26 @@ cancellation:
   return their repaintable geometry. Missing, ambiguous, stale or flat-output
   targets and unsupported `FormulaBox` fragments return explicit errors while
   leaving the frozen `Output` reusable.
+
+### Standalone Text Outlines
+
+Python `label.outline(*, style=None, bounds=None, cancel=None)` returns an
+`elements.Path2D` using the same base role and constraints as `label.measure`.
+Both outline methods take a per-call `CancelToken` and can be retried.
+
+`Text::outline()` and `outline_with` prepare and lay out the text once,
+seal the selected fonts and extract a unioned `Path2D` (`FillRule::NonZero`)
+from those frozen lines. `outline_with_operation` and
+`outline_with_options_with_operation` accept cancellation options.
+
+As in `OutlineSpace::Local`, the origin is the first line's pen start, even
+for an empty line. Subtract that pen's x and baseline from the aligned
+block coordinates of `TextMetrics`; CSS pixels run right and down. Preserve
+negative bearings, alignment and line spacing. Rotation, anchors, placement
+offsets and paint clips (including `TextOverflow::clip()`) apply only on
+placement. Transparent paint retains geometry; hidden, whitespace-only and
+`\phantom` text yield an empty path. Errors and cancellation leave the
+declaration reusable.
 
 ### Native Path Ink
 
@@ -574,6 +610,23 @@ power coefficient does not justify reducing the curve's degree, and
 the projection tolerance above is not a fill tolerance.
 
 ### Rigid Path Labels
+
+Python `plot.pathtext(path, text, *, name=..., ...)` returns the same plot.
+Supply an `elements.Path2D` or live `elements.ElementRef` (including a selected
+group or record), or use an [independent track](09_DATA_ADAPTERS.md#forwarding-errors-and-verification-ownership).
+`Element.pathtext(path, text, ...)` builds the corresponding native element;
+the explicit carrier `"layer_xy"` selects the enclosing layer's X and Y.
+Supply a string or a complete `Text`, including its `TextLayout` for fitting
+and overflow. Use `align="start" | "center" | "end"` and `at` in CSS pixels
+or as `text.PathFraction(value)`. Other guide keywords use the native field
+names below; `transform` sets the element frame.
+
+`name` on the plot method names the added layer. Read its
+`ElementRole.PATH_TEXT` child with `read_element`. The returned `Element`
+retains the native declaration; `get_path_text()` gives a read-only
+`elements.PathText` with the actual carrier, original text, transform and
+guide settings, including the station type and optional tuple of line parts.
+Other elements return `None`.
 
 Rust `Plot::pathtext(carrier, text)?` adds a native `ElementRole::PathText`
 leaf. `Element::pathtext(carrier, text)` builds an `elements::PathText`
@@ -958,6 +1011,27 @@ Invert this length to place each unit; never interpolate the parameter by
 the distance fraction. Numerical length and inversion target 1e-7 CSS px
 per regular piece before canonical placement rounding.
 
+For a required midpoint tangent, the inverse-length target is not a
+neighbourhood of a vertex. A station resolved strictly inside an edge
+uses that edge's direction, however close the join. Account for pen
+arithmetic, reflection, lap reduction and the uncertainty of lengths
+actually used to locate the station relative to the join. When the
+station is at a join or cannot be separated from it, compare the two
+limiting unit directions there. Different directions make the tangent
+unavailable; a smooth join must not fail because the curve has turned
+between an interior sample and the join.
+
+Use the same edge selection for the reading start, midpoint frames and
+Clip ports. A centred pixel anchor gives the pen midpoint directly.
+Retain the sign of any resolvable displacement from a join through
+reflection and lap reduction, even when the rounded distance equals the
+join. A whole-turn allowance applies to travel width, not cut position.
+
+An exactly representable native line length incurs no measurement
+uncertainty, regardless of direction. At a join of native affine lines,
+require collinearity and the same direction before normalization.
+Artificial subdivisions of a smooth curve are not new line commands.
+
 For parametrically projected segments, propagate interval Taylor
 coefficients of page velocity `v` through order four. Require the velocity
 box to exclude zero and `|v|³ + d cross(v,v') > 0` throughout a panel,
@@ -1282,7 +1356,8 @@ ink, including overhang, shifts, rules and inline graphics, even for a
 unit whose occupied interval has collapsed. Cuts can pass through a
 single glyph. Never bridge a break or move overflow to another pass.
 
-Choose the interval `[s0,s1]` and upright direction once. For pen interval
+Choose the interval `[s0,s1]` and upright direction once. In the default
+rigid mode, for pen interval
 `[a,b]` use stations `[s0+a,s0+b]`, or `[s1-b,s1-a]` when flipped. Place
 the pen midpoint on `Q` at that interval's middle and rotate all associated
 glyphs, box rules, shifts and image viewports together by the local reading
@@ -1318,6 +1393,26 @@ the entire piece. On parametric projections, use cubic Hermite edges of
 component's error by `h⁴ sup |E''''| / 384`, testing the combined norm.
 Fail after 24 subdivision levels if the bound cannot be established.
 
+Rust `PathText::bend(true)` sets `PathTextGuide.bend` (default `false`).
+Use the selected line's actual quantized pen, including shifts and bearings.
+For top-down pen coordinates `(x,y)`, take `s=s0+x` or, when flipped,
+`s=s1-x`. Map every glyph contour, counter and rule once to
+`Q(s) + y*(-ty,tx)`, where `(tx,ty)` is the **reading** tangent. Retain
+the original shaped units, visual paint order, colors and logical reading.
+This applies even to a single cluster. A straight guide keeps its exact
+affine placement. On circle-preserving arcs use the signed curvature of
+the offset guide. Continue across smooth seams and extend overhanging ink
+along the tangent at an open end. Split contours at curvature changes,
+including the closing edge. Use cubic Hermite interpolation with actual
+endpoint derivatives and a fourth-derivative error bound of 1e-7 CSS px.
+
+Reject unsupported primitives or projections, interior corners, ink reaching
+the center of curvature, external graphics and terminal overflow cuts.
+Ordinary visual clips apply to the frozen fills. Rendering, picking, page
+ink, collision bounds, outline extraction and replay share those fills.
+Selectable SVG rejects continuously bent outlines at publication; the same
+output supports outlined SVG and PNG. Recipe capture rejects `bend=true`.
+
 `TextLineMetrics::path()` returns `text::PathTextMetrics` for a placed path
 line. `TextMetrics::path()` is a shorthand only for exactly one line;
 otherwise it returns `None`. Lines follow logical text order regardless
@@ -1326,10 +1421,18 @@ length, closure, unwrapped interval, actual page samples of `Q` (start,
 middle, end), middle travel tangent and reading flip. Samples do not
 define a polyline. `units()` gives `text::PathTextUnit` values in
 visual pen order: advance, increasing travel interval, reading tangent and
-actual rigid `page_baseline()` segment. `TextLineMetrics::page_baseline()`
-is absent when the line needs multiple transforms. Local line metrics stay
-in the selected line frame. Page logical bounds enclose the transformed
-unit boxes; pre-clip ink and visible bounds use the actual placed marks.
+`page_baseline()` endpoints. For continuously bent text these endpoints
+lie on Q, and page logical bounds enclose the mapped line box. Otherwise
+each unit has a rigid baseline segment and a transformed logical box.
+`TextLineMetrics::page_baseline()` is absent when the line cannot use a
+single rigid frame. Local line metrics stay in the selected line frame.
+Pre-clip ink and visible bounds use the actual placed marks.
+
+Python `Output.text_metrics(reference)` exposes the same frozen values as
+read-only properties. `TextMetrics.path` and `TextLineMetrics.path` return
+`text.PathTextMetrics` or `None` under the same single-line and placement
+rules. Its `units` is a tuple of `text.PathTextUnit`; samples, intervals,
+tangents and pen endpoints are tuples too.
 
 ### Path Label Stroke Gaps
 

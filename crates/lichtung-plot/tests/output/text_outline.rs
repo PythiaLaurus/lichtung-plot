@@ -4,9 +4,12 @@ use lichtung_plot::coordinates::{DataClip, Transform2D};
 use lichtung_plot::elements::{Path2D, PathCommand};
 use lichtung_plot::layout::{Anchor, Rect};
 use lichtung_plot::style::FillRule;
-use lichtung_plot::text::{OutlineSpace, PathAlign, PathStation};
+use lichtung_plot::text::{
+    OutlineSpace, PathAlign, PathStation, TextAlignment, TextAnchor, TextLayout, TextOffset,
+    TextOffsetFrame, TextRotation,
+};
 use lichtung_plot::{
-    Color, Element, FormulaBox, Plot, Result, Text, TextRun, TextRunStyle, TextTarget,
+    Color, Element, FormulaBox, Plot, Result, Text, TextRun, TextRunStyle, TextTarget, Theme,
 };
 
 const PNG_1X1: &[u8] = &[
@@ -192,17 +195,34 @@ fn transparent_overlap_and_curved_clip_produce_reusable_seamfree_outline() -> Re
 }
 
 #[test]
-fn raster_formula_box_reports_fragment_and_keeps_output_reusable() -> Result<()> {
+fn mixed_formula_reports_the_bitmap_and_keeps_the_vector_target_reusable() -> Result<()> {
     let tf = Transform2D::figure_px();
+    let vector = ImageAsset::from_svg_bytes(
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="12" viewBox="-2 1 20 12">
+        <defs><path id="ring" fill-rule="evenodd" d="M0 0H20V12H0Z M5 3H15V9H5Z"/>
+        <clipPath id="window"><rect x="2" width="16" height="12"/></clipPath></defs>
+        <g transform="translate(-2 1)" clip-path="url(#window)">
+          <use href="#ring"/><path d="M10 0V12" stroke="transparent" stroke-width="2"/>
+        </g></svg>"##,
+    )?;
+    let symbol = TextRun::formula(FormulaBox::with_metrics(
+        vector,
+        60.,
+        40.,
+        8.,
+        Rect::new(0., -40., 60., 48.)?,
+    )?)
+    .alt_text("symbol");
     let raster = ImageAsset::from_png_bytes(PNG_1X1)?;
     let formula = FormulaBox::with_metrics(raster, 16., 10., 2., Rect::new(0., -10., 16., 12.)?)?;
     let runs = Text::runs(vec![
         TextRun::from("x = "),
+        symbol.clone(),
         TextRun::formula(formula).alt_text("bitmap"),
     ]);
     let plot = Plot::drawing()
         .size(240, 160)
-        .title("Keep")
+        .title(Text::runs(vec![symbol]))
         .add_named(Element::text(runs).at((20., 90.), tf)?, "formula")?;
     let out = plot.render()?;
     let msg = out
@@ -213,14 +233,58 @@ fn raster_formula_box_reports_fragment_and_keeps_output_reusable() -> Result<()>
         [
             "FormulaBox",
             "raster PNG",
-            "fragment 2",
-            "bytes 4..7",
+            "fragment 3",
+            "bytes 7..10",
             "bitmap"
         ]
         .iter()
         .all(|s| msg.contains(s)),
         "unexpected diagnostic: {msg}"
     );
-    assert!(!out.text_outline(TextTarget::title())?.is_empty());
+    let path = out
+        .text_outline_with(TextTarget::title(), OutlineSpace::Local)?
+        .to_kurbo();
+    // Clipped edge, ring, hole, transparent stroke and stroke/ring overlap.
+    for (x, y, expected) in [
+        (3., -16., 0),
+        (9., -16., 1),
+        (21., -16., 0),
+        (30., -16., 1),
+        (30., -36., 1),
+    ] {
+        assert_eq!(path.winding(Point::new(x, y)), expected, "at {x}, {y}");
+    }
+    Ok(())
+}
+
+#[test]
+fn standalone_outline_uses_the_first_pen_even_when_the_first_line_is_empty() -> Result<()> {
+    let layout = TextLayout::default()
+        .alignment(TextAlignment::Center)
+        .rotation(TextRotation::degrees(35.)?)
+        .anchor(TextAnchor::bottom_right())
+        .offset(TextOffset::new(40., -20., TextOffsetFrame::Screen)?);
+    let shifted = TextRunStyle::default()
+        .offset(-8., 0.)?
+        .color(Color::rgba(0, 0, 0, 0.)?);
+    let label = Text::runs(vec![
+        TextRun::from("\n"),
+        TextRun::from("H").style(shifted),
+        TextRun::Math(r"\frac{a}{b}".into()),
+    ])
+    .layout(layout);
+
+    let standalone = label.outline()?;
+    let theme = Theme::publication();
+    let body = theme.typography().get_composition().get_body();
+    let plot = Plot::drawing().size(360, 260).add_named(
+        Element::text(label.style(body.clone())).at((180., 130.), Transform2D::figure_px())?,
+        "placed",
+    )?;
+    let placed = plot
+        .render()?
+        .text_outline_with(&plot.element_ref("placed")?, OutlineSpace::Local)?;
+    assert!(!standalone.is_empty());
+    assert_eq!(standalone, placed);
     Ok(())
 }

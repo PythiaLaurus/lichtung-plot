@@ -114,7 +114,7 @@ impl Run {
                 };
                 path.move_to((x, y));
             } else {
-                path.move_to(part.sample(a, false, false)?.0);
+                path.move_to(part.sample(a, false, None)?.0);
             }
         }
         let first = self.pieces.partition_point(|p| p.stations.end <= a);
@@ -135,7 +135,7 @@ impl Run {
                 if piece.knots.is_empty() {
                     // Axial lines can be linear in CSS distance but highly
                     // nonlinear in source t. Use the actual baseline point.
-                    path.line_to(part.sample(hi, false, false)?.0);
+                    path.line_to(part.sample(hi, false, None)?.0);
                     continue;
                 }
                 let start = if lo <= piece.stations.start {

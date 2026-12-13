@@ -7,7 +7,7 @@ use crate::errors::OperationPhase;
 use crate::font::canonical::PreparedFontEnvironment;
 use crate::layout::{
     fit, kernel,
-    text::{inline::Prose, PhysicalTextAlignment, ResolvedTextContent},
+    text::{inline::Prose, PhysicalTextAlignment, ResolvedTextContent, ResolvedTextPlan},
     Rect,
 };
 use crate::operation::{self, OperationOptions};
@@ -54,13 +54,14 @@ impl TextLineMetrics {
     }
 }
 
-/// A rigid cluster, connected group or inline object in visual pen order.
+/// A cluster, connected group or inline object in visual pen order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PathTextUnit {
     pub(crate) pen: (f64, f64),
     pub(crate) interval: (f64, f64),
     pub(crate) middle: (f64, f64),
     pub(crate) direction: (f64, f64),
+    pub(crate) bent_endpoints: Option<[(f64, f64); 2]>,
 }
 
 impl PathTextUnit {
@@ -81,10 +82,14 @@ impl PathTextUnit {
         self.direction
     }
 
-    /// Actual pen segment in page CSS pixels, from leading to trailing edge.
+    /// Actual pen endpoints in page CSS pixels, from leading to trailing edge.
+    /// For continuously bent text the baseline between them follows the guide.
     /// Its midpoint follows the full advance, even beyond a clipped guide
     /// end, where the pen frame continues along the endpoint tangent.
     pub fn page_baseline(&self) -> [(f64, f64); 2] {
+        if let Some(endpoints) = self.bent_endpoints {
+            return endpoints;
+        }
         let (x, y) = self.middle;
         let (tx, ty) = self.direction;
         [-0.5, 0.5].map(|f| (x + f * self.advance() * tx, y + f * self.advance() * ty))
@@ -139,6 +144,12 @@ impl PathTextMetrics {
         for unit in &mut self.units {
             unit.middle.0 += dx;
             unit.middle.1 += dy;
+            if let Some(endpoints) = &mut unit.bent_endpoints {
+                for (x, y) in endpoints {
+                    *x += dx;
+                    *y += dy;
+                }
+            }
         }
         for (x, y) in &mut self.samples {
             *x += dx;
@@ -149,7 +160,7 @@ impl PathTextMetrics {
         self
     }
 
-    /// Rigid units in visual pen order, including whitespace. Their station
+    /// Shaped units in visual pen order, including whitespace. Their station
     /// intervals run from last to first when upright reading flips the label.
     /// A mapped empty line has no units and occupies just its anchor station.
     pub fn units(&self) -> &[PathTextUnit] {
@@ -453,6 +464,18 @@ impl Text {
         bounds: Option<TextBounds>,
         options: &OperationOptions,
     ) -> Result<TextMetrics> {
+        self.with_local_plan(role, bounds, options, |plan, _| {
+            TextMetrics::from_content(plan)
+        })
+    }
+
+    pub(super) fn with_local_plan<T>(
+        &self,
+        role: Option<&TextTheme>,
+        bounds: Option<TextBounds>,
+        options: &OperationOptions,
+        read: impl FnOnce(&ResolvedTextPlan, &TextService) -> Result<T>,
+    ) -> Result<T> {
         operation::run(options, || {
             let theme = Theme::publication().resolve()?;
             let role = role.unwrap_or_else(|| theme.typography.get_composition().get_body());
@@ -486,7 +509,7 @@ impl Text {
                 &fit::ROOT_SCOPE,
             ))
             .map_err(fit::PlanError::into_error)?;
-            let result = TextMetrics::from_content(&plan)?;
+            let result = read(&plan, &service)?;
             operation::checkpoint()?;
             Ok(result)
         })

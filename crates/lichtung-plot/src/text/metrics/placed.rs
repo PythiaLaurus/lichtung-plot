@@ -242,7 +242,18 @@ fn place_logical(
             local.logical.height(),
         )
     };
-    if let Some(path) = path.filter(|p| !p.rigid) {
+    if let Some(bounds) = path.and_then(|p| p.bent_logical) {
+        let pivot = text.center.value();
+        include(
+            page,
+            Rect::new(
+                pivot.x + bounds.x0,
+                pivot.y + bounds.y0,
+                bounds.width(),
+                bounds.height(),
+            )?,
+        );
+    } else if let Some(path) = path.filter(|p| !p.rigid) {
         for (i, unit) in path.metrics.units.iter().enumerate() {
             let rect = logical(unit.pen.0, unit.advance())?;
             include(page, project(rect, text.transform(Some((index, i))))?);
@@ -304,8 +315,8 @@ impl PageInk<'_> {
                         },
                     )?;
                 }
-                RuleGeometry::Decoration { line, index } => {
-                    let band = &text.text.paths[line].decorations[index];
+                RuleGeometry::PathFill { line, index } => {
+                    let band = &text.text.paths[line].fills[index];
                     if let Some(b) = band.extensions {
                         let pivot = text.center.value();
                         include(

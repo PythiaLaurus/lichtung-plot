@@ -1,30 +1,34 @@
-//! Single-pass frozen entity outline extraction for native placed text.
+//! Single-pass frozen entity outline extraction for native placed and standalone text.
+
+mod formula;
 
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::ops::Range;
 use std::sync::Arc;
 
 use kurbo::{BezPath, PathEl, Point, Shape as _, Vec2};
 
+use super::{TextBounds, TextService};
 use crate::data::source::reserve_source;
 use crate::elements::drawn_store::ScopeKind;
 use crate::elements::Path2D;
-use crate::font::canonical::{FaceIdentity, FrozenFontRegistry};
-use crate::layout::text::{PlannedGlyph, ShapedTextRun, TextLinePlan, TextSourceSpan};
+use crate::errors::OperationPhase;
+use crate::font::canonical::{FaceIdentity, FrozenFontRegistry, SealedTextVerifier};
+use crate::layout::text::{PlannedGlyph, ResolvedTextPlan, ShapedTextRun, TextLinePlan};
 use crate::layout::Rect;
-use crate::operation;
+use crate::operation::{self, OperationOptions};
 use crate::render::backend::validate_clip_region;
 use crate::render::coordinates::{CanonicalBox, CanonicalPoint};
 use crate::render::ink::geometry::ClipPath;
 use crate::render::primitives::{
-    outline_design_glyph, validate_design_glyph, CanonicalImage, CanonicalPlannedText,
-    CanonicalRule, CanonicalTextLine, CanonicalTextPayload, DesignGlyph, RuleGeometry, Unit,
+    outline_design_glyph, validate_design_glyph, CanonicalPlannedText, CanonicalRule,
+    CanonicalTextLine, CanonicalTextPayload, DesignGlyph, RuleGeometry, Unit,
 };
 use crate::render::region::{union_clipped_regions, RegionComponent, RegionTarget};
 use crate::scene::RenderedScene;
 use crate::style::FillRule;
-use crate::{Error, Result};
+use crate::theme::TextTheme;
+use crate::{Error, Result, Text};
 
 /// Coordinate space for extracted frozen text outlines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -38,6 +42,58 @@ pub enum OutlineSpace {
     Local,
 }
 
+impl Text {
+    /// Extract the solid vector outline using Publication's TextPanel body role and
+    /// local instructions, in pre-placement local CSS coordinates anchored at the
+    /// first line's pen origin `(0, 0)` (`+x` right, `+y` down).
+    pub fn outline(&self) -> Result<Path2D> {
+        self.outline_with_operation(&OperationOptions::default())
+    }
+
+    /// Extract the standalone outline with cooperative cancellation and the default role.
+    pub fn outline_with_operation(&self, options: &OperationOptions) -> Result<Path2D> {
+        self.with_local_plan(None, None, options, standalone_outline)
+    }
+
+    /// Extract the standalone outline with a base role and optional additional local
+    /// maxima. A block style replaces the role; each supplied maximum intersects the
+    /// authored maximum. Use `None` for no additional constraints.
+    pub fn outline_with(
+        &self,
+        role: &TextTheme,
+        bounds: impl Into<Option<TextBounds>>,
+    ) -> Result<Path2D> {
+        self.outline_with_options_with_operation(role, bounds, &OperationOptions::default())
+    }
+
+    /// Like [`Self::outline_with`], with cooperative cancellation for this operation.
+    pub fn outline_with_options_with_operation(
+        &self,
+        role: &TextTheme,
+        bounds: impl Into<Option<TextBounds>>,
+        options: &OperationOptions,
+    ) -> Result<Path2D> {
+        self.with_local_plan(Some(role), bounds.into(), options, standalone_outline)
+    }
+}
+
+fn standalone_outline(plan: &ResolvedTextPlan, service: &TextService) -> Result<Path2D> {
+    if plan.lines.is_empty() {
+        return Ok(Path2D::new());
+    }
+    operation::phase(OperationPhase::Freeze)?;
+    let environment = service.prepared_font_environment()?;
+    environment.operation()?.seal_fonts()?;
+    let verifier = SealedTextVerifier::new(environment);
+    verifier.validate_measured(plan)?;
+    let fonts = verifier.retain_fonts()?;
+    let text = CanonicalTextPayload::standalone(plan)?;
+    operation::phase(OperationPhase::Write)?;
+    let images = formula::prepare(&text)?;
+    let transform = SpaceTransform::from_command(&text, (0., 0.), OutlineSpace::Local)?;
+    extract_frozen(&text, Some(fonts), images, transform, None)
+}
+
 pub(crate) fn extract_outline(
     command: &CanonicalPlannedText,
     scene: &RenderedScene,
@@ -46,21 +102,38 @@ pub(crate) fn extract_outline(
     space: OutlineSpace,
 ) -> Result<Path2D> {
     let text = &command.0;
-    check_formula_boxes(text)?;
+    let images = formula::prepare(text)?;
     if text.lines.is_empty() || text.suppressed {
         return Ok(Path2D::new());
     }
-    let Some((hard_rect, cull_rect, ancestor_clips)) = collect_clips(text, scene, scopes)? else {
+    let Some(clips) = collect_clips(text, scene, scopes)? else {
         return Ok(Path2D::new());
     };
     let transform = SpaceTransform::from_command(text, origin, space)?;
+    let fonts = command
+        .retained_fonts()
+        .cloned()
+        .or_else(|| scene.native_frozen_fonts());
+    extract_frozen(text, fonts, images, transform, Some(clips))
+}
+
+fn extract_frozen(
+    text: &CanonicalTextPayload,
+    fonts: Option<Arc<FrozenFontRegistry>>,
+    images: formula::Outlines,
+    transform: SpaceTransform,
+    clips: Option<(Rect, Rect, Vec<ClipPath>)>,
+) -> Result<Path2D> {
+    let (hard_rect, cull_rect, ancestor_clips) = match clips {
+        Some((hard, cull, paths)) => (Some(hard), Some(cull), paths),
+        None => (None, None, Vec::new()),
+    };
     let mut extractor = OutlineExtractor {
-        command,
-        scene,
-        hard_rect,
+        text,
         cull_rect,
         assembly: OutlineAssembly::new(transform, hard_rect, &ancestor_clips)?,
-        fonts: None,
+        fonts,
+        images,
         glyph_cache: HashMap::new(),
     };
     for (line_index, (line, placed)) in text.text.lines.iter().zip(&text.lines).enumerate() {
@@ -68,70 +141,6 @@ pub(crate) fn extract_outline(
         extractor.append_line(line_index, line, placed)?;
     }
     extractor.assembly.finish()
-}
-
-fn check_formula_boxes(text: &CanonicalTextPayload) -> Result<()> {
-    for (line_index, (line, placed)) in text.text.lines.iter().zip(&text.lines).enumerate() {
-        operation::check()?;
-        let Some(&image_index) = placed.image_order.first() else {
-            continue;
-        };
-        let image = &placed.images[image_index];
-        let preceding_runs = placed
-            .runs
-            .iter()
-            .filter(|run| run.reading_key(line) < image.reading)
-            .count();
-        let span = line
-            .objects
-            .iter()
-            .find(|obj| obj.span.start_byte == image.reading.0)
-            .map(|obj| obj.span);
-        return Err(formula_box_error(
-            line_index,
-            preceding_runs + 1,
-            span,
-            image,
-        ));
-    }
-    Ok(())
-}
-
-fn formula_box_error(
-    line_index: usize,
-    reading_fragment: usize,
-    span: Option<TextSourceSpan>,
-    image: &CanonicalImage,
-) -> Error {
-    let line = line_index + 1;
-    let asset = image.graphic.content.asset();
-    let mut location = format!("line {line}");
-    if let Some(span) = span {
-        let _ = write!(location, ", bytes {}..{}", span.start_byte, span.end_byte);
-    }
-    let _ = write!(location, ", fragment {reading_fragment}");
-    let mut detail = String::new();
-    if let Some(alt) = image.graphic.declaration.get_alt_text() {
-        let _ = write!(detail, " (alt {alt:?})");
-    }
-    if let Some(path) = asset.source_path() {
-        let _ = write!(detail, " (source {:?})", path.display());
-    }
-    if asset.is_raster() {
-        Error::Render(
-            format!(
-                "cannot extract vector text outline for raster PNG FormulaBox at {location}{detail}: raster image has no vector geometry; replace with a vector source"
-            )
-            .into(),
-        )
-    } else {
-        Error::Render(
-            format!(
-                "cannot extract vector text outline for SVG FormulaBox at {location}{detail}: vector FormulaBox outline extraction is not yet supported"
-            )
-            .into(),
-        )
-    }
 }
 
 fn collect_clips(
@@ -187,12 +196,11 @@ struct CachedGlyph {
 }
 
 struct OutlineExtractor<'a> {
-    command: &'a CanonicalPlannedText,
-    scene: &'a RenderedScene,
-    hard_rect: Rect,
-    cull_rect: Rect,
+    text: &'a CanonicalTextPayload,
+    cull_rect: Option<Rect>,
     assembly: OutlineAssembly,
     fonts: Option<Arc<FrozenFontRegistry>>,
+    images: formula::Outlines,
     glyph_cache: HashMap<(FaceIdentity, u16), CachedGlyph>,
 }
 
@@ -203,20 +211,16 @@ impl OutlineExtractor<'_> {
         line: &TextLinePlan,
         placed: &CanonicalTextLine,
     ) -> Result<()> {
-        let text = &self.command.0;
+        let text = self.text;
         let (line_cull, line_travel_idx) = if let Some(travel) = text.travel_clip(line_index) {
             let Some(bounds) = control_rect(&travel)? else {
                 return Ok(());
             };
-            let Some(next_cull) = self
-                .cull_rect
-                .intersection(bounds)
-                .filter(|r| r.width() > 0. && r.height() > 0.)
-            else {
+            let Some(next_cull) = intersect_cull(self.cull_rect, bounds) else {
                 return Ok(());
             };
             let idx = self.assembly.push_clip_path(&travel, FillRule::NonZero)?;
-            (next_cull, Some(idx))
+            (Some(next_cull), Some(idx))
         } else {
             (self.cull_rect, None)
         };
@@ -231,7 +235,41 @@ impl OutlineExtractor<'_> {
         unit_states.resize(unit_count, UnitClipState::Unresolved);
 
         self.append_runs(line, placed, &mut unit_states, line_cull, line_travel_idx)?;
-        self.append_rules(placed, &mut unit_states, line_cull, line_travel_idx)
+        self.append_rules(placed, &mut unit_states, line_cull, line_travel_idx)?;
+        for image in &placed.images {
+            operation::check()?;
+            let clip = resolve_unit_clip(text, image.unit, &mut unit_states, &mut self.assembly)?;
+            let Some((cull, index)) = intersect_unit_cull(line_cull, clip) else {
+                continue;
+            };
+            let local = &self.images[&Arc::as_ptr(&image.graphic)];
+            let offset = Vec2::new(image.viewport.x.value(), image.viewport.y.value());
+            let transform = text.transform(image.unit);
+            let Some(bounds) = control_bbox(local)? else {
+                continue;
+            };
+            let bbox = transform.transform_rect_bbox(bounds + offset);
+            if !bbox.is_finite() {
+                return Err(Error::Render("non-finite placed FormulaBox bounds".into()));
+            }
+            if !rects_overlap_interior(bbox, cull) {
+                continue;
+            }
+            let space = self.assembly.transform;
+            let path = match (space, image.unit) {
+                (
+                    SpaceTransform::Local {
+                        unrotated_origin: Some(pen),
+                        ..
+                    },
+                    None,
+                ) => map_bez_path(local, |p| check_finite_point(p + (offset - pen.to_vec2())))?,
+                _ => map_bez_path(local, |p| space.map_point(transform * (p + offset)))?,
+            };
+            self.assembly
+                .push_target(path, line_travel_idx, index, bbox)?;
+        }
+        Ok(())
     }
 
     fn append_runs(
@@ -239,10 +277,10 @@ impl OutlineExtractor<'_> {
         line: &TextLinePlan,
         placed: &CanonicalTextLine,
         unit_states: &mut [UnitClipState],
-        line_cull: Rect,
+        line_cull: Option<Rect>,
         line_travel_idx: Option<usize>,
     ) -> Result<()> {
-        let text = &self.command.0;
+        let text = self.text;
         for placed_run in &placed.runs {
             operation::check()?;
             let unit_clip =
@@ -276,7 +314,6 @@ impl OutlineExtractor<'_> {
                 if !rects_overlap_interior(base_bbox, unit_cull) {
                     continue;
                 }
-                let needs_hard = !rect_strictly_inside(base_bbox, self.hard_rect);
                 let design_path = &self.glyph_cache[&key].design.path;
                 let placed_path = self.assembly.transform.map_glyph(
                     design_path,
@@ -289,7 +326,7 @@ impl OutlineExtractor<'_> {
                     placed_path,
                     line_travel_idx,
                     unit_clip_idx,
-                    needs_hard,
+                    base_bbox,
                 )?;
             }
         }
@@ -300,10 +337,10 @@ impl OutlineExtractor<'_> {
         &mut self,
         placed: &CanonicalTextLine,
         unit_states: &mut [UnitClipState],
-        line_cull: Rect,
+        line_cull: Option<Rect>,
         line_travel_idx: Option<usize>,
     ) -> Result<()> {
-        let text = &self.command.0;
+        let text = self.text;
         for rule in &placed.rules {
             operation::check()?;
             let unit_clip = resolve_unit_clip(text, rule.unit(), unit_states, &mut self.assembly)?;
@@ -315,9 +352,8 @@ impl OutlineExtractor<'_> {
             else {
                 continue;
             };
-            let needs_hard = !rect_strictly_inside(base_bbox, self.hard_rect);
             self.assembly
-                .push_target(path, line_travel_idx, unit_clip_idx, needs_hard)?;
+                .push_target(path, line_travel_idx, unit_clip_idx, base_bbox)?;
         }
         Ok(())
     }
@@ -329,16 +365,10 @@ impl OutlineExtractor<'_> {
     ) -> Result<(Option<kurbo::Rect>, (FaceIdentity, u16))> {
         let key = (glyph.face, glyph.glyph_id);
         if !self.glyph_cache.contains_key(&key) {
-            if self.fonts.is_none() {
-                let found = self
-                    .command
-                    .retained_fonts()
-                    .cloned()
-                    .or_else(|| self.scene.native_frozen_fonts())
-                    .ok_or_else(|| Error::Render("missing frozen fonts for text outline".into()))?;
-                self.fonts = Some(found);
-            }
-            let fonts = self.fonts.as_deref().expect("resolved frozen fonts");
+            let fonts = self
+                .fonts
+                .as_deref()
+                .ok_or_else(|| Error::Render("missing frozen fonts for text outline".into()))?;
             let design = outline_design_glyph(fonts, run, glyph)?;
             let design_bbox = control_bbox(&design.path)?;
             self.glyph_cache
@@ -396,14 +426,22 @@ fn resolve_unit_clip(
     Ok(resolved)
 }
 
-fn intersect_unit_cull(line_cull: Rect, state: UnitClipState) -> Option<(Rect, Option<usize>)> {
+// A standalone outline has no viewport. None here means unbounded, never empty.
+fn intersect_cull(cull: Option<Rect>, bounds: Rect) -> Option<Rect> {
+    cull.map_or(Some(bounds), |r| r.intersection(bounds))
+        .filter(|r| r.width() > 0. && r.height() > 0.)
+}
+
+fn intersect_unit_cull(
+    line_cull: Option<Rect>,
+    state: UnitClipState,
+) -> Option<(Option<Rect>, Option<usize>)> {
     match state {
         UnitClipState::None | UnitClipState::Unresolved => Some((line_cull, None)),
         UnitClipState::Empty => None,
-        UnitClipState::Active(idx, bounds) => line_cull
-            .intersection(bounds)
-            .filter(|r| r.width() > 0. && r.height() > 0.)
-            .map(|r| (r, Some(idx))),
+        UnitClipState::Active(idx, bounds) => {
+            intersect_cull(line_cull, bounds).map(|r| (Some(r), Some(idx)))
+        }
     }
 }
 
@@ -527,7 +565,7 @@ impl SpaceTransform {
         &self,
         text: &CanonicalTextPayload,
         rule: &CanonicalRule,
-        cull: Rect,
+        cull: Option<Rect>,
     ) -> Result<Option<(kurbo::Rect, BezPath)>> {
         if let RuleGeometry::Rectangle { bounds, unit } = rule.geometry {
             if bounds.width.units() <= 0 || bounds.height.units() <= 0 {
@@ -619,19 +657,24 @@ type ClipCacheKey = (Option<usize>, Option<usize>, bool);
 
 struct OutlineAssembly {
     transform: SpaceTransform,
-    hard_rect: Rect,
+    hard_rect: Option<Rect>,
     hard_rect_idx: Option<usize>,
     ancestor_indices: Vec<usize>,
+    regions: Regions,
+    last_clip: Option<(ClipCacheKey, Range<usize>)>,
+}
+
+#[derive(Default)]
+struct Regions {
     owned_paths: Vec<(BezPath, FillRule)>,
     clip_pool: Vec<usize>,
     target_specs: Vec<(usize, Range<usize>)>,
-    last_clip: Option<(ClipCacheKey, Range<usize>)>,
 }
 
 impl OutlineAssembly {
     fn new(
         transform: SpaceTransform,
-        hard_rect: Rect,
+        hard_rect: Option<Rect>,
         ancestor_clips: &[ClipPath],
     ) -> Result<Self> {
         let mut owned_paths = Vec::new();
@@ -649,41 +692,40 @@ impl OutlineAssembly {
             hard_rect,
             hard_rect_idx: None,
             ancestor_indices,
-            owned_paths,
-            clip_pool: Vec::new(),
-            target_specs: Vec::new(),
+            regions: Regions {
+                owned_paths,
+                ..Regions::default()
+            },
             last_clip: None,
         })
     }
 
     fn push_clip_path(&mut self, base_path: &BezPath, rule: FillRule) -> Result<usize> {
-        let idx = self.owned_paths.len();
-        reserve_source(&mut self.owned_paths, 1)?;
-        self.owned_paths
-            .push((self.transform.map_path(base_path)?, rule));
-        Ok(idx)
+        self.regions.add(self.transform.map_path(base_path)?, rule)
     }
 
     fn clip_range(
         &mut self,
         line_travel_idx: Option<usize>,
         unit_clip_idx: Option<usize>,
-        needs_hard: bool,
+        base_bbox: kurbo::Rect,
     ) -> Result<Range<usize>> {
-        let key = (line_travel_idx, unit_clip_idx, needs_hard);
+        let hard = self
+            .hard_rect
+            .filter(|r| !rect_strictly_inside(base_bbox, *r));
+        let key = (line_travel_idx, unit_clip_idx, hard.is_some());
         if let Some((cached_key, ref range)) = self.last_clip {
             if cached_key == key {
                 return Ok(range.clone());
             }
         }
-        let hard_idx = if needs_hard {
+        let hard_idx = if let Some(rect) = hard {
             if let Some(idx) = self.hard_rect_idx {
                 Some(idx)
             } else {
-                let idx = self.owned_paths.len();
-                reserve_source(&mut self.owned_paths, 1)?;
-                self.owned_paths
-                    .push((self.transform.rect_path(self.hard_rect)?, FillRule::NonZero));
+                let idx = self
+                    .regions
+                    .add(self.transform.rect_path(rect)?, FillRule::NonZero)?;
                 self.hard_rect_idx = Some(idx);
                 Some(idx)
             }
@@ -695,19 +737,20 @@ impl OutlineAssembly {
             .and_then(|n| n.checked_add(usize::from(line_travel_idx.is_some())))
             .and_then(|n| n.checked_add(usize::from(unit_clip_idx.is_some())))
             .ok_or_else(|| Error::Render("text outline clip list overflow".into()))?;
-        let start = self.clip_pool.len();
-        reserve_source(&mut self.clip_pool, count)?;
+        let pool = &mut self.regions.clip_pool;
+        let start = pool.len();
+        reserve_source(pool, count)?;
         if let Some(idx) = hard_idx {
-            self.clip_pool.push(idx);
+            pool.push(idx);
         }
-        self.clip_pool.extend_from_slice(&self.ancestor_indices);
+        pool.extend_from_slice(&self.ancestor_indices);
         if let Some(idx) = line_travel_idx {
-            self.clip_pool.push(idx);
+            pool.push(idx);
         }
         if let Some(idx) = unit_clip_idx {
-            self.clip_pool.push(idx);
+            pool.push(idx);
         }
-        let range = start..self.clip_pool.len();
+        let range = start..pool.len();
         self.last_clip = Some((key, range.clone()));
         Ok(range)
     }
@@ -717,20 +760,39 @@ impl OutlineAssembly {
         path: BezPath,
         line_travel_idx: Option<usize>,
         unit_clip_idx: Option<usize>,
-        needs_hard: bool,
+        base_bbox: kurbo::Rect,
     ) -> Result<()> {
-        let clip_range = self.clip_range(line_travel_idx, unit_clip_idx, needs_hard)?;
-        let shape_idx = self.owned_paths.len();
-        reserve_source(&mut self.owned_paths, 1)?;
-        self.owned_paths.push((path, FillRule::NonZero));
-        reserve_source(&mut self.target_specs, 1)?;
-        self.target_specs.push((shape_idx, clip_range));
-        Ok(())
+        let clip_range = self.clip_range(line_travel_idx, unit_clip_idx, base_bbox)?;
+        self.regions.target(path, FillRule::NonZero, clip_range)
     }
 
     fn finish(self) -> Result<Path2D> {
-        if self.target_specs.is_empty() {
+        let unioned = self.regions.union()?;
+        if unioned.elements().is_empty() {
             return Ok(Path2D::new());
+        }
+        Path2D::from_bez_checked(&unioned, FillRule::NonZero)
+    }
+}
+
+impl Regions {
+    fn add(&mut self, path: BezPath, rule: FillRule) -> Result<usize> {
+        let index = self.owned_paths.len();
+        reserve_source(&mut self.owned_paths, 1)?;
+        self.owned_paths.push((path, rule));
+        Ok(index)
+    }
+
+    fn target(&mut self, path: BezPath, rule: FillRule, clips: Range<usize>) -> Result<()> {
+        let shape = self.add(path, rule)?;
+        reserve_source(&mut self.target_specs, 1)?;
+        self.target_specs.push((shape, clips));
+        Ok(())
+    }
+
+    fn union(self) -> Result<BezPath> {
+        if self.target_specs.is_empty() {
+            return Ok(BezPath::new());
         }
         let mut components = Vec::new();
         reserve_source(&mut components, self.owned_paths.len())?;
@@ -748,11 +810,7 @@ impl OutlineAssembly {
                 clips: &self.clip_pool[range.clone()],
             });
         }
-        let unioned = union_clipped_regions(&components, &targets)?;
-        if unioned.elements().is_empty() {
-            return Ok(Path2D::new());
-        }
-        Path2D::from_bez_checked(&unioned, FillRule::NonZero)
+        union_clipped_regions(&components, &targets)
     }
 }
 
@@ -798,7 +856,10 @@ fn control_rect(path: &BezPath) -> Result<Option<Rect>> {
     Ok(Some(Rect::new(b.x0, b.y0, b.width(), b.height())?))
 }
 
-fn rects_overlap_interior(a: kurbo::Rect, b: Rect) -> bool {
+fn rects_overlap_interior(a: kurbo::Rect, cull: Option<Rect>) -> bool {
+    let Some(b) = cull else {
+        return true;
+    };
     let bx0 = b.left();
     let by0 = b.top();
     let bx1 = bx0 + b.width();

@@ -1,5 +1,4 @@
-//! Rigid placement uses each selected line verbatim, including all
-//! positioned glyphs, rules, and image viewports.
+//! Place each selected line along its measured guide, preserving shaped units.
 
 mod baseline;
 mod batch;
@@ -503,6 +502,18 @@ struct Label<'a, 'src> {
     shared: Option<&'a mut path_fit::Shared>,
 }
 
+impl Label<'_, '_> {
+    fn bend_fonts(
+        &self,
+        guide: &PathTextGuide,
+    ) -> Result<Option<crate::font::canonical::PreparedFontEnvironment>> {
+        guide
+            .bend
+            .then(|| self.request.text.prepared_font_environment().cloned())
+            .transpose()
+    }
+}
+
 fn member<'a, 'src>(
     el: &'a crate::Element,
     edited: Option<&'a crate::Element>,
@@ -697,7 +708,7 @@ pub(super) fn emit<'r>(
                 Direct::stage(&mut paragraphs, label, slot, resolved, &frame)?;
                 return Ok(());
             }
-            let member = Continuation::direct(slot, &resolved, &frame)?;
+            let mut member = Continuation::direct(slot, &resolved, &frame)?;
             if let Some(measured) = member.measure(label, guide)? {
                 batch.stage(member, measured, place)?;
             }
@@ -741,7 +752,7 @@ fn place(
     if resolved.guide.continue_parts {
         return continue_parts(label, resolved, frame);
     }
-    let member = Continuation::direct(0, resolved, frame)?;
+    let mut member = Continuation::direct(0, resolved, frame)?;
     let Some(measured) = member.measure(label, resolved.guide)? else {
         return Ok(None);
     };
@@ -904,6 +915,7 @@ type CommandPivot = Option<(PlannedTextPlacement, kurbo::Vec2)>;
 /// Retain assignments across local and joint trials. Ordinary labels
 /// keep the measured parts; gaps look up the same parallels by route.
 struct Continuation<G> {
+    bend_fonts: Option<crate::font::canonical::PreparedFontEnvironment>,
     slot: usize,
     geometry: G,
     windows: Vec<(usize, usize, baseline::Window)>,
@@ -937,6 +949,7 @@ impl<G> Continuation<G> {
             },
         ))?;
         Ok(Self {
+            bend_fonts: None,
             slot,
             geometry,
             windows,
@@ -944,11 +957,12 @@ impl<G> Continuation<G> {
     }
 
     fn measure<'a>(
-        &self,
+        &mut self,
         label: Label<'a, '_>,
         guide: &PathTextGuide,
     ) -> Result<Option<Measured<'a>>> {
         use crate::layout::fit::FitOutcome;
+        self.bend_fonts = label.bend_fonts(guide)?;
         let edited = label.shared.is_none().then_some(label.text);
         let limits = path_fit::Limits::new(self.windows.iter().map(|(ordinal, _, window)| {
             (
@@ -990,6 +1004,7 @@ impl<G> Continuation<G> {
         mut next: impl FnMut(&mut G, usize) -> Result<Option<Assignment>>,
     ) -> Result<(path_fit::Flow, Self)> {
         let mut member = Self {
+            bend_fonts: label.bend_fonts(guide)?,
             slot,
             geometry,
             windows: Vec::new(),
@@ -1063,6 +1078,7 @@ impl<G> Continuation<G> {
                     .map_err(context)?,
             };
             let line = LinePlacement {
+                bend_fonts: self.bend_fonts.as_ref(),
                 plan: &plan,
                 index,
                 ordinal,
@@ -1087,6 +1103,7 @@ enum Selection {
 }
 
 struct LinePlacement<'a> {
+    bend_fonts: Option<&'a crate::font::canonical::PreparedFontEnvironment>,
     plan: &'a crate::layout::ResolvedTextPlan,
     index: usize,
     ordinal: usize,
@@ -1115,6 +1132,7 @@ impl LinePlacement<'_> {
         use crate::render::backend::{Point2D, TextAnchor};
         let advance = self.advance();
         let Self {
+            bend_fonts,
             plan,
             index,
             ordinal,
@@ -1161,7 +1179,7 @@ impl LinePlacement<'_> {
             source_contour: station.source_contour,
             length: station.length,
             closed: station.closed,
-            interval: station.interval,
+            interval: station.interval(),
             samples: station.samples.map(|p| (p.x - origin.x, p.y - origin.y)),
             tangent: (station.tangent.x, station.tangent.y),
             start_origin: (
@@ -1190,11 +1208,16 @@ impl LinePlacement<'_> {
                 interval,
                 middle: (middle.x - origin.x, middle.y - origin.y),
                 direction: (tangent.x, tangent.y),
+                bent_endpoints: None,
             })
         })?;
-        let straight = rigid
-            && !path.metrics.units.is_empty()
-            && part.straight_span(station.interval, guide.reverse)?;
+        if let Some(fonts) = bend_fonts.filter(|_| !hidden) {
+            if station.bend(&mut path, plan, index, fonts, guide.reverse, origin)? {
+                return Ok(path);
+            }
+        }
+        let straight =
+            rigid && !path.metrics.units.is_empty() && station.straight_span(guide.reverse)?;
         path.rigid = rigid;
         path.straight = straight;
         if rigid {
@@ -1216,7 +1239,7 @@ impl LinePlacement<'_> {
         if clip {
             station.clip_units(&mut path, line, guide.reverse, origin)?;
         }
-        path.decorations = station.decorations(line, guide.reverse, rigid, origin)?;
+        path.fills = station.decorations(line, guide.reverse, rigid, origin)?;
         Ok(path)
     }
 }

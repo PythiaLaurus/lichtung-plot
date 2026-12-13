@@ -14,6 +14,14 @@ fn delta(a: Point, b: Point) -> Result<Delta> {
     Ok([units(b.x)? - units(a.x)?, units(b.y)? - units(a.y)?])
 }
 
+// Test the original affine directions before endpoint projection or
+// normalization can round away a turn (or manufacture one).
+pub(in super::super) fn same_direction([a, b]: [Point; 2], [c, d]: [Point; 2]) -> Result<bool> {
+    let [x, y] = delta(a, b)?;
+    let [u, v] = delta(c, d)?;
+    Ok(x.sign() == u.sign() && y.sign() == v.sign() && x * v == y * u)
+}
+
 // The input to each scale is affine in t. If either component is
 // identically constant the other traverses a single interval monotonically.
 // This test must precede scale evaluation, including for axis-mixing affines.

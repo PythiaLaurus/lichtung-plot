@@ -168,6 +168,9 @@ pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
 }
 
 pub(super) fn encode(guide: &PathTextGuide, plot: Option<&PlotDescription>) -> Result<Value> {
+    if guide.bend {
+        return Err(invalid("pathtext bend=true is not supported in recipes"));
+    }
     let mut fields = InlineTable::new();
     match &guide.carrier {
         PathTextCarrier::Path(path) => fields.insert("path", encode_path2d(path)),

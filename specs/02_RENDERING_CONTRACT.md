@@ -778,10 +778,10 @@ this same target and panel resolution, returning one reusable `Path2D`
 (`FillRule::NonZero`) directly from the frozen command, retained font
 bytes, frozen path start frame and active clip scopes without reflow,
 reprojection, font rediscovery, cmap lookup or full-scene SVG readback.
-Each frozen glyph occurrence, math rule and continuous decoration is
-intersected with the native viewport, rectangular and path clip scopes
-(under each clip's actual fill rule), text clip, per-line travel clip
-and per-unit clip, then unioned in one exact planar region pass to
+Each frozen glyph occurrence, math rule, continuous decoration and inline
+vector image is intersected with the native viewport, rectangular and
+path clip scopes (under each clip's actual fill rule), text clip, per-line
+travel clip and per-unit clip, then unioned in one exact planar region pass to
 preserve true quadratic/cubic Bézier curves, counters and outer
 orientation with zero internal seams. Transparent paint and zero-opacity
 ancestor groups still yield their repaintable outline; occluding objects
@@ -789,9 +789,27 @@ are not subtracted and auxiliary mask bounding boxes are never used as
 hard clips. Font outlining and embedding permissions remain independent
 contracts. Extraction never mutates or invalidates the frozen `Output`.
 Hidden, whitespace-only, phantom or clipped-to-empty targets return an
-empty `Path2D`; inline `FormulaBox` fragments currently fail with the
-fragment identity and asset kind rather than skipping or substituting a
-box or alt text.
+empty `Path2D`.
+
+For each selected `FormulaBox`, consume only the closed asset and its
+retained outline result. Use the foreign SVG device's offline geometry,
+including resolved `use` instances, groups, transforms and frozen foreign
+glyphs. Expand dashes and strokes in SVG user space before nonuniform
+scaling. Interpret each fill and clip child under its own winding rule;
+union clip siblings and intersect nested clips and image viewports.
+The resulting solid participates in the same final region union as
+native glyphs. Paint opacity does not erase repaintable geometry.
+
+Inspect the source before device normalization can discard unsupported
+content. Raster sources (including embedded bitmaps), filters, masks,
+unsupported paint servers or vector effects, and unavailable frozen
+outlines fail with the offending line, fragment, asset kind and reason.
+Never substitute the viewport, ink bounds, pixels or alt text.
+
+`Text::outline()` and `Text::outline_with` freeze the standalone selection
+defined in `05_LAYOUT_SYSTEM.md` and use the same glyph, rule, permission,
+fragment diagnostic and region union logic. There is no page or clip scope.
+Use `Output::text_outline` for a particular placed and clipped result.
 
 Axis text belongs to the selected scientific axis and its actual panel.
 Capture the effective title after local overrides, fitting and placement.
