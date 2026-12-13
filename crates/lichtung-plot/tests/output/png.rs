@@ -10,24 +10,23 @@ fn png_with_options_uses_exact_scale_and_dpi() {
     let directory = tempdir();
     let scale = directory.join("scale.png");
     let dpi = directory.join("dpi.png");
-    scatter()
-        .png_with_options(
-            &scale,
-            PngOptions {
-                sizing: PngSizing::Scale(2.0),
-                compression: PngCompression::Fast,
-            },
-        )
-        .unwrap();
-    scatter()
-        .png_with_options(
-            &dpi,
-            PngOptions {
-                sizing: PngSizing::Dpi(192.0),
-                compression: PngCompression::High,
-            },
-        )
-        .unwrap();
+    let out = scatter().render().unwrap();
+    out.png_with_options(
+        &scale,
+        PngOptions {
+            sizing: PngSizing::Scale(2.0),
+            compression: PngCompression::Fast,
+        },
+    )
+    .unwrap();
+    out.png_with_options(
+        &dpi,
+        PngOptions {
+            sizing: PngSizing::Dpi(192.0),
+            compression: PngCompression::High,
+        },
+    )
+    .unwrap();
     let scale = std::fs::read(scale).unwrap();
     let dpi = std::fs::read(dpi).unwrap();
     assert_eq!(png_dimensions(&scale), (640, 480));

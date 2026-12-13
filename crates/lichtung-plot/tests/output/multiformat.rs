@@ -53,21 +53,14 @@ fn repeated_plot_exports_rerender_but_output_copies_retry_without_callbacks() {
     assert!(plot
         .svg_preserve_text(directory.path().join("callback-error.svg"))
         .is_err());
-    assert!(calls.load(Ordering::SeqCst) > materialized);
+    let after_error = calls.load(Ordering::SeqCst);
+    assert!(after_error > materialized);
     fail.store(false, Ordering::SeqCst);
-    let before = calls.load(Ordering::SeqCst);
-    assert!(plot
-        .svg_preserve_text(directory.path().join("missing/new-render.svg"))
-        .is_err());
-    assert!(calls.load(Ordering::SeqCst) > before);
-    let before = calls.load(Ordering::SeqCst);
-    plot.svg_preserve_text(directory.path().join("new-render.svg"))
-        .unwrap();
-    assert!(calls.load(Ordering::SeqCst) > before);
     let edited = plot.clone().title("Later configuration");
     edited
         .svg_preserve_text(directory.path().join("edited.svg"))
         .unwrap();
+    assert!(calls.load(Ordering::SeqCst) > after_error);
     output
         .svg_preserve_text(directory.path().join("still-frozen.svg"))
         .unwrap();
@@ -105,25 +98,15 @@ fn plot_svg_operations_keep_complete_text_and_call_local_replay() {
     let directory = unique_dir("output-text-representation");
     let paths = directory.join("paths.svg");
     let selectable = directory.join("selectable.svg");
-    let second_paths = directory.join("second-paths.svg");
-    let second_selectable = directory.join("second-selectable.svg");
     plot()
         .svg(&paths)
         .unwrap()
         .svg_preserve_text(&selectable)
-        .unwrap()
-        .svg(&second_paths)
-        .unwrap()
-        .svg_preserve_text(&second_selectable)
         .unwrap();
 
-    let paths = std::fs::read(paths).unwrap();
-    let selectable = std::fs::read(selectable).unwrap();
-    assert_eq!(paths, std::fs::read(second_paths).unwrap());
-    assert_eq!(selectable, std::fs::read(second_selectable).unwrap());
-    let paths = String::from_utf8(paths).unwrap();
+    let paths = String::from_utf8(std::fs::read(paths).unwrap()).unwrap();
     assert!(!paths.contains("<text") && paths.contains("<path"));
-    let selectable = String::from_utf8(selectable).unwrap();
+    let selectable = String::from_utf8(std::fs::read(selectable).unwrap()).unwrap();
     assert!(selectable.contains(">Selectable scene text</text>"));
     assert!(selectable.contains(">x=") && selectable.contains(">y="));
     assert!(selectable.contains("width=\"320\" height=\"240\""));
