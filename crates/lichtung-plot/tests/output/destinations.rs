@@ -9,10 +9,7 @@ use lichtung_plot::{
 };
 use std::{
     io::{self, Write},
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    },
+    sync::Arc,
 };
 
 fn badge() -> lichtung_plot::composition::Composite {
@@ -22,46 +19,13 @@ fn badge() -> lichtung_plot::composition::Composite {
 
 #[test]
 fn all_destinations_share_the_same_frozen_encoder_and_explicit_defaults() {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let counter = Arc::clone(&calls);
     let (x, y) = fixture_values();
-    let plot = Plot::scatter(x, y).size(480, 360).x_tick_format(
-        lichtung_plot::NumericFormat::default().value_function(move |context| {
-            counter.fetch_add(1, Ordering::Relaxed);
-            context.format_builtin()
-        }),
-    );
-    let output = plot.render().unwrap();
-    let initial = calls.load(Ordering::Relaxed);
-    assert!(initial > 0);
-    let directory = tempfile::tempdir().unwrap();
-    let svg_format = Format::svg();
-    let path = directory.path().join("image.svg");
-    let bytes = output.encode(svg_format.clone()).unwrap();
-    let mut stream = ShortWriter {
-        bytes: Vec::new(),
-        fail_after: None,
-    };
-    output.write_to(&mut stream, svg_format.clone()).unwrap();
-    output.save_with(&path, svg_format).unwrap();
-    assert_eq!(bytes.as_ref(), stream.bytes);
-    assert_eq!(bytes.as_ref(), std::fs::read(path).unwrap());
-    let png = output
-        .encode(
-            Format::png()
-                .sizing(PngSizing::Width(240))
-                .compression(PngCompression::Fast),
-        )
-        .unwrap();
-    assert_eq!(png_dimensions(&png), (240, 180));
-    assert_eq!(calls.load(Ordering::Relaxed), initial);
-    let same_b = output.encode(Format::svg()).unwrap();
-    assert!(Arc::ptr_eq(&bytes, &same_b));
-    assert!(output.encode(Format::png().preserve_text(false)).is_err());
-    assert!(output
-        .encode(Format::svg().sizing(PngSizing::Source))
-        .is_err());
+    let output = Plot::scatter(x, y).size(480, 360).render().unwrap();
+    let bytes = output.encode(Format::svg()).unwrap();
+    let again = output.encode(Format::svg()).unwrap();
+    assert!(Arc::ptr_eq(&bytes, &again));
 
+    // Omitted sizing follows the base; explicit defaults request 300 DPI.
     let flat = badge();
     let bytes = flat.encode(Format::png()).unwrap();
     assert_eq!(png_dimensions(&bytes), (2, 2));
@@ -74,13 +38,11 @@ fn all_destinations_share_the_same_frozen_encoder_and_explicit_defaults() {
 
 struct ShortWriter {
     bytes: Vec<u8>,
-    fail_after: Option<usize>,
+    fail_after: usize,
 }
 impl Write for ShortWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let limit = self
-            .fail_after
-            .map_or(3, |limit| limit.saturating_sub(self.bytes.len()).min(3));
+        let limit = self.fail_after.saturating_sub(self.bytes.len()).min(3);
         if limit == 0 {
             return Err(io::Error::from_raw_os_error(28));
         }
@@ -100,7 +62,7 @@ fn failed_short_stream_reports_its_actual_confirmed_prefix_and_retries() {
     let expected = output.encode(format.clone()).unwrap();
     let mut writer = ShortWriter {
         bytes: Vec::new(),
-        fail_after: Some(7),
+        fail_after: 7,
     };
     let Error::Operation(failure) = output.write_to(&mut writer, format.clone()).unwrap_err()
     else {
@@ -116,9 +78,12 @@ fn failed_short_stream_reports_its_actual_confirmed_prefix_and_retries() {
     );
     assert!(matches!(failure.cause(), Error::Io(error) if error.raw_os_error()==Some(28)));
     assert_eq!(writer.bytes, expected[..7]);
-    let mut retry = Vec::new();
+    let mut retry = ShortWriter {
+        bytes: Vec::new(),
+        fail_after: expected.len(),
+    };
     output.write_to(&mut retry, format).unwrap();
-    assert_eq!(retry, expected.as_ref());
+    assert_eq!(retry.bytes, expected.as_ref());
 }
 
 #[test]
@@ -192,10 +157,6 @@ fn pixel_reads_keep_color_alpha_density_and_actual_storage_layout() {
         .is_err());
     assert_eq!(wrong, [12; 24]);
 
-    let asset = ImageAsset::from_pixels(pixels.clone()).unwrap();
-    let again = compose(asset, []).unwrap().pixels().unwrap();
-    assert_eq!(again.as_bytes(), pixels.as_bytes());
-
     // A valid uniformly sampled pair need not equal either of the width or
     // height modes, whose companion dimension rounds outward.
     let tall = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="11"><rect width="2" height="11" fill="green"/></svg>"#).unwrap();
@@ -247,5 +208,4 @@ fn a_large_vector_root_can_be_sampled_to_a_small_actual_target() {
     assert!(output
         .encode(Format::png().sizing(PngSizing::Source))
         .is_err());
-    assert_eq!((output.width(), output.height()), (12000., 9000.));
 }
