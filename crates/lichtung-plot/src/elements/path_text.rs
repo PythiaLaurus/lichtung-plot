@@ -83,8 +83,8 @@ pub struct PathTextGuide {
     pub carrier: PathTextCarrier,
     /// Place once per actual connection group in each target panel.
     pub repeat_groups: bool,
-    /// Extra CSS pixels to clear at each end of the label's advance on
-    /// the referenced stroke. `None` leaves the stroke intact.
+    /// Extra CSS pixels along the label baseline at each end of its
+    /// advance. `None` leaves the referenced stroke intact.
     pub gap: Option<f64>,
     /// Anchor on the advance.
     pub align: PathAlign,
@@ -167,11 +167,16 @@ impl PathText {
     /// seam. Coincident open endpoints do not wrap. Covering a full lap
     /// suppresses only that contour's stroke.
     ///
+    /// With [`Self::normal_offset`], measure both advance and padding on
+    /// the offset baseline, then cut the original stroke at the matching
+    /// curve parameters. Nonzero offsets require smooth joins and a
+    /// regular offset throughout the selected contour.
+    ///
     /// Opaque dashes on curves or closed contours use the original path
     /// and CSS dash stations. Devices may locate those stations
     /// differently along a curve. Rendering fails if the dash plan exceeds
     /// native capacity or cannot preserve the original phase.
-    /// Normal offsets, visible-only selection and path effects are unsupported.
+    /// Visible-only selection and path effects are unsupported.
     pub fn gap(mut self, padding: f64) -> Result<Self> {
         if !padding.is_finite() || padding < 0. {
             return Err(Error::Data(

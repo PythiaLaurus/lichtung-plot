@@ -7,7 +7,8 @@ use super::super::{
     CanonicalSvgStroke, Element, ElementKind, PanelLines, PreparedShape,
 };
 use super::{
-    baseline, native_transform, place_on, shape, FrameContext, PlacedText, PlotDescription,
+    baseline, native_transform, place_on, shape, FrameContext, PathTextGuide, PlacedText,
+    PlotDescription,
 };
 use crate::coordinates::{space::curve::CurveMap, DataClip};
 use crate::data::InstanceId;
@@ -55,40 +56,57 @@ struct Travel<'a> {
     holes: Vec<(f64, f64)>,
 }
 
-impl Travel<'_> {
-    fn reserve(&mut self, metrics: &PathTextMetrics, reverse: bool, pad: f64) {
-        let (a, b) = metrics.interval;
-        let length = metrics.length;
-        // An admitted label spans at most one lap. Test the uncovered
-        // distance before doubling or adding possibly enormous padding.
-        if pad >= length || (metrics.closed && pad >= (length - (b - a)) * 0.5) {
-            self.holes.push((0., length));
-            return;
+fn reserve(
+    holes: &mut Vec<(f64, f64)>,
+    source: &baseline::Part,
+    offset: Option<&baseline::Offset>,
+    metrics: &PathTextMetrics,
+    guide: &PathTextGuide,
+) -> Result<()> {
+    let pad = guide.gap.expect("gap label");
+    let (a, b) = metrics.interval;
+    let length = metrics.length;
+    // Test coverage in Q before adding possibly enormous padding.
+    if pad >= length || (metrics.closed && pad >= (length - (b - a)) * 0.5) {
+        holes.push((0., source.length()));
+        return Ok(());
+    }
+    let station = |s| match offset {
+        Some(q) => q.source_station(source, s),
+        None => Ok(s),
+    };
+    // Split and reflect on Q. Only P distances enter the union, even
+    // for labels travelling in opposite directions on different offsets.
+    let mut add = |start: f64, end: f64| -> Result<()> {
+        if start < end {
+            let (start, end) = if guide.reverse {
+                (length - end, length - start)
+            } else {
+                (start, end)
+            };
+            let (lo, hi) = (station(start)?, station(end)?);
+            if lo >= hi {
+                return Err(Error::Render(
+                    "pathtext gap loses source interval precision".into(),
+                ));
+            }
+            holes.push((lo, hi));
         }
-        // Split in the label's unwrapped direction, then reflect each
-        // bounded interval. Upright changes reading order only.
-        let mut add = |start: f64, end: f64| {
-            if start < end {
-                self.holes.push(if reverse {
-                    (length - end, length - start)
-                } else {
-                    (start, end)
-                });
-            }
-        };
-        let margin = length - b;
-        add(
-            (a - pad).max(0.),
-            if pad >= margin { length } else { b + pad },
-        );
-        if metrics.closed {
-            if pad > a {
-                add(length - (pad - a), length);
-            } else if pad > margin {
-                add(0., pad - margin);
-            }
+        Ok(())
+    };
+    let margin = length - b;
+    add(
+        (a - pad).max(0.),
+        if pad >= margin { length } else { b + pad },
+    )?;
+    if metrics.closed {
+        if pad > a {
+            add(length - (pad - a), length)?;
+        } else if pad > margin {
+            add(0., pad - margin)?;
         }
     }
+    Ok(())
 }
 
 pub(super) fn placement(
@@ -142,6 +160,9 @@ pub(in super::super) fn prepare<'a>(
     scope: &FitScope,
 ) -> Result<Panel<'a>> {
     let mut panel = Panel::default();
+    // Only placements and P survive measurement. Reuse each signed
+    // parallel within this actual panel, including reverse/-d aliases.
+    let mut parallels = HashMap::new();
     for host in &lines.carriers.gap_hosts {
         let view = &lines.carriers.views[host];
         let layer = &view.layer;
@@ -180,7 +201,7 @@ pub(in super::super) fn prepare<'a>(
                     .parts
                     .get_mut(guide.part)
                     .ok_or_else(|| Error::Render("missing pathtext part".into()))?;
-                let part = match &mut travel.baseline {
+                let part: &baseline::Part = match &mut travel.baseline {
                     Some(part) => part,
                     slot @ None => slot.insert(baseline::Part::affine_contour(
                         guide.part,
@@ -189,10 +210,21 @@ pub(in super::super) fn prepare<'a>(
                         &route.map,
                     )?),
                 };
-                let placed = place_on(&plan, guide, part, frame.figure_height)?;
+                let d = guide.source_offset();
+                let offset: Option<&baseline::Offset> = if d == 0. {
+                    None
+                } else {
+                    let key = (address.instance().clone(), guide.part, d.to_bits());
+                    Some(match parallels.entry(key) {
+                        Entry::Occupied(entry) => entry.into_mut(),
+                        Entry::Vacant(entry) => entry.insert(baseline::Offset::new(part, d)?),
+                    })
+                };
+                let baseline = offset.map_or(part, |q| &q.part);
+                let placed = place_on(&plan, guide, baseline, frame.figure_height)?;
                 if visible {
                     let metrics = &placed.plan.path.as_ref().expect("placed pathtext").metrics;
-                    travel.reserve(metrics, guide.reverse, guide.gap.expect("gap label"));
+                    reserve(&mut travel.holes, part, offset, metrics, guide)?;
                 }
                 panel.labels.insert(el.id.clone(), Some(placed));
                 Ok(())

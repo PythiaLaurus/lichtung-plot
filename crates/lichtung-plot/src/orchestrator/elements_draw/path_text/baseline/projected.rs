@@ -579,6 +579,12 @@ impl Trace {
             .map_err(|e| self.locate(e))
     }
 
+    fn push_interval(self: &Rc<Self>, part: &mut Part, t: I) -> Result<()> {
+        let first = self.derivatives(t.low, part.offset)?.0;
+        let last = self.derivatives(t.high, part.offset)?.0;
+        self.split(part, t, first, last)
+    }
+
     fn split(self: &Rc<Self>, part: &mut Part, t: I, first: Vec2, last: Vec2) -> Result<()> {
         crate::operation::check()?;
         let h = t.high - t.low;
@@ -718,11 +724,10 @@ pub(super) fn push(
             return part.push(Curve::Line(start, end));
         }
     }
-    let first = trace.derivatives(0., part.offset)?.0;
-    let last = trace.derivatives(1., part.offset)?.0;
-    trace.split(part, full, first, last)
+    trace.push_interval(part, full)
 }
 
+#[derive(Clone)]
 pub(super) struct Span {
     trace: Rc<Trace>,
     t: I,
@@ -731,6 +736,16 @@ pub(super) struct Span {
 }
 
 impl Span {
+    pub(super) fn domain(&self) -> std::ops::Range<f64> {
+        self.t.low..self.t.high
+    }
+
+    pub(super) fn refine(&self, part: &mut Part) -> Result<()> {
+        self.trace
+            .push_interval(part, self.t)
+            .map_err(|e| self.trace.locate(e))
+    }
+
     pub(super) fn inverse_error(&self) -> Error {
         self.trace
             .error(self.t, "projected inverse arc length did not converge")

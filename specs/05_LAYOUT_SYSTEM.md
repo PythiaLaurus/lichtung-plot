@@ -987,20 +987,30 @@ unit boxes; pre-clip ink and visible bounds use the actual placed marks.
 
 `PathText::gap(padding: f64) -> Result<Self>` sets `PathTextGuide.gap`.
 The default `None` preserves the stroke. `Some(0.)` clears the full placed
-advance, including whitespace. Add finite nonnegative padding in CSS px
-at each end. Use the measured station interval `[a,b]`, never glyph
-bounds. For reverse travel on length `L` use `[L-b,L-a]` in original
-traversal order. Upright reading does not change this interval.
+advance, including whitespace. Use the measured station interval `[a,b]`,
+never glyph bounds. Both the advance and the finite nonnegative padding
+at each end are CSS distances along the actual label baseline `Q`.
+Apply `reverse` before the left normal offset as above. Upright reading
+does not change the reservation.
 
-Clamp padded intervals on open parts. On a `Close` contour, the original
-lap includes the line from the last point to the first, if nonzero.
+Clamp padded intervals on open parts. On a `Close` contour, the lap
+includes the line from the last point to the first, if nonzero.
 Wrap both the occupied interval and its padding across the seam. If
 padding at each end is at least half the remaining lap, reserve the
 whole contour without adding the padding or iterating over turns.
-Otherwise split at the seam into at most two intervals, reflecting each
-bounded interval for reverse travel. Keep metrics unwrapped.
+Otherwise split at the seam into at most two intervals. For reverse
+travel reflect each bounded interval `[u,v]` to `[L-v,L-u]` in source
+order, where `L` is the length of `Q`. Keep metrics unwrapped.
 
-Take the union per carrier leaf, actual panel and contour. Open and
+Invert each boundary on `Q` as for placement. Measure the original
+projected stroke `P` at that same parameter on the same occurrence of
+the source segment. Regularity subdivision can differ between offsets:
+match parameter domains, not internal edge numbers. Neither equal
+distances nor a ratio of whole lengths gives this correspondence in
+general. Reject unresolved or degenerate offsets as for ordinary labels.
+
+Take the union in `P` stations per carrier leaf, actual panel and
+contour across all offsets and both travel directions. Open and
 closed contours may coexist in one path. Hidden placements and zero-opacity
 branches contribute nothing. A cut may span a vertex but must leave other
 visits to the same point, other contours and other declarations intact.
@@ -1023,10 +1033,10 @@ dashed curves and closed contours use the same measured CSS stations
 as off intervals in the original traversal's dash sequence. Native dash
 measurement can place a station differently on the curve; it cannot
 change the placement, metrics or reservation. Reject explicit guides,
-other carrier kinds, nonlinear maps,
-`visible_only`, nonzero normal offsets, group repetition, custom path clips
-on the label branch, carrier path effects, missing strokes, unsupported
-caps or paints, translucent dash paint and separately painted dash gaps.
+other carrier kinds, nonlinear maps, `visible_only`, group repetition,
+custom path clips on the label branch, carrier path effects, missing
+strokes, unsupported caps or paints, translucent dash paint and
+separately painted dash gaps.
 
 ### Inline Mathematics And Paired Scripts
 

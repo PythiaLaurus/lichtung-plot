@@ -84,7 +84,7 @@ fn removing_ninety_cycles_keeps_device_phase_on_the_original_contour() -> Result
     Ok(())
 }
 
-fn pattern(out: &Output) -> Result<(String, Vec<f64>, f64)> {
+pub(super) fn pattern(out: &Output) -> Result<(String, Vec<f64>, f64)> {
     let svg = out.encode(Format::svg())?;
     let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
     let p = doc

@@ -461,11 +461,9 @@ fn bind(
     guide: &mut PathTextGuide,
     text: &crate::Text,
 ) -> Result<()> {
-    if guide.gap.is_some()
-        && (guide.repeat_groups || guide.visible_only || guide.normal_offset != 0.)
-    {
+    if guide.gap.is_some() && (guide.repeat_groups || guide.visible_only) {
         return Err(Error::Data(
-            "pathtext gap does not support repeat_groups, visible_only or normal_offset".into(),
+            "pathtext gap does not support repeat_groups or visible_only".into(),
         ));
     }
     if guide.repeat_groups && !matches!(guide.carrier, PathTextCarrier::Element(_)) {

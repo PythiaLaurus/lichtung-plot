@@ -215,6 +215,10 @@ primary scientific layer while enabling direct authored layers and editing.
   alongside the original paint ranges: one arc can expand to many cubics.
   Share station inversion with placement and decoration tracing. Each
   part owns its `Close` topology, including any nonzero closing edge.
+  Within the measurement, reuse each parallel by leaf, contour and
+  signed source-direction offset. Refine the projected source edges,
+  retaining each child's parent occurrence and parameter range. Only
+  original stroke stations enter the union across different parallels.
   Freeze dash reservations for curves and closed parts in the carrier's
   canonical stroke operand on the original paint contour.
   Do not re-run projection callbacks, shaping or placement for capture

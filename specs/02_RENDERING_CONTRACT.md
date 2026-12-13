@@ -754,7 +754,10 @@ Clipping, extraction and picking consume that geometry; the hole in a
 closed band has no ink. Rules within a math box retain the box transform.
 
 Apply [path-label gaps](05_LAYOUT_SYSTEM.md#path-label-stroke-gaps) to the
-carrier stroke before capturing draw operations. Keep its fill on the
+carrier stroke before capturing draw operations. For offset labels use
+the union mapped back to the original traversal `P` for both solid cuts
+and dash windows. The offset baseline `Q` never replaces the stroke or
+determines its dash phase. Keep the carrier fill on the
 original path and arrows at the original tips, under the original clips
 and compositing scopes. Preserve joins within retained spans and reuse
 the original paint commands on uncut contours. For solid strokes retain

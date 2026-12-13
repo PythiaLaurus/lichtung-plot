@@ -2,6 +2,7 @@
 mod closed;
 mod curves;
 mod dash;
+mod offset;
 
 use super::super::ink::{distance, stroke};
 use lichtung_plot::{
@@ -228,8 +229,9 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
     }
     assert!(plot
         .clone()
-        .add(label.clone().gap(1.)?.normal_offset(1.)?)
-        .is_err());
+        .add(label.clone().gap(1.)?.normal_offset(1.)?)?
+        .render()
+        .is_err_and(|e| e.to_string().contains("smooth")));
     assert!(plot
         .clone()
         .add(label.clone().visible_only(true).gap(1.)?)
@@ -338,7 +340,9 @@ fn padding_crosses_a_corner_without_reprojecting_its_group_anchor() -> Result<()
         }
         Ok(value)
     });
-    let path = Path2D::from_points([(0., 0.), (110., 0.), (110., -60.)], false)?;
+    let path = Path2D::from_points([(0., 0.), (110., 0.), (110., -60.)], false)?
+        .move_to(0., 50.)?
+        .cubic_to(40., 40., 70., 40., 110., 50.)?;
     let group = Element::group([Element::path(path)]).at(
         (0.2, 0.375),
         Transform2D::data().y_axis(AxisSide::Right.into()),
@@ -362,7 +366,22 @@ fn padding_crosses_a_corner_without_reprojecting_its_group_anchor() -> Result<()
                 .gap(30.)?,
             "caption",
         )?
-        .add(Element::pathtext(&bend, "I").at(12.)?.gap(2.)?)?;
+        .add(Element::pathtext(&bend, "I").at(12.)?.gap(2.)?)?
+        .add(
+            Element::pathtext(&bend, "I")
+                .part(1)
+                .normal_offset(6.)?
+                .at(20.)?
+                .gap(2.)?,
+        )?
+        .add(
+            Element::pathtext(&bend, "I")
+                .part(1)
+                .reverse(true)
+                .normal_offset(-6.)?
+                .at(20.)?
+                .gap(2.)?,
+        )?;
     let out = plot.render()?;
     let m = out.text_metrics(plot.element_ref("caption")?)?;
     let (x, y) = m.path().unwrap().page_samples()[2];

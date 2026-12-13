@@ -26,6 +26,7 @@ fn direction_error() -> Error {
     Error::Render("no unique pathtext tangent; choose a regular part or move the station".into())
 }
 
+#[derive(Clone)]
 enum Curve {
     Projected(projected::Span),
     Line(Point, Point),
@@ -63,6 +64,14 @@ fn cubic_direction(c: CubicBez, t: f64) -> Vec2 {
 }
 
 impl Curve {
+    fn domain(&self) -> Range<f64> {
+        match self {
+            Self::Bezier { domain, .. } => domain.clone(),
+            Self::Projected(span) => span.domain(),
+            Self::Line(..) | Self::Circle { .. } => 0. ..1.,
+        }
+    }
+
     fn sample(&self, t: f64) -> Result<(Point, Vec2)> {
         Ok(match *self {
             Self::Projected(ref span) => return span.sample(t),
@@ -318,6 +327,12 @@ impl Part {
         Ok(())
     }
 
+    fn edge_at(&self, station: f64) -> usize {
+        self.edges
+            .partition_point(|e| e.end < station)
+            .min(self.edges.len() - 1)
+    }
+
     fn sample(&self, station: f64, reverse: bool, need_tangent: bool) -> Result<(Point, Vec2)> {
         let s = if self.closed {
             station.rem_euclid(self.length)
@@ -325,10 +340,7 @@ impl Part {
             station
         };
         let s = if reverse { self.length - s } else { s };
-        let index = self
-            .edges
-            .partition_point(|e| e.end < s)
-            .min(self.edges.len() - 1);
+        let index = self.edge_at(s);
         let edge = &self.edges[index];
         let t = edge.parameter(s, self.offset)?;
         let (point, tangent) = edge.curve.sample(t)?;
@@ -357,6 +369,78 @@ impl Part {
             return Err(direction_error());
         }
         Ok((q, if reverse { -tangent } else { tangent }))
+    }
+}
+
+/// One signed, source-direction parallel of an affine carrier. A stricter
+/// curvature bound may subdivide any P edge further on Q. Keep the parent
+/// rather than pairing edge ordinals or comparing page coordinates.
+pub(super) struct Offset {
+    pub(super) part: Part,
+    parents: Vec<usize>,
+}
+
+impl Offset {
+    pub(super) fn new(source: &Part, offset: f64) -> Result<Self> {
+        let mut part = Part {
+            source_contour: source.source_contour,
+            closed: source.closed,
+            offset,
+            ..Part::default()
+        };
+        let mut parents = Vec::new();
+        for (index, edge) in source.edges.iter().enumerate() {
+            crate::operation::check()?;
+            match &edge.curve {
+                Curve::Projected(span) => span.refine(&mut part)?,
+                curve => part.push(curve.clone())?,
+            }
+            let count = part.edges.len() - parents.len();
+            if count == 0 {
+                return Err(direction_error());
+            }
+            parents
+                .try_reserve(count)
+                .map_err(|_| Error::Render("offset edge allocation failed".into()))?;
+            parents.resize(part.edges.len(), index);
+        }
+        Ok(Self {
+            part: part.finish()?,
+            parents,
+        })
+    }
+
+    /// Invert on Q, transfer that exact subparameter to its occurrence
+    /// on P, then measure P. Keep shared knots and both lap ends exact.
+    pub(super) fn source_station(&self, source: &Part, station: f64) -> Result<f64> {
+        if station <= 0. {
+            return Ok(0.);
+        }
+        if station >= self.part.length {
+            return Ok(source.length);
+        }
+        let index = self.part.edge_at(station);
+        let q = &self.part.edges[index];
+        let p = &source.edges[self.parents[index]];
+        let u = q.parameter(station, self.part.offset)?;
+        let inner = q.curve.domain();
+        let outer = p.curve.domain();
+        // Work relative to the parent's origin even for very narrow panels.
+        let t = ((inner.start - outer.start) + u * (inner.end - inner.start))
+            / (outer.end - outer.start);
+        if t <= 0. {
+            return Ok(p.start);
+        }
+        if t >= 1. {
+            return Ok(p.end);
+        }
+        let s = p.start + p.curve.length(t, 0.)?;
+        if !s.is_finite() || s <= p.start || s >= p.end {
+            return Err(Error::Render(
+                "pathtext gap loses source station precision".into(),
+            ));
+        }
+        Ok(s)
     }
 }
 
