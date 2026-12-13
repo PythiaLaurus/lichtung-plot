@@ -117,38 +117,31 @@ fn duration_unit_and_dash_gap_paint_roundtrip_and_dag_rejects_reserved_base() {
     );
 
     // Reserved [sources.base] is rejected during composition admission.
-    let bad_dag = r#"
-recipe_version = "0.5.0"
+    let bad_dag = r#"recipe_version = "0.5.0"
 placements = []
-[base]
-text = { content = "hello" }
-[sources.base]
-text = { content = "clash" }
-"#;
-    let base_err = read_toml(bad_dag)
-        .and_then(|r| r.composition())
-        .err()
-        .expect("reserved source node name 'base' must be rejected")
-        .to_string();
+base.text = { title = "t", body = "hello" }
+sources.base.text = { title = "t", body = "clash" }"#;
+    let base_err = read_toml(bad_dag).expect_err("reserved base").to_string();
     assert!(
-        base_err.contains("reserved"),
-        "expected reserved sources.base error, got: {base_err}"
+        base_err.contains("sources key \"base\" is reserved"),
+        "{base_err}"
     );
 
     // Extraneous keys in AxisScale recipes are rejected.
-    let bad_scale = r#"
-recipe_version = "0.5.0"
+    let bad_scale = r#"recipe_version = "0.5.0"
+[bindings.x]
+[bindings.y]
 [plot]
 kind = "scatter"
-[plot.input.xy]
-x = [1.0, 2.0]
-y = [1.0, 2.0]
-[plot.axes.x]
-scale = { kind = "log", base = 10.0, linear_width = 1.0 }
-"#;
+input.xy = { x = { binding = "x" }, y = { binding = "y" } }
+axes.x.scale = { kind = "log", base = 10.0, linear_width = 1.0 }"#;
+    let scale_err = read_toml(bad_scale)
+        .expect_err("extraneous AxisScale field")
+        .to_string();
     assert!(
-        read_toml(bad_scale).and_then(|r| r.build()).is_err(),
-        "extraneous AxisScale field must be rejected"
+        scale_err.contains("unexpected field \"linear_width\"")
+            && scale_err.contains("axis scale kind \"log\""),
+        "{scale_err}"
     );
 
     // DashPattern::gap_paint survives recipe capture.
@@ -1551,10 +1544,14 @@ fn color_spaces_adaptive_stops_binned_guides_bilinear_22a_and_scale_consumers() 
         svg.contains("clipPath") && svg.contains(" A "),
         "TableShape::Circle guide must emit circular SVG clipPath"
     );
-    let bad_txt = txt.replace("kind = \"table\"", "kind = \"table\", mode = \"srgb_add\"");
+    let bad_txt = txt.replace("kind = \"table\"", "kind = \"table\"\nmode = \"srgb_add\"");
+    assert_ne!(bad_txt, txt, "expected kind = \"table\" in captured recipe");
+    let bad_err = read_toml(&bad_txt)
+        .expect_err("table ComponentColorScale must reject combine-only key `mode`")
+        .to_string();
     assert!(
-        read_toml(&bad_txt).is_err(),
-        "table ComponentColorScale must reject combine-only key `mode`"
+        bad_err.contains("unknown declaration field \"mode\""),
+        "expected disallowed table scale field `mode` error, got: {bad_err}"
     );
 
     // TableSampling::Cells > 24 rows/cols without .min(24) truncation (26x26 = 676 cells).
@@ -3824,21 +3821,19 @@ fn direct_drawn_element_frozen_bindings_across_add_canvas_and_compose() {
         composed.encode(Format::png()).unwrap().as_ref()
     );
 
-    // 4. Base drawn dependency referencing missing source fails structural validation.
+    // 4. Base drawn dependency referencing undeclared source fails structural validation.
     let bad_base = r#"
 recipe_version = "0.5.0"
 placements = []
 [base]
-drawn = { source = "missing", selector = { name = "x" } }
+drawn = { source = "ghost_source", selector = { name = "x" } }
 "#;
     let base_err = read_toml(bad_base)
-        .and_then(|r| r.composition())
-        .err()
-        .expect("missing drawn base source must fail structural validation")
+        .expect_err("undeclared drawn base source must fail structural validation")
         .to_string();
     assert!(
-        base_err.contains("missing"),
-        "expected missing source error, got: {base_err}"
+        base_err.contains("undeclared source") && base_err.contains("ghost_source"),
+        "expected undeclared source error, got: {base_err}"
     );
 }
 
