@@ -131,6 +131,15 @@ impl Partitions {
         Ok(partitions)
     }
 
+    // Only a single retained route can alias a keyed selection. Anonymous
+    // buckets count towards ambiguity, even if they produce no stroke.
+    pub(super) fn single_key(&self, id: &InstanceId) -> Option<&GroupKey> {
+        let [(_, key)] = self.0.get(id)?.rows.as_slice() else {
+            return None;
+        };
+        key.as_ref()
+    }
+
     pub(super) fn keys(&self, id: &InstanceId) -> Option<impl Iterator<Item = &GroupKey>> {
         Some(self.0.get(id)?.rows.iter().filter_map(|(_, k)| k.as_ref()))
     }

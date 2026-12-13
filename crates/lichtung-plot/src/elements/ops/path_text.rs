@@ -461,22 +461,16 @@ fn bind(
     guide: &mut PathTextGuide,
     text: &crate::Text,
 ) -> Result<()> {
-    if guide.gap.is_some() && guide.repeat_groups {
-        return Err(Error::Data(
-            "pathtext gap does not support repeat_groups".into(),
-        ));
-    }
     if guide.repeat_groups && !matches!(guide.carrier, PathTextCarrier::Element(_)) {
         return Err(repeat_error());
     }
     if let PathTextCarrier::Element(reference) = &mut guide.carrier {
         let carrier = resolve_guide(desc, source, reference, guide.repeat_groups)
             .map_err(|e| e.with_prefix(&format!("pathtext {:?}", text.as_str())))?;
-        if guide.gap.is_some()
-            && !matches!(&carrier, Carrier::Native(path) if path.leaf.get_path().is_some() || path.row.is_some())
-        {
+        if guide.gap.is_some() && !matches!(&carrier, Carrier::Native(_)) {
             return Err(Error::Data(
-                "pathtext gap requires a referenced native path, segment, arc or curve".into(),
+                "pathtext gap requires a referenced native path, segment, arc, curve or polyline"
+                    .into(),
             ));
         }
         let (parent, id, role, revision, domain) = match carrier {

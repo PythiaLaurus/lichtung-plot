@@ -993,13 +993,23 @@ at each end are CSS distances along the actual label baseline `Q`.
 Apply `reverse` before the left normal offset as above. Upright reading
 does not change the reservation.
 
-Require a live reference to `Element::path` or one independent segment,
-directed arc or curvature connector. Use ordinary record selection for
-single declarations, batches and bound templates. Layer and leaf references
-to the same original slot share reservations, whether selected by ID or
-slot. Apply the panel mask and effective member transform before measuring.
+Require a live reference to `Element::path`, a native polyline or one
+independent segment, directed arc or curvature connector. Use ordinary
+record selection for single declarations, batches and bound templates.
+Layer and leaf references to the same original slot share reservations,
+whether selected by ID or slot. Apply the panel mask and effective member
+transform before measuring.
 For Projected connectors use the spline built from the projected endpoints
 directly in CSS, including when the endpoint map uses a callback.
+
+For `Element::line_xy` and bound `Element::line`, apply ordinary native
+route selection after panel filtering. An explicit key, single-route
+shorthand and `repeat_groups(true)` share reservations on the same
+connection in that panel. Repetition visits only retained original keys.
+Shape each effective label after its group edits, sharing the unedited
+plan. A hidden member or a fully transparent placement removes no stroke;
+transparent text still has placement metrics. Missing vertices keep their
+ordinary contour breaks and do not reset the connection identity.
 
 Require the same certified continuous projection of the centreline as
 ordinary placement. This includes logarithmic, Logit, SymLog and Asinh
@@ -1046,9 +1056,9 @@ match parameter domains, not internal edge numbers. Neither equal
 distances nor a ratio of whole lengths gives this correspondence in
 general. Reject unresolved or degenerate offsets as for ordinary labels.
 
-Take the union on `P` per carrier leaf, original record slot if applicable,
-actual panel and native pen-down across all offsets, selection domains and
-both travel directions.
+Take the union on `P` per carrier leaf, original record slot or connection
+key where applicable, actual panel and native pen-down across all offsets,
+selection domains and both travel directions.
 Match restricted parameters within the same source occurrence, retaining
 the original domains of smooth cells. Multiple visible parts may share
 one pen with a full label. No other part needs a valid text tangent.
@@ -1074,10 +1084,10 @@ dashed curves, closed contours and panel selections use measured CSS
 stations as off intervals in the original traversal's dash sequence. Native dash
 measurement can place a station differently on the curve; it cannot
 change the placement, metrics or reservation. Reject explicit guides,
-other carrier kinds, unbounded centreline callbacks, group repetition,
-custom path clips on the label branch, carrier path effects, missing
-strokes, unsupported caps or paints, translucent dash paint and
-separately painted dash gaps.
+other carrier kinds, unbounded centreline callbacks, repetition outside
+native polylines, custom path clips on the label branch, carrier path
+effects, missing strokes, unsupported caps or paints, translucent dash
+paint and separately painted dash gaps.
 
 ### Inline Mathematics And Paired Scripts
 

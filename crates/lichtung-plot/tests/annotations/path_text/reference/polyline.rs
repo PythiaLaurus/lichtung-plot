@@ -54,7 +54,7 @@ fn inline_line_uses_the_source_log_curve_and_continuous_break_edges() -> Result<
     let plot = base
         .x_breaks([AxisInterval::open(5., 20.)?])?
         .add_with(
-            label.part(1),
+            label.part(1).gap(6.)?,
             Overlay::default().name("early").order(LayerOrder::Below),
         )?
         .add_named(
@@ -69,7 +69,12 @@ fn inline_line_uses_the_source_log_curve_and_continuous_break_edges() -> Result<
         let m = out.text_metrics(plot.element_ref(name)?)?;
         let p = m.path().unwrap();
         assert_eq!(p.source_contour(), contour);
-        assert!(distance(&ink, p.page_samples()[1]) <= 0.15);
+        let d = distance(&ink, p.page_samples()[1]);
+        if name == "early" {
+            assert!(d > 6.);
+        } else {
+            assert!(d <= 0.15);
+        }
     }
     let left = area.left() + area.width() * 0.48;
     assert!(distance(&ink, (left, page(5.).1)) <= 0.15);
@@ -479,6 +484,8 @@ fn original_groups_repeat_local_contours_through_overlay_and_canvas() -> Result<
 fn inline_hue_routes_use_the_original_split_rows_for_ink_labels_and_hidden_keys() -> Result<()> {
     use lichtung_plot::data::GroupDimension;
     let cells = CategoryValues::new("site", ["a", "a", "b", "b"])?;
+    let both = Some("both");
+    let only = Some("only");
     let plot = Plot::line(
         NumericValues::new("x", [0., 1., 0., 1.]),
         NumericValues::new("y", [0.; 4]),
@@ -494,16 +501,7 @@ fn inline_hue_routes_use_the_original_split_rows_for_ink_labels_and_hidden_keys(
         )?])
         .hue(CategoryValues::nullable(
             "key",
-            [
-                Some("both"),
-                Some("both"),
-                Some("both"),
-                Some("both"),
-                Some("only"),
-                Some("only"),
-                None,
-                None,
-            ],
+            [both, both, both, both, only, only, None, None],
         )?)?,
         Overlay::split(CategoryValues::new(
             "site",
@@ -530,8 +528,8 @@ fn inline_hue_routes_use_the_original_split_rows_for_ink_labels_and_hidden_keys(
         .upright(false)
         .align(PathAlign::Center);
     let plot = plot
-        .add_named(label.clone().repeat_groups(true), "names")?
-        .add_with(label, Overlay::facet("b").name("b"))?;
+        .add_named(label.clone().repeat_groups(true).gap(5.)?, "names")?
+        .add_with(label.gap(20.)?, Overlay::facet("b").name("b"))?;
     let names = plot.element_ref("names")?;
     let a = PanelPath::root().facet("a");
     let b = PanelPath::root().facet("b");
@@ -546,6 +544,18 @@ fn inline_hue_routes_use_the_original_split_rows_for_ink_labels_and_hidden_keys(
         right.path(),
         out.text_metrics(plot.element_ref("b")?)?.path()
     );
+    // In b the single-route shorthand and the repeated label address the
+    // same key. Its larger reservation must not reach a.
+    for (panel, m, pad) in [(&a, &left, 5.), (&b, &right, 20.)] {
+        let path = m.path().unwrap();
+        let (lo, hi) = path.interval();
+        let frozen = out.drawn_element_in(panel, &r.group("both"))?;
+        let ink = stroke(&Plot::drawing().size(900, 340).add(frozen)?.render()?)?;
+        assert!(
+            (distance(&ink, path.page_samples()[1]) - (hi - lo) / 2. - pad).abs() < 1e-5,
+            "{panel:?} {ink:?}"
+        );
+    }
     assert!(out.text_metrics_in(&b, names.group("only")).is_err());
     assert!(out.drawn_element_in(&b, &r.group("only")).is_err());
     let local_road = plot.element_ref(ElementQuery::root().panel(a.clone()).name("roads"))?;
@@ -596,7 +606,7 @@ fn split_grid_diagnoses_a_present_short_group_and_a_missing_local_part() -> Resu
         .name("roads"),
     )?;
     let root = plot.element_ref("roads")?;
-    let each = Element::pathtext(&root, "I").repeat_groups(true);
+    let each = Element::pathtext(&root, "I").repeat_groups(true).gap(3.)?;
     for (label, cell, reason) in [
         (
             each.clone(),
@@ -626,5 +636,97 @@ fn split_grid_diagnoses_a_present_short_group_and_a_missing_local_part() -> Resu
         .text_metrics(names.group("road"))?
         .path()
         .is_some());
+    Ok(())
+}
+
+#[test]
+fn repeated_gaps_share_only_the_selected_connection_and_its_actual_advance() -> Result<()> {
+    use lichtung_plot::scales::AlphaEncoding;
+    let base = || {
+        Plot::drawing()
+            .size(500, 300)
+            .x_limits(0., 1.)
+            .y_limits(0., 5.)
+    };
+    let plot = base().add_named(interleaved_roads()?, "roads")?;
+    let roads = plot.element_ref("roads")?;
+    let branch = plot.element_ref(ElementQuery::children(&roads))?;
+    let line = plot.element_ref(ElementQuery::children(&branch))?;
+    let each = Element::pathtext(&line, "I")
+        .part(1)
+        .repeat_groups(true)
+        .align(PathAlign::Center)
+        .visible_only(true)
+        .normal_offset(8.)?;
+    let one = Element::pathtext(roads.group("u"), " ")
+        .part(1)
+        .at(100.)?
+        .align(PathAlign::Center);
+    let build = |one, each| -> Result<_> {
+        let plot = plot.clone().add_named(one, "one")?.add_with(
+            each,
+            Overlay::default().order(LayerOrder::Below).name("names"),
+        )?;
+        let names = plot.element_ref("names")?;
+        plot.edit_elements(
+            [names.group("u")],
+            [ElementEdit::text("W W"), ElementEdit::font_size(26.)?],
+        )
+    };
+    let plain = build(one.clone(), each.clone())?;
+    let original = plain.render()?;
+    let plot = build(one.gap(12.)?, each.gap(5.)?)?;
+    let names = plot.element_ref("names")?;
+    let label = plot.element_ref(ElementQuery::children(&names))?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let frozen = |out: &lichtung_plot::Output, key: &str| -> Result<_> {
+        stroke(&base().add(out.drawn_element(&line.group(key))?)?.render()?)
+    };
+    for (key, y, first) in [("u", 120., 240.), ("v", 60., 180.)] {
+        let metrics = out.text_metrics(label.group(key))?;
+        assert_eq!(
+            metrics,
+            original.text_metrics(plain.element_ref("names")?.group(key))?
+        );
+        let path = metrics.path().unwrap();
+        let (a, b) = path.interval();
+        assert_eq!(path.source_contour(), 1);
+        let ink = frozen(out, key)?;
+        assert!(
+            (distance(&ink, (250., y)) - (b - a) / 2. - 5.).abs() < 1e-5,
+            "{key}: {ink:?}"
+        );
+        assert!(distance(&ink, (250., first)) < 1e-6);
+        assert_eq!(distance(&ink, (400., y)) > 12., key == "u");
+        assert!(frame
+            .hit_test((160., y))?
+            .iter()
+            .any(|h| h.element().and_then(|e| e.reference()) == Some(&line.group(key))));
+    }
+    assert!((out.text_metrics(names.group("u"))?.font_size() - 26.).abs() < 1e-6);
+    let v = out.text_metrics(names.group("v"))?;
+    let rect = v.visible_bounds().unwrap();
+    let center = (
+        rect.left() + rect.width() / 2.,
+        rect.top() + rect.height() / 2.,
+    );
+    assert!(frame
+        .hit_test(center)?
+        .iter()
+        .any(|h| h.element().and_then(|e| e.reference()) == Some(&label.group("v"))));
+    assert!(!out.drawn_element(&names.group("v"))?.is_empty());
+    let edited = plot
+        .edit_elements([label.group("u")], [ElementEdit::visible(false)])?
+        .edit_elements(
+            [names.group("v")],
+            [ElementEdit::text_alpha(Some(AlphaEncoding::fixed(0.)?))],
+        )?
+        .render()?;
+    assert!(edited.text_metrics(names.group("u"))?.is_hidden());
+    assert_eq!(edited.text_metrics(names.group("v"))?.path(), v.path());
+    assert!(distance(&frozen(&edited, "u")?, (250., 120.)) < 1e-6);
+    assert!(distance(&frozen(&edited, "u")?, (400., 120.)) > 12.);
+    assert_eq!(frozen(&edited, "v")?, frozen(&original, "v")?);
     Ok(())
 }

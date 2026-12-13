@@ -7,12 +7,14 @@ use super::super::{
     CanonicalSvgStroke, Element, ElementKind, PanelLines, PreparedShape,
 };
 use super::{
-    baseline, native_transform, place_on, shape, FrameContext, PathTextGuide, PlacedText,
+    baseline, member_plan, native_transform, place_on, FrameContext, PathTextGuide, PlacedText,
     PlotDescription,
 };
 use crate::coordinates::{space::curve::CurveMap, DataClip};
-use crate::data::InstanceId;
-use crate::elements::{drawn_store::ScatterPointMeta, ElementRef, Path2D, PathCommand};
+use crate::data::{GroupKey, InstanceId};
+use crate::elements::{
+    drawn_store::ScatterPointMeta, ElementRef, ElementSelection, Path2D, PathCommand,
+};
 use crate::layout::fit::FitScope;
 use crate::style::{FillRule, LineCap};
 use crate::text::{PathTextMetrics, TextRequestContext};
@@ -23,31 +25,40 @@ use std::{
     rc::Rc,
 };
 
-// Binding has already normalized layer shorthand to the leaf. The
-// original slot (not row id or visible ordinal) selects its centreline.
+// Layer shorthand is already bound to the leaf. Each record and each
+// original connection group restarts contour and part numbering.
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct Key(InstanceId, Option<usize>);
+enum Member {
+    Whole,
+    Row(usize),
+    Group(GroupKey),
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Key(InstanceId, Member);
 
 impl Key {
-    fn resolve(lines: &PanelLines<'_>, address: &ElementRef) -> Self {
-        let slot = address
-            .domain_revision()
-            .and_then(|layer| lines.carriers.views.get(layer))
-            .and_then(|view| view.records.slot(address));
-        Self(address.instance().clone(), slot)
-    }
-
     fn matches(&self, first: &ElementRef, next: &ElementRef) -> bool {
         first == next
-            || self
-                .1
-                .is_some_and(|slot| first.row_slot(slot) == next.row_slot(slot))
+            || match &self.1 {
+                Member::Whole => false,
+                Member::Row(slot) => first.row_slot(*slot) == next.row_slot(*slot),
+                Member::Group(key) => first.group(key.clone()) == next.group(key.clone()),
+            }
     }
+}
+
+// Explicit and repeated labels can cut the same stroke. Only the latter
+// carry a group selection on their own text commands.
+struct Placement<'a> {
+    group: Option<&'a GroupKey>,
+    placed: Option<PlacedText>,
+    size: f64,
 }
 
 #[derive(Default)]
 pub(in super::super) struct Panel<'a> {
-    labels: HashMap<InstanceId, Option<PlacedText>>,
+    labels: HashMap<InstanceId, Vec<Placement<'a>>>,
     // Leaf births are unique inside this measurement and placement.
     routes: HashMap<Key, Route<'a>>,
 }
@@ -80,12 +91,6 @@ impl Panel<'_> {
                 });
             }
         }
-        self.routes.retain(|_, route| {
-            route
-                .pens
-                .iter()
-                .any(|t| !t.holes.is_empty() || matches!(&t.source,Source::Run(r) if r.reserved()))
-        });
         Ok(())
     }
 
@@ -95,8 +100,33 @@ impl Panel<'_> {
         el: &Element,
         slot: Option<usize>,
     ) -> Option<&Route<'_>> {
+        self.get(layer, el, slot.map_or(Member::Whole, Member::Row))
+    }
+
+    pub(in super::super) fn line(
+        &self,
+        layer: &super::AuthoredLayer,
+        el: &Element,
+        group: Option<&GroupKey>,
+    ) -> Option<&Route<'_>> {
+        if self.routes.is_empty() {
+            return None;
+        }
+        self.get(
+            layer,
+            el,
+            group.cloned().map_or(Member::Whole, Member::Group),
+        )
+    }
+
+    fn get(
+        &self,
+        layer: &super::AuthoredLayer,
+        el: &Element,
+        member: Member,
+    ) -> Option<&Route<'_>> {
         self.routes
-            .get(&Key(el.id.clone(), slot))
+            .get(&Key(el.id.clone(), member))
             .filter(|route| route.address.domain_revision() == Some(&layer.id))
     }
 }
@@ -177,16 +207,63 @@ fn reserve(
     Ok(())
 }
 
-pub(super) fn placement(
+pub(super) fn emit(
     el: &Element,
     scales: Option<&super::AuthoredLayerScaleContext<'_>>,
-) -> Result<Option<PlacedText>> {
-    scales
+    mut append: impl FnMut(Option<&GroupKey>, Option<PlacedText>, f64) -> Result<()>,
+) -> Result<()> {
+    let placements = scales
         .and_then(|s| s.lines.gaps.labels.get(&el.id))
-        .cloned()
         .ok_or_else(|| {
             Error::Render("pathtext gap requires a prepared reference in this panel".into())
-        })
+        })?;
+    for item in placements {
+        crate::operation::check()?;
+        append(item.group, item.placed.clone(), item.size)?;
+    }
+    Ok(())
+}
+
+fn members<'a>(
+    lines: &PanelLines<'a>,
+    el: &'a Element,
+    mut apply: impl FnMut(&'a ElementRef, Key, Option<&'a GroupKey>) -> Result<()>,
+) -> Result<()> {
+    let address =
+        label_ops::dependency(el).ok_or_else(|| Error::Render("missing gap carrier".into()))?;
+    let id = address.instance();
+    let mut keyed = |group: &GroupKey, label_group| {
+        apply(
+            address,
+            Key(id.clone(), Member::Group(group.clone())),
+            label_group,
+        )
+        .map_err(|e| e.with_prefix(&format!("group {group:?} in panel {:?}", lines.panel)))
+    };
+    if label_ops::repeated(el) {
+        let keys = lines
+            .native
+            .partitions
+            .keys(id)
+            .ok_or_else(|| Error::Render("missing native polyline partition".into()))?;
+        for group in keys {
+            crate::operation::check()?;
+            keyed(group, Some(group))?;
+        }
+        return Ok(());
+    }
+    if let Some(ElementSelection::Group(group)) = address.selection() {
+        return keyed(group, None);
+    }
+    if let Some(group) = lines.native.partitions.single_key(id) {
+        return keyed(group, None);
+    }
+    let member = address
+        .domain_revision()
+        .and_then(|layer| lines.carriers.views.get(layer))
+        .and_then(|view| view.records.slot(address))
+        .map_or(Member::Whole, Member::Row);
+    apply(address, Key(id.clone(), member), None)
 }
 
 fn visit<'a>(
@@ -219,6 +296,31 @@ fn visit<'a>(
     Ok(())
 }
 
+fn visible_windows(lines: &PanelLines<'_>) -> Result<HashMap<Key, usize>> {
+    // Determine which routes need a panel index before the first label
+    // (possibly a full-run label) causes native projection.
+    let mut windows = HashMap::new();
+    for host in &lines.carriers.gap_hosts {
+        let layer = &lines.carriers.views[host].layer;
+        if layer.visible {
+            visit(&layer.elements, true, false, &mut |el, _, _| {
+                let ElementKind::PathText { guide, .. } = &el.kind else {
+                    unreachable!()
+                };
+                if guide.visible_only {
+                    members(lines, el, |_, key, _| {
+                        let last = windows.entry(key).or_insert(guide.part);
+                        *last = (*last).max(guide.part);
+                        Ok(())
+                    })?;
+                }
+                Ok(())
+            })?;
+        }
+    }
+    Ok(windows)
+}
+
 pub(in super::super) fn prepare<'a>(
     source: &'a PlotDescription,
     owner: label_ops::Scope<'_>,
@@ -231,28 +333,7 @@ pub(in super::super) fn prepare<'a>(
     // Only placements and P survive measurement. Reuse each signed
     // parallel within this actual panel, including reverse/-d aliases.
     let mut parallels = HashMap::new();
-    // Determine which routes need a panel index before the first label
-    // (possibly a full-run label) causes native projection.
-    let mut windows = HashMap::new();
-    for host in &lines.carriers.gap_hosts {
-        let layer = &lines.carriers.views[host].layer;
-        if layer.visible {
-            visit(&layer.elements, true, false, &mut |el, _, _| {
-                let ElementKind::PathText { guide, .. } = &el.kind else {
-                    unreachable!()
-                };
-                if guide.visible_only {
-                    if let Some(address) = label_ops::dependency(el) {
-                        let last = windows
-                            .entry(Key::resolve(lines, address))
-                            .or_insert(guide.part);
-                        *last = (*last).max(guide.part);
-                    }
-                }
-                Ok(())
-            })?;
-        }
-    }
+    let windows = visible_windows(lines)?;
     for host in &lines.carriers.gap_hosts {
         let view = &lines.carriers.views[host];
         let layer = &view.layer;
@@ -264,54 +345,61 @@ pub(in super::super) fn prepare<'a>(
             view.group.is_none_or(|(opacity, ..)| opacity > 0.),
             matches!(layer.clip, DataClip::Path { .. }),
             &mut |el, visible, clipped| {
-                let ElementKind::PathText { guide, text } = &el.kind else {
+                let ElementKind::PathText { guide, .. } = &el.kind else {
                     unreachable!()
                 };
-                let Some(plan) = shape(el, text, request, scope)? else {
-                    panel.labels.insert(el.id.clone(), None);
-                    return Ok(());
-                };
-                if clipped {
-                    return Err(Error::Render(
-                        "custom clip on gap label or its ancestors is unsupported".into(),
-                    ));
-                }
-                let address = label_ops::dependency(el)
-                    .ok_or_else(|| Error::Render("missing gap carrier".into()))?;
-                let key = Key::resolve(lines, address);
-                let route = match panel.routes.entry(key.clone()) {
-                    Entry::Occupied(entry) => entry.into_mut(),
-                    Entry::Vacant(entry) => entry.insert(Route::new(
-                        source,
-                        owner,
-                        lines,
-                        frame,
-                        address,
-                        key.1,
-                        windows.get(&key).copied(),
-                    )?),
-                };
-                if !key.matches(route.address, address) {
-                    return Err(Error::Render("mismatched gap carrier address".into()));
-                }
-                let (holes, part) = route.select(guide)?;
-                let d = guide.source_offset();
-                let offset: Option<&baseline::Offset> = if d == 0. {
-                    None
-                } else {
-                    let key = (key, guide.visible_only, guide.part, d.to_bits());
-                    Some(match parallels.entry(key) {
+                let mut shared = None;
+                let mut placements = Vec::new();
+                members(lines, el, |address, key, group| {
+                    let edited = group.and_then(|g| {
+                        super::edited_group(source, &lines.members, el, layer, g, request.theme)
+                    });
+                    let (plan, size) =
+                        member_plan(el, edited.as_ref(), request, scope, &mut shared)?;
+                    let Some(plan) = plan else {
+                        placements.push(Placement {
+                            group,
+                            placed: None,
+                            size,
+                        });
+                        return Ok(());
+                    };
+                    if clipped {
+                        return Err(Error::Render(
+                            "custom clip on gap label or its ancestors is unsupported".into(),
+                        ));
+                    }
+                    let route = match panel.routes.entry(key.clone()) {
                         Entry::Occupied(entry) => entry.into_mut(),
-                        Entry::Vacant(entry) => entry.insert(baseline::Offset::new(part, d)?),
-                    })
-                };
-                let baseline = offset.map_or(part, |q| &q.part);
-                let placed = place_on(&plan, guide, baseline, frame.figure_height)?;
-                if visible {
-                    let metrics = &placed.plan.path.as_ref().expect("placed pathtext").metrics;
-                    reserve(holes, part, offset, metrics, guide)?;
-                }
-                panel.labels.insert(el.id.clone(), Some(placed));
+                        Entry::Vacant(entry) => entry.insert(Route::new(
+                            source,
+                            owner,
+                            lines,
+                            frame,
+                            address,
+                            &key.1,
+                            windows.get(&key).copied(),
+                        )?),
+                    };
+                    if !key.matches(route.address, address) {
+                        return Err(Error::Render("mismatched gap carrier address".into()));
+                    }
+                    let placed = route.place(
+                        guide,
+                        key,
+                        &plan,
+                        frame.figure_height,
+                        visible,
+                        &mut parallels,
+                    )?;
+                    placements.push(Placement {
+                        group,
+                        placed: Some(placed),
+                        size,
+                    });
+                    Ok(())
+                })?;
+                panel.labels.insert(el.id.clone(), placements);
                 Ok(())
             },
         )?;
@@ -322,7 +410,66 @@ pub(in super::super) fn prepare<'a>(
 
 type Holes = Vec<(f64, f64)>;
 
+// Whitespace reserves advance even without glyph outlines. Inspect the
+// effective paints, not the ink bounds, for a transparent text edit.
+fn has_paint(plan: &crate::layout::ResolvedTextPlan) -> bool {
+    let painted = |run: &crate::layout::text::ShapedTextRun| {
+        run.style
+            .as_ref()
+            .map_or(plan.style.paint, |s| s.paint)
+            .get_alpha()
+            > 0.
+    };
+    plan.lines.iter().any(|line| {
+        line.runs.iter().any(painted)
+            || line.objects.iter().any(|object| {
+                object.runs.iter().any(|fragment| painted(&fragment.run))
+                    || object.rules.iter().any(|rule| rule.paint.get_alpha() > 0.)
+                    || !object.images.is_empty()
+            })
+    })
+}
+
+type Parallels = HashMap<(Key, bool, usize, u64), baseline::Offset>;
+
 impl<'a> Route<'a> {
+    // A transparent placement still needs metrics. Keep its projection
+    // for ordinary paint even when no placement cut this traversal.
+    pub(in super::super) fn reserved(&self) -> bool {
+        self.pens
+            .iter()
+            .any(|t| !t.holes.is_empty() || matches!(&t.source, Source::Run(r) if r.reserved()))
+    }
+
+    fn place(
+        &mut self,
+        guide: &PathTextGuide,
+        key: Key,
+        plan: &crate::layout::ResolvedTextPlan,
+        figure_height: f64,
+        visible: bool,
+        parallels: &mut Parallels,
+    ) -> Result<PlacedText> {
+        let (holes, part) = self.select(guide)?;
+        let d = guide.source_offset();
+        let offset: Option<&baseline::Offset> = if d == 0. {
+            None
+        } else {
+            let key = (key, guide.visible_only, guide.part, d.to_bits());
+            Some(match parallels.entry(key) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(baseline::Offset::new(part, d)?),
+            })
+        };
+        let baseline = offset.map_or(part, |q| &q.part);
+        let placed = place_on(plan, guide, baseline, figure_height)?;
+        if visible && has_paint(plan) {
+            let metrics = &placed.plan.path.as_ref().expect("placed pathtext").metrics;
+            reserve(holes, part, offset, metrics, guide)?;
+        }
+        Ok(placed)
+    }
+
     fn select(&mut self, guide: &PathTextGuide) -> Result<(&mut Holes, &baseline::Part)> {
         let ordinal = guide.part;
         if guide.visible_only {
@@ -366,26 +513,30 @@ impl<'a> Route<'a> {
         lines: &PanelLines<'a>,
         frame: &FrameContext<'_>,
         address: &'a ElementRef,
-        row: Option<usize>,
+        member: &Member,
         visible: Option<usize>,
     ) -> Result<Self> {
         let label_ops::Carrier::Native(native) = label_ops::resolve(source, owner, address)? else {
             return Err(Error::Render("expected a native gap carrier".into()));
         };
-        if native.row != row {
-            return Err(Error::Render("mismatched gap record slot".into()));
-        }
         let mut frame = *frame;
         let tf = native_transform(&native, source, lines, &mut frame)?;
-        let (path, tf) = if let Some(slot) = row {
+        let (path, tf) = if let Some(slot) = native.row {
+            if member != &Member::Row(slot) {
+                return Err(Error::Render("mismatched gap record slot".into()));
+            }
             super::record_guide(&native, lines, &frame, tf, slot)?
+        } else if let Some(path) = native.leaf.get_path() {
+            (path, tf)
         } else {
-            (
-                native.leaf.get_path().ok_or_else(|| {
-                    Error::Render("expected a native path or record for gap".into())
-                })?,
-                tf,
-            )
+            let group = match member {
+                Member::Group(key) => Some(key),
+                _ => None,
+            };
+            let frame = frame_with_secondary_temporal(&frame, &tf);
+            let routes = lines.native.routes(native.leaf, native.layer, &frame)?;
+            let (_, path) = routes.select(group, address.layer_slot(), lines.panel)?;
+            (path, tf)
         };
         let frame = frame_with_secondary_temporal(&frame, &tf);
         let map = tf.curve_map(&frame, None)?;
@@ -484,7 +635,7 @@ impl<'a> Route<'a> {
         self.stroke(el, stroke, member, shapes)
     }
 
-    fn stroke(
+    pub(in super::super) fn stroke(
         &self,
         el: &Element,
         stroke: Option<&CanonicalSvgStroke>,

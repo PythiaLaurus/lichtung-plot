@@ -513,6 +513,31 @@ pub(super) fn edited_group(
     Some(edited)
 }
 
+/// Shape the unchanged declaration once per panel. An edited occurrence
+/// can have its own text and typography, including a hidden font size.
+fn member_plan(
+    el: &crate::Element,
+    edited: Option<&crate::Element>,
+    request: &crate::text::TextRequestContext<'_, '_>,
+    scope: &crate::layout::fit::FitScope,
+    shared: &mut Option<crate::layout::ResolvedTextPlan>,
+) -> Result<(Option<crate::layout::ResolvedTextPlan>, f64)> {
+    let item = edited.unwrap_or(el);
+    let text = item.kind.declared_text().expect("pathtext");
+    let appearance = text.appearance(&request.typography.axes.tick_label);
+    let size = appearance.theme.get_font_size();
+    if item.visible == Some(false) || appearance.hidden() {
+        return Ok((None, size));
+    }
+    if edited.is_some() && Some(text) != el.kind.declared_text() {
+        return Ok((shape(item, text, request, scope)?, size));
+    }
+    if shared.is_none() {
+        *shared = shape(item, text, request, scope)?;
+    }
+    Ok((shared.clone(), size))
+}
+
 fn repeated_carrier<'a>(
     guide: &'a PathTextGuide,
     context: &AuthoredLayerScaleContext<'a>,
@@ -577,20 +602,19 @@ pub(super) fn emit(
     scope: &crate::layout::fit::FitScope,
     mut append: impl FnMut(Option<&GroupKey>, Option<PlacedText>, f64) -> Result<()>,
 ) -> Result<()> {
-    let original = el.kind.declared_text().expect("pathtext");
+    if guide.gap.is_some() {
+        return gap::emit(el, scales, append);
+    }
     if !guide.repeat_groups {
-        let placed = if guide.gap.is_some() {
-            gap::placement(el, scales)?
-        } else {
-            let mut frame = *frame;
-            let resolved = resolve(guide, transform, scales, &mut frame)?;
-            let frame = super::frame_with_secondary_temporal(&frame, &resolved.transform);
-            shape(el, original, request, scope)?
-                .as_ref()
-                .map(|plan| place(plan, &resolved, &frame))
-                .transpose()
-                .map_err(|err| resolved.placement_error(scales, err))?
-        };
+        let original = el.kind.declared_text().expect("pathtext");
+        let mut frame = *frame;
+        let resolved = resolve(guide, transform, scales, &mut frame)?;
+        let frame = super::frame_with_secondary_temporal(&frame, &resolved.transform);
+        let placed = shape(el, original, request, scope)?
+            .as_ref()
+            .map(|plan| place(plan, &resolved, &frame))
+            .transpose()
+            .map_err(|err| resolved.placement_error(scales, err))?;
         return append(
             None,
             placed,
@@ -624,14 +648,11 @@ pub(super) fn emit(
             key,
             request.theme,
         );
-        let item = edited.as_ref().unwrap_or(el);
-        let text = item.kind.declared_text().expect("pathtext");
-        let appearance = text.appearance(&request.typography.axes.tick_label);
-        let size = appearance.theme.get_font_size();
-        if item.visible == Some(false) || appearance.hidden() {
-            return append(Some(key), None, size);
-        }
         let positioned = || -> Result<_> {
+            let (plan, size) = member_plan(el, edited.as_ref(), request, scope, &mut shared)?;
+            let Some(plan) = plan else {
+                return Ok((None, size));
+            };
             let resolved = ResolvedGuide {
                 guide,
                 group: Some(key),
@@ -643,19 +664,9 @@ pub(super) fn emit(
                 },
                 transform: tf.clone(),
             };
-            let local;
-            let plan = if edited.is_some() && text != original {
-                local = shape(item, text, request, scope)?;
-                local.as_ref()
-            } else {
-                if shared.is_none() {
-                    shared = shape(item, text, request, scope)?;
-                }
-                shared.as_ref()
-            };
-            plan.map(|plan| place(plan, &resolved, &frame)).transpose()
+            Ok((Some(place(&plan, &resolved, &frame)?), size))
         };
-        let placed = positioned()
+        let (placed, size) = positioned()
             .map_err(|e| e.with_prefix(&format!("group {key:?} in panel {panel:?}")))?;
         append(Some(key), placed, size)
     };

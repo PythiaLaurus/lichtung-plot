@@ -266,13 +266,14 @@ impl AuthoredElementsSnapshot {
             &fallback
         };
         let carriers = path_text::NativeLayers::new(source, facet_cell, active_panel, theme)?;
+        let native = polyline::Sources::new(partitions);
         let mut lines = PanelLines {
             gaps: path_text::gap::Panel::default(),
             panel: active_panel,
             carriers: &carriers,
             members: MemberOverrides::new(source, facet_cell.is_some().then_some(active_panel)),
             primary: primary_line,
-            native: polyline::Sources::new(partitions),
+            native: &native,
             installed: std::collections::HashMap::new(),
         };
         lines.gaps = path_text::gap::prepare(source, owner, &lines, &frame, request, scope)?;
@@ -3543,11 +3544,21 @@ fn emit_element(
                             st
                         })
                     };
-                    let mapped = project_native_path(raw, &eff_tf, frame, NativeInk::Path)
-                        .map_err(|e| e.with_prefix("native polyline"))?;
+                    let gap = layer_scales
+                        .zip(layer)
+                        .and_then(|(ctx, layer)| ctx.lines.gaps.line(layer, el, key.as_ref()));
+                    let group_meta = key.map(crate::elements::drawn_store::ScatterPointMeta::group);
+                    let mapped = match gap {
+                        Some(route) if route.reserved() => {
+                            return route
+                                .stroke(el, group_stroke.as_ref(), group_meta.as_ref(), &mut shapes)
+                                .map_err(|e| e.with_prefix("native polyline"));
+                        }
+                        Some(route) => route.path.clone(),
+                        None => project_native_path(raw, &eff_tf, frame, NativeInk::Path)
+                            .map_err(|e| e.with_prefix("native polyline"))?,
+                    };
                     if !mapped.is_empty() {
-                        let group_meta =
-                            key.map(crate::elements::drawn_store::ScatterPointMeta::group);
                         shapes.push(PreparedShape {
                             path_css: mapped,
                             base_fill: None,
@@ -3603,7 +3614,7 @@ fn emit_element(
                     .arrow
                     .filter(|_| !closed)
                     .map(|arrow| (arrow, arrow_tips(&mapped)));
-                if let Some(route) = gap {
+                if let Some(route) = gap.filter(|route| route.reserved()) {
                     route.paint(
                         el,
                         base_fill,
@@ -5679,7 +5690,7 @@ struct PanelLines<'a> {
     carriers: &'a path_text::NativeLayers<'a>,
     panel: &'a crate::layout::PanelPath,
     primary: Option<&'a crate::plots::line::LinePayload>,
-    native: polyline::Sources<'a>,
+    native: &'a polyline::Sources<'a>,
     installed: std::collections::HashMap<usize, Option<Arc<MeasuredScientificDraw>>>,
 }
 

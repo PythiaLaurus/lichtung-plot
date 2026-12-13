@@ -374,7 +374,7 @@ pub(super) fn prepare(
             .and_then(|e| e.fill_rule)
             .or(el.fill_rule)
             .unwrap_or_default();
-        if let Some(route) = gap {
+        if let Some(route) = gap.filter(|route| route.reserved()) {
             route
                 .paint(
                     el,

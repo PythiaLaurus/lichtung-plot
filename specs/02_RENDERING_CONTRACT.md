@@ -766,6 +766,14 @@ picking. Even a fully reserved arm keeps its original arrow. On a Data
 connector use the one-sided derivative at the original projected endpoint,
 never a tessellation chord or gap edge.
 
+For native polylines apply cuts in the original route's paint slot after
+resolving representative color, width and group stroke edits. Every
+fragment keeps that route's dash origin and pick and extraction owner.
+Anonymous buckets retain their ordinary ink and declaration owner. Only
+repetition assigns the carrier's group key to the label's own metrics,
+pick target and frozen text. An explicit group selection still emits one
+unselected label.
+
 Preserve joins within retained spans and reuse the original paint
 commands on uncut runs. For solid strokes retain native
 affine Bézier subcurves. Emit restricted directed arcs as tolerance-controlled

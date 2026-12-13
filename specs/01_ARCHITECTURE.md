@@ -226,14 +226,21 @@ primary scientific layer while enabling direct authored layers and editing.
   Share station inversion with placement and decoration tracing. Each
   part owns its `Close` topology, including any nonzero closing edge.
   Within the measurement, reuse each parallel by leaf, original record
-  slot if applicable, selection domain (full or panel), part and signed
-  source-direction offset. Refine the projected source edges, retaining
-  each child's parent occurrence and parameter range. Only original
-  stroke positions enter the union across
-  different parallels. Freeze dash reservations for curves, closed parts
+  slot or connection key where applicable, selection domain (full or panel),
+  part and signed source-direction offset. Refine the projected source
+  edges, retaining each child's parent occurrence and parameter range.
+  Only original stroke positions enter the union across different
+  parallels. Freeze dash reservations for curves, closed parts
   and panel selections on the carrier's original paint contour.
   Do not re-run projection callbacks, shaping or placement for capture
   or replay.
+  For native polylines use the registered panel partition both to collect
+  requested visible windows and to enumerate repeated labels. Resolve a
+  sole keyed route to the same key as an explicit selection. Index the
+  prepared source commands once per requested route and reuse that
+  projection at paint time, even if all its placements are transparent.
+  Cache the label's ordered occurrences separately from the carrier,
+  including the original keys, effective sizes and hidden members.
 - Independent segments, directed arcs and curves keep the original row selector
   on the live leaf. Use its actual kind and birth, never just the public
   role: arcs, curves and explicit paths all have role `Path`. Resolve IDs with

@@ -264,9 +264,6 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
     assert!(science
         .add(label)
         .is_err_and(|e| e.to_string().contains("gap")));
-    let p = Plot::drawing().add_named(Element::line_xy([1., 2.], [1., 2.])?, "link")?;
-    let label = Element::pathtext(p.element_ref("link")?, "I").gap(1.)?;
-    assert!(p.add(label).is_err_and(|e| e.to_string().contains("gap")));
     for bad in [
         Element::path(path.close()).no_stroke(),
         line(90.)?.path_effects([PathEffect::Normal]),
@@ -384,5 +381,83 @@ fn padding_crosses_a_corner_without_reprojecting_its_group_anchor() -> Result<()
     out.drawn_element(&bend)?;
     out.encode(Format::png())?;
     assert_eq!(calls.load(Ordering::Relaxed), plain);
+    Ok(())
+}
+
+#[test]
+fn dashed_line_fragments_belong_to_their_group_beside_anonymous_ink() -> Result<()> {
+    use lichtung_plot::{style::StyleOverride, CategoryValues};
+    let road = |y| Element::line_xy([20., 20., 280., 280.], [y, y + 30., y, y + 30.]);
+    let layer = Layer::new([road(40.)?.name("selected")?, road(110.)?.name("other")?])
+        .group(CategoryValues::nullable(
+            "route",
+            [Some("a"), None, Some("a"), None],
+        )?)?
+        .transform(Transform2D::figure_px())?;
+    let plot = Plot::drawing().size(320, 180).add_named(layer, "lines")?;
+    let root = plot.element_ref("lines")?;
+    let first = plot.element_ref(ElementQuery::children(&root).name("selected"))?;
+    let other = plot.element_ref(ElementQuery::children(&root).name("other"))?;
+    let selected = first.group("a");
+    let plot = plot.edit_elements(
+        [selected.clone()],
+        [ElementEdit::stroke(StyleOverride::Set(
+            Stroke::new(Color::rgb(210, 0, 0), 6.)?.pattern(LinePattern::dashes([10., 10.], 3.)?),
+        ))],
+    )?;
+    // One real key plus the anonymous bucket is still ambiguous.
+    assert!(plot
+        .clone()
+        .add(Element::pathtext(&first, "I").gap(5.)?)?
+        .render()
+        .is_err_and(|e| e.to_string().contains("ambiguous")));
+    let before = dash::png(&plot.render()?, 320)?;
+    let plot = plot.add_named(
+        Element::pathtext(&first, "  ")
+            .repeat_groups(true)
+            .align(PathAlign::End)
+            .at(106.)?
+            .gap(8.)?,
+        "names",
+    )?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let frozen = out.drawn_element(&selected)?;
+    assert!((frozen.height() - 6.).abs() < 1e-6);
+    let replay = dash::png(&Plot::drawing().size(320, 180).add(frozen)?.render()?, 320)?;
+    let actual = dash::png(out, 320)?;
+    let (a, b) = out
+        .text_metrics(plot.element_ref("names")?.group("a"))?
+        .path()
+        .unwrap()
+        .interval();
+    for x in 20..280 {
+        let s = f64::from(x) - 19.5;
+        if (s - a + 8.).abs() < 1. {
+            continue;
+        }
+        let in_gap = s >= a - 8. && s < b + 8.;
+        let expected = if in_gap {
+            before.pixel(0, 0)
+        } else {
+            before.pixel(x, 40)
+        };
+        assert_eq!(actual.pixel(x, 40), expected, "x={x}");
+        assert_eq!(replay.pixel(x, 40), expected, "frozen x={x}");
+        assert_eq!(
+            frame
+                .hit_test((s + 20., 40.))?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(&selected)),
+            !in_gap && (s + 3.) % 20. < 10.
+        );
+    }
+    for (y, owner) in [(70, first), (110, other.group("a")), (140, other)] {
+        assert!(frame
+            .hit_test((120., f64::from(y)))?
+            .iter()
+            .any(|h| h.element().and_then(|e| e.reference()) == Some(&owner)));
+        assert_eq!(replay.pixel(120, y), before.pixel(0, 0));
+    }
     Ok(())
 }
