@@ -76,7 +76,7 @@ pub(crate) enum RuleGeometry {
         bounds: CanonicalBox,
         unit: Option<Unit>,
     },
-    Decoration {
+    PathFill {
         line: usize,
         index: usize,
     },
@@ -86,7 +86,7 @@ impl CanonicalRule {
     pub(crate) fn unit(&self) -> Option<Unit> {
         match self.geometry {
             RuleGeometry::Rectangle { unit, .. } => unit,
-            RuleGeometry::Decoration { .. } => None,
+            RuleGeometry::PathFill { .. } => None,
         }
     }
 
@@ -100,10 +100,10 @@ impl CanonicalRule {
                 );
                 text.transform(unit) * rect.to_path(0.)
             }
-            RuleGeometry::Decoration { line, index } => {
+            RuleGeometry::PathFill { line, index } => {
                 let plan = &text.text.paths[line];
                 let center = text.center.value();
-                Affine::translate((center.x, center.y)) * &plan.decorations[index].path
+                Affine::translate((center.x, center.y)) * &plan.fills[index].path
             }
         }
     }
@@ -152,6 +152,59 @@ impl CanonicalTextLine {
         Self::at(line, style, path, origin, stage)
     }
 
+    /// Walk the selected pen once in visual paint order, before placement.
+    /// Use the same quantized glyph origins, sizes and rule rectangles as
+    /// an ordinary line. The caller retains the resulting fills, not fonts.
+    pub(crate) fn visit_pen_fills(
+        line: &TextLinePlan,
+        style: &ResolvedTextStyle,
+        path: &crate::layout::text::path::PathPlan,
+        fonts: &crate::font::canonical::PreparedFontEnvironment,
+        mut visit: impl FnMut(&BezPath, Color) -> crate::Result<()>,
+    ) -> crate::Result<()> {
+        let zero = Coord::from_quanta(0);
+        let pen = Self::at(
+            line,
+            style,
+            Some((0, path)),
+            CanonicalPoint { x: zero, y: zero },
+            None,
+        )?;
+        let mut rules = pen.rules.iter().peekable();
+        for i in 0..=pen.runs.len() {
+            while let Some(rule) = rules.next_if(|r| r.before_run == i) {
+                let ink = match rule.geometry {
+                    RuleGeometry::Rectangle { bounds, .. } => &kurbo::Rect::from_origin_size(
+                        (bounds.x.value(), bounds.y.value()),
+                        (bounds.width.value(), bounds.height.value()),
+                    )
+                    .to_path(0.),
+                    RuleGeometry::PathFill { index, .. } => &path.fills[index].path,
+                };
+                visit(ink, rule.paint)?;
+            }
+            let Some(geometry) = pen.runs.get(i) else {
+                break;
+            };
+            let run = geometry.shaped(line);
+            let paint = run.style.as_ref().map_or(style.paint, |s| s.paint);
+            let scale = geometry.font_size / f64::from(run.units_per_em);
+            for (glyph, origin) in geometry.glyph_slice(line).iter().zip(&geometry.glyphs) {
+                crate::operation::check()?;
+                let design = read_glyph(run, glyph, |builder| {
+                    fonts.outline_glyph(glyph.face, glyph.glyph_id, builder)
+                })?;
+                if design.ink.is_some() {
+                    let pos = origin.value();
+                    let tf = Affine::translate((pos.x, pos.y))
+                        * Affine::scale_non_uniform(scale, -scale);
+                    visit(&(tf * design.path), paint)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn at(
         line: &TextLinePlan,
         style: &ResolvedTextStyle,
@@ -159,6 +212,28 @@ impl CanonicalTextLine {
         origin: CanonicalPoint,
         mut stage: Option<&mut FinalStage<'_>>,
     ) -> Result<Self, Error> {
+        if let Some((line, path)) = path.filter(|(_, p)| p.bent_logical.is_some()) {
+            // Bent glyphs, counters and rules have a single frozen paint
+            // stream. The shaped runs and clusters remain in FrozenText.
+            let mut rules = storage(path.fills.len(), stage, "bent pathtext fills")?;
+            for (index, fill) in path.fills.iter().enumerate() {
+                crate::operation::check()?;
+                rules.push(CanonicalRule {
+                    before_run: 0,
+                    geometry: RuleGeometry::PathFill { line, index },
+                    paint: fill.paint,
+                });
+            }
+            return Ok(Self {
+                origin,
+                rules,
+                runs: Vec::new(),
+                images: Vec::new(),
+                image_order: Vec::new(),
+                order: Vec::new(),
+                isolate_runs: false,
+            });
+        }
         let prose_count = path
             .filter(|(_, p)| p.individual())
             .map_or(line.runs.len(), |(_, p)| p.runs.iter().map(Vec::len).sum());
@@ -219,7 +294,7 @@ impl CanonicalTextLine {
     ) -> Result<(), Error> {
         let mut decorations = path
             .into_iter()
-            .flat_map(|(_, p)| &p.decorations)
+            .flat_map(|(_, p)| &p.fills)
             .enumerate()
             .peekable();
         let mut objects = line.objects.iter().enumerate().peekable();
@@ -270,7 +345,7 @@ impl CanonicalTextLine {
                     {
                         self.rules.push(CanonicalRule {
                             before_run: self.runs.len(),
-                            geometry: RuleGeometry::Decoration {
+                            geometry: RuleGeometry::PathFill {
                                 line: ordinal,
                                 index,
                             },
@@ -542,14 +617,31 @@ pub(crate) fn outline_design_glyph(
     run: &ShapedTextRun,
     glyph: &crate::layout::text::PlannedGlyph,
 ) -> crate::Result<DesignGlyph> {
+    read_glyph(run, glyph, |builder| {
+        fonts.outline_glyph(glyph.face, glyph.glyph_id, builder)
+    })
+}
+
+fn read_glyph(
+    run: &ShapedTextRun,
+    glyph: &crate::layout::text::PlannedGlyph,
+    read: impl FnOnce(
+        &mut KurboGlyphBuilder,
+    ) -> Result<
+        (
+            crate::font::canonical::DesignMetrics,
+            Option<crate::font::canonical::GlyphInk>,
+        ),
+        crate::font::canonical::FontError,
+    >,
+) -> crate::Result<DesignGlyph> {
     if glyph.face != run.face {
         return Err(Error::Render(
             "planned glyph face does not match its immutable shaped run".into(),
         ));
     }
     let mut builder = KurboGlyphBuilder::default();
-    let (metrics, retained_ink) = fonts
-        .outline_glyph(glyph.face, glyph.glyph_id, &mut builder)
+    let (metrics, retained_ink) = read(&mut builder)
         .map_err(|error| Error::from(error).with_prefix("planned glyph outlining"))?;
     validate_design_glyph(run, glyph, metrics, retained_ink)?;
     if builder.invalid {

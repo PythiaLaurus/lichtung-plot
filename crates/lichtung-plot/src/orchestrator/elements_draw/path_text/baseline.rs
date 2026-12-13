@@ -1,6 +1,7 @@
 //! One selected contour in page CSS coordinates. Keep exact curve primitives:
 //! distance is never a fraction of the Bézier parameter or a screen chord.
 
+mod bend;
 mod breaks;
 mod decoration;
 pub(super) mod ink;

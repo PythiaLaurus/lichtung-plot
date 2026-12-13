@@ -173,6 +173,38 @@ fn pathtext_distinguishes_a_stationary_tangent_from_a_reversal() -> Result<()> {
 }
 
 #[test]
+fn bend_maps_a_single_glyph_and_its_counter_across_the_reverse_seam() -> Result<()> {
+    use kurbo::ParamCurve;
+    let label = Text::runs(vec![
+        TextRun::from("O").style(lichtung_plot::TextRunStyle::default().font_size(32.)?)
+    ]);
+    let pen = label.outline()?.to_kurbo();
+    let plot = Plot::drawing().size(160, 160).add_named(
+        Element::pathtext(Path2D::circle(80., 80., 40.)?, label)
+            .transform(Transform2D::figure_px())
+            .align(PathAlign::Center)
+            .at(0.)?
+            .reverse(true)
+            .normal_offset(4.)?
+            .bend(true),
+        "ring",
+    )?;
+    let id = plot.element_ref("ring")?;
+    let out = plot.render()?;
+    let half = out.text_metrics(&id)?.lines()[0].advance() / 2.;
+    let bent = out.text_outline(&id)?.to_kurbo();
+    // At the seam T points up, so positive pen y increases the radius.
+    // A rigid midpoint placement gets both boundaries wrong.
+    for edge in pen.segments() {
+        let p = edge.eval(0.5);
+        let (s, c) = ((half - p.x) / 36.).sin_cos();
+        let target = (80. + (36. + p.y) * c, 80. + (36. + p.y) * s);
+        assert!(ink::distance(&bent, target) < 1e-5);
+    }
+    Ok(())
+}
+
+#[test]
 fn bent_mixed_line_freezes_one_owner_and_independent_pen_frames() -> Result<()> {
     use lichtung_plot::TextRunStyle;
     let asset = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="6"><rect width="8" height="6" fill="red"/></svg>"#)?;

@@ -1389,7 +1389,11 @@ fn clipped_ink_bounds_inner(
                 let needs_clipped_ink = !paths.is_empty()
                     || match placed.plan.paths.as_ref() {
                         [] => false,
-                        [path] => path.clip.is_some() || !path.unit_clips.is_empty(),
+                        [path] => {
+                            path.bent_logical.is_some()
+                                || path.clip.is_some()
+                                || !path.unit_clips.is_empty()
+                        }
                         _ => true,
                     };
                 if needs_clipped_ink {
