@@ -1036,6 +1036,58 @@ for the corresponding Style declarations.
 Capture rejects dynamic formatters and custom element callbacks without
 invoking them. Style scope retains its separate appearance-only grammar.
 
+#### Path Commands
+
+Native paths, polygon geometry, custom point shapes, path clips and
+explicit path labels share one `Path2D` declaration: ordered `commands`,
+optional `fill_rule` and optional positive `reference_area`. A directed
+arc command `{op="A", cx=0, cy=0, r=116, start=12, sweep=110, unit="degree"}`
+requires exactly one of `stop` (absolute end angle) or `sweep` (signed
+angular travel). Preserve the supplied branch and unwrapped value in
+the declared unit (`degree` by default, or `radian`). Converting a sweep
+to a stop can lose precision at a large start angle.
+
+#### Rigid Path Labels
+
+In an authored layer or group, `kind="path_text"` requires the same Full
+`text` content as `kind="text"` and one `guide`. For example, these are
+two independent attachments to a plot with a declared `track` binding:
+
+```toml
+[[plot.added_layers]]
+slot = 0
+name = "river"
+binding = "track"
+x = "east"
+y = "north"
+elements = [{kind="path_text", text={math="Q_i", alt="flow"}, guide={layer_xy=true, align="center", at={fraction=0.4}}}]
+
+[[plot.added_layers]]
+slot = 1
+elements = [{kind="path_text", text="A", transform="figure_px", guide={path={commands=[{op="M",x=30,y=60},{op="L",x=200,y=60}]}, at={px=20}}}]
+```
+
+Choose exactly one guide source: `path` uses the shared
+[path commands](#path-commands); `layer_xy=true` reads both coordinates on the owning layer,
+without group or hue. Layer bindings keep their own selections, row
+domain and validity on replacement. They do not borrow the plot's
+primary columns or extend its ranges just to position a label.
+
+`guide.at` is absent for automatic alignment or contains exactly one
+nonnegative CSS `px` distance or `fraction` in [0, 1]. The guide owns
+`align` (start, center or end), `part`, `continue_parts`, `line_parts`,
+`visible_only`, `reverse`, `normal_offset` and `upright`. Apply the
+[native placement rules](05_LAYOUT_SYSTEM.md#rigid-path-labels), including
+the conflict between nonempty `line_parts` and a nonzero `part` or
+enabled continuation. The element retains its frame and CSS `offset`.
+On rendering, project and measure the new parts; never save measured
+stations, shaped units or row masks.
+
+Full capture rejects live ElementRef carriers (including stroke gaps
+and group repetition) and LayerXY tracks filtered to a source view
+when only the old row mask survives. Bind the selected track directly
+instead. Style capture and projection reject path labels.
+
 #### Scientific Configuration
 
 Color scales retain their actual palette/map and exact or automatic domain

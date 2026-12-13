@@ -63,6 +63,8 @@ use crate::text::{FontStack, TextLayout};
 use crate::theme::TextTheme;
 use crate::{Color, Error, Result, Text};
 
+use super::path_text;
+
 fn num(item: &Item, label: &str) -> Result<f64> {
     item.as_float()
         .or_else(|| item.as_integer().map(|i| i as f64))
@@ -118,6 +120,49 @@ fn parse_str_item<T>(item: &Item, label: &str, f: impl FnOnce(&str) -> Result<T>
 
 // ── Path2D / Geometry2D ──────────────────────────────────────────────────────
 
+// Required numeric operands. Arcs also take one typed end and an optional unit.
+const PATH_COMMANDS: &[(&str, &[&str])] = &[
+    ("M", &["x", "y"]),
+    ("L", &["x", "y"]),
+    ("Q", &["cx", "cy", "x", "y"]),
+    ("C", &["c1x", "c1y", "c2x", "c2y", "x", "y"]),
+    ("A", &["cx", "cy", "r", "start"]),
+    ("Z", &[]),
+];
+
+pub(crate) fn path2d_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("Path2D", |ctx| {
+        let commands = grammar::one_of(PATH_COMMANDS.iter().map(|&(op, operands)| {
+            let mut fields = vec![grammar::mandatory::<String>("op")];
+            fields.extend(operands.iter().map(|name| grammar::mandatory::<f64>(name)));
+            if op == "A" {
+                fields.extend([
+                    grammar::optional::<f64>("stop"),
+                    grammar::optional::<f64>("sweep"),
+                    grammar::custom("unit", false, |_| grammar::choices(&["degree", "radian"])),
+                ]);
+            }
+            let mut command = grammar::record(ctx, &fields);
+            grammar::declare_property(&mut command, "op", grammar::literal(op));
+            if op == "A" {
+                command = grammar::with(command, grammar::exclusive(&["stop", "sweep"]));
+            }
+            command
+        }));
+        grammar::object(
+            [
+                ("commands", grammar::array(commands)),
+                ("fill_rule", grammar::choices(&["nonzero", "evenodd"])),
+                (
+                    "reference_area",
+                    serde_json::json!({"type":"number","exclusiveMinimum":0}),
+                ),
+            ],
+            &["commands"],
+        )
+    })
+}
+
 pub(crate) fn encode_path2d(path: &Path2D) -> Value {
     let mut t = InlineTable::new();
     let mut cmds = Array::new();
@@ -156,7 +201,12 @@ pub(crate) fn encode_path2d(path: &Path2D) -> Value {
                 c.insert("cy", seg.center().1.encode());
                 c.insert("r", seg.radius().encode());
                 c.insert("start", seg.start().encode());
-                c.insert("stop", seg.stop().encode());
+                // Deriving a stop can round away a small sweep at a large start.
+                let (key, value) = match seg.end() {
+                    ArcEnd::Stop(stop) => ("stop", stop),
+                    ArcEnd::Sweep(sweep) => ("sweep", sweep),
+                };
+                c.insert(key, value.encode());
                 c.insert("unit", Value::from(seg.unit().as_str()));
             }
             PathCommand::Close => {
@@ -182,24 +232,20 @@ pub(crate) fn decode_path2d(item: &Item) -> Result<Path2D> {
         .get("commands")
         .ok_or_else(|| invalid("path requires 'commands'"))?;
     for c_item in array_items(cmds)? {
-        let ct = table_checked(c_item, |k| {
-            matches!(
-                k,
-                "op" | "x"
-                    | "y"
-                    | "cx"
-                    | "cy"
-                    | "c1x"
-                    | "c1y"
-                    | "c2x"
-                    | "c2y"
-                    | "r"
-                    | "start"
-                    | "stop"
-                    | "unit"
-            )
+        let op = c_item
+            .get("op")
+            .and_then(Item::as_str)
+            .ok_or_else(|| invalid("path command requires a string op"))?;
+        let (_, operands) = PATH_COMMANDS
+            .iter()
+            .find(|(name, _)| *name == op)
+            .ok_or_else(|| invalid(format!("unknown path command op {op:?}")))?;
+        let ct = table_checked(c_item, |key| {
+            key == "op"
+                || operands.contains(&key)
+                || (op == "A" && matches!(key, "stop" | "sweep" | "unit"))
         })?;
-        match str_field(ct, "op")? {
+        match op {
             "M" => {
                 path = path.move_to(
                     num(ct.get("x").ok_or_else(|| invalid("missing x"))?, "x")?,
@@ -238,22 +284,26 @@ pub(crate) fn decode_path2d(item: &Item) -> Result<Path2D> {
                     ct.get("start").ok_or_else(|| invalid("missing start"))?,
                     "start",
                 )?;
-                let stop = num(
-                    ct.get("stop").ok_or_else(|| invalid("missing stop"))?,
-                    "stop",
-                )?;
+                let end = match (ct.get("stop"), ct.get("sweep")) {
+                    (Some(v), None) => ArcEnd::Stop(num(v, "stop")?),
+                    (None, Some(v)) => ArcEnd::Sweep(num(v, "sweep")?),
+                    _ => {
+                        return Err(invalid(
+                            "path command A requires exactly one of stop or sweep",
+                        ))
+                    }
+                };
                 let unit = ct
                     .get("unit")
-                    .and_then(Item::as_str)
-                    .map(AngleUnit::parse_str)
+                    .map(|v| parse_str_item(v, "unit", AngleUnit::parse_str))
                     .transpose()?
                     .unwrap_or(AngleUnit::Degree);
-                path = path.append_arc((cx, cy), r, start, ArcEnd::Stop(stop), unit)?;
+                path = path.append_arc((cx, cy), r, start, end, unit)?;
             }
             "Z" => {
                 path = path.close();
             }
-            other => return Err(invalid(format!("unknown path command op {other:?}"))),
+            _ => unreachable!("validated path command"),
         }
     }
     if let Some(fr) = t.get("fill_rule") {
@@ -346,6 +396,22 @@ pub(crate) fn decode_transform(item: &Item) -> Result<Transform2D> {
         tf = tf.y_axis(AxisRef::decode(ya, None)?);
     }
     Ok(tf)
+}
+
+fn clip_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("DataClip", |ctx| {
+        grammar::any_of([
+            grammar::choices(&["panel", "visible"]),
+            grammar::object(
+                [
+                    ("kind", grammar::literal("path")),
+                    ("path", path2d_schema(ctx)),
+                    ("transform", serde_json::json!({})),
+                ],
+                &["kind", "path"],
+            ),
+        ])
+    })
 }
 
 pub(crate) fn encode_clip(clip: &DataClip) -> Value {
@@ -1897,13 +1963,16 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
                 t.insert("upper", vec_f64_encode(v));
             }
         }
-        ElementKind::PathText { .. } => {
-            return Err(invalid(format!(
-                "{path}: pathtext is not supported in recipes"
-            )))
-        }
-        ElementKind::Text { text } => {
-            t.insert("kind", Value::from("text"));
+        ElementKind::Text { text } | ElementKind::PathText { text, .. } => {
+            if let ElementKind::PathText { guide, .. } = &el.kind {
+                t.insert("kind", path_text::KIND.into());
+                t.insert(
+                    "guide",
+                    path_text::encode(guide).map_err(|e| e.with_prefix(path))?,
+                );
+            } else {
+                t.insert("kind", "text".into());
+            }
             text.validate_recipe_text(path)?;
             t.insert("text", text.encode());
         }
@@ -2217,8 +2286,11 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
     if let Some(vp) = el.viewport {
         t.insert("viewport", vp.encode());
     }
-    let default_range_effect = matches!(el.kind, ElementKind::ImageAsset { .. })
-        .then_some(crate::elements::GuideRangeEffect::Exclude);
+    let default_range_effect = matches!(
+        el.kind,
+        ElementKind::ImageAsset { .. } | ElementKind::PathText { .. }
+    )
+    .then_some(crate::elements::GuideRangeEffect::Exclude);
     if el.range_effect != default_range_effect {
         if let Some(eff) = el.range_effect {
             let label = match eff {
@@ -2416,7 +2488,7 @@ fn decode_static_element(item: &Item) -> Result<Element> {
         "tile.element",
         None,
         &mut unused,
-        false,
+        ElementOwner::Tile,
     )?)
 }
 
@@ -2468,18 +2540,35 @@ fn unwrap_static_element(pending: PendingElement) -> Result<Element> {
     }
 }
 
+// Groups inherit their owner. Marker prototypes can have their own inputs
+// but cannot use the enclosing layer's columns as a path.
+#[derive(Clone, Copy)]
+enum ElementOwner {
+    Layer { has_xy: bool, grouped: bool },
+    Marker,
+    Tile,
+}
+
 fn read_element(
     item: &Item,
     path: &str,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
-    allow_data_bindings: bool,
+    owner: ElementOwner,
 ) -> Result<PendingElement> {
+    let allow_data_bindings = !matches!(owner, ElementOwner::Tile);
     let raw = item
         .as_table_like()
         .ok_or_else(|| invalid("element must be a TOML table"))?;
     let kind_str = str_field(raw, "kind")?;
-    let t = if kind_str == "markers" {
+    let t = if kind_str == path_text::KIND {
+        if !allow_data_bindings {
+            return Err(invalid(
+                "pathtext cannot appear inside a decorative tile paint",
+            ));
+        }
+        table_checked(item, path_text::admits).map_err(|e| e.with_prefix(path))?
+    } else if kind_str == "markers" {
         if !allow_data_bindings {
             return Err(invalid(
                 "data-bound markers element cannot appear inside a decorative tile paint",
@@ -2760,7 +2849,24 @@ fn read_element(
             };
             e
         }
-        "text" => Element::text(field::<Text>(t, "text", None)?.require_recipe_content(path)?),
+        "text" | path_text::KIND => {
+            let text = field::<Text>(t, "text", None)?.require_recipe_content(path)?;
+            if kind_str == "text" {
+                Element::text(text)
+            } else {
+                let label = path_text::read(t, text).map_err(|e| e.with_prefix(path))?;
+                if label.kind.layer_xy_guide() {
+                    let ElementOwner::Layer { has_xy, grouped } = owner else {
+                        return Err(invalid(format!(
+                            "{path}: LayerXY pathtext cannot be stamped as a marker prototype"
+                        )));
+                    };
+                    crate::elements::ops::path_text::validate_layer_xy(has_xy, grouped)
+                        .map_err(|e| e.with_prefix(path))?;
+                }
+                label
+            }
+        }
         "group" => {
             let kids = array_items(
                 t.get("children")
@@ -2773,7 +2879,7 @@ fn read_element(
                     &format!("{path}.children[{i}]"),
                     fallback,
                     requirements,
-                    allow_data_bindings,
+                    owner,
                 )
             })
             .collect::<Result<Vec<_>>>()?;
@@ -2802,7 +2908,7 @@ fn read_element(
                 &format!("{path}.symbol"),
                 marker_fallback.as_deref().or(fallback),
                 requirements,
-                allow_data_bindings,
+                ElementOwner::Marker,
             )?;
             pending_markers = Some((x, y, sr, Box::new(sym)));
             Element::point()
@@ -3584,7 +3690,7 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
             ("blend", serde_json::json!({ "type": "string" })),
             ("isolation", serde_json::json!({ "type": "string" })),
             ("transform", serde_json::json!({})),
-            ("clip", serde_json::json!({})),
+            ("clip", clip_schema(ctx)),
             (
                 "at",
                 serde_json::json!({
@@ -3610,6 +3716,9 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
             let mut props = serde_json::Map::new();
             props.insert("kind".to_owned(), serde_json::json!({ "const": kind }));
             for (k, v) in &style_props {
+                if kind == path_text::KIND && !path_text::admits(k) {
+                    continue;
+                }
                 props.insert((*k).to_owned(), v.clone());
             }
             for (k, v) in extra {
@@ -3647,11 +3756,7 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                 ],
                 &[],
             ),
-            variant(
-                "path",
-                vec![("path", serde_json::json!({ "type": "object" }))],
-                &["path"],
-            ),
+            variant("path", vec![("path", path2d_schema(ctx))], &["path"]),
             variant(
                 "arc",
                 vec![
@@ -3713,11 +3818,7 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                 ],
                 &["x", "y", "width", "height"],
             ),
-            variant(
-                "polygon",
-                vec![("path", serde_json::json!({ "type": "object" }))],
-                &["path"],
-            ),
+            variant("polygon", vec![("path", path2d_schema(ctx))], &["path"]),
             variant(
                 "ribbon",
                 vec![
@@ -3731,6 +3832,15 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                 "text",
                 vec![("text", Text::recipe_content_schema(ctx))],
                 &["text"],
+            ),
+            variant(
+                path_text::KIND,
+                vec![
+                    ("text", Text::recipe_content_schema(ctx)),
+                    ("guide", path_text::schema(ctx)),
+                    ("range_effect", grammar::literal("exclude")),
+                ],
+                &["text", "guide"],
             ),
             variant(
                 "group",
@@ -3816,7 +3926,7 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                     "blend": { "type": "string" },
                     "isolation": { "type": "string" },
                     "transform": {},
-                    "clip": {},
+                    "clip": clip_schema(ctx),
                     "at": {
                         "type": "object",
                         "additionalProperties": false,
@@ -3859,7 +3969,7 @@ pub(super) fn added_layers_schema(ctx: &mut Schema) -> serde_json::Value {
             "source_region": ctx.reference::<PanelPath>(),
             "x_axis": ctx.reference::<AxisRef>(),
             "y_axis": ctx.reference::<AxisRef>(),
-            "clip": {},
+            "clip": clip_schema(ctx),
             "domain_use": domain_use.clone(),
             "layer_key": ctx.reference::<LayerKey>(),
             "color_offset": { "type": "integer", "minimum": 0 },
@@ -3936,7 +4046,7 @@ pub(super) fn added_layers_schema(ctx: &mut Schema) -> serde_json::Value {
                     &["values"],
                 ),
             ),
-            ("clip", serde_json::json!({})),
+            ("clip", clip_schema(ctx)),
             ("x_axis", ctx.reference::<AxisRef>()),
             ("y_axis", ctx.reference::<AxisRef>()),
             ("transform", serde_json::json!({})),
@@ -4357,6 +4467,16 @@ fn encode_added_layer(
         return Ok(Value::from(t));
     }
     let l = entry.as_authored().expect("authored added layer");
+    // A source_view transfer can leave only a selection on the old rows,
+    // with no split declaration to replay against replacement coordinates.
+    if l.overlay_row_mask.is_some()
+        && crate::elements::ops::authored_declarations(&l.elements)
+            .any(|el| el.kind.layer_xy_guide())
+    {
+        return Err(invalid(format!(
+            "{path}: cannot capture LayerXY after source_view filtering; bind the selected track directly"
+        )));
+    }
     let mut t = InlineTable::new();
     t.insert("slot", entry.slot.encode());
     if let Some(n) = &l.name {
@@ -4742,7 +4862,10 @@ fn decode_added_layer(
             &format!("{path}.elements[{el_idx}]"),
             layer_fallback.as_deref(),
             requirements,
-            true,
+            ElementOwner::Layer {
+                has_xy: x.is_some() && y.is_some(),
+                grouped: group.is_some() || hue.is_some(),
+            },
         )
     })
     .collect::<Result<Vec<_>>>()?;
@@ -7112,6 +7235,8 @@ fn override_rows_schema(ctx: &mut Schema, style_only: bool) -> serde_json::Value
                 "properties": {
                     "text": text,
                     "text_style": ctx.reference::<TextTheme>(),
+                    "clip": clip_schema(ctx),
+                    "point_shape": ctx.reference::<PointShape>(),
                     "text_layout": ctx.reference::<TextLayout>()
                 }
             }

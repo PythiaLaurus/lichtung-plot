@@ -32,6 +32,7 @@ mod extras;
 mod matrix_numbers;
 mod opacity;
 pub(crate) mod overrides;
+mod path_text;
 mod point_labels;
 mod significance;
 pub(crate) mod style;
