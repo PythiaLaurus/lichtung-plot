@@ -4408,6 +4408,10 @@ class Text:
         self, *, style: TextTheme | None = None, bounds: TextBounds | None = None,
         cancel: CancelToken | None = None,
     ) -> TextMetrics: ...
+    def outline(
+        self, *, style: TextTheme | None = None, bounds: TextBounds | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Path2D: ...
     def copy_with(
         self, *, source: str = ..., alt: str | None = ...,
         style: TextTheme | None = ..., layout: TextLayout | None = ...,
@@ -6730,6 +6734,10 @@ class Output:
     def text_metrics(
         self, target: TextTarget | ElementRef, *, panel: PanelPath | None = None,
     ) -> TextMetrics: ...
+    def text_outline(
+        self, target: TextTarget | ElementRef, *, panel: PanelPath | None = None,
+        space: Literal["page", "local"] = "page", cancel: CancelToken | None = None,
+    ) -> Path2D: ...
     def layout_report(self) -> LayoutReport: ...
     def image_font_substitutions(self) -> list[ImageFontSubstitution]: ...
     def svg(

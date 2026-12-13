@@ -4,9 +4,10 @@ pub(crate) mod pixels;
 pub(crate) mod region;
 
 use crate::operation::{self, PyCancelToken};
-use crate::values::{data::access::PyPanelPath, PyTextMetrics, PyTextTarget};
+use crate::values::{data::access::PyPanelPath, elements::PyPath2D, PyTextMetrics, PyTextTarget};
 use lichtung_plot::{
     output::{Format, PngCompression, PngSizing},
+    text::OutlineSpace,
     Output, TextTarget,
 };
 use pyo3::exceptions::PyValueError;
@@ -212,6 +213,42 @@ impl PyOutput {
         }
         .map_err(crate::native_error)?;
         Ok(PyTextMetrics { native })
+    }
+
+    /// Extract a reusable Path2D from the same frozen target and panel as text_metrics().
+    /// Page coordinates are CSS pixels from the output's top left. Local coordinates
+    /// start at the first placed baseline and retain the actual geometry and clipping.
+    #[pyo3(signature = (target, *, panel=None, space="page", cancel=None))]
+    fn text_outline(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = PyTextTarget::extract_native)] target: TextTarget,
+        panel: Option<&PyPanelPath>,
+        space: &str,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<PyPath2D> {
+        let space = match space {
+            "page" => OutlineSpace::Page,
+            "local" => OutlineSpace::Local,
+            _ => return Err(PyValueError::new_err("space must be 'page' or 'local'")),
+        };
+        let py = slf.py();
+        let Self {
+            native: output,
+            roots,
+        } = slf.try_borrow()?.copy(py)?;
+        let native = crate::callbacks::with_operation(
+            py,
+            roots,
+            None,
+            operation::options(cancel),
+            move |options| match panel {
+                Some(path) => {
+                    output.text_outline_in_with_operation(&path.native, target, space, options)
+                }
+                None => output.text_outline_with_operation(target, space, options),
+            },
+        )?;
+        Ok(PyPath2D { native })
     }
 
     fn layout_report(&self) -> PyResult<crate::values::layout_report::PyLayoutReport> {

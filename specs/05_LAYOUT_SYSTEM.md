@@ -517,6 +517,13 @@ or whitespace-only lines still have logical metrics even without ink.
 
 ### Placed Text Outlines
 
+Python `out.text_outline(target, *, panel=None, space="page", cancel=None)`
+accepts the same `TextTarget` or `ElementRef` and optional `PanelPath` as
+`out.text_metrics`. It returns an independent `elements.Path2D`.
+Use `space="page"` for a clip on the original page or
+`space="local"` to reuse the placed shape, for example
+`PointShape.path(out.text_outline(TextTarget.title(), space="local"))`.
+
 `Output::text_outline(target)` and `Output::text_outline_in(&panel, target)`
 extract the clipped, unioned solid vector outline of one resolved native text
 target as a reusable `Path2D` (`FillRule::NonZero`). `text_outline_with`,
@@ -542,6 +549,10 @@ cancellation:
   leaving the frozen `Output` reusable.
 
 ### Standalone Text Outlines
+
+Python `label.outline(*, style=None, bounds=None, cancel=None)` returns an
+`elements.Path2D` using the same base role and constraints as `label.measure`.
+Both outline methods take a per-call `CancelToken` and can be retried.
 
 `Text::outline()` and `outline_with` prepare and lay out the text once,
 seal the selected fonts and extract a unioned `Path2D` (`FillRule::NonZero`)
