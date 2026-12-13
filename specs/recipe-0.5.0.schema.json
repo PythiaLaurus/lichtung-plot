@@ -13316,6 +13316,9 @@
         "at": {
           "$ref": "#/$defs/PathStation"
         },
+        "bend": {
+          "$ref": "#/$defs/bool"
+        },
         "continue_parts": {
           "$ref": "#/$defs/bool"
         },

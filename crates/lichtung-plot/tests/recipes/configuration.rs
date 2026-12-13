@@ -334,6 +334,17 @@ labels={mode="raw",key_aliases=[{key=7,source_label="First source",label="Only f
     );
 }
 
+fn assert_bent_label(plot: &lichtung_plot::Drawing, name: &str) -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::{ElementKind, ElementQuery};
+    let label = plot.element_ref(ElementQuery::children(&plot.element_ref(name)?))?;
+    let snapshot = plot.read_element(&label)?;
+    let ElementKind::PathText { guide, .. } = snapshot.get_element().unwrap().kind() else {
+        panic!("expected a path label")
+    };
+    assert!(guide.bend);
+    Ok(())
+}
+
 #[test]
 fn path_text_remeasures_the_selected_part_of_the_rebound_layer() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
@@ -344,6 +355,7 @@ fn path_text_remeasures_the_selected_part_of_the_rebound_layer() -> lichtung_plo
     };
     // The original track has no second part. Extraction must not measure it.
     let label = Element::pathtext(PathTextCarrier::LayerXY, "N")
+        .bend(true)
         .transform(Transform2D::figure_px())
         .part(1)
         .at(PathStation::Fraction(0.25))?;
@@ -357,6 +369,7 @@ fn path_text_remeasures_the_selected_part_of_the_rebound_layer() -> lichtung_plo
     else {
         panic!("expected drawing")
     };
+    assert_bent_label(&plot, "river")?;
     let metrics = plot.render()?.text_metrics(plot.element_ref("river")?)?;
     // A quarter of the new 200 px part, not 0.25 px or a station on the first part.
     assert!((metrics.path().unwrap().interval().0 - 50.).abs() < 1e-7);
@@ -387,6 +400,7 @@ fn repeated_label_edits_follow_the_installed_lines_rebound_keys() -> lichtung_pl
     let routes = plot.element_ref("routes")?;
     let plot = plot.add_with(
         Element::pathtext(&routes, "N")
+            .bend(true)
             .repeat_groups(true)
             .gap(0.)?,
         Overlay::default().order(LayerOrder::Below).name("names"),
@@ -405,6 +419,7 @@ fn repeated_label_edits_follow_the_installed_lines_rebound_keys() -> lichtung_pl
         panic!("expected drawing")
     };
     assert!(rebuilt.read_element(&routes).is_err());
+    assert_bent_label(&rebuilt, "names")?;
     let current = rebuilt.element_ref("names")?;
     let frame = rebuilt.render()?;
     assert!(frame

@@ -70,11 +70,14 @@ added_layers=[{slot=1,elements=[{kind="path",path={text_outline={source="sheet",
 [[sources.formula.plot.added_layers]]
 slot=3
 name="route"
-elements=[{kind="path_text",text="O",transform="figure_px",guide={path={commands=[{op="M",x=30,y=60},{op="L",x=200,y=60}]},at={px=20}}}]
+elements=[{kind="path_text",text="O",transform="figure_px",guide={bend=true,path={commands=[{op="M",x=30,y=60},{op="L",x=200,y=60}]},at={px=20}}}]
 ''').replace('target="title"', 'target={kind="element",selector={name="route",role="path_text",element_path=[0]}}')
     return [
         ("outline-marker", outline, True, True, True),
         ("outline-element", element_outline, True, True, True),
+        ("bend-not-bool", element_outline.replace("bend=true", "bend=1"), False, False, False),
+        ("bend-outside-guide", element_outline.replace("guide={bend=true,", "bend=true,guide={"),
+         False, False, False),
         ("outline-inner-panel", element_outline.replace('selector={', 'selector={panel=[],'),
          False, False, False),
         ("outline-mixed-members", element_outline.replace('selector={', 'selector={group=[7],row_id=7,'),

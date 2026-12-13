@@ -609,7 +609,7 @@ monotone intervals, keeping shared endpoints identical. A small leading
 power coefficient does not justify reducing the curve's degree, and
 the projection tolerance above is not a fill tolerance.
 
-### Rigid Path Labels
+### Path Labels
 
 Python `plot.pathtext(path, text, *, name=..., ...)` returns the same plot.
 Supply an `elements.Path2D` or live `elements.ElementRef` (including a selected
@@ -783,7 +783,7 @@ leaves a label without its carrier, or filters away its required rows
 in a destination panel, reject the installation. Actual projected segments
 and continuous parts are checked at measurement.
 
-[Full recipes](09_DATA_ADAPTERS.md#rigid-path-labels) retain explicit
+[Full recipes](09_DATA_ADAPTERS.md#path-labels) retain explicit
 paths, independent layer coordinates and same-Plot dependencies. Resolve
 references to the actual leaves of the rebuilt Plot before restoring
 member edits. [Style](09_DATA_ADAPTERS.md#native-element-text-and-local-text-edits)
@@ -1464,7 +1464,7 @@ the center of curvature and external graphics.
 Ordinary visual clips apply to the frozen fills. Rendering, picking, page
 ink, collision bounds, outline extraction and replay share those fills.
 Selectable SVG rejects continuously bent outlines at publication; the same
-output supports outlined SVG and PNG. Recipe capture rejects `bend=true`.
+output supports outlined SVG and PNG.
 
 `TextLineMetrics::path()` returns `text::PathTextMetrics` for a placed path
 line. `TextMetrics::path()` is a shorthand only for exactly one line;
