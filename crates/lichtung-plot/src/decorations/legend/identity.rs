@@ -57,6 +57,7 @@ impl Eq for AlphaGuideMember {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum GuideEntryIdentity {
+    Authored(u32),
     Category {
         field: RawField,
         value: RawCategory,
@@ -133,7 +134,9 @@ impl GuideEntryIdentity {
             Self::DumbbellEndpoint { .. }
             | Self::RegressionObservation
             | Self::RegressionFit { .. } => PrimaryTitleIdentity::Series,
-            Self::SupplementalLayer { .. } | Self::AlphaMember(_) => return None,
+            Self::Authored(_) | Self::SupplementalLayer { .. } | Self::AlphaMember(_) => {
+                return None
+            }
         })
     }
 
@@ -174,6 +177,9 @@ impl GuideEntryIdentity {
                 }
                 return text.try_copy();
             }
+            Self::Authored(_) => Err(Error::Render(
+                "authored guide labels have no mapping".into(),
+            )),
             Self::AlphaMember(_) => Err(Error::Render(
                 "alpha labels belong to their declared section".into(),
             )),

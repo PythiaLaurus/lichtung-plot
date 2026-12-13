@@ -1,0 +1,85 @@
+//! An authored guide consumes its own grid allocation, never a Plot's legend track.
+
+use crate::decorations::legend::discrete::{GuideSlot, PreparedGuide};
+use crate::decorations::legend::{GuidePlacement, Legend, LegendDrawPlan};
+use crate::layout::fit::{FitOutcome, FitScope};
+use crate::layout::{AddressRole, PixelRect};
+use crate::text::TextRequestContext;
+use crate::Result;
+
+pub(super) struct GuidePanelPlan {
+    pub(super) anchor: usize,
+    pub(super) layer: String,
+    pub(super) draw: LegendDrawPlan,
+}
+
+pub(crate) struct GuidePanel {
+    pub(super) slot: GuideSlot,
+    intrinsics: std::sync::OnceLock<((f64, f64), f64)>,
+}
+
+impl GuidePanel {
+    pub(super) fn new(index: usize, group: &crate::guides::LegendGroup) -> Result<Self> {
+        let owner = FitScope::root()
+            .child(AddressRole::CanvasGrid, 0)?
+            .child(AddressRole::CanvasCell, index)?
+            .address;
+        Ok(Self {
+            slot: GuideSlot {
+                descriptor: PreparedGuide::authored(group)?,
+                owner,
+            },
+            intrinsics: std::sync::OnceLock::new(),
+        })
+    }
+
+    // First read is after the root font census. All assignments use the same theme.
+    pub(super) fn intrinsics(
+        &self,
+        request: &TextRequestContext<'_, '_>,
+    ) -> Result<((f64, f64), f64)> {
+        if let Some(value) = self.intrinsics.get() {
+            return Ok(*value);
+        }
+        let value = Legend::panel_intrinsics(&self.slot.descriptor, request)?;
+        Ok(*self.intrinsics.get_or_init(|| value))
+    }
+
+    pub(super) fn select(
+        &self,
+        anchor: usize,
+        cell: PixelRect,
+        request: &TextRequestContext<'_, '_>,
+        round: &mut crate::layout::kernel::FeedbackRound,
+    ) -> Result<FitOutcome<GuidePanelPlan>> {
+        let legend = match self.measure(cell.width(), Some(cell.height()), request)? {
+            FitOutcome::Measured(legend) => legend,
+            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+        };
+        let bounds = legend.box_at(cell.x0, cell.y1 - legend.allocation_height())?;
+        let resolved = crate::decorations::plan::ResolvedLegend { legend, bounds };
+        resolved.observe_feedback(round, resolved.legend.available_width())?;
+        Ok(FitOutcome::Measured(GuidePanelPlan {
+            anchor,
+            layer: format!("panel-{anchor}-legend"),
+            draw: resolved.legend.select(bounds)?,
+        }))
+    }
+
+    pub(super) fn measure(
+        &self,
+        width: f64,
+        height: Option<f64>,
+        request: &TextRequestContext<'_, '_>,
+    ) -> Result<FitOutcome<Legend>> {
+        Legend::measure_assigned(
+            self.slot.descriptor.clone(),
+            (width, height),
+            GuidePlacement::Outside { horizontal: false },
+            false,
+            request,
+            &mut false,
+            &FitScope::new(&self.slot.owner, 0),
+        )
+    }
+}

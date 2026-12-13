@@ -172,7 +172,7 @@ pub enum LayoutRole {
     Viewport,
     /// Allocated native grid.
     Grid,
-    /// Native chart or compound chart allocation.
+    /// Native chart, compound chart or independent guide allocation.
     Panel,
     /// Actual scientific plotting region.
     PlotArea,
