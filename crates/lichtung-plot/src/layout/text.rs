@@ -1261,15 +1261,16 @@ impl PreparedFontEnvironment {
         &self,
         input: TextPlanInput<'_>,
     ) -> Result<ResolvedTextPlan, TextPlanError> {
-        self.plan_with_styles(input, None)
+        self.plan_with_styles(input, None, None)
     }
 
     pub(crate) fn plan_with_styles(
         &self,
         input: TextPlanInput<'_>,
         styles: Option<&inline::Styles>,
+        paragraph_bases: Option<&[TextLinePlan]>,
     ) -> Result<ResolvedTextPlan, TextPlanError> {
-        match measure_text(self, input, None, styles)? {
+        match measure_text(self, input, None, styles, paragraph_bases)? {
             TextMeasurement::Assigned(plan) => Ok(plan),
             TextMeasurement::Intrinsic(_) => unreachable!("assigned text request"),
         }
@@ -1280,7 +1281,7 @@ impl PreparedFontEnvironment {
         input: TextPlanInput<'_>,
         preferred_lines: usize,
     ) -> Result<TextIntrinsicRequirements, TextPlanError> {
-        match measure_text(self, input, Some(preferred_lines), None)? {
+        match measure_text(self, input, Some(preferred_lines), None, None)? {
             TextMeasurement::Intrinsic(requirements) => Ok(requirements),
             TextMeasurement::Assigned(_) => unreachable!("intrinsic text request"),
         }
@@ -1312,6 +1313,7 @@ fn measure_text(
     mut input: TextPlanInput<'_>,
     intrinsic_lines: Option<usize>,
     styles: Option<&inline::Styles>,
+    paragraph_bases: Option<&[TextLinePlan]>,
 ) -> Result<TextMeasurement, TextPlanError> {
     if !input.font_size.is_finite() || input.font_size <= 0.0 {
         return Err(TextPlanError::InvalidFontSize);
@@ -1348,7 +1350,7 @@ fn measure_text(
     let paragraph_count = paragraph_seeds.len();
     let mut grapheme_start = 0_usize;
 
-    for seed in paragraph_seeds {
+    for (index, seed) in paragraph_seeds.into_iter().enumerate() {
         crate::operation::checkpoint()?;
         let paragraph = &input.source[seed.span.range()];
         let offset = seed.span.start_byte as usize;
@@ -1397,8 +1399,18 @@ fn measure_text(
             continue;
         }
 
+        // Eliding the first strong character must not change an Auto
+        // paragraph's base or borrow the base of another mandatory line.
         let level = match input.direction {
-            crate::text::TextDirection::Auto => None,
+            crate::text::TextDirection::Auto => paragraph_bases
+                .and_then(|lines| lines.get(index))
+                .map(|line| {
+                    if line.base_direction == ShapingDirection::RightToLeft {
+                        unicode_bidi::Level::rtl()
+                    } else {
+                        unicode_bidi::Level::ltr()
+                    }
+                }),
             crate::text::TextDirection::LeftToRight => Some(unicode_bidi::Level::ltr()),
             crate::text::TextDirection::RightToLeft => Some(unicode_bidi::Level::rtl()),
         };

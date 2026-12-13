@@ -749,3 +749,52 @@ fn uniform_prose_retains_the_declaration_even_without_a_paint_boundary() -> Resu
     }
     Ok(())
 }
+
+#[test]
+fn mapped_physical_elision_preserves_each_base_and_global_display_spans() -> Result<()> {
+    use font_fit::path::{measure, Limits};
+    let theme = Theme::publication().resolve()?;
+    let service = TextService::default();
+    let env = PreparedFontEnvironment::synthetic_faces(&[("Base", &['A', 'א', 'ב', '-'])]);
+    let two = selected(&Text::new("A-"), env.clone(), "Base")?;
+    let width = crate::TextMetrics::from_content(&two)?.lines()[0].advance();
+    service.fonts.set(env).unwrap();
+    let role = theme
+        .typography
+        .get_composition()
+        .get_body()
+        .clone()
+        .stack(canonical::named_stack(&["Base"]))?
+        .font_size(20.)?;
+    let source = "\r\nAAAA\u{2028}A\n\nאבAA\r";
+    let policy = TextEllipsis::new(TextElision::Right)
+        .marker("-")
+        .max_lines(None);
+    let text = Text::new(source)
+        .layout(TextLayout::default().overflow(TextOverflow::ellipsis(policy, TextFailure::Error)));
+    let limits = Limits::new((0..6).map(|i| (Some(i), width)))?;
+    let crate::layout::fit::FitOutcome::Measured(pens) = measure(
+        &TextRequestContext::new(&theme, &service),
+        &text,
+        text.appearance(&role),
+        limits,
+        &crate::layout::fit::ROOT_SCOPE,
+        None,
+    )?
+    else {
+        panic!("both lines admit a marker and one letter")
+    };
+    let plan = pens.plan;
+    assert_eq!(plan.source, "\r\nA-\u{2028}A\n\n-A\r");
+    // The suffix has lost its original first strong scalar.
+    assert_eq!(plan.lines[4].base_direction, ShapingDirection::RightToLeft);
+    assert_eq!(plan.original_source(), source);
+    for part in plan.display_map.as_ref().unwrap().iter() {
+        let display = &plan.source[part.display.clone()];
+        assert_eq!(
+            display,
+            part.original.as_ref().map_or("-", |r| &source[r.clone()])
+        );
+    }
+    Ok(())
+}

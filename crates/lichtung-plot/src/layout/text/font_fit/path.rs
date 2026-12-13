@@ -11,7 +11,10 @@ use super::{
 };
 use crate::layout::{
     fit::{FitKind, FitOutcome, FitScope, PlanError},
-    text::{ellipsis, path::PathUnits, request::bound_capacity, scale_design, TextLinePlan},
+    text::{
+        ellipsis, path::PathUnits, request::bound_capacity, scale_design, DisplayFragment,
+        TextLinePlan,
+    },
     ResolvedTextPlan,
 };
 use crate::text::{
@@ -63,6 +66,9 @@ pub(crate) struct Pens {
     pub(crate) plan: ResolvedTextPlan,
     pub(crate) units: Vec<PathUnits>,
     limits: Limits,
+    // First overlong pen, or the pen that could not be abbreviated.
+    failed: Option<usize>,
+    pub(crate) duplicate: bool,
 }
 
 impl Pens {
@@ -88,7 +94,14 @@ impl Pens {
                 PathUnits::for_line(line, plan.style.font_size, mapped)
                     .map_err(|e| limits.0[i].context(i, e))
             }))?;
+        let failed = plan
+            .lines
+            .iter()
+            .zip(limits.0.iter())
+            .position(|(line, limit)| line.logical_advance_quanta > limit.capacity);
         Ok(Self {
+            failed,
+            duplicate: false,
             plan,
             units,
             limits: limits.clone(),
@@ -103,34 +116,30 @@ impl Pens {
             .is_some_and(|n| n < self.plan.lines.len())
     }
 
-    fn misses(&self) -> impl Iterator<Item = (usize, &TextLinePlan, Limit)> {
-        self.plan
-            .lines
-            .iter()
-            .zip(self.limits.0.iter().copied())
-            .enumerate()
-            .filter_map(|(i, (line, limit))| {
-                (line.logical_advance_quanta > limit.capacity).then_some((i, line, limit))
-            })
+    fn fits(&self) -> bool {
+        !self.over_cap() && self.failed.is_none()
     }
 
-    fn fits(&self) -> bool {
-        !self.over_cap() && self.misses().next().is_none()
+    pub(crate) fn mapped(&self) -> bool {
+        self.limits.mapped()
     }
 
     pub(crate) fn hidden(&self) -> bool {
-        !self.fits()
-            && self
-                .plan
-                .request
-                .as_ref()
-                .and_then(TextLayout::get_overflow)
-                .is_some_and(|o| o.get_failure() == crate::text::TextFailure::Hide)
+        self.duplicate
+            || (!self.fits()
+                && self
+                    .plan
+                    .request
+                    .as_ref()
+                    .and_then(TextLayout::get_overflow)
+                    .is_some_and(|o| o.get_failure() == crate::text::TextFailure::Hide))
     }
 
     fn exhausted(&self, request: &TextRequestContext<'_, '_>) -> Result<bool> {
-        for (_, line, _) in self.misses() {
-            if !matches!(evidence(line, request)?, Evidence::General) {
+        for (line, limit) in self.plan.lines.iter().zip(self.limits.0.iter()) {
+            if line.logical_advance_quanta > limit.capacity
+                && !matches!(evidence(line, request)?, Evidence::General)
+            {
                 return Ok(true);
             }
         }
@@ -146,7 +155,9 @@ impl Pens {
         if self.over_cap() {
             return scope.failure(FitKind::Text, "pathtext exceeds the line cap");
         }
-        let (i, line, limit) = self.misses().next().expect("overlong pen");
+        let i = self.failed.expect("overlong pen");
+        let line = &self.plan.lines[i];
+        let limit = self.limits.0[i];
         let context = limit
             .part
             .map_or_else(String::new, |p| format!("line {}, part {p}: ", i + 1));
@@ -175,9 +186,51 @@ struct Paragraph<'a, 'src> {
     scope: &'a FitScope,
 }
 
-struct Views {
-    selected: Option<Pens>,
-    exhausted: bool,
+/// Join just the selected replacements. Intervening bytes include all
+/// unchanged lines and the exact original mandatory separators.
+#[derive(Default)]
+struct Display {
+    text: String,
+    map: Vec<DisplayFragment>,
+    cursor: usize,
+}
+
+impl Display {
+    fn retain_to(&mut self, source: &str, end: usize) -> Result<()> {
+        if self.cursor < end {
+            let range = self.cursor..end;
+            let start = self.text.len();
+            crate::data::source::reserve_source_string(&mut self.text, range.len())?;
+            self.text.push_str(&source[range.clone()]);
+            crate::data::source::reserve_source(&mut self.map, 1)?;
+            self.map.push(DisplayFragment {
+                display: start..self.text.len(),
+                original: Some(range),
+            });
+        }
+        self.cursor = end;
+        Ok(())
+    }
+
+    fn replace(
+        &mut self,
+        source: &str,
+        range: std::ops::Range<usize>,
+        text: &str,
+        map: Vec<DisplayFragment>,
+    ) -> Result<()> {
+        self.retain_to(source, range.start)?;
+        let start = self.text.len();
+        crate::data::source::reserve_source_string(&mut self.text, text.len())?;
+        self.text.push_str(text);
+        crate::data::source::reserve_source(&mut self.map, map.len())?;
+        self.map.extend(map.into_iter().map(|mut part| {
+            part.display = start + part.display.start..start + part.display.end;
+            part
+        }));
+        self.cursor = range.end;
+        Ok(())
+    }
 }
 
 impl Paragraph<'_, '_> {
@@ -218,27 +271,23 @@ impl Paragraph<'_, '_> {
             .map(|plan| plan.without_analysis())
     }
 
-    // Single pens and continued paragraphs use exactly the same views.
-    // A failed literal view must not enter the ordinary query cache.
+    // Single pens, individual mandatory lines and continued paragraphs
+    // visit the same candidates, with styles indexed in the original source.
     fn abbreviate<T>(
         &self,
-        basis: &ResolvedTextPlan,
+        line: &TextLinePlan,
         trace: &Arc<Stability>,
-        mut measure: impl FnMut(
-            ResolvedTextPlan,
-            &TextRequestContext<'_, '_>,
-        ) -> Result<Option<(ResolvedTextPlan, T)>>,
-    ) -> Result<Option<(ResolvedTextPlan, T)>> {
+        mut measure: impl FnMut(ResolvedTextPlan, &TextRequestContext<'_, '_>) -> Result<Option<T>>,
+    ) -> Result<Option<(T, Vec<DisplayFragment>)>> {
         let layout = self.appearance.layout.expect("marked request");
         ellipsis::abbreviate(
             &self.bound,
-            self.display,
+            ellipsis::Passage::line(self.display, line),
             layout,
-            basis,
             policy(layout).expect("ellipsis"),
             |candidate, view, direction| {
-                // An empty marker can retain real text but cannot create
-                // an empty path placement or reserve a padded gap.
+                // Neither a neighbouring pen nor padding makes an empty
+                // display a legal replacement for this line.
                 if view.chars().all(ellipsis::bidi_control) {
                     return Ok(None);
                 }
@@ -248,9 +297,17 @@ impl Paragraph<'_, '_> {
         )
     }
 
-    /// The original pen has already failed. Keep the original admission,
-    /// base direction, inline styles and synthetic fragment map together.
-    fn views(&self, basis: &Pens, trace: Option<&Arc<Stability>>, floor: bool) -> Result<Views> {
+    /// Replace the pens only after every required view succeeds. On a
+    /// miss, return whether this same line excludes all larger sizes.
+    fn try_views(
+        &self,
+        basis: &mut Pens,
+        trace: Option<&Arc<Stability>>,
+        floor: bool,
+    ) -> Result<bool> {
+        let Some(first) = basis.failed else {
+            return Ok(false);
+        };
         let layout = self.appearance.layout.expect("marked request");
         let policy = policy(layout).expect("ellipsis");
         let size = basis.plan.style.font_size;
@@ -261,27 +318,75 @@ impl Paragraph<'_, '_> {
             local = Arc::new(Stability::new(size, size));
             &local
         };
-        // Middle can retain a different pair of endpoints at another size.
-        let mut exhausted = floor && policy.position != TextElision::Middle;
-        let selected = self.abbreviate(&basis.plan, trace, |plan, candidate| {
-            let plan = plan.without_analysis();
-            let pens = Pens::new(plan.clone(), &basis.limits)?;
-            if pens.fits() {
-                return Ok(Some((plan, pens.units)));
+        let mut block = Display::default();
+        for index in first..basis.plan.lines.len() {
+            let line = &basis.plan.lines[index];
+            let limit = basis.limits.0[index];
+            if line.logical_advance_quanta <= limit.capacity {
+                continue;
             }
-            if exhausted && !pens.exhausted(candidate)? {
-                exhausted = false;
+            // A floor proof must belong to the very line which has no
+            // legal view. A different pen can become short enough to keep.
+            let mut exhausted = floor
+                && policy.position != TextElision::Middle
+                && !matches!(evidence(line, &self.bound)?, Evidence::General);
+            let choice = self
+                .abbreviate(line, trace, |plan, candidate| {
+                    let [pen] = plan.lines.as_slice() else {
+                        return Err(crate::Error::Data(
+                            "pathtext ellipsis marker cannot introduce a mandatory break".into(),
+                        ));
+                    };
+                    let units = PathUnits::for_line(pen, size, false)?;
+                    if pen.logical_advance_quanta <= limit.capacity {
+                        return Ok(Some((plan.without_analysis(), units)));
+                    }
+                    if exhausted && matches!(evidence(pen, candidate)?, Evidence::General) {
+                        exhausted = false;
+                    }
+                    Ok(None)
+                })
+                .map_err(|e| limit.context(index, e))?;
+            let Some(((plan, units), map)) = choice else {
+                basis.failed = Some(index);
+                return Ok(exhausted);
+            };
+            if basis.plan.lines.len() == 1 {
+                basis.plan = plan.with_display(self.display, map)?;
+                basis.units[0] = units;
+                basis.failed = None;
+                return Ok(false);
             }
-            Ok(None)
-        })?;
-        Ok(Views {
-            selected: selected.map(|(plan, units)| Pens {
-                plan,
-                units,
-                limits: basis.limits.clone(),
-            }),
-            exhausted,
-        })
+            block.replace(self.display, line.source_span.range(), &plan.source, map)?;
+        }
+        // All independent decisions succeeded. Shape the combined display
+        // once to freeze global clusters, inline coverage and line metrics.
+        block.retain_to(self.display, self.display.len())?;
+        let mut request = self.bound;
+        let styles = request
+            .trial
+            .styles
+            .map(|s| s.view(&block.text, &block.map))
+            .transpose()?;
+        request.trial.styles = styles.as_ref();
+        request.trial.paragraph_bases = Some(&basis.plan.lines);
+        let plan = self
+            .shape(
+                &request,
+                &block.text,
+                TextDirection::Auto,
+                size,
+                Some(trace),
+            )?
+            .without_analysis()
+            .with_display(self.display, block.map)?;
+        let selected = Pens::new(plan, &basis.limits)?;
+        if selected.fits() {
+            *basis = selected;
+        } else {
+            basis.failed = selected.failed;
+        }
+        Ok(false)
     }
 
     fn complete(&self, natural: &Pens, minimum: f64, maximum: f64) -> Result<Option<Pens>> {
@@ -339,51 +444,55 @@ impl Paragraph<'_, '_> {
         .flatten())
     }
 
-    fn fit(&self, natural: &Pens, minimum: f64, maximum: f64) -> Result<Option<Pens>> {
+    fn fit(&self, mut natural: Pens, minimum: f64, maximum: f64) -> Result<Pens> {
         let target = natural.plan.style.font_size;
         let layout = self.appearance.layout.unwrap_or(&TextLayout::EMPTY);
         let marked = policy(layout);
-        let preferred_first = marked.is_some()
-            && layout.get_fit_priority() == Some(TextFitPriority::PreferredSizeFirst);
-        if preferred_first {
-            if let Some(line) = self.views(natural, None, false)?.selected {
-                return Ok(Some(line));
+        let fixed = minimum.to_bits() == maximum.to_bits();
+        if marked.is_some()
+            && (fixed || layout.get_fit_priority() == Some(TextFitPriority::PreferredSizeFirst))
+        {
+            self.try_views(&mut natural, None, false)?;
+            if natural.fits() || fixed {
+                return Ok(natural);
             }
         }
         if minimum < maximum {
-            if let Some(line) = self.complete(natural, minimum, maximum)? {
-                return Ok(Some(line));
+            if let Some(pens) = self.complete(&natural, minimum, maximum)? {
+                return Ok(pens);
             }
         }
         let Some(policy) = marked else {
-            return Ok(None);
+            return Ok(natural);
         };
-        if minimum.to_bits() == maximum.to_bits() {
-            return if preferred_first {
-                Ok(None)
+        // No complete size fits. Preserve the actual unmarked floor pens
+        // and the line that failed, even if interior cells must be visited.
+        let mut fallback = None;
+        let selected = search(minimum, maximum, &[target], Exhaustion::Cells, |trace| {
+            let floor = trace.size.to_bits() == minimum.to_bits();
+            // The certificate must cover which original lines need views
+            // as well as any measured endpoint weights used by Middle.
+            let plan = if trace.size.to_bits() == target.to_bits()
+                && policy.position != TextElision::Middle
+                && !natural.limits.mapped()
+            {
+                natural.plan.clone()
             } else {
-                Ok(self.views(natural, None, false)?.selected)
+                self.full(trace.size, Some(trace))?
             };
-        }
-        // No complete size fits. Test real views, never a scaled marker
-        // or an estimate based on the width of the omitted source.
-        Ok(
-            search(minimum, maximum, &[target], Exhaustion::Cells, |trace| {
-                let floor = trace.size.to_bits() == minimum.to_bits();
-                let measured;
-                let basis = if trace.size.to_bits() == target.to_bits()
-                    && policy.position != TextElision::Middle
-                {
-                    natural
-                } else {
-                    measured = Pens::new(self.full(trace.size, Some(trace))?, &natural.limits)?;
-                    &measured
-                };
-                let views = self.views(basis, Some(trace), floor)?;
-                Ok((views.exhausted || views.selected.is_some()).then_some(views.selected))
-            })?
-            .flatten(),
-        )
+            let mut pens = Pens::new(plan, &natural.limits)?;
+            let exhausted = self.try_views(&mut pens, Some(trace), floor)?;
+            if exhausted || pens.fits() {
+                return Ok(Some(pens));
+            }
+            if floor {
+                fallback = Some(pens);
+            }
+            Ok(None)
+        })?;
+        Ok(selected
+            .or(fallback)
+            .expect("search visits the floor on exhaustion"))
     }
 }
 
@@ -409,9 +518,9 @@ pub(crate) fn measure(
     let failure = layout
         .get_overflow()
         .map_or(TextFailure::Error, crate::text::TextOverflow::get_failure);
-    if limits.mapped() && (policy(layout).is_some() || failure == TextFailure::Visible) {
+    if limits.mapped() && failure == TextFailure::Visible {
         return Err(crate::Error::Data(
-            "pathtext line_parts requires complete text with Error, Hide or Clip overflow".into(),
+            "pathtext line_parts requires Error, Hide or Clip overflow".into(),
         ));
     }
     let fit = layout.get_fit().unwrap_or_else(TextFit::fixed);
@@ -462,17 +571,17 @@ pub(crate) fn measure(
         if failure == TextFailure::Clip {
             return Ok(FitOutcome::Miss(natural.miss(scope, minimum, false)));
         }
-        None
+        natural
     } else {
-        paragraph.fit(&natural, minimum, maximum)?
+        paragraph.fit(natural, minimum, maximum)?
     };
-    let outcome = if let Some(pens) = selected {
-        FitOutcome::Measured(pens)
+    let outcome = if selected.fits() {
+        FitOutcome::Measured(selected)
     } else if limits.mapped() || failure == TextFailure::Clip {
         // Keep the actual failing line for diagnostics. For mapped Hide,
         // validate the floor pens on their carriers before discarding them.
-        let floor = if target.to_bits() == minimum.to_bits() {
-            natural
+        let floor = if selected.plan.style.font_size.to_bits() == minimum.to_bits() {
+            selected
         } else {
             Pens::new(paragraph.full(minimum, None)?, &limits)?
         };
@@ -482,7 +591,7 @@ pub(crate) fn measure(
             FitOutcome::Measured(floor)
         }
     } else {
-        FitOutcome::Miss(natural.miss(scope, minimum, false))
+        FitOutcome::Miss(selected.miss(scope, minimum, false))
     };
     if cache {
         shared

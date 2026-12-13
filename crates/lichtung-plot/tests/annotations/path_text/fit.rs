@@ -978,3 +978,76 @@ fn mapped_hide_validates_even_a_blank_after_an_impossible_pen_or_line_cap() -> R
         .contains("assignments"));
     Ok(())
 }
+
+#[test]
+fn mapped_uniform_clip_keeps_other_members_marked_before_distinctness() -> Result<()> {
+    let base = continued_roads()?;
+    let road = base.element_ref("roads")?;
+    let stroke = base.element_ref(ElementQuery::children(&road))?;
+    let layout = |minimum, marker: &str, failure| -> Result<_> {
+        Ok(
+            uniform(TextFit::shrink_to(minimum)?).overflow(TextOverflow::ellipsis(
+                TextEllipsis::new(TextElision::End)
+                    .marker(marker)
+                    .max_lines(None)
+                    .distinct(true),
+                failure,
+            )),
+        )
+    };
+    let role = Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone();
+    let label = Text::new("WWWWWW\r\nI")
+        .style(role.clone().font_size(24.)?)
+        .layout(layout(10., ".", TextFailure::Hide)?);
+    let item = Element::pathtext(road, label)
+        .line_parts([0, 0])?
+        .repeat_groups(true)
+        .visible_only(true)
+        .gap(0.)?;
+    let plot = base.add_named(item, "names")?;
+    let names = plot.element_ref("names")?;
+    // B's first pen can shorten. Its second can only disappear, so B
+    // must clip both originals and still raise A's floor to 20.
+    let b = Text::runs(vec![
+        "WWWWWW\n".into(),
+        TextRun::from("W").style(TextRunStyle::default().font_size(100.)?),
+    ]);
+    let plot = plot.edit_elements(
+        [names.group("b")],
+        [
+            ElementEdit::text(b),
+            ElementEdit::text_layout(layout(20., "", TextFailure::Clip)?),
+        ],
+    )?;
+    for (c, duplicate) in [("WWW.\nI", true), ("\nWWW.I", false)] {
+        let edited = plot
+            .clone()
+            .edit_elements([names.group("c")], [ElementEdit::text(c)])?;
+        let frame = edited.render_for_picking()?;
+        let out = frame.output();
+        for (group, first) in [("a", "WWW."), ("b", "WWWWWW")] {
+            let metrics = out.text_metrics(names.group(group))?;
+            assert_eq!(metrics.font_size().to_bits(), 20_f64.to_bits());
+            let expected = Text::new(first)
+                .style(role.clone().font_size(20.)?)
+                .measure()?;
+            assert_eq!(
+                metrics.lines()[0].advance().to_bits(),
+                expected.lines()[0].advance().to_bits()
+            );
+        }
+        assert_eq!(out.text_metrics(names.group("c"))?.is_hidden(), duplicate);
+        assert_eq!(
+            frame
+                .hit_test((10., 150.))?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(&stroke.group("c"))),
+            duplicate
+        );
+    }
+    Ok(())
+}

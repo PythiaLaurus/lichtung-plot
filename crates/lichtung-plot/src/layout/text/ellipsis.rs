@@ -1,6 +1,6 @@
 //! Source-bounded grapheme views with retained original/synthetic provenance.
 
-use super::{DisplayFragment, PhysicalTextAlignment, ResolvedTextPlan};
+use super::{DisplayFragment, PhysicalTextAlignment, ResolvedTextPlan, TextLinePlan};
 use crate::layout::fit::{FitOutcome, FitScope};
 use crate::text::TextAppearance;
 use crate::{
@@ -63,9 +63,12 @@ pub(crate) fn measure(
     };
     let selected = abbreviate(
         theme,
-        source,
+        Passage {
+            source,
+            start: 0,
+            lines: &basis.lines,
+        },
         original,
-        &basis,
         policy,
         |candidate, view, direction| {
             request.edit_instructions().direction = Some(direction);
@@ -82,14 +85,16 @@ pub(crate) fn measure(
                     owner,
                     scope,
                 )? {
-                    FitOutcome::Measured(plan) => Some((plan, ())),
+                    FitOutcome::Measured(plan) => Some(plan),
                     FitOutcome::Miss(_) => None,
                 },
             )
         },
     )?;
-    if let Some((plan, ())) = selected {
-        return Ok(FitOutcome::Measured(plan.with_request(Some(original))));
+    if let Some((plan, map)) = selected {
+        return Ok(FitOutcome::Measured(
+            plan.with_display(source, map)?.with_request(Some(original)),
+        ));
     }
     // No marker/view fits. Only the caller's terminal spatial action may recover.
     let mut terminal = original.clone();
@@ -118,21 +123,45 @@ pub(crate) fn measure(
     )
 }
 
+/// A slice of the admitted display. Glyph clusters, object spans and
+/// retained fragments all refer to the unsliced source.
+#[derive(Clone, Copy)]
+pub(super) struct Passage<'a> {
+    source: &'a str,
+    start: usize,
+    lines: &'a [TextLinePlan],
+}
+
+impl<'a> Passage<'a> {
+    pub(super) fn line(source: &'a str, line: &'a TextLinePlan) -> Self {
+        let range = line.source_span.range();
+        Self {
+            source: &source[range.clone()],
+            start: range.start,
+            lines: std::slice::from_ref(line),
+        }
+    }
+}
+
 /// Visit the same derived paragraphs for every assignment. The caller has
 /// admitted and shaped the complete source at this size and supplies only
 /// the measurement predicate and any placement data for the winning view.
 pub(super) fn abbreviate<T>(
     theme: &crate::text::TextRequestContext<'_, '_>,
-    source: &str,
+    passage: Passage<'_>,
     original: &crate::text::TextLayout,
-    basis: &ResolvedTextPlan,
     policy: &TextEllipsis,
     mut measure: impl FnMut(
         &crate::text::TextRequestContext<'_, '_>,
         &str,
         TextDirection,
-    ) -> crate::Result<Option<(ResolvedTextPlan, T)>>,
-) -> crate::Result<Option<(ResolvedTextPlan, T)>> {
+    ) -> crate::Result<Option<T>>,
+) -> crate::Result<Option<(T, Vec<DisplayFragment>)>> {
+    let Passage {
+        source,
+        start,
+        lines,
+    } = passage;
     crate::text::validate_for(&policy.marker, "ellipsis marker")?;
     let mut boundaries = crate::data::source::collect_source(
         source.grapheme_indices(true).map(|(index, _)| Ok(index)),
@@ -143,7 +172,7 @@ pub(super) fn abbreviate<T>(
     let rtl = match original.instructions().direction.unwrap_or_default() {
         TextDirection::RightToLeft => true,
         TextDirection::LeftToRight => false,
-        TextDirection::Auto => basis.lines.first().is_some_and(|line| {
+        TextDirection::Auto => lines.first().is_some_and(|line| {
             line.base_direction == crate::font::canonical::ShapingDirection::RightToLeft
         }),
     };
@@ -169,7 +198,7 @@ pub(super) fn abbreviate<T>(
         }
         position => position,
     };
-    let weights = grapheme_weights(basis, &boundaries)?;
+    let weights = grapheme_weights(lines, start, &boundaries)?;
     for kept in (0..count).rev() {
         let left = match position {
             TextElision::Start => 0,
@@ -178,7 +207,13 @@ pub(super) fn abbreviate<T>(
             _ => unreachable!("physical direction resolved"),
         };
         let right = count - (kept - left);
-        let (view, map) = view(source, boundaries[left], boundaries[right], &policy.marker)?;
+        let (view, mut map) = view(source, boundaries[left], boundaries[right], &policy.marker)?;
+        if start != 0 {
+            for range in map.iter_mut().filter_map(|part| part.original.as_mut()) {
+                range.start += start;
+                range.end += start;
+            }
+        }
         crate::operation::checkpoint()?;
         let styles = theme
             .trial
@@ -187,8 +222,8 @@ pub(super) fn abbreviate<T>(
             .transpose()?;
         let mut candidate = *theme;
         candidate.trial.styles = styles.as_ref();
-        if let Some((plan, data)) = measure(&candidate, &view, direction)? {
-            return Ok(Some((plan.with_display(source, map)?, data)));
+        if let Some(data) = measure(&candidate, &view, direction)? {
+            return Ok(Some((data, map)));
         }
     }
     Ok(None)
@@ -202,24 +237,27 @@ fn balanced_split(kept: usize, count: usize, prefix: &[u128]) -> usize {
         .unwrap_or(0)
 }
 
-fn grapheme_weights(plan: &ResolvedTextPlan, boundaries: &[usize]) -> Result<Vec<u128>, Error> {
+fn grapheme_weights(
+    lines: &[TextLinePlan],
+    start: usize,
+    boundaries: &[usize],
+) -> Result<Vec<u128>, Error> {
     let mut weights = crate::data::source::collect_source(boundaries.iter().map(|_| Ok(0_u128)))?;
-    for glyph in plan
-        .lines
+    for glyph in lines
         .iter()
         .flat_map(|line| &line.runs)
         .flat_map(|run| &run.glyphs)
     {
         let index = boundaries
-            .partition_point(|&byte| byte <= glyph.cluster as usize)
+            .partition_point(|&byte| start + byte <= glyph.cluster as usize)
             .saturating_sub(1);
         weights[index] = weights[index]
             .checked_add(u128::from(glyph.x_advance_quanta.unsigned_abs()))
             .ok_or_else(|| Error::Render("ellipsis measured endpoint weight overflow".into()))?;
     }
-    for object in plan.lines.iter().flat_map(|line| &line.objects) {
+    for object in lines.iter().flat_map(|line| &line.objects) {
         let index = boundaries
-            .partition_point(|&byte| byte <= object.span.start_byte as usize)
+            .partition_point(|&byte| start + byte <= object.span.start_byte as usize)
             .saturating_sub(1);
         for (weight, advance) in weights[index..].iter_mut().zip(object.advances()) {
             *weight = u128::from(
