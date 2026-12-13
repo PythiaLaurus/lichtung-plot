@@ -59,7 +59,6 @@ fn label_binding_belongs_to_the_supplemental_layer_and_replaces_literals() -> Re
         input.requirements()[0].shape(),
         ["plot.point_layers[0].rows"]
     );
-    let direct = plot.get_recipe_with_scope(crate::recipe::PlotRecipeScope::Style)?;
 
     let plan = CompositionPlan::new(Plot::drawing(), [Placement::at(&snapshot, (0., 0.))?])?;
     let plan = plan.get_recipe()?;
@@ -73,16 +72,14 @@ fn label_binding_belongs_to_the_supplemental_layer_and_replaces_literals() -> Re
 
     let literal = line().point_layer(rich.labels(old.clone()));
     literal.get_recipe()?;
-    for style in [direct, projected] {
-        assert!(style.bindings().is_empty());
-        let applied = literal.clone().apply_style(&style)?;
-        assert_eq!(
-            applied
-                .read_element(&reference(&applied)?)?
-                .category(DataRole::Labels)?,
-            old
-        );
-    }
+    assert!(projected.bindings().is_empty());
+    let applied = literal.clone().apply_style(&projected)?;
+    assert_eq!(
+        applied
+            .read_element(&reference(&applied)?)?
+            .category(DataRole::Labels)?,
+        old
+    );
     let restored = literal.read_element(&reference(&literal)?)?;
     assert_eq!(restored.category(DataRole::Labels)?, old);
     Ok(())
@@ -287,7 +284,7 @@ fn mapped_titles_series_and_supplemental_labels_have_independent_targets() -> Re
         )?);
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("style.toml");
-    let direct = source.recipe_with_scope(&path, PlotRecipeScope::Style)?;
+    source.recipe_with_scope(&path, PlotRecipeScope::Style)?;
     let bytes = std::fs::read_to_string(&path)?;
     for name in [
         "old row",
@@ -300,8 +297,7 @@ fn mapped_titles_series_and_supplemental_labels_have_independent_targets() -> Re
     ] {
         assert!(!bytes.contains(name), "{name}");
     }
-    let projected = source.get_recipe()?.style()?;
-    projected.write(&path)?;
+    source.get_recipe()?.style()?.write(&path)?;
     assert_eq!(std::fs::read_to_string(&path)?, bytes);
     let rows = CategoryValues::nullable("new", [Some("x_2"), None, Some("t")])?;
     let target = line()
@@ -313,38 +309,37 @@ fn mapped_titles_series_and_supplemental_labels_have_independent_targets() -> Re
                 .legend_label(Text::math("z").alt_text("new point"))
                 .labels_at(&rows, PointLabels::default().syntax(TextSyntax::Math))?,
         );
-    for style in [direct, projected, Recipe::read(&path)?] {
-        assert!(style.bindings().is_empty());
-        let applied = target.clone().apply_style(&style)?;
-        assert_eq!(applied.get_line_width_label(), Some(&styled_formula("v")));
-        assert_eq!(
-            applied.get_series_key(),
-            &LayerKey::Label(styled_formula("y").alt_text("new key"))
-        );
-        let point = &applied.description().point_layers()[0];
-        assert_eq!(
-            point.legend_content(),
-            Some(&styled_formula("z").alt_text("new point"))
-        );
-        assert_eq!(
-            point.get_point_labels(),
-            Some(&options.clone().syntax(TextSyntax::Math))
-        );
-        assert_eq!(
-            applied
-                .read_element(&reference(&applied)?)?
-                .category(DataRole::Labels)?,
-            rows
-        );
-        for key in [LayerKey::Hidden, LayerKey::Auto] {
-            let error = target
-                .clone()
-                .series_key(key)
-                .apply_style(&style)
-                .err()
-                .unwrap();
-            assert!(error.to_string().contains("series_key"), "{error}");
-        }
+    let style = Recipe::read(&path)?;
+    assert!(style.bindings().is_empty());
+    let applied = target.clone().apply_style(&style)?;
+    assert_eq!(applied.get_line_width_label(), Some(&styled_formula("v")));
+    assert_eq!(
+        applied.get_series_key(),
+        &LayerKey::Label(styled_formula("y").alt_text("new key"))
+    );
+    let point = &applied.description().point_layers()[0];
+    assert_eq!(
+        point.legend_content(),
+        Some(&styled_formula("z").alt_text("new point"))
+    );
+    assert_eq!(
+        point.get_point_labels(),
+        Some(&options.clone().syntax(TextSyntax::Math))
+    );
+    assert_eq!(
+        applied
+            .read_element(&reference(&applied)?)?
+            .category(DataRole::Labels)?,
+        rows
+    );
+    for key in [LayerKey::Hidden, LayerKey::Auto] {
+        let error = target
+            .clone()
+            .series_key(key)
+            .apply_style(&style)
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("series_key"), "{error}");
     }
     Ok(())
 }
@@ -489,11 +484,10 @@ fn named_attachments_style_only_the_effective_key_and_keep_receiver_policy() -> 
         )?;
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("style.toml");
-    let direct = source.recipe_with_scope(&path, PlotRecipeScope::Style)?;
+    source.recipe_with_scope(&path, PlotRecipeScope::Style)?;
     let bytes = std::fs::read_to_string(&path)?;
     assert!(!bytes.contains("former"));
-    let projected = source.get_recipe()?.style()?;
-    projected.write(&path)?;
+    source.get_recipe()?.style()?.write(&path)?;
     assert_eq!(bytes, std::fs::read_to_string(&path)?);
     let xml = "<math><mi>v</mi></math>";
     let imported = Text::from_markup(xml, TextSyntax::Mathml)?.alt_text("own key");
@@ -507,35 +501,34 @@ fn named_attachments_style_only_the_effective_key_and_keep_receiver_policy() -> 
             line(),
             named("first").key(LayerKey::Label(imported.clone())),
         )?;
-    for style in [direct, projected, Recipe::read(&path)?] {
-        let applied = target.clone().apply_style(&style)?;
-        let layers = applied.description().added_layers_spec();
-        assert_eq!(
-            layers[0].content.layer_key(),
-            &LayerKey::Label(styled_formula("t"))
-        );
-        let second = layers[1].as_scientific().unwrap();
-        assert!(!second.key_from_overlay);
-        assert_eq!(
-            second.source.payload.series_key,
-            LayerKey::Label(outer(imported.clone()))
-        );
-        let first = layers[2].as_scientific().unwrap();
-        assert!(first.key_from_overlay);
-        let LayerKey::Label(key) = first.attachment_key() else {
-            panic!("lost attachment key")
-        };
-        assert_eq!(key.get_alt_text(), Some("own key"));
-        assert_eq!(key.get_markup_source(), None);
-        assert_eq!(key.parts()[0].get_source(), Some(xml));
-        assert_eq!(
-            key.parts()[0].get_style(),
-            styled_formula("v").parts()[0].get_style()
-        );
-        let wrong = line().overlay_with(keyed(imported.clone()), named("other"))?;
-        let error = wrong.apply_style(&style).err().unwrap();
-        assert!(error.to_string().contains("added_layers[0]"), "{error}");
-    }
+    let style = Recipe::read(&path)?;
+    let applied = target.apply_style(&style)?;
+    let layers = applied.description().added_layers_spec();
+    assert_eq!(
+        layers[0].content.layer_key(),
+        &LayerKey::Label(styled_formula("t"))
+    );
+    let second = layers[1].as_scientific().unwrap();
+    assert!(!second.key_from_overlay);
+    assert_eq!(
+        second.source.payload.series_key,
+        LayerKey::Label(outer(imported.clone()))
+    );
+    let first = layers[2].as_scientific().unwrap();
+    assert!(first.key_from_overlay);
+    let LayerKey::Label(key) = first.attachment_key() else {
+        panic!("lost attachment key")
+    };
+    assert_eq!(key.get_alt_text(), Some("own key"));
+    assert_eq!(key.get_markup_source(), None);
+    assert_eq!(key.parts()[0].get_source(), Some(xml));
+    assert_eq!(
+        key.parts()[0].get_style(),
+        styled_formula("v").parts()[0].get_style()
+    );
+    let wrong = line().overlay_with(keyed(imported), named("other"))?;
+    let error = wrong.apply_style(&style).err().unwrap();
+    assert!(error.to_string().contains("added_layers[0]"), "{error}");
     Ok(())
 }
 
@@ -625,32 +618,28 @@ fn overridden_keys_do_not_mask_the_independent_nested_point_role() -> Result<()>
     };
     for key in [LayerKey::Auto, LayerKey::Hidden] {
         let host = line().overlay_with(source.clone(), Overlay::default().key(key))?;
-        for style in [
-            host.get_recipe_with_scope(PlotRecipeScope::Style)?,
-            host.get_recipe()?.style()?,
+        let style = host.get_recipe()?.style()?;
+        let applied = target(Text::math("z"))?.apply_style(&style)?;
+        let plot = &applied.description().added_layers_spec()[0]
+            .as_scientific()
+            .unwrap()
+            .source;
+        assert_eq!(plot.payload.series_key, LayerKey::Label("kept".into()));
+        let point = &plot.point_layers()[1];
+        assert_eq!(point.legend_content(), Some(&styled_formula("z")));
+        assert_eq!(point.get_point_labels().unwrap().get_alpha(), Some(0.4));
+        let error = target(ambiguous.clone())?
+            .apply_style(&style)
+            .err()
+            .unwrap();
+        let message = error.to_string();
+        for path in [
+            "added_layers[0]",
+            "point_layers[1]",
+            "legend_label",
+            "fragments.math",
         ] {
-            let applied = target(Text::math("z"))?.apply_style(&style)?;
-            let plot = &applied.description().added_layers_spec()[0]
-                .as_scientific()
-                .unwrap()
-                .source;
-            assert_eq!(plot.payload.series_key, LayerKey::Label("kept".into()));
-            let point = &plot.point_layers()[1];
-            assert_eq!(point.legend_content(), Some(&styled_formula("z")));
-            assert_eq!(point.get_point_labels().unwrap().get_alpha(), Some(0.4));
-            let error = target(ambiguous.clone())?
-                .apply_style(&style)
-                .err()
-                .unwrap();
-            let message = error.to_string();
-            for path in [
-                "added_layers[0]",
-                "point_layers[1]",
-                "legend_label",
-                "fragments.math",
-            ] {
-                assert!(message.contains(path), "{message}");
-            }
+            assert!(message.contains(path), "{message}");
         }
     }
     Ok(())

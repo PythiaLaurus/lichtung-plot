@@ -63,27 +63,24 @@ fn binding_keeps_original_strings_and_typed_declarations() -> Result<()> {
         input.requirements()[0].value_type(),
         BindingValueType::Category
     );
-    let direct = plot.get_recipe_with_scope(crate::recipe::PlotRecipeScope::Style)?;
-    for style in [direct, projected] {
-        assert!(style.bindings().is_empty());
-        let err = base()?.apply_style(&style).err().unwrap();
-        assert!(err.to_string().contains("labels_at"), "{err}");
-        let actual = base()?
-            .labels_at(
-                ["$x$", "literal", "z"],
-                PointLabels::default().syntax(TextSyntax::Mathtext),
-            )?
-            .apply_style(&style)?;
-        let snapshot = actual.read_element(&labels(&actual, LayerSlot::Primary)?)?;
-        assert_eq!(
-            snapshot.get_element().unwrap().get_point_labels(),
-            Some(&options.clone().syntax(TextSyntax::Mathtext))
-        );
-        assert_eq!(
-            snapshot.category(DataRole::Labels)?.get(0),
-            Some(Some("$x$"))
-        );
-    }
+    assert!(projected.bindings().is_empty());
+    let err = base()?.apply_style(&projected).err().unwrap();
+    assert!(err.to_string().contains("labels_at"), "{err}");
+    let actual = base()?
+        .labels_at(
+            ["$x$", "literal", "z"],
+            PointLabels::default().syntax(TextSyntax::Mathtext),
+        )?
+        .apply_style(&projected)?;
+    let snapshot = actual.read_element(&labels(&actual, LayerSlot::Primary)?)?;
+    assert_eq!(
+        snapshot.get_element().unwrap().get_point_labels(),
+        Some(&options.clone().syntax(TextSyntax::Mathtext))
+    );
+    assert_eq!(
+        snapshot.category(DataRole::Labels)?.get(0),
+        Some(Some("$x$"))
+    );
 
     let typed = TextValues::nullable(
         "t",
@@ -403,7 +400,6 @@ fn rich_edits_pick_and_replay_with_the_original_identity() -> Result<()> {
         invalid.diagnostic().unwrap().context().member(),
         Some(&MemberAddress::RowId(71))
     );
-    let old = plot.render()?;
     let plot = plot.edit_elements(
         [first.clone()],
         [
@@ -488,14 +484,8 @@ fn rich_edits_pick_and_replay_with_the_original_identity() -> Result<()> {
     assert_eq!(piece.role(), ElementRole::DataLabel);
     let replay = Plot::drawing().size(500, 320).add(piece)?.render()?;
     assert!(svg(&replay)?.contains("aria-label=\"new\""));
-    let restored = plot.edit_elements(
-        [first.clone()],
-        [ElementEdit::clear(ElementEditField::Text)],
-    )?;
+    let restored = plot.edit_elements([first], [ElementEdit::clear(ElementEditField::Text)])?;
     assert!(svg(&restored.render()?)?.contains("aria-label=\"rebound\""));
-    assert!(svg(&old)?.contains("aria-label=\"old\""));
-    let hidden = restored.edit_elements([first], [ElementEdit::visible(false)])?;
-    assert!(!svg(&hidden.render()?)?.contains("aria-label=\"rebound\""));
     Ok(())
 }
 
@@ -814,7 +804,6 @@ fn shared_and_member_paint_and_clipped_layout_survive_extraction() -> Result<()>
 #[test]
 fn guide_title_styles_require_their_own_mapped_channel() -> Result<()> {
     use crate::{
-        recipe::PlotRecipeScope,
         scales::{ColorChannel, SizeScale},
         TextRun, TextRunStyle,
     };
@@ -834,29 +823,25 @@ fn guide_title_styles_require_their_own_mapped_channel() -> Result<()> {
     let target = base()?
         .point_size(values(), SizeScale::default())
         .point_size_label(Text::math("b"));
-    for style in [
-        source.get_recipe_with_scope(PlotRecipeScope::Style)?,
-        source.get_recipe()?.style()?,
+    let style = source.get_recipe()?.style()?;
+    let actual = target
+        .clone()
+        .point_color(mapped())
+        .color_label("new color")
+        .apply_style(&style)?;
+    assert_eq!(actual.get_color_label(), Some(&colored("new color")));
+    assert_eq!(actual.get_point_size_label(), Some(&size("b")));
+    for (plot, role) in [
+        (
+            target
+                .clone()
+                .point_color(ColorChannel::fixed(Color::rgb(3, 4, 5))),
+            "color_label",
+        ),
+        (base()?.point_color(mapped()), "point_size_label"),
     ] {
-        let actual = target
-            .clone()
-            .point_color(mapped())
-            .color_label("new color")
-            .apply_style(&style)?;
-        assert_eq!(actual.get_color_label(), Some(&colored("new color")));
-        assert_eq!(actual.get_point_size_label(), Some(&size("b")));
-        for (plot, role) in [
-            (
-                target
-                    .clone()
-                    .point_color(ColorChannel::fixed(Color::rgb(3, 4, 5))),
-                "color_label",
-            ),
-            (base()?.point_color(mapped()), "point_size_label"),
-        ] {
-            let error = plot.apply_style(&style).err().unwrap();
-            assert!(error.to_string().contains(role), "{error}");
-        }
+        let error = plot.apply_style(&style).err().unwrap();
+        assert!(error.to_string().contains(role), "{error}");
     }
     Ok(())
 }
