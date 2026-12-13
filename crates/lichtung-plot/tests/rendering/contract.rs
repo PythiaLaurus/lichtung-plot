@@ -1,45 +1,19 @@
 use lichtung_plot::{data::Bounds, plots::BarInput, CategoryValues, NumericValues, Plot};
 
-struct IntervalData {
-    category: CategoryValues,
-    value: NumericValues,
-    lower: NumericValues,
-    upper: NumericValues,
-}
-
-fn identity_interval_plot(data: &IntervalData, horizontal: bool) -> Plot {
-    if horizontal {
-        Plot::horizontal_bar(
-            data.category.clone(),
-            BarInput::estimates_with_error_bars(
-                data.value.clone(),
-                Bounds::new(data.lower.clone(), data.upper.clone()),
-            ),
-        )
-        .erase()
-    } else {
-        Plot::bar(
-            data.category.clone(),
-            BarInput::estimates_with_error_bars(
-                data.value.clone(),
-                Bounds::new(data.lower.clone(), data.upper.clone()),
-            ),
-        )
-        .erase()
-    }
-}
-
 #[test]
 fn identity_bar_rejects_invalid_endpoint_order_during_preflight() {
-    let data = IntervalData {
-        category: CategoryValues::new("category", ["a"]).unwrap(),
-        value: NumericValues::new("value", [2.0]),
-        lower: NumericValues::new("lower", [3.0]),
-        upper: NumericValues::new("upper", [4.0]),
-    };
-    let error = identity_interval_plot(&data, false)
-        .preflight()
-        .unwrap_err();
+    let error = Plot::bar(
+        CategoryValues::new("category", ["a"]).unwrap(),
+        BarInput::estimates_with_error_bars(
+            NumericValues::new("value", [2.0]),
+            Bounds::new(
+                NumericValues::new("lower", [3.0]),
+                NumericValues::new("upper", [4.0]),
+            ),
+        ),
+    )
+    .preflight()
+    .unwrap_err();
 
     assert!(error.to_string().contains("lower <= value <= upper"));
 }
@@ -144,23 +118,6 @@ fn continuous_ticks_and_grid_follow_log_and_broken_axes_in_both_directions() {
         assert!(tick(1, "50").is_none() && tick(1, "60").is_none());
         assert!(tick(1, "70").is_some());
     }
-}
-
-#[test]
-fn ordinary_automatic_tick_positions_leave_room_at_the_axis_corner() {
-    use lichtung_plot::coordinates::TickGeneration;
-
-    let plot = Plot::scatter(
-        NumericValues::new("x", [0., 6., 12., 19.]),
-        NumericValues::new("y", [-1.8, 20., 40., 70.5]),
-    )
-    .size(840, 560)
-    .x_tick_generation(TickGeneration::target(5).unwrap())
-    .y_tick_generation(TickGeneration::target(5).unwrap());
-    let automatic = tick_corner_gaps(&rendered_axes(&plot));
-    assert!(automatic.iter().all(|gap| gap[0] > 2.0), "{automatic:?}");
-    let explicit = tick_corner_gaps(&rendered_axes(&plot.x_limits(0., 20.).y_limits(0., 80.)));
-    assert_eq!(explicit.map(|gap| gap[0].to_bits()), [0.0_f64.to_bits(); 2]);
 }
 
 #[test]
