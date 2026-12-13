@@ -973,6 +973,35 @@ pub(super) fn width_requirements(
         GuidePlacement::Outside { horizontal: false },
     )?;
     let intrinsics = guide_intrinsics(descriptor, theme, &metrics)?;
+    vertical_widths(intrinsics, &metrics, frame_minimum.0)
+}
+
+/// A standalone symbol panel needs at least its tallest key and frame.
+/// The assigned width then determines label wrapping and actual row demand.
+pub(super) fn panel_intrinsics(
+    descriptor: &PreparedGuide,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+) -> Result<((f64, f64), f64), Error> {
+    let (metrics, frame_minimum) = Legend::allocation_metrics(
+        descriptor,
+        theme,
+        GuidePlacement::Outside { horizontal: false },
+    )?;
+    let intrinsics = guide_intrinsics(descriptor, theme, &metrics)?;
+    let mut height = 0;
+    for entry in intrinsics.iter().flat_map(|section| &section.entries) {
+        height = height.max(add(entry.key.ascent, entry.key.descent)?);
+    }
+    let minimum_height = metrics.outer_height(&length(height)?)?.max(frame_minimum.1);
+    let widths = vertical_widths(intrinsics, &metrics, frame_minimum.0)?;
+    Ok(((widths.minimum, minimum_height), widths.preferred))
+}
+
+fn vertical_widths(
+    intrinsics: Vec<SectionIntrinsics>,
+    metrics: &LegendMetrics,
+    frame_minimum: f64,
+) -> Result<super::GuideWidths, Error> {
     let mut title = 0;
     let mut minimum = length(0)?;
     let preferred = preferred_content_width(&intrinsics)?;
@@ -989,13 +1018,13 @@ pub(super) fn width_requirements(
         }
     }
     Ok(super::GuideWidths {
-        title_minimum: metrics.outer_width(&length(title)?)?.max(frame_minimum.0),
+        title_minimum: metrics.outer_width(&length(title)?)?.max(frame_minimum),
         minimum: metrics
             .outer_width(&length(hard(&minimum)?)?)?
-            .max(frame_minimum.0),
+            .max(frame_minimum),
         preferred: metrics
             .outer_width(&length(hard(&preferred)?)?)?
-            .max(frame_minimum.0),
+            .max(frame_minimum),
         outside_gap: metrics.outside_gap,
     })
 }

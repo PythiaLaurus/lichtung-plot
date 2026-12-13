@@ -57,6 +57,9 @@ impl GuideSectionIdentity {
             Self::ContinuousColor(_) => {
                 Err(Error::Render("continuous title is producer-owned".into()))
             }
+            Self::Authored => Err(Error::Render(
+                "authored guide titles have no mapping".into(),
+            )),
             Self::Alpha(_) => Err(Error::Render("alpha title is declaration-owned".into())),
         }?;
         crate::data::source::source_arc(crate::Text::from(source))
@@ -70,6 +73,7 @@ impl GuideSectionIdentity {
             Self::Literal(_) => 3,
             Self::SupplementalSeries => 4,
             Self::ContinuousColor(_) => 5,
+            Self::Authored => 9,
             Self::Alpha(identity) => match identity.target {
                 crate::alpha::AlphaTarget::Point => 6,
                 crate::alpha::AlphaTarget::Line => 7,

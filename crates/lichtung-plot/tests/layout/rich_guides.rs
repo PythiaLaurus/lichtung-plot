@@ -1,6 +1,6 @@
 use lichtung_plot::{
     elements::{LayerKey, LayerSlot, PointLayer},
-    guides::{CanvasLegendPolicy, LegendComposition},
+    guides::{CanvasLegendPolicy, LegendComposition, LegendEntry, LegendGroup, LegendSymbol},
     kind,
     layout::PanelPath,
     output::Format,
@@ -355,5 +355,108 @@ fn shared_guide_freezes_the_font_selected_at_parent_width() -> Result<()> {
         Ok(size)
     };
     assert!(selected(500)? < selected(1100)?);
+    Ok(())
+}
+
+#[test]
+fn authored_keys_keep_ordinal_paint_and_text_at_their_own_anchor() -> Result<()> {
+    use lichtung_plot::{
+        layout::{InkExtent, PaintRole, RectRef},
+        recipe::CanvasRecipeScope,
+    };
+    let blue = LegendSymbol::fill(Color::rgba(16, 32, 48, 0.375)?);
+    let keys = LegendGroup::entries([
+        LegendEntry::new("same", blue),
+        LegendEntry::new("same", LegendSymbol::fill(Color::rgb(171, 205, 239))),
+        LegendEntry::new(fraction("ratio"), blue),
+    ])?;
+    let mut page = Canvas::grid(2, 2)?
+        .legend_policy(CanvasLegendPolicy::Hidden)
+        .panel_span(0, 1, 2, 1, &keys)?
+        .name_panel(0, 1, "key")?;
+    let frame = page.render_for_picking()?;
+    let out = frame.output();
+    let owner = PanelPath::root().panel_named("key");
+    let report = out.layout_report()?;
+    assert!(frame.elements().is_empty());
+    assert!(report.rect(&RectRef::plot_area("key")).is_err());
+    let batch = report
+        .paint_order()
+        .iter()
+        .find(|b| b.role() == PaintRole::Legend)
+        .unwrap();
+    assert_eq!(batch.owner(), &PanelPath::root().panel(0, 1));
+    assert!(matches!(batch.ink(), InkExtent::Bounds(_)));
+    assert!(out
+        .text_metrics_in(&owner, TextTarget::guide_title(0))
+        .is_err());
+    let entry = |i| out.text_metrics_in(&owner, TextTarget::guide_entry(0, i));
+    let tops = [0, 1, 2].map(|i| entry(i).unwrap().page_logical_bounds().unwrap().top());
+    assert!(tops[0] < tops[1] && tops[1] < tops[2]);
+    let display = svg(out)?;
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let paints: Vec<_> = doc
+        .descendants()
+        .filter_map(|node| {
+            let fill = node.attribute("fill")?;
+            matches!(fill, "#102030" | "#ABCDEF").then_some((fill, node.attribute("fill-opacity")))
+        })
+        .collect();
+    assert_eq!(
+        paints,
+        [
+            ("#102030", Some("0.375")),
+            ("#ABCDEF", None),
+            ("#102030", Some("0.375"))
+        ]
+    );
+    assert_eq!(display.matches(">same</text>").count(), 2);
+    assert!(display.contains("aria-label=\"ratio\""));
+
+    for scope in [
+        CanvasRecipeScope::Full,
+        CanvasRecipeScope::Style,
+        CanvasRecipeScope::Layout,
+    ] {
+        assert!(page
+            .get_recipe_with_scope(scope)
+            .unwrap_err()
+            .to_string()
+            .contains("LegendGroup"));
+    }
+    page.place_panel_named("key", keys.title(Text::math("x_1")), true)?;
+    let titled = page.render()?;
+    let title = titled.text_metrics_in(&owner, TextTarget::guide_title(0))?;
+    assert!(title.visible_bounds().is_some());
+    assert!(titled.height() > out.height());
+    assert_eq!(svg(out)?, display);
+    Ok(())
+}
+
+#[test]
+fn authored_group_does_not_join_a_shared_continuous_guide() -> Result<()> {
+    let heat = Plot::heatmap(
+        CategoryValues::new("x", ["A", "B"])?,
+        CategoryValues::new("y", ["run", "run"])?,
+        NumericValues::new("temperature", [20., 30.]),
+    );
+    let group = LegendGroup::entries([LegendEntry::new(
+        "temperature",
+        LegendSymbol::fill(Color::rgb(55, 66, 77)),
+    )])?;
+    let out = Canvas::grid(1, 2)?
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .theme(lichtung_plot::Theme::nature())
+        .panel(0, 0, heat)?
+        .panel(0, 1, group)?
+        .render()?;
+    let key = PanelPath::root().panel(0, 1);
+    let local = out.text_metrics_in(&key, TextTarget::guide_entry(0, 0))?;
+    let scale = out.text_metrics(TextTarget::guide_number(0, 0))?;
+    assert!(local.visible_bounds().is_some() && scale.visible_bounds().is_some());
+    assert!(out.text_metrics(TextTarget::guide_entry(0, 0)).is_err());
+    assert!(out
+        .text_metrics_in(&key, TextTarget::guide_number(0, 0))
+        .is_err());
     Ok(())
 }

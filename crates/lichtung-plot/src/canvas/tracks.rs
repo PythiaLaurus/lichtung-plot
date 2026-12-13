@@ -131,6 +131,8 @@ pub(super) fn minimum(
                 &crate::text::TextRequestContext::new(&registered.appearance, request.text),
                 super::sizing::axis_inputs(root, registered, round, false).0,
             )?
+        } else if let Some(guide) = root.guide_panel(index) {
+            guide.intrinsics(request)?.0
         } else if let Some(text) = root.canvas_text()[index] {
             text.minimum
         } else if let Some(image) = placements.fixed(index) {
@@ -527,6 +529,7 @@ fn measure(
         .checked_add(row_headers.len())
         .ok_or_else(|| Error::Render("Canvas row-header requirement count overflowed".into()))?;
     crate::layout::fit::reserve(&mut heights, height_count, "Canvas row requirements")?;
+    let mut has_guide_panels = false;
     for (index, address) in owners.iter().enumerate() {
         let minimum = if let Some(registered) = root.canvas_plot(index) {
             let intrinsic = root.plot_intrinsic(&registered.scope.id)?;
@@ -604,6 +607,9 @@ fn measure(
                 title.1
             };
             Some((hard, hard.0.max(preferred)))
+        } else if let Some(guide) = root.guide_panel(index) {
+            has_guide_panels = true;
+            Some(guide.intrinsics(request)?)
         } else if let Some(image) = placements.fixed(index) {
             Some((
                 image.minimum(),
@@ -946,7 +952,7 @@ fn measure(
         insets[1] = checked(i128::from(insets[1]) + i128::from(title_height))?;
     }
     let header_quanta = required(header_height)?;
-    if let Some(content) = content {
+    if content.is_some() || has_guide_panels {
         for child in &mut heights {
             if child.address.leaf_role() != AddressRole::CanvasCell {
                 continue;
@@ -954,6 +960,10 @@ fn measure(
 
             let index = usize::try_from(child.address.leaf_slot_index())
                 .map_err(|_| Error::Render("Canvas content slot index overflowed".into()))?;
+            let guide = root.guide_panel(index);
+            if content.is_none() && guide.is_none() {
+                continue;
+            }
             let footprint = placements.footprint(index).expect("height owner");
             let end_column = footprint.column + footprint.column_span - 1;
             let end_row = footprint.row + footprint.row_span - 1;
@@ -961,7 +971,12 @@ fn measure(
                 i128::from(x_positions[end_column]) + i128::from(columns[end_column])
                     - i128::from(x_positions[footprint.column]),
             )?);
-            let height = if let Some(registered) = root.canvas_plot(index) {
+            let height = if let Some(guide) = guide {
+                match guide.measure(width, None, request)? {
+                    FitOutcome::Measured(legend) => legend.allocation_height(),
+                    FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+                }
+            } else if let (Some(content), Some(registered)) = (content, root.canvas_plot(index)) {
                 let dependencies = content.source.consumed_guide_dependencies(
                     index,
                     width,
@@ -994,7 +1009,7 @@ fn measure(
                     content.measurements,
                     &dependencies,
                 )?
-            } else if let Some(text) = content.source.placements.text(index) {
+            } else if let Some(text) = placements.text(index) {
                 super::text_panel::natural_height(text, width, theme)?
             } else if let Some(image) = placements.fixed(index) {
                 image.preferred_height(width)?

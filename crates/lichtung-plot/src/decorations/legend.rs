@@ -777,6 +777,13 @@ impl Legend {
         measurement::natural_preference(descriptor, theme)
     }
 
+    pub(crate) fn panel_intrinsics(
+        descriptor: &PreparedGuide,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+    ) -> Result<((f64, f64), f64), Error> {
+        measurement::panel_intrinsics(descriptor, theme)
+    }
+
     pub(crate) fn vertical_widths(
         descriptor: &PreparedGuide,
         theme: &crate::text::TextRequestContext<'_, '_>,

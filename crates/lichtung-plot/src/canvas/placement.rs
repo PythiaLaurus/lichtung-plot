@@ -22,12 +22,13 @@ pub(super) struct Footprint {
 pub(super) enum Payload {
     Plot(PlotDescription),
     Text(PanelProse),
+    Guide(crate::guides::LegendGroup),
     Fixed(crate::composition::FixedPanel),
     Reserved((f64, f64)),
     Vacant,
 }
 
-/// Content for a Canvas panel. Native Plots, text, fixed local images and
+/// Content for a Canvas panel. Native Plots, text, legend groups, local images and
 /// frozen outputs can be passed directly.
 #[derive(Clone)]
 pub struct PanelContent(pub(super) Payload);
@@ -63,6 +64,25 @@ impl TryFrom<&crate::Text> for PanelContent {
 
     fn try_from(body: &crate::Text) -> crate::Result<Self> {
         body.clone().try_into()
+    }
+}
+
+impl TryFrom<crate::guides::LegendGroup> for PanelContent {
+    type Error = Error;
+
+    fn try_from(group: crate::guides::LegendGroup) -> crate::Result<Self> {
+        if let Some(title) = &group.title {
+            title.validate_content("legend group title")?;
+        }
+        Ok(Self(Payload::Guide(group)))
+    }
+}
+
+impl TryFrom<&crate::guides::LegendGroup> for PanelContent {
+    type Error = Error;
+
+    fn try_from(group: &crate::guides::LegendGroup) -> crate::Result<Self> {
+        group.clone().try_into()
     }
 }
 

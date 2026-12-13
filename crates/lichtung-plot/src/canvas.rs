@@ -42,6 +42,7 @@ use crate::{
 
 mod data_access;
 mod dependencies;
+pub(crate) mod guide_panel;
 mod placement;
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
 mod plot_text;
@@ -77,6 +78,7 @@ pub(crate) struct OwnedCanvasPlan {
     grid: tracks::CanvasGridAssignment,
     plots: Vec<OwnedCanvasPlot>,
     text_panels: Vec<TextPanelPlan>,
+    guide_panels: Vec<guide_panel::GuidePanelPlan>,
     fixed_panels: Vec<(usize, crate::composition::PlacedContent)>,
     shared_guide: Option<crate::decorations::legend::LegendDrawPlan>,
 }
@@ -91,6 +93,13 @@ impl Root<'_> {
 
     fn canvas_plot(&self, index: usize) -> Option<&PlotRegistration<'_>> {
         plot_at(&self.plots, &self.canvas_topology().slots, index)
+    }
+
+    fn guide_panel(&self, index: usize) -> Option<&guide_panel::GuidePanel> {
+        match self.canvas_topology().slots[index].as_ref()? {
+            CanvasAnchor::Guide(panel) => Some(panel),
+            _ => None,
+        }
     }
 
     fn canvas_guide(&self) -> Option<&Arc<PreparedGuide>> {
@@ -129,8 +138,7 @@ fn plot_at<'v, 'src>(
 ) -> Option<&'v crate::orchestrator::registration::PlotRegistration<'src>> {
     match slots[index].as_ref()? {
         crate::orchestrator::root::CanvasAnchor::Plot(id) => Some(&plots[id.slot]),
-        crate::orchestrator::root::CanvasAnchor::Text
-        | crate::orchestrator::root::CanvasAnchor::Fixed => None,
+        CanvasAnchor::Text | CanvasAnchor::Guide(_) | CanvasAnchor::Fixed => None,
     }
 }
 
@@ -360,7 +368,7 @@ pub struct Canvas {
 }
 
 impl Canvas {
-    /// Replace one Canvas-owned Shared guide role's complete layout default.
+    /// Replace a guide role's layout default for Shared and independent Canvas guides.
     #[must_use]
     pub fn guide_text_layout(
         mut self,
@@ -420,7 +428,8 @@ impl Canvas {
     ///
     /// Pass a [`crate::Text`] or `&Text` for a single body with no heading or
     /// title gap. Use [`TextPanel::new`] for a title and body. Bare strings
-    /// are local image paths.
+    /// are local image paths. An owned or borrowed [`crate::guides::LegendGroup`]
+    /// supplies its own explanation, independent of the Plot legend policy.
     ///
     /// An already erased plot cannot be inserted:
     ///
@@ -715,7 +724,7 @@ impl Canvas {
         Ok(bands)
     }
 
-    /// Set per-panel, shared, or hidden legend behavior.
+    /// Set per-panel, shared, or hidden behavior for scientific legends.
     #[must_use]
     pub fn legend_policy(mut self, policy: CanvasLegendPolicy) -> Self {
         self.legend_policy = policy;
@@ -1978,12 +1987,14 @@ impl Canvas {
         stage.reserve_prepared(&mut slots, self.placements.len(), "Canvas plot occurrences")?;
         for (index, (plot, appearance)) in self.placements.plots().zip(appearances).enumerate() {
             let Some(source) = plot else {
-                slots.push(
-                    self.placements
-                        .text(index)
-                        .map(|_| crate::orchestrator::root::CanvasAnchor::Text)
-                        .or_else(|| self.placements.fixed(index).map(|_| CanvasAnchor::Fixed)),
-                );
+                slots.push(match self.placements.payload(index) {
+                    Some(placement::Payload::Text(_)) => Some(CanvasAnchor::Text),
+                    Some(placement::Payload::Guide(group)) => Some(CanvasAnchor::Guide(Box::new(
+                        guide_panel::GuidePanel::new(index, group)?,
+                    ))),
+                    Some(placement::Payload::Fixed(_)) => Some(CanvasAnchor::Fixed),
+                    _ => None,
+                });
                 continue;
             };
             let plot = plot.expect("configured Canvas source");
@@ -3023,6 +3034,14 @@ impl Canvas {
             )?;
         }
         for (index, panel) in self.placements.texts().enumerate() {
+            if let Some(CanvasAnchor::Guide(guide)) = &slots[index] {
+                guide.slot.descriptor.append_requirements(
+                    &mut requirements,
+                    request,
+                    &guide.slot.owner,
+                    Some(prepared_stage),
+                )?;
+            }
             let Some(panel) = panel else { continue };
             let address = root.child(
                 crate::layout::AddressRole::TextPanelContent,
@@ -4047,6 +4066,19 @@ impl Canvas {
             }
         }
 
+        let mut guide_panels = Vec::new();
+        for (index, cell) in cells.iter().enumerate() {
+            let Some(panel) = root.guide_panel(index) else {
+                continue;
+            };
+            let cell = cell.expect("guide panel allocation");
+            fit::reserve(&mut guide_panels, 1, "Canvas guide panels")?;
+            match panel.select(index, cell, request, round)? {
+                FitOutcome::Measured(plan) => guide_panels.push(plan),
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            }
+        }
+
         let mut text_panels = Vec::new();
         crate::render::backend::reserve_text_records(
             &mut text_panels,
@@ -4139,6 +4171,7 @@ impl Canvas {
             grid,
             plots: panels,
             text_panels,
+            guide_panels,
             fixed_panels,
             shared_guide: shared_legend
                 .as_ref()
@@ -4171,6 +4204,9 @@ impl Canvas {
         }
         for header in content.grid.row_titles.iter().chain(&content.grid.headers) {
             geometry.text(header.text.placement, &header.text.plan, None)?;
+        }
+        for panel in &content.guide_panels {
+            panel.draw.geometry(&mut geometry)?;
         }
         if let Some(legend) = &content.shared_guide {
             legend.geometry(&mut geometry)?;
@@ -4249,6 +4285,13 @@ impl Canvas {
                 PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
             with_paint(backend, &owner, PaintRole::TextPanel, None, |backend| {
                 draw_text_panel(panel, backend)
+            })?;
+        }
+        for panel in &content.guide_panels {
+            let owner =
+                PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
+            with_paint(backend, &owner, PaintRole::Legend, None, |backend| {
+                with_layer(backend, &panel.layer, |backend| panel.draw.draw(backend))
             })?;
         }
         for (index, panel) in &content.fixed_panels {

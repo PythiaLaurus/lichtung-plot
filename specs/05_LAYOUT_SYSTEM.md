@@ -475,7 +475,8 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   zero-based within the final descriptor, before visibility and column flow.
   `guide_explanation(s)` and `guide_missing(s)` identify distinct blocks;
   neither consumes a number or entry index. Shared legends belong to the
-  root even when routed through a child. A local legend uses its own panel.
+  root even when routed through a child. A local legend or independent symbol
+  group uses its own panel.
 - Panel channel guides use `TextTarget::scale_title(scale)`,
   `scale_entry(scale, i)`, `scale_number(scale, i)`, `scale_explanation(scale)`
   and `scale_combination(scale)`. Use the `ScaleRef` of the emitting layer
@@ -2355,8 +2356,9 @@ axes, free dimensions local axes with empty outer slots.
 
 Canvas placement uses one canonical payload/footprint record per anchor plus a
 derived occupancy lookup. Each declared owner has an optional exact name unique
-within its grid. Plot, TextPanel, fixed content, deliberate empty reservations
-and vacant template slots share that representation. Grid-sized prepared arrays contain values only at anchors,
+within its grid. Plots, prose, independent guides, fixed content, deliberate
+empty reservations and vacant template slots share that representation.
+Grid-sized prepared arrays contain values only at anchors,
 preserving source and CanvasCell identity through preparation, guide contribution,
 child measurement and capture.
 CanvasGridAssignment separates declared row/column boundaries from optional owner
@@ -2374,6 +2376,17 @@ is an image path. A content item excludes `title=` and `body=`. Prose rejects
 image options even when the supplied value is an image default. The same
 rules apply to spans, named fills and replacements. Validate before mutating
 the owner or releasing the previous panel's callbacks.
+
+Rust `canvas.panel(0, 1, group)?` accepts an owned or borrowed
+[independent symbol group](08_GUIDE_SYSTEM.md#independent-symbol-groups).
+It has its own grid allocation, including when named, spanned or replaced.
+The anchor owns a `Panel` with a `Legend` child and a `Legend` paint batch,
+without a PlotArea. Use the vertical guide's minimum and preferred widths;
+reserve at least its tallest key plus chrome vertically. Measure the preferred
+height at assigned width. Flow the complete group from the upper left of the
+finite allocation, retaining exterior insets but no gap to a scientific body.
+A fit miss cannot discard entries. Full, Style and Layout recipe capture reject
+a grid containing a `LegendGroup` until its declaration can be represented.
 
 A footprint occupies a validated positive rectangle at zero-based row/column
 coordinates. Checked exclusive ends must remain within the declared Grid.
@@ -2448,9 +2461,10 @@ inadmissible. Declared vacant slots are excluded until filled.
 A row title at r cannot cut an owner with start<r<end, and at
 outer boundaries it retains the prohibition on conflicting local Plot headings.
 
-Canvas cells are Plot/TextPanel/fixed content/reserved/vacant/empty, row-major with all declared holes/trailing
-slots. Spanning records occur once at minimum covered coordinate, ordered header,
-row title, range group,cell, then declaration. Range groups are nonvisual.
+Canvas cells are Plot/prose/guide/fixed content/reserved/vacant/empty,
+row-major with all declared holes and trailing slots. Spanning records occur
+once at minimum covered coordinate, ordered header, row title, range group,
+cell, then declaration. Range groups are nonvisual.
 Embedded Plot title/subtitle/caption remain local exactly once; Canvas prose is
 independent. A text panel fills its surface and places the authored rows
 top-down after inset. With only a body, that row starts at the top inset;
@@ -2601,7 +2615,7 @@ allocation even when later rounds consume ExactWidth. No height cache or child
 standalone request restarts selection or changes the parent assignment.
 
 Natural width composition stops after the shared canonical column allocation,
-before measuring TextPanel/Plot child heights or assigning rows. Canvas column
+before measuring prose, guide or Plot heights or assigning rows. Canvas column
 requirements include spanning owners, local prose/PerPlot guides, headers, row
 headers and shared gutters; assigned layout consumes the same summaries and
 allocator. Facets likewise have a column-only pass. A vertical shared facet title

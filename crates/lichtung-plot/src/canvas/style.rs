@@ -544,6 +544,11 @@ impl Canvas {
                     TextPanelStyle::capture(text)
                         .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].text")))?,
                 ),
+                Payload::Guide(_) => {
+                    return Err(super::recipe::unsupported_group(&format!(
+                        "panels[{ordinal}]"
+                    )))
+                }
                 Payload::Fixed(fixed) => (
                     if fixed.is_frozen() { "frozen" } else { "asset" },
                     FixedAppearance::capture(fixed),

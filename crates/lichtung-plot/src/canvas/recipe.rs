@@ -563,6 +563,10 @@ fn read_panel(
     }
 }
 
+pub(super) fn unsupported_group(path: &str) -> crate::Error {
+    invalid(format!("{path}: LegendGroup recipes are unsupported"))
+}
+
 impl Canvas {
     fn validate_recipe_topology(&self) -> Result<()> {
         self.root_size.validate()?;
@@ -602,6 +606,7 @@ impl Canvas {
                 str::to_owned,
             );
             let panel_path = format!("{path}.panels[{}]", panels.len());
+            let payload = self.placements.payload(index).expect("actual panel owner");
             let mut panel = InlineTable::new();
             for (key, value) in [
                 ("row", slot.row()),
@@ -619,10 +624,14 @@ impl Canvas {
                 reserved.insert("min_width", width.encode());
                 reserved.insert("min_height", height.encode());
                 panel.insert("reserve", reserved.into());
-            } else if !layout {
+            } else if layout {
+                if matches!(payload, placement::Payload::Guide(_)) {
+                    return Err(unsupported_group(&panel_path));
+                }
+            } else {
                 context.owner(&prefix, |context| {
                     let origin = self.placements.content_origin(index);
-                    match self.placements.payload(index).expect("actual panel owner") {
+                    match payload {
                         placement::Payload::Vacant => {
                             panel.insert("vacant", true.into());
                         }
@@ -650,6 +659,7 @@ impl Canvas {
                                 crate::recipe::boxes::capture(context, |_| Ok(text.encode()))?,
                             );
                         }
+                        placement::Payload::Guide(_) => return Err(unsupported_group(&panel_path)),
                         placement::Payload::Fixed(fixed) => {
                             capture_fixed_panel(fixed, &mut panel, context, origin, &panel_path)?;
                         }

@@ -478,7 +478,7 @@ pub enum CanvasLegendPolicy {
     PerPlot,
     /// Render one legend after validating that panel legends are compatible.
     Shared,
-    /// Suppress all panel legends.
+    /// Suppress Plot legends. Independently placed legend groups remain visible.
     Hidden,
 }
 
