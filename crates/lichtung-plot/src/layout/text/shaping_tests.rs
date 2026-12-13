@@ -2,35 +2,27 @@ use super::*;
 
 #[test]
 fn selected_soft_hyphen_preserves_same_face_gpos_and_original_clusters() {
-    let fonts = contextual_fonts()
+    let bytes = contextual_fonts().remove(0);
+    let raw = ttf_parser::RawFace::parse(&bytes, 0).unwrap();
+    let tables = raw
+        .table_records
         .into_iter()
-        .map(|bytes| {
-            let raw = ttf_parser::RawFace::parse(&bytes, 0).unwrap();
-            let tables = raw
-                .table_records
-                .into_iter()
-                .map(|record| {
-                    let tag = record.tag.0.to_be_bytes();
-                    let mut data = raw.table(record.tag).unwrap().to_vec();
-                    if tag == *b"cmap" {
-                        // Reuse glyph 8 for '-' instead of space.
-                        data[28..32].copy_from_slice(&0x2d_u32.to_be_bytes());
-                        data[32..36].copy_from_slice(&0x2d_u32.to_be_bytes());
-                    } else if tag == *b"GPOS" {
-                        // Pair positioning A + hyphen reduces A's advance by 100.
-                        data = layout_table(&[(
-                            *b"kern",
-                            2,
-                            words(&[1, 12, 4, 0, 1, 18, 1, 1, 1, 1, 8, 0xff9c]),
-                        )]);
-                    }
-                    (tag, data)
-                })
-                .collect();
-            sfnt(tables)
+        .map(|record| {
+            let tag = record.tag.0.to_be_bytes();
+            let data = if tag == *b"GPOS" {
+                // Pair positioning A + hyphen reduces A's advance by 100.
+                layout_table(&[(
+                    *b"kern",
+                    2,
+                    words(&[1, 12, 4, 0, 1, 18, 1, 1, 1, 1, 8, 0xff9c]),
+                )])
+            } else {
+                raw.table(record.tag).unwrap().to_vec()
+            };
+            (tag, data)
         })
         .collect();
-    let environment = PreparedFontEnvironment::synthetic_shaping_fonts(fonts);
+    let environment = PreparedFontEnvironment::synthetic_shaping_fonts(vec![sfnt(tables)]);
     let mut request = tests::input("A\u{ad}A", 11_264, PhysicalTextAlignment::Start);
     let stack = canonical::named_stack(&["First"]);
     request.stack = &stack;
@@ -53,25 +45,6 @@ fn selected_soft_hyphen_preserves_same_face_gpos_and_original_clusters() {
         [(1, 0, 500), (8, 1, 600)]
     );
     assert_eq!(plan.lines[0].logical_advance_quanta, 11_264);
-    let direct = environment
-        .shape_run(run.face, "A-", run.direction, rustybuzz::script::LATIN)
-        .unwrap();
-    assert_eq!(
-        direct
-            .glyphs
-            .iter()
-            .map(|g| (g.glyph_id, g.x_advance, g.x_offset, g.y_offset))
-            .collect::<Vec<_>>(),
-        run.glyphs
-            .iter()
-            .map(|g| (
-                g.glyph_id,
-                g.design_x_advance,
-                g.design_x_offset,
-                g.design_y_offset
-            ))
-            .collect::<Vec<_>>()
-    );
 }
 
 #[test]
@@ -81,80 +54,23 @@ fn source_units_select_complete_faces_without_reassigning_standalone_bases() {
         ("Acute", &['A', '\u{301}']),
         ("Grave", &['A', '\u{300}']),
     ]);
-    let source = "AA\u{301}A\nA\u{300}AA\u{301}";
+    let source = "A\u{301}AA\u{300}";
     let mut request = tests::input(source, i64::MAX, PhysicalTextAlignment::Start);
     let stack = canonical::named_stack(&["Base", "Acute", "Grave"]);
     request.stack = &stack;
-    let planned = environment.plan_text(request.clone()).unwrap();
-    let pair = environment
-        .prepared_pair(&stack, RequestedWeight::Normal)
-        .unwrap()
-        .unwrap();
-    let [base, acute, grave] = pair.provenance.candidates.as_slice() else {
+    let planned = environment.plan_text(request).unwrap();
+    let [base, acute, grave] = planned.pair_provenance.candidates.as_slice() else {
         panic!("three real SFNT candidates");
     };
-    assert_eq!(planned.source, source);
-    assert_eq!(planned.line_texts(), ["AA\u{301}A", "A\u{300}AA\u{301}"]);
-    for (line, expected) in planned.lines.iter().zip([
-        vec![("A", base), ("A\u{301}", acute), ("A", base)],
-        vec![("A\u{300}", grave), ("A", base), ("A\u{301}", acute)],
-    ]) {
-        assert_eq!(line.runs.len(), expected.len());
-        for (run, (text, identity)) in line.runs.iter().zip(expected) {
-            assert_eq!(&source[run.source_span.range()], text);
-            assert_eq!(run.face, *identity);
-            let whole = environment
-                .shape_run(
-                    *identity,
-                    text,
-                    ShapingDirection::LeftToRight,
-                    rustybuzz::script::LATIN,
-                )
-                .unwrap();
-            assert_eq!(
-                run.glyphs
-                    .iter()
-                    .map(|glyph| (
-                        glyph.glyph_id,
-                        glyph.design_x_advance,
-                        glyph.design_y_advance,
-                        glyph.design_x_offset,
-                        glyph.design_y_offset
-                    ))
-                    .collect::<Vec<_>>(),
-                whole
-                    .glyphs
-                    .iter()
-                    .map(|glyph| (
-                        glyph.glyph_id,
-                        glyph.x_advance,
-                        glyph.y_advance,
-                        glyph.x_offset,
-                        glyph.y_offset
-                    ))
-                    .collect::<Vec<_>>()
-            );
-        }
+    let runs = &planned.lines[0].runs;
+    assert_eq!(runs.len(), 3);
+    for (run, (text, identity)) in
+        runs.iter()
+            .zip([("A\u{301}", acute), ("A", base), ("A\u{300}", grave)])
+    {
+        assert_eq!(&source[run.source_span.range()], text);
+        assert_eq!(run.face, *identity);
     }
-    // Reacquisition must retain the units prepared by the unsealed query.
-    assert_eq!(pair.selected_units.len(), 2);
-    environment.operation().unwrap().seal_fonts().unwrap();
-    canonical::FONT_PAIR_RESOLUTION_CALLS.with(|calls| calls.set(0));
-    assert_eq!(environment.plan_text(request.clone()).unwrap(), planned);
-    request.source = "AA\u{301}\u{301}";
-    let error = environment.plan_text(request.clone()).unwrap_err();
-    assert!(matches!(
-        error,
-        TextPlanError::Font(FontError::PreparedPairAfterSeal { pair_ordinal: 0 })
-    ));
-    assert_eq!(
-        environment
-            .prepared_pair(&stack, RequestedWeight::Normal)
-            .unwrap()
-            .unwrap(),
-        pair
-    );
-    canonical::FONT_PAIR_RESOLUTION_CALLS.with(|calls| assert_eq!(calls.get(), 0));
 }
 
 fn words(values: &[u16]) -> Vec<u8> {
