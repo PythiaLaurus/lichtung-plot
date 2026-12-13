@@ -144,6 +144,66 @@ fn style_application_keeps_target_values_prose_units_windows_and_layer_geometry(
 }
 
 #[test]
+fn path_label_style_keeps_the_receivers_guide_and_member_edits() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{ElementEdit, ElementKind, ElementQuery, LayerSlot, Path2D},
+        CategoryValues, Element, TextRun, TextRunStyle,
+    };
+    let base = Plot::line_path_grouped(
+        NumericValues::new("x", [0., 1., 0., 1.]),
+        NumericValues::new("y", [1., 1., 2., 2.]),
+        CategoryValues::new("route", ["a", "a", "b", "b"])?,
+    )
+    .x_limits(0., 1.)
+    .y_limits(0., 3.);
+    let ink = TextRunStyle::default().underline(true);
+    let styled = |s: &str| Text::runs(vec![TextRun::from(s).style(ink.clone())]);
+    let source = base.clone().add_named(
+        Element::pathtext(Path2D::circle(0., 0., 1.)?, styled("old")),
+        "names",
+    )?;
+    let leaf = source.element_ref(ElementQuery::children(&source.element_ref("names")?))?;
+    let source = source.edit_elements([leaf], [ElementEdit::font_size(21.)?])?;
+
+    let line = base.element_ref(LayerSlot::Primary)?;
+    let target = base.clone().add_named(
+        Element::pathtext(&line, Text::new("new").alt_text("local"))
+            .repeat_groups(true)
+            .gap(4.)?,
+        "names",
+    )?;
+    let names = target.element_ref(ElementQuery::children(&target.element_ref("names")?))?;
+    let target = target.edit_elements([names.group("b")], [ElementEdit::font_size(13.)?])?;
+    let before = target.read_element(&names)?;
+    let ElementKind::PathText {
+        guide: original, ..
+    } = before.get_element().unwrap().kind()
+    else {
+        panic!("expected a path label")
+    };
+    let plain = base.add_named(Element::text("new"), "names")?;
+    for style in [
+        source.get_recipe_with_scope(PlotRecipeScope::Style)?,
+        source.get_recipe()?.style()?,
+    ] {
+        assert!(plain.clone().apply_style(&style).is_err());
+        let applied = target.clone().apply_style(&style)?;
+        let snapshot = applied.read_element(&names)?;
+        let ElementKind::PathText { text, guide } = snapshot.get_element().unwrap().kind() else {
+            panic!("expected a path label")
+        };
+        assert_eq!(text.parts(), styled("new").parts());
+        assert_eq!(text.get_alt_text(), Some("local"));
+        assert_eq!(guide, original);
+        let frame = applied.render()?;
+        for (group, size) in [("a", 21.), ("b", 13.)] {
+            assert!((frame.text_metrics(names.group(group))?.font_size() - size).abs() < 1e-6);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn numeric_style_edits_only_the_receivers_explanation_tree() -> lichtung_plot::Result<()> {
     use lichtung_plot::{formatting::NumericTarget, TextRun, TextRunStyle, TextSyntax};
     let ink = TextRunStyle::default().underline(true);

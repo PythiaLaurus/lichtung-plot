@@ -3,10 +3,11 @@
 
 use std::collections::HashSet;
 
+use serde_json::json;
 use toml_edit::{Array, InlineTable, Item, TableLike, Value};
 
 use crate::{
-    elements::{AuthoredLayer, Element, ElementKind},
+    elements::{AuthoredLayer, Element, ElementKind, ElementRole},
     recipe::{
         codec::{array_items, field, invalid, Codec},
         schema::{self as grammar, Schema},
@@ -14,9 +15,11 @@ use crate::{
     Result, Text,
 };
 
-use super::{layers::ordered, ProseStyle};
-
-const UNSUPPORTED_PATH_TEXT: &str = "pathtext is not supported in style recipes";
+use super::{
+    super::{overrides::Compositing, path_text},
+    layers::ordered,
+    ProseStyle,
+};
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 enum Step {
@@ -52,11 +55,31 @@ const LEAF: &[grammar::Field] = &[
         path["prefixItems"] = serde_json::json!([ctx.reference::<usize>()]);
         path
     }),
-    grammar::mandatory::<ProseStyle>("text"),
+    grammar::custom("role", false, |_| {
+        grammar::choices(&["text", path_text::KIND])
+    }),
+    grammar::optional::<ProseStyle>("text"),
+    grammar::optional::<bool>("visible"),
+    grammar::custom(
+        "opacity",
+        false,
+        |_| json!({"type":"number","minimum":0,"maximum":1}),
+    ),
+    grammar::optional::<String>("blend"),
+    grammar::custom("isolation", false, |_| {
+        grammar::choices(&["auto", "isolate"])
+    }),
 ];
 
 pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
-    grammar::array(grammar::record(ctx, LEAF))
+    grammar::array(grammar::with(
+        grammar::record(ctx, LEAF),
+        json!({
+            "anyOf":LEAF[2..].iter().map(|f| grammar::required(&[f.name])).collect::<Vec<_>>(),
+            "if":{"required":["role"],"properties":{"role":{"const":path_text::KIND}}},
+            "then":{"properties":{"text":{"properties":{"layout":path_text::style_layout(ctx)}}}}
+        }),
+    ))
 }
 
 #[derive(Default)]
@@ -66,11 +89,18 @@ struct Leaves {
 }
 
 impl Leaves {
-    fn text(&mut self, text: &Text) -> Result<()> {
+    fn text(&mut self, role: ElementRole, text: &Text, compositing: Compositing) -> Result<()> {
         let mut row = InlineTable::new();
-        ProseStyle::insert(&mut row, "text", text)
-            .map_err(|e| e.with_prefix(&format!("elements element_path {}", self.path.encode())))?;
+        let owner = format!("elements element_path {}", self.path.encode());
+        if role == ElementRole::PathText {
+            path_text::check_layout(text.get_layout()).map_err(|e| e.with_prefix(&owner))?;
+        }
+        ProseStyle::insert(&mut row, "text", text).map_err(|e| e.with_prefix(&owner))?;
+        compositing.insert(&mut row);
         if !row.is_empty() {
+            if role == ElementRole::PathText {
+                row.insert("role", path_text::KIND.into());
+            }
             row.insert("element_path", self.path.encode());
             self.rows.push(Value::from(row));
         }
@@ -80,8 +110,9 @@ impl Leaves {
     fn capture(&mut self, step: Step, element: &Element) -> Result<()> {
         self.path.push(step);
         match &element.kind {
-            ElementKind::PathText { .. } => return Err(invalid(UNSUPPORTED_PATH_TEXT)),
-            ElementKind::Text { text } => self.text(text)?,
+            ElementKind::Text { text } | ElementKind::PathText { text, .. } => {
+                self.text(element.role(), text, Compositing::from(element))?;
+            }
             ElementKind::Group { children } => {
                 for (i, child) in children.iter().enumerate() {
                     self.capture(Step::Index(i), child)?;
@@ -106,8 +137,13 @@ impl Leaves {
                 .ok_or_else(|| invalid(format!("missing element {key}")))
         };
         match element.get("kind").and_then(Item::as_str) {
-            Some(super::super::path_text::KIND) => return Err(invalid(UNSUPPORTED_PATH_TEXT)),
-            Some("text") => self.text(&Text::decode(required("text")?, None)?)?,
+            Some(kind @ ("text" | path_text::KIND)) => {
+                self.text(
+                    ElementRole::from_name(kind).expect("native text role"),
+                    &Text::decode(required("text")?, None)?,
+                    Compositing::read(element.as_table_like().expect("element declaration"))?,
+                )?;
+            }
             Some("group") => {
                 for (i, child) in array_items(required("children")?)?.enumerate() {
                     self.project(Step::Index(i), child)?;
@@ -147,7 +183,7 @@ pub(super) fn project(layer: &Item, fields: &mut InlineTable) -> Result<()> {
     Ok(())
 }
 
-fn target<'a>(layer: &'a mut AuthoredLayer, path: &[Step]) -> Option<&'a mut Text> {
+fn target<'a>(layer: &'a mut AuthoredLayer, path: &[Step]) -> Option<&'a mut Element> {
     let [Step::Index(first), rest @ ..] = path else {
         return None;
     };
@@ -159,13 +195,17 @@ fn target<'a>(layer: &'a mut AuthoredLayer, path: &[Step]) -> Option<&'a mut Tex
             _ => return None,
         };
     }
-    match &mut element.kind {
-        ElementKind::Text { text } => Some(text),
-        _ => None,
-    }
+    Some(element)
 }
 
-pub(super) struct Elements(Vec<(Vec<Step>, ProseStyle)>);
+struct Leaf {
+    path: Vec<Step>,
+    role: ElementRole,
+    text: Option<ProseStyle>,
+    compositing: Compositing,
+}
+
+pub(super) struct Elements(Vec<Leaf>);
 
 impl Elements {
     pub(super) fn read(fields: &dyn TableLike) -> Result<Self> {
@@ -179,17 +219,57 @@ impl Elements {
                     path.encode()
                 )));
             }
-            Ok((path, field(fields, "text", None)?))
+            let role = match fields.get("role").map(Item::as_str) {
+                None | Some(Some("text")) => ElementRole::Text,
+                Some(Some(path_text::KIND)) => ElementRole::PathText,
+                _ => return Err(invalid("expected role text or path_text")),
+            };
+            let compositing = Compositing::read(fields)?;
+            // A pure compositing edit must not reset the receiver's typography.
+            let text = fields
+                .contains_key("text")
+                .then(|| field::<ProseStyle>(fields, "text", None))
+                .transpose()?;
+            if text.is_none() && compositing == Compositing::default() {
+                return Err(invalid("expected text appearance or a local visual edit"));
+            }
+            if role == ElementRole::PathText {
+                path_text::check_layout(text.as_ref().and_then(ProseStyle::layout))
+                    .map_err(|e| e.with_prefix("text.layout"))?;
+            }
+            Ok(Leaf {
+                path,
+                role,
+                text,
+                compositing,
+            })
         })
         .map(Self)
     }
 
     pub(super) fn apply(self, layer: &mut AuthoredLayer) -> Result<()> {
-        for (i, (path, style)) in self.0.into_iter().enumerate() {
-            let owner = format!("elements[{i}] element_path {}", path.encode());
-            let text = target(layer, &path)
+        for (i, leaf) in self.0.into_iter().enumerate() {
+            let owner = format!("elements[{i}] element_path {}", leaf.path.encode());
+            let element = target(layer, &leaf.path)
+                .ok_or_else(|| invalid(format!("{owner}: missing target element")))?;
+            if element.role() != leaf.role {
+                return Err(invalid(format!(
+                    "{owner}: expected {}, found {}",
+                    leaf.role.as_str(),
+                    element.role().as_str()
+                )));
+            }
+            let text = element
+                .kind
+                .declared_text_mut()
                 .ok_or_else(|| invalid(format!("{owner}: expected an existing text element")))?;
-            style.apply(text, &format!("{owner}.text"))?;
+            if let Some(style) = leaf.text {
+                style.apply(text, &format!("{owner}.text"))?;
+            }
+            if leaf.role == ElementRole::PathText {
+                path_text::check_layout(text.get_layout()).map_err(|e| e.with_prefix(&owner))?;
+            }
+            leaf.compositing.apply(element);
         }
         Ok(())
     }
