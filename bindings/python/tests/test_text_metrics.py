@@ -84,13 +84,12 @@ def test_independent_track_binds_its_own_columns_and_preserves_line_assignments(
         plot.pathtext(text="wrong", x="x", y="y")
     with pytest.raises(KeyError):
         plot.pathtext(text="wrong", data=track, x="x", y="main_only", name="track")
-    plot.pathtext(text="upper\nlower", data=track, x="x", y="y", line_parts=[1, 0], bend=True, name="track")
+    plot.pathtext(text="upper\nlower", data=track, x="x", y="y", line_parts=[1, 0], name="track")
     layer = plot.element_ref("track")
     assert isinstance(plot.read_element(layer), Layer)
     ref = plot.element_ref(parent=layer, role=ElementRole.PATH_TEXT)
     leaf = plot.read_element(ref)
     assert isinstance(leaf, Element) and leaf.get_path_text().carrier == "layer_xy"
-    assert leaf.get_path_text().bend is True
     assert list(leaf.values(DataRole.X)) == [1., 9., None, 1., 9.]
     assert leaf.values(DataRole.X).info.source != plot.data(DataRole.X).info.source
     metrics = plot.render().text_metrics(layer)

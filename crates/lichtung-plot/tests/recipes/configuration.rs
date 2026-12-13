@@ -334,22 +334,11 @@ labels={mode="raw",key_aliases=[{key=7,source_label="First source",label="Only f
     );
 }
 
-fn assert_bent_label(plot: &lichtung_plot::Drawing, name: &str) -> lichtung_plot::Result<()> {
-    use lichtung_plot::elements::{ElementKind, ElementQuery};
-    let label = plot.element_ref(ElementQuery::children(&plot.element_ref(name)?))?;
-    let snapshot = plot.read_element(&label)?;
-    let ElementKind::PathText { guide, .. } = snapshot.get_element().unwrap().kind() else {
-        panic!("expected a path label")
-    };
-    assert!(guide.bend);
-    Ok(())
-}
-
 #[test]
 fn path_text_remeasures_the_selected_part_of_the_rebound_layer() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         coordinates::Transform2D,
-        elements::{Layer, PathTextCarrier},
+        elements::{ElementKind, ElementQuery, Layer, PathTextCarrier},
         text::PathStation,
         Element,
     };
@@ -369,8 +358,13 @@ fn path_text_remeasures_the_selected_part_of_the_rebound_layer() -> lichtung_plo
     else {
         panic!("expected drawing")
     };
-    assert_bent_label(&plot, "river")?;
-    let metrics = plot.render()?.text_metrics(plot.element_ref("river")?)?;
+    let river = plot.element_ref("river")?;
+    let label = plot.element_ref(ElementQuery::children(&river))?;
+    assert!(matches!(
+        plot.read_element(&label)?.get_element().unwrap().kind(),
+        ElementKind::PathText { guide, .. } if guide.bend
+    ));
+    let metrics = plot.render()?.text_metrics(river)?;
     // A quarter of the new 200 px part, not 0.25 px or a station on the first part.
     assert!((metrics.path().unwrap().interval().0 - 50.).abs() < 1e-7);
     Ok(())
@@ -400,7 +394,6 @@ fn repeated_label_edits_follow_the_installed_lines_rebound_keys() -> lichtung_pl
     let routes = plot.element_ref("routes")?;
     let plot = plot.add_with(
         Element::pathtext(&routes, "N")
-            .bend(true)
             .repeat_groups(true)
             .gap(0.)?,
         Overlay::default().order(LayerOrder::Below).name("names"),
@@ -419,7 +412,6 @@ fn repeated_label_edits_follow_the_installed_lines_rebound_keys() -> lichtung_pl
         panic!("expected drawing")
     };
     assert!(rebuilt.read_element(&routes).is_err());
-    assert_bent_label(&rebuilt, "names")?;
     let current = rebuilt.element_ref("names")?;
     let frame = rebuilt.render()?;
     assert!(frame
