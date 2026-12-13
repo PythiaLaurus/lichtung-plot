@@ -107,7 +107,8 @@ from ._native import (
 )
 
 _NativePanelInput: TypeAlias = (
-    Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement | Text | _native.TextPanel
+    Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement
+    | Text | _native.TextPanel | _native.LegendGroup
 )
 _ImageInput: TypeAlias = ImageAsset | Output | Composite | str | PathLike[str] | PathLike[bytes]
 _TargetRefs: TypeAlias = _native.ElementRef | Sequence[_native.ElementRef]
@@ -3853,7 +3854,8 @@ class Canvas:
         """Place native content, a local image or a frozen output at an anchor.
 
         Pass Text for a body alone, or TextPanel or both title= and body=
-        for two roles. A bare string names a local image.
+        for two roles. Pass a guides.LegendGroup for an independent legend.
+        A bare string names a local image.
         """
         image_options = any(value is not _UNSET for value in (width, height, fit, position, image_rendering))
         width = None if width is _UNSET else width
@@ -3904,6 +3906,8 @@ class Canvas:
                 target, plot,
                 row_span=row_span, column_span=column_span, overwrite=overwrite,
             )
+        elif isinstance(plot, (_native.LegendEntry, _native.LegendSymbol)):
+            raise TypeError("place a LegendGroup in a panel, not an individual entry or symbol")
         elif plot is not None:
             self._owner.panel_fixed(
                 target, plot, width=width, height=height, fit=fit, position=position,

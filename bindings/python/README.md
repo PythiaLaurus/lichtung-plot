@@ -417,6 +417,34 @@ single-cell text panels, panel-title alignment and native range groups.
 explicitly unavailable Forest estimates and annotated/highlighted Heatmap cells.
 Its synthetic values and supplied bounds are illustrative, not inferential results.
 
+## Independent legend panels
+
+Use a `LegendGroup` to explain literal colors in a Canvas grid. It needs no
+data plot and stays independent of any shared legend.
+
+```python
+from lichtung_plot import Canvas, Color, Text
+from lichtung_plot.guides import LegendEntry, LegendGroup, LegendSymbol
+from lichtung_plot.layout import PanelPath
+from lichtung_plot.text import TextTarget
+
+keys = LegendGroup.entries([
+    LegendEntry("Control", LegendSymbol.fill(Color.hex("#3B6FB6"))),
+    LegendEntry(Text("Treatment"), LegendSymbol.fill(Color(208, 128, 66, alpha=0.8))),
+], title="Sample")
+page = Canvas.grid(2, 1).panel(0, 0, keys, row_span=2).name_panel(0, 0, "key")
+out = page.render()
+anchor = PanelPath.root().panel("key")
+treatment = out.text_metrics(TextTarget.guide_entry(0, 1), panel=anchor)
+```
+
+The group captures a nonempty sequence in order, including duplicates. Labels
+and the optional title accept `str` or `Text`. Omit `title` or pass `None`
+for no title. Place the group itself, without image options. Replacing it with
+`page.panel("key", other_group, overwrite=True)` preserves the span; `out`
+still describes the original group. See `specs/08_GUIDE_SYSTEM.md` for the
+native guide contract.
+
 ## Alpha
 
 Use the same finite [0,1] coefficient for Color, theme roles and scientific

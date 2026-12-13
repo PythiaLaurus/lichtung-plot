@@ -6,6 +6,7 @@ pub(crate) mod composition;
 pub(crate) mod data;
 pub(crate) mod elements;
 mod font;
+mod guides;
 mod histogram;
 mod labels;
 pub(crate) mod layout_report;
@@ -22,6 +23,7 @@ pub(crate) mod text_owners;
 mod theme;
 
 pub(crate) use alpha::PyAlphaEncoding;
+pub(crate) use guides::PyLegendGroup;
 pub(crate) use histogram::{PyHistogramGeometry, PyRaincloudGeometry};
 pub(crate) use labels::PyLabels;
 pub(crate) use policy::{
@@ -71,6 +73,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTextTheme>()?;
     theme::register_components(m)?;
     font::register(m)?;
+    guides::register(m)?;
     m.add_class::<PyText>()?;
     m.add_class::<PyTextLayout>()?;
     text::register_components(m)?;

@@ -2379,6 +2379,8 @@ the owner or releasing the previous panel's callbacks.
 
 Rust `canvas.panel(0, 1, group)?` accepts an owned or borrowed
 [independent symbol group](08_GUIDE_SYSTEM.md#independent-symbol-groups).
+Python `canvas.panel(0, 1, group)` accepts the whole `LegendGroup`, not a
+bare entry or symbol. As with prose, image options are invalid.
 It has its own grid allocation, including when named, spanned or replaced.
 The anchor owns a `Panel` with a `Legend` child and a `Legend` paint batch,
 without a PlotArea. Use the vertical guide's minimum and preferred widths;

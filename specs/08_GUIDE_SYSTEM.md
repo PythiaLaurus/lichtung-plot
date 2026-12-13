@@ -85,6 +85,11 @@ Rust `guides::LegendGroup::entries` accepts a nonempty ordered sequence of
 `LegendEntry::new(label, LegendSymbol::fill(color))`. Each label and the
 optional `.title(text)` accept `Text`, including rich runs and math. The fill
 retains the supplied RGBA without an outline, palette lookup or alpha mapping.
+In Python, import `LegendGroup`, `LegendEntry` and `LegendSymbol` from
+`lichtung_plot.guides`. Pass an ordered sequence of
+`LegendEntry(label, LegendSymbol.fill(color))` to
+`LegendGroup.entries(entries, *, title=None)`. Labels and titles accept
+`str` or `Text`; `None` omits the title. The color is a `Color`.
 Use the [Canvas grid anchor](05_LAYOUT_SYSTEM.md) as the owner.
 
 The group prepares one authored Symbols section. Each entry's identity is its
