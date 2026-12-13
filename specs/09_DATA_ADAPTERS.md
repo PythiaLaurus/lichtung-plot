@@ -1482,18 +1482,30 @@ source. `build` still constructs the editable native root. An independent
 composition restores its actual `RecipeDocument::Composition` through
 `build_document`; `composition` explicitly restores that portion of a mixed
 document. A standalone Placement can likewise be extracted or written.
-The placement-list accessor needs only the list's own bindings and no
-base input. Multi-step plans keep separate ordered placement lists and
+The placement-list accessor adopts the base only if a placement depends
+on it. Multi-step plans keep separate ordered placement lists and
 expansion policies rather than flattening their clipping semantics.
 
 All parts undergo structural declaration validation. Full checking
-consumes actual declared native and composition dependencies together
-without proving measured boundary locations or producing a render.
+consumes actual native and composition dependencies together. It does
+not prove measured boundary locations or render the final result.
 Building a native root, taking placements alone, or restoring a selected
 composition adopts only that part's dependencies. An unrelated missing
 file or unresolved data key cannot become an input to the selected base.
 Local asset paths in bases, nested Canvas content and ordered steps retain
 their declared path bases on writing to another directory.
+
+Named scenes in `[sources.<name>]` contain one content declaration or
+a base with placements. A `drawn` selector refers to one such scene or to
+the explicitly declared `"base"` before the ordered steps. With
+`base.native=true` that node is the editable root itself. Nested content,
+including Canvas panels, contributes edges to its owning scene. Check all
+links and report the fields on an actual directed cycle before opening
+inputs. A downstream scene can use the base even if the base itself uses
+a different scene. For each operation, freeze each referenced predecessor
+once in dependency order and share that Output across consumers. Checking
+also freezes the scenes it needs for extraction. Unreferenced scenes
+require structural validation only.
 
 ### Reused Native Declarations
 

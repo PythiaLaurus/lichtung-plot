@@ -99,7 +99,15 @@ fn document_sites(document: &DocumentMut) -> Result<Vec<UseSite>> {
     let mut sites = Vec::new();
     if let Some(sources) = document.get("sources").and_then(Item::as_table_like) {
         for (name, node) in sources.iter() {
-            content_sites(node, &format!("sources.{name}"), &mut sites)?;
+            let path = format!("sources.{}", toml_edit::Key::new(name));
+            if let Some(base) = node.get("base") {
+                content_sites(base, &child(&path, "base"), &mut sites)?;
+                if let Some(placements) = node.get("placements") {
+                    list_sites(placements, &child(&path, "placements"), &mut sites)?;
+                }
+            } else {
+                content_sites(node, &path, &mut sites)?;
+            }
         }
     }
     if let Some(canvas) = document.get("canvas") {
@@ -189,16 +197,35 @@ fn definition_order(
 }
 
 impl Resolved {
-    fn read(mut item: Item, path: String, registry: &Registry) -> Result<Self> {
+    fn read(
+        mut item: Item,
+        path: String,
+        registry: &Registry,
+        document: &DocumentMut,
+    ) -> Result<Self> {
         let fields = table(&item, CONTENT_FIELDS)?;
-        let mut requirements = Vec::new();
+        let mut inputs = super::declaration::Inputs::default();
         read_content(
             fields,
             &path,
             registry.default.as_deref(),
-            &mut requirements,
+            &mut inputs,
             true,
         )?;
+        for link in inputs.sources {
+            let exists = if link.name == "base" {
+                document.contains_key("base")
+            } else {
+                document
+                    .get("sources")
+                    .and_then(|s| s.get(&link.name))
+                    .is_some()
+            };
+            if !exists {
+                return Err(link.missing());
+            }
+        }
+        let requirements = inputs.bindings;
         for requirement in &requirements {
             registry
                 .get(&requirement.reference.binding)
@@ -344,7 +371,7 @@ pub(super) fn expand<'a>(document: &'a DocumentMut, registry: &Registry) -> Resu
             &resolved,
         )?;
         resolved[index] = Some(
-            Resolved::read(item, definition.path.clone(), registry)
+            Resolved::read(item, definition.path.clone(), registry, document)
                 .map_err(|error| error.with_prefix(&definition.path))?,
         );
     }

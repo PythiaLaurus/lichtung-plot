@@ -369,3 +369,40 @@ steps=[{placements=[]}]
         assert!(Recipe::read(&path).is_err());
     }
 }
+
+#[test]
+fn a_drawn_base_depends_only_on_its_own_predecessors() -> lichtung_plot::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let file = directory.path().join("directed.toml");
+    let declaration = r##"recipe_version="0.5.0"
+[base.drawn]
+source="ink"
+selector.name="mark"
+[sources.after.drawn]
+source="base"
+selector.name="unused"
+[sources.ink.plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+[[sources.ink.plot.added_layers]]
+slot=0
+name="mark"
+elements=[{kind="rect",x=20,y=30,width=50,height=40,transform="figure_px",fill="#008866"}]
+"##;
+    std::fs::write(&file, declaration)?;
+    let recipe = Recipe::read(&file)?;
+    recipe.check()?;
+    recipe.composition()?.compose()?;
+
+    let cycle = declaration.replace("source=\"ink\"", "source=\"after\"");
+    std::fs::write(&file, cycle)?;
+    let error = Recipe::read(&file).unwrap_err().to_string();
+    assert!(
+        error.contains("cycle")
+            && error.contains("base.drawn.source")
+            && error.contains("sources.after.drawn.source"),
+        "{error}"
+    );
+    Ok(())
+}

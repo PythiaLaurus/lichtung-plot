@@ -1,0 +1,328 @@
+//! A scene edge is declared by its actual consumer. Validate all edges before
+//! opening inputs, then adopt just the closure requested by this operation.
+use std::collections::HashMap;
+
+use toml_edit::TableLike;
+
+use crate::{
+    composition::{
+        recipe::{
+            build_plan, freeze_composition_source, BaseBlueprint, SourceNodeBlueprint,
+            StepBlueprint,
+        },
+        CompositionPlan, CompositionSource, Placement,
+    },
+    operation, Result,
+};
+
+use super::{
+    codec::invalid,
+    declaration::{Inputs, SourceLink},
+    document::FigureBlueprint,
+    resolve::{Registry, Resolver},
+    BindingRequirement, Bindings, Recipe, RecipeFigure,
+};
+
+enum Producer {
+    Root(Box<FigureBlueprint>),
+    Source(SourceNodeBlueprint),
+}
+
+struct Node {
+    name: String,
+    producer: Producer,
+    inputs: Inputs,
+}
+
+#[derive(Default)]
+pub(super) struct SourceGraphBlueprint {
+    nodes: Vec<Node>,
+    names: HashMap<String, usize>,
+    root: Option<usize>,
+    base: Option<usize>,
+    steps: Vec<StepBlueprint>,
+    step_inputs: Inputs,
+    order: Vec<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Request {
+    Native,
+    Layout,
+    Composition,
+    Placements,
+    Check,
+}
+
+#[derive(Default)]
+pub(super) struct Built {
+    pub(super) figure: Option<RecipeFigure>,
+    pub(super) base: Option<CompositionSource>,
+    pub(super) plan: Option<CompositionPlan>,
+    pub(super) placements: Vec<Placement>,
+}
+
+impl Recipe {
+    pub(super) fn evaluate(&self, bindings: &Bindings<'_>, request: Request) -> Result<Built> {
+        let registry = Registry::read(self.document.get("bindings"))?;
+        let document = self.expanded_document(&registry)?;
+        let graph = SourceGraphBlueprint::read(document.as_table(), registry.default.as_deref())?;
+        let mut resolver = Resolver::new(&registry, bindings, &self.base)?;
+        graph.evaluate(request, &mut resolver)
+    }
+}
+
+impl SourceGraphBlueprint {
+    pub(super) fn read(fields: &dyn TableLike, fallback: Option<&str>) -> Result<Self> {
+        let mut graph = Self::default();
+        let mut inputs = Inputs::default();
+        if let Some(root) = FigureBlueprint::read(fields, fallback, &mut inputs)? {
+            graph.root = Some(graph.nodes.len());
+            graph.nodes.push(Node {
+                name: String::new(),
+                producer: Producer::Root(Box::new(root)),
+                inputs,
+            });
+        }
+        if let Some(item) = fields.get("sources") {
+            let sources = item.as_table_like().ok_or_else(|| {
+                invalid("sources must be a table mapping source names to declarations")
+            })?;
+            for (name, item) in sources.iter() {
+                operation::check()?;
+                if name.is_empty() {
+                    return Err(invalid("sources keys must be nonempty"));
+                }
+                if name == "base" {
+                    return Err(invalid(
+                        "sources key \"base\" is reserved for the composition base",
+                    ));
+                }
+                let path = format!("sources.{}", toml_edit::Key::new(name));
+                let mut inputs = Inputs::default();
+                let source = SourceNodeBlueprint::read(item, &path, fallback, &mut inputs)?;
+                graph.names.insert(name.to_owned(), graph.nodes.len());
+                graph.nodes.push(Node {
+                    name: name.to_owned(),
+                    producer: Producer::Source(source),
+                    inputs,
+                });
+            }
+        }
+        let mut inputs = Inputs::default();
+        if let Some(base) =
+            BaseBlueprint::read(fields, graph.root.is_some(), fallback, &mut inputs)?
+        {
+            // native=true is an alias, not a second build of the same figure.
+            let index = match base {
+                BaseBlueprint::NativeRoot => {
+                    let index = graph.root.expect("validated native base");
+                    graph.nodes[index].name = "base".into();
+                    index
+                }
+                BaseBlueprint::Content(source) => {
+                    let index = graph.nodes.len();
+                    graph.nodes.push(Node {
+                        name: "base".into(),
+                        producer: Producer::Source(SourceNodeBlueprint::Content(source)),
+                        inputs,
+                    });
+                    index
+                }
+            };
+            graph.names.insert("base".into(), index);
+            graph.base = Some(index);
+        }
+        graph.steps = StepBlueprint::read(fields, fallback, &mut graph.step_inputs)?;
+        graph.order = graph.validate()?;
+        Ok(graph)
+    }
+
+    pub(super) fn requirements(self) -> Vec<BindingRequirement> {
+        self.nodes
+            .into_iter()
+            .flat_map(|node| node.inputs.bindings)
+            .chain(self.step_inputs.bindings)
+            .collect()
+    }
+
+    fn target(&self, link: &SourceLink) -> Result<usize> {
+        self.names
+            .get(&link.name)
+            .copied()
+            .ok_or_else(|| link.missing())
+    }
+
+    // Keep the actual incoming field at each hop, including hops through
+    // composite placements and Canvas panels. Depth is document-controlled.
+    fn validate(&self) -> Result<Vec<usize>> {
+        let mut order = Vec::new();
+        let mut complete = vec![false; self.nodes.len()];
+        let mut active = vec![None; self.nodes.len()];
+        for start in 0..self.nodes.len() {
+            if complete[start] {
+                continue;
+            }
+            let mut stack = vec![(start, 0)];
+            active[start] = Some(0);
+            while let Some(&(index, next)) = stack.last() {
+                operation::check()?;
+                let Some(link) = self.nodes[index].inputs.sources.get(next) else {
+                    stack.pop();
+                    active[index] = None;
+                    complete[index] = true;
+                    order.push(index);
+                    continue;
+                };
+                let target = self.target(link)?;
+                stack.last_mut().expect("active node").1 += 1;
+                if let Some(first) = active[target] {
+                    let mut cycle = Vec::new();
+                    let mut sites = Vec::new();
+                    for &(i, edge) in &stack[first..] {
+                        let node = &self.nodes[i];
+                        cycle.push(node.name.as_str());
+                        sites.push(node.inputs.sources[edge - 1].role.as_str());
+                    }
+                    cycle.push(link.name.as_str());
+                    return Err(invalid(format!(
+                        "source dependency cycle detected: {} ({})",
+                        cycle.join(" -> "),
+                        sites.join(" -> ")
+                    )));
+                }
+                if !complete[target] {
+                    active[target] = Some(stack.len());
+                    stack.push((target, 0));
+                }
+            }
+        }
+        for link in &self.step_inputs.sources {
+            self.target(link)?;
+        }
+        Ok(order)
+    }
+
+    fn selection(&self, request: Request) -> Result<Vec<bool>> {
+        let mut selected = vec![false; self.nodes.len()];
+        let start = match request {
+            Request::Native => self.root,
+            Request::Layout => {
+                let index = self
+                    .base
+                    .or(self.root)
+                    .ok_or_else(|| invalid("layout action requires an editable native base"))?;
+                if let Producer::Source(SourceNodeBlueprint::Content(source)) =
+                    &self.nodes[index].producer
+                {
+                    if !source.permits_native_layout() {
+                        return Err(invalid("layout action requires an editable native base"));
+                    }
+                }
+                Some(index)
+            }
+            Request::Composition => Some(
+                self.base
+                    .ok_or_else(|| invalid("recipe has no declared composition base"))?,
+            ),
+            Request::Placements => {
+                if self.steps.len() != 1 {
+                    return Err(invalid(
+                        "a chained composition has separate placement steps; use composition()",
+                    ));
+                }
+                None
+            }
+            Request::Check => {
+                if let Some(base) = self.base {
+                    selected[base] = true;
+                }
+                self.root
+            }
+        };
+        if let Some(i) = start {
+            selected[i] = true;
+        }
+        Ok(selected)
+    }
+
+    fn evaluate(mut self, request: Request, resolver: &mut Resolver<'_>) -> Result<Built> {
+        let steps = matches!(
+            request,
+            Request::Composition | Request::Placements | Request::Check
+        );
+        let mut selected = self.selection(request)?;
+        // A selected base need only be frozen when a consumer reads its scene.
+        let mut consumers = vec![None; self.nodes.len()];
+        if steps {
+            for link in &self.step_inputs.sources {
+                let i = self.target(link)?;
+                selected[i] = true;
+                consumers[i] = Some(link.clone());
+            }
+        }
+        for &i in self.order.iter().rev() {
+            if selected[i] {
+                for link in &self.nodes[i].inputs.sources {
+                    let j = self.target(link)?;
+                    selected[j] = true;
+                    consumers[j] = Some(link.clone());
+                }
+            }
+        }
+        let mut bindings = Vec::new();
+        for (i, node) in self.nodes.iter_mut().enumerate() {
+            if selected[i] {
+                bindings.append(&mut node.inputs.bindings);
+            }
+        }
+        if steps {
+            bindings.append(&mut self.step_inputs.bindings);
+        }
+        resolver.reserve_tokens(&bindings)?;
+
+        let mut built = Built::default();
+        let mut nodes: Vec<_> = self.nodes.into_iter().map(Some).collect();
+        for i in self.order {
+            if !selected[i] {
+                continue;
+            }
+            operation::check()?;
+            let node = nodes[i].take().expect("one build per node");
+            let context = |error: crate::Error| match &consumers[i] {
+                Some(link) => link.context(error),
+                None => error.with_prefix(&node.name),
+            };
+            let source = match node.producer {
+                Producer::Root(figure) => {
+                    let figure = figure.build(resolver)?;
+                    if Some(i) != self.base || request == Request::Native {
+                        built.figure = Some(figure);
+                        continue;
+                    }
+                    CompositionSource::try_from(&figure)?
+                }
+                Producer::Source(source) => source.build(resolver).map_err(context)?,
+            };
+            if consumers[i].is_some() {
+                let output = freeze_composition_source(source).map_err(context)?;
+                if Some(i) == self.base {
+                    built.base = Some(output.clone().into());
+                }
+                resolver.freeze(node.name, output);
+            } else {
+                built.base = Some(source);
+            }
+        }
+        if steps {
+            if let Some(base) = built.base.take().filter(|_| request != Request::Placements) {
+                built.plan = Some(build_plan(base, self.steps, resolver)?);
+            } else {
+                for step in self.steps {
+                    built.placements.extend(step.placements(resolver)?);
+                }
+            }
+        }
+        Ok(built)
+    }
+}
