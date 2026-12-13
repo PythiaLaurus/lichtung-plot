@@ -56,10 +56,11 @@ def test_live_path_label_retains_native_route_and_frozen_member_pens():
     route = plot.element_ref(LayerSlot.PRIMARY)
     label = Text.runs(["Q", TextRun.subscript("i")], alt="flow")
     assert plot.pathtext(route, label, align="center", at=PathFraction(0.5), upright=True,
-                         repeat_groups=True, name="river") is plot
+                         bend=True, repeat_groups=True, name="river") is plot
     layer = plot.element_ref("river")
     ref = plot.element_ref(parent=layer, role=ElementRole.PATH_TEXT)
     decl = plot.read_element(ref).get_path_text()
+    assert decl.bend is True
     assert decl.carrier == plot.element_ref(parent=route, role=ElementRole.LINE)
     assert decl.text == label and decl.at == PathFraction(0.5)
     out = plot.render()

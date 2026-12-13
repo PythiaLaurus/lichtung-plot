@@ -609,7 +609,7 @@ monotone intervals, keeping shared endpoints identical. A small leading
 power coefficient does not justify reducing the curve's degree, and
 the projection tolerance above is not a fill tolerance.
 
-### Rigid Path Labels
+### Path Labels
 
 Python `plot.pathtext(path, text, *, name=..., ...)` returns the same plot.
 Supply an `elements.Path2D` or live `elements.ElementRef` (including a selected
@@ -619,7 +619,9 @@ the explicit carrier `"layer_xy"` selects the enclosing layer's X and Y.
 Supply a string or a complete `Text`, including its `TextLayout` for fitting
 and overflow. Use `align="start" | "center" | "end"` and `at` in CSS pixels
 or as `text.PathFraction(value)`. Other guide keywords use the native field
-names below; `transform` sets the element frame.
+names below; `transform` sets the element frame. Both methods accept
+`bend=True` for continuous bending on any carrier. The default is `False`
+(rigid units). Read the declared value from `get_path_text().bend`.
 
 `name` on the plot method names the added layer. Read its
 `ElementRole.PATH_TEXT` child with `read_element`. The returned `Element`
@@ -783,7 +785,7 @@ leaves a label without its carrier, or filters away its required rows
 in a destination panel, reject the installation. Actual projected segments
 and continuous parts are checked at measurement.
 
-[Full recipes](09_DATA_ADAPTERS.md#rigid-path-labels) retain explicit
+[Full recipes](09_DATA_ADAPTERS.md#path-labels) retain explicit
 paths, independent layer coordinates and same-Plot dependencies. Resolve
 references to the actual leaves of the rebuilt Plot before restoring
 member edits. [Style](09_DATA_ADAPTERS.md#native-element-text-and-local-text-edits)
@@ -1360,7 +1362,7 @@ reporting and gaps. Sample the occupied start, middle and end on the
 actual part. Keep full advances, page pen segments, local line metrics
 and pre-clip ink. Visual ancestor clips further restrict visible ink.
 
-At each window end intersect ink with the inward half-plane normal to
+In rigid mode, at each window end intersect ink with the inward half-plane normal to
 travel there. Apply it only to the incident visit: from the port to
 the unit's station, projection along the port tangent must remain forward.
 Check the intervening primitives, not just the two tangents. A reversal
@@ -1448,12 +1450,42 @@ curvature. Bound their derivatives through the same projection chain over
 the panels covering the pen interval, tightening to the inverse endpoints
 when necessary. Quadrature boundaries alone do not split the frozen ink.
 
-Reject unsupported primitives or projections, interior corners, ink reaching
-the center of curvature, external graphics and terminal overflow cuts.
+For terminal Clip on a curved guide, express each line's unwrapped
+window in reading pen x using the full pen origin and upright choice.
+Intersect each displaced nonzero fill, including counters and rules,
+with that strip in pen space before mapping. Use actual Bézier boundaries.
+This selects the incident visit even across the original seam, a return
+pass or a whole turn inside one cluster. Do not apply page half-planes.
+Extend the complete pen and logical box along the one-sided port tangents;
+include the affine extrema of discarded ink only in pre-clip page ink.
+Only the surviving fill uses the continuous map. A straight guide retains
+its ordinary selectable placement and travel clip.
+
+On a curved guide, walk each selected `FormulaBox`'s prepared vector
+image in the same canonical paint slot as ordinary text. Use the frozen
+SVG geometry and fragment diagnostics in `02_RENDERING_CONTRACT.md`.
+Apply the quantized viewport origin (including the pen and shifts) once.
+Keep each solid fill and expanded stroke separate, in SVG paint order,
+with its own color and opacity. Composite nested opacity groups as groups,
+including where their children overlap. Union clip siblings, intersect
+the active clips and viewport per paint, then apply the line's terminal
+window. Preserve common boundary vertices of contacting paints in pen
+space before bending, including contacts introduced by the window.
+Use the same frozen fills for replay and for the final repaintable outline
+union, which also includes zero-alpha geometry. If preliminary image
+support was unknown, measure the resolved pen before terminal clipping
+for local ink. Never use a viewport as measured ink.
+
+Bitmaps, gradients, patterns, non-normal blending, masks, filters and
+unavailable vector outlines cannot be bent. Diagnose the selected line,
+fragment, asset kind and cause and suggest rigid placement or a solid
+vector source. A genuinely straight guide needs no image deformation.
+Reject unsupported primitives or projections, interior corners and ink
+reaching the center of curvature.
 Ordinary visual clips apply to the frozen fills. Rendering, picking, page
 ink, collision bounds, outline extraction and replay share those fills.
 Selectable SVG rejects continuously bent outlines at publication; the same
-output supports outlined SVG and PNG. Recipe capture rejects `bend=true`.
+output supports outlined SVG and PNG.
 
 `TextLineMetrics::path()` returns `text::PathTextMetrics` for a placed path
 line. `TextMetrics::path()` is a shorthand only for exactly one line;

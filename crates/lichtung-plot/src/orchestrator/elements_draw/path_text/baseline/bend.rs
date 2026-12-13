@@ -1,13 +1,15 @@
 //! Freeze the selected visual pen on the measured offset guide.
 //! All positions below are top-down CSS pixels relative to the command pivot.
 mod bezier;
+mod clip;
 mod variable;
 
 use super::{left, Curve, Edge, Mileage, Station, ACCURACY};
 use crate::font::canonical::PreparedFontEnvironment;
-use crate::layout::text::path::{PathFill, PathPlan};
+use crate::layout::text::path::PathPlan;
 use crate::render::primitives::CanonicalTextLine;
 use crate::{Error, Result};
+use clip::Clip;
 use kurbo::{BezPath, CubicBez, ParamCurve, PathSeg, Point, Rect, Shape, Vec2};
 use variable::{Guide, Variable};
 
@@ -28,14 +30,6 @@ impl Station<'_> {
         pivot: Vec2,
     ) -> Result<bool> {
         let line = &plan.lines[index];
-        if self.ports.is_some() {
-            return Err(unsupported("terminal overflow Clip is unsupported"));
-        }
-        if line.objects.iter().any(|o| !o.images.is_empty()) {
-            return Err(unsupported(
-                "external FormulaBox graphics have no bendable outline",
-            ));
-        }
         if self.part.straight()? {
             return Ok(false);
         }
@@ -48,46 +42,100 @@ impl Station<'_> {
             px(line.logical_advance_quanta),
             px(plan.height_quanta - plan.last_baseline_quanta.unwrap_or(0)),
         );
-        let support = line.ink_quanta.map_or(logical, |b| logical.union(b.rect()));
+        path.rigid = false;
+        path.fills = super::decoration::pen_rules(line)?;
+        let mut fills = CanonicalTextLine::pen_fills(index, line, &plan.style, path, fonts)?;
+        let has_images = line.objects.iter().any(|o| !o.images.is_empty());
+        let support = if has_images {
+            // The preparatory ink proof can be inconclusive (for example
+            // nested SVG clips). Use the resolved pen, never its viewport.
+            let mut support = logical;
+            let mut painted = None::<Rect>;
+            for fill in &fills {
+                crate::operation::check()?;
+                let bounds = fill.path.bounding_box();
+                support = support.union(bounds);
+                if fill.paint.get_alpha() > 0. {
+                    painted = Some(painted.map_or(bounds, |r| r.union(bounds)));
+                }
+            }
+            path.bent_pen_ink = painted.map(pen_ink).transpose()?;
+            support
+        } else {
+            line.ink_quanta.map_or(logical, |b| logical.union(b.rect()))
+        };
         if support.width() == 0. {
             // A mandatory blank line only has its anchor frame.
             return Ok(false);
         }
         let map = Bend::new(self, reverse, pivot, support)?;
-        path.rigid = false;
         for unit in &mut path.metrics.units {
-            let endpoint = |x| -> Result<_> {
-                let p = map.at(x).point(Point::new(x, 0.))?.0;
-                Ok((p.x, p.y))
-            };
-            unit.bent_endpoints = Some([endpoint(unit.pen.0)?, endpoint(unit.pen.1)?]);
+            unit.bent_endpoints = Some([map.endpoint(unit.pen.0)?, map.endpoint(unit.pen.1)?]);
         }
-        // Feed the ordinary path paint walk coalesced prose rules in pen
-        // space. It interleaves them with glyphs and math rules exactly once.
-        path.fills = super::decoration::pen_rules(line)?;
-        let mut fills = Vec::new();
-        CanonicalTextLine::visit_pen_fills(line, &plan.style, path, fonts, |ink, paint| {
-            let ink = crate::render::ink::geometry::close_for_fill(ink);
-            if !ink.is_empty() {
-                fills
-                    .try_reserve(1)
-                    .map_err(|_| unsupported("fill allocation failed"))?;
-                fills.push(PathFill {
-                    after_run: 0,
-                    paint,
-                    extensions: None,
-                    path: map.warp(&ink, true)?,
-                });
+        if let Some(clip) = &map.clip {
+            for fill in &mut fills {
+                crate::operation::check()?;
+                (fill.path, fill.extensions) = clip.split(std::mem::take(&mut fill.path))?;
             }
-            Ok(())
-        })?;
+        }
+        if has_images {
+            // A terminal cut can itself introduce a shared boundary.
+            let mut paths = Vec::new();
+            crate::data::source::reserve_source(&mut paths, fills.len())?;
+            paths.extend(
+                fills
+                    .iter_mut()
+                    .map(|f| &mut f.path)
+                    .filter(|p| !p.is_empty()),
+            );
+            crate::render::region::align_paints(&mut paths)?;
+        }
+        for fill in &mut fills {
+            crate::operation::check()?;
+            fill.path = map.warp(&fill.path, true)?;
+        }
         path.fills = fills;
-        path.bent_logical = Some(map.warp(&logical.to_path(0.), false)?.bounding_box());
+        path.bent_logical = Some(map.logical(logical)?);
         Ok(true)
+    }
+
+    // Source position at pen x=0, and the range visiting the curve
+    // when terminal ports prevent wrapping or extending overhang.
+    fn bend_range(
+        &self,
+        reverse: bool,
+        support: Rect,
+    ) -> Result<(Mileage, Option<(Mileage, Mileage)>)> {
+        if self.ports.is_some() {
+            // Keep the origin on the same unwrapped axis as the window
+            // even if the full pen starts many turns away.
+            let (a, b) = self.source_interval(self.pen, reverse);
+            let zero = if reverse ^ self.flipped { b } else { a };
+            let occupied = self.occupied(support.x0, support.x1);
+            return Ok((zero, Some(self.source_interval(occupied, reverse))));
+        }
+        if self.closed && (support.x0 < -self.length || support.x1 > 2. * self.length) {
+            return Err(unsupported("ink extends beyond the neighbouring turns"));
+        }
+        let pen = if self.flipped { self.pen.1 } else { self.pen.0 };
+        Ok((self.part.source_position(pen, reverse), None))
     }
 }
 
-struct Bend<'a>(Vec<Span<'a>>);
+fn pen_ink(bounds: Rect) -> Result<crate::layout::text::TextInkBounds> {
+    use crate::layout::{kernel::ceil_spatial_quanta as ceil, text::TextInkBounds};
+    Ok(TextInkBounds {
+        left: -ceil(-bounds.x0)?,
+        right: ceil(bounds.x1)?,
+        top: ceil(-bounds.y0)?,
+        bottom: -ceil(bounds.y1)?,
+    })
+}
+
+struct Bend<'a> {
+    spans: Vec<Span<'a>>,
+    clip: Option<Clip>,
+}
 
 struct Span<'a> {
     start: f64,
@@ -122,29 +170,28 @@ impl<'a> Bend<'a> {
         let part = station.part;
         let back = reverse ^ station.flipped;
         let sign = if back { -1. } else { 1. };
-        let pen = if station.flipped {
-            station.pen.1
-        } else {
-            station.pen.0
-        };
-        let zero = part.source_position(pen, reverse);
+        let clip = Clip::new(station, pivot)?;
+        let (zero, window) = station.bend_range(reverse, support)?;
 
         let mut spans = Vec::new();
+        let extend = clip.is_none() && !part.closed;
         // Include overhang across either side of the original MoveTo.
         let laps = if part.closed { -1..=2 } else { 0..=0 };
-        if part.closed && (support.x0 < -part.length || support.x1 > 2. * part.length) {
-            return Err(unsupported("ink extends beyond the neighbouring turns"));
-        }
         let mut previous = None;
         for lap in laps {
             let shift = sign * f64::from(lap) * part.length;
             let origin = zero.shift(-shift);
             let x = |s| sign * Mileage::from(s).difference(origin);
-            let (lo, hi) = if back {
+            let (lo, hi) = if let Some((start, end)) = window {
+                (start.shift(-shift), end.shift(-shift))
+            } else if back {
                 (origin.shift(-support.x1), origin.shift(-support.x0))
             } else {
                 (origin.shift(support.x0), origin.shift(support.x1))
             };
+            if lo >= hi {
+                continue;
+            }
             // Select the incident sides before rounding to pen coordinates.
             // Quadrature boundaries inside one trace are not ink knots.
             let start_index = part.edges.partition_point(|e| Mileage::from(e.end) <= lo);
@@ -186,7 +233,7 @@ impl<'a> Bend<'a> {
                 spans
                     .try_reserve(3)
                     .map_err(|_| unsupported("span allocation failed"))?;
-                if !part.closed && spans.is_empty() && support.x0 < start {
+                if extend && spans.is_empty() && support.x0 < start {
                     spans.push(Span {
                         start: support.x0,
                         origin: span.origin + tangent * (support.x0 - start),
@@ -199,7 +246,7 @@ impl<'a> Bend<'a> {
                 } else {
                     last.end >= part.length
                 };
-                let extension = (!part.closed && terminal && support.x1 > end)
+                let extension = (extend && terminal && support.x1 > end)
                     .then(|| span.point(Point::new(end, 0.)))
                     .transpose()?;
                 spans.push(span);
@@ -213,14 +260,37 @@ impl<'a> Bend<'a> {
                 }
             }
         }
-        if spans.is_empty() {
-            return Err(unsupported("unresolved travel interval"));
-        }
-        Ok(Self(spans))
+        Ok(Self { spans, clip })
     }
 
-    fn at(&self, x: f64) -> &Span<'a> {
-        &self.0[self.0.partition_point(|s| s.start <= x).saturating_sub(1)]
+    fn endpoint(&self, x: f64) -> Result<(f64, f64)> {
+        let point = match self.clip.as_ref().and_then(|cut| cut.extension(x)) {
+            Some(point) => point,
+            None => self.at(x)?.point(Point::new(x, 0.))?.0,
+        };
+        Ok(point.into())
+    }
+
+    fn at(&self, x: f64) -> Result<&Span<'a>> {
+        // A pen entirely beyond an open port can have no spans.
+        let i = self.spans.partition_point(|s| s.start <= x);
+        self.spans
+            .get(i.saturating_sub(1))
+            .ok_or_else(|| unsupported("unresolved travel interval"))
+    }
+
+    fn logical(&self, logical: Rect) -> Result<Rect> {
+        let path = logical.to_path(0.);
+        let (path, extra) = match &self.clip {
+            Some(clip) => clip.split(path)?,
+            None => (path, None),
+        };
+        let inside = self.warp(&path, false)?;
+        Ok(match extra {
+            Some(bounds) if inside.is_empty() => bounds,
+            Some(bounds) => bounds.union(inside.bounding_box()),
+            None => inside.bounding_box(),
+        })
     }
 
     fn warp(&self, path: &BezPath, ink: bool) -> Result<BezPath> {
@@ -233,7 +303,7 @@ impl<'a> Bend<'a> {
             for seg in kurbo::segments(contour.iter().copied()) {
                 crate::operation::check()?;
                 if first {
-                    out.move_to(self.at(seg.start().x).point(seg.start())?.0);
+                    out.move_to(self.at(seg.start().x)?.point(seg.start())?.0);
                     first = false;
                 }
                 self.append(seg, ink, &mut out)?;
@@ -251,8 +321,11 @@ impl<'a> Bend<'a> {
     fn append(&self, seg: PathSeg, ink: bool, out: &mut BezPath) -> Result<()> {
         let bounds = seg.bounding_box();
         let mut cuts = Vec::new();
-        let first = self.0.partition_point(|s| s.start <= bounds.x0);
-        for span in self.0[first..].iter().take_while(|s| s.start < bounds.x1) {
+        let first = self.spans.partition_point(|s| s.start <= bounds.x0);
+        for span in self.spans[first..]
+            .iter()
+            .take_while(|s| s.start < bounds.x1)
+        {
             crate::operation::check()?;
             let x = span.start;
             cuts.try_reserve(3)
@@ -282,7 +355,7 @@ impl<'a> Bend<'a> {
                 continue;
             }
             let piece = seg.subsegment(a..b);
-            let span = self.at(piece.eval(0.5).x);
+            let span = self.at(piece.eval(0.5).x)?;
             span.append(piece, ink, out, a..b, None)?;
             a = b;
         }

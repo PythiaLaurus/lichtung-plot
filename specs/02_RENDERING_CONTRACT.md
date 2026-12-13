@@ -161,7 +161,7 @@ producer's break intersections and, for joint coordinates, its selected
 subdivision runs. Omit markers inside open breaks. A change of stroke
 width or paint batch is not a break. Consecutive fragments join only
 through a retained common vertex, even if an excursion into a break
-returns to the same display point. [Path labels](05_LAYOUT_SYSTEM.md#rigid-path-labels)
+returns to the same display point. [Path labels](05_LAYOUT_SYSTEM.md#path-labels)
 consume these same operands and connectivity, without another scientific
 preparation or projection callback.
 
@@ -202,7 +202,7 @@ split against that source facet once, by original input slot. Intersect
 it with the line's own source view and any applicable destination split;
 never interpret an old split using the new host's keys.
 
-An independent [`LayerXY` path label](05_LAYOUT_SYSTEM.md#rigid-path-labels)
+An independent [`LayerXY` path label](05_LAYOUT_SYSTEM.md#path-labels)
 stores only the carrier choice on the leaf. Its native layer owns the
 original X and Y roles, fields, validity and binding revisions. Read either
 the layer or the leaf with `read_element`; use `values(DataRole::X)` or
@@ -562,7 +562,7 @@ size first.
 The terminal action remains TextOverflow's single choice. Independent is the
 factory default; Uniform selects a common permitted size in the actual eligible
 role group, keeping independent authored slots, axes and contrast roles separate.
-For native text rows and [repeated path labels](05_LAYOUT_SYSTEM.md#rigid-path-labels),
+For native text rows and [repeated path labels](05_LAYOUT_SYSTEM.md#path-labels),
 the owner is one installed label leaf in one actual panel. Group eligible
 Uniform members by effective block font stack, weight, color and line height.
 Different content, inline styling or preferred block size does not split
@@ -841,7 +841,7 @@ key paint count or the number of surviving labels.
 `TextTarget::Element(reference)`, an owned `ElementRef` and `&ElementRef`
 select the same declaration. Use the winning native element registry's
 birth identity, occurrence and original member spans. A text leaf includes
-an authored `Element::text` inside a group and a [rigid path label](05_LAYOUT_SYSTEM.md#rigid-path-labels).
+an authored `Element::text` inside a group and a [path label](05_LAYOUT_SYSTEM.md#path-labels).
 The `PathText` leaf owns one frozen text command per placement including the unit
 placements defined in `05_LAYOUT_SYSTEM.md`. Freeze the selected size and
 complete or explicitly abbreviated display before capture. Preserve

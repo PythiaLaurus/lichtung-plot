@@ -199,7 +199,16 @@ filled.svg("report")
 恢复完整配方返回实际 `RecipeFigure` 分支。`CompositionPlan` 另外保留自身原生
 或固定底图之上的有序真实放置步骤。
 
-Rust 路径文字的完整配方保留原始 `Path2D`，或独立层的 `x`、`y` 选择
+路径文字默认沿路径逐个旋转排版单元。若要让字形轮廓连续弯曲，Python 可用
+`plot.pathtext(route, "北段", bend=True)` 或
+`Element.pathtext(route, "北段", bend=True)`，Rust 可在 `Element::pathtext(...)`
+后接 `.bend(true)`。Python 的 `route` 可传 `Path2D` 或图中的 `ElementRef`。
+若路径来自独立表，用 `plot.pathtext(text="北段", data=track, x="east", y="north", bend=True)`。
+从文字元素的 `element.get_path_text().bend` 读取该设置。连续弯曲的文字请用
+轮廓 SVG 或 PNG 输出。
+
+完整配方用 `guide.bend` 记录这一选择（默认 `false`），并保留原始 `Path2D`
+或独立层的 `x`、`y` 选择
 （`PathTextCarrier::LayerXY`）。用 `recipe.bindings()` 查看路径所需的输入，
 再用 `build_with` 重绑。下次渲染会重新测量路径，按比例声明的站位随新长度变化。
 若图中已有名为 `river` 的线层，可用
@@ -210,7 +219,7 @@ Rust 路径文字的完整配方保留原始 `Path2D`，或独立层的 `x`、`y
 若只复用文字外观，Rust 可用 `target.apply_style(&full.style()?)?`，
 Python 可用 `target.apply_style(full.style())`，也可以直接提取样式配方。
 具名层及其嵌套组中相同位置的路径文字相互匹配。目标保留自己的正文、路径、
-方向、站位、断笔留白和逐组编辑。提取样式时无需绑定源路径。普通文字与路径
+方向、站位、弯曲设置、断笔留白和逐组编辑。提取样式时无需绑定源路径。普通文字与路径
 文字不能互相替代。
 
 若要不写绘图程序而直接运行声明，先创建 `measurements.csv`，含两列

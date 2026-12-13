@@ -1111,7 +1111,7 @@ struct Ports {
 }
 
 impl Ports {
-    // Only rigid frames may extend past a port. The cut and the signed
+    // Pen frames may extend past a port. The cut and the signed
     // excess must refer to the same unwrapped occurrence.
     fn extension(ports: Option<Self>, s: Mileage) -> Result<Option<(Point, Vec2)>> {
         let Some(Self {
@@ -1218,7 +1218,7 @@ impl Station<'_> {
 }
 
 impl Part {
-    // Only rigid pen frames may leave the chosen travel. Never feed an
+    // Only pen frames may leave the chosen travel. Never feed an
     // extended distance to the inverse length, a stroke cut or a gap.
     fn pen_frame(
         &self,

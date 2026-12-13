@@ -184,7 +184,7 @@ coincident point and original painting order.
 
 ## Exact Elements And Annotations
 
-A [referenced path label](05_LAYOUT_SYSTEM.md#rigid-path-labels) owns its
+A [referenced path label](05_LAYOUT_SYSTEM.md#path-labels) owns its
 text appearance independently of the carrier. Its own layer and Group
 ancestors supply visibility, clipping, opacity, blend and isolation in
 paint order. Hidden branches retain hidden text metrics. Zero group opacity

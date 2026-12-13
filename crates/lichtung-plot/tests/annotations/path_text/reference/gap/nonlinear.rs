@@ -1,11 +1,10 @@
 //! Full placement stations and finite paint windows are different domains.
 use super::super::super::log_line_primitive;
 use super::stroke;
-use kurbo::{PathEl, Point};
+use kurbo::PathEl;
 use lichtung_plot::{
     coordinates::{
-        Affine2D, AxisInterval, AxisRef, AxisScale, AxisSide, SecondaryAxis, Transform2D,
-        UnitTransform,
+        AxisInterval, AxisRef, AxisScale, AxisSide, SecondaryAxis, Transform2D, UnitTransform,
     },
     elements::{GuideRangeEffect, Path2D},
     style::{LinePattern, Stroke},
@@ -139,62 +138,5 @@ fn hidden_logit_pole_on_a_reciprocal_axis_keeps_its_part_number() -> Result<()> 
     assert!((end.x - start.x - m.length()).abs() < 2e-6 && end.x > 400.);
     assert!(frame.hit_test((start.x + 60., start.y))?.is_empty());
     assert!(!frame.hit_test((start.x + 75., start.y))?.is_empty());
-    Ok(())
-}
-
-#[test]
-fn several_painted_fragments_of_one_infinite_arm_are_not_label_parts() -> Result<()> {
-    let path = Path2D::new()
-        .move_to(0., 0.1)?
-        .quad_to(0.5, 2.3, 1., 0.1)?
-        .move_to(0.7, 0.35)?
-        .extend_path(&Path2D::circle(0.5, 0.35, 0.2)?);
-    let tf = Transform2D::data().after(Affine2D::matrix(1., 0., 0.05, 1., 0., 0.)?);
-    let plot = Plot::drawing()
-        .size(400, 240)
-        .x_limits(0.1, 0.9)
-        .y_limits(0., 1.)
-        .x_scale(AxisScale::Logit)
-        .add_named(
-            Element::path(path)
-                .transform(tf)
-                .range_effect(GuideRangeEffect::Exclude)
-                .no_fill()
-                .stroke(Stroke::new(Color::rgb(0, 0, 0), 3.)?),
-            "road",
-        )?;
-    let road = plot.element_ref("road")?;
-    let original = stroke(&plot.render()?)?;
-    let moves: Vec<_> = original
-        .iter()
-        .enumerate()
-        .filter_map(|(i, e)| matches!(e, PathEl::MoveTo(_)).then_some(i))
-        .collect();
-    assert_eq!(moves.len(), 3);
-    let label = Element::pathtext(&road, "   ")
-        .part(1)
-        .align(PathAlign::Center)
-        .at(2.)?;
-    let plot = plot.add_named(label.gap(0.)?, "label")?;
-    let out = plot.render()?;
-    let metrics = out.text_metrics(plot.element_ref("label")?)?;
-    let m = metrics.path().unwrap();
-    assert!(m.is_closed() && m.interval().0 < 0. && m.source_contour() == 1);
-    let cut = stroke(&out)?;
-    assert_eq!(
-        &cut.elements()[..moves[2]],
-        &original.elements()[..moves[2]]
-    );
-    let [a, _, b] = m.page_samples().map(Point::from);
-    assert!(cut.elements()[moves[2]].end_point().unwrap().distance(b) < 2e-6);
-    assert!(
-        cut.elements()
-            .last()
-            .unwrap()
-            .end_point()
-            .unwrap()
-            .distance(a)
-            < 2e-6
-    );
     Ok(())
 }

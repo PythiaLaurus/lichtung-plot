@@ -220,6 +220,24 @@ fn mixed_formula_reports_the_bitmap_and_keeps_the_vector_target_reusable() -> Re
         symbol.clone(),
         TextRun::formula(formula).alt_text("bitmap"),
     ]);
+    let bent = |guide| {
+        Element::pathtext(guide, runs.clone())
+            .transform(tf.clone())
+            .bend(true)
+    };
+    let straight = Path2D::from_points([(20., 90.), (220., 90.)], false)?;
+    Plot::drawing()
+        .size(240, 160)
+        .add(bent(straight))?
+        .render()?
+        .encode(lichtung_plot::output::Format::png())?;
+    let failure = Plot::drawing()
+        .size(240, 160)
+        .add(bent(Path2D::circle(120., 80., 60.)?))?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(failure.contains("bend(false)"), "{failure}");
     let plot = Plot::drawing()
         .size(240, 160)
         .title(Text::runs(vec![symbol]))
@@ -238,8 +256,8 @@ fn mixed_formula_reports_the_bitmap_and_keeps_the_vector_target_reusable() -> Re
             "bitmap"
         ]
         .iter()
-        .all(|s| msg.contains(s)),
-        "unexpected diagnostic: {msg}"
+        .all(|s| msg.contains(s) && failure.contains(s)),
+        "unexpected diagnostic: {msg} / {failure}"
     );
     let path = out
         .text_outline_with(TextTarget::title(), OutlineSpace::Local)?

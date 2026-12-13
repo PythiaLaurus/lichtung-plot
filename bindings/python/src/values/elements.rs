@@ -2664,6 +2664,7 @@ impl PyElement {
     }
 
     /// Place a Text on a Path2D, a live ElementRef or the owning Layer's "layer_xy".
+    /// Set bend=True to curve outlines continuously instead of rotating rigid units.
     #[staticmethod]
     #[expect(
         clippy::too_many_arguments,
@@ -2672,7 +2673,7 @@ impl PyElement {
     )]
     #[pyo3(signature = (path, text, *, align="start", at=None, part=0, continue_parts=false,
         line_parts=None, visible_only=false, reverse=false, normal_offset=0.0,
-        upright=false, repeat_groups=false, gap=None, transform=None))]
+        upright=false, bend=false, repeat_groups=false, gap=None, transform=None))]
     fn pathtext(
         path: &Bound<'_, PyAny>,
         text: &Bound<'_, PyAny>,
@@ -2685,6 +2686,7 @@ impl PyElement {
         reverse: bool,
         #[pyo3(from_py_with = numeric_argument)] normal_offset: f64,
         upright: bool,
+        bend: bool,
         repeat_groups: bool,
         gap: Option<&Bound<'_, PyAny>>,
         transform: Option<&Bound<'_, PyAny>>,
@@ -2696,6 +2698,7 @@ impl PyElement {
             .visible_only(visible_only)
             .reverse(reverse)
             .upright(upright)
+            .bend(bend)
             .repeat_groups(repeat_groups)
             .normal_offset(normal_offset)
             .map_err(native_error)?;

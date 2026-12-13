@@ -1,6 +1,6 @@
 //! Single-pass frozen entity outline extraction for native placed and standalone text.
 
-mod formula;
+pub(crate) mod formula;
 
 use std::collections::HashMap;
 use std::ops::Range;

@@ -22,6 +22,7 @@ pub(super) fn pen_rules(line: &TextLinePlan) -> Result<Vec<PathFill>> {
         Ok(PathFill {
             after_run: span.after_run,
             paint: span.paint,
+            groups: None,
             extensions: None,
             path: span.bounds.rect().to_path(0.),
         })
@@ -140,6 +141,7 @@ impl Station<'_> {
             Ok(PathFill {
                 after_run: span.after_run,
                 paint: span.paint,
+                groups: None,
                 path,
                 extensions,
             })
