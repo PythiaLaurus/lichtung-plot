@@ -973,7 +973,7 @@ impl DrawnRegistry {
                 combined.extend(ops);
             }
         }
-        let ink = compute_clipped_ink_bounds(&combined, &[], root_h, self.fonts.as_deref());
+        let ink = compute_clipped_ink_bounds(&combined, &[], root_h, self.fonts.as_deref())?;
         Ok(DrawnElement::from_captured(
             panel,
             slot,
@@ -1133,7 +1133,7 @@ impl DrawnRegistry {
             },
         };
         let ink_bounds =
-            compute_clipped_ink_bounds(&ops, &[], entry.source_root_height, self.fonts.as_deref());
+            compute_clipped_ink_bounds(&ops, &[], entry.source_root_height, self.fonts.as_deref())?;
         Ok(DrawnElement::from_captured(
             entry.panel.clone(),
             entry.reference.layer_slot(),
@@ -1149,17 +1149,38 @@ impl DrawnRegistry {
 
 /// Compute exact top-down CSS ink bounds of `ops`, intersecting every painted
 /// primitive against all active rect/path clip scopes (including `inherited_clips`).
-/// Returns `None` when no visible ink survives clipping (known-empty).
-#[expect(
-    clippy::too_many_lines,
-    reason = "tracks nested rect/path clip scopes across path, image, and text draw ops"
-)]
+/// Returns `Ok(None)` when no visible ink survives clipping (known-empty).
 pub(crate) fn compute_clipped_ink_bounds(
     ops: &[DrawOp],
     inherited_clips: &[Rect],
     source_root_height: f64,
     fonts: Option<&FrozenFontRegistry>,
-) -> Option<Rect> {
+) -> Result<Option<Rect>> {
+    clipped_ink_bounds_inner(ops, inherited_clips, source_root_height, fonts, true)
+}
+
+/// Conservative child ink bounds during early group emission (before replay and
+/// font freezing). Preserves cancellation while falling back to conservative
+/// text bounds when commands/fonts are not yet frozen.
+pub(crate) fn compute_group_child_ink_bounds(
+    ops: &[DrawOp],
+    inherited_clips: &[Rect],
+    source_root_height: f64,
+) -> Result<Option<Rect>> {
+    clipped_ink_bounds_inner(ops, inherited_clips, source_root_height, None, false)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "tracks nested rect/path clip scopes across path, image, and text draw ops"
+)]
+fn clipped_ink_bounds_inner(
+    ops: &[DrawOp],
+    inherited_clips: &[Rect],
+    source_root_height: f64,
+    fonts: Option<&FrozenFontRegistry>,
+    exact_text: bool,
+) -> Result<Option<Rect>> {
     let mut paths = Vec::new();
     // Restore the exact path stack when either kind of clip closes.
     // The boolean flags genuine rectangular clips (as opposed to auxiliary path-clip bboxes).
@@ -1199,37 +1220,42 @@ pub(crate) fn compute_clipped_ink_bounds(
         active
     };
 
-    let mut include_box =
-        |x0: f64, y0: f64, x1: f64, y1: f64, stack: &[(Option<Rect>, bool, usize)]| {
-            if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
+    let include_box = |acc: &mut Option<(f64, f64, f64, f64)>,
+                       x0: f64,
+                       y0: f64,
+                       x1: f64,
+                       y1: f64,
+                       stack: &[(Option<Rect>, bool, usize)]| {
+        if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
+            return;
+        }
+        let Some(active) = current_clip(stack) else {
+            return;
+        };
+        let (rx0, ry0, rx1, ry1) = if let Some(c) = active {
+            let ix0 = x0.max(c.left());
+            let iy0 = y0.max(c.top());
+            let ix1 = x1.min(c.left() + c.width());
+            let iy1 = y1.min(c.top() + c.height());
+            if ix1 <= ix0 || iy1 <= iy0 {
                 return;
             }
-            let Some(active) = current_clip(stack) else {
+            (ix0, iy0, ix1, iy1)
+        } else {
+            if x1 <= x0 && y1 <= y0 {
                 return;
-            };
-            let (rx0, ry0, rx1, ry1) = if let Some(c) = active {
-                let ix0 = x0.max(c.left());
-                let iy0 = y0.max(c.top());
-                let ix1 = x1.min(c.left() + c.width());
-                let iy1 = y1.min(c.top() + c.height());
-                if ix1 <= ix0 || iy1 <= iy0 {
-                    return;
-                }
-                (ix0, iy0, ix1, iy1)
-            } else {
-                if x1 <= x0 && y1 <= y0 {
-                    return;
-                }
-                (x0, y0, x1, y1)
-            };
-            acc = Some(match acc {
-                None => (rx0, ry0, rx1, ry1),
-                Some(a) => (a.0.min(rx0), a.1.min(ry0), a.2.max(rx1), a.3.max(ry1)),
-            });
+            }
+            (x0, y0, x1, y1)
         };
+        *acc = Some(match *acc {
+            None => (rx0, ry0, rx1, ry1),
+            Some(a) => (a.0.min(rx0), a.1.min(ry0), a.2.max(rx1), a.3.max(ry1)),
+        });
+    };
 
     let mut suppressed_depth = 0_usize;
     for op in ops {
+        crate::operation::check()?;
         match op {
             DrawOp::BeginGroup { opacity, .. } if suppressed_depth > 0 || *opacity <= 0. => {
                 suppressed_depth += 1;
@@ -1279,6 +1305,7 @@ pub(crate) fn compute_clipped_ink_bounds(
                     Ok(crate::layout::InkExtent::Empty) => continue,
                     Ok(crate::layout::InkExtent::Bounds(b)) => {
                         include_box(
+                            &mut acc,
                             b.left(),
                             b.top(),
                             b.left() + b.width(),
@@ -1309,7 +1336,14 @@ pub(crate) fn compute_clipped_ink_bounds(
                 } else {
                     (0.0, 0.0)
                 };
-                include_box(x0 - pad_x, y0 - pad_y, x1 + pad_x, y1 + pad_y, &clip_stack);
+                include_box(
+                    &mut acc,
+                    x0 - pad_x,
+                    y0 - pad_y,
+                    x1 + pad_x,
+                    y1 + pad_y,
+                    &clip_stack,
+                );
             }
             DrawOp::Image(img) if img.width > 0.0 && img.height > 0.0 => {
                 if let Some(mat) = img.transform {
@@ -1329,9 +1363,10 @@ pub(crate) fn compute_clipped_ink_bounds(
                         .iter()
                         .map(|p| p.1)
                         .fold(f64::NEG_INFINITY, f64::max);
-                    include_box(x0, y0, x1, y1, &clip_stack);
+                    include_box(&mut acc, x0, y0, x1, y1, &clip_stack);
                 } else {
                     include_box(
+                        &mut acc,
                         img.x,
                         img.y,
                         img.x + img.width,
@@ -1348,58 +1383,88 @@ pub(crate) fn compute_clipped_ink_bounds(
                 let Some(active) = current_clip(&clip_stack) else {
                     continue;
                 };
-                // A clip's enclosing box can include a hole or a glyph counter.
-                // For independent path lines also union the actual page ink,
-                // before outward rounding of individual collision boxes.
-                let mut clipped = || {
-                    match placed.plan.paths.as_ref() {
-                        [] => return None,
-                        [path]
-                            if paths.is_empty()
-                                && path.clip.is_none()
-                                && path.unit_clips.is_empty() =>
-                        {
-                            return None
-                        }
-                        _ => {}
-                    }
-                    // Embedded fragments have no live capture. Use their own
-                    // fonts and the translated command, just as for replay.
-                    let shifted;
-                    let command = if let Some(command) = capture.as_ref().and_then(|c| c.get()) {
-                        command
-                    } else {
-                        shifted = crate::render::primitives::CanonicalPlannedText::new_with_fonts(
-                            placed.placement,
-                            &placed.plan,
-                            source_root_height,
-                            None,
-                            retained.clone(),
-                        )
-                        .ok()?;
-                        &shifted
+                // A clip's enclosing box can include a hole, a curved cut, or a
+                // glyph counter. Apply exact clipped text ink to both plain text
+                // and path text whenever any path clip or path-text clip is active.
+                let needs_clipped_ink = !paths.is_empty()
+                    || match placed.plan.paths.as_ref() {
+                        [] => false,
+                        [path] => path.clip.is_some() || !path.unit_clips.is_empty(),
+                        _ => true,
                     };
-                    let rect_clip = current_rect_clip(&clip_stack);
-                    crate::TextMetrics::clipped_ink(
-                        command,
-                        retained.as_deref().or(fonts),
-                        active,
-                        rect_clip,
-                        &mut paths,
-                    )
-                    .ok()
-                };
-                if let Some(ink) = clipped() {
-                    if let Some(b) = ink {
-                        include_box(
-                            b.left(),
-                            b.top(),
-                            b.left() + b.width(),
-                            b.top() + b.height(),
-                            &clip_stack,
-                        );
+                if needs_clipped_ink {
+                    let live_capture = capture.as_ref().and_then(|c| c.get());
+                    let has_frozen_fonts = retained.is_some()
+                        || fonts.is_some()
+                        || live_capture.and_then(|c| c.retained_fonts()).is_some();
+                    if exact_text || live_capture.is_some() || has_frozen_fonts {
+                        let shifted;
+                        let command = if let Some(command) = live_capture {
+                            Ok(command)
+                        } else {
+                            match crate::render::primitives::CanonicalPlannedText::new_with_fonts(
+                                placed.placement,
+                                &placed.plan,
+                                source_root_height,
+                                None,
+                                retained.clone(),
+                            ) {
+                                Ok(built) => {
+                                    shifted = built;
+                                    Ok(&shifted)
+                                }
+                                Err(err) => Err(err),
+                            }
+                        };
+                        let clipped = match command {
+                            Ok(command) => {
+                                let effective_fonts = retained
+                                    .as_deref()
+                                    .or_else(|| command.retained_fonts().map(Arc::as_ref))
+                                    .or(fonts);
+                                let rect_clip = current_rect_clip(&clip_stack);
+                                crate::TextMetrics::clipped_ink(
+                                    command,
+                                    effective_fonts,
+                                    active,
+                                    rect_clip,
+                                    &mut paths,
+                                )
+                            }
+                            Err(err) => Err(err),
+                        };
+                        match clipped {
+                            Ok(ink) => {
+                                if let Some(b) = ink {
+                                    if b.width() > 0.0 && b.height() > 0.0 {
+                                        let (rx0, ry0, rx1, ry1) = (
+                                            b.left(),
+                                            b.top(),
+                                            b.left() + b.width(),
+                                            b.top() + b.height(),
+                                        );
+                                        acc = Some(match acc {
+                                            None => (rx0, ry0, rx1, ry1),
+                                            Some(a) => (
+                                                a.0.min(rx0),
+                                                a.1.min(ry0),
+                                                a.2.max(rx1),
+                                                a.3.max(ry1),
+                                            ),
+                                        });
+                                    }
+                                }
+                                continue;
+                            }
+                            Err(err) if exact_text || matches!(err, Error::Cancelled) => {
+                                return Err(err);
+                            }
+                            Err(_) => {
+                                // Early group layout overlap check: keep conservative bounds
+                                // instead of rejecting an otherwise renderable group.
+                            }
+                        }
                     }
-                    continue;
                 }
                 crate::render::geometry::visit_text_ink(
                     placed,
@@ -1413,6 +1478,7 @@ pub(crate) fn compute_clipped_ink_bounds(
                     }),
                     |ink| {
                         include_box(
+                            &mut acc,
                             ink.left,
                             source_root_height - ink.top,
                             ink.right,
@@ -1430,13 +1496,15 @@ pub(crate) fn compute_clipped_ink_bounds(
         }
     }
 
-    let (x0, y0, x1, y1) = acc?;
+    let Some((x0, y0, x1, y1)) = acc else {
+        return Ok(None);
+    };
     let w = x1 - x0;
     let h = y1 - y0;
     if w > 0.0 && h > 0.0 {
-        Rect::new(x0, y0, w, h).ok()
+        Ok(Rect::new(x0, y0, w, h).ok())
     } else {
-        None
+        Ok(None)
     }
 }
 
@@ -1483,4 +1551,96 @@ pub(crate) fn rects_overlap(a: Option<Rect>, b: Option<Rect>) -> bool {
     };
     ra.intersection(rb)
         .is_some_and(|i| i.width() > 0.0 && i.height() > 0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coordinates::{DataClip, Transform2D};
+    use crate::elements::Path2D;
+    use crate::layout::Anchor;
+    use crate::operation::{self, CancelToken, OperationOptions};
+    use crate::text::{font_families, FontFamily, FontStack, GenericFontFamily, TextWeight};
+    use crate::theme::TextTheme;
+    use crate::{Color, Element, Plot, Text};
+
+    #[test]
+    fn clipped_text_ink_propagates_errors_and_cancellation_without_fake_bbox_fallback() -> Result<()>
+    {
+        let mut families: Vec<FontFamily> =
+            ["Noto Sans", "DejaVu Sans", "Liberation Sans", "Arial"]
+                .into_iter()
+                .map(FontFamily::named)
+                .collect::<Result<_>>()?;
+        families.push(FontFamily::generic(GenericFontFamily::SansSerif));
+        for selection in font_families()? {
+            if let Ok(family) = FontFamily::parse_selection(&selection) {
+                families.push(family);
+            }
+        }
+        let stack = FontStack::new(families)?;
+        let theme = crate::Theme::publication()
+            .customize()
+            .font_stack(stack.clone())?
+            .build()?;
+        let style = TextTheme::new(stack, Color::rgb(0, 0, 0), 40., TextWeight::Normal, 1.2)?;
+        let tf = Transform2D::figure_px();
+        let label = Text::new("H").style(style);
+        let valley = Path2D::new()
+            .move_to(50., 75.)?
+            .quad_to(100., 125., 150., 75.)?
+            .line_to(150., 145.)?
+            .line_to(50., 145.)?
+            .close();
+        let item = Element::text(label)
+            .at((100., 100.), tf.clone())?
+            .anchor(Anchor::Center)
+            .clip(DataClip::path(valley)?.transform(tf)?);
+        let plot = Plot::drawing()
+            .theme(theme)
+            .size(200, 200)
+            .add_named(item, "H")?;
+        let out = plot.render()?;
+        let r = plot.element_ref("H")?;
+        let elem = out.drawn_element(&r)?;
+
+        // Uncaptured text without frozen fonts: exact extraction must fail
+        // rather than silently substituting a fake bbox, while early group
+        // overlap estimation tolerates unfrozen text unless cancelled.
+        let uncaptured: Vec<DrawOp> = elem
+            .ops
+            .iter()
+            .map(|op| match op {
+                DrawOp::Text { placed, .. } => DrawOp::Text {
+                    placed: placed.clone(),
+                    capture: None,
+                    fonts: None,
+                },
+                other => other.clone(),
+            })
+            .collect();
+        let err = compute_clipped_ink_bounds(&uncaptured, &[], elem.source_root_height, None)
+            .unwrap_err();
+        assert!(
+            matches!(err, Error::Render(_)),
+            "expected real Render error, got {err:?}"
+        );
+        assert!(
+            compute_group_child_ink_bounds(&uncaptured, &[], elem.source_root_height)?.is_some()
+        );
+
+        let token = CancelToken::new();
+        token.cancel();
+        let options = OperationOptions::default().cancellation(token);
+        let cancelled_exact = operation::run(&options, || {
+            compute_clipped_ink_bounds(&elem.ops, &[], elem.source_root_height, None)
+        });
+        assert!(matches!(cancelled_exact, Err(Error::Cancelled)));
+
+        let cancelled_group = operation::run(&options, || {
+            compute_group_child_ink_bounds(&uncaptured, &[], elem.source_root_height)
+        });
+        assert!(matches!(cancelled_group, Err(Error::Cancelled)));
+        Ok(())
+    }
 }

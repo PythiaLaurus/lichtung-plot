@@ -64,9 +64,24 @@ impl TextMetrics {
     ) -> Result<Option<Rect>> {
         let depth = paths.len();
         let unbounded = clip.is_none() && command.0.clip.is_none();
-        let clips = ClipBox {
-            cull: clip,
-            hard: rect_clip,
+        let clips = if clip.is_none() {
+            if let Some(local) = command.0.clip {
+                let local = Rect::from_canonical(local)?;
+                ClipBox {
+                    cull: Some(local),
+                    hard: Some(local),
+                }
+            } else {
+                ClipBox {
+                    cull: None,
+                    hard: rect_clip,
+                }
+            }
+        } else {
+            ClipBox {
+                cull: clip,
+                hard: rect_clip,
+            }
         };
         let result =
             PageInk::measure(command, fonts, clips, paths, unbounded).map(|ink| ink.visible);
