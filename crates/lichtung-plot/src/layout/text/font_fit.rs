@@ -694,6 +694,85 @@ pub(crate) struct GroupMember {
     request: crate::text::TextLayout,
 }
 
+/// Original role and permission survive local selection. Preferred sizes
+/// and content may differ within a role; the other appearance fields may not.
+struct Participant<'a> {
+    style: &'a TextTheme,
+    contrast: Option<bool>,
+    fit: crate::text::TextFit,
+    selected: f64,
+}
+
+impl Participant<'_> {
+    fn same_role(&self, other: &Self) -> bool {
+        let (a, b) = (self.style, other.style);
+        self.contrast == other.contrast
+            && a.get_stack() == b.get_stack()
+            && a.get_color() == b.get_color()
+            && a.get_weight() == b.get_weight()
+            && a.get_line_height().to_bits() == b.get_line_height().to_bits()
+    }
+}
+
+struct UniformGroup {
+    indices: Vec<usize>,
+    minimum: f64,
+    maximum: f64,
+    target: f64,
+}
+
+/// The caller supplies exactly one actual owner and excludes ineligible
+/// occurrences. Only remeasurement depends on the kind of assignment.
+fn uniform_group<'a>(
+    start: usize,
+    visited: &mut [bool],
+    scope: &FitScope,
+    member: impl Fn(usize) -> Option<Participant<'a>>,
+) -> Result<Option<UniformGroup>, crate::layout::fit::PlanError> {
+    if visited[start] {
+        return Ok(None);
+    }
+    let Some(first) = member(start) else {
+        return Ok(None);
+    };
+    let mut minimum = 0.0_f64;
+    let mut maximum = f64::MAX;
+    let mut target = f64::MAX;
+    let mut indices = Vec::new();
+    for (index, seen) in visited.iter_mut().enumerate().skip(start) {
+        if *seen {
+            continue;
+        }
+        let Some(item) = member(index).filter(|item| first.same_role(item)) else {
+            continue;
+        };
+        let (lower, upper) = item.fit.bounds(item.style.get_font_size())?;
+        minimum = minimum.max(lower);
+        maximum = maximum.min(upper);
+        target = target.min(item.selected);
+        *seen = true;
+        if indices.len() == indices.capacity() {
+            let additional = indices.len().max(1);
+            crate::data::source::reserve_source(&mut indices, additional)?;
+        }
+        indices.push(index);
+    }
+    if minimum > maximum {
+        return Err(scope
+            .failure(
+                crate::layout::fit::FitKind::Text,
+                "uniform text group has no common permitted font size",
+            )
+            .into());
+    }
+    Ok(Some(UniformGroup {
+        indices,
+        minimum,
+        maximum,
+        target: target.clamp(minimum, maximum),
+    }))
+}
+
 /// Called by one actual role before its selected metrics allocate geometry.
 /// Independent slots never call this together. Different contrast appearances
 /// remain different groups even when their preferred sizes happen to match.
@@ -708,36 +787,33 @@ pub(crate) fn uniform(
 ) -> Result<(), crate::layout::fit::PlanError> {
     let mut visited = crate::data::source::collect_source(plans.iter().map(|_| Ok(false)))?;
     for start in 0..plans.len() {
-        if visited[start] || !is_uniform(&plans[start]) {
+        let Some(UniformGroup {
+            indices,
+            minimum,
+            maximum,
+            target,
+        }) = uniform_group(start, &mut visited, scope, |index| {
+            let plan = &plans[index];
+            if !is_uniform(plan) {
+                return None;
+            }
+            let input = plan.fit_input.as_ref().expect("uniform fit input");
+            Some(Participant {
+                style: &input.appearance,
+                contrast: input.contrast_role,
+                fit: plan.request.as_ref()?.get_fit()?,
+                selected: plan.style.font_size,
+            })
+        })?
+        else {
             continue;
-        }
-        let indices = crate::data::source::collect_source(
-            (start..plans.len())
-                .filter(|&index| {
-                    is_uniform(&plans[index]) && same_appearance(&plans[start], &plans[index])
-                })
-                .map(Ok),
-        )?;
-        for &index in &indices {
-            visited[index] = true;
-        }
-        let mut minimum = 0.0_f64;
-        let mut maximum = f64::MAX;
-        let mut target = f64::MAX;
+        };
         let mut members = Vec::new();
         crate::data::source::reserve_source(&mut members, indices.len())?;
         for &index in &indices {
             let plan = &plans[index];
             let input = plan.fit_input.as_ref().expect("uniform fit input");
             let request = plan.request.as_ref().expect("uniform request");
-            let (lower, upper) = request
-                .instructions()
-                .fit
-                .expect("uniform fit")
-                .bounds(input.appearance.get_font_size())?;
-            minimum = minimum.max(lower);
-            maximum = maximum.min(upper);
-            target = target.min(plan.style.font_size);
             members.push(GroupMember {
                 source: match plan.inline_coverage.as_ref().and_then(|c| c.original()) {
                     Some(text) => text.try_copy()?,
@@ -749,15 +825,6 @@ pub(crate) fn uniform(
                 request: request.clone(),
             });
         }
-        if minimum > maximum {
-            return Err(scope
-                .failure(
-                    crate::layout::fit::FitKind::Text,
-                    "uniform text group has no common permitted font size",
-                )
-                .into());
-        }
-        target = target.clamp(minimum, maximum);
         if indices
             .iter()
             .all(|&index| plans[index].style.font_size.to_bits() == target.to_bits())
@@ -943,19 +1010,6 @@ pub(crate) fn uniform_placed(
         text.plan = plan;
     }
     Ok(())
-}
-fn same_appearance(a: &ResolvedTextPlan, b: &ResolvedTextPlan) -> bool {
-    if a.fit_input.as_ref().expect("fit input").contrast_role
-        != b.fit_input.as_ref().expect("fit input").contrast_role
-    {
-        return false;
-    }
-    let a = &a.fit_input.as_ref().expect("fit input").appearance;
-    let b = &b.fit_input.as_ref().expect("fit input").appearance;
-    a.get_stack() == b.get_stack()
-        && a.get_color() == b.get_color()
-        && a.get_weight() == b.get_weight()
-        && a.get_line_height().to_bits() == b.get_line_height().to_bits()
 }
 
 pub(crate) fn minimum_height(
