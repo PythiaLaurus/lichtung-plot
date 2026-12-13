@@ -221,11 +221,10 @@ pub(super) fn emit(
             el, guide, layer, scales, transform, frame, request, scope, record,
         )
         .map_err(|e| {
-            let start = if guide.continue_parts { "from " } else { "" };
             e.with_prefix(&format!(
-                "pathtext {:?} {start}part {}",
+                "pathtext {:?} {}",
                 text.as_str(),
-                guide.part
+                guide.part_description()
             ))
         });
     }

@@ -780,8 +780,10 @@ placements defined in `05_LAYOUT_SYSTEM.md`. Freeze the selected size and
 complete or explicitly abbreviated display before capture. Preserve
 the original source and reading, including alt text. Place the selected
 display's full advance, including spaces and any marker. For continuation
-on an explicit or referenced guide, freeze all selected lines at the
-member's selected size in that same command. A continued abbreviation
+or explicit `line_parts` on either kind of guide, freeze all selected
+lines at the member's selected size in that same command. Keep the logical
+line order and actual part identities, including empty lines, even when
+the assignments are out of order or repeated. A continued abbreviation
 has one original/synthetic display map across all its lines. Only the
 final display participates in distinctness and stroke gaps. A terminal
 Hide retains the hidden occurrence but no prefix, placement or gap.

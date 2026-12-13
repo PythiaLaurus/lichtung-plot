@@ -257,6 +257,67 @@ pub(crate) struct Shared {
     fitted: std::collections::HashMap<u64, FitOutcome<ResolvedTextPlan>>,
 }
 
+/// Use the same unlimited-width display plan as a whole pen. Its lines
+/// already include mandatory breaks introduced by inline content.
+pub(crate) fn mandatory(
+    request: &TextRequestContext<'_, '_>,
+    text: &crate::Text,
+    appearance: TextAppearance<'_>,
+    scope: &FitScope,
+    count: usize,
+) -> Result<ResolvedTextPlan> {
+    let layout = appearance.layout.unwrap_or(&TextLayout::EMPTY);
+    if layout.get_fit().is_some_and(|f| f != TextFit::fixed())
+        || layout.get_fit_priority().is_some()
+        || layout
+            .get_overflow()
+            .is_some_and(|o| *o != crate::text::TextOverflow::complete())
+    {
+        return Err(crate::Error::Data(
+            "pathtext line_parts requires fixed size and complete text without ellipsis".into(),
+        ));
+    }
+    let authored = request.authored(text, appearance)?;
+    let (bound, display) = authored.bind(request);
+    let plan = Paragraph {
+        bound,
+        display,
+        appearance,
+        scope,
+    }
+    .full(appearance.theme.get_font_size(), None)?;
+    let lines = plan.lines.len();
+    if lines != count {
+        return Err(crate::Error::Data(
+            format!("pathtext line_parts: {count} assignments for {lines} mandatory lines").into(),
+        ));
+    }
+    if line_limit(layout).is_some_and(|limit| lines > limit) {
+        return Err(scope
+            .failure(
+                FitKind::Text,
+                "pathtext mandatory lines exceed the line cap",
+            )
+            .into_error());
+    }
+    Ok(plan)
+}
+
+pub(crate) fn require_advance(line: &TextLinePlan, available: f64, scope: &FitScope) -> Result<()> {
+    if line.logical_advance_quanta > bound_capacity(available, i64::MAX)? {
+        return Err(scope
+            .failure(
+                FitKind::Text,
+                format!(
+                    "pathtext advance {} exceeds available length {available} CSS px",
+                    pixels(line.logical_advance_quanta)
+                ),
+            )
+            .into_error());
+    }
+    Ok(())
+}
+
 pub(crate) fn measure(
     request: &TextRequestContext<'_, '_>,
     text: &crate::Text,

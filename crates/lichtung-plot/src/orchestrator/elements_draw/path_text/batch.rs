@@ -63,6 +63,10 @@ impl<'a, 'src, G> Batch<'a, 'src, G> {
         Ok(index)
     }
 
+    pub(super) fn place(&mut self, slot: usize, placed: PlacedText) {
+        self.placements[slot].placed = Some(placed);
+    }
+
     // Local sizing has populated only the assignment caches. Nothing is
     // frozen or reserved until every uniform role has a terminal outcome.
     pub(super) fn paragraphs<T, C>(
@@ -124,7 +128,7 @@ impl<'a, 'src, G> Batch<'a, 'src, G> {
                 line: Some(line),
             });
         } else {
-            self.placements[slot].placed = Some(place(geometry, window, line)?);
+            self.place(slot, place(geometry, window, line)?);
         }
         Ok(())
     }

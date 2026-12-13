@@ -461,6 +461,7 @@ fn bind(
     guide: &mut PathTextGuide,
     text: &crate::Text,
 ) -> Result<()> {
+    guide.validate_parts()?;
     if guide.repeat_groups && !matches!(guide.carrier, PathTextCarrier::Element(_)) {
         return Err(repeat_error());
     }

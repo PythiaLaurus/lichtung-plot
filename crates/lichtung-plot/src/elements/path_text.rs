@@ -100,6 +100,8 @@ pub struct PathTextGuide {
     pub part: usize,
     /// Continue at legal soft breaks on successive parts in source order.
     pub continue_parts: bool,
+    /// One zero-based continuous part per mandatory line, in logical order.
+    pub line_parts: Option<Vec<usize>>,
     /// Restrict the projected centerline to the panel before selecting a part.
     pub visible_only: bool,
     /// Travel from the original end.
@@ -111,6 +113,32 @@ pub struct PathTextGuide {
 }
 
 impl PathTextGuide {
+    pub(crate) fn validate_parts(&self) -> Result<()> {
+        if let Some(parts) = &self.line_parts {
+            if parts.is_empty() {
+                return Err(Error::Data(
+                    "pathtext line_parts requires at least one part".into(),
+                ));
+            }
+            if self.part != 0 || self.continue_parts || self.repeat_groups {
+                return Err(Error::Data(
+                    "pathtext line_parts conflicts with a nonzero part, continue_parts(true) or repeat_groups(true)".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn part_description(&self) -> String {
+        if self.line_parts.is_some() {
+            "line_parts".into()
+        } else if self.continue_parts {
+            format!("from part {}", self.part)
+        } else {
+            format!("part {}", self.part)
+        }
+    }
+
     /// Express left of travel in the original traversal's normal frame.
     pub(crate) fn source_offset(&self) -> f64 {
         if self.reverse {
@@ -164,7 +192,8 @@ impl Element {
     /// the one-sided tangent there, retaining its full advance and any
     /// ink reaching back inside.
     /// For soft breaks on successive parts of one route, see
-    /// [`PathText::continue_parts`]. Visible overflow is unsupported.
+    /// [`PathText::continue_parts`]. For mandatory lines, supply
+    /// [`PathText::line_parts`]. Visible overflow is unsupported.
     pub fn pathtext(carrier: impl Into<PathTextCarrier>, text: impl Into<Text>) -> PathText {
         PathText {
             guide: PathTextGuide {
@@ -213,8 +242,8 @@ impl PathText {
     /// Terminal overflow clipping limits this interval to actual guide
     /// travel. Visual clips on the label or its ancestors affect only ink;
     /// even a fully obscured placement retains its reservation.
-    /// With [continuation](Self::continue_parts), reserve each painted
-    /// line's own advance and padding on its part. A fully transparent
+    /// With [continuation](Self::continue_parts) or [explicit lines](Self::line_parts),
+    /// reserve each painted line's own advance and padding on its part. A fully transparent
     /// line leaves the stroke intact without changing the next line's part.
     ///
     /// For native ink, reference a path, polyline, segment, arc or curve
@@ -326,6 +355,29 @@ impl PathText {
     pub fn part(mut self, part: usize) -> Self {
         self.guide.part = part;
         self
+    }
+
+    /// Assign one continuous part of the same carrier to each mandatory
+    /// line, in logical text order. Count parts from zero after projection,
+    /// breaks and optional [viewport cuts](Self::visible_only). For example,
+    /// `line_parts([2, 0])` puts the first line on part 2 and the next on 0.
+    /// Parts may repeat. Empty lines also require a valid assignment but
+    /// paint nothing and reserve no gap. CRLF is one break. Rows inside
+    /// a math object do not start new text lines.
+    ///
+    /// Place each line intact at the fixed size with complete overflow.
+    /// Each line must fit its own offset baseline. Apply the same station,
+    /// alignment, reversal and upright policy separately to each line.
+    /// Use an explicit guide or a single referenced route or record.
+    /// Leave [`Self::part`] at zero and [`Self::continue_parts`] and
+    /// [`Self::repeat_groups`] disabled. Size search, fit priority,
+    /// ellipsis, hiding on overflow and clipping on overflow are unsupported.
+    pub fn line_parts(mut self, parts: impl IntoIterator<Item = usize>) -> Result<Self> {
+        self.guide.line_parts = Some(crate::data::source::collect_source(
+            parts.into_iter().map(Ok),
+        )?);
+        self.guide.validate_parts()?;
+        Ok(self)
     }
 
     /// Continue one paragraph across successive continuous parts, starting

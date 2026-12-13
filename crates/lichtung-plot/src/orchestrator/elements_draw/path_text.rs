@@ -493,6 +493,18 @@ struct Label<'a, 'src> {
     shared: Option<&'a mut path_fit::Shared>,
 }
 
+impl Label<'_, '_> {
+    fn mandatory(&self, parts: &[usize]) -> Result<crate::layout::ResolvedTextPlan> {
+        path_fit::mandatory(
+            self.request,
+            self.text,
+            self.appearance,
+            self.scope,
+            parts.len(),
+        )
+    }
+}
+
 fn member<'a, 'src>(
     el: &'a crate::Element,
     edited: Option<&'a crate::Element>,
@@ -520,7 +532,8 @@ fn member<'a, 'src>(
             .is_some_and(crate::elements::path_text::conflicting_layout)
     {
         return Err(Error::Data(
-            "pathtext requires a single line with path-owned placement and Error, Hide or Clip as the terminal action".into(),
+            "pathtext requires path-owned placement without block wrapping or visible overflow"
+                .into(),
         ));
     }
     let shared = (edited.is_none() || Some(text) == el.kind.declared_text()).then_some(shared);
@@ -601,6 +614,7 @@ pub(super) fn emit<'r>(
     scope: &crate::layout::fit::FitScope,
     mut append: impl FnMut(Option<&GroupKey>, Option<PlacedText>, f64) -> Result<()>,
 ) -> Result<()> {
+    guide.validate_parts()?;
     if guide.gap.is_some() {
         return gap::emit(el, scales, append);
     }
@@ -707,6 +721,21 @@ fn place(
     resolved: &ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
 ) -> Result<Option<PlacedText>> {
+    if let Some(parts) = &resolved.guide.line_parts {
+        let plan = label.mandatory(parts)?;
+        let measured = baseline::project_parts(resolved, frame, parts)?;
+        let guide = resolved.guide;
+        let member =
+            Continuation::mapped(0, measured, parts, &plan, label.scope, |parts, ordinal| {
+                assignment(guide, &parts[&ordinal]).map(Some)
+            })?;
+        return member
+            .finish(plan, guide, |parts, line, window, command| {
+                let part = &parts[&line.ordinal];
+                line.freeze(window, guide, part, frame.figure_height, command)
+            })
+            .map(Some);
+    }
     if resolved.guide.continue_parts {
         return continue_parts(label, resolved, frame);
     }
@@ -809,7 +838,7 @@ impl Direct {
             frame,
             |frame, (resolved, direct), _| direct.next(resolved, frame),
             |frame, member, plan| {
-                member.finish(plan, |(_, direct), line, window, command| {
+                member.finish(plan, guide, |(_, direct), line, window, command| {
                     let part = &direct.parts[line.index];
                     line.freeze(window, guide, part, frame.figure_height, command)
                 })
@@ -829,7 +858,7 @@ impl Direct {
         resolved: &ResolvedGuide<'_>,
         frame: &FrameContext<'_>,
     ) -> Result<Option<Assignment>> {
-        let Some(part) = self.cursor.next(resolved, frame)? else {
+        let Some(part) = self.cursor.next(resolved, frame, resolved.guide.part)? else {
             return Ok(None);
         };
         let window = assignment(resolved.guide, &part)?;
@@ -852,7 +881,7 @@ fn continue_parts(
         return Ok(None);
     };
     member
-        .finish(plan, |direct, line, window, command| {
+        .finish(plan, guide, |direct, line, window, command| {
             let part = &direct.parts[line.index];
             line.freeze(window, guide, part, frame.figure_height, command)
         })
@@ -870,6 +899,33 @@ struct Continuation<G> {
 }
 
 impl<G> Continuation<G> {
+    fn mapped(
+        slot: usize,
+        mut geometry: G,
+        parts: &[usize],
+        plan: &crate::layout::ResolvedTextPlan,
+        scope: &crate::layout::fit::FitScope,
+        mut assign: impl FnMut(&mut G, usize) -> Result<Option<Assignment>>,
+    ) -> Result<Self> {
+        let windows = crate::data::source::collect_source(parts.iter().enumerate().map(
+            |(index, &ordinal)| {
+                let context =
+                    |e: Error| e.with_prefix(&format!("line {}, part {ordinal}", index + 1));
+                let (contour, window) = assign(&mut geometry, ordinal)
+                    .map_err(context)?
+                    .ok_or_else(|| context(Error::Render("missing pathtext part".into())))?;
+                path_fit::require_advance(&plan.lines[index], window.available, scope)
+                    .map_err(context)?;
+                Ok((ordinal, contour, window))
+            },
+        ))?;
+        Ok(Self {
+            slot,
+            geometry,
+            windows,
+        })
+    }
+
     fn local(
         label: Label<'_, '_>,
         slot: usize,
@@ -915,6 +971,7 @@ impl<G> Continuation<G> {
     fn finish(
         mut self,
         plan: crate::layout::ResolvedTextPlan,
+        guide: &PathTextGuide,
         mut place: impl FnMut(
             &mut G,
             LinePlacement<'_>,
@@ -931,8 +988,12 @@ impl<G> Continuation<G> {
         {
             let context =
                 |e: Error| e.with_prefix(&format!("part {ordinal}, source contour {contour}"));
-            let units =
-                PathUnits::for_line(&plan.lines[index], plan.style.font_size).map_err(context)?;
+            let units = PathUnits::for_line(
+                &plan.lines[index],
+                plan.style.font_size,
+                guide.line_parts.is_some(),
+            )
+            .map_err(context)?;
             let line = LinePlacement {
                 plan: &plan,
                 index,

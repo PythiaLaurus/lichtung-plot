@@ -1,4 +1,4 @@
-//! A continuation has one owner and one paragraph, but a fresh pen per part.
+//! One path label has one owner and a fresh pen per placed line.
 use super::*;
 use lichtung_plot::{Color, TextRunStyle};
 
@@ -809,5 +809,140 @@ fn terminal_clip_keeps_the_first_span_and_the_last_suffix_in_separate_windows() 
             expected.output().encode(Format::png())?
         );
     }
+    Ok(())
+}
+
+#[test]
+fn mandatory_lines_follow_their_parts_in_text_order_including_the_blank() -> Result<()> {
+    let path = Path2D::new()
+        .move_to(40., 20.)?
+        .line_to(40., 170.)?
+        .move_to(70., 90.)?
+        .line_to(210., 90.)?
+        .move_to(70., 120.)?
+        .line_to(71., 120.)?
+        .move_to(70., 150.)?
+        .line_to(210., 150.)?;
+    let style = TextRunStyle::default().font_size(20.)?.underline(true);
+    let first = TextRun::from("A B").style(style.clone());
+    let stack = TextRun::Math(r"1\\2".into()).style(style);
+    let text =
+        Text::runs(vec![first.clone(), "\r\n\u{2028}".into(), stack.clone()]).alt_text("one label");
+    let place = |label: lichtung_plot::elements::PathText| {
+        label.reverse(true).upright(true).normal_offset(4.)?.at(18.)
+    };
+    let base = Plot::drawing().size(240, 200);
+    let item =
+        place(Element::pathtext(path.clone(), text.clone()).transform(Transform2D::figure_px()))?
+            .line_parts([3, 1, 0])?;
+    let plot = base.clone().add_named(item, "label")?;
+    let label = plot.element_ref("label")?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let metrics = out.text_metrics(&label)?;
+    assert_eq!(metrics.line_count(), 3);
+    let mut manual = base.clone();
+    for (line, part) in [(first, 3), (stack, 0)] {
+        let item = Element::pathtext(path.clone(), Text::runs(vec![line]))
+            .transform(Transform2D::figure_px())
+            .part(part);
+        manual = manual.add(place(item)?)?;
+    }
+    let expected = manual.render_for_picking()?;
+    for (line, part) in metrics.lines().iter().zip([3, 1, 0]) {
+        let p = line.path().unwrap();
+        assert_eq!((p.part(), p.source_contour()), (part, part));
+        if part == 1 {
+            assert!(p.units().is_empty() && line.ink_bounds().is_none());
+            assert_eq!(line.page_baseline(), Some([(192., 94.); 2]));
+        }
+    }
+    let piece = out.drawn_element(&label)?;
+    assert_eq!(piece.ink_bounds(), metrics.visible_bounds());
+    let replay = base.clone().add(piece)?.render()?;
+    for native in [true, false] {
+        let svg = replay.encode(Format::svg().preserve_text(native))?;
+        let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+        assert_eq!(
+            doc.descendants()
+                .filter(|n| n.attribute("aria-label") == Some("one label"))
+                .count(),
+            1
+        );
+        let tokens = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("text"))
+            .filter_map(|n| n.text())
+            .collect::<String>();
+        assert_eq!(tokens, if native { "A B12" } else { "" });
+    }
+    assert_eq!(
+        replay.encode(Format::png())?,
+        expected.output().encode(Format::png())?
+    );
+    let roads = base.add_named(
+        Element::path(path).transform(Transform2D::figure_px()),
+        "road",
+    )?;
+    let road = roads.element_ref("road")?;
+    let stroke = roads.element_ref(ElementQuery::children(&road))?;
+    let item = place(Element::pathtext(road, text))?
+        .line_parts([3, 1, 0])?
+        .gap(3.)?;
+    let plot = roads.add_named(item, "label")?;
+    let frame = plot.render_for_picking()?;
+    assert_eq!(
+        frame.output().text_metrics(plot.element_ref("label")?)?,
+        metrics
+    );
+    for (p, ink) in [
+        ((192., 150.), false),
+        ((192., 90.), true),
+        ((40., 152.), false),
+    ] {
+        assert_eq!(
+            frame
+                .hit_test(p)?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(&stroke)),
+            ink
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn mandatory_assignments_are_exact_and_never_soft_wrap() -> Result<()> {
+    use lichtung_plot::text::{TextLayout, TextOverflow};
+
+    let guide = Path2D::from_points([(0., 30.), (180., 30.)], false)?
+        .move_to(0., 60.)?
+        .line_to(advance("W ")?, 60.)?;
+    let item =
+        |text: Text| Element::pathtext(guide.clone(), text).transform(Transform2D::figure_px());
+    let label = item(styled("A\r\nW W")?);
+    assert!(label.clone().line_parts([]).is_err());
+    let render = |label| Plot::drawing().size(200, 100).add(label)?.render();
+    for (parts, reason) in [
+        (vec![0], "2 mandatory lines"),
+        (vec![0, 1], "available length"),
+        (vec![0, 2], "part 2"),
+    ] {
+        let error = render(label.clone().line_parts(parts)?)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(reason), "{error}");
+    }
+    let mapped = label.line_parts([0, 0])?;
+    render(mapped.clone())?;
+    assert!(render(mapped.clone().part(1)).is_err());
+    assert!(render(mapped.continue_parts(true)).is_err());
+    // A blank consumes an assignment, even at the edge of the block.
+    let blanks = item(Text::new("\nA\n"));
+    render(blanks.clone().line_parts([1, 0, 1])?)?;
+    let missing = render(blanks.line_parts([1, 0, 2])?).unwrap_err();
+    assert!(missing.to_string().contains("part 2"), "{missing}");
+    let clip = TextLayout::default().overflow(TextOverflow::clip());
+    assert!(render(item(Text::new("A\nB").layout(clip)).line_parts([0, 0])?).is_err());
     Ok(())
 }

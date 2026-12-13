@@ -362,10 +362,9 @@ fn visit<'a>(
             ElementKind::PathText { guide, text } if guide.gap.is_some() => {
                 label(el, visible).map_err(|e| {
                     e.with_prefix(&format!(
-                        "pathtext gap {:?} {}part {}",
+                        "pathtext gap {:?} {}",
                         text.as_str(),
-                        if guide.continue_parts { "from " } else { "" },
-                        guide.part
+                        guide.part_description()
                     ))
                 })?;
             }
@@ -478,14 +477,7 @@ impl Measurements<'_> {
             },
             |(routes, metrics), member, plan| {
                 let route = routes.get_mut(&member.geometry).expect("gap route");
-                route.finish_paragraph(
-                    member,
-                    plan,
-                    guide,
-                    &mut metrics.parallels,
-                    metrics.frame.figure_height,
-                    visible,
-                )
+                route.finish_lines(member, plan, guide, metrics, visible)
             },
         )
     }
@@ -520,6 +512,7 @@ pub(in super::super) fn prepare<'a>(
                 let ElementKind::PathText { guide, .. } = &el.kind else {
                     unreachable!()
                 };
+                guide.validate_parts()?;
                 let mut shared = super::path_fit::Shared::default();
                 let mut batch = Batch::new(request, scope);
                 let mut paragraphs = Vec::new();
@@ -544,6 +537,21 @@ pub(in super::super) fn prepare<'a>(
                         };
                         if !key.matches(route.address, address) {
                             return Err(Error::Render("mismatched gap carrier address".into()));
+                        }
+                        if let Some(parts) = &guide.line_parts {
+                            let plan = label.mandatory(parts)?;
+                            let member = Continuation::mapped(
+                                slot,
+                                key,
+                                parts,
+                                &plan,
+                                label.scope,
+                                |key, ordinal| route.assignment(guide, ordinal, key, &mut metrics),
+                            )?;
+                            let placed =
+                                route.finish_lines(member, plan, guide, &mut metrics, visible)?;
+                            batch.place(slot, placed);
+                            return Ok(());
                         }
                         if guide.continue_parts {
                             let member =
@@ -709,17 +717,17 @@ impl<'a> Route<'a> {
         Ok(Some(super::assignment(guide, travel.baseline())?))
     }
 
-    fn finish_paragraph(
+    fn finish_lines(
         &mut self,
         member: Continuation<Key>,
         plan: crate::layout::ResolvedTextPlan,
         guide: &PathTextGuide,
-        parallels: &mut Parallels,
-        height: f64,
+        metrics: &mut Measurements<'_>,
         visible: bool,
     ) -> Result<PlacedText> {
-        member.finish(plan, |key, line, window, command| {
-            let travel = self.travel(guide, line.ordinal, key, parallels)?;
+        let height = metrics.frame.figure_height;
+        member.finish(plan, guide, |key, line, window, command| {
+            let travel = self.travel(guide, line.ordinal, key, &mut metrics.parallels)?;
             let painted = visible && has_paint(line.plan, line.index);
             let path = line.freeze(window, guide, travel.baseline(), height, command)?;
             if painted {

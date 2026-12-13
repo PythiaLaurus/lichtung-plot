@@ -119,6 +119,18 @@ pub struct PathTextMetrics {
 impl Eq for PathTextMetrics {}
 
 impl PathTextMetrics {
+    pub(crate) fn frame(&self, index: usize) -> kurbo::Affine {
+        if !self.units.is_empty() {
+            return self.units[index].transform();
+        }
+        // An assigned blank line has a baseline and logical height but
+        // no visual unit. Use the station itself as its zero-width pen.
+        let (x, y) = self.samples[1];
+        let (c, s) = self.tangent;
+        let (c, s) = if self.flipped { (-c, -s) } else { (c, s) };
+        kurbo::Affine::new([c, s, -s, c, x, y])
+    }
+
     // Guide samples share the command pivot so that nested translations
     // and composition move the guide and the paint together.
     fn translated(mut self, dx: f64, dy: f64) -> Self {
@@ -135,6 +147,7 @@ impl PathTextMetrics {
 
     /// Rigid units in visual pen order, including whitespace. Their station
     /// intervals run from last to first when upright reading flips the label.
+    /// A mapped empty line has no units and occupies just its anchor station.
     pub fn units(&self) -> &[PathTextUnit] {
         &self.units
     }
@@ -217,7 +230,8 @@ impl TextMetrics {
         line.path()
     }
 
-    /// Selected lines in local block order (source part order for path text).
+    /// Selected lines in logical block order, even when
+    /// [explicit path parts](crate::elements::PathText::line_parts) are out of order.
     pub fn lines(&self) -> &[TextLineMetrics] {
         &self.lines
     }

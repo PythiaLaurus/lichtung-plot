@@ -143,11 +143,18 @@ impl PathUnits {
         let [line] = text.lines.as_slice() else {
             return Err(Error::Render("pathtext requires a single line".into()));
         };
-        Self::for_line(line, text.style.font_size)
+        Self::for_line(line, text.style.font_size, false)
     }
 
-    pub(crate) fn for_line(line: &super::TextLinePlan, size: f64) -> Result<Self> {
+    pub(crate) fn for_line(
+        line: &super::TextLinePlan,
+        size: f64,
+        allow_empty: bool,
+    ) -> Result<Self> {
         let mut plan = Self::default();
+        if allow_empty && line.source_span.range().is_empty() {
+            return Ok(plan);
+        }
         reserve_source(&mut plan.runs, line.runs.len())?;
         reserve_source(&mut plan.objects, line.objects.len())?;
         let mut objects = line.objects.iter().peekable();

@@ -400,7 +400,7 @@ impl super::CanonicalTextPayload {
             let pivot = self.center.value();
             let path = &self.text.paths[line];
             return Affine::translate((pivot.x, pivot.y))
-                * path.metrics.units[index].transform()
+                * path.metrics.frame(index)
                 * Affine::translate((-pen.x, -pen.y));
         }
         let rotation_center = (self.center.x.value(), self.center.y.value());

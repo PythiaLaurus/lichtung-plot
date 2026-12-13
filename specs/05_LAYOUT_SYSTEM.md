@@ -949,7 +949,32 @@ and final samples. `upright(true)` turns a leftward
 reading direction around the same middle station without changing `Q`.
 
 By default use one naturally laid-out line on the selected part, even
-when more parts are available. `PathText::continue_parts(true)` sets
+when more parts are available. Never infer a baseline for a mandatory
+second line.
+
+`PathText::line_parts(parts)` sets `PathTextGuide.line_parts` (default
+`None`). Require exactly one zero-based continuous part number per
+mandatory line of the shared unwrapped text plan, in logical line order.
+CRLF counts as one break. Preserve leading, interior and trailing empty
+lines. A stack of rows inside a formula remains one inline object;
+discretionary math breaks and ordinary soft breaks do not create lines.
+Keep paragraph direction, styled runs and source spans from that plan.
+
+Use the same explicit or referenced carrier throughout, within a single
+selected connection group or original record. Number parts after the usual
+domain, axis and optional panel cuts. Indices may skip, revisit or precede
+an earlier assignment. Measure each selected part's actual `Q` and apply
+station, alignment, reversal, offset and upright independently. An empty
+line requires a valid part and station, retains its logical height and
+zero-length baseline, and has no units, ink or stroke reservation.
+
+Require fixed size and complete text. Reject an empty list, a line-count
+mismatch, a violated line cap, a missing or invalid assigned part, or any
+line whose rounded logical advance exceeds its assigned capacity. Never
+spill into another part. Reject a nonzero `part`, continuation, repeated
+groups, size search, fit priority, ellipsis and other terminal actions.
+
+`PathText::continue_parts(true)` sets
 `PathTextGuide.continue_parts` (default `false`) for an explicit `Path2D`
 or a referenced carrier. Stay within the selected member for the
 entire paragraph: a new native contour, missing vertex or axis
@@ -1093,8 +1118,9 @@ Only an explicit Hide action, via `TextOverflow::hide()` or the failure
 policy of `TextOverflow::ellipsis`, converts that miss to a frozen hidden
 occurrence under its original owner and group, with no placement or gap.
 Invalid stations, a missing starting part, unbounded parts and errors in
-projection, fonts, shaping or placement remain fatal. Reject forced lines,
-negative unit advances, Visible, wrapping and conflicting block layout.
+projection, fonts, shaping or placement remain fatal. Reject mandatory
+breaks without `line_parts`, negative unit advances, Visible, wrapping
+and conflicting block layout.
 
 On a real single-part travel miss, `TextOverflow::clip()` and terminal
 `TextFailure::Clip` after explicit ellipsis keep the **complete original
@@ -1184,11 +1210,11 @@ Fail after 24 subdivision levels if the bound cannot be established.
 
 `TextLineMetrics::path()` returns `text::PathTextMetrics` for a placed path
 line. `TextMetrics::path()` is a shorthand only for exactly one line;
-otherwise it returns `None`. Lines follow source part order regardless
-of their page positions. Each reports part, length, closure, unwrapped
-interval, actual page samples of `Q` (start, middle, end), middle travel
-tangent and reading flip. Samples
-do not define a polyline. `units()` gives `text::PathTextUnit` values in
+otherwise it returns `None`. Lines follow logical text order regardless
+of part numbers or page positions. Each reports part, source contour,
+length, closure, unwrapped interval, actual page samples of `Q` (start,
+middle, end), middle travel tangent and reading flip. Samples do not
+define a polyline. `units()` gives `text::PathTextUnit` values in
 visual pen order: advance, increasing travel interval, reading tangent and
 actual rigid `page_baseline()` segment. `TextLineMetrics::page_baseline()`
 is absent when the line needs multiple transforms. Local line metrics stay
@@ -1206,8 +1232,8 @@ at each end are CSS distances along the actual label baseline `Q`.
 Apply `reverse` before the left normal offset as above. Upright reading
 does not change the reservation.
 
-For a continued reference, reserve each painted line independently
-after final size, display and distinctness selection. This includes
+For a continued or explicitly line-mapped reference, reserve each painted
+line independently after final size, display and distinctness selection. This includes
 terminally clipped lines. Discarded trials and hidden members reserve
 nothing, even on parts that accepted a prefix.
 Use each line's occupied interval and padding on its actual `Q`, then map
@@ -1216,7 +1242,7 @@ Never use a first-line or block width, carry unused padding across a
 break, or cut an unconsumed part. A transparent line consumes its part
 without reserving stroke. For `visible_only`, retain the source
 partition and its ink occurrences during carrier traversal. Extend the
-shared panel index only when a trial or terminal reflow needs another part.
+shared panel index only as required by the mapping, a trial or terminal reflow.
 Reuse previously measured parallels without repeating carrier projection.
 
 A terminally clipped loop reserves the complete source turn directly,

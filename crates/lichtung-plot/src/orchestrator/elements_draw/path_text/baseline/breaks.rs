@@ -738,6 +738,7 @@ impl Cursor {
         resolved: &super::super::ResolvedGuide<'_>,
         frame: &FrameContext<'_>,
         map: &CurveMap,
+        first: usize,
     ) -> Result<Option<Segment>> {
         let guide = resolved.guide;
         let commands = resolved.geometry.path().commands();
@@ -745,7 +746,7 @@ impl Cursor {
         loop {
             if let Some(run) = self.pending.next() {
                 self.ordinal += 1;
-                if self.ordinal > guide.part {
+                if self.ordinal > first {
                     return Ok(Some(Segment::Cut(run)));
                 }
                 continue;
@@ -754,7 +755,7 @@ impl Cursor {
                 .next()
                 .transpose()?
             else {
-                if self.ordinal > guide.part {
+                if self.ordinal > first {
                     return Ok(None);
                 }
                 let stage = if guide.visible_only {
@@ -795,7 +796,7 @@ impl Cursor {
                 .into_iter();
             } else {
                 self.ordinal += 1;
-                if self.ordinal > guide.part {
+                if self.ordinal > first {
                     return Ok(Some(Segment::Whole(contour, range)));
                 }
             }

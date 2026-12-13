@@ -9,7 +9,7 @@ mod projected;
 
 use crate::coordinates::{space::curve::CurveMap, Affine2D};
 use projected::Source;
-use std::{ops::Range, rc::Rc};
+use std::{collections::HashMap, ops::Range, rc::Rc};
 
 use super::{FrameContext, Transform2D};
 use crate::elements::{ArcSegment, PathCommand};
@@ -743,8 +743,34 @@ pub(super) fn project(
     frame: &FrameContext<'_>,
 ) -> Result<Part> {
     Parts::new(resolved, frame)?
-        .next(resolved, frame)?
+        .next(resolved, frame, resolved.guide.part)?
         .ok_or_else(direction_error)
+}
+
+/// Visit requested parts once in source order. Keep their identities so
+/// placement can read them in logical text order, including repeat visits.
+pub(super) fn project_parts(
+    resolved: &super::ResolvedGuide<'_>,
+    frame: &FrameContext<'_>,
+    parts: &[usize],
+) -> Result<HashMap<usize, Part>> {
+    let mut order = crate::data::source::collect_source(parts.iter().copied().map(Ok))?;
+    order.sort_unstable();
+    order.dedup();
+    let mut cursor = Parts::new(resolved, frame)?;
+    let mut measured = HashMap::new();
+    measured
+        .try_reserve(order.len())
+        .map_err(|_| Error::Render("pathtext part allocation failed".into()))?;
+    for ordinal in order {
+        crate::operation::check()?;
+        let part = cursor
+            .next(resolved, frame, ordinal)
+            .map_err(|e| e.with_prefix(&format!("part {ordinal}")))?
+            .expect("a missing requested part is an error");
+        measured.insert(ordinal, part);
+    }
+    Ok(measured)
 }
 
 pub(super) struct Parts {
@@ -771,10 +797,11 @@ impl Parts {
         &mut self,
         resolved: &super::ResolvedGuide<'_>,
         frame: &FrameContext<'_>,
+        first: usize,
     ) -> Result<Option<Part>> {
         let tf = &resolved.transform;
         let map = &self.map;
-        let Some(segment) = self.cursor.next(resolved, frame, map)? else {
+        let Some(segment) = self.cursor.next(resolved, frame, map, first)? else {
             return Ok(None);
         };
         let mut part = Part {
