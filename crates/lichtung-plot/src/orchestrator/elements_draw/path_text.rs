@@ -61,11 +61,12 @@ pub(super) fn resolve<'a>(
                             "primary Line carrier has no selected line plan in this panel".into(),
                         )
                     })?;
-                    let path = line.carrier(
+                    let occurrence = context.members.occurrence.as_ref();
+                    let panel = occurrence.unwrap_or(context.owner.declaring_panel);
+                    let path = line.route(group, source.kind(), panel)?.carrier(
                         source,
                         context.owner,
-                        context.members.occurrence.as_ref(),
-                        group,
+                        occurrence,
                         frame.figure_height,
                     )?;
                     return Ok(ResolvedGuide {

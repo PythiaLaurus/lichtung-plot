@@ -63,7 +63,7 @@ pub(crate) struct LinePayload {
     clip: crate::layout::PixelRect,
     pub(crate) marks: Vec<LineMark>,
     // Includes routes with no drawable connector in this occurrence.
-    routes: Vec<Option<GroupKey>>,
+    routes: Vec<(Option<GroupKey>, usize)>,
     layers: Vec<LineOverlayPayload>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
 }
@@ -1146,9 +1146,7 @@ fn project(
     let mut payload = LinePayload {
         clip: layout.projection.panel_box(),
         marks: Vec::new(),
-        routes: crate::data::source::collect_source(
-            prepared.groups.iter().map(|group| Ok(group.key.clone())),
-        )?,
+        routes: Vec::new(),
         layers: Vec::new(),
         domain_expansions: [None; 2],
     };
@@ -1195,9 +1193,15 @@ fn project(
                 .any(|b| b.contains_open(point.y))
     };
     let custom_coords = layout.projection.has_custom_coordinates();
+    crate::data::source::reserve_source(&mut payload.routes, order.len())?;
     for &index in &order {
         let group = &prepared.groups[index];
         let group_key = &group.key;
+        // A group's marks are contiguous, even across breaks and pen
+        // changes. Keep empty ranges for groups without retained segments.
+        payload
+            .routes
+            .push((group_key.clone(), payload.marks.len()));
         let color = PreparedLine::group_color(chart, group, theme, &map, &accent)?;
         let fill = fill_style(
             group.fill_alpha,
@@ -1938,7 +1942,13 @@ fn project(
     ))
 }
 
-impl LinePayload {
+/// A borrowed range of the actual projected marks, in paint order.
+pub(crate) struct LineRoute<'a> {
+    pub(crate) key: Option<&'a GroupKey>,
+    marks: &'a [LineMark],
+}
+
+impl LineRoute<'_> {
     /// Adapt the chosen connector operands to the page-space baseline.
     /// No producer, data lookup, projection or style callback runs here.
     pub(crate) fn carrier(
@@ -1946,44 +1956,22 @@ impl LinePayload {
         source: &PlotDescription,
         owner: crate::elements::ops::path_text::Scope<'_>,
         occurrence: Option<&crate::layout::PanelPath>,
-        selected: Option<&GroupKey>,
         height: f64,
     ) -> Result<crate::elements::Path2D, Error> {
         use crate::elements::{ElementRole, Path2D, PathCommand};
         let panel = occurrence.unwrap_or(owner.declaring_panel);
-        let group = match (selected, self.routes.as_slice()) {
-            (Some(key), routes) => {
-                if !routes.iter().any(|k| k.as_ref() == Some(key)) {
-                    return Err(Error::Render(format!(
-                        "primary {:?} carrier group {key:?} has no route in panel {panel:?}",
-                        source.kind()
-                    ).into()));
-                }
-                Some(key)
-            }
-            (None, []) => return Err(Error::Render(format!(
-                "primary {:?} carrier has no route in panel {panel:?}", source.kind()
-            ).into())),
-            (None, [only]) => only.as_ref(),
-            (None, routes) => return Err(Error::Render(format!(
-                "ambiguous primary {:?} carrier: {} routes in panel {panel:?}; pathtext requires a single route; select an original key with ElementRef::group",
-                source.kind(), routes.len()
-            ).into())),
-        };
+        let group = self.key;
         let mut path = Path2D::new();
         let mut has_length = false;
-        for mark in &self.marks {
+        for mark in self.marks {
             crate::operation::check()?;
             let LineMark::Line {
-                points,
-                group_key,
-                continues,
-                ..
+                points, continues, ..
             } = mark
             else {
                 continue;
             };
-            if group_key.as_ref() != group || points.len() < 2 {
+            if points.len() < 2 {
                 continue;
             }
             for (i, p) in points.iter().enumerate() {
@@ -2023,6 +2011,51 @@ impl LinePayload {
         Ok(crate::elements::primary_emit::apply_path_transform(
             path, &edit,
         ))
+    }
+}
+
+impl LinePayload {
+    pub(crate) fn routes(&self) -> impl Iterator<Item = LineRoute<'_>> {
+        self.routes.iter().enumerate().map(|(i, (key, start))| {
+            let end = self
+                .routes
+                .get(i + 1)
+                .map_or(self.marks.len(), |(_, next)| *next);
+            LineRoute {
+                key: key.as_ref(),
+                marks: &self.marks[*start..end],
+            }
+        })
+    }
+
+    pub(crate) fn route(
+        &self,
+        selected: Option<&GroupKey>,
+        kind: PlotKind,
+        panel: &crate::layout::PanelPath,
+    ) -> Result<LineRoute<'_>, Error> {
+        if let Some(key) = selected {
+            return self.routes().find(|r| r.key == Some(key)).ok_or_else(|| {
+                Error::Render(
+                    format!(
+                        "primary {kind:?} carrier group {key:?} has no route in panel {panel:?}"
+                    )
+                    .into(),
+                )
+            });
+        }
+        let route = self.routes().next().ok_or_else(|| {
+            Error::Render(
+                format!("primary {kind:?} carrier has no route in panel {panel:?}").into(),
+            )
+        })?;
+        if self.routes.len() > 1 {
+            return Err(Error::Render(format!(
+                "ambiguous primary {kind:?} carrier: {} routes in panel {panel:?}; pathtext requires a single route; select an original key with ElementRef::group",
+                self.routes.len()
+            ).into()));
+        }
+        Ok(route)
     }
 
     #[expect(
