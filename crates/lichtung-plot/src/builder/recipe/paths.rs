@@ -20,7 +20,7 @@ use crate::{
     },
     style::PointShape,
     text::OutlineSpace,
-    Result, TextTarget,
+    Result,
 };
 
 use super::overrides::{decode_path2d, path2d_schema};
@@ -105,7 +105,7 @@ enum PathSource {
     Binding(BindingRequirement),
     Outline {
         source: SourceLink,
-        target: TextTarget,
+        target: target::Target,
         panel: Option<PanelPath>,
         space: OutlineSpace,
     },
@@ -162,9 +162,7 @@ impl<T> Pending<T> {
                 target,
                 panel,
                 space,
-            } => resolver
-                .output(source)?
-                .read_text_outline(target, panel.as_ref(), *space),
+            } => target.outline(resolver.output(source)?, panel.as_ref(), *space),
         };
         path.and_then(self.install)
             .map_err(|e| self.source.context(e))

@@ -2,8 +2,8 @@
 //! No fragment materialization: empty paint and isolated children still own text.
 
 use super::{
-    DrawOp, DrawnEntry, DrawnPayload, DrawnRegistry, ElementRef, ElementRole, ElementSelection,
-    Error, HiddenMember, PanelPath, Result,
+    DrawOp, DrawnEntry, DrawnPayload, DrawnRegistry, DrawnSelector, ElementRef, ElementRole,
+    ElementSelection, Error, HiddenMember, PanelPath, Result,
 };
 use crate::elements::drawn_store::{IndexedDrawnOps, MemberSpan};
 use crate::text::target::{SelectedText, TextOccurrence};
@@ -21,6 +21,78 @@ fn text_role(role: ElementRole) -> bool {
 }
 
 impl DrawnRegistry {
+    /// Recover the winning declaration, including metadata-only entries.
+    /// Leave occurrences and members to the same lookup as a native reference.
+    pub(crate) fn text_reference(
+        &self,
+        selector: &DrawnSelector,
+        panel: Option<&PanelPath>,
+    ) -> Result<ElementRef> {
+        let child = !selector.element_path.is_empty()
+            || selector.role.is_some_and(|r| r != ElementRole::Layer)
+            || selector.side.is_some();
+        // A qualified leaf can be addressed through its owning layer's name.
+        // Require the actual installation, not just a coincident slot.
+        let mut owners = std::collections::HashMap::new();
+        if let Some(name) = selector.name.as_deref().filter(|_| child) {
+            for entry in &self.entries {
+                crate::operation::check()?;
+                if entry.reference.role() == ElementRole::Layer
+                    && entry.name.as_deref() == Some(name)
+                    && panel.is_none_or(|p| p == &entry.panel)
+                {
+                    owners.insert(
+                        (&entry.panel, entry.reference.layer_slot()),
+                        &entry.reference,
+                    );
+                }
+            }
+        }
+        let mut found: Option<&ElementRef> = None;
+        for entry in &self.entries {
+            crate::operation::check()?;
+            if !entry.matches_address(selector, panel) {
+                continue;
+            }
+            if let Some(name) = selector.name.as_deref() {
+                if entry.name.as_deref() != Some(name)
+                    && !owners
+                        .get(&(&entry.panel, entry.reference.layer_slot()))
+                        .is_some_and(|owner| entry.child_of_layer(owner))
+                {
+                    continue;
+                }
+            } else if !child && entry.reference.role() != ElementRole::Layer {
+                continue;
+            }
+            if let Some(prior) = found {
+                if !prior.same_declaration(&entry.reference) {
+                    return Err(Error::Data(format!(
+                        "ambiguous text selector {selector:?}: multiple declarations at {:?} {:?} and {:?} {:?}; narrow panel, slot, role or element_path",
+                        prior.panel(), prior.layer_slot(), entry.panel, entry.reference.layer_slot()
+                    ).into()));
+                }
+            } else {
+                found = Some(&entry.reference);
+            }
+        }
+        let reference = found
+            .ok_or_else(|| {
+                Error::Data(
+                    format!("text selector {selector:?} matched no declaration in panel {panel:?}")
+                        .into(),
+                )
+            })?
+            .declaration();
+        Ok(match &selector.selection {
+            None => reference,
+            Some(ElementSelection::RowId(id)) => reference.row_id(*id),
+            Some(ElementSelection::RowSlot(slot)) => reference.row_slot(*slot),
+            Some(ElementSelection::Group(key)) => reference.group(key.clone()),
+            Some(ElementSelection::Member(key)) => reference.member(key.clone()),
+        })
+    }
+
     pub(crate) fn resolve_text(
         &self,
         reference: &ElementRef,

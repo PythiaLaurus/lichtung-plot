@@ -792,7 +792,7 @@ Hidden, whitespace-only, phantom or clipped-to-empty targets return an
 empty `Path2D`.
 
 Full Recipe [path inputs](09_DATA_ADAPTERS.md#path-commands) select these
-same frozen layout slots. Resolve the optional panel and any scale owner
+same frozen layout slots or element occurrences. Resolve the optional panel and any scale owner
 against the source's accepted layout, within the caller's operation.
 There is no fallback to a matching string, another panel, a paint ordinal
 or a newly evaluated label. A missing slot is an error, distinct from a
@@ -1178,6 +1178,15 @@ before extracting a member of a surviving child. Never infer identity
 from draw order, name, spelling, position or an extracted fragment.
 Foreign, removed or reattached declarations and non-text targets fail.
 Only the native base of a composition supplies declaration identities.
+
+For an element outline in a Recipe, first resolve the portable address
+to one declaration in that base's winning registry. Retain its actual
+installation, row revision and group domain. Occurrences of the same
+declaration can be narrowed by the original member and panel; distinct
+installations cannot substitute for each other. Use the native text
+lookup even for metadata-only declarations and children that cannot be
+extracted as independent painted fragments. Apply the base's clip and
+composition origin exactly as for a direct `Output::text_outline` query.
 
 Scatter `labels_at` binds the actual `DataLabel` child and its owning
 layer to the same original row slots and optional source IDs. Ordinary

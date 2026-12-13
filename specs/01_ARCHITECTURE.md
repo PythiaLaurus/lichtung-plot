@@ -339,8 +339,10 @@ primary scientific layer while enabling direct authored layers and editing.
   identity. A replacement in the same slot cannot satisfy an old selection.
 - Recipes use one acyclic scene graph for `drawn = { source, selector }` and
   `path = { text_outline = { source, target, panel, space } }`. The optional
-  panel and portable layout target select the same frozen command as
-  `Output::text_metrics`. Native roots, named
+  panel and portable layout or element target select the same frozen
+  command as `Output::text_metrics`. Resolve element selectors against
+  the native base's declarations, independently of fragment extraction.
+  Native roots, named
   `[sources.<name>]`, the composition base and placement steps share the same
   frozen predecessor outputs within an operation. Reject cycles before
   evaluating inputs. Fixed path and `frozen = { binding }` fragment inputs

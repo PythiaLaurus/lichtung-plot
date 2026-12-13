@@ -350,7 +350,10 @@ impl<'a> HiddenCapture<'a> {
             reference,
             None,
             self.context.3.clone(),
-            None,
+            self.layer
+                .y_axis
+                .clone()
+                .or_else(|| self.layer.x_axis.clone()),
             path.to_vec(),
             Vec::new(),
             self.height,
@@ -480,7 +483,9 @@ pub(super) fn hidden_layer(
             ElementRef::layer(root, placement, &layer.id, capture.slot, panel, declaring)
                 .with_domain_revision(Some(layer.id.clone()))
                 .with_authored_layer(scales.source, Some(layer));
-        entries.push(capture.entry(reference, &[]));
+        let mut entry = capture.entry(reference, &[]);
+        entry.name = layer.name.as_deref().map(Into::into);
+        entries.push(entry);
     }
     Ok(entries)
 }

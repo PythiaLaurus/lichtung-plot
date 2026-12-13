@@ -496,6 +496,24 @@ pub(crate) struct DrawnEntry {
 }
 
 impl DrawnEntry {
+    /// Declaration coordinates shared by fragment and text selection.
+    /// The caller handles names, member domains and eligibility for paint.
+    fn matches_address(&self, selector: &DrawnSelector, panel: Option<&PanelPath>) -> bool {
+        panel.is_none_or(|p| &self.panel == p)
+            && selector
+                .slot
+                .is_none_or(|s| self.reference.layer_slot() == s)
+            && selector.role.is_none_or(|r| self.reference.role() == r)
+            && selector
+                .side
+                .is_none_or(|s| self.reference.side() == Some(s))
+            && selector
+                .axis
+                .as_ref()
+                .is_none_or(|a| self.axis.as_ref() == Some(a))
+            && (selector.element_path.is_empty() || self.element_path == selector.element_path)
+    }
+
     /// A replacement can reuse a slot and its group keys. Scientific children
     /// name their owning layer directly; nested authored leaves carry the
     /// layer's birth as their domain revision, even below a group ancestor.
@@ -987,10 +1005,6 @@ impl DrawnRegistry {
     }
 
     /// Resolve a frozen [`DrawnElement`] by a stable `36a` recipe selector.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "supports lazy compact sub-member extraction, layer-root K-selection, and explicit ambiguity diagnostics"
-    )]
     pub(crate) fn select(&self, selector: &DrawnSelector) -> Result<DrawnElement> {
         if !selector.is_non_empty() {
             return Err(Error::Data(
@@ -1003,24 +1017,11 @@ impl DrawnRegistry {
             .iter()
             .filter(|entry| {
                 !entry.metadata_only
-                    && selector.panel.as_ref().is_none_or(|p| &entry.panel == p)
-                    && selector
-                        .slot
-                        .is_none_or(|s| entry.reference.layer_slot() == s)
+                    && entry.matches_address(selector, selector.panel.as_ref())
                     && selector
                         .name
                         .as_deref()
                         .is_none_or(|n| entry.name.as_deref() == Some(n))
-                    && selector.role.is_none_or(|r| entry.reference.role() == r)
-                    && selector
-                        .side
-                        .is_none_or(|s| entry.reference.side() == Some(s))
-                    && selector
-                        .axis
-                        .as_ref()
-                        .is_none_or(|a| entry.axis.as_ref() == Some(a))
-                    && (selector.element_path.is_empty()
-                        || entry.element_path == selector.element_path)
                     && match target_sel {
                         None => entry.reference.selection().is_none(),
                         Some(sel) => entry.matches_member(sel),
