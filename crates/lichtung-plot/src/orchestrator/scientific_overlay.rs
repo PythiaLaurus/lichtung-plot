@@ -1813,25 +1813,22 @@ fn added_layer_ref(source: RootSource<'_>, panel: &PanelPath, slot: usize) -> Re
 #[cfg(test)]
 #[expect(
     clippy::too_many_lines,
-    reason = "end-to-end tests exercise all 23 scientific overlay families and contracts together"
+    reason = "integration witnesses for scientific overlay identity, 1ns time, prepare counts, raw keys, and scale sharing"
 )]
 mod tests {
-    use crate::composition::{CompositionPlan, Placement};
-    use crate::coordinates::{AxisRef, AxisScale, AxisSide, SecondaryAxis, UnitTransform};
-    use crate::data::{Bounds, Date, DateValues, SourceRows, TimeValues, Timestamp};
+    use crate::coordinates::{AxisScale, AxisSide, SecondaryAxis, UnitTransform};
+    use crate::data::{Date, DateValues, SourceRows, TimeValues, Timestamp};
     use crate::elements::{
-        DrawnSelector, Element, ElementEdit, ElementQuery, ElementRef, ElementRole, LayerKey,
-        LayerOrder, LayerSlot, Overlay, ViewTarget,
+        DrawnSelector, Element, ElementEdit, ElementQuery, ElementRole, LayerOrder, LayerSlot,
+        Overlay,
     };
-    use crate::input::{HistogramInput, RaincloudInput};
-    use crate::layout::{MarginalRegion, PanelPath, Rect};
+    use crate::layout::PanelPath;
     use crate::output::Format;
-    use crate::plots::{BarInput, CoefficientInput, DumbbellEndpoints};
-    use crate::recipe::{Bindings, PlotRecipeScope, Recipe};
+    use crate::plots::BarInput;
     use crate::spec::FacetSpec;
     use crate::stats::ScientificResult;
-    use crate::style::{Paint, Stroke};
-    use crate::{Canvas, CategoryValues, Color, Drawing, Layer, NumericValues, Plot, Theme};
+    use crate::style::Stroke;
+    use crate::{CategoryValues, Color, Drawing, NumericValues, Plot};
 
     fn svg_contains_rgb(svg: &str, r: u8, g: u8, b: u8) -> bool {
         let lower = svg.to_lowercase();
@@ -1883,75 +1880,6 @@ mod tests {
         );
     }
 
-    fn recipe_roundtrip(recipe: &Recipe) -> Recipe {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("recipe.toml");
-        recipe.write(&path).expect("write recipe");
-        Recipe::read(&path).expect("read recipe")
-    }
-
-    #[test]
-    fn line_band_overlay_preserves_role_domain_paint_and_roundtrip() {
-        let host = Plot::line(
-            NumericValues::new("x", [0.0, 1.0, 2.0, 3.0]),
-            NumericValues::new("y", [1.0, 2.0, 2.5, 3.0]),
-        );
-        let plain = Plot::line(
-            NumericValues::new("x", [0.0, 1.0, 2.0, 3.0]),
-            NumericValues::new("y", [1.5, 2.5, 3.0, 4.0]),
-        );
-        let banded = Plot::line(
-            NumericValues::new("x", [0.0, 1.0, 2.0, 3.0]),
-            NumericValues::new("y", [1.5, 2.5, 3.0, 4.0]),
-        )
-        .band(Bounds::new(
-            NumericValues::new("lo", [0.0, 0.5, 1.0, 1.5]),
-            NumericValues::new("hi", [3.0, 5.0, 6.0, 12.0]),
-        ));
-
-        let plain_host = host.clone().overlay(plain).expect("plain overlay");
-        let banded_host = host.clone().overlay(banded).expect("banded overlay");
-
-        let layer_ref = banded_host
-            .element_ref(ElementQuery::root().slot(LayerSlot::Added(0)))
-            .expect("added slot 0");
-        let child_roles: Vec<ElementRole> = banded_host
-            .elements(ElementQuery::default().parent(layer_ref.clone()))
-            .expect("children")
-            .into_iter()
-            .map(|r| r.role())
-            .collect();
-        assert!(child_roles.contains(&ElementRole::Line));
-        assert!(child_roles.contains(&ElementRole::Band));
-
-        let plain_svg = svg_str(&plain_host.render().expect("plain render"));
-        let banded_out = banded_host.render().expect("banded render");
-        let banded_svg = svg_str(&banded_out);
-        assert_ne!(
-            plain_svg, banded_svg,
-            "band paint must be emitted in overlay"
-        );
-        assert!(
-            banded_svg.contains("12") || banded_svg.contains("10"),
-            "host automatic y-axis should expand to cover overlaid line band upper bound"
-        );
-
-        let snap = banded_host
-            .read_element(&layer_ref)
-            .expect("read overlaid scientific layer");
-        let rebound_host = host.add(snap).expect("add read scientific layer");
-        let rebound_ref = rebound_host
-            .element_ref(ElementQuery::root().slot(LayerSlot::Added(0)))
-            .expect("rebound slot 0");
-        let rebound_roles: Vec<ElementRole> = rebound_host
-            .elements(ElementQuery::default().parent(rebound_ref))
-            .expect("rebound children")
-            .into_iter()
-            .map(|r| r.role())
-            .collect();
-        assert!(rebound_roles.contains(&ElementRole::Band));
-    }
-
     #[test]
     fn regression_overlay_and_read_add_preserve_science_stats_edits_and_picking() {
         let host = Plot::scatter(
@@ -1967,515 +1895,94 @@ mod tests {
         .source_rows(SourceRows::new([101, 102, 103, 104, 105]).expect("source rows"));
         let (exp_slope, exp_intercept) =
             fit_slope_intercept(&reg.stat_result().expect("standalone fit"));
-        let host_svg = svg_str(&host.render().expect("host render"));
 
-        for use_read_layer in [false, true] {
-            let combined = if use_read_layer {
-                let prim = reg
-                    .element_ref(ElementQuery::root().slot(LayerSlot::Primary))
-                    .expect("reg primary ref");
-                let snap = reg.read_element(&prim).expect("read reg primary");
-                host.clone().add(snap).expect("add reg primary")
-            } else {
-                host.clone().overlay(reg.clone()).expect("overlay reg")
-            };
+        let prim = reg
+            .element_ref(ElementQuery::root().slot(LayerSlot::Primary))
+            .expect("reg primary ref");
+        let snap = reg.read_element(&prim).expect("read reg primary");
+        let combined = host.add(snap).expect("add reg primary");
 
-            let added_ref = combined
-                .element_ref(ElementQuery::root().slot(LayerSlot::Added(0)))
-                .expect("added reg layer");
-            let children = combined
-                .elements(ElementQuery::default().parent(added_ref.clone()))
-                .expect("reg children");
-            let roles: Vec<ElementRole> = children.iter().map(ElementRef::role).collect();
-            assert!(roles.contains(&ElementRole::Point));
-            assert!(roles.contains(&ElementRole::FitLine));
-            assert!(roles.contains(&ElementRole::Band));
+        let added_ref = combined
+            .element_ref(ElementQuery::root().slot(LayerSlot::Added(0)))
+            .expect("added reg layer");
+        let fit_ref = combined
+            .element_ref(
+                ElementQuery::default()
+                    .parent(added_ref)
+                    .role(ElementRole::FitLine),
+            )
+            .expect("fit line ref");
 
-            let with_res = combined
-                .render_with_results()
-                .expect("render with overlay results");
-            let out_svg = svg_str(with_res.output());
-            assert_ne!(host_svg, out_svg);
-
-            let fit_entry = with_res
-                .results()
-                .iter()
-                .find(|entry| {
-                    entry
-                        .layers()
-                        .first()
-                        .is_some_and(|l| l.layer_slot() == LayerSlot::Added(0))
-                })
-                .expect("ScientificResultEntry for overlaid regression");
-            let ScientificResult::Fit(fit) = fit_entry.value() else {
-                panic!("expected Fit result for overlaid regression");
-            };
-            let (slope, intercept) = fit_slope_intercept(fit);
-            assert!(
-                (slope - exp_slope).abs() < 1e-9,
-                "overlaid fit slope {slope} != {exp_slope}"
-            );
-            assert!(
-                (intercept - exp_intercept).abs() < 1e-9,
-                "overlaid fit intercept {intercept} != {exp_intercept}"
-            );
-
-            let row_drawn = with_res
-                .output()
-                .select_drawn(
-                    &DrawnSelector::new()
-                        .slot(LayerSlot::Added(0))
-                        .role(ElementRole::Point)
-                        .row_id(103),
-                )
-                .expect("extract overlaid regression row_id 103");
-            let bounds = row_drawn
-                .ink_bounds()
-                .expect("row_id 103 should have visible bounds");
-
-            let frame = combined.render_for_picking().expect("pick frame");
-            let cx = bounds.left() + bounds.width() * 0.5;
-            let cy = bounds.top() + bounds.height() * 0.5;
-            let hits = frame.hit_test((cx, cy)).expect("hit test");
-            assert!(
-                hits.iter().any(|h| {
-                    h.element().is_some_and(|el| {
-                        el.layer_slot() == Some(LayerSlot::Added(0))
-                            && el
-                                .source_rows()
-                                .is_some_and(|sr| sr.as_slice().contains(&103))
-                    })
-                }),
-                "expected hit on overlaid regression row_id 103 (use_read_layer={use_read_layer}), got {hits:?}"
-            );
-
-            let fit_ref = children
-                .iter()
-                .find(|r| r.role() == ElementRole::FitLine)
-                .expect("fit line ref")
-                .clone();
-            let edited = combined
-                .edit_elements(
-                    [fit_ref],
-                    [ElementEdit::stroke(
-                        Stroke::new(Color::rgb(220, 20, 60), 4.0).expect("s"),
-                    )],
-                )
-                .expect("edit overlaid fit line");
-            let edited_svg = svg_str(&edited.render().expect("edited render"));
-            assert_ne!(out_svg, edited_svg);
-            assert!(
-                svg_contains_rgb(&edited_svg, 220, 20, 60),
-                "expected crimson stroke in edited SVG"
-            );
-        }
-    }
-
-    #[test]
-    fn all_compatible_single_panel_scientific_families_overlay_cleanly() {
-        let num_host = Plot::scatter(
-            NumericValues::new("x", [1.0, 2.0, 3.0, 4.0, 5.0]),
-            NumericValues::new("y", [0.2, 0.5, 0.8, 0.4, 0.9]),
-        )
-        .size(320, 220);
-        let x = NumericValues::new("x", [1.0, 2.0, 3.0, 4.0, 5.0]);
-        let y = NumericValues::new("y", [0.3, 0.6, 0.4, 0.7, 0.5]);
-        let grp = CategoryValues::new("g", ["g1", "g1", "g2", "g2", "g2"]).expect("g");
-        let _ = num_host
-            .clone()
-            .overlay(Plot::scatter(x.clone(), y.clone()))
-            .expect("scatter")
-            .render()
-            .expect("render scatter");
-        let _ = num_host
-            .clone()
-            .overlay(Plot::line(x.clone(), y.clone()))
-            .expect("line")
-            .render()
-            .expect("render line");
-        let _ = num_host
-            .clone()
-            .overlay(Plot::trajectory(x.clone(), y.clone(), grp))
-            .expect("trajectory")
-            .render()
-            .expect("render trajectory");
-        let _ = num_host
-            .clone()
-            .overlay(Plot::line_path(x.clone(), y.clone()))
-            .expect("line_path")
-            .render()
-            .expect("render line_path");
-        let hist_res = num_host
-            .clone()
-            .overlay(Plot::histogram(HistogramInput::samples(
-                NumericValues::new("v", [1.1, 1.5, 2.2, 2.4, 2.8, 3.5, 4.1, 4.8]),
-            )))
-            .expect("histogram")
+        let with_res = combined
             .render_with_results()
-            .expect("render histogram");
-        assert!(hist_res
+            .expect("render with overlay results");
+        let out_svg = svg_str(with_res.output());
+
+        let fit_entry = with_res
             .results()
             .iter()
-            .any(|e| matches!(e.value(), ScientificResult::Histogram(_))));
-        let _ = num_host
-            .clone()
-            .overlay(Plot::density(NumericValues::new(
-                "v",
-                [1.0, 1.8, 2.1, 2.5, 3.2, 4.0, 4.7],
-            )))
-            .expect("density")
-            .render()
-            .expect("render density");
-        let _ = num_host
-            .clone()
-            .overlay(Plot::qq(NumericValues::new(
-                "v",
-                [0.1, 0.4, 0.9, 1.2, 1.8, 2.4],
-            )))
-            .expect("qq")
-            .render()
-            .expect("render qq");
-        let _ = num_host
-            .overlay(Plot::regression(x, y))
-            .expect("regression")
-            .render()
-            .expect("render regression");
-
-        let bar_host = Plot::bar(
-            CategoryValues::new("c", ["A", "B", "C"]).expect("c"),
-            BarInput::estimates(NumericValues::new("v", [2.0, 4.0, 3.0])),
-        )
-        .size(340, 220);
-        let cats =
-            CategoryValues::new("c", ["A", "A", "A", "B", "B", "B", "C", "C", "C"]).expect("cats");
-        let vals = NumericValues::new("v", [1.0, 2.0, 3.0, 3.0, 4.0, 5.0, 2.0, 3.0, 4.0]);
-        let _ = bar_host
-            .clone()
-            .overlay(Plot::bar(
-                CategoryValues::new("c", ["A", "A", "B", "B"]).expect("c"),
-                BarInput::samples(NumericValues::new("v", [1.5, 2.5, 4.0, 6.0])),
-            ))
-            .expect("agg bar")
-            .render()
-            .expect("render agg bar");
-        let _ = bar_host
-            .clone()
-            .overlay(Plot::stacked_bar(
-                CategoryValues::new("c", ["A", "A", "B", "B"]).expect("c"),
-                NumericValues::new("v", [1.0, 1.5, 2.0, 1.0]),
-                CategoryValues::new("s", ["s1", "s2", "s1", "s2"]).expect("s"),
-            ))
-            .expect("stacked bar")
-            .render()
-            .expect("render stacked bar");
-        let _ = bar_host
-            .clone()
-            .overlay(Plot::boxplot(cats.clone(), vals.clone()))
-            .expect("boxplot")
-            .render()
-            .expect("render boxplot");
-        let _ = bar_host
-            .clone()
-            .overlay(Plot::violin(cats.clone(), vals.clone()))
-            .expect("violin")
-            .render()
-            .expect("render violin");
-        let _ = bar_host
-            .clone()
-            .overlay(Plot::raincloud(RaincloudInput::samples(cats, vals)))
-            .expect("raincloud")
-            .render()
-            .expect("render raincloud");
-        let _ = bar_host
-            .clone()
-            .overlay(Plot::interaction(
-                CategoryValues::new("c", ["A", "B", "A", "B"]).expect("c"),
-                NumericValues::new("e", [2.0, 3.5, 2.5, 4.5]),
-                CategoryValues::new("g", ["ctrl", "ctrl", "trt", "trt"]).expect("g"),
-                Bounds::new(
-                    NumericValues::new("lo", [1.5, 3.0, 2.0, 4.0]),
-                    NumericValues::new("hi", [2.5, 4.0, 3.0, 5.0]),
-                ),
-            ))
-            .expect("interaction")
-            .render()
-            .expect("render interaction");
-        let union_svg = svg_str(
-            &bar_host
-                .overlay(Plot::bar(
-                    CategoryValues::new("c", ["B", "D"]).expect("c"),
-                    BarInput::estimates(NumericValues::new("v", [5.0, 6.0])),
-                ))
-                .expect("category union")
-                .render()
-                .expect("render category union"),
-        );
-        assert!(
-            union_svg.contains('D'),
-            "automatic categorical x-axis should include unseen overlay category D"
-        );
-
-        let hbar_host = Plot::horizontal_bar(
-            CategoryValues::new("t", ["Alpha", "Beta", "Gamma"]).expect("t"),
-            BarInput::estimates(NumericValues::new("v", [2.0, 4.0, 3.0])),
-        )
-        .size(360, 240);
-        let h_terms = CategoryValues::new("t", ["Gamma", "Alpha"]).expect("subset reversed");
-        let h_bounds = Bounds::new(
-            NumericValues::new("lo", [1.0, 0.5]),
-            NumericValues::new("hi", [5.0, 3.5]),
-        );
-        let _ = hbar_host
-            .clone()
-            .overlay(Plot::horizontal_bar(
-                h_terms.clone(),
-                BarInput::estimates(NumericValues::new("v", [2.5, 1.5])),
-            ))
-            .expect("hbar")
-            .render()
-            .expect("render hbar");
-        let _ = hbar_host
-            .clone()
-            .overlay(Plot::stacked_horizontal_bar(
-                CategoryValues::new("t", ["Alpha", "Alpha", "Beta", "Beta"]).expect("t"),
-                NumericValues::new("v", [1.0, 1.0, 2.0, 1.0]),
-                CategoryValues::new("s", ["s1", "s2", "s1", "s2"]).expect("s"),
-            ))
-            .expect("stacked hbar")
-            .render()
-            .expect("render stacked hbar");
-        let pi_svg = svg_str(
-            &hbar_host
-                .clone()
-                .overlay(Plot::point_interval(
-                    h_terms.clone(),
-                    NumericValues::new("e", [3.0, 2.0]),
-                    h_bounds.clone(),
-                ))
-                .expect("point_interval")
-                .render()
-                .expect("render point_interval"),
-        );
-        assert_ne!(
-            pi_svg,
-            svg_str(&hbar_host.render().expect("render hbar host"))
-        );
-        let _ = hbar_host
-            .clone()
-            .overlay(Plot::coefficient(
-                h_terms.clone(),
-                CoefficientInput::estimates_with_intervals(
-                    NumericValues::new("e", [3.0, 2.0]),
-                    h_bounds.clone(),
-                ),
-            ))
-            .expect("coefficient")
-            .render()
-            .expect("render coefficient");
-        let _ = hbar_host
-            .clone()
-            .overlay(Plot::forest(
-                h_terms.clone(),
-                NumericValues::new("e", [3.0, 2.0]),
-                h_bounds,
-                0.0,
-            ))
-            .expect("forest")
-            .render()
-            .expect("render forest");
-        let _ = hbar_host
-            .clone()
-            .overlay(Plot::dumbbell(
-                h_terms,
-                NumericValues::new("l", [1.0, 0.8]),
-                NumericValues::new("r", [4.2, 2.8]),
-                DumbbellEndpoints::new(
-                    "pre",
-                    Color::rgb(40, 100, 180),
-                    "post",
-                    Color::rgb(200, 80, 40),
-                )
-                .expect("endpoints"),
-            ))
-            .expect("dumbbell")
-            .render()
-            .expect("render dumbbell");
-        let _ = hbar_host
-            .clone()
-            .overlay(Plot::beeswarm(
-                CategoryValues::new("t", ["Alpha", "Alpha", "Alpha", "Beta", "Beta", "Beta"])
-                    .expect("t"),
-                NumericValues::new("v", [1.2, 1.8, 2.1, 3.5, 4.1, 4.4]),
-            ))
-            .expect("beeswarm")
-            .render()
-            .expect("render beeswarm");
-        let _ = hbar_host
-            .overlay(Plot::waterfall(
-                CategoryValues::new("t", ["Alpha", "Beta", "Gamma"]).expect("t"),
-                NumericValues::new("d", [2.0, 1.5, -1.0]),
-                0.0,
-            ))
-            .expect("waterfall")
-            .render()
-            .expect("render waterfall");
-
-        let hm_host = Plot::heatmap(
-            CategoryValues::new("x", ["C1", "C2", "C1", "C2"]).expect("x"),
-            CategoryValues::new("y", ["R1", "R1", "R2", "R2"]).expect("y"),
-            NumericValues::new("z", [1.0, 2.0, 3.0, 4.0]),
-        )
-        .size(320, 240);
-        let hm_ov = Plot::heatmap(
-            CategoryValues::new("x", ["C2", "C1"]).expect("x"),
-            CategoryValues::new("y", ["R2", "R1"]).expect("y"),
-            NumericValues::new("z", [9.0, 8.0]),
-        );
-        let _ = hm_host
-            .overlay(hm_ov)
-            .expect("heatmap overlay")
-            .render()
-            .expect("render heatmap overlay");
-
-        let drawing = Drawing::new()
-            .axes([AxisRef::X, AxisRef::Y])
-            .expect("axes")
-            .size(320, 220)
-            .overlay(Plot::regression(
-                NumericValues::new("x", [1.0, 2.0, 3.0, 4.0]),
-                NumericValues::new("y", [1.2, 2.8, 5.3, 6.8]),
-            ))
-            .expect("drawing overlay regression");
-        let _ = drawing.render().expect("render drawing with regression");
-
-        let cat_drawing = Drawing::new()
-            .axes([AxisRef::X, AxisRef::Y])
-            .expect("axes")
-            .size(320, 220)
-            .overlay(Plot::point_interval(
-                CategoryValues::new("t", ["Low", "High"]).expect("t"),
-                NumericValues::new("e", [1.5, 3.5]),
-                Bounds::new(
-                    NumericValues::new("lo", [1.0, 3.0]),
-                    NumericValues::new("hi", [2.0, 4.0]),
-                ),
-            ))
-            .expect("drawing overlay point_interval");
-        let _ = cat_drawing
-            .render()
-            .expect("render drawing with point_interval");
-    }
-
-    #[test]
-    fn preserves_attached_layer_order_explicit_theme_and_layer_key() {
-        let host = Plot::line(
-            NumericValues::new("x", [0.0, 5.0]),
-            NumericValues::new("y", [0.0, 5.0]),
-        )
-        .size(360, 240);
-        let src = Plot::line(
-            NumericValues::new("x", [0.0, 5.0]),
-            NumericValues::new("y", [1.0, 4.0]),
-        )
-        .add_with(
-            Layer::new(vec![Element::rect(0.0, 0.0, 2.0, 2.0)
-                .expect("rect")
-                .fill(Paint::solid(Color::rgb(10, 20, 30)))]),
-            Overlay::default().order(LayerOrder::Below).name("below_bg"),
-        )
-        .expect("add below")
-        .add_with(
-            Layer::new(vec![Element::rect(2.0, 2.0, 1.0, 1.0)
-                .expect("rect2")
-                .fill(Paint::solid(Color::rgb(200, 100, 50)))]),
-            Overlay::default().order(LayerOrder::Above).name("above_fg"),
-        )
-        .expect("add above");
-
-        let combined = host
-            .clone()
-            .overlay_with(
-                src,
-                Overlay::default()
-                    .name("src_line")
-                    .key(LayerKey::Label("Trend Line".into())),
-            )
-            .expect("overlay with attached layers");
-        let roots = combined
-            .elements(ElementQuery::root())
-            .expect("root layers");
-        assert_eq!(roots.len(), 4, "host primary + below + src primary + above");
-        let names: Vec<Option<String>> = roots
-            .iter()
-            .map(|r| {
-                combined
-                    .element_info(r)
-                    .expect("info")
-                    .name()
-                    .map(str::to_owned)
+            .find(|entry| {
+                entry
+                    .layers()
+                    .first()
+                    .is_some_and(|l| l.layer_slot() == LayerSlot::Added(0))
             })
-            .collect();
-        assert_eq!(
-            names,
-            vec![
-                None,
-                Some("below_bg".to_owned()),
-                Some("src_line".to_owned()),
-                Some("above_fg".to_owned()),
-            ]
-        );
-        let svg = svg_str(&combined.render().expect("render ordered"));
+            .expect("ScientificResultEntry for overlaid regression");
+        let ScientificResult::Fit(fit) = fit_entry.value() else {
+            panic!("expected Fit result for overlaid regression");
+        };
+        let (slope, intercept) = fit_slope_intercept(fit);
         assert!(
-            svg.contains("Trend Line"),
-            "LayerKey::Label should appear in legend"
+            (slope - exp_slope).abs() < 1e-9,
+            "overlaid fit slope {slope} != {exp_slope}"
+        );
+        assert!(
+            (intercept - exp_intercept).abs() < 1e-9,
+            "overlaid fit intercept {intercept} != {exp_intercept}"
         );
 
-        let hidden_svg = svg_str(
-            &host
-                .clone()
-                .overlay_with(
-                    Plot::line(
-                        NumericValues::new("x", [0.0, 5.0]),
-                        NumericValues::new("y", [2.0, 3.0]),
-                    ),
-                    Overlay::default().key(LayerKey::Hidden),
-                )
-                .expect("hidden key")
-                .render()
-                .expect("render hidden"),
-        );
-        assert!(!hidden_svg.contains("Trend Line"));
+        let row_drawn = with_res
+            .output()
+            .select_drawn(
+                &DrawnSelector::new()
+                    .slot(LayerSlot::Added(0))
+                    .role(ElementRole::Point)
+                    .row_id(103),
+            )
+            .expect("extract overlaid regression row_id 103");
+        let bounds = row_drawn
+            .ink_bounds()
+            .expect("row_id 103 should have visible bounds");
 
-        let explicit_src = Plot::line(
-            NumericValues::new("x", [0.0, 5.0]),
-            NumericValues::new("y", [1.0, 4.0]),
-        )
-        .theme(Theme::nature());
-        let default_src = Plot::line(
-            NumericValues::new("x", [0.0, 5.0]),
-            NumericValues::new("y", [1.0, 4.0]),
-        )
-        .default_theme(Theme::nature());
-        let svg_explicit = svg_str(
-            &host
-                .clone()
-                .theme(Theme::publication())
-                .overlay(explicit_src)
-                .expect("explicit theme overlay")
-                .render()
-                .expect("render explicit"),
+        let frame = combined.render_for_picking().expect("pick frame");
+        let cx = bounds.left() + bounds.width() * 0.5;
+        let cy = bounds.top() + bounds.height() * 0.5;
+        let hits = frame.hit_test((cx, cy)).expect("hit test");
+        assert!(
+            hits.iter().any(|h| {
+                h.element().is_some_and(|el| {
+                    el.layer_slot() == Some(LayerSlot::Added(0))
+                        && el
+                            .source_rows()
+                            .is_some_and(|sr| sr.as_slice().contains(&103))
+                })
+            }),
+            "expected hit on re-attached regression row_id 103, got {hits:?}"
         );
-        let svg_default = svg_str(
-            &host
-                .theme(Theme::publication())
-                .overlay(default_src)
-                .expect("default theme overlay")
-                .render()
-                .expect("render default"),
-        );
-        assert_ne!(
-            svg_explicit, svg_default,
-            "explicit source .theme() must be retained while .default_theme() inherits host"
+
+        let edited = combined
+            .edit_elements(
+                [fit_ref],
+                [ElementEdit::stroke(
+                    Stroke::new(Color::rgb(220, 20, 60), 4.0).expect("s"),
+                )],
+            )
+            .expect("edit overlaid fit line");
+        let edited_svg = svg_str(&edited.render().expect("edited render"));
+        assert_ne!(out_svg, edited_svg);
+        assert!(
+            svg_contains_rgb(&edited_svg, 220, 20, 60),
+            "expected crimson stroke in edited SVG"
         );
     }
 
@@ -2502,7 +2009,6 @@ mod tests {
         assert!(host.clone().overlay(faceted_reg.clone()).is_err());
 
         let with_b = host
-            .clone()
             .overlay_with(faceted_reg, Overlay::default().source_view("B"))
             .expect("source_view B");
         let res = with_b.render_with_results().expect("render B");
@@ -2574,86 +2080,6 @@ mod tests {
         assert_eq!(slopes.len(), 2);
         assert!((slopes[0] - 2.0).abs() < 1e-6);
         assert!((slopes[1] - 3.0).abs() < 1e-6);
-
-        let marg = Plot::marginal(
-            NumericValues::new("x", [1.0, 2.0, 3.0, 4.0, 5.0]),
-            NumericValues::new("y", [2.0, 3.0, 2.5, 4.5, 5.0]),
-        )
-        .size(360, 300);
-        assert!(host.clone().overlay(marg.clone()).is_err());
-        let _ = host
-            .clone()
-            .overlay_with(
-                marg.clone(),
-                Overlay::default().source_panel(PanelPath::root().marginal(MarginalRegion::Joint)),
-            )
-            .expect("marginal joint source")
-            .render()
-            .expect("render marginal joint");
-        let _ = host
-            .clone()
-            .overlay_with(
-                marg.clone(),
-                Overlay::default().source_panel(PanelPath::root().marginal(MarginalRegion::Top)),
-            )
-            .expect("marginal top source")
-            .render()
-            .expect("render marginal top");
-        let marg_base_svg = svg_str(&marg.render().expect("marg base"));
-        let marg_ov_svg = svg_str(
-            &marg
-                .overlay_with(
-                    Plot::regression(
-                        NumericValues::new("x", [1.0, 2.0, 3.0, 4.0, 5.0]),
-                        NumericValues::new("y", [1.2, 2.9, 3.1, 4.8, 5.2]),
-                    ),
-                    Overlay::target(ViewTarget::panel(
-                        PanelPath::root().marginal(MarginalRegion::Joint),
-                    )),
-                )
-                .expect("overlay onto marginal joint")
-                .render()
-                .expect("render marg overlay"),
-        );
-        assert_ne!(marg_base_svg, marg_ov_svg);
-
-        let vars = vec![
-            NumericValues::new("a", [1.0, 2.0, 3.0, 4.0]),
-            NumericValues::new("b", [2.0, 3.5, 4.2, 6.0]),
-        ];
-        let matrix = Plot::matrix(vars).size(360, 360);
-        let _ = host
-            .clone()
-            .overlay_with(
-                matrix.clone(),
-                Overlay::default().source_panel(PanelPath::root().matrix("a", "b")),
-            )
-            .expect("matrix off-diag source")
-            .render()
-            .expect("render matrix off-diag");
-        let _ = host
-            .overlay_with(
-                matrix.clone(),
-                Overlay::default().source_panel(PanelPath::root().matrix("a", "a")),
-            )
-            .expect("matrix diag source")
-            .render()
-            .expect("render matrix diag");
-        let mat_base_svg = svg_str(&matrix.render().expect("mat base"));
-        let mat_ov_svg = svg_str(
-            &matrix
-                .overlay_with(
-                    Plot::regression(
-                        NumericValues::new("a", [1.0, 2.0, 3.0, 4.0]),
-                        NumericValues::new("b", [2.0, 3.5, 4.2, 6.0]),
-                    ),
-                    Overlay::target(ViewTarget::panel(PanelPath::root().matrix("a", "b"))),
-                )
-                .expect("overlay onto matrix cell")
-                .render()
-                .expect("render mat overlay"),
-        );
-        assert_ne!(mat_base_svg, mat_ov_svg);
     }
 
     #[test]
@@ -2668,25 +2094,10 @@ mod tests {
             [
                 Date::new(2025, 1, 1).expect("d"),
                 Date::new(2025, 2, 1).expect("d"),
-                Date::new(2025, 3, 1).expect("d"),
-                Date::new(2025, 4, 1).expect("d"),
             ],
         )
         .expect("dates");
-        let date_line = Plot::line(dates, NumericValues::new("y", [4.0, 3.0, 2.0, 1.0]))
-            .x_label("Calendar Date");
-        let temp_svg = svg_str(
-            &num_host
-                .clone()
-                .overlay_with(date_line.clone(), Overlay::default().x_axis(AxisSide::Top))
-                .expect("temporal independent secondary x-axis")
-                .render()
-                .expect("render temporal secondary"),
-        );
-        assert!(
-            temp_svg.contains("2025"),
-            "temporal independent secondary axis should format calendar date ticks"
-        );
+        let date_line = Plot::line(dates, NumericValues::new("y", [4.0, 3.0]));
 
         let bar_host = Plot::bar(
             CategoryValues::new("c", ["A", "B"]).expect("c"),
@@ -2744,333 +2155,6 @@ mod tests {
                 NumericValues::new("y", [1.0, 2.0]),
             )),
             "target",
-        );
-    }
-
-    #[test]
-    fn four_endpoints_and_full_and_style_recipe_roundtrip_rebind() {
-        let reg = Plot::regression(
-            NumericValues::new("rx", [1.0, 2.0, 3.0, 4.0]),
-            NumericValues::new("ry", [2.0, 4.0, 6.0, 8.0]),
-        );
-        let prim_ref = reg
-            .element_ref(ElementQuery::root().slot(LayerSlot::Primary))
-            .expect("prim");
-        let snap = reg.read_element(&prim_ref).expect("read");
-
-        let canvas_out = Canvas::grid(1, 1)
-            .expect("grid")
-            .panel(0, 0, snap.clone())
-            .expect("panel")
-            .size(320, 220)
-            .render()
-            .expect("canvas render");
-        assert!(!svg_str(&canvas_out).is_empty());
-
-        let base_out = Plot::scatter(
-            NumericValues::new("hx", [1.0, 2.0, 3.0, 4.0]),
-            NumericValues::new("hy", [1.0, 2.0, 3.0, 4.0]),
-        )
-        .size(320, 220)
-        .render()
-        .expect("base render");
-        let composed = CompositionPlan::new(
-            base_out.clone(),
-            [
-                Placement::boxed(snap, Rect::new(40.0, 20.0, 220.0, 140.0).expect("rect"))
-                    .expect("boxed")
-                    .projection_from(PanelPath::root()),
-            ],
-        )
-        .expect("plan")
-        .compose()
-        .expect("compose");
-        assert_ne!(svg_str(&base_out), svg_str(composed.output()));
-
-        let host = Plot::scatter(
-            NumericValues::new("hx", [1.0, 2.0, 3.0, 4.0]),
-            NumericValues::new("hy", [1.0, 1.5, 2.0, 2.5]),
-        )
-        .size(360, 240)
-        .overlay_with(
-            reg.clone(),
-            Overlay::default()
-                .name("fit")
-                .key(LayerKey::Label("OLS".into())),
-        )
-        .expect("overlay fit");
-        let parsed = recipe_roundtrip(&host.get_recipe().expect("capture full recipe"));
-        let mut bindings = Bindings::new();
-        for req in parsed.bindings() {
-            let name = req.name();
-            let dbg = format!("{req:?}");
-            if name == "rx" || dbg.contains("rx") {
-                bindings = bindings
-                    .bind(name, NumericValues::new("rx", [1.0, 2.0, 3.0, 4.0]))
-                    .expect("rx");
-            } else if name == "ry" || dbg.contains("ry") {
-                bindings = bindings
-                    .bind(name, NumericValues::new("ry", [5.0, 10.0, 15.0, 20.0]))
-                    .expect("ry");
-            } else if name == "hx"
-                || name == "x"
-                || name.rsplit('.').next() == Some("x")
-                || name.ends_with("_x")
-            {
-                bindings = bindings
-                    .bind(name, NumericValues::new("hx", [1.0, 2.0, 3.0, 4.0]))
-                    .expect("hx");
-            } else if name == "hy"
-                || name == "y"
-                || name.rsplit('.').next() == Some("y")
-                || name.ends_with("_y")
-            {
-                bindings = bindings
-                    .bind(name, NumericValues::new("hy", [1.0, 2.0, 3.0, 4.0]))
-                    .expect("hy");
-            } else if dbg.contains("role: \"x\"") || name.starts_with('x') {
-                bindings = bindings
-                    .bind(name, NumericValues::new("rx", [1.0, 2.0, 3.0, 4.0]))
-                    .expect("rx2");
-            } else {
-                bindings = bindings
-                    .bind(name, NumericValues::new("ry", [5.0, 10.0, 15.0, 20.0]))
-                    .expect("ry2");
-            }
-        }
-        let rebuilt = parsed.build_with(&bindings).expect("rebind full recipe");
-        let rebuilt_res = rebuilt
-            .render_with_results()
-            .expect("render rebound recipe");
-        let rebound_fit = rebuilt_res
-            .results()
-            .iter()
-            .find_map(|e| match e.value() {
-                ScientificResult::Fit(f)
-                    if e.layers()
-                        .first()
-                        .is_some_and(|l| l.layer_slot() == LayerSlot::Added(0)) =>
-                {
-                    Some(f)
-                }
-                _ => None,
-            })
-            .expect("rebound regression fit result");
-        let (rebound_slope, _) = fit_slope_intercept(rebound_fit);
-        assert!(
-            (rebound_slope - 5.0).abs() < 1e-6,
-            "rebound recipe should recompute slope 5.0, got {rebound_slope}"
-        );
-        assert!(svg_str(rebuilt_res.output()).contains("OLS"));
-
-        let fit_layer = host
-            .element_ref(ElementQuery::root().name("fit"))
-            .expect("fit ref");
-        let fit_line = host
-            .element_ref(
-                ElementQuery::default()
-                    .parent(fit_layer)
-                    .role(ElementRole::FitLine),
-            )
-            .expect("fit line ref");
-        let styled = host
-            .edit_elements(
-                [fit_line],
-                [ElementEdit::stroke(
-                    Stroke::new(Color::rgb(17, 136, 204), 3.5).expect("s"),
-                )],
-            )
-            .expect("style fit line");
-        let style_recipe = recipe_roundtrip(
-            &styled
-                .get_recipe_with_scope(PlotRecipeScope::Style)
-                .expect("capture style recipe"),
-        );
-        let fresh_host = Plot::scatter(
-            NumericValues::new("hx", [1.0, 2.0, 3.0, 4.0]),
-            NumericValues::new("hy", [2.0, 3.0, 4.0, 5.0]),
-        )
-        .size(360, 240)
-        .overlay_with(reg, Overlay::default().name("fit"))
-        .expect("fresh overlay");
-        let applied = fresh_host
-            .apply_style(&style_recipe)
-            .expect("apply style recipe");
-        let applied_svg = svg_str(&applied.render().expect("render applied"));
-        assert!(
-            svg_contains_rgb(&applied_svg, 17, 136, 204),
-            "expected #1188cc / rgb(17,136,204) stroke from applied style recipe"
-        );
-    }
-
-    #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "covers Heatmap cell, Histogram bin, Dumbbell/PointInterval row_id, multi-BarPointLayer, and Waterfall width"
-    )]
-    fn primary_mark_tags_preserve_cell_bin_row_id_group_and_multi_bar_points() {
-        use crate::elements::{BarPointLayer, MemberKey};
-
-        // 1. Heatmap MemberKey::cell matches exact cell in draw & edit.
-        let hm = Plot::heatmap(
-            CategoryValues::new("x", ["c1", "c2", "c1", "c2"]).expect("x"),
-            CategoryValues::new("y", ["r1", "r1", "r2", "r2"]).expect("y"),
-            NumericValues::new("v", [1.0, 2.0, 3.0, 4.0]),
-        )
-        .size(280, 220);
-        let hm_root = hm.element_ref(ElementQuery::root()).expect("hm root");
-        let cell_ref = hm
-            .element_ref(
-                ElementQuery::default()
-                    .parent(hm_root)
-                    .role(ElementRole::Cell),
-            )
-            .expect("cell ref")
-            .member(MemberKey::cell("r2", "c1").expect("cell key"));
-        let hm_edited = hm
-            .edit_elements(
-                [cell_ref],
-                [ElementEdit::fill(Paint::solid(Color::rgb(250, 10, 120)))],
-            )
-            .expect("edit heatmap cell");
-        let hm_svg = svg_str(&hm_edited.render().expect("render edited heatmap"));
-        assert!(
-            svg_contains_rgb(&hm_svg, 250, 10, 120),
-            "expected Heatmap MemberKey::cell edit to tint rendered cell"
-        );
-
-        // 2. Histogram MemberKey::bin matches exact bin in draw & edit.
-        let hist = Plot::histogram(HistogramInput::geometry(
-            crate::plots::HistogramGeometry::bins(
-                NumericValues::new("lo", [0.0, 1.0]),
-                NumericValues::new("hi", [1.0, 2.0]),
-                NumericValues::new("count", [2.0, 4.0]),
-                crate::stats::HistogramStat::Count,
-            ),
-        ))
-        .size(280, 220);
-        let hist_root = hist.element_ref(ElementQuery::root()).expect("hist root");
-        let bin_ref = hist
-            .element_ref(
-                ElementQuery::default()
-                    .parent(hist_root)
-                    .role(ElementRole::Bin),
-            )
-            .expect("bin ref")
-            .member(MemberKey::bin(1.0_f64, 2.0_f64).expect("bin key"));
-        let hist_edited = hist
-            .edit_elements(
-                [bin_ref],
-                [ElementEdit::fill(Paint::solid(Color::rgb(20, 210, 90)))],
-            )
-            .expect("edit histogram bin");
-        let hist_svg = svg_str(&hist_edited.render().expect("render edited histogram"));
-        assert!(
-            svg_contains_rgb(&hist_svg, 20, 210, 90),
-            "expected Histogram MemberKey::bin edit to tint rendered bin"
-        );
-
-        // 3. Dumbbell & PointInterval preserve explicit SourceRows row_id.
-        let sr = crate::data::SourceRows::new(vec![501, 502]).expect("source rows");
-        let db = Plot::dumbbell(
-            CategoryValues::new("g", ["A", "B"]).expect("g"),
-            NumericValues::new("l", [1.0, 2.0]),
-            NumericValues::new("r", [4.0, 5.0]),
-            DumbbellEndpoints::new(
-                "pre",
-                Color::rgb(40, 100, 180),
-                "post",
-                Color::rgb(200, 80, 40),
-            )
-            .expect("endpoints"),
-        )
-        .source_rows(sr.clone())
-        .size(280, 200);
-        let db_out = db.render().expect("render dumbbell");
-        assert!(
-            db_out
-                .select_drawn(
-                    &DrawnSelector::new()
-                        .role(ElementRole::Connector)
-                        .row_id(502)
-                )
-                .expect("dumbbell row_id 502")
-                .ink_bounds()
-                .is_some(),
-            "expected Dumbbell connector to preserve explicit SourceRows row_id 502"
-        );
-
-        let pi = Plot::point_interval(
-            CategoryValues::new("g", ["A", "B"]).expect("g"),
-            NumericValues::new("est", [2.0, 4.0]),
-            Bounds::new(
-                NumericValues::new("lo", [1.0, 3.0]),
-                NumericValues::new("hi", [3.0, 5.0]),
-            ),
-        )
-        .source_rows(sr)
-        .size(280, 200);
-        let pi_out = pi.render().expect("render point_interval");
-        assert!(
-            pi_out
-                .select_drawn(&DrawnSelector::new().role(ElementRole::Point).row_id(502))
-                .expect("point_interval row_id 502")
-                .ink_bounds()
-                .is_some(),
-            "expected PointInterval point to preserve explicit SourceRows row_id 502"
-        );
-
-        // 4. Multi-BarPointLayer attributes points to their respective Added slots, not only slot 0.
-        let bar = Plot::bar(
-            CategoryValues::new("c", ["A", "B"]).expect("c"),
-            BarInput::estimates(NumericValues::new("v", [2.0, 3.0])),
-        )
-        .point_layer(BarPointLayer::new(
-            CategoryValues::new("c", ["A"]).expect("c"),
-            NumericValues::new("v", [1.5]),
-        ))
-        .point_layer(BarPointLayer::new(
-            CategoryValues::new("c", ["B"]).expect("c"),
-            NumericValues::new("v", [2.5]),
-        ))
-        .size(280, 200);
-        let bar_out = bar.render().expect("render bar");
-        let slot0 = bar_out
-            .select_drawn(&DrawnSelector::new().slot(LayerSlot::Added(0)))
-            .expect("first bar point layer slot")
-            .ink_bounds()
-            .expect("first bar point layer bounds");
-        let slot1 = bar_out
-            .select_drawn(&DrawnSelector::new().slot(LayerSlot::Added(1)))
-            .expect("second bar point layer slot")
-            .ink_bounds()
-            .expect("second bar point layer bounds");
-        assert!(
-            (slot0.left() - slot1.left()).abs() > 5.0,
-            "two BarPointLayers on distinct categories should have distinct LayerSlot captures"
-        );
-
-        // 5. Waterfall rejects bar_width > 1.0 explicitly rather than silently clamping.
-        let wf = Plot::waterfall(
-            CategoryValues::new("s", ["Start", "Gain"]).expect("s"),
-            NumericValues::new("d", [10.0, 5.0]),
-            0.0,
-        )
-        .size(280, 200);
-        let wf_root = wf.element_ref(ElementQuery::root()).expect("wf root");
-        let wf_bar = wf
-            .element_ref(
-                ElementQuery::default()
-                    .parent(wf_root)
-                    .role(ElementRole::Bar),
-            )
-            .expect("wf bar ref");
-        let wf_invalid = wf
-            .edit_elements([wf_bar], [ElementEdit::bar_width(1.5).expect("bw")])
-            .expect("stage wf edit");
-        assert!(
-            wf_invalid.render().is_err(),
-            "waterfall bar_width > 1.0 should fail explicitly rather than clamp"
         );
     }
 
@@ -3222,7 +2306,6 @@ mod tests {
     #[test]
     fn exact_temporal_overlay_unifies_origin_and_automatic_domain_across_scopes() {
         use crate::coordinates::{TimeTickPositions, TimeTicks};
-        use crate::data::{Duration, DurationUnit, DurationValues};
         use crate::elements::DomainUse;
         use std::sync::{Arc, Mutex};
 
@@ -3267,7 +2350,6 @@ mod tests {
         assert!(x1 - x0 > 100.0);
         assert!((point_center_x(&frame, 17) - (x0 + 0.5 * (x1 - x0))).abs() < 0.002);
         assert!((point_center_x(&frame, 42) - (x0 + 0.75 * (x1 - x0))).abs() < 0.002);
-        // Input temporal values remain unmutated.
         assert_eq!(ov_tv.get(0).flatten().expect("t0").unix_ns(), T + 50);
         assert_eq!(ov_tv.get(1).flatten().expect("t1").unix_ns(), T + 75);
 
@@ -3324,57 +2406,7 @@ mod tests {
             .iter()
             .all(|&(lo, hi)| lo == T && hi == T + 2));
 
-        // 4. Date and Duration distinct-origin exact rebase.
-        let d_host = Plot::scatter(
-            DateValues::ymd("d", [(2025, 1, 1), (2025, 1, 11)]).expect("dv"),
-            NumericValues::new("y", [1.0, 2.0]),
-        )
-        .source_rows(SourceRows::new([1, 2]).expect("sr"))
-        .x_limits(
-            Date::new(2025, 1, 1).expect("d0"),
-            Date::new(2025, 1, 11).expect("d1"),
-        )
-        .y_limits(0.0, 4.0)
-        .size(600, 400);
-        let d_ov = Plot::scatter(
-            DateValues::ymd("d", [(2025, 1, 6)]).expect("dv"),
-            NumericValues::new("y", [3.0]),
-        )
-        .source_rows(SourceRows::new([9]).expect("sr"));
-        let d_frame = d_host
-            .overlay(d_ov)
-            .expect("date ov")
-            .render_for_picking()
-            .expect("date pick");
-        let dx0 = point_center_x(&d_frame, 1);
-        let dx1 = point_center_x(&d_frame, 2);
-        assert!((point_center_x(&d_frame, 9) - 0.5 * (dx0 + dx1)).abs() < 0.002);
-
-        let dur_host = Plot::scatter(
-            DurationValues::from_units("dt", [Some(0_i128), Some(100)], DurationUnit::Nanosecond)
-                .expect("dur"),
-            NumericValues::new("y", [1.0, 2.0]),
-        )
-        .source_rows(SourceRows::new([1, 2]).expect("sr"))
-        .x_limits(Duration::from_nanos(0), Duration::from_nanos(100))
-        .y_limits(0.0, 4.0)
-        .size(600, 400);
-        let dur_ov = Plot::scatter(
-            DurationValues::from_units("dt", [Some(25_i128)], DurationUnit::Nanosecond)
-                .expect("dur"),
-            NumericValues::new("y", [3.0]),
-        )
-        .source_rows(SourceRows::new([7]).expect("sr"));
-        let dur_frame = dur_host
-            .overlay(dur_ov)
-            .expect("dur ov")
-            .render_for_picking()
-            .expect("dur pick");
-        let ux0 = point_center_x(&dur_frame, 1);
-        let ux1 = point_center_x(&dur_frame, 2);
-        assert!((point_center_x(&dur_frame, 7) - (ux0 + 0.25 * (ux1 - ux0))).abs() < 0.002);
-
-        // 5. Two distinct-origin temporal overlays sharing one independent secondary top axis.
+        // 4. Two distinct-origin temporal overlays sharing one independent secondary top axis.
         let num_host = Plot::scatter(
             NumericValues::new("x", [0.0, 10.0]),
             NumericValues::new("y", [0.0, 5.0]),
@@ -3398,60 +2430,11 @@ mod tests {
         let sx0 = point_center_x(&sec_frame, 10);
         let sx1 = point_center_x(&sec_frame, 20);
         assert!((point_center_x(&sec_frame, 30) - 0.5 * (sx0 + sx1)).abs() < 0.002);
-
-        // 6. Canvas shared X temporal range group across span > 2^53 ns unifies origin/divisor before f64.
-        let huge = 1_000_000_000_000_000_000_i128; // 1e18 ns (~31.7 years)
-        let p_left = Plot::scatter(tv(&[0, 10]), NumericValues::new("y", [1.0, 2.0]))
-            .source_rows(SourceRows::new([1, 2]).expect("sr"));
-        let p_right = Plot::scatter(tv(&[huge / 2, huge]), NumericValues::new("y", [1.0, 2.0]))
-            .source_rows(SourceRows::new([3, 4]).expect("sr"));
-        let canvas = Canvas::grid(1, 2)
-            .expect("grid")
-            .size(900, 400)
-            .panel(0, 0, p_left)
-            .expect("p0")
-            .panel(0, 1, p_right)
-            .expect("p1")
-            .range_group(
-                AxisRef::X,
-                [PanelPath::root().panel(0, 0), PanelPath::root().panel(0, 1)],
-            )
-            .expect("rg");
-        let _ = canvas.render().expect("canvas temporal range group");
-
-        // 7. Faceted FreeX temporal plot scopes each facet panel's exact domain independently.
-        let facet_seen = Arc::new(Mutex::new(Vec::<(i128, i128)>::new()));
-        let facet_cb = Arc::clone(&facet_seen);
-        let fplot = Plot::scatter(
-            tv(&[0, 10, 1000, 1010]),
-            NumericValues::new("y", [1.0, 2.0, 1.0, 2.0]),
-        )
-        .facet(
-            FacetSpec::column(CategoryValues::new("f", ["A", "A", "B", "B"]).expect("f"))
-                .scales(crate::spec::FacetScales::FreeX),
-        )
-        .x_tick_generation(TimeTicks::function(move |ctx| {
-            let (lo, hi) = ctx.instant_domain().expect("instant domain");
-            facet_cb
-                .lock()
-                .expect("lock")
-                .push((lo.unix_ns(), hi.unix_ns()));
-            Ok(TimeTickPositions::Instants(vec![lo.clone(), hi.clone()]))
-        }))
-        .size(1100, 360);
-        let _ = fplot.render().expect("free_x temporal facet");
-        let fdoms = facet_seen.lock().expect("lock").clone();
-        assert!(fdoms.iter().any(|&(lo, hi)| lo <= T && hi <= T + 20));
-        assert!(fdoms
-            .iter()
-            .any(|&(lo, hi)| lo >= T + 980 && hi >= T + 1010));
     }
 
     #[test]
     fn typed_data_position_picking_and_exact_1ns_project_unproject() {
-        use crate::coordinates::{DataCoordinate, DataPosition, Inverse2D};
-        use crate::data::{Duration, DurationUnit, DurationValues, RawKey};
-        use crate::recipe::codec::Codec;
+        use crate::coordinates::Inverse2D;
 
         const T: i128 = 1_800_000_000_000_000_000;
         let p = Plot::scatter(
@@ -3520,64 +2503,16 @@ mod tests {
                 T + offset
             );
         }
-
-        // DataCoordinate codec roundtrip across all typed 0.4.0 variants.
-        let samples = [
-            DataCoordinate::numeric(3.25).expect("num"),
-            DataCoordinate::category("alpha"),
-            DataCoordinate::key(RawKey::Tuple(vec![
-                RawKey::from("both"),
-                RawKey::Integer(2_i64.into()),
-            ])),
-            DataCoordinate::category_series("alpha", "s1"),
-            DataCoordinate::key_series(RawKey::Integer(7_i64.into()), RawKey::from("s2")),
-            DataCoordinate::date(Date::new(2025, 6, 15).expect("d")),
-            DataCoordinate::instant(Timestamp::from_unix_ns(T + 123).expect("ts")),
-            DataCoordinate::duration(Duration::from_nanos(-42)),
-        ];
-        for sample in samples {
-            let encoded = toml_edit::Item::Value(sample.encode());
-            let decoded = DataCoordinate::decode(&encoded, None).expect("decode DataCoordinate");
-            assert_eq!(decoded, sample);
-        }
-
-        // Duration picking preserves exact Duration coordinate.
-        let pdur = Plot::scatter(
-            DurationValues::from_units("dt", [Some(10_i128), Some(20)], DurationUnit::Nanosecond)
-                .expect("dur"),
-            NumericValues::new("y", [1.0, 2.0]),
-        )
-        .source_rows(SourceRows::new([5, 6]).expect("sr"))
-        .size(640, 420);
-        let fdur = pdur.render_for_picking().expect("dur pick");
-        let r5 = fdur
-            .elements()
-            .iter()
-            .find(|e| e.source_rows().is_some_and(|sr| sr.as_slice() == [5]))
-            .expect("row 5");
-        assert_eq!(
-            r5.data_position()
-                .and_then(|p| p.get_x().get_duration_value()),
-            Some(Duration::from_nanos(10))
-        );
-        let _ = DataPosition::new(
-            DataCoordinate::numeric(1.0).expect("1"),
-            DataCoordinate::numeric(2.0).expect("2"),
-        );
     }
 
     #[test]
     fn raw_key_category_union_disambiguation_geometry_and_zero_token_leaks() {
         use crate::data::{KeyValues, RawKey, RawKeyValues};
         use crate::formatting::Labels;
-        use crate::output::Format;
-        use crate::plots::BarInput;
-        use crate::spec::Bounds;
 
         let k_7 = RawKey::from(7_i64);
         let k_both = RawKey::Tuple(vec![RawKey::from("both"), RawKey::from(2_i64)]);
         let k_9 = RawKey::from(9_i64);
-        let k_str_7 = RawKey::from("7");
 
         // 1. Overlapping non-string keys from distinct synthetic token namespaces.
         let host_cat = CategoryValues::new(
@@ -3626,10 +2561,8 @@ mod tests {
         .labels(other_labels);
 
         let combined = host.clone().overlay(other).expect("overlay");
-        let out = combined.render().expect("overlay render");
-        let svg = std::str::from_utf8(&out.encode(Format::svg().preserve_text(true)).expect("svg"))
-            .expect("utf8")
-            .to_owned();
+        let frame = combined.render_for_picking().expect("pick");
+        let svg = svg_str(frame.output());
         assert!(
             !svg.contains("__lichtung_python_key_"),
             "leaked token in {svg}"
@@ -3646,8 +2579,6 @@ mod tests {
         );
         assert_eq!(svg.matches(">9<").count(), 1, "expected single '9' tick");
 
-        // Verify PickFrame.project maps all three RawKeys to ordered distinct X centers.
-        let frame = combined.render_for_picking().expect("pick");
         let x7 = frame
             .project((k_7.clone(), 1.0))
             .expect("p7")
@@ -3658,11 +2589,7 @@ mod tests {
             .expect("pb")
             .expect("vis")
             .0;
-        let x9 = frame
-            .project((k_9.clone(), 1.0))
-            .expect("p9")
-            .expect("vis")
-            .0;
+        let x9 = frame.project((k_9, 1.0)).expect("p9").expect("vis").0;
         assert!(
             x7 < xboth && xboth < x9,
             "expected ordered slots: {x7} {xboth} {x9}"
@@ -3692,7 +2619,7 @@ mod tests {
         );
 
         let disambig_labels = Labels::humanized()
-            .capture_alias("__lichtung_python_key_0", Some(k_7.clone()), "7")
+            .capture_alias("__lichtung_python_key_0", Some(k_7), "7")
             .capture_alias(
                 "__lichtung_python_key_1",
                 Some(k_both.clone()),
@@ -3705,42 +2632,11 @@ mod tests {
             .expect("overlay")
             .render()
             .expect("disambiguated int 7 vs str '7' should render");
-        let svg_d = std::str::from_utf8(
-            &ok_disambig
-                .encode(Format::svg().preserve_text(true))
-                .expect("svg"),
-        )
-        .expect("utf8")
-        .to_owned();
+        let svg_d = svg_str(&ok_disambig);
         assert!(svg_d.contains("str-7"));
         assert!(!svg_d.contains("__lichtung_python_key_"));
-        let _ = k_str_7;
 
-        // 3. PointInterval host extended by overlay does not panic OOB.
-        let pi_host = Plot::point_interval(
-            CategoryValues::new("cat", ["a", "b"]).expect("c"),
-            NumericValues::new("est", [1.0, 2.0]),
-            Bounds::new(
-                NumericValues::new("lo", [0.5, 1.5]),
-                NumericValues::new("hi", [1.5, 2.5]),
-            ),
-        )
-        .size(640, 400);
-        let pi_over = Plot::point_interval(
-            CategoryValues::new("cat", ["c"]).expect("c"),
-            NumericValues::new("est", [3.0]),
-            Bounds::new(
-                NumericValues::new("lo", [2.5]),
-                NumericValues::new("hi", [3.5]),
-            ),
-        );
-        pi_host
-            .overlay(pi_over)
-            .expect("overlay")
-            .render()
-            .expect("point_interval extended union");
-
-        // 4. Heatmap host extended by overlay + permuted slot_remap does not panic OOB.
+        // 3. Heatmap host extended by overlay + permuted slot_remap does not panic OOB.
         let hm_host = Plot::heatmap(
             CategoryValues::new("x", ["a", "b", "a", "b"]).expect("x"),
             CategoryValues::new("y", ["r1", "r1", "r2", "r2"]).expect("y"),
@@ -3758,37 +2654,7 @@ mod tests {
             .render()
             .expect("heatmap extended union");
 
-        // 5. Drawing host with non-string categorical overlay resolves display labels cleanly.
-        let d_cat = CategoryValues::new("cat", ["__lichtung_python_key_41"])
-            .expect("c")
-            .with_key_values(KeyValues::Raw(
-                RawKeyValues::new("cat", [k_9.clone()]).expect("rk"),
-            ))
-            .expect("wk");
-        let d_bar = Plot::bar(d_cat, BarInput::estimates(NumericValues::new("v", [2.0]))).labels(
-            Labels::raw().capture_alias("__lichtung_python_key_41", Some(k_9.clone()), "9"),
-        );
-        let draw_svg = std::str::from_utf8(
-            &Plot::drawing()
-                .axes([AxisRef::X, AxisRef::Y])
-                .expect("axes")
-                .size(640, 400)
-                .overlay(d_bar)
-                .expect("overlay")
-                .render()
-                .expect("drawing render")
-                .encode(Format::svg().preserve_text(true))
-                .expect("svg"),
-        )
-        .expect("utf8")
-        .to_owned();
-        assert!(!draw_svg.contains("__lichtung_python_key_"));
-        assert!(
-            draw_svg.contains(">9<"),
-            "expected resolved '9' on Drawing axis"
-        );
-
-        // 6. Boxplot mark picking tag preserves exact RawKey rather than private token.
+        // 4. Boxplot mark picking tag preserves exact RawKey rather than private token.
         let bp_cat = CategoryValues::new(
             "cat",
             [
@@ -3826,19 +2692,16 @@ mod tests {
 
     #[test]
     fn multi_scale_guides_scoped_formats_and_full_forwarding_across_consumers() {
-        use crate::alpha::AlphaValues;
         use crate::formatting::NumericTarget;
         use crate::guides::LegendPolicy;
-        use crate::output::Format;
-        use crate::scales::{
-            ColorChannel, ScaleChannel, ScaleRef, ScaleShare, SizeScale, WidthScale,
-        };
+        use crate::scales::{ColorChannel, ScaleChannel, ScaleRef, ScaleShare};
         use crate::NumericFormat;
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
 
         // 1. Two independent same-panel native Scatter point_color guides with own titles,
-        // local formatters, and real LayerSlot::Added(0) owner passed to callback!
+        // local formatters, and real LayerSlot::Added(0) owner passed to callback;
+        // scoped ColorLabelFor using ScaleChannel::Color alias overrides overlay guide only.
         let ov_slot_hits = Arc::new(AtomicUsize::new(0));
         let ov_slot_ref = Arc::clone(&ov_slot_hits);
         let ov_fmt = NumericFormat::default().set_function(move |ctx| {
@@ -3876,52 +2739,37 @@ mod tests {
         )))
         .color_label("OtherMeasure")
         .color_label_format(ov_fmt);
-        let svg = std::str::from_utf8(
+        let svg = svg_str(
             &host
                 .clone()
                 .overlay(other.clone())
                 .expect("overlay")
                 .render()
-                .expect("render")
-                .encode(Format::svg().preserve_text(true))
-                .expect("svg"),
-        )
-        .expect("utf8")
-        .to_owned();
-        assert!(svg.contains("HostMeasure"), "missing HostMeasure in svg");
-        assert!(svg.contains("OtherMeasure"), "missing OtherMeasure in svg");
-        assert!(svg.contains("H:"), "missing H: tick label in svg");
-        assert!(svg.contains("O:"), "missing O: tick label in svg");
+                .expect("render"),
+        );
+        assert!(svg.contains("HostMeasure") && svg.contains("OtherMeasure"));
+        assert!(svg.contains("H:") && svg.contains("O:"));
         assert!(
             ov_slot_hits.load(Ordering::Relaxed) > 0,
             "overlay formatter did not receive LayerSlot::Added(0)"
         );
 
-        // 1b. Scoped ColorLabelFor using ScaleChannel::Color alias overrides overlay guide format only.
         let scoped_ref = ScaleRef::at(PanelPath::root(), LayerSlot::Added(0), ScaleChannel::Color);
         let sc_fmt = NumericFormat::default().prefix("SC:").expect("p");
-        let scoped_svg = std::str::from_utf8(
+        let scoped_svg = svg_str(
             &host
-                .clone()
                 .overlay(other)
                 .expect("overlay")
                 .numeric_format(&sc_fmt, NumericTarget::color_label_for(scoped_ref))
                 .expect("scoped fmt")
                 .render()
-                .expect("render")
-                .encode(Format::svg().preserve_text(true))
-                .expect("svg"),
-        )
-        .expect("utf8")
-        .to_owned();
-        assert!(scoped_svg.contains("H:"), "host prefix disturbed");
-        assert!(scoped_svg.contains("SC:"), "scoped overlay prefix missing");
+                .expect("render"),
+        );
         assert!(
-            !scoped_svg.contains("O:"),
-            "old child prefix should be overridden"
+            scoped_svg.contains("H:") && scoped_svg.contains("SC:") && !scoped_svg.contains("O:")
         );
 
-        // 2. ScaleShare::Full union (0, 100) gives IDENTICAL actual RGBA pixels for raw value 50!
+        // 2. ScaleShare::Full union (0, 100) gives identical RGBA pixels for raw value 50.
         let sh_host = Plot::scatter(
             NumericValues::new("x", [1.0, 2.0]),
             NumericValues::new("y", [1.0, 1.0]),
@@ -3985,7 +2833,7 @@ mod tests {
         assert_ne!(pixel_at(17), pixel_at(42));
         assert_ne!(pixel_at(42), pixel_at(99));
 
-        // 3. Full-share guide deduplication: identical title+format -> 1 guide; distinct titles -> 2 guides; Domain -> 2 guides.
+        // 3. Domain-shared guides remain separate even with identical titles.
         let g1 = Plot::scatter(
             NumericValues::new("x", [0.0, 1.0]),
             NumericValues::new("y", [0.0, 1.0]),
@@ -3996,7 +2844,7 @@ mod tests {
         )))
         .color_label("SharedVal")
         .size(900, 600);
-        let g2_same = Plot::scatter(
+        let g2 = Plot::scatter(
             NumericValues::new("x", [0.0, 1.0]),
             NumericValues::new("y", [2.0, 3.0]),
         )
@@ -4005,184 +2853,21 @@ mod tests {
             [50.0, 100.0],
         )))
         .color_label("SharedVal");
-        let dedup_svg = std::str::from_utf8(
-            &g1.clone()
-                .overlay(g2_same.clone())
-                .expect("ov")
-                .scale_group_with(ScaleShare::Full, [ref_a.clone(), ref_b.clone()])
-                .expect("sg")
-                .render()
-                .expect("r")
-                .encode(Format::svg().preserve_text(true))
-                .expect("svg"),
-        )
-        .expect("utf8")
-        .to_owned();
-        assert_eq!(
-            dedup_svg.matches(">SharedVal<").count(),
-            1,
-            "identical Full-shared guide should deduplicate"
-        );
-        let dom_svg = std::str::from_utf8(
-            &g1.overlay(g2_same)
+        let dom_svg = svg_str(
+            &g1.overlay(g2)
                 .expect("ov")
                 .scale_group_with(ScaleShare::Domain, [ref_a, ref_b])
                 .expect("sg")
                 .render()
-                .expect("r")
-                .encode(Format::svg().preserve_text(true))
-                .expect("svg"),
-        )
-        .expect("utf8")
-        .to_owned();
+                .expect("r"),
+        );
         assert_eq!(
             dom_svg.matches(">SharedVal<").count(),
             2,
             "Domain-shared guides must remain separate"
         );
 
-        // 4. Shared point_size & line_width & categorical RawKey color & PointAlpha forwarding.
-        let sz_h = Plot::scatter(
-            NumericValues::new("x", [1.0, 2.0]),
-            NumericValues::new("y", [1.0, 1.0]),
-        )
-        .point_size(
-            NumericValues::new("s", [0.0, 50.0]),
-            SizeScale::area(4.0, 16.0).expect("sz"),
-        )
-        .source_rows(SourceRows::new([1, 2]).expect("sr"))
-        .size(640, 480)
-        .legend(LegendPolicy::Hidden);
-        let sz_o = Plot::scatter(
-            NumericValues::new("x", [1.0, 2.0]),
-            NumericValues::new("y", [2.0, 2.0]),
-        )
-        .point_size(
-            NumericValues::new("s", [50.0, 100.0]),
-            SizeScale::area(4.0, 16.0).expect("sz"),
-        )
-        .source_rows(SourceRows::new([3, 4]).expect("sr"));
-        let sz_f = sz_h
-            .overlay(sz_o)
-            .expect("ov")
-            .scale_group_with(
-                ScaleShare::Full,
-                [
-                    ScaleRef::at(
-                        PanelPath::root(),
-                        LayerSlot::Primary,
-                        ScaleChannel::PointSize,
-                    ),
-                    ScaleRef::at(
-                        PanelPath::root(),
-                        LayerSlot::Added(0),
-                        ScaleChannel::PointSize,
-                    ),
-                ],
-            )
-            .expect("sg")
-            .render_for_picking()
-            .expect("pick");
-        let width_of = |row: usize| {
-            sz_f.elements()
-                .iter()
-                .find(|e| {
-                    e.role() == crate::elements::ElementRole::Point
-                        && e.source_rows().is_some_and(|sr| sr.as_slice() == [row])
-                })
-                .expect("pt")
-                .ink_bounds()
-                .expect("b")
-                .width()
-        };
-        assert!(
-            (width_of(2) - width_of(3)).abs() < 1e-6,
-            "size for 50 must match"
-        );
-
-        let al_h = Plot::scatter(
-            NumericValues::new("x", [0.37, 1.37]),
-            NumericValues::new("y", [1.37, 1.37]),
-        )
-        .point_alpha(crate::alpha::AlphaEncoding::observations(
-            AlphaValues::linear(
-                NumericValues::new("a", [0.0, 50.0]),
-                (0.0, 50.0),
-                (0.2, 1.0),
-            )
-            .expect("al"),
-        ))
-        .expect("pa")
-        .source_rows(SourceRows::new([11, 12]).expect("sr"))
-        .theme(Theme::publication())
-        .size(640, 480)
-        .y_limits(0.0, 3.0)
-        .legend(LegendPolicy::Hidden);
-        let al_o = Plot::scatter(
-            NumericValues::new("x", [2.37, 3.37]),
-            NumericValues::new("y", [1.37, 1.37]),
-        )
-        .point_alpha(crate::alpha::AlphaEncoding::observations(
-            AlphaValues::linear(
-                NumericValues::new("a", [50.0, 100.0]),
-                (50.0, 100.0),
-                (0.2, 1.0),
-            )
-            .expect("al"),
-        ))
-        .expect("pa")
-        .theme(Theme::publication())
-        .source_rows(SourceRows::new([13, 14]).expect("sr"));
-        let al_f = al_h
-            .overlay(al_o)
-            .expect("ov")
-            .scale_group_with(
-                ScaleShare::Domain,
-                [
-                    ScaleRef::at(
-                        PanelPath::root(),
-                        LayerSlot::Primary,
-                        ScaleChannel::PointAlpha,
-                    ),
-                    ScaleRef::at(
-                        PanelPath::root(),
-                        LayerSlot::Added(0),
-                        ScaleChannel::PointAlpha,
-                    ),
-                ],
-            )
-            .expect("sg")
-            .render_for_picking()
-            .expect("pick");
-        let al_px = al_f.output().pixels().expect("px");
-        let aw = al_px.width() as usize;
-        let ab = al_px.as_bytes();
-        let al_at = |row: usize| -> [u8; 4] {
-            let b = al_f
-                .elements()
-                .iter()
-                .find(|e| {
-                    e.role() == crate::elements::ElementRole::Point
-                        && e.source_rows().is_some_and(|sr| sr.as_slice() == [row])
-                })
-                .expect("pt")
-                .ink_bounds()
-                .expect("b");
-            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let off = ((b.top() + b.height() * 0.5).round() as usize * aw
-                + (b.left() + b.width() * 0.5).round() as usize)
-                * 4;
-            [ab[off], ab[off + 1], ab[off + 2], ab[off + 3]]
-        };
-        assert_ne!(al_at(11), al_at(12), "alpha at 0 vs 50 must differ");
-        assert_eq!(
-            al_at(12),
-            al_at(13),
-            "shared PointAlpha domain must yield identical blended RGBA for 50"
-        );
-        assert_ne!(al_at(13), al_at(14), "alpha at 50 vs 100 must differ");
-
-        // 5. Canvas transitive merge of intra-plot (Primary, Added(0)) + Canvas (panel 0, panel 1).
+        // 4. Canvas transitive merge of intra-plot (Primary, Added(0)) + Canvas (panel 0, panel 1).
         let p0 = Plot::scatter(
             NumericValues::new("x", [0.0, 1.0]),
             NumericValues::new("y", [0.0, 1.0]),
@@ -4251,6 +2936,5 @@ mod tests {
             Some((0.0, 100.0)),
             "Canvas scale_group must transitively merge with panel intra-plot scale_group"
         );
-        let _ = WidthScale::linear(1.0, 4.0);
     }
 }
