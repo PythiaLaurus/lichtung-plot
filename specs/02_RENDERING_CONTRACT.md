@@ -200,6 +200,16 @@ Use these same moves and straight source segments for the stroke and its
 labels. Project them as [native paths](05_LAYOUT_SYSTEM.md#native-path-ink).
 Scientific Line and LinePath instead connect their prepared screen vertices.
 
+For each native polyline partition retained input slots by the original
+`group` key if bound, otherwise by `hue`, in first-retained order. With
+neither column there is one anonymous route. Missing keys keep their
+ordinary anonymous ink bucket, never a selectable key or a fallback hue.
+Use the same single dimension for declaration metadata, group edits, hits
+and frozen fragments. A line-only layer shares this domain through visual
+groups. A mixed layer keeps its ordinary row domain: a composite row key
+cannot select or edit a line, nor can a line key select a composite row.
+Retire layer group edits when structural changes switch between domains.
+
 On the label side, descend through ordinary visual groups in sibling order.
 Prepare a referenced scientific installation once even if a nested label
 precedes it. Use the carrier's panel geometry once; the label's ancestors

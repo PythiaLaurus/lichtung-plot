@@ -120,7 +120,7 @@ pub(super) fn visit(
     scales: Option<&AuthoredLayerScaleContext<'_>>,
     mask: Option<&[bool]>,
     frame: &FrameContext<'_>,
-    mut draw: impl FnMut(&Path2D, usize) -> Result<()>,
+    mut draw: impl FnMut(&Path2D, usize, Option<crate::data::GroupKey>) -> Result<()>,
 ) -> Result<()> {
     if mask.is_none() && layer.is_none_or(|l| l.group.is_none() && l.hue.is_none()) {
         let cached = match (scales, layer) {
@@ -135,14 +135,15 @@ pub(super) fn visit(
             &owned
         };
         if let Some(first) = route.first {
-            draw(&route.path, first)?;
+            draw(&route.path, first, None)?;
         }
     } else {
         let coords = coordinates(el, layer, frame);
-        for indices in super::group_indices(coords.len(), layer, mask) {
+        let layer = layer.expect("keyed or split line");
+        for (indices, key) in super::group_indices_with_keys(coords.len(), layer, mask)? {
             let route = Route::from_rows(indices.into_iter().map(|i| (i, coords[i])))?;
             if let Some(first) = route.first {
-                draw(&route.path, first)?;
+                draw(&route.path, first, key.map(crate::data::GroupKey::single))?;
             }
         }
     }

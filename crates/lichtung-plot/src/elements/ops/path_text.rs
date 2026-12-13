@@ -79,7 +79,12 @@ pub(super) fn prune_delegated_edits(before: &PlotDescription, after: &mut PlotDe
         .added_layers_spec()
         .iter()
         .filter_map(|e| e.as_authored())
-        .filter_map(|l| Some((&l.id, &label(l)?.id)))
+        .map(|l| {
+            (
+                &l.id,
+                (label(l).map(|el| &el.id), super::polyline::shared(l)),
+            )
+        })
         .collect();
     if changed.is_empty() {
         return;
@@ -90,7 +95,11 @@ pub(super) fn prune_delegated_edits(before: &PlotDescription, after: &mut PlotDe
         .filter_map(|e| e.as_authored())
     {
         if let Some(previous) = changed.get(&layer.id) {
-            if label(layer).is_some_and(|el| &el.id == *previous) {
+            if (
+                label(layer).map(|el| &el.id),
+                super::polyline::shared(layer),
+            ) == *previous
+            {
                 changed.remove(&layer.id);
             }
         }

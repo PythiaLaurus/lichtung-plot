@@ -1067,7 +1067,7 @@ fn expand_custom_element(
             .filter(|&i| row_allowed(i))
             .map(|i| (vec![i], row_group_key(layer, i)))
             .collect::<Vec<_>>(),
-        CustomElementScope::Group => group_indices_with_keys(n, layer, row_mask),
+        CustomElementScope::Group => group_indices_with_keys(n, layer, row_mask)?,
     };
     let mut all_built = Vec::new();
     crate::data::source::reserve_source(&mut all_built, units.len())?;
@@ -1791,6 +1791,57 @@ pub(crate) fn replay_tagged_draw_ops(
     Ok(())
 }
 
+fn apply_stroke_fields(
+    stroke: &mut StyleOverride<Stroke>,
+    rec: &crate::elements::model::LocalEditRecord,
+) {
+    let has_stroke_sub = rec.line_color.is_some()
+        || rec.line_width.is_some()
+        || rec.line_pattern.is_some()
+        || rec.line_alpha.is_some()
+        || rec.line_cap.is_some()
+        || rec.line_join.is_some()
+        || rec.miter_limit.is_some();
+    if has_stroke_sub && !matches!(*stroke, StyleOverride::Disabled) {
+        let mut st = match &*stroke {
+            StyleOverride::Set(s) => s.clone(),
+            _ => Stroke::new(Color::rgb(20, 40, 60), 1.5).expect("valid default stroke"),
+        };
+        if let Some(c) = rec.line_color.as_ref().and_then(ColorChannel::fixed_color) {
+            st = st.paint(Paint::Solid(c));
+        }
+        if let Some(w) = rec.line_width {
+            if let Ok(next) = st.clone().width(w) {
+                st = next;
+            }
+        }
+        if let Some(pat) = &rec.line_pattern {
+            st = st.pattern(pat.clone());
+        }
+        if let Some(a) = rec
+            .line_alpha
+            .as_ref()
+            .and_then(crate::alpha::AlphaEncoding::get_fixed)
+        {
+            if let Some(c) = st.get_paint().as_solid() {
+                st = st.paint(Paint::Solid(c.with_alpha(a)));
+            }
+        }
+        if let Some(cap) = rec.line_cap {
+            st = st.cap(cap);
+        }
+        if let Some(join) = rec.line_join {
+            st = st.join(join);
+        }
+        if let Some(ml) = rec.miter_limit {
+            if let Ok(next) = st.clone().miter_limit(ml) {
+                st = next;
+            }
+        }
+        *stroke = StyleOverride::Set(st);
+    }
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "merges all 53 ElementEditField local directives onto an authored Element"
@@ -1874,55 +1925,11 @@ fn apply_authored_element_override(
             el.offset = Some(off);
         }
         // Apply stroke subfields onto `el.stroke` (defaulting base when editing subfields on Inherited).
-        let has_stroke_sub = rec.line_color.is_some()
-            || rec.line_width.is_some()
-            || rec.line_pattern.is_some()
-            || rec.line_alpha.is_some()
-            || rec.line_cap.is_some()
-            || rec.line_join.is_some()
-            || rec.miter_limit.is_some();
+        apply_stroke_fields(&mut el.stroke, &rec);
         let has_outline_sub = !matches!(rec.outline, StyleOverride::Inherited)
             || rec.edge_color.is_some()
             || rec.edge_width.is_some()
             || rec.edge_alpha.is_some();
-        if has_stroke_sub && !matches!(el.stroke, StyleOverride::Disabled) {
-            let mut st = match &el.stroke {
-                StyleOverride::Set(s) => s.clone(),
-                _ => Stroke::new(Color::rgb(20, 40, 60), 1.5).expect("valid default stroke"),
-            };
-            if let Some(c) = rec.line_color.as_ref().and_then(ColorChannel::fixed_color) {
-                st = st.paint(Paint::Solid(c));
-            }
-            if let Some(w) = rec.line_width {
-                if let Ok(next) = st.clone().width(w) {
-                    st = next;
-                }
-            }
-            if let Some(pat) = &rec.line_pattern {
-                st = st.pattern(pat.clone());
-            }
-            if let Some(a) = rec
-                .line_alpha
-                .as_ref()
-                .and_then(crate::alpha::AlphaEncoding::get_fixed)
-            {
-                if let Some(c) = st.get_paint().as_solid() {
-                    st = st.paint(Paint::Solid(c.with_alpha(a)));
-                }
-            }
-            if let Some(cap) = rec.line_cap {
-                st = st.cap(cap);
-            }
-            if let Some(join) = rec.line_join {
-                st = st.join(join);
-            }
-            if let Some(ml) = rec.miter_limit {
-                if let Ok(next) = st.clone().miter_limit(ml) {
-                    st = next;
-                }
-            }
-            el.stroke = StyleOverride::Set(st);
-        }
         if has_outline_sub {
             let is_point = matches!(
                 el.kind,
@@ -2263,7 +2270,7 @@ fn emit_authored_layer_captured(
             decl_panel,
         )
         .with_domain_revision(Some(layer.id.clone()))
-        .with_label_domain(layer_scales.source, label_ops::label(layer));
+        .with_authored_layer(layer_scales.source, Some(layer));
         if let Ok(mut guard) = op.drawn_collector.lock() {
             guard.push(crate::elements::drawn::DrawnEntry::indexed(
                 layer_ref,
@@ -2434,7 +2441,8 @@ fn emit_element_captured(
                 panel_path,
                 decl_panel,
                 Some(layer.id.clone()),
-            );
+            )
+            .with_authored_leaf(layer_scales.source, layer, el);
             let group_name: Option<std::sync::Arc<str>> =
                 el.name.as_deref().map(std::sync::Arc::from);
             let is_isolated_group = opacity < 1.0 || isolation == Isolation::Isolate;
@@ -2528,7 +2536,7 @@ fn emit_element_captured(
             decl_panel,
             Some(layer.id.clone()),
         )
-        .with_label_domain(layer_scales.source, label_ops::repeated(el).then_some(el));
+        .with_authored_leaf(layer_scales.source, layer, el);
         let layer_axis = layer.y_axis.clone().or_else(|| layer.x_axis.clone());
         let el_name: Option<std::sync::Arc<str>> = el.name.as_deref().map(std::sync::Arc::from);
         let (inner_start, inner_end) = inner_bounds.unwrap_or((start, end));
@@ -2545,20 +2553,29 @@ fn emit_element_captured(
         let (mut member_spans, group_palette, member_palette, hidden_members) =
             recorder.into_parts();
         let pick_spans: Option<Vec<PickSpanTuple>> = if capturing_picks {
-            Some(
-                member_spans
-                    .iter()
-                    .map(|sp| {
-                        (
-                            (sp.start as usize).saturating_sub(inner_start),
-                            (sp.end as usize).saturating_sub(inner_start),
-                            sp.row_slot.map(|v| v as usize),
-                            sp.row_id,
-                            sp.group_id,
-                        )
-                    })
-                    .collect(),
-            )
+            let mut spans = Vec::with_capacity(member_spans.len());
+            let mut cursor = 0;
+            let line = matches!(el.kind, ElementKind::Line { .. });
+            // Anonymous routes have no address in the frozen group palette.
+            // Their ink remains pickable as the declaration between keyed spans.
+            for sp in &member_spans {
+                let start = (sp.start as usize).saturating_sub(inner_start);
+                if line && cursor < start {
+                    spans.push((cursor, start, None, None, None));
+                }
+                cursor = (sp.end as usize).saturating_sub(inner_start);
+                spans.push((
+                    start,
+                    cursor,
+                    sp.row_slot.map(|v| v as usize),
+                    sp.row_id,
+                    sp.group_id,
+                ));
+            }
+            if line && cursor < inner_end - inner_start {
+                spans.push((cursor, inner_end - inner_start, None, None, None));
+            }
+            Some(spans)
         } else {
             None
         };
@@ -2643,6 +2660,7 @@ fn emit_element_captured(
                         }
                 );
                 let is_group_pick = label_ops::repeated(el)
+                    || matches!(el.kind, ElementKind::Line { .. })
                     || matches!(
                         &el.kind,
                         ElementKind::Custom {
@@ -2771,21 +2789,19 @@ fn emit_element_captured(
                 } else if is_group_pick && !invisible_opacity {
                     if let (Some(spans), Some(gpal)) = (&pick_spans, &pick_groups) {
                         if spans.iter().any(|s| s.4.is_some()) {
-                            let mut grp_owner: std::collections::HashMap<u32, u32> =
+                            let mut grp_owner: std::collections::HashMap<Option<u32>, u32> =
                                 std::collections::HashMap::new();
                             let mut tagged = Vec::with_capacity(spans.len());
                             if let Ok(mut guard) = pick_arc.lock() {
-                                for &(rs, re, _, _, gid_opt) in spans {
-                                    let Some(gid) = gid_opt else {
-                                        continue;
-                                    };
+                                for &(rs, re, _, _, gid) in spans {
                                     let oid = if let Some(&existing) = grp_owner.get(&gid) {
                                         existing
                                     } else {
-                                        let g_ref = gpal.get(gid as usize).map_or_else(
-                                            || decl_ref.clone(),
-                                            |gk| decl_ref.group(gk.clone()),
-                                        );
+                                        let g_ref =
+                                            gid.and_then(|id| gpal.get(id as usize)).map_or_else(
+                                                || decl_ref.clone(),
+                                                |gk| decl_ref.group(gk.clone()),
+                                            );
                                         let picked = crate::elements::PickedElement {
                                             frame_id: crate::elements::FrameId::new(),
                                             panel: panel_path.clone(),
@@ -3443,36 +3459,85 @@ fn emit_element(
                 theme,
             )?;
             let inherit_stroke_color = matches!(el.stroke, StyleOverride::Inherited);
-            polyline::visit(el, layer, layer_scales, row_mask, frame, |raw, rep_idx| {
-                let mut group_stroke = base_stroke.clone();
-                if let Some(st) = &mut group_stroke {
-                    if inherit_stroke_color {
-                        if let Some(c) = prepared_colors.color_at(rep_idx) {
-                            st.paint = CanonicalSvgPaint::Solid(c);
-                        }
-                    }
-                    if let (Some((vals, sc)), Some(dom)) = (width_spec, width_domain) {
-                        if let Some(v) = vals.get(rep_idx).flatten().filter(|v| v.is_finite()) {
-                            st.width = sc.map(v, dom);
-                        }
-                    }
-                }
-                let mapped = project_native_path(raw, &eff_tf, frame)
-                    .map_err(|e| e.with_prefix("native polyline"))?;
-                if !mapped.is_empty() {
-                    let group_meta = layer
-                        .and_then(|l| authored_row_group_key(l, rep_idx))
-                        .map(crate::elements::drawn_store::ScatterPointMeta::group);
-                    shapes.push(PreparedShape {
-                        path_css: mapped,
-                        base_fill: None,
-                        base_stroke: group_stroke,
-                        fill_rule: FillRule::NonZero,
-                        member: group_meta,
+            let layer_groups = layer.is_some_and(crate::elements::ops::polyline::shared);
+            polyline::visit(
+                el,
+                layer,
+                layer_scales,
+                row_mask,
+                frame,
+                |raw, rep_idx, key| {
+                    let edit = key.as_ref().and_then(|key| {
+                        let ctx = layer_scales?;
+                        ctx.members
+                            .group_edit(ctx.source, &el.id, &layer?.id, key, || layer_groups)
                     });
-                }
-                Ok(())
-            })?;
+                    if edit.as_ref().and_then(|r| r.visible) == Some(false) {
+                        if let (Some(rec), Some(key)) = (member_recorder.as_deref_mut(), key) {
+                            rec.hidden_members.push(
+                                crate::elements::drawn_store::HiddenMember::Selection(
+                                    crate::elements::ElementSelection::Group(key),
+                                ),
+                            );
+                        }
+                        return Ok(());
+                    }
+                    let color = inherit_stroke_color
+                        .then(|| prepared_colors.color_at(rep_idx))
+                        .flatten();
+                    let width = width_spec.zip(width_domain).and_then(|((vals, sc), dom)| {
+                        let v = vals.get(rep_idx).flatten().filter(|v| v.is_finite())?;
+                        Some(sc.map(v, dom))
+                    });
+                    let group_stroke = if let Some(rec) = edit {
+                        let mut stroke = match &rec.stroke {
+                            StyleOverride::Inherited => match &el.stroke {
+                                StyleOverride::Inherited => {
+                                    StyleOverride::Set(default_stroke.clone())
+                                }
+                                stroke => stroke.clone(),
+                            },
+                            stroke => stroke.clone(),
+                        };
+                        if matches!(rec.stroke, StyleOverride::Inherited) {
+                            if let StyleOverride::Set(st) = &mut stroke {
+                                if let Some(c) = color {
+                                    *st = st.clone().paint(Paint::Solid(c));
+                                }
+                                if let Some(w) = width {
+                                    *st = st.clone().width(w)?;
+                                }
+                            }
+                        }
+                        apply_stroke_fields(&mut stroke, &rec);
+                        resolve_style_stroke(&stroke, None, &eff_tf, frame, theme)?
+                    } else {
+                        base_stroke.clone().map(|mut st| {
+                            if let Some(c) = color {
+                                st.paint = CanonicalSvgPaint::Solid(c);
+                            }
+                            if let Some(w) = width {
+                                st.width = w;
+                            }
+                            st
+                        })
+                    };
+                    let mapped = project_native_path(raw, &eff_tf, frame)
+                        .map_err(|e| e.with_prefix("native polyline"))?;
+                    if !mapped.is_empty() {
+                        let group_meta =
+                            key.map(crate::elements::drawn_store::ScatterPointMeta::group);
+                        shapes.push(PreparedShape {
+                            path_css: mapped,
+                            base_fill: None,
+                            base_stroke: group_stroke,
+                            fill_rule: FillRule::NonZero,
+                            member: group_meta,
+                        });
+                    }
+                    Ok(())
+                },
+            )?;
         }
         ElementKind::Segment { x0, y0, x1, y1 } => {
             let quads = resolve_endpoint_quads(
@@ -3769,7 +3834,7 @@ fn emit_element(
                 }
             };
             let base_stroke = resolve_style_stroke(&el.stroke, None, &eff_tf, frame, theme)?;
-            let groups = group_indices(triples.len(), layer, row_mask);
+            let groups = group_indices(triples.len(), layer, row_mask)?;
             for indices in groups {
                 let first_valid = indices.iter().copied().find(|&i| triples[i].is_some());
                 let valid: Vec<(f64, f64, f64)> =
@@ -5704,49 +5769,41 @@ fn group_indices(
     n: usize,
     layer: Option<&AuthoredLayer>,
     mask: Option<&[bool]>,
-) -> Vec<Vec<usize>> {
+) -> Result<Vec<Vec<usize>>> {
     let Some(l) = layer else {
-        return vec![(0..n)
+        return Ok(vec![(0..n)
             .filter(|&i| mask.is_none_or(|m| m.get(i).copied().unwrap_or(false)))
-            .collect()];
+            .collect()]);
     };
-    group_indices_with_keys(n, l, mask)
+    Ok(group_indices_with_keys(n, l, mask)?
         .into_iter()
         .map(|(idx, _)| idx)
-        .collect()
+        .collect())
 }
 
+/// First retained row determines order, including the anonymous missing-key
+/// bucket. Never compare a renderer level or a representative colour.
 fn group_indices_with_keys(
     n: usize,
     layer: &AuthoredLayer,
     mask: Option<&[bool]>,
-) -> Vec<(Vec<usize>, Option<RawKey>)> {
-    let Some(col) = layer.group.as_ref().or(layer.hue.as_ref()) else {
-        let rows: Vec<usize> = (0..n)
-            .filter(|&i| mask.is_none_or(|m| m.get(i).copied().unwrap_or(false)))
-            .collect();
-        return if rows.is_empty() {
-            Vec::new()
-        } else {
-            vec![(rows, None)]
-        };
-    };
-    let kv = col.key_values();
-    let mut keys: Vec<Option<RawKey>> = Vec::new();
-    let mut groups: Vec<Vec<usize>> = Vec::new();
+) -> Result<Vec<(Vec<usize>, Option<RawKey>)>> {
+    let col = crate::elements::ops::polyline::column(layer);
+    let mut by_key = std::collections::HashMap::new();
+    let mut groups: Vec<(Vec<usize>, Option<RawKey>)> = Vec::new();
     for i in 0..n {
-        if !mask.is_none_or(|m| m.get(i).copied().unwrap_or(false)) {
+        crate::operation::check()?;
+        if mask.is_some_and(|m| !m.get(i).copied().unwrap_or(false)) {
             continue;
         }
-        let k = kv.key_at(i);
-        if let Some(pos) = keys.iter().position(|e| e == &k) {
-            groups[pos].push(i);
-        } else {
-            keys.push(k);
-            groups.push(vec![i]);
-        }
+        let key = col.and_then(|c| c.key_at(i));
+        let index = *by_key.entry(key.clone()).or_insert_with(|| {
+            groups.push((Vec::new(), key));
+            groups.len() - 1
+        });
+        groups[index].0.push(i);
     }
-    groups.into_iter().zip(keys).collect()
+    Ok(groups)
 }
 
 fn build_custom_context(
@@ -5985,6 +6042,35 @@ impl MemberOverrides {
         }
     }
 
+    fn group_edit(
+        &self,
+        source: &PlotDescription,
+        leaf: &crate::data::InstanceId,
+        layer: &crate::data::InstanceId,
+        key: &crate::data::GroupKey,
+        layer_applies: impl Fn() -> bool,
+    ) -> Option<crate::elements::model::LocalEditRecord> {
+        use crate::elements::model::{ElementSelection, LocalEditRecord, OverrideKey};
+        if self.member_overrides.is_empty() {
+            return None;
+        }
+        let mut merged = LocalEditRecord::default();
+        for instance in [layer, leaf] {
+            for occurrence in std::iter::once(None).chain(self.occurrence.as_ref().map(Some)) {
+                if let Some(rec) = source.payload.element_overrides.get(&OverrideKey {
+                    instance: instance.clone(),
+                    occurrence: occurrence.cloned(),
+                    selection: Some(ElementSelection::Group(key.clone())),
+                }) {
+                    if instance == leaf || layer_applies() {
+                        merged.merge_from(rec);
+                    }
+                }
+            }
+        }
+        (!merged.is_empty()).then_some(merged)
+    }
+
     fn resolve_row_override(
         &self,
         el_id: &crate::data::InstanceId,
@@ -5998,10 +6084,7 @@ impl MemberOverrides {
         let row_id = layer
             .and_then(|l| l.source_rows.as_ref())
             .and_then(|sr| sr.get(row_idx));
-        let group_key = layer
-            .and_then(|l| l.group.as_ref().or(l.hue.as_ref()))
-            .and_then(|cv| cv.key_values().key_at(row_idx))
-            .map(crate::data::GroupKey::single);
+        let group_key = layer.and_then(|l| authored_row_group_key(l, row_idx));
         let mut merged = crate::elements::model::LocalEditRecord::default();
         let matches_sel = |sel: &crate::elements::model::ElementSelection, pass: u8| -> bool {
             match (pass, sel) {

@@ -387,10 +387,7 @@ impl<'a> HiddenCapture<'a> {
             declaring,
             Some(self.layer.id.clone()),
         )
-        .with_label_domain(
-            self.scales.source,
-            super::label_ops::repeated(element).then_some(element),
-        );
+        .with_authored_leaf(self.scales.source, self.layer, element);
         let mut entry = self.entry(reference, path);
         entry.name = element.name.as_deref().map(Into::into);
         let role = &self.theme.typography.axes.tick_label;
@@ -481,7 +478,7 @@ pub(super) fn hidden_layer(
         let reference =
             ElementRef::layer(root, placement, &layer.id, capture.slot, panel, declaring)
                 .with_domain_revision(Some(layer.id.clone()))
-                .with_label_domain(scales.source, super::label_ops::label(layer));
+                .with_authored_layer(scales.source, Some(layer));
         entries.push(capture.entry(reference, &[]));
     }
     Ok(entries)

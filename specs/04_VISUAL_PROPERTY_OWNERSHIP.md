@@ -194,7 +194,12 @@ group; the individual label still owns its metrics.
 
 For a native polyline the first valid row of each route still supplies
 its representative stroke paint and mapped width. Neither that row's
-paint nor its visibility selects a path label's carrier.
+paint nor its visibility selects a path label's carrier. Hue changes
+within an explicit group never split its stroke. Apply fixed group
+stroke and visibility edits over representative values, layer before
+leaf, shared before panel-local at each address. Transform, effects,
+clipping and compositing belong to the declaration. A row is not an
+independently editable piece of a collective stroke.
 
 `GuideStyle` owns complete Color, finite positive CSS stroke width and closed
 LinePattern. Its consuming edits are `color(value)`, `width(value)` and

@@ -863,7 +863,7 @@ impl DrawnRegistry {
     ) -> Option<Result<DrawnElement>> {
         // Another text sibling can invalidate layer shorthand while the
         // formerly delegated leaf and its own group keys remain live.
-        if layer_ref.is_repeated_label()
+        if matches!(sel, ElementSelection::Group(_))
             && !self.entries.iter().any(|entry| {
                 entry.reference.same_declaration(layer_ref)
                     && layer_ref.matches_group_domain(&entry.reference)
@@ -1048,7 +1048,7 @@ impl DrawnRegistry {
                             .filter(|e| {
                                 e.panel == root_entry.panel
                                     && e.child_of_layer(&root_entry.reference)
-                                    && (!(e.reference.is_repeated_label() || root_entry.reference.is_repeated_label())
+                                    && (!matches!(sel, ElementSelection::Group(_))
                                         || e.reference.line_group_domain() == root_entry.reference.line_group_domain())
                                     && e.matches_member(sel)
                             })

@@ -289,3 +289,98 @@ fn log_pole_needs_visible_travel_and_unbounded_callbacks_remain_ink_only() -> Re
     );
     Ok(())
 }
+
+#[test]
+fn native_connection_groups_own_ink_and_edits_without_absorbing_row_marks() -> Result<()> {
+    use lichtung_plot::data::{GroupDimension, GroupKey};
+    let layer = Layer::new([Element::line()])
+        .x(NumericValues::new(
+            "x",
+            [0., 20., 20., 20., 180., 180., 180.],
+        ))?
+        .y(NumericValues::nullable(
+            "y",
+            [
+                None,
+                Some(40.),
+                Some(80.),
+                Some(120.),
+                Some(40.),
+                Some(80.),
+                Some(120.),
+            ],
+        ))?
+        .group(CategoryValues::nullable(
+            "road",
+            [
+                Some("b"),
+                Some("a"),
+                Some("b"),
+                None,
+                Some("a"),
+                Some("b"),
+                None,
+            ],
+        )?)?
+        .hue(CategoryValues::new(
+            "paint",
+            ["blue", "red", "red", "red", "blue", "blue", "red"],
+        )?)?
+        .transform(Transform2D::figure_px())?;
+    let plot = Plot::drawing()
+        .size(200, 160)
+        .x_limits(0., 200.)
+        .y_limits(0., 160.)
+        .add_named(layer, "road")?;
+    let root = plot.element_ref("road")?;
+    let leaf = plot.element_ref(ElementQuery::children(&root))?;
+    let red = GroupKey::tuple(["red".into(), "a".into()]);
+    for r in [&root, &leaf] {
+        let info = plot.element_info(r)?;
+        assert_eq!(info.group_dimensions(), &[GroupDimension::Group.into()]);
+        assert_eq!(
+            info.group_keys(),
+            &[GroupKey::from("b"), GroupKey::from("a")]
+        );
+        assert!(plot.element_info(&r.group(red.clone())).is_err());
+        assert!(plot.element_info(&r.row_slot(1)).is_err());
+        assert!(plot
+            .clone()
+            .edit_elements([r.group("a")], [ElementEdit::opacity(0.5)?])
+            .is_err());
+    }
+    let edited = plot
+        .edit_elements([root.group("b")], [ElementEdit::line_width(10.)?])?
+        .edit_elements([leaf.group("a")], [ElementEdit::visible(false)])?;
+    let frame = edited.render_for_picking()?;
+    let out = frame.output();
+    for r in [&root, &leaf] {
+        assert!(out.drawn_element(&r.group("a")).is_err());
+        assert!((out.drawn_element(&r.group("b"))?.height() - 10.).abs() < 1e-6);
+    }
+    for (y, expected) in [(80., leaf.group("b")), (120., leaf.clone())] {
+        assert!(frame
+            .hit_test((100., y))?
+            .iter()
+            .any(|hit| hit.element().and_then(|e| e.reference()) == Some(&expected)));
+    }
+    let mixed =
+        edited.replace_element(&leaf, Element::group([Element::point(), Element::line()]))?;
+    let group = mixed.element_ref(ElementQuery::children(&root))?;
+    let get = |role| mixed.element_ref(ElementQuery::children(&group).role(role));
+    let line = get(ElementRole::Line)?;
+    let point = get(ElementRole::Point)?;
+    assert!(mixed.element_info(&root.group("b")).is_err());
+    assert!(mixed.element_info(&point.group("a")).is_err());
+    assert!(mixed.element_info(&line.group(red.clone())).is_err());
+    let selected = mixed.element_ref("road")?.group(red.clone());
+    let before = mixed.render()?;
+    assert!(before.drawn_element(&selected)?.width() < 20.);
+    assert!(before.drawn_element(&line.group("b"))?.height() < 10.);
+    let after = mixed
+        .edit_elements([selected], [ElementEdit::visible(false)])?
+        .render()?;
+    assert!(after.drawn_element(&point.group(red)).is_err());
+    assert!(after.drawn_element(&line.group("a"))?.width() >= 160.);
+    Ok(())
+}

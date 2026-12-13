@@ -141,11 +141,34 @@ impl ElementRef {
         self
     }
 
-    pub(crate) fn with_label_domain(
-        mut self,
+    pub(crate) fn with_authored_layer(
+        self,
         desc: &PlotDescription,
-        label: Option<&super::Element>,
+        layer: Option<&super::scene::AuthoredLayer>,
     ) -> Self {
+        let Some(layer) = layer else { return self };
+        if super::ops::polyline::shared(layer) && super::ops::polyline::column(layer).is_some() {
+            return self.with_line_domain(super::ops::polyline::domain(layer));
+        }
+        self.with_label_domain(desc, super::ops::path_text::label(layer))
+    }
+
+    pub(crate) fn with_authored_leaf(
+        self,
+        desc: &PlotDescription,
+        layer: &super::scene::AuthoredLayer,
+        el: &super::Element,
+    ) -> Self {
+        if super::ops::path_text::repeated(el) {
+            return self.with_label_domain(desc, Some(el));
+        }
+        if super::ops::polyline::leaf(el) || layer.group.is_none() || layer.hue.is_none() {
+            return self.with_line_domain(super::ops::polyline::domain(layer));
+        }
+        self
+    }
+
+    fn with_label_domain(mut self, desc: &PlotDescription, label: Option<&super::Element>) -> Self {
         if let Some(label) = label {
             self.line_domain = super::ops::path_text::line_source(desc, label)
                 .and_then(PlotDescription::line_group_domain)

@@ -11,6 +11,7 @@
 //! `remove_elements`) (`02`).
 
 pub(crate) mod path_text;
+pub(crate) mod polyline;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -1265,7 +1266,7 @@ pub(crate) fn root_layer_refs(
                                 .as_scientific()
                                 .and_then(|sci| sci.source.line_group_domain()),
                         )
-                        .with_label_domain(desc, entry.as_authored().and_then(path_text::label));
+                        .with_authored_layer(desc, entry.as_authored());
                     out.push((r, entry.name().map(str::to_owned)));
                 }
             }
@@ -1464,7 +1465,7 @@ pub(crate) fn resolve_ref(
                                     declaring_panel,
                                 )
                                 .with_domain_revision(Some(layer.id.clone()))
-                                .with_label_domain(desc, path_text::label(layer));
+                                .with_authored_layer(desc, Some(layer));
                                 if !reference.matches_group_domain(&canonical) {
                                     return Err(stale_ref_error(reference));
                                 }
@@ -1507,7 +1508,7 @@ pub(crate) fn resolve_ref(
                                     declaring_panel,
                                     Some(layer.id.clone()),
                                 )
-                                .with_label_domain(desc, path_text::repeated(el).then_some(el));
+                                .with_authored_leaf(desc, layer, el);
                                 if !reference.matches_group_domain(&canonical) {
                                     return Err(stale_ref_error(reference));
                                 }
@@ -1678,7 +1679,7 @@ pub(crate) fn query_elements(
                                 declaring_panel,
                                 Some(layer.id.clone()),
                             )
-                            .with_label_domain(desc, path_text::repeated(el).then_some(el)),
+                            .with_authored_leaf(desc, layer, el),
                             el.name.clone(),
                         )
                     })
@@ -1746,7 +1747,7 @@ pub(crate) fn query_elements(
                                     declaring_panel,
                                     Some(layer.id.clone()),
                                 )
-                                .with_label_domain(desc, path_text::repeated(c).then_some(c)),
+                                .with_authored_leaf(desc, layer, c),
                                 c.name.clone(),
                             )
                         })
@@ -2533,6 +2534,14 @@ fn validate_selection(
     let Some(sel) = reference.selection() else {
         return Ok(());
     };
+    if let Some((layer, line)) = polyline::owner(desc, target) {
+        let ElementSelection::Group(key) = sel else {
+            return Err(Error::Data(
+                "a native polyline is a collective; select its original connection group".into(),
+            ));
+        };
+        return validate_group_key(&polyline::groups(layer, line).1, key);
+    }
     if reference.is_repeated_label() {
         let ElementSelection::Group(key) = sel else {
             return Err(Error::Data(
@@ -2723,7 +2732,10 @@ pub(crate) fn element_info(
         .then(|| repeated_source(desc, &target))
         .flatten();
     let authored_members = |layer: &AuthoredLayer| {
-        if let Some(source) = label_source {
+        if let Some((owner, line)) = polyline::owner(desc, &target) {
+            let (dims, keys) = polyline::groups(owner, line);
+            (dims, keys, Vec::new())
+        } else if let Some(source) = label_source {
             let (dims, keys) = primary_group_keys(source);
             (dims, keys, Vec::new())
         } else {
@@ -3048,7 +3060,7 @@ pub(crate) fn element_info(
                     declaring_panel,
                 )
                 .with_domain_revision(Some(layer.id.clone()))
-                .with_label_domain(desc, path_text::label(layer))
+                .with_authored_layer(desc, Some(layer))
             } else {
                 let parent_el =
                     element_at_path(layer, &path[..path.len() - 1]).expect("parent element");
@@ -3071,6 +3083,7 @@ pub(crate) fn element_info(
                     declaring_panel,
                     Some(layer.id.clone()),
                 )
+                .with_authored_leaf(desc, layer, parent_el)
             };
             let (dims, keys, kinds) = authored_members(layer);
             let layer_decl = ElementRef::layer(
@@ -3082,7 +3095,7 @@ pub(crate) fn element_info(
                 declaring_panel,
             )
             .with_domain_revision(Some(layer.id.clone()))
-            .with_label_domain(desc, path_text::label(layer));
+            .with_authored_layer(desc, Some(layer));
             let roles = authored_layer_data(layer, &layer_decl)
                 .into_iter()
                 .map(|v| v.info().clone())
@@ -3209,6 +3222,9 @@ fn element_properties_resolved(
                 }
             }
         };
+        if reference.selection().is_some() && polyline::owner(desc, target).is_some() {
+            base_meta.supported.retain(|f| polyline::member_field(*f));
+        }
         if reference.is_repeated_label() && reference.selection().is_some() {
             // Group members own text and visibility. Clip and compositing
             // scopes belong to the containing declaration.
@@ -4127,7 +4143,8 @@ pub(crate) fn read_element(
                 declaring_panel,
                 declaring_panel,
             )
-            .with_domain_revision(Some(layer.id.clone()));
+            .with_domain_revision(Some(layer.id.clone()))
+            .with_authored_layer(desc, Some(layer));
             let data_values = authored_layer_data(layer, &owner);
             let props = element_properties_resolved(desc, placement, &target, &canonical);
             let mut closed_layer = layer.clone();
@@ -6377,11 +6394,9 @@ pub(crate) fn replace_element(
                     .as_scientific()
                     .and_then(|sci| sci.source.line_group_domain()),
             )
-            .with_label_domain(
+            .with_authored_layer(
                 &staged,
-                staged.payload.added_layers[vec_index]
-                    .as_authored()
-                    .and_then(path_text::label),
+                staged.payload.added_layers[vec_index].as_authored(),
             )
         }
         ResolvedTarget::AuthoredElement {
@@ -6428,6 +6443,9 @@ pub(crate) fn replace_element(
             )
             .expect("element slot");
             *slot_mut = fresh;
+            let layer = staged.payload.added_layers[vec_index]
+                .as_authored()
+                .expect("authored layer");
             ElementRef::child(
                 root,
                 placement,
@@ -6440,12 +6458,10 @@ pub(crate) fn replace_element(
                 declaring_panel,
                 Some(layer_id),
             )
-            .with_label_domain(
+            .with_authored_leaf(
                 &staged,
-                staged.payload.added_layers[vec_index]
-                    .as_authored()
-                    .and_then(|l| element_at_path(l, &path))
-                    .filter(|el| path_text::repeated(el)),
+                layer,
+                element_at_path(layer, &path).expect("replacement"),
             )
         }
     };

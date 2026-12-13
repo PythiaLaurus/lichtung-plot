@@ -275,31 +275,9 @@ pub(super) fn edited_group(
     key: &GroupKey,
     theme: &super::ResolvedTheme,
 ) -> Option<crate::Element> {
-    use crate::elements::model::{ElementSelection, LocalEditRecord, OverrideKey};
-    if members.member_overrides.is_empty() {
-        return None;
-    }
-    let mut merged = LocalEditRecord::default();
-    for instance in [&layer.id, &el.id] {
-        for occurrence in std::iter::once(None).chain(members.occurrence.as_ref().map(Some)) {
-            if let Some(rec) = source.payload.element_overrides.get(&OverrideKey {
-                instance: instance.clone(),
-                occurrence: occurrence.cloned(),
-                selection: Some(ElementSelection::Group(key.clone())),
-            }) {
-                // Only scan the declaration tree for an actual layer edit,
-                // not once per route when only a leaf has edits.
-                if instance == &el.id
-                    || path_text::label(layer).is_some_and(|label| label.id == el.id)
-                {
-                    merged.merge_from(rec);
-                }
-            }
-        }
-    }
-    if merged.is_empty() {
-        return None;
-    }
+    let merged = members.group_edit(source, &el.id, &layer.id, key, || {
+        path_text::label(layer).is_some_and(|label| label.id == el.id)
+    })?;
     let mut edited = el.clone();
     super::apply_text_record_to_element(&mut edited, &merged, Some(theme));
     if let Some(v) = merged.visible {
