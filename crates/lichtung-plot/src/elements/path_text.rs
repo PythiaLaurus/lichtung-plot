@@ -153,9 +153,11 @@ impl Element {
     /// to try shortening at the preferred permitted size before shrinking.
     /// Measure the resulting line including spaces and the marker. An empty
     /// marker may retain a nonempty view. A zero line cap admits no view.
-    /// On an open straight guide, [`TextOverflow::clip`](crate::text::TextOverflow::clip)
+    /// On an open guide, [`TextOverflow::clip`](crate::text::TextOverflow::clip)
     /// or a terminal [`Clip`](crate::text::TextFailure::Clip) keeps the full pen
-    /// at the minimum permitted size and clips its ink at both guide ends.
+    /// at the minimum permitted size. Each endpoint cuts only its own
+    /// passage. A unit centered beyond the end uses the one-sided tangent
+    /// there, retaining its full advance and any ink reaching back inside.
     /// Wrapping and visible overflow are unsupported.
     pub fn pathtext(carrier: impl Into<PathTextCarrier>, text: impl Into<Text>) -> PathText {
         PathText {

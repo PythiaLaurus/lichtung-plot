@@ -34,7 +34,7 @@ impl TextMetrics {
         if clip.is_some() {
             clip = travel_clip(command, clip, &mut paths)?;
         }
-        let ink = PageInk::measure(command, fonts.as_deref(), clip, &paths)?;
+        let ink = PageInk::measure(command, fonts.as_deref(), clip, &mut paths, false)?;
         for (local, placed) in metrics.lines.iter_mut().zip(&text.lines) {
             place_logical(
                 local,
@@ -67,8 +67,10 @@ impl TextMetrics {
         paths: &mut Vec<ClipPath>,
     ) -> Result<Option<Rect>> {
         let depth = paths.len();
+        let unbounded = clip.is_none() && command.0.clip.is_none();
         let clip = travel_clip(command, clip, paths)?;
-        let result = PageInk::measure(command, fonts, clip, paths).map(|ink| ink.visible);
+        let result =
+            PageInk::measure(command, fonts, clip, paths, unbounded).map(|ink| ink.visible);
         paths.truncate(depth);
         result
     }
@@ -95,7 +97,8 @@ fn travel_clip(
 }
 
 struct PageInk<'a> {
-    paths: &'a [ClipPath],
+    paths: &'a mut Vec<ClipPath>,
+    unbounded: bool,
     full: Option<Rect>,
     visible: Option<Rect>,
 }
@@ -105,10 +108,12 @@ impl<'a> PageInk<'a> {
         command: &CanonicalPlannedText,
         fonts: Option<&FrozenFontRegistry>,
         mut clip: Option<Rect>,
-        paths: &'a [ClipPath],
+        paths: &'a mut Vec<ClipPath>,
+        unbounded: bool,
     ) -> Result<Self> {
         let mut ink = Self {
             paths,
+            unbounded: unbounded && !command.0.suppressed,
             full: None,
             visible: None,
         };
@@ -146,19 +151,24 @@ impl<'a> PageInk<'a> {
                         px(edges.right) - px(edges.left),
                         px(edges.top) - px(edges.bottom),
                     )?;
-                    ink.add(project(rect, rotation)?, clip, |clip, boundary| {
-                        let fonts = fonts.ok_or_else(|| {
-                            Error::Render("missing frozen fonts for clipped text".into())
-                        })?;
-                        let scale = placed_run.font_size / f64::from(run.units_per_em);
-                        let path =
-                            text.glyph_path(placed_run.unit, fonts, glyph, *position, scale)?;
-                        let path = geometry::close_for_fill(&path);
-                        if path.elements().is_empty() {
-                            return Ok(InkExtent::Empty);
-                        }
-                        clipped_fill(&path, clip, boundary)
-                    })?;
+                    ink.add(
+                        project(rect, rotation)?,
+                        clip,
+                        text.unit_clip(placed_run.unit),
+                        |clip, boundary| {
+                            let fonts = fonts.ok_or_else(|| {
+                                Error::Render("missing frozen fonts for clipped text".into())
+                            })?;
+                            let scale = placed_run.font_size / f64::from(run.units_per_em);
+                            let path =
+                                text.glyph_path(placed_run.unit, fonts, glyph, *position, scale)?;
+                            let path = geometry::close_for_fill(&path);
+                            if path.elements().is_empty() {
+                                return Ok(InkExtent::Empty);
+                            }
+                            clipped_fill(&path, clip, boundary)
+                        },
+                    )?;
                 }
             }
         }
@@ -238,18 +248,39 @@ impl PageInk<'_> {
                 RuleGeometry::Rectangle { bounds, unit } => {
                     let rotation = text.transform(unit);
                     let rect = Rect::from_canonical(bounds)?;
-                    self.add(project(rect, rotation)?, clip, |clip, boundary| {
-                        if !boundary.is_empty() {
-                            return clipped_fill(&rule.path(text), clip, boundary);
-                        }
-                        geometry::rectangle(rect, rotation, clip)
-                    })?;
+                    self.add(
+                        project(rect, rotation)?,
+                        clip,
+                        text.unit_clip(unit),
+                        |clip, boundary| {
+                            if !boundary.is_empty() {
+                                return clipped_fill(&rule.path(text), clip, boundary);
+                            }
+                            geometry::rectangle(rect, rotation, clip)
+                        },
+                    )?;
                 }
-                RuleGeometry::Decoration(_) => {
+                RuleGeometry::Decoration(i) => {
+                    let band = &text
+                        .text
+                        .path
+                        .as_ref()
+                        .expect("path decoration")
+                        .decorations[i];
+                    if let Some(b) = band.extensions {
+                        let pivot = text.center.value();
+                        include(
+                            &mut self.full,
+                            Rect::new(pivot.x + b.x0, pivot.y + b.y0, b.width(), b.height())?,
+                        );
+                    }
                     let path = rule.path(text);
+                    if path.is_empty() {
+                        continue;
+                    }
                     let b = path.bounding_box();
                     let bounds = Rect::new(b.x0, b.y0, b.width(), b.height())?;
-                    self.add(bounds, clip, |clip, boundary| {
+                    self.add(bounds, clip, None, |clip, boundary| {
                         clipped_fill(&path, clip, boundary)
                     })?;
                 }
@@ -268,14 +299,20 @@ impl PageInk<'_> {
             if let Some(support) = image.support {
                 let rotation = text.transform(image.unit);
                 let bounds = project(Rect::from_canonical(support)?, rotation)?;
-                self.add(bounds, clip, |clip, boundary| {
-                    let viewport = Rect::from_canonical(image.viewport)?;
-                    let transform = rotation * Affine::translate((viewport.left(), viewport.top()));
-                    image
-                        .graphic
-                        .content
-                        .projected_ink(transform, clip, boundary)
-                })?;
+                self.add(
+                    bounds,
+                    clip,
+                    text.unit_clip(image.unit),
+                    |clip, boundary| {
+                        let viewport = Rect::from_canonical(image.viewport)?;
+                        let transform =
+                            rotation * Affine::translate((viewport.left(), viewport.top()));
+                        image
+                            .graphic
+                            .content
+                            .projected_ink(transform, clip, boundary)
+                    },
+                )?;
             }
         }
         Ok(())
@@ -319,15 +356,42 @@ impl PageInk<'_> {
         &mut self,
         bounds: Rect,
         clip: Option<Rect>,
+        mask: Option<BezPath>,
         clipped: impl FnOnce(Rect, &[ClipPath]) -> Result<InkExtent>,
     ) -> Result<()> {
         include(&mut self.full, bounds);
-        let Some(clip) = clip else { return Ok(()) };
+        let Some(clip) = clip.or(self.unbounded.then_some(bounds)) else {
+            return Ok(());
+        };
+        let Some(path) = mask else {
+            return self.visible_piece(bounds, clip, clipped);
+        };
+        if path.is_empty() {
+            return Ok(());
+        }
+        if self.paths.len() == self.paths.capacity() {
+            crate::data::source::reserve_source(self.paths, 1)?;
+        }
+        self.paths.push(ClipPath {
+            path,
+            rule: crate::style::FillRule::NonZero,
+        });
+        let result = self.visible_piece(bounds, clip, clipped);
+        self.paths.pop();
+        result
+    }
+
+    fn visible_piece(
+        &mut self,
+        bounds: Rect,
+        clip: Rect,
+        clipped: impl FnOnce(Rect, &[ClipPath]) -> Result<InkExtent>,
+    ) -> Result<()> {
         let Some(piece) = clip.intersection(bounds) else {
             return Ok(());
         };
         let mut cut = false;
-        for path in self.paths {
+        for path in self.paths.iter() {
             match geometry::covers_rect(&path.path, path.rule, piece)? {
                 Some(true) => {}
                 Some(false) => return Ok(()),
@@ -337,7 +401,7 @@ impl PageInk<'_> {
         if !cut && clip.contains(bounds) {
             include(&mut self.visible, bounds);
         } else {
-            let boundary = if cut { self.paths } else { &[] };
+            let boundary = if cut { self.paths.as_slice() } else { &[] };
             match clipped(if cut { piece } else { clip }, boundary)? {
                 InkExtent::Bounds(rect) => include(&mut self.visible, rect),
                 InkExtent::Empty => {}

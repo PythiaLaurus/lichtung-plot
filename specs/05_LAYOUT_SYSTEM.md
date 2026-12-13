@@ -1016,17 +1016,28 @@ Clip participates in Uniform but does not count as a fitting trial.
 Use the common floor for a joint miss. A zero line cap still admits no
 placement. A successful complete or marked pen has no overflow clip.
 
-Terminal clipping requires an open straight continuous part; diagnose
-curved, returning or closed parts only if clipping is reached. Keep the
-original anchor and full rigid pen frame even when the middle or a unit
-lies outside the part. Intersect the painted result with the two inward
-half-planes normal to travel at `Q(0)` and `Q(L)`, including overhang at
-either end, displaced fragments, rules and inline graphics. This can cut
-through a single glyph. Do not bridge a break or repeat on another turn.
+Terminal clipping requires an open continuous part; diagnose closed
+travel only if clipping is reached. Use the original anchor and the
+**unclipped** pen midpoint for the whole-label upright choice. Place each
+rigid unit at its own full midpoint. For a midpoint outside `[0,L]`, extend
+only the pen frame by the signed excess along the one-sided endpoint
+tangent. Never recenter the visible remainder or extend the guide.
 Clamp both endpoints of each occupied station interval to `[0,L]` for
 reporting and gaps. Sample the occupied start, middle and end on the
 actual part. Keep full advances, page pen segments, local line metrics
 and pre-clip ink. Visual ancestor clips further restrict visible ink.
+
+At each end intersect ink with the inward half-plane normal to travel at
+`Q(0)` or `Q(L)`. Apply it only to the incident visit: from the port to
+the unit's station, projection along the port tangent must remain forward.
+Check the intervening primitives, not just the two tangents. A reversal
+or transverse branch ends that visit, even if a later lap has exactly
+the same position and direction. If a crossing unit itself spans a turn
+that prevents assigning a required cut, report the ambiguous interval.
+On a straight guide the two cuts apply to the entire line. Test displaced
+ink, including overhang, shifts, rules and inline graphics, even for a
+unit whose occupied interval has collapsed. Cuts can pass through a
+single glyph. Never bridge a break or move overflow to another pass.
 
 Choose the interval `[s0,s1]` and upright direction once. For pen interval
 `[a,b]` use stations `[s0+a,s0+b]`, or `[s1-b,s1-a]` when flipped. Place
@@ -1047,9 +1058,12 @@ choice once. Contiguous matching paint and vertical extents coalesce
 across shaping boundaries. Preserve changes of color and opacity.
 
 Use normal end caps, with no cap at a smooth closed seam. A full loop has
-oppositely wound boundaries. Never span a `MoveTo`. A displaced band
-outside an open curved part, an interior corner or a side whose local
-offset would collapse or reverse fails placement with its station range.
+oppositely wound boundaries. Never span a `MoveTo`. Under terminal Clip,
+intersect each displaced band interval with actual travel before tracing
+its sides. Include the straight tangent extensions only in pre-clip ink.
+An empty intersection paints nothing. Otherwise a displaced band outside
+an open curved part fails placement. An interior corner or a side whose
+local offset would collapse or reverse still fails with its station range.
 Check both edges: the offset regularity factor is affine in normal distance.
 Retain line segments and cubic curves, targeting 1e-6 CSS px for the
 parallel edges after station inversion. On native Béziers, subdivide until the

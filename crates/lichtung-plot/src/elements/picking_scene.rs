@@ -2013,6 +2013,35 @@ impl PickSceneBuilder {
         })
     }
 
+    fn text_clip(&mut self, clip: PickClipKind) {
+        self.push_group(
+            OpenGroupKind::Clip,
+            PickGroup {
+                opacity: 1.0,
+                blend: BlendMode::Normal,
+                isolation: Isolation::Auto,
+                clip: Some(clip),
+                bounds: None,
+                children: Vec::new(),
+            },
+        );
+    }
+
+    fn text_unit(
+        &mut self,
+        mask: Option<BezPath>,
+        draw: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        let Some(mask) = mask else { return draw(self) };
+        if mask.is_empty() {
+            return Ok(());
+        }
+        self.text_clip(PickClipKind::path(mask, FillRule::NonZero));
+        let result = draw(self);
+        self.pop_group();
+        result
+    }
+
     fn emit_planned_text(&mut self, canonical: &CanonicalPlannedText) -> Result<()> {
         let payload = &canonical.0;
         if payload.suppressed {
@@ -2031,17 +2060,7 @@ impl PickSceneBuilder {
                 TextClip::Travel(path) => PickClipKind::path(path.clone(), FillRule::NonZero),
                 TextClip::Region(rect) => PickClipKind::Rect(canonical_box_to_krect(*rect)),
             };
-            self.push_group(
-                OpenGroupKind::Clip,
-                PickGroup {
-                    opacity: 1.0,
-                    blend: BlendMode::Normal,
-                    isolation: Isolation::Auto,
-                    clip: Some(clip),
-                    bounds: None,
-                    children: Vec::new(),
-                },
-            );
+            self.text_clip(clip);
         }
         for (line, geometry) in payload.text.lines.iter().zip(&payload.lines) {
             // The canonical stream interleaves prose, mathematical fragments
@@ -2051,11 +2070,16 @@ impl PickSceneBuilder {
             let mut rules = geometry.rules.iter().peekable();
             for index in 0..=geometry.runs.len() {
                 while let Some(image) = images.next_if(|i| i.before_run == index) {
-                    self.text_image(image, payload.transform(image.unit))?;
+                    self.text_unit(payload.unit_clip(image.unit), |scene| {
+                        scene.text_image(image, payload.transform(image.unit))
+                    })?;
                 }
                 while let Some(rule) = rules.next_if(|r| r.before_run == index) {
                     crate::operation::check()?;
-                    self.text_fill(rule.path(payload), rule.paint.get_alpha());
+                    self.text_unit(payload.unit_clip(rule.unit()), |scene| {
+                        scene.text_fill(rule.path(payload), rule.paint.get_alpha());
+                        Ok(())
+                    })?;
                 }
                 let Some(geom_run) = geometry.runs.get(index) else {
                     break;
@@ -2084,7 +2108,10 @@ impl PickSceneBuilder {
                         combined.push(*el);
                     }
                 }
-                self.text_fill(combined, alpha);
+                self.text_unit(payload.unit_clip(geom_run.unit), |scene| {
+                    scene.text_fill(combined, alpha);
+                    Ok(())
+                })?;
             }
         }
         if payload.clip.is_some() {

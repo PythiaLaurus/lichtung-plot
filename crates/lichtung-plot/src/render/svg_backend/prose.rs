@@ -54,6 +54,55 @@ fn transform<S: SvgSink>(out: &mut S, text: &CanonicalTextPayload, unit: Option<
     }
 }
 
+// Unit masks live outside the native/outline replacement range. Both
+// paint orders reference them in page space, before the token transform.
+fn masks<S: SvgSink>(
+    out: &mut S,
+    text: &CanonicalTextPayload,
+    identity: usize,
+) -> Result<(), Error> {
+    if let Some(path) = &text.text.path {
+        for i in 0..path.unit_clips.len() {
+            crate::operation::check()?;
+            if let Some(mask) = text.unit_clip(Some(i)).filter(|p| !p.is_empty()) {
+                let _ = writeln!(
+                    out,
+                    r#"<clipPath id="__lichtung_port_{identity}_{i}"><path d="{}"/></clipPath>"#,
+                    mask.to_svg()
+                );
+            }
+        }
+    }
+    out.check()
+}
+
+pub(super) fn begin_unit<S: SvgSink>(
+    out: &mut S,
+    text: &CanonicalTextPayload,
+    identity: usize,
+    unit: Option<usize>,
+) -> bool {
+    let Some(i) = unit else { return false };
+    let Some(Some(mask)) = text.text.path.as_ref().and_then(|p| p.unit_clips.get(i)) else {
+        return false;
+    };
+    if mask.0.is_empty() {
+        let _ = writeln!(out, r#"<g display="none">"#);
+    } else {
+        let _ = writeln!(
+            out,
+            r#"<g clip-path="url(#__lichtung_port_{identity}_{i})">"#
+        );
+    }
+    true
+}
+
+pub(super) fn end_unit<S: SvgSink>(out: &mut S, wrapped: bool) {
+    if wrapped {
+        let _ = writeln!(out, "</g>");
+    }
+}
+
 pub(super) fn image<S: SvgSink>(
     out: &mut S,
     text: &CanonicalTextPayload,
@@ -63,6 +112,7 @@ pub(super) fn image<S: SvgSink>(
     index: usize,
 ) -> Result<(), Error> {
     crate::operation::check()?;
+    let wrapped = begin_unit(out, text, identity, image.unit);
     let bounds = image.viewport;
     let href = match image.graphic.content.href(policy.outline) {
         Err(Error::Render(_)) if policy.unknown_images => image.graphic.content.href(false)?,
@@ -75,6 +125,7 @@ pub(super) fn image<S: SvgSink>(
     );
     transform(out, text, image.unit);
     let _ = writeln!(out, "/>");
+    end_unit(out, wrapped);
     out.check()
 }
 
@@ -82,14 +133,18 @@ pub(super) fn rule<S: SvgSink>(
     out: &mut S,
     text: &CanonicalTextPayload,
     rule: &CanonicalRule,
+    identity: usize,
 ) -> Result<(), Error> {
     crate::operation::check()?;
     let fill = SvgPaint::from(rule.paint).attributes("fill");
     let super::primitives::RuleGeometry::Rectangle { bounds, unit } = rule.geometry else {
         let path = rule.path(text);
-        let _ = writeln!(out, r#"<path d="{}" {fill}/>"#, path.to_svg());
+        if !path.is_empty() {
+            let _ = writeln!(out, r#"<path d="{}" {fill}/>"#, path.to_svg());
+        }
         return out.check();
     };
+    let wrapped = begin_unit(out, text, identity, unit);
     let _ = write!(
         out,
         "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" {fill}",
@@ -97,6 +152,7 @@ pub(super) fn rule<S: SvgSink>(
     );
     transform(out, text, unit);
     let _ = writeln!(out, "/>");
+    end_unit(out, wrapped);
     out.check()
 }
 
@@ -131,6 +187,7 @@ impl<S: SvgSink> SvgSerializer<S> {
             let identity = self.replacement_count;
             let policy = super::ReplayPolicy::new(false);
             let preserve = self.buf();
+            masks(preserve, &text.0, identity)?;
             let start = preserve.len();
             // The range must also exist for a rule-only line or an assembly
             // whose individual parts have no selectable text.
@@ -148,15 +205,17 @@ impl<S: SvgSink> SvgSerializer<S> {
                     image(preserve, &text.0, item, policy, identity, i)?;
                 }
                 while let Some(r) = rules.next_if(|r| r.before_run == slot) {
-                    rule(preserve, &text.0, r)?;
+                    rule(preserve, &text.0, r, identity)?;
                 }
+                let wrapped = begin_unit(preserve, &text.0, identity, geometry.runs[index].unit);
                 token(preserve, &text.0, line_index, index)?;
+                end_unit(preserve, wrapped);
             }
             for (i, item) in images {
                 image(preserve, &text.0, item, policy, identity, i)?;
             }
             for r in rules {
-                rule(preserve, &text.0, r)?;
+                rule(preserve, &text.0, r, identity)?;
             }
             let _ = writeln!(preserve, "</g>");
             preserve.check()?;

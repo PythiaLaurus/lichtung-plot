@@ -20,6 +20,7 @@ pub(crate) struct Piece {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PathPlan {
     pub(crate) clip: Option<TravelClip>,
+    pub(crate) unit_clips: Vec<Option<UnitClip>>,
     pub(crate) decorations: Vec<Decoration>,
     pub(crate) metrics: PathTextMetrics,
     pub(crate) runs: Vec<Vec<Piece>>,
@@ -27,6 +28,12 @@ pub(crate) struct PathPlan {
     pub(crate) rigid: bool,
     pub(crate) split_join: bool,
 }
+
+/// One finite convex mask in pivot coordinates. An empty mask keeps
+/// source and placement but contributes no paint.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UnitClip(pub(crate) kurbo::BezPath);
+impl Eq for UnitClip {}
 
 /// Two normal cuts in top-down CSS coordinates relative to the rounded
 /// text pivot. The long edges lie outside all ink, including displaced runs.
@@ -118,6 +125,7 @@ pub(crate) struct Decoration {
     pub(crate) after_run: usize,
     pub(crate) paint: crate::Color,
     pub(crate) path: kurbo::BezPath,
+    pub(crate) extensions: Option<kurbo::Rect>,
 }
 impl Eq for Decoration {}
 
@@ -224,6 +232,7 @@ impl PathUnits {
         }
         Ok(PathPlan {
             clip: None,
+            unit_clips: Vec::new(),
             metrics,
             decorations: Vec::new(),
             runs: self.runs,
@@ -237,7 +246,7 @@ impl PathUnits {
 impl PathPlan {
     // Even a single rigid cluster may have a curved decoration.
     pub(crate) fn individual(&self) -> bool {
-        !self.rigid || !self.decorations.is_empty()
+        !self.rigid || !self.decorations.is_empty() || !self.unit_clips.is_empty()
     }
 
     /// Top-down paint boxes relative to the command pivot. Clip continuous
@@ -252,7 +261,7 @@ impl PathPlan {
         use crate::render::ink::{geometry, Precision};
         use kurbo::Shape;
         for band in &self.decorations {
-            if band.paint.get_alpha() == 0. {
+            if band.path.is_empty() || band.paint.get_alpha() == 0. {
                 continue;
             }
             let mut bounds = band.path.bounding_box();
@@ -294,10 +303,7 @@ impl PathPlan {
             text.style.paint,
             self.individual().then_some(self),
             |id, ink| {
-                #[expect(clippy::cast_precision_loss, reason = "selected CSS quanta")]
-                let px = |v: i64| v as f64 / 1024.;
-                let mut rect =
-                    kurbo::Rect::new(px(ink.left), -px(ink.top), px(ink.right), -px(ink.bottom));
+                let mut rect = ink.rect();
                 if let Some((start, end)) = travel {
                     rect.x0 = rect.x0.max(start);
                     rect.x1 = rect.x1.min(end);
@@ -305,7 +311,38 @@ impl PathPlan {
                         return Ok(());
                     }
                 }
-                visit(self.metrics.units[id].transform().transform_rect_bbox(rect))
+                let frame = self.metrics.units[id].transform();
+                let Some(Some(mask)) = self.unit_clips.get(id) else {
+                    return visit(frame.transform_rect_bbox(rect));
+                };
+                if mask.0.is_empty() {
+                    return Ok(());
+                }
+                // A tilted port can miss the support even when the two
+                // enclosing boxes overlap. Clip before taking page extrema.
+                let mask = geometry::ClipPath {
+                    path: mask.0.clone(),
+                    rule: crate::style::FillRule::NonZero,
+                };
+                let region = match clip {
+                    Some(region) => region,
+                    None => mask.bounds()?,
+                };
+                match geometry::masked_rectangle(
+                    crate::layout::Rect::new(rect.x0, rect.y0, rect.width(), rect.height())?,
+                    frame,
+                    region,
+                    &[mask],
+                )? {
+                    InkExtent::Bounds(b) => visit(kurbo::Rect::from_origin_size(
+                        (b.left(), b.top()),
+                        (b.width(), b.height()),
+                    )),
+                    InkExtent::Empty => Ok(()),
+                    InkExtent::Unknown => Err(Error::Render(
+                        "cannot establish pathtext unit support at clip port".into(),
+                    )),
+                }
             },
         )
     }

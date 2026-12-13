@@ -817,6 +817,48 @@ pub(super) struct Span {
 }
 
 impl Span {
+    pub(super) fn forward(&self, a: f64, b: f64, axis: Vec2) -> Result<bool> {
+        self.forward_interval(
+            I {
+                low: self.parameter(a),
+                high: self.parameter(b),
+            },
+            axis,
+            &mut 256,
+        )
+    }
+
+    fn forward_interval(&self, t: I, axis: Vec2, budget: &mut usize) -> Result<bool> {
+        crate::operation::check()?;
+        let [x, y] = self
+            .trace
+            .page_velocity(&self.trace.inputs(t))
+            .ok_or_else(|| {
+                self.trace
+                    .error(t, "cannot establish projected port direction")
+            })?;
+        let projection = x.0[0].mul(exact(axis.x)).add(y.0[0].mul(exact(axis.y)));
+        if projection.low > 0. {
+            return Ok(true);
+        }
+        if projection.high <= 0. {
+            return Ok(false);
+        }
+        // A turn anywhere ends this visit. Check both ends before
+        // refining towards a transverse tangent in the interior.
+        for u in [t.low, t.low.midpoint(t.high), t.high] {
+            if self.trace.velocity(u)?.dot(axis) <= 0. {
+                return Ok(false);
+            }
+        }
+        if t.high - t.low <= MIN_WIDTH || *budget == 0 {
+            return Err(self.trace.error(t, "cannot establish projected port visit"));
+        }
+        let [a, b] = halves(t);
+        *budget -= 1;
+        Ok(self.forward_interval(a, axis, budget)? && self.forward_interval(b, axis, budget)?)
+    }
+
     pub(super) fn domain(&self) -> std::ops::Range<f64> {
         self.t.low..self.t.high
     }

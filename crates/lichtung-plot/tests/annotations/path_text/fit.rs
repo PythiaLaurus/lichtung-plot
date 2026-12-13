@@ -139,7 +139,7 @@ fn a_reversed_inner_parallel_can_use_one_turn_across_the_seam() -> Result<()> {
         .edit_elements([ring], [ElementEdit::text("W".repeat(40))])?
         .render()
         .unwrap_err();
-    assert!(err.to_string().contains("open straight part"), "{err}");
+    assert!(err.to_string().contains("open part"), "{err}");
     Ok(())
 }
 

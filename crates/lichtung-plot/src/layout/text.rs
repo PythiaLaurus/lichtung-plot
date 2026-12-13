@@ -129,6 +129,19 @@ pub(crate) struct TextInkBounds {
     pub(crate) top: i64,
 }
 
+impl TextInkBounds {
+    #[expect(clippy::cast_precision_loss, reason = "selected CSS quanta")]
+    pub(crate) fn rect(self) -> kurbo::Rect {
+        let px = |v: i64| v as f64 / 1024.;
+        kurbo::Rect::new(
+            px(self.left),
+            -px(self.top),
+            px(self.right),
+            -px(self.bottom),
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PlannedGlyph {
     pub(crate) face: FaceIdentity,

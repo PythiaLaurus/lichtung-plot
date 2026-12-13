@@ -1332,7 +1332,7 @@ pub(crate) fn compute_clipped_ink_bounds(
                 // Use the same frozen fills as text_metrics when available.
                 let mut clipped = || {
                     let path = placed.plan.path.as_ref()?;
-                    if paths.is_empty() && path.clip.is_none() {
+                    if paths.is_empty() && path.clip.is_none() && path.unit_clips.is_empty() {
                         return None;
                     }
                     // Embedded fragments have no live capture. Use their own

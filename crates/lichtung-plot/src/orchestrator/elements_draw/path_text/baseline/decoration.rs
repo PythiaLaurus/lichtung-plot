@@ -83,10 +83,41 @@ impl Station<'_> {
             let (start, end) = self.stations(px(b.left), px(b.right));
             let first = if reverse { self.length - end } else { start };
             let offsets = [b.top, b.bottom].map(|y| self.part.offset + sign * px(y));
-            let mut path = self
-                .part
-                .band(first, end - start, offsets)
-                .map_err(|e| e.with_prefix(&format!("pathtext decoration at {start}..{end}")))?;
+            let mut extensions = None::<kurbo::Rect>;
+            if let Some(ports) = self.ports {
+                // Full page ink includes displaced rule portions outside Q.
+                // Only their bounds are needed; never paint an extension.
+                let (lo, hi) = self.pen_stations(px(b.left), px(b.right));
+                for ((p, t), (a, z)) in ports.into_iter().zip([
+                    (lo, hi.min(0.)),
+                    ((lo - self.length).max(0.), hi - self.length),
+                ]) {
+                    if a >= z {
+                        continue;
+                    }
+                    for x in [a, z] {
+                        for y in [px(b.top), px(b.bottom)] {
+                            let q = p - pivot + t * x + left(t) * if self.flipped { -y } else { y };
+                            if !q.is_finite() {
+                                return Err(Error::Render(
+                                    "non-finite pathtext rule extension".into(),
+                                ));
+                            }
+                            extensions = Some(
+                                extensions
+                                    .map_or(kurbo::Rect::from_points(q, q), |r| r.union_pt(q)),
+                            );
+                        }
+                    }
+                }
+            }
+            let mut path = if self.ports.is_some() && start >= end {
+                BezPath::new()
+            } else {
+                self.part
+                    .band(first, end - start, offsets)
+                    .map_err(|e| e.with_prefix(&format!("pathtext decoration at {start}..{end}")))?
+            };
             path.apply_affine(Affine::translate(-pivot));
             if !path.is_finite() {
                 return Err(Error::Render("non-finite pathtext decoration".into()));
@@ -95,6 +126,7 @@ impl Station<'_> {
                 after_run: span.after_run,
                 paint: span.paint,
                 path,
+                extensions,
             })
         }))
     }

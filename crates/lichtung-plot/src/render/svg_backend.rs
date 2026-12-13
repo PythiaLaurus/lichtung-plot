@@ -280,8 +280,9 @@ impl SvgBackend {
                 prose::image(outlined, text, item, policy, outline.identity, index)?;
             }
             while let Some(rule) = rules.next_if(|r| r.before_run == i) {
-                prose::rule(outlined, text, rule)?;
+                prose::rule(outlined, text, rule, outline.identity)?;
             }
+            let wrapped = prose::begin_unit(outlined, text, outline.identity, geometry.unit);
             let run = geometry.shaped(line);
             let fill = SvgPaint::from(
                 run.style
@@ -359,12 +360,13 @@ impl SvgBackend {
                     outlined.check()?;
                 }
             }
+            prose::end_unit(outlined, wrapped);
         }
         for (index, item) in images {
             prose::image(outlined, text, item, policy, outline.identity, index)?;
         }
         for rule in rules {
-            prose::rule(outlined, text, rule)?;
+            prose::rule(outlined, text, rule, outline.identity)?;
         }
         Ok(())
     }

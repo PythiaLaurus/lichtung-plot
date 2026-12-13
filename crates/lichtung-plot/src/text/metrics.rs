@@ -76,6 +76,8 @@ impl PathTextUnit {
     }
 
     /// Actual pen segment in page CSS pixels, from leading to trailing edge.
+    /// Its midpoint follows the full advance, even beyond a clipped guide
+    /// end, where the pen frame continues along the endpoint tangent.
     pub fn page_baseline(&self) -> [(f64, f64); 2] {
         let (x, y) = self.middle;
         let (tx, ty) = self.direction;
@@ -153,7 +155,7 @@ impl PathTextMetrics {
 
     /// Occupied station interval, unwrapped across a closed seam. For
     /// terminal clipping this is the part of the advance on the guide.
-    /// The line's page baseline still describes the full pen.
+    /// The units' page baselines still describe the complete pen.
     pub const fn interval(&self) -> (f64, f64) {
         self.interval
     }
@@ -164,7 +166,9 @@ impl PathTextMetrics {
         self.samples
     }
 
-    /// Unit direction of travel at the middle station, before upright reading.
+    /// Unit direction of travel at the occupied middle, before upright reading.
+    /// With terminal clipping, the full pen midpoint used to choose upright
+    /// reading may be at a different station.
     pub const fn tangent(&self) -> (f64, f64) {
         self.tangent
     }

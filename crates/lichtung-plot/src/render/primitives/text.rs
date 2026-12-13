@@ -77,6 +77,13 @@ pub(crate) enum RuleGeometry {
 }
 
 impl CanonicalRule {
+    pub(crate) fn unit(&self) -> Option<usize> {
+        match self.geometry {
+            RuleGeometry::Rectangle { unit, .. } => unit,
+            RuleGeometry::Decoration(_) => None,
+        }
+    }
+
     /// Actual page-space fill, also for consumers of native text outlines.
     pub(crate) fn path(&self, text: &super::CanonicalTextPayload) -> BezPath {
         match self.geometry {
@@ -360,6 +367,12 @@ impl CanonicalTextLine {
 }
 
 impl super::CanonicalTextPayload {
+    pub(crate) fn unit_clip(&self, unit: Option<usize>) -> Option<BezPath> {
+        let mask = self.text.path.as_ref()?.unit_clips.get(unit?)?.as_ref()?;
+        let pivot = self.center.value();
+        Some(Affine::translate((pivot.x, pivot.y)) * &mask.0)
+    }
+
     pub(crate) fn transform(&self, unit: Option<usize>) -> Affine {
         if let Some(index) = unit {
             let pen = self.lines[0].origin.value();

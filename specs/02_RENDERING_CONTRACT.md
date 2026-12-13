@@ -780,9 +780,13 @@ placements defined in `05_LAYOUT_SYSTEM.md`. Freeze the selected size and
 single complete or explicitly abbreviated display before capture. Preserve
 the original source and reading, including alt text. Place the selected
 display's full advance, including spaces and any marker. A terminal travel
-clip belongs to the command, relative to its rounded pivot. Use its actual
-normal edges for both SVG modes, raster replay, picking, visible bounds and
-frozen extraction. An empty intersection retains the placement and owner.
+clip belongs to the command, relative to its rounded pivot. Freeze a
+shared strip for straight travel or visit-local masks for rigid units on
+a bend, together with continuous bands cut at their displaced stations.
+The same mask follows each unit's glyphs, rules and images in visual
+and logical order. Use those cuts for both SVG modes, raster replay,
+picking, visible bounds and frozen extraction. An empty intersection
+retains the placement and owner.
 Reserve only the occupied travel plus padding. A fit-hidden occurrence retains hidden metrics
 under the original selection and contributes no command. Its guide and glyphs do not
 create observations or additional pick owners. Collision bounds, picking,

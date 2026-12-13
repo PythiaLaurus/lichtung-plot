@@ -4,6 +4,7 @@
 mod breaks;
 mod decoration;
 pub(super) mod ink;
+mod ports;
 mod projected;
 
 use crate::coordinates::{space::curve::CurveMap, Affine2D};
@@ -792,19 +793,25 @@ pub(super) struct Station<'a> {
     pen: (f64, f64),
     pub(super) interval: (f64, f64),
     pub(super) pen_middle: Point,
-    pub(super) ports: Option<[Point; 2]>,
+    pub(super) ports: Option<[(Point, Vec2); 2]>,
+    pub(super) straight_clip: bool,
+    pub(super) pen_tangent: Vec2,
     pub(super) samples: [Point; 3],
     pub(super) tangent: Vec2,
     pub(super) flipped: bool,
 }
 
 impl Station<'_> {
-    pub(super) fn stations(&self, start: f64, end: f64) -> (f64, f64) {
-        let (a, b) = if self.flipped {
+    fn pen_stations(&self, start: f64, end: f64) -> (f64, f64) {
+        if self.flipped {
             (self.pen.1 - end, self.pen.1 - start)
         } else {
             (self.pen.0 + start, self.pen.0 + end)
-        };
+        }
+    }
+
+    pub(super) fn stations(&self, start: f64, end: f64) -> (f64, f64) {
+        let (a, b) = self.pen_stations(start, end);
         if self.ports.is_some() {
             (a.clamp(0., self.length), b.clamp(0., self.length))
         } else {
@@ -812,11 +819,35 @@ impl Station<'_> {
         }
     }
 
-    pub(super) fn unit(&self, reverse: bool, interval: (f64, f64)) -> Result<(Point, Vec2)> {
+    pub(super) fn unit(&self, reverse: bool, a: f64, b: f64) -> Result<(Point, Vec2)> {
+        let (start, end) = self.pen_stations(a, b);
         let (point, tangent) = self
             .part
-            .sample(interval.0.midpoint(interval.1), reverse, true)?;
+            .pen_frame(start.midpoint(end), reverse, self.ports)?;
         Ok((point, if self.flipped { -tangent } else { tangent }))
+    }
+}
+
+impl Part {
+    // Only rigid pen frames may leave an open route. Never feed an
+    // extended distance to the inverse length, a stroke cut or a gap.
+    fn pen_frame(
+        &self,
+        s: f64,
+        reverse: bool,
+        ports: Option<[(Point, Vec2); 2]>,
+    ) -> Result<(Point, Vec2)> {
+        if let Some(ends) = ports {
+            if s <= 0. || s >= self.length {
+                let (p, t) = ends[usize::from(s > 0.)];
+                let point = p + t * (s - s.clamp(0., self.length));
+                if !point.is_finite() {
+                    return Err(direction_error());
+                }
+                return Ok((point, t));
+            }
+        }
+        self.sample(s, reverse, true)
     }
 }
 
@@ -881,9 +912,9 @@ impl Window {
         let start = anchor - factor * advance;
         let end = anchor + (1. - factor) * advance;
         let ports = if clip {
-            if part.closed || !part.straight()? {
+            if part.closed {
                 return Err(Error::Render(format!(
-                    "source contour {}: terminal pathtext Clip requires an open straight part; curved, returning and closed travel are unsupported", part.source_contour
+                    "source contour {}: terminal pathtext Clip requires an open part; closed travel is unsupported", part.source_contour
                 ).into()));
             }
             if [start, end, length]
@@ -895,8 +926,8 @@ impl Window {
                 ));
             }
             Some([
-                part.sample(0., guide.reverse, true)?.0,
-                part.sample(length, guide.reverse, true)?.0,
+                part.sample(0., guide.reverse, false)?,
+                part.sample(length, guide.reverse, false)?,
             ])
         } else {
             None
@@ -908,20 +939,28 @@ impl Window {
             pen
         };
         let (middle, tangent) = part.sample(start.midpoint(end), guide.reverse, true)?;
-        let pen_middle = if clip {
+        let straight_clip = clip && part.straight()?;
+        let (pen_middle, pen_tangent) = if straight_clip {
             // Extend only the rigid pen frame, never the route. In particular
             // an off-centre anchor does not recenter the surviving ink.
-            part.sample(anchor, guide.reverse, false)?.0 + tangent * ((0.5 - factor) * advance)
+            (
+                part.sample(anchor, guide.reverse, false)?.0 + tangent * ((0.5 - factor) * advance),
+                tangent,
+            )
+        } else if clip {
+            part.pen_frame(pen.0.midpoint(pen.1), guide.reverse, ports)?
         } else {
-            middle
+            (middle, tangent)
         };
-        let flipped = guide.upright && tangent.x < -1e-12;
+        let flipped = guide.upright && pen_tangent.x < -1e-12;
         Ok(Station {
             source_contour: part.source_contour,
             length,
             closed: part.closed,
             pen,
             pen_middle,
+            pen_tangent,
+            straight_clip,
             ports,
             interval: (start, end),
             samples: [

@@ -775,9 +775,9 @@ fn place_on(
     let advance = line.logical_advance_quanta as f64 / 1024.;
     let station = window.locate(guide, part, advance, clip)?;
     let reading = if station.flipped {
-        -station.tangent
+        -station.pen_tangent
     } else {
-        station.tangent
+        station.pen_tangent
     };
     // The backend rotates about its ink-aligned block anchor. Undo the
     // selected line's bearing so its *advance* midpoint hits the station.
@@ -816,11 +816,11 @@ fn place_on(
         // Straight lines keep the original unsplit runs and the same
         // single rounded pivot as ordinary baseline placement.
         let target = pivot + reading * (bearing + a.midpoint(b));
-        let (middle, tangent) = if clip {
+        let (middle, tangent) = if station.straight_clip {
             // Clip the occupied stations, not the unit's pen frame.
             (target, reading)
         } else {
-            station.unit(guide.reverse, interval)?
+            station.unit(guide.reverse, a, b)?
         };
         rigid &= middle.distance(target) <= 1e-7 && (reading - tangent).hypot() <= 1e-10;
         Ok(crate::text::PathTextUnit {
@@ -831,14 +831,6 @@ fn place_on(
         })
     })?;
     let origin = kurbo::Vec2::new(origin.x, origin.y);
-    if let Some(ports) = station.ports {
-        path.clip = Some(crate::layout::text::path::TravelClip::new(
-            ports,
-            station.tangent,
-            origin,
-            line,
-        )?);
-    }
     path.rigid = rigid;
     if rigid {
         for unit in &mut path.metrics.units {
@@ -847,6 +839,7 @@ fn place_on(
             unit.direction = (reading.x, reading.y);
         }
     }
+    station.clip_units(&mut path, &plan, guide.reverse, origin)?;
     path.decorations = station.decorations(line, guide.reverse, rigid, origin)?;
     Ok(PlacedText {
         placement,
