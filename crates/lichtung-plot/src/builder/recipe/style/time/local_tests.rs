@@ -38,11 +38,14 @@ fn exact() -> Result<AxisOptions> {
     ])
 }
 
-fn styles<K: Marker>(plot: &Plot<K>) -> Result<[Recipe; 2]> {
-    Ok([
-        plot.get_recipe_with_scope(PlotRecipeScope::Style)?,
-        plot.get_recipe()?.style()?,
-    ])
+fn style<K: Marker>(plot: &Plot<K>) -> Result<Recipe> {
+    let direct = plot.get_recipe_with_scope(PlotRecipeScope::Style)?;
+    let projected = plot.get_recipe()?.style()?;
+    assert_eq!(
+        direct.style_root("plot")?.to_string(),
+        projected.style_root("plot")?.to_string()
+    );
+    Ok(direct)
 }
 
 fn svg<K: Marker>(plot: &Plot<K>) -> Result<String> {
@@ -76,21 +79,21 @@ fn local_time_respects_exact_ticks_and_explicit_clears_in_declaration_order() ->
         assert!(ticks.is_function());
         Ok(ticks)
     };
-    let source_styles = styles(&source)?;
-    let manual = svg(&masked.clone().apply_style(&source_styles[0])?)?;
-    assert!(manual.contains("handwritten") && !manual.contains("Année"));
+    let source_style = style(&source)?;
+    let (manual, _, _, _) = masked
+        .clone()
+        .apply_style(&source_style)?
+        .description()
+        .effective_primary_axis_spec(0, None, &PanelPath::root());
+    assert_eq!(manual.temporal_exact_ticks, exact()?.temporal_exact_ticks);
     let expected = daily()?;
-    for pair in [source_styles, styles(&restored)?] {
-        for style in pair {
-            assert_eq!(received(&style)?.get_format(), expected.get_format());
-        }
+    for recipe in [source_style, style(&restored)?] {
+        assert_eq!(received(&recipe)?.get_format(), expected.get_format());
     }
     let mut clear = AxisOptions::new().clear_ticks();
     clear.patch.time_generation_clear = true;
     for plot in [masked.clone(), edit(masked, clear)?] {
-        for style in styles(&plot)? {
-            assert_eq!(received(&style)?.get_format(), Some(&old));
-        }
+        assert_eq!(received(&style(&plot)?)?.get_format(), Some(&old));
     }
     Ok(())
 }
@@ -121,34 +124,32 @@ fn independent_time_style_matches_side_index_and_retains_receiving_overlay() -> 
     )?;
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("secondary.toml");
-    for style in styles(&source)? {
-        style.write(&path)?;
-        let style = Recipe::read(&path)?;
-        let applied = target.clone().apply_style(&style)?;
-        let text = svg(&applied)?;
-        assert!(text.contains("Année 2025") && text.contains("Receiver"));
-        assert!(!text.contains("1 mars") && !text.contains("Source"));
-        let effective = applied.get_secondary_axis_in(&PanelPath::root(), &axis)?;
-        assert!(effective
-            .get_options()
-            .time_generation
-            .as_ref()
-            .unwrap()
-            .is_function());
-        let numeric = Plot::scatter(values(), values());
-        let wrong = numeric
-            .clone()
-            .secondary_axis(SecondaryAxis::independent(AxisSide::Top).limits(0., 1.)?)?;
-        for mut incompatible in [numeric, wrong] {
-            let error = super::super::apply_plot_recipe(&mut incompatible, &style).unwrap_err();
-            let message = error.to_string();
-            assert!(
-                message.contains("local_axis_overrides[0]")
-                    && message.contains("secondary_axes.top[0]"),
-                "{error}"
-            );
-            assert!(incompatible.get_theme().is_none());
-        }
+    style(&source)?.write(&path)?;
+    let style = Recipe::read(&path)?;
+    let applied = target.apply_style(&style)?;
+    let text = svg(&applied)?;
+    assert!(text.contains("Année 2025") && text.contains("Receiver"));
+    assert!(!text.contains("1 mars") && !text.contains("Source"));
+    let effective = applied.get_secondary_axis_in(&PanelPath::root(), &axis)?;
+    assert!(effective
+        .get_options()
+        .time_generation
+        .as_ref()
+        .unwrap()
+        .is_function());
+    let numeric = Plot::scatter(values(), values());
+    let wrong = numeric
+        .clone()
+        .secondary_axis(SecondaryAxis::independent(AxisSide::Top).limits(0., 1.)?)?;
+    for mut incompatible in [numeric, wrong] {
+        let error = super::super::apply_plot_recipe(&mut incompatible, &style).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("local_axis_overrides[0]")
+                && message.contains("secondary_axes.top[0]"),
+            "{error}"
+        );
+        assert!(incompatible.get_theme().is_none());
     }
     Ok(())
 }
@@ -185,37 +186,35 @@ fn facet_time_exceptions_follow_original_keys_not_panel_order() -> Result<()> {
             AxisRef::X,
             AxisOptions::new().label(crate::Text::math("current")),
         )?;
-    for style in styles(&source)? {
-        let applied = target.clone().apply_style(&style)?;
-        let reapplied = applied.clone().apply_style(&style)?;
+    let style = style(&source)?;
+    let applied = target.apply_style(&style)?;
+    let reapplied = applied.clone().apply_style(&style)?;
+    assert_eq!(
+        applied.description().local_axis_overrides_spec(),
+        reapplied.description().local_axis_overrides_spec()
+    );
+    for (name, expected) in [
+        ("A", old),
+        (
+            "B",
+            TimeTicks::calendar(CalendarUnit::Month).format(daily()?.get_format().unwrap().clone()),
+        ),
+    ] {
+        let panel = PanelPath::root().facet(name);
+        let (spec, label, _, _) =
+            applied
+                .description()
+                .effective_primary_axis_spec(0, Some(&name.into()), &panel);
         assert_eq!(
-            applied.description().local_axis_overrides_spec(),
-            reapplied.description().local_axis_overrides_spec()
+            label,
+            Some(if name == "A" {
+                ink("current")
+            } else {
+                crate::Text::new("other")
+            })
         );
-        for (name, expected) in [
-            ("A", old.clone()),
-            (
-                "B",
-                TimeTicks::calendar(CalendarUnit::Month)
-                    .format(daily()?.get_format().unwrap().clone()),
-            ),
-        ] {
-            let panel = PanelPath::root().facet(name);
-            let (spec, label, _, _) =
-                applied
-                    .description()
-                    .effective_primary_axis_spec(0, Some(&name.into()), &panel);
-            assert_eq!(
-                label,
-                Some(if name == "A" {
-                    ink("current")
-                } else {
-                    crate::Text::new("other")
-                })
-            );
-            assert_eq!(spec.time_generation, Some(expected));
-            assert!(spec.temporal_exact_ticks.is_none());
-        }
+        assert_eq!(spec.time_generation, Some(expected));
+        assert!(spec.temporal_exact_ticks.is_none());
     }
     Ok(())
 }
@@ -238,22 +237,21 @@ fn local_secondary_role_counts_only_axes_on_the_selected_side() -> Result<()> {
     )?;
     let target =
         pair(2025)?.secondary_axis(SecondaryAxis::independent(AxisSide::Right).limits(0., 2.)?)?;
-    for style in styles(&source)? {
-        let applied = target.clone().apply_style(&style)?;
-        let primary_top = AxisRef::secondary(AxisSide::Top, 0);
-        assert_eq!(
-            applied.get_secondary_axis(&primary_top),
-            target.get_secondary_axis(&primary_top)
-        );
-        let second = applied.get_secondary_axis(&role).unwrap();
-        assert_eq!(second.get_options().time_generation, Some(daily()?));
-        let wrong = host(2025, "Top", TimeTicks::automatic())?;
-        let error = wrong.apply_style(&style).err().unwrap();
-        assert!(
-            error.to_string().contains("secondary_axes.top[1]"),
-            "{error}"
-        );
-    }
+    let style = style(&source)?;
+    let applied = target.clone().apply_style(&style)?;
+    let primary_top = AxisRef::secondary(AxisSide::Top, 0);
+    assert_eq!(
+        applied.get_secondary_axis(&primary_top),
+        target.get_secondary_axis(&primary_top)
+    );
+    let second = applied.get_secondary_axis(&role).unwrap();
+    assert_eq!(second.get_options().time_generation, Some(daily()?));
+    let wrong = host(2025, "Top", TimeTicks::automatic())?;
+    let error = wrong.apply_style(&style).err().unwrap();
+    assert!(
+        error.to_string().contains("secondary_axes.top[1]"),
+        "{error}"
+    );
     Ok(())
 }
 
@@ -295,7 +293,7 @@ fn exact_label_style_keeps_positions_empty_slots_and_dormant_policies() -> Resul
     let format = NumericFormat::default()
         .unit(Some(NumericUnit::new("kg", NumericUnitPlacement::Shared)))?;
     let numeric = Plot::line(values(), values())
-        .x_tick_format(format.clone())
+        .x_tick_format(format)
         .x_tick_generation(crate::coordinates::TickGeneration::exact_count(
             4,
             crate::coordinates::TickSpace::Data,
@@ -305,33 +303,39 @@ fn exact_label_style_keeps_positions_empty_slots_and_dormant_policies() -> Resul
             (1.5, Text::math("v")),
             (2., Text::math("w")),
         ]);
-    for style in [direct, Recipe::read(&path)?, source.get_recipe()?.style()?] {
-        assert!(style.bindings().is_empty());
-        let applied = target.clone().apply_style(&style)?;
-        let mut expected = target.description().x_axis_spec().clone();
-        expected.temporal_exact_ticks.as_mut().unwrap()[1].label = ink("z").alt_text("live");
-        assert_eq!(applied.description().x_axis_spec(), &expected);
-        let applied = numeric.clone().apply_style(&style)?;
-        let mut expected = numeric.description().x_axis_spec().clone();
-        for (tick, s) in expected
-            .exact_ticks
-            .as_mut()
-            .unwrap()
-            .iter_mut()
-            .zip(["u", "v", "w"])
-        {
-            tick.label = ink(s);
-        }
-        assert_eq!(applied.description().x_axis_spec(), &expected);
+    let projected = source.get_recipe()?.style()?;
+    assert_eq!(
+        direct.style_root("plot")?.to_string(),
+        projected.style_root("plot")?.to_string()
+    );
+    let reread = Recipe::read(&path)?;
+    assert_eq!(
+        reread.style_root("plot")?.to_string(),
+        direct.style_root("plot")?.to_string()
+    );
+    assert!(reread.bindings().is_empty());
+    let applied = target.clone().apply_style(&reread)?;
+    let mut expected = target.description().x_axis_spec().clone();
+    expected.temporal_exact_ticks.as_mut().unwrap()[1].label = ink("z").alt_text("live");
+    assert_eq!(applied.description().x_axis_spec(), &expected);
+    let applied = numeric.clone().apply_style(&reread)?;
+    let mut expected = numeric.description().x_axis_spec().clone();
+    for (tick, s) in expected
+        .exact_ticks
+        .as_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(["u", "v", "w"])
+    {
+        tick.label = ink(s);
     }
+    assert_eq!(applied.description().x_axis_spec(), &expected);
     let plain = Plot::line(values(), values()).x_ticks(vec![AxisTick::new(1., "one")]);
-    for style in styles(&plain)? {
-        let applied = numeric.clone().apply_style(&style)?;
-        assert_eq!(
-            applied.description().x_axis_spec(),
-            numeric.description().x_axis_spec()
-        );
-    }
+    let applied = numeric.clone().apply_style(&style(&plain)?)?;
+    assert_eq!(
+        applied.description().x_axis_spec(),
+        numeric.description().x_axis_spec()
+    );
     Ok(())
 }
 
@@ -401,37 +405,34 @@ fn axis_text_matches_secondary_mode_and_named_floating_slots() -> Result<()> {
         .secondary_axis(top.label(Text::math("x")))?
         .floating_axis(other.clone())?
         .floating_axis(receiver)?;
-    for style in styles(&source)? {
-        let applied = target.clone().apply_style(&style)?;
-        assert_eq!(
-            applied
-                .get_secondary_axis(&axis)
-                .unwrap()
-                .get_options()
-                .label,
-            Some(ink("x"))
-        );
-        assert_eq!(
-            applied.get_floating_axes(),
-            &[
-                other.clone(),
-                floating(1.625)?.label(ink("y")).format(Some(
-                    format
-                        .clone()
-                        .explanation(NumericExplanation::text(ink("z")))
-                ))
-            ]
-        );
-        let wrong = base.clone().secondary_axis(
-            SecondaryAxis::converted(AxisSide::Top, UnitTransform::affine(2., 0.)?)?
-                .label(Text::math("x")),
-        )?;
-        let err = wrong.apply_style(&style).err().unwrap();
-        assert!(
-            err.to_string().contains("axis_text[0]") && err.to_string().contains("mode"),
-            "{err}"
-        );
-    }
+    let style = style(&source)?;
+    let applied = target.apply_style(&style)?;
+    assert_eq!(
+        applied
+            .get_secondary_axis(&axis)
+            .unwrap()
+            .get_options()
+            .label,
+        Some(ink("x"))
+    );
+    assert_eq!(
+        applied.get_floating_axes(),
+        &[
+            other,
+            floating(1.625)?
+                .label(ink("y"))
+                .format(Some(format.explanation(NumericExplanation::text(ink("z")))))
+        ]
+    );
+    let wrong = base.clone().secondary_axis(
+        SecondaryAxis::converted(AxisSide::Top, UnitTransform::affine(2., 0.)?)?
+            .label(Text::math("x")),
+    )?;
+    let err = wrong.apply_style(&style).err().unwrap();
+    assert!(
+        err.to_string().contains("axis_text[0]") && err.to_string().contains("mode"),
+        "{err}"
+    );
     let anonymous = base.floating_axis(FloatingAxis::at(AxisRef::Y, 1.5)?.label(ink("x")))?;
     for err in [
         anonymous

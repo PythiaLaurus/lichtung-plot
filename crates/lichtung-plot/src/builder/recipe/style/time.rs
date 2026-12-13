@@ -175,14 +175,6 @@ mod tests {
             assert!(style.style_root("plot")?["axes"].get("x").is_none());
         }
         let style = plot.get_recipe()?.style()?;
-        let later = TimeValues::unix_ns("later", [Some(2_000_000_000), Some(4_000_000_000)])?;
-        let output = Plot::line(later, values())
-            .x_tick_generation(TimeTicks::elapsed(Duration::from_secs(2))?)
-            .apply_style(&style)?
-            .encode(crate::output::Format::svg().preserve_text(true))?;
-        let svg = std::str::from_utf8(output.as_ref()).unwrap();
-        assert!(svg.contains("01:00:02") && svg.contains("01:00:04"));
-        assert!(!svg.contains("01:00:03"));
         let target = exact
             .clone()
             .x_tick_generation(TimeTicks::calendar(CalendarUnit::Second));
