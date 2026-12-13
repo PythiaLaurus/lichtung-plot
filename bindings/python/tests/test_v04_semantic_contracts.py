@@ -1,8 +1,6 @@
-"""End-to-end semantic regression tests for 0.4.0 object model, recipes, read_element,
-scale/range sharing, coordinates, vector/drawing geometry, and color guides.
-
-Every rendering contract checks actual SVG/PNG output diffs and byte-identical clear
-restoration rather than metadata readback or attribute existence alone.
+"""Python-binding semantic regression tests for callback GC/revocation/cancellation,
+PyO3 element edit key/side mapping, raw-key and dataframe/array extraction,
+1ns temporal picking, detached snapshots, and CLI recipe rebinding.
 """
 
 from __future__ import annotations
@@ -16,7 +14,7 @@ import lichtung_plot as lp
 from lichtung_plot import Element, Layer
 from lichtung_plot.composition import Placement
 from lichtung_plot.coordinates import AxisScale
-from lichtung_plot.elements import ElementRole, LayerSlot
+from lichtung_plot.elements import ElementRole, ElementSide, LayerSlot
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import ScaleChannel, ScaleRef, SizeScale
 
@@ -29,6 +27,62 @@ def _recipe_toml(rec: lp.recipe.Recipe, tmp_path: pathlib.Path, name: str = "r.t
     path = tmp_path / name
     rec.write(path)
     return path.read_text(encoding="utf-8")
+
+
+def test_boxplot_independent_whisker_sides_geometry_width_and_frozen_extraction() -> None:
+    p = lp.boxplot(
+        category=["A", "A", "A", "B", "B", "B"], value=[1.0, 2.0, 3.0, 4.0, 5.0, 100.0]
+    ).size(420, 300)
+    prim = p.element_ref(LayerSlot.PRIMARY)
+    kids = p.elements(parent=prim)
+    wl = next(k for k in kids if k.role == ElementRole.WHISKER and k.side == ElementSide.LOWER)
+    wu = next(k for k in kids if k.role == ElementRole.WHISKER and k.side == ElementSide.UPPER)
+    body = next(k for k in kids if k.role == ElementRole.BOX_BODY)
+
+    # Edit lower whisker and box body via PyO3 dedicated keys without cross-writing upper whisker.
+    p.edit_elements(wl, line_width=8.5)
+    p.edit_elements(body, body_width=0.92)
+    assert p.element_properties(wl).line_width == pytest.approx(8.5)
+    assert p.element_properties(wu).line_width is None
+    assert p.element_properties(body).body_width == pytest.approx(0.92)
+
+    # Width fields stay independent across PyO3 key mapping (body_width != bar_width).
+    with pytest.raises(lp.DataError):
+        p.edit_elements(body, bar_width=0.5)
+    with pytest.raises(lp.DataError):
+        _ = p.element_properties(body).bar_width
+    assert p.element_properties(body).body_width == pytest.approx(0.92)
+
+    # Single frozen render observes side isolation (lower widened vs upper untouched)
+    # and widened box body geometry relative to the untouched whisker span.
+    out = p.render()
+    drawn_wl = out.drawn_element(wl)
+    drawn_wu = out.drawn_element(wu)
+    drawn_body = out.drawn_element(body)
+    assert drawn_wl.ink_bounds is not None
+    assert drawn_wu.ink_bounds is not None
+    assert drawn_body.ink_bounds is not None
+    assert drawn_wl.ink_bounds.width > drawn_wu.ink_bounds.width + 5.0
+    assert drawn_body.ink_bounds.width > 1.8 * drawn_wu.ink_bounds.width
+
+    # Clearing with None resets only the targeted controller field.
+    p.edit_elements(wl, line_width=None)
+    assert p.element_properties(wl).line_width is None
+    assert p.element_properties(body).body_width == pytest.approx(0.92)
+    p.edit_elements(body, body_width=None)
+    assert p.element_properties(body).body_width is None
+
+    # Complementary bar_width check: bar accepts bar_width, rejects body_width, and clears via None.
+    bar = lp.bar(category=["A", "B"], estimate=[2.0, 4.0])
+    bar_ref = bar.elements(parent=bar.element_ref(LayerSlot.PRIMARY), role=ElementRole.BAR)[0]
+    bar.edit_elements(bar_ref, bar_width=0.35)
+    assert bar.element_properties(bar_ref).bar_width == pytest.approx(0.35)
+    with pytest.raises(lp.DataError):
+        bar.edit_elements(bar_ref, body_width=0.35)
+    with pytest.raises(lp.DataError):
+        _ = bar.element_properties(bar_ref).body_width
+    bar.edit_elements(bar_ref, bar_width=None)
+    assert bar.element_properties(bar_ref).bar_width is None
 
 
 def test_python_callback_gc_reentrancy_revocation_and_root_retention(
@@ -553,9 +607,8 @@ def test_unified_whole_owner_declarations_alpha_gc_and_stubs() -> None:
     """Whole-owner edits keep GC-safe callback roots and preserve Python extraction checks."""
     import gc
     import weakref
-    from lichtung_plot.elements import ElementRole
     from lichtung_plot.layout import Anchor
-    from lichtung_plot.scales import ColorChannel, ComponentColorScale, Normalization, SizeScale, WidthScale
+    from lichtung_plot.scales import ColorChannel, ComponentColorScale, Normalization, WidthScale
 
     def _pt_ref(plot: lp.Plot) -> object:
         return plot.element_ref(parent=plot.element_ref(), role=ElementRole.POINT)
@@ -631,7 +684,7 @@ def test_unified_whole_owner_declarations_alpha_gc_and_stubs() -> None:
     gc.collect()
     assert wrl() is None
 
-    # 9. Anchor.local round-trips cleanly, NumericValues.name preserved, str path_effects rejected, invalid literals raise DataError.
+    # 2. Anchor.local round-trips cleanly, NumericValues.name preserved, str path_effects rejected, invalid literals raise DataError.
     dr = lp.Drawing().size(240, 180)
     dr.add(lp.Layer([lp.Element.text("hi").anchor(Anchor.local(0.25, 0.75))]))
     t_ref = dr.element_ref(parent=dr.element_ref(), role=ElementRole.TEXT)
@@ -1448,8 +1501,8 @@ def test_round7_frozen_drawn_element_detached_gc_and_zero_callbacks():
 
 
 def test_round7_wide_temporal_scatter_line_and_parquet(tmp_path):
+    import re
     import pandas as pd
-    import polars as pl
     from lichtung_plot.data import TimeValues
 
     t = 1_800_000_000_000_000_000
@@ -1471,7 +1524,6 @@ def test_round7_wide_temporal_scatter_line_and_parquet(tmp_path):
             "a": [2.5, 4.5],
         }
     )
-    import re
 
     # Multi-column pandas UTC ns + facet + Full/Style projection.
     p = lp.scatter(df, x="t", y=lp.cols["a", "b"]).facet_column("site").size(1200, 480)
@@ -1523,23 +1575,9 @@ def test_round7_wide_temporal_scatter_line_and_parquet(tmp_path):
 
 
 def test_round9_fresh_native_text_compose_plan_recipe_callbacks_and_readback() -> None:
-    from xml.etree import ElementTree as ET
-
     from lichtung_plot.errors import CancelledError
     from lichtung_plot.operation import CancelToken
     from lichtung_plot.theme import TextTheme
-
-    def svg_texts(output):
-        root = ET.fromstring(output.encode("svg", preserve_text=True))
-        return [
-            (
-                "".join(node.itertext()),
-                node.attrib.get("font-family", ""),
-                node.attrib.get("font-size", ""),
-                node.attrib.get("fill", ""),
-            )
-            for node in root.iter("{http://www.w3.org/2000/svg}text")
-        ]
 
     base = lp.Drawing().size(230, 140).render()
     blank_png = base.encode("png", scale=1)
@@ -1566,7 +1604,7 @@ def test_round9_fresh_native_text_compose_plan_recipe_callbacks_and_readback() -
     row_layer = Layer(Element.custom(per="row", build=row_label), x=[1.0, 2.0], y=[3.0, 4.0])
     assert row_calls == []
     comp_rows = base.compose(row_layer, at=(10, 10))
-    assert {t for t, *_ in svg_texts(comp_rows)} >= {"Row 0", "Row 1"}
+    assert set(_svg_texts(comp_rows)) >= {"Row 0", "Row 1"}
     assert row_calls == [(0,), (1,)]
     assert comp_rows.encode("png", scale=1) != blank_png
     assert b"<text" not in comp_rows.encode("svg", preserve_text=False)
@@ -1587,7 +1625,7 @@ def test_round9_fresh_native_text_compose_plan_recipe_callbacks_and_readback() -
     )
     comp_grp = base.compose(grp_layer, at=(0, 0))
     assert grp_calls == ["male", "female"]
-    assert {t for t, *_ in svg_texts(comp_grp)} >= {"Group male", "Group female"}
+    assert set(_svg_texts(comp_grp)) >= {"Group male", "Group female"}
     _ = comp_grp.encode("png", scale=1)
     assert grp_calls == ["male", "female"]
 
