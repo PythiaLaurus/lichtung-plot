@@ -62,7 +62,8 @@ struct PointLayer {
 pub(crate) struct LinePayload {
     clip: crate::layout::PixelRect,
     pub(crate) marks: Vec<LineMark>,
-    route_count: usize,
+    // Includes routes with no drawable connector in this occurrence.
+    routes: Vec<Option<GroupKey>>,
     layers: Vec<LineOverlayPayload>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
 }
@@ -1145,7 +1146,9 @@ fn project(
     let mut payload = LinePayload {
         clip: layout.projection.panel_box(),
         marks: Vec::new(),
-        route_count: prepared.groups.len(),
+        routes: crate::data::source::collect_source(
+            prepared.groups.iter().map(|group| Ok(group.key.clone())),
+        )?,
         layers: Vec::new(),
         domain_expansions: [None; 2],
     };
@@ -1941,19 +1944,34 @@ impl LinePayload {
     pub(crate) fn carrier(
         &self,
         source: &PlotDescription,
-        placement: &crate::data::InstanceId,
+        owner: crate::elements::ops::path_text::Scope<'_>,
         occurrence: Option<&crate::layout::PanelPath>,
+        selected: Option<&GroupKey>,
         height: f64,
     ) -> Result<crate::elements::Path2D, Error> {
         use crate::elements::{ElementRole, Path2D, PathCommand};
-        if self.route_count != 1 {
-            return Err(Error::Render(format!(
-                "ambiguous primary {:?} carrier: {} routes in this panel; pathtext requires a single route (group selection and repetition are unsupported)",
-                source.kind(), self.route_count
-            ).into()));
-        }
+        let panel = occurrence.unwrap_or(owner.declaring_panel);
+        let group = match (selected, self.routes.as_slice()) {
+            (Some(key), routes) => {
+                if !routes.iter().any(|k| k.as_ref() == Some(key)) {
+                    return Err(Error::Render(format!(
+                        "primary {:?} carrier group {key:?} has no route in panel {panel:?}",
+                        source.kind()
+                    ).into()));
+                }
+                Some(key)
+            }
+            (None, []) => return Err(Error::Render(format!(
+                "primary {:?} carrier has no route in panel {panel:?}", source.kind()
+            ).into())),
+            (None, [only]) => only.as_ref(),
+            (None, routes) => return Err(Error::Render(format!(
+                "ambiguous primary {:?} carrier: {} routes in panel {panel:?}; pathtext requires a single route; select an original key with ElementRef::group",
+                source.kind(), routes.len()
+            ).into())),
+        };
         let mut path = Path2D::new();
-        let mut group = None;
+        let mut has_length = false;
         for mark in &self.marks {
             crate::operation::check()?;
             let LineMark::Line {
@@ -1965,12 +1983,15 @@ impl LinePayload {
             else {
                 continue;
             };
-            group = group_key.as_ref();
+            if group_key.as_ref() != group || points.len() < 2 {
+                continue;
+            }
             for (i, p) in points.iter().enumerate() {
                 crate::operation::checkpoint()?;
                 if i == 0 && *continues {
                     continue;
                 }
+                has_length |= i > 0 && points[i - 1] != *p;
                 let y = height - p.y;
                 path.push_projected(if i == 0 {
                     PathCommand::MoveTo(p.x, y)
@@ -1979,14 +2000,18 @@ impl LinePayload {
                 })?;
             }
         }
-        if path.is_empty() {
+        if !has_length {
             return Err(Error::Render(
-                "primary Line carrier has no retained segments".into(),
+                format!(
+                "primary {:?} carrier group {group:?} has no retained segments in panel {panel:?}",
+                source.kind()
+            )
+                .into(),
             ));
         }
         let edit = crate::elements::ops::resolve_primary_mark_override(
             source,
-            Some(placement),
+            Some(owner.placement),
             ElementRole::Line,
             None,
             None,

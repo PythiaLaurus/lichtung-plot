@@ -11,8 +11,9 @@ pub enum PathTextCarrier {
     /// Explicit guide. The label neither paints it nor trains axes from it.
     Path(Path2D),
     /// A native path or primary Line on this plot. Layer shorthand binds to
-    /// the actual leaf at attachment. Line and LinePath require one selected
-    /// route per panel and use the projected scientific connectors.
+    /// the actual leaf at attachment. Select one Line or LinePath route per
+    /// panel with [`ElementRef::group`] in the declared group dimension order.
+    /// An unqualified line must have exactly one route in each target panel.
     Element(ElementRef),
 }
 

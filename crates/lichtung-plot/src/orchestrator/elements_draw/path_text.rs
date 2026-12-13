@@ -55,7 +55,7 @@ pub(super) fn resolve<'a>(
             let source = context.source;
             let (layer, leaf) = match path_text::resolve(source, context.owner, reference)? {
                 Carrier::Native(layer, leaf) => (layer, leaf),
-                Carrier::PrimaryLine(_) => {
+                Carrier::PrimaryLine { group, .. } => {
                     let line = context.primary_line.ok_or_else(|| {
                         Error::Render(
                             "primary Line carrier has no selected line plan in this panel".into(),
@@ -63,8 +63,9 @@ pub(super) fn resolve<'a>(
                     })?;
                     let path = line.carrier(
                         source,
-                        context.owner.placement,
+                        context.owner,
                         context.members.occurrence.as_ref(),
+                        group,
                         frame.figure_height,
                     )?;
                     return Ok(ResolvedGuide {

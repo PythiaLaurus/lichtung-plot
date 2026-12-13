@@ -985,8 +985,8 @@ impl<K: crate::kind::Marker> Plot<K> {
         Ok(self)
     }
 
-    /// Place one shaped line along a `Path2D`, a live native path or the single
-    /// primary route of an ordinary Line or LinePath plot.
+    /// Place one shaped line along a `Path2D`, a live native path or one primary
+    /// Line or LinePath route. Use `ElementRef::group` to select among routes.
     /// Use [`crate::Element::pathtext`] to customize the station or transform.
     pub fn pathtext(
         self,

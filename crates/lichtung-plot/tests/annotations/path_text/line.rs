@@ -307,16 +307,24 @@ fn projected_duplicate_is_not_a_gap_and_labels_never_reinvoke_the_callback() -> 
             count.fetch_add(1, Ordering::Relaxed);
             Ok(point)
         })?;
-    let plot = Plot::line_path(numbers("x", [1., 2., 2., 3.]), numbers("y", [0.5; 4]))
-        .coordinates(coords)
-        .size(560, 360)
-        .x_limits(1., 3.)
-        .y_limits(0., 1.);
+    let plot = Plot::line_path(
+        numbers("x", [1., 2., 2., 3., 1., 2.]),
+        numbers("y", [0.5, 0.5, 0.5, 0.5, 0.8, 0.8]),
+    )
+    .hue(CategoryValues::new(
+        "color",
+        ["road", "road", "road", "road", "other", "other"],
+    )?)
+    .style(LinePathStyle::Hue)
+    .coordinates(coords)
+    .size(560, 360)
+    .x_limits(1., 3.)
+    .y_limits(0., 1.);
     let root = plot.element_ref(LayerSlot::Primary)?;
     plot.clone().render()?;
     let plain = calls.swap(0, Ordering::Relaxed);
     assert!(plain > 0);
-    let labelled = plot.pathtext(root, "R")?;
+    let labelled = plot.pathtext(root.group("road"), "R")?;
     let out = labelled.render()?;
     let metrics = out.text_metrics(labelled.element_ref(LayerSlot::Added(0))?)?;
     let area = out
@@ -328,5 +336,242 @@ fn projected_duplicate_is_not_a_gap_and_labels_never_reinvoke_the_callback() -> 
     );
     out.encode(Format::svg())?;
     assert_eq!(calls.load(Ordering::Relaxed), plain);
+    Ok(())
+}
+
+fn three_routes() -> Result<Plot<lichtung_plot::kind::Line>> {
+    Ok(Plot::line(
+        numbers("x", [1., 0., 1., 0., 1., 0.]),
+        numbers("y", [2., 2., 4., 4., 6., 6.]),
+    )
+    .group(CategoryValues::new(
+        "route",
+        ["east", "east", "west", "west", "west", "west"],
+    )?)
+    .hue(CategoryValues::new(
+        "stream",
+        ["a", "a", "a", "a", "b", "b"],
+    )?)
+    .x_limits(0., 1.)
+    .y_limits(0., 8.))
+}
+
+#[test]
+fn selected_collective_is_a_live_leaf_in_each_placement() -> Result<()> {
+    use lichtung_plot::data::GroupKey;
+    let plot = three_routes()?;
+    let root = plot.element_ref(LayerSlot::Primary)?;
+    let leaf = plot.element_ref(line(&root))?;
+    let key = |h: &str, g: &str| GroupKey::tuple([h.into(), g.into()]);
+    let west = key("a", "west");
+    let east = key("a", "east");
+    for bad in [
+        root.group("west"),
+        leaf.group("a"),
+        root.group(key("b", "east")),
+        leaf.row_slot(1),
+    ] {
+        assert!(plot.clone().pathtext(bad, "bad").is_err());
+    }
+    let plot = plot.pathtext(root.group(west.clone()), "W")?.add_named(
+        Element::pathtext(leaf.group(east.clone()), "E"),
+        "east_label",
+    )?;
+    let label = plot.element_ref(LayerSlot::Added(0))?;
+    check_carrier(
+        plot.read_element(&plot.element_ref(ElementQuery::children(&label))?)?
+            .get_element()
+            .unwrap(),
+        &leaf.group(west.clone()),
+    );
+    assert!(plot.clone().into_drawing().remove_elements([root]).is_err());
+    // The same values on a different connection field must not capture
+    // the old selection, even though the declaration itself is live.
+    let rebound = plot.clone().hue(CategoryValues::new(
+        "replacement",
+        ["a", "a", "a", "a", "b", "b"],
+    )?);
+    assert!(rebound.element_info(&leaf.group(west.clone())).is_err());
+    assert!(rebound.read_element(&label).is_err());
+    let canvas = Canvas::grid(1, 2)?
+        .size(1200, 370)
+        .panel(0, 0, &plot)?
+        .panel(0, 1, &plot)?;
+    let refs = |col| -> Result<_> {
+        let q = ElementQuery::root().panel((0, col).into());
+        let root = canvas.element_ref(q.clone().slot(LayerSlot::Primary))?;
+        let road = canvas.element_ref(line(&root))?;
+        let layer = canvas.element_ref(q.clone().slot(LayerSlot::Added(0)))?;
+        let label = canvas.element_ref(ElementQuery::children(&layer))?;
+        check_carrier(
+            canvas.read_element(&label)?.get_element().unwrap(),
+            &road.group(west.clone()),
+        );
+        Ok((road, label, canvas.element_ref(q.name("east_label"))?))
+    };
+    let (left, name, neighbor) = refs(0)?;
+    let (right, other, _) = refs(1)?;
+    let selected = left.group(west.clone());
+    let before = canvas.render()?;
+    let shifted = canvas.edit_elements(
+        [selected.clone()],
+        [ElementEdit::transform(
+            Transform2D::figure_px().after(Affine2D::translate(0., 19.)?),
+        )],
+    )?;
+    let frame = shifted.render_for_picking()?;
+    let after = frame.output();
+    let mid = |out: &lichtung_plot::Output, r: &ElementRef| -> Result<_> {
+        Ok(out.text_metrics(r)?.path().unwrap().page_samples()[1])
+    };
+    let at = mid(after, &name)?;
+    assert!((at.1 - mid(&before, &name)?.1 - 19.).abs() < 1e-6);
+    assert_eq!(
+        after.text_metrics(&neighbor)?,
+        before.text_metrics(&neighbor)?
+    );
+    assert_eq!(after.text_metrics(&other)?, before.text_metrics(&other)?);
+    assert!(frame
+        .hit_test(at)?
+        .iter()
+        .any(|h| h.element().and_then(|e| e.reference()) == Some(&selected)));
+    let frozen = after.drawn_element(&name)?;
+    assert!(shifted
+        .clone()
+        .replace_element(&name, Element::pathtext(right.group(west), "bad"))
+        .is_err());
+    let changed =
+        shifted.replace_element(&name, Element::pathtext(left.group(east.clone()), "W"))?;
+    assert!(changed.read_element(&name).is_err());
+    let layer = changed.element_ref(
+        ElementQuery::root()
+            .panel((0, 0).into())
+            .slot(LayerSlot::Added(0)),
+    )?;
+    let name = changed.element_ref(ElementQuery::children(&layer))?;
+    check_carrier(
+        changed.read_element(&name)?.get_element().unwrap(),
+        &left.group(east),
+    );
+    assert!((mid(&changed.render()?, &name)?.1 - mid(after, &neighbor)?.1).abs() < 1e-6);
+    let replay = Plot::drawing().size(1200, 370).add(frozen)?.render()?;
+    let bytes = replay.encode(Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&bytes).unwrap();
+    assert!(svg.contains(">W</text>") && !svg.contains("<polyline "));
+    Ok(())
+}
+
+#[test]
+fn neutral_paths_ignore_vertex_hue_and_recheck_the_actual_route_domain() -> Result<()> {
+    let plot = Plot::line_path_grouped(
+        numbers("x", [0., 1., 0., 1., 1., 0., 1., 0.]),
+        numbers("y", [1., 2., 1.5, 2.5, 1.5, 2.5, 1., 2.]),
+        CategoryValues::new("track", ["u", "v", "u", "v", "u", "v", "u", "v"])?,
+    )
+    .hue(CategoryValues::new(
+        "paint",
+        ["a", "a", "b", "b", "b", "b", "a", "a"],
+    )?)
+    .size(630, 360)
+    .x_limits(0., 1.)
+    .y_limits(0., 3.);
+    let root = plot.element_ref(LayerSlot::Primary)?;
+    let road = plot.element_ref(line(&root))?;
+    assert!(plot.clone().pathtext(road.group("a"), "wrong").is_err());
+    let plot = plot.add_named(Element::pathtext(road.group("v"), "V"), "label")?;
+    let label = plot.element_ref("label")?;
+    let out = plot.render()?;
+    let area = out
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let metrics = out.text_metrics(&label)?;
+    let path = metrics.path().unwrap();
+    assert!((path.length() - area.width() - area.height() / 3.).abs() < 0.003);
+    assert!(path.tangent().1 < -0.999);
+    let changed = plot.style(LinePathStyle::Hue);
+    assert!(changed.read_element(&label).is_err());
+    assert!(changed.clone().pathtext(root.group("v"), "bad").is_err());
+    let key = lichtung_plot::data::GroupKey::tuple(["b".into(), "v".into()]);
+    let current = changed.element_ref(LayerSlot::Primary)?;
+    let old = changed.element_ref(ElementQuery::children(&label))?;
+    let rebound = changed
+        .clone()
+        .replace_element(&old, Element::pathtext(current.group(key), "new"))?;
+    let out = rebound.render()?;
+    let label = rebound.element_ref("label")?;
+    let metrics = out.text_metrics(label)?;
+    assert!(metrics.path().unwrap().tangent().0 < -0.999);
+    let error = changed.render().unwrap_err().to_string();
+    assert!(
+        error.contains("stale") && error.contains("group") && error.contains("\"v\""),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn selected_group_requires_an_actual_segment_in_each_targeted_facet() -> Result<()> {
+    use lichtung_plot::{elements::Overlay, layout::FacetSpec};
+    let plot = Plot::line(
+        numbers("x", [0., 1., 0., 1., 0., 1., 0.]),
+        numbers("y", [1., 1., 2., 2., 3., 3., 4.]),
+    )
+    .group(CategoryValues::new(
+        "route",
+        ["common", "common", "u", "u", "common", "common", "short"],
+    )?)
+    .facet(FacetSpec::column(CategoryValues::new(
+        "panel",
+        ["a", "a", "a", "a", "b", "b", "b"],
+    )?))
+    .size(940, 370)
+    .x_limits(0., 1.)
+    .y_limits(0., 5.);
+    let root = plot.element_ref(LayerSlot::Primary)?;
+    let occurrence = plot.element_ref(
+        ElementQuery::root()
+            .panel(PanelPath::root().facet("a"))
+            .slot(LayerSlot::Primary),
+    )?;
+    assert!(plot
+        .clone()
+        .pathtext(occurrence.group("u"), "invalid")
+        .is_err());
+    let missing = plot
+        .clone()
+        .pathtext(root.group("u"), "U")?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        missing.contains("no route") && missing.contains("panel"),
+        "{missing}"
+    );
+    let short = plot
+        .clone()
+        .add_with(
+            Element::pathtext(root.group("short"), "S"),
+            Overlay::facet("b"),
+        )?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        short.contains("no retained segments") && short.contains("short"),
+        "{short}"
+    );
+    let targeted = plot.add_with(
+        Element::pathtext(root.group("u"), "U"),
+        Overlay::facet("a").name("target"),
+    )?;
+    let out = targeted.render()?;
+    let label = targeted.element_ref("target")?;
+    assert!(out
+        .text_metrics_in(&PanelPath::root().facet("a"), &label)?
+        .path()
+        .is_some());
+    assert!(out
+        .text_metrics_in(&PanelPath::root().facet("b"), &label)
+        .is_err());
     Ok(())
 }

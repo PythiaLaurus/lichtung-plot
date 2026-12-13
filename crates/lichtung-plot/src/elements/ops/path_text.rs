@@ -4,9 +4,10 @@ use super::{
     element_at_path, resolve_ref, AuthoredLayer, Element, ElementKind, ElementRef, ElementRole,
     Error, InstanceId, PanelPath, PlotDescription, PlotKind, ResolvedTarget, Result,
 };
+use crate::data::GroupKey;
 use crate::elements::{
-    path_text::conflicting_layout, ElementEditField, ElementSnapshot, LayerDeclaration,
-    PathTextCarrier,
+    path_text::conflicting_layout, ElementEditField, ElementSelection, ElementSnapshot,
+    LayerDeclaration, PathTextCarrier,
 };
 use std::collections::HashSet;
 
@@ -62,7 +63,10 @@ impl<'a> Scope<'a> {
 
 pub(crate) enum Carrier<'a> {
     Native(&'a AuthoredLayer, &'a Element),
-    PrimaryLine(&'a InstanceId),
+    PrimaryLine {
+        id: &'a InstanceId,
+        group: Option<&'a GroupKey>,
+    },
 }
 
 /// Resolve through the same owner/placement/parent checks as read_element.
@@ -70,7 +74,7 @@ pub(crate) enum Carrier<'a> {
 pub(crate) fn resolve<'a>(
     desc: &'a PlotDescription,
     scope: Scope<'_>,
-    reference: &ElementRef,
+    reference: &'a ElementRef,
 ) -> Result<Carrier<'a>> {
     let (target, _) = resolve_ref(
         desc,
@@ -80,9 +84,9 @@ pub(crate) fn resolve<'a>(
         reference,
     )
     .map_err(|e| e.with_prefix("pathtext carrier"))?;
-    if reference.selection().is_some() || reference.is_occurrence_restricted() {
+    if reference.is_occurrence_restricted() {
         return Err(Error::Data(
-            "pathtext requires a declaration-level carrier in the same panel; group, member and occurrence selections are unsupported".into(),
+            "pathtext requires a carrier declared in the same panel; target the label layer to restrict a facet occurrence".into(),
         ));
     }
     let (index, path) = match target {
@@ -92,8 +96,16 @@ pub(crate) fn resolve<'a>(
                 // selected panel plan knows the actual connection groups.
                 let id = desc.payload.primary_child_ids.get(ElementRole::Line, None, 0)
                     .ok_or_else(|| Error::Data("pathtext: missing primary Line declaration".into()))?;
-                return Ok(Carrier::PrimaryLine(id));
+                let group = match reference.selection() {
+                    None => None,
+                    Some(ElementSelection::Group(key)) => Some(key),
+                    Some(_) => return Err(Error::Data("pathtext primary Line accepts only an original group key, not a row or member selection".into())),
+                };
+                return Ok(Carrier::PrimaryLine { id, group });
             }
+        _ if reference.selection().is_some() => return Err(Error::Data(
+            "pathtext group selection requires the primary Line of Line or LinePath; other member selections are unsupported".into(),
+        )),
         ResolvedTarget::AuthoredRoot { vec_index, .. } => (vec_index, None),
         ResolvedTarget::AuthoredElement {
             vec_index, path, ..
@@ -165,16 +177,19 @@ fn bind(
     if let PathTextCarrier::Element(reference) = &mut guide.carrier {
         let carrier = resolve(desc, source, reference)
             .map_err(|e| e.with_prefix(&format!("pathtext {:?}", text.as_str())))?;
-        let (parent, id, role, revision) = match carrier {
-            Carrier::Native(owner, path) => (&owner.id, &path.id, path.role(), owner.id.clone()),
-            Carrier::PrimaryLine(id) => (
+        let (parent, id, role, revision, group) = match carrier {
+            Carrier::Native(owner, path) => {
+                (&owner.id, &path.id, path.role(), owner.id.clone(), None)
+            }
+            Carrier::PrimaryLine { id, group } => (
                 target.placement,
                 id,
                 ElementRole::Line,
                 super::primary_obs_revision(desc, target.placement),
+                group,
             ),
         };
-        *reference = ElementRef::child(
+        let bound = ElementRef::child(
             target.root,
             target.placement,
             parent,
@@ -185,7 +200,17 @@ fn bind(
             target.declaring_panel,
             target.declaring_panel,
             Some(revision),
-        );
+        )
+        .with_line_domain(desc.line_group_domain());
+        *reference = if let Some(key) = group {
+            // Declaration membership is knowable before any scientific
+            // preparation. Panel membership is checked on the actual plan.
+            super::validate_group_key(&super::primary_group_keys(desc).1, key)
+                .map_err(|e| e.with_prefix(&format!("pathtext {:?} carrier", text.as_str())))?;
+            bound.group(key.clone())
+        } else {
+            bound
+        };
     }
     Ok(())
 }
@@ -318,7 +343,7 @@ pub(super) fn validate_change(
             if dead.contains(reference.instance()) {
                 let name = match resolve(before, scope, reference)? {
                     Carrier::Native(owner, _) => owner.name.as_deref(),
-                    Carrier::PrimaryLine(_) => Some("primary Line"),
+                    Carrier::PrimaryLine { .. } => Some("primary Line"),
                 };
                 return Err(Error::Data(format!(
                     "cannot remove or replace pathtext carrier {:?} ({:?}); still required by pathtext {:?}",

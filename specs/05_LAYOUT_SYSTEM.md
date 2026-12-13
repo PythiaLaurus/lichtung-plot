@@ -554,15 +554,22 @@ retains the supplied `Text` and `elements::PathTextGuide` with one `carrier`:
   `get_path()` returns `None`. A same-named or same-slot replacement cannot
   satisfy the dependency. `with_path` supplies an explicit guide instead.
 
-For a scientific line require **one prepared route in the selected panel**.
+For a scientific line require **one selected route in the actual panel**.
+Use `ElementRef::group(key)` on either the primary layer or the Line leaf.
+Validate the complete original key on attachment and retain it on the
+leaf reference through readback, replacement and Canvas installation.
+Without a key, multiple prepared routes are ambiguous even if only one
+is visible. A selected key must have a route with a usable segment in each
+panel targeted by the label. Target the label layer to restrict facets;
+do not widen a panel-restricted carrier reference to the declaration.
+Part numbering and stationing are local to the selected route.
 Use its [projected connectors](02_RENDERING_CONTRACT.md#paths-layers-and-specialized-inputs)
 and effective line edits, excluding markers, ribbons and supplemental layers.
 Measure straight CSS segments in connector order, without applying the
 native source-curve projection below. Real interruptions start new parts
 of source contour zero. Ordinary clipping preserves full travel;
 `visible_only(true)` selects panel-clipped runs before measurement.
-Multiple routes are ambiguous even if only one is visible. Original-key
-selection and repetition by group are unsupported.
+There is no implicit repetition by group.
 
 For a native path use the referenced declaration's source commands, effective
 layer and element transforms, axis bindings and local edits in that panel.
