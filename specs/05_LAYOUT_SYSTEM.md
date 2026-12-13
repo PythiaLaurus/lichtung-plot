@@ -514,6 +514,32 @@ true, no lines and no page bounds. Fully clipped text keeps its selected
 lines, page baselines and pre-clip bounds but has no visible bounds. Empty
 or whitespace-only lines still have logical metrics even without ink.
 
+### Placed Text Outlines
+
+`Output::text_outline(target)` and `Output::text_outline_in(&panel, target)`
+extract the clipped, unioned solid vector outline of one resolved native text
+target as a reusable `Path2D` (`FillRule::NonZero`). `text_outline_with`,
+`text_outline_in_with` and their `*_with_operation` entry points select
+`text::OutlineSpace` and supply `OperationOptions` for cooperative
+cancellation:
+
+- `OutlineSpace::Page` (default) uses current frozen output CSS pixels from the
+  top left, `+x` right and `+y` down, applying any native composition
+  translation once.
+- `OutlineSpace::Local` places the origin at the first placed baseline's start
+  point, `+x` along the captured forward baseline direction and `+y` rotated
+  90° clockwise on the page (downward when unrotated), invariant under native
+  composition translation and never mirrored for RTL. Ordinary and single rigid
+  path lines reuse their placement transform; bent or multi-line path text uses
+  the first line's frozen reading-start station and one-sided forward tangent
+  (post-`upright` flip, including empty leading lines and corners along the
+  selected travel side) without straightening curved glyph placements.
+- Hidden, whitespace-only, `\phantom` and clipped-to-empty targets return an
+  empty `Path2D`. Transparent text paint and zero-opacity ancestor groups still
+  return their repaintable geometry. Missing, ambiguous, stale or flat-output
+  targets and unsupported `FormulaBox` fragments return explicit errors while
+  leaving the frozen `Output` reusable.
+
 ### Native Path Ink
 
 For `Element::path`, native segments, arcs, Data curves and polylines (`Element::line_xy`, `Element::line`),

@@ -1153,6 +1153,11 @@ impl LinePlacement<'_> {
             interval: station.interval,
             samples: station.samples.map(|p| (p.x - origin.x, p.y - origin.y)),
             tangent: (station.tangent.x, station.tangent.y),
+            start_origin: (
+                station.start_origin.x - origin.x,
+                station.start_origin.y - origin.y,
+            ),
+            start_tangent: (station.start_tangent.x, station.start_tangent.y),
             flipped: station.flipped,
         };
         let mut rigid = true;
@@ -1178,6 +1183,13 @@ impl LinePlacement<'_> {
         })?;
         path.rigid = rigid;
         if rigid {
+            let straight_start = station.start_origin.distance(pivot + reading * bearing) <= 1e-7
+                && (station.start_tangent - reading).hypot() <= 1e-10;
+            if straight_start && !path.metrics.units.is_empty() {
+                let start = line_origin - origin + reading * bearing;
+                path.metrics.start_origin = (start.x, start.y);
+                path.metrics.start_tangent = (reading.x, reading.y);
+            }
             for unit in &mut path.metrics.units {
                 let delta =
                     line_origin - origin + reading * (bearing + unit.pen.0.midpoint(unit.pen.1));
@@ -1189,7 +1201,7 @@ impl LinePlacement<'_> {
             return Ok(path);
         }
         if clip {
-            station.clip_units(&mut path, line, plan.style.paint, guide.reverse, origin)?;
+            station.clip_units(&mut path, line, guide.reverse, origin)?;
         }
         path.decorations = station.decorations(line, guide.reverse, rigid, origin)?;
         Ok(path)

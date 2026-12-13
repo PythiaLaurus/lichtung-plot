@@ -123,6 +123,11 @@ impl ImageAsset {
         self.1.as_deref().map(PathBuf::as_path)
     }
 
+    #[must_use]
+    pub(crate) fn is_raster(&self) -> bool {
+        matches!(*self.0, Asset::Png { .. })
+    }
+
     /// Capture an already colored, immutable sRGB pixel buffer as an image.
     pub fn from_pixels(
         pixels: impl std::borrow::Borrow<crate::output::PixelBuffer>,

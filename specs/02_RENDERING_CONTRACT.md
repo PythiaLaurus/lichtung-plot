@@ -755,6 +755,27 @@ A native composition keeps the base's layout and declaration
 identities, original viewport clip and actual page translation; a flat
 image has no native text targets.
 
+`Output::text_outline`, `text_outline_with`, `text_outline_in`,
+`text_outline_in_with` and their `*_with_operation` counterparts share
+this same target and panel resolution, returning one reusable `Path2D`
+(`FillRule::NonZero`) directly from the frozen command, retained font
+bytes, frozen path start frame and active clip scopes without reflow,
+reprojection, font rediscovery, cmap lookup or full-scene SVG readback.
+Each frozen glyph occurrence, math rule and continuous decoration is
+intersected with the native viewport, rectangular and path clip scopes
+(under each clip's actual fill rule), text clip, per-line travel clip
+and per-unit clip, then unioned in one exact planar region pass to
+preserve true quadratic/cubic Bézier curves, counters and outer
+orientation with zero internal seams. Transparent paint and zero-opacity
+ancestor groups still yield their repaintable outline; occluding objects
+are not subtracted and auxiliary mask bounding boxes are never used as
+hard clips. Font outlining and embedding permissions remain independent
+contracts. Extraction never mutates or invalidates the frozen `Output`.
+Hidden, whitespace-only, phantom or clipped-to-empty targets return an
+empty `Path2D`; inline `FormulaBox` fragments currently fail with the
+fragment identity and asset kind rather than skipping or substituting a
+box or alt text.
+
 Axis text belongs to the selected scientific axis and its actual panel.
 Capture the effective title after local overrides, fitting and placement.
 The facet grid owns its shared pair independently of any cell titles.

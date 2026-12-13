@@ -10,8 +10,10 @@ pub use crate::spec::TextWeight;
 mod fit;
 mod markup;
 mod metrics;
+pub(crate) mod outline;
 pub(crate) mod target;
 pub use metrics::{PathTextMetrics, PathTextUnit, TextLineMetrics, TextMetrics};
+pub use outline::OutlineSpace;
 pub use target::TextTarget;
 pub(crate) mod math;
 #[cfg(test)]

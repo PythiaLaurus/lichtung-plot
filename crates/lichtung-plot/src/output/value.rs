@@ -122,6 +122,110 @@ impl Output {
         }
     }
 
+    /// Extract the clipped, unioned solid vector outline of one frozen native text
+    /// target in page CSS pixels (`+x` right, `+y` down from the output top left).
+    ///
+    /// Preserves true quadratic and cubic Bézier curves, counters, math rules and
+    /// decorations without internal seams, reflow, font rediscovery or SVG readback.
+    /// Hidden, whitespace-only, phantom or fully clipped text returns an empty
+    /// [`crate::elements::Path2D`]; transparent paint and zero-opacity ancestor
+    /// groups still return their repaintable geometry. The frozen [`Output`] remains
+    /// unchanged and reusable even if extraction fails.
+    pub fn text_outline(
+        &self,
+        target: impl Into<crate::TextTarget>,
+    ) -> crate::Result<crate::elements::Path2D> {
+        self.text_outline_with_operation(
+            target,
+            crate::text::OutlineSpace::Page,
+            &OperationOptions::default(),
+        )
+    }
+
+    /// Extract one frozen native text outline in the requested coordinate [`crate::text::OutlineSpace`].
+    pub fn text_outline_with(
+        &self,
+        target: impl Into<crate::TextTarget>,
+        space: crate::text::OutlineSpace,
+    ) -> crate::Result<crate::elements::Path2D> {
+        self.text_outline_with_operation(target, space, &OperationOptions::default())
+    }
+
+    /// Extract one frozen native text outline under the supplied operation options.
+    pub fn text_outline_with_operation(
+        &self,
+        target: impl Into<crate::TextTarget>,
+        space: crate::text::OutlineSpace,
+        options: &OperationOptions,
+    ) -> crate::Result<crate::elements::Path2D> {
+        self.read_text_outline(&target.into(), None, space, options)
+    }
+
+    /// Extract one frozen native text outline in page CSS pixels restricted to one
+    /// exact owning [`crate::layout::PanelPath`].
+    pub fn text_outline_in(
+        &self,
+        panel: &crate::layout::PanelPath,
+        target: impl Into<crate::TextTarget>,
+    ) -> crate::Result<crate::elements::Path2D> {
+        self.text_outline_in_with_operation(
+            panel,
+            target,
+            crate::text::OutlineSpace::Page,
+            &OperationOptions::default(),
+        )
+    }
+
+    /// Extract one frozen native text outline restricted to one owning
+    /// [`crate::layout::PanelPath`] in the requested coordinate [`crate::text::OutlineSpace`].
+    pub fn text_outline_in_with(
+        &self,
+        panel: &crate::layout::PanelPath,
+        target: impl Into<crate::TextTarget>,
+        space: crate::text::OutlineSpace,
+    ) -> crate::Result<crate::elements::Path2D> {
+        self.text_outline_in_with_operation(panel, target, space, &OperationOptions::default())
+    }
+
+    /// Extract one frozen native text outline restricted to one owning
+    /// [`crate::layout::PanelPath`] under the supplied operation options.
+    pub fn text_outline_in_with_operation(
+        &self,
+        panel: &crate::layout::PanelPath,
+        target: impl Into<crate::TextTarget>,
+        space: crate::text::OutlineSpace,
+        options: &OperationOptions,
+    ) -> crate::Result<crate::elements::Path2D> {
+        self.read_text_outline(&target.into(), Some(panel), space, options)
+    }
+
+    fn read_text_outline(
+        &self,
+        target: &crate::TextTarget,
+        panel: Option<&crate::layout::PanelPath>,
+        space: crate::text::OutlineSpace,
+        options: &OperationOptions,
+    ) -> crate::Result<crate::elements::Path2D> {
+        use crate::errors::OperationPhase;
+        use crate::text::target::SelectedText;
+        crate::operation::run(options, || {
+            let (scene, occurrence, origin) = self.scene.resolve_text(target, panel)?;
+            match occurrence.selected {
+                SelectedText::Hidden(_) => Ok(crate::elements::Path2D::new()),
+                SelectedText::Placed(command) => {
+                    crate::operation::phase(OperationPhase::Write)?;
+                    crate::text::outline::extract_outline(
+                        &command,
+                        scene,
+                        origin,
+                        &occurrence.scopes,
+                        space,
+                    )
+                }
+            }
+        })
+    }
+
     /// Extract one immutable, self-contained frozen vector fragment from this rendered
     /// native [`Output`] strictly by birth identity (`01a`).
     ///

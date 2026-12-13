@@ -15,7 +15,6 @@ impl Station<'_> {
         &self,
         path: &mut PathPlan,
         line: &TextLinePlan,
-        paint: crate::Color,
         reverse: bool,
         pivot: Vec2,
     ) -> Result<()> {
@@ -32,12 +31,13 @@ impl Station<'_> {
             return Ok(());
         }
 
-        // Work with the actual displaced ink, not just pen intervals.
-        // In particular an entirely off-guide unit may paint back inside.
+        // Work with the actual displaced geometry, not just pen intervals.
+        // In particular an entirely off-guide unit may extend back inside,
+        // and transparent paint still owns a clipped outline.
         let units = &path.metrics.units;
         let mut boxes =
             crate::data::source::collect_source(units.iter().map(|_| Ok(None::<Rect>)))?;
-        line.visit_ink(paint, Some(path), |i, ink| {
+        line.visit_geometry_bounds(Some(path), |i, ink| {
             crate::operation::check()?;
             let rect = units[i].transform().transform_rect_bbox(ink.rect());
             boxes[i] = Some(boxes[i].map_or(rect, |prior| prior.union(rect)));
@@ -138,6 +138,57 @@ impl Part {
             frames.reverse();
         }
         Ok(frames)
+    }
+
+    /// One-sided frame in directed travel order. At a corner vertex, selects
+    /// the departing (`s + eps`) or arriving (`s - eps`) travel side; open
+    /// endpoints clamp to their unique incident edge.
+    pub(super) fn side_frame(
+        &self,
+        station: f64,
+        reverse: bool,
+        departing: bool,
+    ) -> Result<(Point, Vec2)> {
+        if self.closed {
+            let frames = self.cut_frames(station, reverse)?;
+            return Ok(frames[usize::from(!departing)]);
+        }
+        let s = if reverse {
+            self.length - station
+        } else {
+            station
+        };
+        let source_departing = departing ^ reverse;
+        let tolerance = self.station_roundoff();
+        if s <= tolerance {
+            let (p, t) = self.edges[0].curve.sample(0.)?;
+            return self.frame(p, t, reverse);
+        }
+        if s >= self.length - tolerance {
+            let (p, t) = self.edges[self.edges.len() - 1].curve.sample(1.)?;
+            return self.frame(p, t, reverse);
+        }
+        let index = self.edge_at(s);
+        let edge = &self.edges[index];
+        if (s - edge.start).abs() <= tolerance && index > 0 {
+            let (p, t) = if source_departing {
+                edge.curve.sample(0.)?
+            } else {
+                self.edges[index - 1].curve.sample(1.)?
+            };
+            return self.frame(p, t, reverse);
+        }
+        if (s - edge.end).abs() <= tolerance && index + 1 < self.edges.len() {
+            let (p, t) = if source_departing {
+                self.edges[index + 1].curve.sample(0.)?
+            } else {
+                edge.curve.sample(1.)?
+            };
+            return self.frame(p, t, reverse);
+        }
+        let t = edge.parameter(s, self.offset)?;
+        let (p, dir) = edge.curve.sample(t)?;
+        self.frame(p, dir, reverse)
     }
 
     pub(super) fn covers_turn(&self, width: f64) -> bool {
