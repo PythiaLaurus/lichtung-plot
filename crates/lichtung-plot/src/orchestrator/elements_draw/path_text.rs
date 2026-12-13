@@ -155,7 +155,7 @@ fn resolve<'a>(
     guide: &'a PathTextGuide,
     inherited: &Transform2D,
     scales: Option<&super::AuthoredLayerScaleContext<'a>>,
-    frame: &FrameContext<'_>,
+    frame: &mut FrameContext<'_>,
     theme: &super::ResolvedTheme,
 ) -> Result<ResolvedGuide<'a>> {
     let (path, transform) = match &guide.carrier {
@@ -165,8 +165,8 @@ fn resolve<'a>(
                 Error::Data("referenced pathtext requires its owning Plot".into())
             })?;
             let source = context.source;
-            let (layer, leaf) = match path_text::resolve(source, context.owner, reference)? {
-                Carrier::Native(layer, leaf) => (layer, leaf),
+            let native = match path_text::resolve(source, context.owner, reference)? {
+                Carrier::Native(path) => path,
                 Carrier::Line { source, group, .. } => {
                     let slot = reference.layer_slot();
                     let line = selected_line(context, slot, source)?;
@@ -181,30 +181,35 @@ fn resolve<'a>(
                     });
                 }
             };
-            let path = leaf.get_path().expect("resolved native path");
+            let path = native.leaf.get_path().expect("resolved native path");
             let overrides = &source.payload.element_overrides;
             let patched;
-            let (layer, leaf) = if overrides.is_empty() {
-                (layer, leaf)
+            let layer = if overrides.is_empty() {
+                native.layer
             } else {
                 (patched, _) = super::apply_authored_layer_overrides(
-                    layer,
+                    native.layer,
                     overrides,
                     context.members.occurrence.as_ref(),
                     theme,
                 );
-                let effective = patched
-                    .elements
-                    .iter()
-                    .find(|el| el.id == leaf.id)
-                    .expect("patched path");
-                (&patched, effective)
+                &patched
             };
-            let base = super::layer_base_transform(layer, frame.projection.is_some());
-            (
-                GuidePath::Source(path),
-                super::effective_element_transform(leaf, &base, false)?,
-            )
+            let fitted = super::fit_layer_viewport(source, layer, frame)?;
+            let layer = fitted.as_ref().map_or(layer, |(fitted, _)| fitted);
+            let mut tf = super::layer_base_transform(layer, frame.projection.is_some());
+            let mut local = false;
+            for el in native.chain(layer) {
+                tf = super::effective_element_transform(el, &tf, local)?;
+                if matches!(el.kind, crate::elements::ElementKind::Group { .. }) {
+                    *frame = super::group_child_frame(
+                        el,
+                        &super::frame_with_secondary_temporal(frame, &tf),
+                    );
+                    local |= el.at.is_some();
+                }
+            }
+            (GuidePath::Source(path), tf)
         }
     };
     Ok(ResolvedGuide {
@@ -327,8 +332,9 @@ pub(super) fn emit(
 ) -> Result<()> {
     let original = el.kind.declared_text().expect("pathtext");
     if !guide.repeat_groups {
-        let resolved = resolve(guide, transform, scales, frame, request.theme)?;
-        let frame = super::frame_with_secondary_temporal(frame, &resolved.transform);
+        let mut frame = *frame;
+        let resolved = resolve(guide, transform, scales, &mut frame, request.theme)?;
+        let frame = super::frame_with_secondary_temporal(&frame, &resolved.transform);
         let placed = shape(el, original, request, scope)?
             .as_ref()
             .map(|plan| place(plan, &resolved, &frame))

@@ -9,7 +9,7 @@ use crate::elements::{
     ElementKind, ElementRef, ElementSelection, PathTextCarrier,
 };
 use crate::{Error, Result};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 type Births = HashMap<InstanceId, InstanceId>;
 type Edits = HashMap<OverrideKey, LocalEditRecord>;
@@ -39,12 +39,23 @@ impl OverlayBatch {
             .or_else(|| options.source_region.clone());
         // Resolve both ends in the original owner. A label can precede its
         // carrier, and even a host clone can contain the same original IDs.
-        let mut carriers = HashSet::new();
+        let mut carriers = HashMap::new();
         for (content, _) in &mut items {
             if let AddedLayerContent::Authored(layer) = content {
                 path_text::bind_layer(source, layer)?;
                 for reference in layer.elements.iter().filter_map(path_text::dependency) {
-                    carriers.insert(reference.instance().clone());
+                    // A nested path's direct parent is a Group. Only its
+                    // owning layer receives a slot in the destination.
+                    let owner = match reference.layer_slot() {
+                        LayerSlot::Primary => &source.identity,
+                        LayerSlot::Added(slot) => source
+                            .added_layers_spec()
+                            .iter()
+                            .find(|entry| entry.slot == slot)
+                            .expect("validated carrier slot")
+                            .id(),
+                    };
+                    carriers.insert(reference.instance().clone(), owner.clone());
                 }
             }
         }
@@ -96,7 +107,7 @@ impl OverlayBatch {
                 births: authored,
                 edits,
                 slots: HashMap::new(),
-                references,
+                carriers,
                 axes,
             }),
         })
@@ -134,7 +145,7 @@ pub(crate) struct Transfer {
     births: Births,
     edits: Edits,
     slots: HashMap<InstanceId, usize>,
-    references: bool,
+    carriers: HashMap<InstanceId, InstanceId>,
     axes: Vec<CarrierAxis>,
 }
 
@@ -158,7 +169,7 @@ impl Transfer {
     }
 
     pub(crate) fn installed(&mut self, id: &InstanceId, slot: usize) {
-        if self.references {
+        if !self.carriers.is_empty() {
             self.slots.insert(id.clone(), slot);
         }
     }
@@ -168,7 +179,7 @@ impl Transfer {
         host.payload_mut()
             .element_overrides
             .extend(self.edits.drain());
-        if !self.references {
+        if self.carriers.is_empty() {
             return Ok(());
         }
         let mut rebound = HashMap::new();
@@ -226,7 +237,12 @@ impl Transfer {
             .and_then(|id| self.births.get(id))
             .ok_or_else(missing)?;
         let leaf = self.births.get(old.instance()).ok_or_else(missing)?;
-        let slot = *self.slots.get(parent).ok_or_else(missing)?;
+        let owner = self
+            .carriers
+            .get(old.instance())
+            .and_then(|id| self.births.get(id))
+            .ok_or_else(missing)?;
+        let slot = *self.slots.get(owner).ok_or_else(missing)?;
         let root = PanelPath::root();
         let reference = ElementRef::child(
             &host.identity,
@@ -260,7 +276,7 @@ fn collect_axes(
     source: &PlotDescription,
     content: &AddedLayerContent,
     primary: bool,
-    carriers: &HashSet<InstanceId>,
+    carriers: &HashMap<InstanceId, InstanceId>,
     options: &Overlay,
     panel: Option<&PanelPath>,
     axes: &mut Vec<CarrierAxis>,
@@ -312,7 +328,7 @@ fn collect_axes(
                 .payload
                 .primary_child_ids
                 .get(crate::elements::ElementRole::Line, None, 0)
-                .is_some_and(|id| carriers.contains(id))
+                .is_some_and(|id| carriers.contains_key(id))
             {
                 inherit(base)?;
             }
@@ -332,15 +348,28 @@ fn collect_axes(
                         .as_ref()
                 })
             };
-            for leaf in layer.elements.iter().filter(|el| carriers.contains(&el.id)) {
-                // A complete leaf transform replaces the layer transform.
-                let (tf, bindings) =
-                    if let Some(tf) = edited(&leaf.id).or_else(|| leaf.get_transform()) {
-                        (Some(tf), [None, None])
-                    } else {
-                        (edited(&layer.id).or(layer.transform.as_ref()), base)
-                    };
-                inherit(tf.map_or(bindings, |tf| {
+            for (leaf, owner) in carriers {
+                if owner != &layer.id {
+                    continue;
+                }
+                let path = path_text::NativePath::by_id(layer, leaf)?;
+                let mut bindings = base;
+                let mut transform = edited(&layer.id).or(layer.transform.as_ref());
+                let mut local = false;
+                for el in path.chain(layer) {
+                    let explicit = edited(&el.id).or_else(|| el.get_transform());
+                    if explicit.is_some() || local {
+                        bindings = [None, None];
+                        transform = explicit;
+                    }
+                    if let Some((_, at)) = &el.at {
+                        if matches!(el.kind, ElementKind::Group { .. }) {
+                            inherit(std::array::from_fn(|i| native_axis(at, i, None)))?;
+                            local = true;
+                        }
+                    }
+                }
+                inherit(transform.map_or(bindings, |tf| {
                     std::array::from_fn(|i| native_axis(tf, i, bindings[i]))
                 }))?;
             }

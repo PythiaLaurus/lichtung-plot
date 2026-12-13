@@ -546,9 +546,11 @@ retains the supplied `Text` and `elements::PathTextGuide` with one `carrier`:
   axes. The default frame is inherited; `transform(Transform2D::figure_px())`
   specifies top-down page pixels.
 - `Element(ElementRef)` accepts an owned or borrowed declaration reference
-  on the same Plot. Resolve a direct `Element::path` leaf or its unambiguous
-  layer, or the `ElementRole::Line` of ordinary Line or LinePath on the
-  primary layer or an already installed scientific overlay. Query the
+  on the same Plot. Resolve an `Element::path` leaf, directly or through
+  native Group ancestors, or its unambiguous layer. A group reference
+  itself is not a leaf. For scientific paths use the `ElementRole::Line`
+  of ordinary Line or LinePath on the primary layer or an already
+  installed scientific overlay. Query the
   carrier on the host after installation. Bind layer shorthand (including
   `LayerSlot::Primary` or `LayerSlot::Added(slot)`) to the actual leaf at
   attachment.
@@ -590,13 +592,20 @@ or selected part fails with its panel, original group and part.
 
 For a native path use the referenced declaration's source commands, effective
 layer and element transforms, axis bindings and local edits in that panel.
+Layer shorthand searches through groups, never into marker prototypes.
+Follow each group in order. A complete element transform replaces the
+inherited transform. A group's `.at` resolves in the incoming frame and
+sets the child local origin, including its CSS offset. Untransformed
+children in this local context use local coordinates. Fit a sole root
+group's viewport on a local, axisless Drawing as for its actual ink.
 Drawing order and carrier ink visibility do not determine the geometry.
 The label owns its text, station, normal offset, clip, metrics, pick target
 and frozen output. Reject a second placement or axis binding on the label.
 Reject other labels, other scientific roles or families, row and positional
-member carriers, group ancestors, marker prototypes, local viewports,
-split native paths, and ambiguous layers. A targeted native path and its
-dependent layer must have the same target. Whole Plot placement on a
+member carriers, marker prototypes, leaf viewports, split native paths,
+and ambiguous layers. A referenced label must itself be a top-level
+element of its layer. A targeted native path and its dependent layer
+must have the same target. Whole Plot placement on a
 Canvas binds internal references to the installed leaves. Readback, edits,
 measurement and picking use the same panel owner. Rebinding by replacement
 requires a live carrier in that placement.

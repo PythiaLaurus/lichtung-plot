@@ -371,71 +371,10 @@ impl AuthoredElementsSnapshot {
                 });
             }
             let mut layer_frame = frame;
-            if let Some(ctx) = host_context {
-                if let Some(sec @ AxisRef::Secondary { .. }) = layer.x_axis.as_ref() {
-                    if let Some(t) = ctx.registered.secondary_temporal.get(sec) {
-                        layer_frame.host_temporal[0] = Some(t);
-                    }
-                }
-                if let Some(sec @ AxisRef::Secondary { .. }) = layer.y_axis.as_ref() {
-                    if let Some(t) = ctx.registered.secondary_temporal.get(sec) {
-                        layer_frame.host_temporal[1] = Some(t);
-                    }
-                }
-            }
-            let mut layer_viewport_clip = false;
-            let is_axisless_local_drawing = source.kind() == crate::plots::PlotKind::Drawing
-                && source.drawing_axes_spec().is_empty()
-                && layer
-                    .transform
-                    .as_ref()
-                    .is_some_and(|t| !t.uses_data_x() && !t.uses_data_y());
-            let explicit_vp = is_axisless_local_drawing
-                .then(|| {
-                    (layer.elements.len() == 1)
-                        .then(|| layer.elements[0].get_viewport())
-                        .flatten()
-                })
-                .flatten();
-            let owned_vp_layer: AuthoredLayer;
-            let effective_layer: &AuthoredLayer = if let Some(vp) = explicit_vp {
-                if vp.width() > 0.0
-                    && vp.height() > 0.0
-                    && frame.panel_width > 0.0
-                    && frame.panel_height > 0.0
-                {
-                    let sx = frame.panel_width / vp.width();
-                    let sy = frame.panel_height / vp.height();
-                    let scale = sx.min(sy);
-                    let fitted_w = vp.width() * scale;
-                    let fitted_h = vp.height() * scale;
-                    let ox = frame.panel_left + (frame.panel_width - fitted_w) * 0.5;
-                    let oy = frame.panel_top + (frame.panel_height - fitted_h) * 0.5;
-                    layer_frame = frame.with_local_origin((0.0, 0.0));
-                    let fit_affine = Affine2D::matrix(
-                        scale,
-                        0.0,
-                        0.0,
-                        scale,
-                        ox - vp.left() * scale,
-                        oy - vp.top() * scale,
-                    )?;
-                    let mut cloned = layer.clone();
-                    cloned.transform = Some(Transform2D::local().after(fit_affine));
-                    owned_vp_layer = cloned;
-                    let clip_y0 = root_size.1 - (oy + fitted_h);
-                    let clip_y1 = root_size.1 - oy;
-                    target_ops.push(DrawOp::BeginRectClip(PixelRect::new(
-                        ox,
-                        ox + fitted_w,
-                        clip_y0,
-                        clip_y1,
-                    )));
-                    layer_viewport_clip = true;
-                    &owned_vp_layer
-                } else {
-                    layer
-                }
+            let fitted = fit_layer_viewport(source, layer, &mut layer_frame)?;
+            let effective_layer = if let Some((fitted, clip)) = &fitted {
+                target_ops.push(DrawOp::BeginRectClip(*clip));
+                fitted
             } else {
                 layer
             };
@@ -470,7 +409,7 @@ impl AuthoredElementsSnapshot {
                     target_ops,
                 )
             };
-            if layer_viewport_clip {
+            if fitted.is_some() {
                 target_ops.push(DrawOp::EndClip);
             }
             if layer_group.is_some() {
@@ -857,6 +796,77 @@ fn ordered_added_layer_entries(
         }
     }
     list
+}
+
+/// The viewport is a placement only for one local root on an axisless
+/// drawing. The accompanying clip belongs to the ink, not the guide.
+fn fit_layer_viewport(
+    source: &PlotDescription,
+    layer: &AuthoredLayer,
+    frame: &mut FrameContext<'_>,
+) -> Result<Option<(AuthoredLayer, PixelRect)>> {
+    if let Some(axes) = frame.secondary_temporal {
+        for (i, axis) in [layer.x_axis.as_ref(), layer.y_axis.as_ref()]
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(t) = axis.and_then(|ax| axes.get(ax)) {
+                frame.host_temporal[i] = Some(t);
+            }
+        }
+    }
+    let [root] = layer.elements.as_slice() else {
+        return Ok(None);
+    };
+    let Some(vp) = root.get_viewport() else {
+        return Ok(None);
+    };
+    if source.kind() != crate::plots::PlotKind::Drawing
+        || !source.drawing_axes_spec().is_empty()
+        || layer
+            .transform
+            .as_ref()
+            .is_none_or(|t| t.uses_data_x() || t.uses_data_y())
+        || vp.width() <= 0.0
+        || vp.height() <= 0.0
+        || frame.panel_width <= 0.0
+        || frame.panel_height <= 0.0
+    {
+        return Ok(None);
+    }
+    let scale = (frame.panel_width / vp.width()).min(frame.panel_height / vp.height());
+    let width = vp.width() * scale;
+    let height = vp.height() * scale;
+    let ox = frame.panel_left + (frame.panel_width - width) * 0.5;
+    let oy = frame.panel_top + (frame.panel_height - height) * 0.5;
+    frame.local_origin = (0.0, 0.0);
+    let fit = Affine2D::matrix(
+        scale,
+        0.0,
+        0.0,
+        scale,
+        ox - vp.left() * scale,
+        oy - vp.top() * scale,
+    )?;
+    let mut fitted = layer.clone();
+    fitted.transform = Some(Transform2D::local().after(fit));
+    let clip = PixelRect::new(
+        ox,
+        ox + width,
+        frame.figure_height - (oy + height),
+        frame.figure_height - oy,
+    );
+    Ok(Some((fitted, clip)))
+}
+
+fn group_child_frame<'a>(group: &Element, frame: &FrameContext<'a>) -> FrameContext<'a> {
+    if let Some((pt, at_tf)) = &group.at {
+        if let Some((ax, ay)) = at_tf.resolve_css(*pt, frame) {
+            let (ox, oy) = group.offset.unwrap_or_default();
+            return frame.with_local_origin((ax + ox, ay + oy));
+        }
+    }
+    *frame
 }
 
 fn layer_base_transform(layer: &AuthoredLayer, has_projection: bool) -> Transform2D {
@@ -1403,21 +1413,7 @@ fn collect_element_text_requirements(
             }
         }
         ElementKind::Group { children } => {
-            let child_frame = active_frame.map(|f| {
-                if let Some((pt, at_tf)) = &el.at {
-                    if let Some((mut ax, mut ay)) = at_tf.resolve_css(*pt, f) {
-                        if let Some((dx, dy)) = el.offset {
-                            ax += dx;
-                            ay += dy;
-                        }
-                        f.with_local_origin((ax, ay))
-                    } else {
-                        *f
-                    }
-                } else {
-                    *f
-                }
-            });
+            let child_frame = active_frame.map(|f| group_child_frame(el, f));
             let child_in_local = in_local_symbol || el.at.is_some();
             for child in children {
                 collect_element_text_requirements(
@@ -2355,16 +2351,7 @@ fn emit_element_captured(
             });
         }
         let eff_tf = effective_element_transform(el, inherited_tf, in_local_symbol)?;
-        let child_frame = if let Some((pt, at_tf)) = &el.at {
-            if let Some((ax, ay)) = at_tf.resolve_css(*pt, frame) {
-                let (ox, oy) = el.offset.unwrap_or((0.0, 0.0));
-                frame.with_local_origin((ax + ox, ay + oy))
-            } else {
-                *frame
-            }
-        } else {
-            *frame
-        };
+        let child_frame = group_child_frame(el, &frame_with_secondary_temporal(frame, &eff_tf));
         let mut next_clip_ops = ancestor_clip_ops.to_vec();
         let mut next_clip_rects = ancestor_clip_rects.to_vec();
         let clip_start = ops.len();
@@ -3892,19 +3879,7 @@ fn emit_element(
             }
         }
         ElementKind::Group { children } => {
-            let child_frame = if let Some((pt, at_tf)) = &el.at {
-                if let Some((mut ax, mut ay)) = at_tf.resolve_css(*pt, frame) {
-                    if let Some((dx, dy)) = el.offset {
-                        ax += dx;
-                        ay += dy;
-                    }
-                    frame.with_local_origin((ax, ay))
-                } else {
-                    *frame
-                }
-            } else {
-                *frame
-            };
+            let child_frame = group_child_frame(el, frame);
             let child_in_local = in_local_symbol || el.at.is_some();
             for child in children {
                 emit_element(

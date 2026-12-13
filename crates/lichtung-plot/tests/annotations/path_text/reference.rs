@@ -1,5 +1,7 @@
 //! A live guide depends on a declaration, never on painted or cached ink.
 
+mod group;
+
 use lichtung_plot::{
     coordinates::{AxisRef, AxisScale, AxisSide, SecondaryAxis, Transform2D},
     elements::{
@@ -186,7 +188,8 @@ fn attachment_checks_owner_kind_ambiguity_and_duplicate_positioning() -> Result<
         .clone()
         .replace_element(&nested, Element::pathtext(r, "nested"))
         .is_err());
-    assert!(p.pathtext(nested, "nested").is_err());
+    assert!(p.clone().pathtext(group, "not a leaf").is_err());
+    p.pathtext(nested, "nested")?;
     Ok(())
 }
 

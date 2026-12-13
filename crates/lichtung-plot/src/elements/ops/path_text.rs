@@ -168,12 +168,94 @@ impl<'a> Scope<'a> {
 }
 
 pub(crate) enum Carrier<'a> {
-    Native(&'a AuthoredLayer, &'a Element),
+    Native(NativePath<'a>),
     Line {
         source: &'a PlotDescription,
         id: &'a InstanceId,
         group: Option<&'a GroupKey>,
     },
+}
+
+/// Indices are ephemeral: resolve them from the live leaf on every access.
+/// An override-patched copy has exactly the same structure.
+pub(crate) struct NativePath<'a> {
+    pub layer: &'a AuthoredLayer,
+    pub leaf: &'a Element,
+    indices: Vec<usize>,
+}
+
+impl<'a> NativePath<'a> {
+    pub(crate) fn by_id(layer: &'a AuthoredLayer, id: &InstanceId) -> Result<Self> {
+        let mut indices = Vec::new();
+        if !super::find_element_path_by_id(&layer.elements, id, &mut indices) {
+            return Err(Error::Data(
+                "pathtext carrier is absent from its owning layer".into(),
+            ));
+        }
+        Self::new(layer, indices)
+    }
+
+    fn new(layer: &'a AuthoredLayer, indices: Vec<usize>) -> Result<Self> {
+        let leaf = element_at_path(layer, &indices).expect("resolved leaf");
+        if !matches!(leaf.kind, ElementKind::Path { .. }) {
+            return Err(Error::Data(
+                "pathtext carrier must be a native Element::path leaf".into(),
+            ));
+        }
+        if layer.split.is_some() || layer.split_col.is_some() || leaf.viewport.is_some() {
+            return Err(Error::Data(
+                "pathtext carrier with splitting or a leaf viewport is unsupported".into(),
+            ));
+        }
+        Ok(Self {
+            layer,
+            leaf,
+            indices,
+        })
+    }
+
+    fn parent(&self) -> &'a InstanceId {
+        let parents = &self.indices[..self.indices.len() - 1];
+        element_at_path(self.layer, parents).map_or(&self.layer.id, |group| &group.id)
+    }
+
+    pub(crate) fn chain<'b>(
+        &'b self,
+        layer: &'b AuthoredLayer,
+    ) -> impl Iterator<Item = &'b Element> {
+        let mut elements = layer.elements.as_slice();
+        self.indices.iter().map(move |&index| {
+            let el = &elements[index];
+            if let ElementKind::Group { children } = &el.kind {
+                elements = children;
+            }
+            el
+        })
+    }
+}
+
+/// Groups are transparent to layer shorthand; marker symbols are prototypes,
+/// not single declarations. Other line-like candidates still make it ambiguous.
+fn unique_candidate<'a>(elements: &'a [Element], found: &mut Option<&'a Element>) -> Result<()> {
+    for el in elements {
+        match &el.kind {
+            ElementKind::Group { children } => unique_candidate(children, found)?,
+            ElementKind::Path { .. }
+            | ElementKind::Line { .. }
+            | ElementKind::Segment { .. }
+            | ElementKind::Arc { .. }
+            | ElementKind::Curve { .. } => match found {
+                None => *found = Some(el),
+                Some(_) => {
+                    return Err(Error::Data(
+                        "ambiguous pathtext carrier layer; select a single path leaf".into(),
+                    ))
+                }
+            },
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Resolve through the same owner/placement/parent checks as read_element.
@@ -235,12 +317,7 @@ pub(crate) fn resolve<'a>(
         ResolvedTarget::AuthoredRoot { vec_index, .. } => (vec_index, None),
         ResolvedTarget::AuthoredElement {
             vec_index, path, ..
-        } if path.len() == 1 => (vec_index, Some(path)),
-        ResolvedTarget::AuthoredElement { .. } => {
-            return Err(Error::Data(
-                "pathtext carrier under a group ancestor is unsupported".into(),
-            ))
-        }
+        } => (vec_index, Some(path)),
         _ => return Err(Error::Data(format!(
             "pathtext cannot use {:?} {:?} on {:?}; expected a native Element::path or a Line or LinePath",
             reference.layer_slot(), reference.role(), desc.kind()
@@ -249,39 +326,16 @@ pub(crate) fn resolve<'a>(
     let layer = desc.payload.added_layers[index]
         .as_authored()
         .expect("resolved authored layer");
-    let el = if let Some(path) = path {
-        element_at_path(layer, &path).expect("resolved path")
+    let native = if let Some(path) = path {
+        NativePath::new(layer, path)?
     } else {
-        let mut candidates = layer.elements.iter().filter(|el| {
-            matches!(
-                el.kind,
-                ElementKind::Path { .. }
-                    | ElementKind::Group { .. }
-                    | ElementKind::Line { .. }
-                    | ElementKind::Segment { .. }
-                    | ElementKind::Arc { .. }
-                    | ElementKind::Curve { .. }
-            )
-        });
-        let first = candidates.next();
-        if candidates.next().is_some() {
-            return Err(Error::Data(
-                "ambiguous pathtext carrier layer; select a single path leaf".into(),
-            ));
-        }
-        first.ok_or_else(|| Error::Data("pathtext carrier layer has no native path".into()))?
+        let mut found = None;
+        unique_candidate(&layer.elements, &mut found)?;
+        let leaf =
+            found.ok_or_else(|| Error::Data("pathtext carrier layer has no native path".into()))?;
+        NativePath::by_id(layer, &leaf.id)?
     };
-    if !matches!(el.kind, ElementKind::Path { .. }) {
-        return Err(Error::Data(
-            "pathtext carrier must be a native Element::path leaf".into(),
-        ));
-    }
-    if layer.split.is_some() || layer.split_col.is_some() || el.viewport.is_some() {
-        return Err(Error::Data(
-            "pathtext carrier with splitting or a local viewport is unsupported".into(),
-        ));
-    }
-    Ok(Carrier::Native(layer, el))
+    Ok(Carrier::Native(native))
 }
 
 /// A layer is input shorthand only. Store the leaf's birth identity even
@@ -302,11 +356,11 @@ fn bind(
         let carrier = resolve_guide(desc, source, reference, guide.repeat_groups)
             .map_err(|e| e.with_prefix(&format!("pathtext {:?}", text.as_str())))?;
         let (parent, id, role, revision, domain, group) = match carrier {
-            Carrier::Native(owner, path) => (
-                &owner.id,
-                &path.id,
-                path.role(),
-                owner.id.clone(),
+            Carrier::Native(path) => (
+                path.parent(),
+                &path.leaf.id,
+                path.leaf.role(),
+                path.layer.id.clone(),
                 None,
                 None,
             ),
@@ -499,7 +553,7 @@ pub(super) fn validate_change(
             };
             if dead.contains(reference.instance()) {
                 let name = match resolve(before, scope, reference)? {
-                    Carrier::Native(owner, _) => owner.name.as_deref(),
+                    Carrier::Native(path) => path.layer.name.as_deref(),
                     Carrier::Line { .. } => match reference.layer_slot() {
                         LayerSlot::Primary => Some("primary Line"),
                         LayerSlot::Added(_) => installed(before, el)

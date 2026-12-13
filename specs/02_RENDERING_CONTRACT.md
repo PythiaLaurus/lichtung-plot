@@ -184,6 +184,13 @@ split against that source facet once, by original input slot. Intersect
 it with the line's own source view and any applicable destination split;
 never interpret an old split using the new host's keys.
 
+An external path label uses the native path's effective layer and group
+frames in the current panel. Apply the same occurrence edits, local
+viewport fit, transform inheritance, group anchors and terminal offsets
+as for drawing the path. Keep its source commands and project the selected
+continuous parts in that frame. Group opacity, visibility and visual clips
+affect carrier ink, not the default centreline or the label's paint scope.
+
 Split straight source segments against the union of open break strips
 before projection. Order crossings by their exact parameters for the
 binary64 inputs. At a shared crossing use every triggering axis's

@@ -188,7 +188,11 @@ primary scientific layer while enabling direct authored layers and editing.
   retired by a structural edit, including descendants. Removing the label
   and carrier together is legal; replacing the carrier with identical
   content while the dependency survives is not. Reordering siblings and
-  editing properties preserve identity. For an installed scientific line,
+  editing properties preserve identity. A native path inside groups keeps
+  its immediate parent as well as its owning layer. Resolve the ancestor
+  chain anew from the live declaration, never from a saved child index.
+  On whole-Plot overlay remap the group and leaf births but obtain the
+  installation slot from the owning layer. For an installed scientific line,
   resolve the host placement, added slot, installation identity and Line
   child together. Installing the same source twice gives distinct carriers.
 - A group selection on a primary or installed line addresses the complete
