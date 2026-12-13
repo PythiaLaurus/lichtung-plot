@@ -13,7 +13,7 @@ mod text;
 use std::sync::Arc;
 
 use crate::builder::PlotDescription;
-use crate::coordinates::space::FrameContext;
+use crate::coordinates::space::{secondary::SecondaryProjection, FrameContext};
 use crate::coordinates::{Affine2D, AxisRef, DataClip, SecondaryAxisKind, Transform2D};
 use crate::data::{AxisValues, RawKey};
 use crate::elements::path::{AngleUnit, ArcEnd, ArcSegment, Path2D};
@@ -36,6 +36,7 @@ use crate::style::{
 use crate::text::TextRequestContext;
 use crate::theme::ResolvedTheme;
 use crate::{Color, Error, Result};
+use std::rc::Rc;
 
 /// One recorded draw operation emitted by an authored layer or element.
 #[derive(Debug, Clone)]
@@ -134,23 +135,29 @@ impl AuthoredElementsSnapshot {
         }
         let default_panel_path = crate::layout::PanelPath::root();
         let active_panel_path = pick_ref.map_or(&default_panel_path, |(_, _, _, p)| p);
-        let sec_mapper = |axis: &AxisRef, value: f64, horiz: bool| -> Option<f64> {
+        let resolved = std::cell::RefCell::new(std::collections::HashMap::new());
+        let sec_mapper = |axis: &AxisRef, horiz: bool| -> Result<Rc<SecondaryProjection>> {
             let AxisRef::Secondary { side, index } = axis else {
-                return None;
+                return Err(Error::Render(
+                    format!("expected secondary axis, got {axis:?}").into(),
+                ));
             };
+            let key = (axis.clone(), horiz);
+            if let Some(binding) = resolved.borrow().get(&key) {
+                return Ok(Rc::clone(binding));
+            }
             let base_sec = source
                 .secondary_axes_spec()
                 .iter()
                 .filter(|s| s.side() == *side)
-                .nth(*index)?;
-            let sec = source
-                .effective_secondary_axis(base_sec, *index, facet_cell, active_panel_path)
-                .ok()?;
-            let (x0, x1, y0, y1) = projection.pixel_box();
-            let (lo, hi) = if horiz { (x0, x1) } else { (y0, y1) };
-            match sec.kind() {
+                .nth(*index)
+                .ok_or_else(|| {
+                    Error::Render(format!("missing secondary axis {side:?}[{index}]").into())
+                })?;
+            let sec =
+                source.effective_secondary_axis(base_sec, *index, facet_cell, active_panel_path)?;
+            let binding = Rc::new(match sec.kind() {
                 SecondaryAxisKind::Converted(tf) => {
-                    let primary = tf.inverse(value).ok()?;
                     let perp = if horiz {
                         crate::orchestrator::coordinates_extras::safe_axis_reference(
                             projection.y_range(),
@@ -162,18 +169,14 @@ impl AuthoredElementsSnapshot {
                             projection.x_breaks(),
                         )
                     };
-                    let (px, py) = if horiz {
-                        projection.project(primary, perp)
-                    } else {
-                        projection.project(perp, primary)
-                    };
-                    Some(if horiz { px } else { py })
+
+                    SecondaryProjection::Converted {
+                        transform: tf.clone(),
+                        perpendicular: perp,
+                    }
                 }
                 SecondaryAxisKind::Independent => {
                     let opts = sec.get_options();
-                    if opts.breaks.iter().any(|b| b.contains_open(value)) {
-                        return None;
-                    }
                     let range = host_context
                         .and_then(|ctx| ctx.registered.secondary_temporal.get(axis))
                         .and_then(|t| t.display_extent().ok())
@@ -207,29 +210,26 @@ impl AuthoredElementsSnapshot {
                                 projection.y_range()
                             }
                         });
-                    let s = opts.scale.forward(value).ok()?;
-                    let mut frac = if let Ok(Some(map)) =
-                        crate::coordinates::scale::PiecewiseBreakMap::build(
+
+                    SecondaryProjection::Independent {
+                        range,
+                        scale: opts.scale.clone(),
+                        reversed: opts.reversed,
+                        breaks: opts.breaks.clone(),
+                        map: crate::coordinates::scale::PiecewiseBreakMap::build(
                             range,
                             &opts.scale,
                             &opts.breaks,
-                        ) {
-                        map.project_scaled(s)?
-                    } else {
-                        let s0 = opts.scale.forward(range.0).ok()?;
-                        let s1 = opts.scale.forward(range.1).ok()?;
-                        let span = s1 - s0;
-                        if span == 0.0 || !span.is_finite() {
-                            return None;
-                        }
-                        (s - s0) / span
-                    };
-                    if opts.reversed {
-                        frac = 1.0 - frac;
+                        )?,
                     }
-                    Some(lo + frac * (hi - lo))
                 }
-            }
+            });
+            let mut cache = resolved.borrow_mut();
+            cache
+                .try_reserve(1)
+                .map_err(|_| Error::Render("secondary axis binding allocation failed".into()))?;
+            cache.insert(key, Rc::clone(&binding));
+            Ok(binding)
         };
         let frame = FrameContext::from_projection(projection, root_size.0, root_size.1)
             .with_secondary(&sec_mapper)

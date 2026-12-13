@@ -1,19 +1,40 @@
 //! Continuous form of the separable CSS transform, before mark quantization.
 //! Collapse affine portions on each side of the scales, never across them.
 
-use super::{Affine2D, CoordSpace, FrameContext, Transform2D};
-use crate::coordinates::{AxisRef, AxisScale};
+use super::{secondary::SecondaryProjection, Affine2D, CoordSpace, FrameContext, Transform2D};
+use crate::coordinates::{AxisInterval, AxisRef, AxisScale};
 use crate::layout::AxisSide;
 use crate::{Error, Result};
+use std::rc::Rc;
 
 pub(crate) struct CurveMap {
     pub(crate) before: Affine2D,
     pub(crate) scales: [AxisScale; 2],
     pub(crate) origins: [f64; 2],
     pub(crate) after: Affine2D,
+    pub(crate) ranges: [Option<(f64, f64)>; 2],
+    secondary: [Option<Rc<SecondaryProjection>>; 2],
 }
 
 impl CurveMap {
+    pub(crate) fn gaps<'a>(&'a self, frame: &FrameContext<'a>) -> [&'a [AxisInterval]; 2] {
+        std::array::from_fn(|i| {
+            if let Some(SecondaryProjection::Independent { breaks, .. }) =
+                self.secondary[i].as_deref()
+            {
+                return breaks.as_slice();
+            }
+            match frame.projection {
+                Some(p) if self.ranges[i].is_some() => [p.x_breaks(), p.y_breaks()][i],
+                _ => &[],
+            }
+        })
+    }
+
+    pub(crate) fn uses_secondary(&self) -> bool {
+        self.secondary.iter().any(Option::is_some)
+    }
+
     pub(crate) fn affine(&self) -> bool {
         self.scales.iter().all(AxisScale::is_linear)
     }
@@ -52,6 +73,8 @@ struct Component {
     scale: AxisScale,
     origin: f64,
     after: Affine2D,
+    range: Option<(f64, f64)>,
+    secondary: Option<Rc<SecondaryProjection>>,
 }
 
 impl Transform2D {
@@ -60,13 +83,15 @@ impl Transform2D {
         frame: &FrameContext<'_>,
         branch: Option<[f64; 2]>,
     ) -> Result<CurveMap> {
-        let x = self.component(frame, false, branch.map(|p| p[0]))?;
-        let y = self.component(frame, true, branch.map(|p| p[1]))?;
+        let x = self.component(frame, false, branch.map(|p| p[0]), None)?;
+        let y = self.component(frame, true, branch.map(|p| p[1]), None)?;
         Ok(CurveMap {
             before: compose(&self.before)?.then(blend(x.before, y.before)?)?,
             scales: [x.scale, y.scale],
             origins: [x.origin, y.origin],
             after: blend(x.after, y.after)?.then(compose(&self.after)?)?,
+            ranges: [x.range, y.range],
+            secondary: [x.secondary, y.secondary],
         })
     }
 
@@ -75,70 +100,23 @@ impl Transform2D {
         frame: &FrameContext<'_>,
         vertical: bool,
         branch: Option<f64>,
+        inherited: Option<&AxisRef>,
     ) -> Result<Component> {
         let i = usize::from(vertical);
-        let name = ["x", "y"][i];
-        let error =
-            |why: &str| Error::Render(format!("cannot bound {name} projection: {why}").into());
-        let data = [self.uses_data_x(), self.uses_data_y()][i];
-        let primary = if vertical {
-            matches!(self.get_y_axis(), None | Some(AxisRef::Y))
-        } else {
-            matches!(self.get_x_axis(), None | Some(AxisRef::X))
-        };
-        if data && !primary {
-            return Err(error("secondary axis"));
-        }
+        // Match resolve_css_x/y: a blend child can explicitly replace
+        // the binding supplied by the enclosing transform.
+        let axis = [self.get_x_axis(), self.get_y_axis()][i].or(inherited);
         if let Some((x, y)) = self.blended_parts() {
             let child = [x, y][i];
-            let mut c = child.component(frame, vertical, branch)?;
+            let mut c = child.component(frame, vertical, branch, axis)?;
             c.before = compose(&child.before)?.then(c.before)?;
             c.after = c.after.then(compose(&child.after)?)?;
             return Ok(c);
         }
         let left = [frame.panel_left, frame.panel_top][i];
         let size = [frame.panel_width, frame.panel_height][i];
-        let mut scale = AxisScale::Linear;
-        let mut origin = 0.;
         let (start, slope) = match self.base_space().expect("unblended component") {
-            CoordSpace::Data => {
-                let p = frame
-                    .projection
-                    .ok_or_else(|| error("missing scientific frame"))?;
-                if p.has_custom_coordinates() {
-                    return Err(error("joint coordinates"));
-                }
-                if p.has_slot_remap(i) {
-                    return Err(error("piecewise category remap"));
-                }
-                let mapping = p.axis_mapping([AxisSide::Bottom, AxisSide::Left][i]);
-                if matches!(mapping.scale, AxisScale::Function(_)) {
-                    return Err(error("custom scale has no derivative bounds"));
-                }
-                scale = mapping.scale.clone();
-                let ((lo, hi), (start, end)) =
-                    if let (Some(map), Some(value)) = (mapping.map, branch) {
-                        map.piece_at(scale.forward(value)?)
-                            .ok_or_else(|| error("cannot resolve continuous break branch"))?
-                    } else {
-                        (mapping.scaled_range, (0., 1.))
-                    };
-                origin = lo;
-                let (x0, x1, y0, y1) = p.pixel_box();
-                let (a, b) = [
-                    (x0, x1),
-                    (frame.figure_height - y0, frame.figure_height - y1),
-                ][i];
-                let (a, b) = if [p.x_reversed(), p.y_reversed()][i] {
-                    (b, a)
-                } else {
-                    (a, b)
-                };
-                if !(hi - lo).is_finite() || hi <= lo {
-                    return Err(error("unrepresentable scale span"));
-                }
-                (a + start * (b - a), (b - a) * (end - start) / (hi - lo))
-            }
+            CoordSpace::Data => return data_component(frame, vertical, branch, axis),
             CoordSpace::Panel if vertical => (left + size, -size),
             CoordSpace::Panel => (left, size),
             CoordSpace::Figure if vertical => (frame.figure_height, -frame.figure_height),
@@ -149,9 +127,132 @@ impl Transform2D {
         };
         Ok(Component {
             before: Affine2D::identity(),
-            scale,
-            origin,
+            scale: AxisScale::Linear,
+            origin: 0.,
             after: Affine2D::matrix(slope, 0., 0., slope, start, start)?,
+            range: None,
+            secondary: None,
         })
     }
+}
+
+fn binding(
+    frame: &FrameContext<'_>,
+    vertical: bool,
+    axis: Option<&AxisRef>,
+) -> Result<Option<Rc<SecondaryProjection>>> {
+    let i = usize::from(vertical);
+    let name = ["x", "y"][i];
+    let error = |why: &str| Error::Render(format!("cannot bound {name} projection: {why}").into());
+
+    let mut secondary = None;
+    match axis {
+        None => (),
+        Some(AxisRef::X) if !vertical => (),
+        Some(AxisRef::Y) if vertical => (),
+        Some(id @ AxisRef::Secondary { side, index }) => {
+            if side.is_horizontal() == vertical {
+                return Err(error(&format!(
+                    "secondary axis {side:?}[{index}] has wrong orientation"
+                )));
+            }
+            let resolve = frame
+                .secondary
+                .ok_or_else(|| error("missing secondary axis frame"))?;
+            secondary = Some(
+                resolve(id, !vertical).map_err(|e| e.with_prefix(&format!("{name} projection")))?,
+            );
+        }
+        Some(other) => return Err(error(&format!("invalid axis binding {other:?}"))),
+    }
+
+    Ok(secondary)
+}
+
+fn data_component(
+    frame: &FrameContext<'_>,
+    vertical: bool,
+    branch: Option<f64>,
+    axis: Option<&AxisRef>,
+) -> Result<Component> {
+    let i = usize::from(vertical);
+    let name = ["x", "y"][i];
+    let error = |why: &str| Error::Render(format!("cannot bound {name} projection: {why}").into());
+
+    let (scale, range);
+    let p = frame
+        .projection
+        .ok_or_else(|| error("missing scientific frame"))?;
+    if p.has_custom_coordinates() {
+        return Err(error("joint coordinates"));
+    }
+    let secondary = binding(frame, vertical, axis)?;
+    let (scaled_range, reversed, pieces) = match secondary.as_deref() {
+        Some(SecondaryProjection::Independent {
+            scale: own,
+            range: window,
+            reversed,
+            map,
+            ..
+        }) => {
+            if matches!(own, AxisScale::Function(_)) {
+                return Err(error(&format!(
+                    "{axis:?} custom scale has no derivative bounds"
+                )));
+            }
+            scale = own.clone();
+            range = Some(*window);
+            (
+                scale.validate_range(*window, "independent secondary axis")?,
+                *reversed,
+                map.as_ref(),
+            )
+        }
+        Some(SecondaryProjection::Converted { .. }) => {
+            return Err(error("converted secondary axis"))
+        }
+        None => {
+            if p.has_slot_remap(i) {
+                return Err(error("piecewise category remap"));
+            }
+            let mapping = p.axis_mapping([AxisSide::Bottom, AxisSide::Left][i]);
+            if matches!(mapping.scale, AxisScale::Function(_)) {
+                return Err(error("custom scale has no derivative bounds"));
+            }
+            scale = mapping.scale.clone();
+            range = Some([p.x_range(), p.y_range()][i]);
+            (
+                mapping.scaled_range,
+                [p.x_reversed(), p.y_reversed()][i],
+                mapping.map,
+            )
+        }
+    };
+    let ((lo, hi), (start, end)) = if let (Some(map), Some(value)) = (pieces, branch) {
+        map.piece_at(scale.forward(value)?)
+            .ok_or_else(|| error("cannot resolve continuous break branch"))?
+    } else {
+        (scaled_range, (0., 1.))
+    };
+    let origin = lo;
+    let (x0, x1, y0, y1) = p.pixel_box();
+    let (a, b) = [
+        (x0, x1),
+        (frame.figure_height - y0, frame.figure_height - y1),
+    ][i];
+    let (a, b) = if reversed { (b, a) } else { (a, b) };
+    if !(hi - lo).is_finite() || hi <= lo {
+        return Err(error("unrepresentable scale span"));
+    }
+    let slope = (b - a) * (end - start) / (hi - lo);
+    let start = a + start * (b - a);
+
+    Ok(Component {
+        before: Affine2D::identity(),
+        scale,
+        origin,
+        after: Affine2D::matrix(slope, 0., 0., slope, start, start)?,
+        range,
+        secondary,
+    })
 }

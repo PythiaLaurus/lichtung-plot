@@ -525,11 +525,12 @@ fn project(guide: &PathTextGuide, tf: &Transform2D, frame: &FrameContext<'_>) ->
         let range = next()?;
         let commands = &all[range.clone()];
         let map = Rc::new(map);
-        // Preserve the native affine line/Bezier path. On an arc contour
-        // joins must use the same continuous map as its analytic arc endpoints.
-        let continuous = commands
-            .iter()
-            .any(|c| matches!(c,PathCommand::Arc(s) if !Source::Arc(*s).empty()));
+        // Arc joins and secondary bindings need the continuous component
+        // map: point projection can also consult an unused primary axis.
+        let continuous = map.uses_secondary()
+            || commands
+                .iter()
+                .any(|c| matches!(c,PathCommand::Arc(s) if !Source::Arc(*s).empty()));
         let native = |p: Point| -> Result<Point> {
             if continuous {
                 return map.point(p.into()).map(Point::from);

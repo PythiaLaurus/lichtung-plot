@@ -537,18 +537,30 @@ length, but the turn itself cannot orient a label.
 For continuous projection apply source affines, the selected separable
 frame components (including blends), and CSS affines in order. Use the
 panel's actual scaled ranges, axis directions and pixel box before point
-quantization. On primary data axes support linear, Log10, general log,
+quantization. On primary and independent secondary data axes support linear, Log10, general log,
 asinh, logit and SymLog including changes of smooth branch. Use the
 scale's own forward operation for positions and differentiate the chain
 analytically. Projecting control points or connecting projected endpoints
 does not define a nonlinear image. A control need not be in the scale
 domain if the entire curve is. Measure the whole selected part before
 ordinary clipping, including projectable portions outside the window.
-Reject a used category remap, secondary axis, custom scale or joint
+Reject a used category remap, converted secondary axis, custom scale or joint
 projection. Reject unresolved domain boundaries and branch changes;
 never bridge them. Identify the part and command on failure.
 
-On a broken primary data axis, intersect the source after the pre-affines
+Use the same frame bindings as authored marks. A layer's axis selections
+apply to its inherited transform. An explicit element transform replaces
+it; in a blend the selected child can override the enclosing axis.
+Resolve each used data component by side and zero-based index within that
+side, including hidden axes. Diagnose missing and wrong-orientation
+bindings on that component. An independent axis uses its own effective
+window (including registered temporal extents, shared ranges, configured
+limits and existing automatic bounds), scale, direction and breaks.
+Only the frame's normal fallback may supply a primary window. Never
+train on the guide or substitute primary breaks for independent ones.
+Use the same axis for domain cuts, branch mapping and viewport inversion.
+
+On a broken data axis, intersect the source after the pre-affines
 with every raw open break strip. Use exact binary signs for lines and
 Bézier controls, Bernstein root isolation and exact repeated-root tests.
 For directed arcs solve the transformed sinusoid at each edge, including

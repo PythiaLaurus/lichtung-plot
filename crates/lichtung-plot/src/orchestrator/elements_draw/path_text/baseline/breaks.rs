@@ -363,16 +363,7 @@ pub(super) fn select(
     frame: &FrameContext<'_>,
     map: &CurveMap,
 ) -> Result<Option<Run>> {
-    let gaps = [
-        frame
-            .projection
-            .filter(|_| tf.uses_data_x())
-            .map_or(&[][..], |p| p.x_breaks()),
-        frame
-            .projection
-            .filter(|_| tf.uses_data_y())
-            .map_or(&[][..], |p| p.y_breaks()),
-    ];
+    let gaps = map.gaps(frame);
     if !guide.visible_only
         && gaps.iter().all(|g| g.is_empty())
         && !map.scales.iter().any(open_domain)

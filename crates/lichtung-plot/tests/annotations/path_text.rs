@@ -1,4 +1,6 @@
 //! A path label consumes an already selected advance on a single CSS contour.
+mod secondary;
+
 use lichtung_plot::{
     composition::ImageAsset,
     coordinates::{Affine2D, Transform2D},

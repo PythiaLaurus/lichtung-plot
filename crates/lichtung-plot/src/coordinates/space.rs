@@ -2,6 +2,7 @@
 //! clipping (`DataClip`) for native elements and layers (`04` / `B04`).
 
 pub(crate) mod curve;
+pub(crate) mod secondary;
 use crate::coordinates::AxisRef;
 use crate::elements::path::{canon_bits, check_finite_pair, Geometry2D};
 use crate::layout::Projection;
@@ -603,9 +604,6 @@ impl Transform2D {
     }
 }
 
-/// Optional per-axis secondary projection closure/table passed into [`FrameContext`].
-pub(crate) type SecondaryAxisMapper<'a> = &'a dyn Fn(&AxisRef, f64, bool) -> Option<f64>;
-
 /// Host category key-to-axis-coordinate entry (`original key -> host tick/cell center`).
 pub(crate) type HostCategoryMap = [(crate::data::RawKey, f64)];
 
@@ -620,7 +618,7 @@ pub(crate) struct FrameContext<'a> {
     pub(crate) figure_width: f64,
     pub(crate) figure_height: f64,
     pub(crate) local_origin: (f64, f64),
-    pub(crate) secondary: Option<SecondaryAxisMapper<'a>>,
+    pub(crate) secondary: Option<secondary::Resolver<'a>>,
     pub(crate) host_categories: [Option<&'a HostCategoryMap>; 2],
     pub(crate) host_temporal: [Option<&'a crate::coordinates::time::PreparedTemporalAxis>; 2],
     pub(crate) secondary_temporal: Option<
@@ -680,7 +678,7 @@ impl<'a> FrameContext<'a> {
     }
 
     #[must_use]
-    pub(crate) fn with_secondary(mut self, secondary: SecondaryAxisMapper<'a>) -> Self {
+    pub(crate) fn with_secondary(mut self, secondary: secondary::Resolver<'a>) -> Self {
         self.secondary = Some(secondary);
         self
     }
@@ -724,13 +722,15 @@ impl<'a> FrameContext<'a> {
             return None;
         }
         let px = if let Some(ax) = custom_x {
-            self.secondary?(ax, pt.0, true)?
+            self.secondary?(ax, true).ok()?.project(proj, pt.0, true)?
         } else {
             let ym = f64::midpoint(proj.y_range().0, proj.y_range().1);
             proj.project(pt.0, ym).0
         };
         let py_up = if let Some(ay) = custom_y {
-            self.secondary?(ay, pt.1, false)?
+            self.secondary?(ay, false)
+                .ok()?
+                .project(proj, pt.1, false)?
         } else {
             let xm = f64::midpoint(proj.x_range().0, proj.x_range().1);
             proj.project(xm, pt.1).1

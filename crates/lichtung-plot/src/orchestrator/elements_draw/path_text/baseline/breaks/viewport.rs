@@ -113,7 +113,7 @@ impl Panel<'_> {
             let slope = weights[i];
             let lower = if slope > 0. { Sign::Plus } else { Sign::Minus };
             for (edge, keep) in [(lo, lower), (hi, -lower)] {
-                let (level, other) = self.level(&map, i, slope, shift, edge)?;
+                let (level, other) = Self::level(&map, i, slope, shift, edge)?;
                 let begin = hidden.len();
                 rows[i].exclude(i, source, level, keep, false, &mut hidden)?;
                 if let Some(bound) = other {
@@ -134,7 +134,6 @@ impl Panel<'_> {
     // A built-in scale is increasing. Prefer an exact declared limit
     // when it maps to this edge (inverse(forward(x)) can differ from x).
     fn level(
-        &self,
         map: &CurveMap,
         i: usize,
         slope: f64,
@@ -145,12 +144,7 @@ impl Panel<'_> {
         let origin = map.origins[i];
         let target = origin + (edge - shift) / slope;
         let css = |x| -> Result<f64> { Ok(shift + slope * (scale.forward(x)? - origin)) };
-        if let Some(p) = self
-            .frame
-            .projection
-            .filter(|_| [self.tf.uses_data_x(), self.tf.uses_data_y()][i])
-        {
-            let (lo, hi) = [p.x_range(), p.y_range()][i];
+        if let Some((lo, hi)) = map.ranges[i] {
             for value in [lo, hi] {
                 if css(value).is_ok_and(|v| v.total_cmp(&edge).is_eq()) {
                     return Ok((value, None));
