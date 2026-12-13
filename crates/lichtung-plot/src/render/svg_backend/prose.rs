@@ -14,15 +14,16 @@ fn assembly(fragment: &Fragment) -> bool {
 }
 
 pub(super) fn validate_selectable(outline: &PlannedLineOutline) -> Result<(), Error> {
-    if outline
-        .text
-        .0
-        .text
-        .paths
-        .get(outline.line_index)
-        .is_some_and(|p| p.split_join)
-    {
-        return Err(Error::Render("preserve_text cannot split a connected pathtext group across styled runs; use outlined SVG or PNG".into()));
+    if let Some(path) = outline.text.0.text.paths.get(outline.line_index) {
+        if path.bent_logical.is_some() {
+            return Err(Error::Render(
+                "preserve_text cannot express continuously bent pathtext; use outlined SVG or PNG"
+                    .into(),
+            ));
+        }
+        if path.split_join {
+            return Err(Error::Render("preserve_text cannot split a connected pathtext group across styled runs; use outlined SVG or PNG".into()));
+        }
     }
     let line = &outline.text.0.text.lines[outline.line_index];
     for image in &outline.text.0.lines[outline.line_index].images {

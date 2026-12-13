@@ -1355,7 +1355,8 @@ ink, including overhang, shifts, rules and inline graphics, even for a
 unit whose occupied interval has collapsed. Cuts can pass through a
 single glyph. Never bridge a break or move overflow to another pass.
 
-Choose the interval `[s0,s1]` and upright direction once. For pen interval
+Choose the interval `[s0,s1]` and upright direction once. In the default
+rigid mode, for pen interval
 `[a,b]` use stations `[s0+a,s0+b]`, or `[s1-b,s1-a]` when flipped. Place
 the pen midpoint on `Q` at that interval's middle and rotate all associated
 glyphs, box rules, shifts and image viewports together by the local reading
@@ -1391,6 +1392,26 @@ the entire piece. On parametric projections, use cubic Hermite edges of
 component's error by `h⁴ sup |E''''| / 384`, testing the combined norm.
 Fail after 24 subdivision levels if the bound cannot be established.
 
+Rust `PathText::bend(true)` sets `PathTextGuide.bend` (default `false`).
+Use the selected line's actual quantized pen, including shifts and bearings.
+For top-down pen coordinates `(x,y)`, take `s=s0+x` or, when flipped,
+`s=s1-x`. Map every glyph contour, counter and rule once to
+`Q(s) + y*(-ty,tx)`, where `(tx,ty)` is the **reading** tangent. Retain
+the original shaped units, visual paint order, colors and logical reading.
+This applies even to a single cluster. A straight guide keeps its exact
+affine placement. On circle-preserving arcs use the signed curvature of
+the offset guide. Continue across smooth seams and extend overhanging ink
+along the tangent at an open end. Split contours at curvature changes,
+including the closing edge. Use cubic Hermite interpolation with actual
+endpoint derivatives and a fourth-derivative error bound of 1e-7 CSS px.
+
+Reject unsupported primitives or projections, interior corners, ink reaching
+the center of curvature, external graphics and terminal overflow cuts.
+Ordinary visual clips apply to the frozen fills. Rendering, picking, page
+ink, collision bounds, outline extraction and replay share those fills.
+Selectable SVG rejects continuously bent outlines at publication; the same
+output supports outlined SVG and PNG. Recipe capture rejects `bend=true`.
+
 `TextLineMetrics::path()` returns `text::PathTextMetrics` for a placed path
 line. `TextMetrics::path()` is a shorthand only for exactly one line;
 otherwise it returns `None`. Lines follow logical text order regardless
@@ -1399,10 +1420,12 @@ length, closure, unwrapped interval, actual page samples of `Q` (start,
 middle, end), middle travel tangent and reading flip. Samples do not
 define a polyline. `units()` gives `text::PathTextUnit` values in
 visual pen order: advance, increasing travel interval, reading tangent and
-actual rigid `page_baseline()` segment. `TextLineMetrics::page_baseline()`
-is absent when the line needs multiple transforms. Local line metrics stay
-in the selected line frame. Page logical bounds enclose the transformed
-unit boxes; pre-clip ink and visible bounds use the actual placed marks.
+`page_baseline()` endpoints. For continuously bent text these endpoints
+lie on Q, and page logical bounds enclose the mapped line box. Otherwise
+each unit has a rigid baseline segment and a transformed logical box.
+`TextLineMetrics::page_baseline()` is absent when the line cannot use a
+single rigid frame. Local line metrics stay in the selected line frame.
+Pre-clip ink and visible bounds use the actual placed marks.
 
 Python `Output.text_metrics(reference)` exposes the same frozen values as
 read-only properties. `TextMetrics.path` and `TextLineMetrics.path` return

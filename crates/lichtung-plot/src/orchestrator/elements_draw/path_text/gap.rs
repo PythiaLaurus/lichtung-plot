@@ -549,9 +549,10 @@ pub(in super::super) fn prepare<'a>(
                             paragraphs.push(member);
                             return Ok(());
                         }
-                        let member = Continuation::assigned(slot, key, guide, |key, ordinal| {
-                            route.assignment(guide, ordinal, key, &mut metrics)
-                        })?;
+                        let mut member =
+                            Continuation::assigned(slot, key, guide, |key, ordinal| {
+                                route.assignment(guide, ordinal, key, &mut metrics)
+                            })?;
                         if let Some(measured) = member.measure(label, guide)? {
                             batch.stage(member, measured, |member, pens| {
                                 route.finish_lines(
