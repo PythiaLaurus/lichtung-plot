@@ -21,7 +21,7 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     placement::Payload, Canvas, CanvasHeader, CanvasLegendPolicy, LegendComposition, PanelPath,
-    TextPanel,
+    PanelProse,
 };
 
 const TEXT_PANEL_STYLE: &[grammar::Field] = &[
@@ -101,15 +101,21 @@ impl TextPanelStyle {
         })
     }
 
-    pub(crate) fn capture(panel: &TextPanel) -> Result<Value> {
+    pub(crate) fn capture(panel: &PanelProse) -> Result<Value> {
         let mut fields = InlineTable::new();
-        ProseStyle::insert(&mut fields, "title", &panel.title)?;
+        if let Some(title) = &panel.title {
+            ProseStyle::insert(&mut fields, "title", title)?;
+        }
         ProseStyle::insert(&mut fields, "body", &panel.body)?;
         Ok(fields.into())
     }
 
-    pub(crate) fn apply(self, target: &mut TextPanel) -> Result<()> {
-        self.title.apply(&mut target.title, "title")?;
+    pub(crate) fn apply(self, target: &mut PanelProse) -> Result<()> {
+        if let Some(title) = &mut target.title {
+            self.title.apply(title, "title")?;
+        } else if !self.title.is_empty() {
+            return Err(invalid("missing text panel title"));
+        }
         self.body.apply(&mut target.body, "body")
     }
 }
@@ -685,7 +691,7 @@ fn project_contents(source: &dyn TableLike, style: &mut InlineTable) -> Result<(
             } else if let Some(text) = source.get("text") {
                 style.insert(
                     "text",
-                    TextPanelStyle::capture(&TextPanel::decode(text, None)?)
+                    TextPanelStyle::capture(&PanelProse::decode(text, None)?)
                         .map_err(|e| e.with_prefix(&format!("panels[{index}].text")))?,
                 );
             } else if let Some(kind) = ["asset", "frozen", "drawn"]

@@ -268,15 +268,22 @@ impl ResolvedTheme {
             LocalMetric::css_pixels(sizes[2])?,
         ])
     }
-    pub(crate) fn text_panel_lengths(&self, title: f64, body: f64) -> Result<TextPanelLengths> {
+    pub(crate) fn text_panel_lengths(
+        &self,
+        title: Option<f64>,
+        body: f64,
+    ) -> Result<TextPanelLengths> {
         let source = self.composition.get_text_panel();
         Ok(TextPanelLengths {
             padding: source
                 .get_padding()
                 .resolve(LocalMetric::css_pixels(body)?, None)?,
-            gap: source
-                .get_gap()
-                .product(LocalMetric::css_pixels(body.max(title))?),
+            gap: match title {
+                Some(title) => source
+                    .get_gap()
+                    .product(LocalMetric::css_pixels(body.max(title))?),
+                None => ExactLength::pixels(0.)?,
+            },
         })
     }
     pub(crate) fn header_lengths(&self, selected_size: f64) -> Result<HeaderLengths> {

@@ -22,7 +22,7 @@ pub struct CompositionSource(
 pub(crate) enum Source {
     Plot(Box<PlotDescription>),
     Canvas(Box<Canvas>),
-    Text(TextPanel),
+    Text(crate::canvas::PanelProse),
     Fixed(FixedSource),
     /// Native `Element` / `Layer` / geometry declaration prepared fresh (`01a`).
     Element(Box<crate::elements::ElementSnapshot>),
@@ -54,7 +54,7 @@ impl From<&Canvas> for CompositionSource {
 }
 impl From<TextPanel> for CompositionSource {
     fn from(text: TextPanel) -> Self {
-        Self(Source::Text(text), None)
+        Self(Source::Text(text.into()), None)
     }
 }
 impl From<&TextPanel> for CompositionSource {

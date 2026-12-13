@@ -1,5 +1,6 @@
 //! Canonical payload/footprint owners, with a derived slot-to-anchor lookup.
 
+use super::PanelProse;
 use crate::builder::PlotDescription;
 use crate::{
     data::RawKey,
@@ -20,7 +21,7 @@ pub(super) struct Footprint {
 #[derive(Clone)]
 pub(super) enum Payload {
     Plot(PlotDescription),
-    Text(TextPanel),
+    Text(PanelProse),
     Fixed(crate::composition::FixedPanel),
     Reserved((f64, f64)),
     Vacant,
@@ -43,15 +44,21 @@ impl<K: ExactFamily> From<&Plot<K>> for PanelContent {
     }
 }
 
+impl From<PanelProse> for PanelContent {
+    fn from(text: PanelProse) -> Self {
+        Self(Payload::Text(text))
+    }
+}
+
 impl From<TextPanel> for PanelContent {
     fn from(text: TextPanel) -> Self {
-        Self(Payload::Text(text))
+        PanelProse::from(text).into()
     }
 }
 
 impl From<&TextPanel> for PanelContent {
     fn from(text: &TextPanel) -> Self {
-        Self(Payload::Text(text.clone()))
+        text.clone().into()
     }
 }
 
@@ -341,7 +348,7 @@ impl Placements {
         let owner = self.owners.get(index)?.as_ref()?;
         matches!(owner.payload, Payload::Plot(_)).then_some(&owner.identity)
     }
-    pub fn text(&self, index: usize) -> Option<&TextPanel> {
+    pub fn text(&self, index: usize) -> Option<&PanelProse> {
         match &self.owners.get(index)?.as_ref()?.payload {
             Payload::Text(text) => Some(text),
             _ => None,
@@ -391,7 +398,7 @@ impl Placements {
     pub fn plots(&self) -> impl ExactSizeIterator<Item = Option<&PlotDescription>> {
         (0..self.len()).map(|index| self.plot(index))
     }
-    pub fn texts(&self) -> impl ExactSizeIterator<Item = Option<&TextPanel>> {
+    pub fn texts(&self) -> impl ExactSizeIterator<Item = Option<&PanelProse>> {
         (0..self.len()).map(|index| self.text(index))
     }
     pub fn footprint(&self, index: usize) -> Option<Footprint> {
