@@ -4150,6 +4150,7 @@ pub(crate) fn read_element(
             // Check non-isolated ancestor groups: inherit transform/clip, and detect
             // isolated multi-sibling blend coupling that prevents lossless extraction.
             let mut dependency_error = None;
+            let mut inherited_transform = None;
             for depth in 1..path.len() {
                 if let Some(anc) = element_at_path(layer, &path[..depth]) {
                     let is_isolated_blend = anc
@@ -4164,13 +4165,15 @@ pub(crate) fn read_element(
                         );
                         break;
                     }
-                    if el.transform.is_none() {
-                        el.transform.clone_from(&anc.transform);
-                    }
+                    // A complete inner transform replaces the outer frame.
+                    inherited_transform = anc.get_transform().or(inherited_transform);
                     if el.clip.is_none() {
                         el.clip.clone_from(&anc.clip);
                     }
                 }
+            }
+            if el.transform.is_none() {
+                el.transform = inherited_transform.cloned();
             }
             let resolved_theme = (!desc.payload.element_overrides.is_empty())
                 .then(|| desc.resolve_theme().ok())

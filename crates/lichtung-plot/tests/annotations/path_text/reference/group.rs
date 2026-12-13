@@ -21,6 +21,23 @@ fn children(parent: &ElementRef, role: ElementRole) -> ElementQuery {
 }
 
 #[test]
+fn detached_path_inherits_the_nearest_group_transform() -> Result<()> {
+    let inner = Transform2D::figure_px().after(Affine2D::translate(25., 60.)?);
+    let branch = Element::group([path()?]).transform(inner.clone());
+    let outer = Element::group([branch]).transform(Transform2D::panel_px());
+    let plot = Plot::drawing().add_named(outer, "track")?;
+    let root = plot.element_ref(ElementQuery::children(&plot.element_ref("track")?))?;
+    let group = plot.element_ref(children(&root, ElementRole::Group))?;
+    let leaf = plot.element_ref(children(&group, ElementRole::Path))?;
+    let snapshot = plot.read_element(&leaf)?;
+    assert_eq!(
+        snapshot.get_element().unwrap().get_transform(),
+        Some(&inner)
+    );
+    Ok(())
+}
+
+#[test]
 fn nested_origins_follow_the_live_leaf_despite_clipping_reorder_and_edits() -> Result<()> {
     let inner = Element::group([Element::text("key"), path()?.offset(3., 4.)?])
         .at((12., 18.), Transform2D::local())?
