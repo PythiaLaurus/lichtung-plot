@@ -96,3 +96,99 @@ pub(crate) fn layout_axis_ticks<'a>(
         })
     }
 }
+
+impl Axis {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "minor labels share the selected major lattice, projection and numeric owner"
+    )]
+    pub(crate) fn minor_records<'a>(
+        authored: &super::AuthoredAxisSpec,
+        major: &[DisplayTick],
+        projection: &Projection,
+        side: usize,
+        provenance: super::RangeProvenance,
+        enabled: bool,
+        tick_labels_visible: bool,
+        request: &crate::text::TextRequestContext<'_, '_>,
+        binding: impl FnOnce() -> crate::Result<crate::numeric::source::NumericBinding<'a>>,
+    ) -> crate::Result<(
+        Vec<super::AxisTick>,
+        Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
+    )> {
+        let minor_origin = match provenance {
+            crate::layout::RangeProvenance::Automatic => {
+                crate::formatting::NumericRangeOrigin::Automatic
+            }
+            crate::layout::RangeProvenance::Configured => {
+                crate::formatting::NumericRangeOrigin::Explicit
+            }
+            crate::layout::RangeProvenance::Shared => {
+                crate::formatting::NumericRangeOrigin::ParentResolved
+            }
+        };
+        let mut minor_numeric = None;
+        let minor_ticks = if enabled && authored.minor_ticks.is_enabled() {
+            let axis_range = if side == 0 {
+                projection.x_range()
+            } else {
+                projection.y_range()
+            };
+            let axis_scale = if side == 0 {
+                projection.x_scale()
+            } else {
+                projection.y_scale()
+            };
+            let axis_breaks = if side == 0 {
+                projection.x_breaks()
+            } else {
+                projection.y_breaks()
+            };
+            let major_pos: Vec<f64> = major.iter().map(|t| t.position).collect();
+            let positions =
+                authored
+                    .minor_ticks
+                    .generate(&major_pos, axis_range, &axis_scale, axis_breaks)?;
+            let labels: Vec<String> = if authored.minor_ticks.labels_visible() {
+                if let Some(fmt) = authored.minor_ticks.get_format() {
+                    let binding = binding()?;
+                    let set = crate::numeric::source::format_minor_axis_ticks(
+                        binding,
+                        if side == 0 {
+                            &crate::coordinates::AxisRef::X
+                        } else {
+                            &crate::coordinates::AxisRef::Y
+                        },
+                        axis_range,
+                        &axis_scale,
+                        minor_origin,
+                        fmt,
+                        &positions,
+                    )?;
+                    if tick_labels_visible {
+                        set.admit_explanation(request, &request.typography.axes.tick_label)?;
+                    }
+                    let labels = set.copy_labels()?;
+                    minor_numeric = Some(crate::data::source::source_arc(set)?);
+                    labels
+                } else {
+                    positions
+                        .iter()
+                        .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
+                        .collect::<Result<Vec<_>, _>>()?
+                }
+            } else {
+                vec![String::new(); positions.len()]
+            };
+            positions
+                .into_iter()
+                .zip(labels)
+                .map(|(position, label)| crate::layout::AxisTick::new(position, label))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        Ok((minor_ticks, minor_numeric))
+    }
+}

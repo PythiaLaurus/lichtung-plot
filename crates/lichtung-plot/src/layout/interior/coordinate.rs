@@ -521,88 +521,19 @@ impl InteriorRoute {
                 };
                 let authored = authored_override
                     .unwrap_or_else(|| base.authored().expect("coordinate authored intent"));
-                let minor_origin = match assigned.domain.provenance {
-                    crate::layout::RangeProvenance::Automatic => {
-                        crate::formatting::NumericRangeOrigin::Automatic
-                    }
-                    crate::layout::RangeProvenance::Configured => {
-                        crate::formatting::NumericRangeOrigin::Explicit
-                    }
-                    crate::layout::RangeProvenance::Shared => {
-                        crate::formatting::NumericRangeOrigin::ParentResolved
-                    }
-                };
-                let mut minor_numeric = None;
-                let minor_ticks = if eff_visible[side]
-                    && inputs.categories(side).is_none()
-                    && authored.minor_ticks.is_enabled()
-                    && base.source.temporal.is_none()
-                {
-                    let axis_range = if side == 0 {
-                        projection.x_range()
-                    } else {
-                        projection.y_range()
-                    };
-                    let axis_scale = if side == 0 {
-                        projection.x_scale()
-                    } else {
-                        projection.y_scale()
-                    };
-                    let axis_breaks = if side == 0 {
-                        projection.x_breaks()
-                    } else {
-                        projection.y_breaks()
-                    };
-                    let major_pos: Vec<f64> = ticks.ticks.iter().map(|t| t.position).collect();
-                    let positions = authored.minor_ticks.generate(
-                        &major_pos,
-                        axis_range,
-                        &axis_scale,
-                        axis_breaks,
-                    )?;
-                    let labels: Vec<String> = if authored.minor_ticks.labels_visible() {
-                        if let Some(fmt) = authored.minor_ticks.get_format() {
-                            let binding =
-                                context.registered.axis_numeric_binding(context.operation)?;
-                            let set = crate::numeric::source::format_minor_axis_ticks(
-                                binding,
-                                if side == 0 {
-                                    &crate::coordinates::AxisRef::X
-                                } else {
-                                    &crate::coordinates::AxisRef::Y
-                                },
-                                axis_range,
-                                &axis_scale,
-                                minor_origin,
-                                fmt,
-                                &positions,
-                            )?;
-                            if tick_labels_visible {
-                                set.admit_explanation(
-                                    request,
-                                    &request.typography.axes.tick_label,
-                                )?;
-                            }
-                            let labels = set.copy_labels()?;
-                            minor_numeric = Some(crate::data::source::source_arc(set)?);
-                            labels
-                        } else {
-                            positions
-                                .iter()
-                                .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
-                                .collect::<Result<Vec<_>, _>>()?
-                        }
-                    } else {
-                        vec![String::new(); positions.len()]
-                    };
-                    positions
-                        .into_iter()
-                        .zip(labels)
-                        .map(|(position, label)| crate::layout::AxisTick::new(position, label))
-                        .collect()
-                } else {
-                    Vec::new()
-                };
+                let (minor_ticks, minor_numeric) = Axis::minor_records(
+                    authored,
+                    &ticks.ticks,
+                    &projection,
+                    side,
+                    assigned.domain.provenance,
+                    eff_visible[side]
+                        && inputs.categories(side).is_none()
+                        && base.source.temporal.is_none(),
+                    tick_labels_visible,
+                    request,
+                    || context.registered.axis_numeric_binding(context.operation),
+                )?;
                 let axis_ticks = if eff_visible[side] {
                     ticks.ticks
                 } else {

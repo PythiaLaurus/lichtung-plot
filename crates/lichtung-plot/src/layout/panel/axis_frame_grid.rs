@@ -366,52 +366,7 @@ impl AxisSystemPlan {
             }
         }
         for (axis, reference) in [(&self.x_axis, AxisRef::X), (&self.y_axis, AxisRef::Y)] {
-            let slot = |role| LayoutTextSlot::Axis(reference.clone(), role);
-            for &(role, size) in &axis.hidden {
-                backend.hidden_layout_text(slot(role), size)?;
-            }
-            for (index, tick) in axis.ticks.iter().enumerate() {
-                if let Some(style) = &axis.tick_style {
-                    backend.draw_line(&tick.segment, style)?;
-                }
-                if let Some((plan, placement)) = &tick.label {
-                    backend.draw_layout_text(slot(AxisText::Tick(index)), *placement, plan)?;
-                } else if let Some(size) = tick.label_size {
-                    backend.hidden_layout_text(slot(AxisText::Tick(index)), size)?;
-                }
-            }
-            for (index, seg, label) in &axis.minor_ticks {
-                if let Some(style) = &axis.tick_style {
-                    backend.draw_line(seg, style)?;
-                }
-                if let Some((plan, placement)) = label {
-                    backend.draw_layout_text(
-                        slot(AxisText::MinorTick(*index)),
-                        *placement,
-                        plan,
-                    )?;
-                }
-            }
-            if let Some(style) = &axis.tick_style {
-                for mark in &axis.break_marks {
-                    backend.draw_line(mark, style)?;
-                }
-            }
-            if let Some((plan, placement)) = &axis.title {
-                backend.draw_layout_text(slot(AxisText::Title), *placement, plan)?;
-            }
-            for (role, (plan, placement)) in &axis.explanations {
-                backend.draw_layout_text(slot(*role), *placement, plan)?;
-            }
-            if let Some((plan, placement)) = &axis.temporal_context {
-                crate::elements::picking::draw_axis_text(
-                    backend,
-                    axis.context_owner,
-                    slot(AxisText::TimeContext),
-                    plan,
-                    *placement,
-                )?;
-            }
+            axis.draw(&reference, backend)?;
         }
         Ok(())
     }
@@ -429,62 +384,118 @@ impl AxisSystemPlan {
             round.observe_number(range.1)?;
         }
         for axis in [&self.x_axis, &self.y_axis] {
-            for set in &axis.numeric {
-                round.observe_count(usize::from(set.is_some()))?;
-                if let Some(numeric) = set {
-                    numeric.observe_feedback(round)?;
-                }
+            axis.observe_feedback(round)?;
+        }
+        Ok(())
+    }
+}
+
+impl FrozenAxisPlan {
+    fn draw(&self, reference: &AxisRef, backend: &mut dyn Backend) -> Result<(), Error> {
+        let slot = |role| LayoutTextSlot::Axis(reference.clone(), role);
+        for &(role, size) in &self.hidden {
+            backend.hidden_layout_text(slot(role), size)?;
+        }
+        for (index, tick) in self.ticks.iter().enumerate() {
+            if let Some(style) = &self.tick_style {
+                backend.draw_line(&tick.segment, style)?;
             }
-            round.observe_count(axis.source.ordinal)?;
-            round.observe_count(axis.eligible_labels.len())?;
-            for &index in &axis.eligible_labels {
-                round.observe_count(index)?;
+            if let Some((plan, placement)) = &tick.label {
+                backend.draw_layout_text(slot(AxisText::Tick(index)), *placement, plan)?;
+            } else if let Some(size) = tick.label_size {
+                backend.hidden_layout_text(slot(AxisText::Tick(index)), size)?;
             }
-            round.observe_count(axis.source.cap)?;
-            round.observe_count(
-                axis.source
-                    .precision
-                    .map_or(0, |digits| usize::from(digits) + 1),
+        }
+        for (index, seg, label) in &self.minor_ticks {
+            if let Some(style) = &self.tick_style {
+                backend.draw_line(seg, style)?;
+            }
+            if let Some((plan, placement)) = label {
+                backend.draw_layout_text(slot(AxisText::MinorTick(*index)), *placement, plan)?;
+            }
+        }
+        if let Some(style) = &self.tick_style {
+            for mark in &self.break_marks {
+                backend.draw_line(mark, style)?;
+            }
+        }
+        if let Some((plan, placement)) = &self.title {
+            backend.draw_layout_text(slot(AxisText::Title), *placement, plan)?;
+        }
+        for (role, (plan, placement)) in &self.explanations {
+            backend.draw_layout_text(slot(*role), *placement, plan)?;
+        }
+        if let Some((plan, placement)) = &self.temporal_context {
+            crate::elements::picking::draw_axis_text(
+                backend,
+                self.context_owner,
+                slot(AxisText::TimeContext),
+                plan,
+                *placement,
             )?;
-            let (kind, parameter) = match axis.source.kind {
-                SourceKind::Supplied => (0, 0.0),
-                SourceKind::Exact => (1, 0.0),
-                SourceKind::Adaptive(seed) => (2, seed as f64),
-                SourceKind::Additive(step) => (3, step),
-                SourceKind::LogIntegral => (4, 0.0),
-                SourceKind::LogSubset(count) => (5, count as f64),
-                SourceKind::LogInterval(step) => {
-                    round.observe_count((step >> 32) as usize)?;
-                    round.observe_count((step & 0xffff_ffff) as usize)?;
-                    (6, 0.0)
-                }
-                SourceKind::Midpoint => (7, 0.0),
-                SourceKind::ExactCount => (8, 0.0),
-                SourceKind::Multiplicative => (9, 0.0),
-                SourceKind::Function => (10, 0.0),
-                SourceKind::Temporal { automatic } => (11, f64::from(automatic)),
-            };
-            round.observe_count(kind)?;
-            round.observe_number(parameter)?;
-            for tick in &axis.ticks {
-                round.observe_number(tick.position)?;
-                round.observe_number(tick.cell.center)?;
-                if tick.label.is_some() {
-                    round.observe_number(tick.cell.start)?;
-                    round.observe_number(tick.cell.end)?;
-                    round.observe_count(usize::from(tick.cell.inward.is_some()))?;
-                }
+        }
+        Ok(())
+    }
+
+    fn observe_feedback(
+        &self,
+        round: &mut crate::layout::kernel::FeedbackRound,
+    ) -> Result<(), Error> {
+        for set in &self.numeric {
+            round.observe_count(usize::from(set.is_some()))?;
+            if let Some(numeric) = set {
+                numeric.observe_feedback(round)?;
             }
-            for (plan, _) in axis
-                .ticks
-                .iter()
-                .filter_map(|tick| tick.label.as_ref())
-                .chain(axis.title.iter())
-                .chain(axis.explanations.iter().map(|(_, placed)| placed))
-                .chain(axis.temporal_context.iter())
-            {
-                round.observe_text(plan)?;
+        }
+        round.observe_count(self.source.ordinal)?;
+        round.observe_count(self.eligible_labels.len())?;
+        for &index in &self.eligible_labels {
+            round.observe_count(index)?;
+        }
+        round.observe_count(self.source.cap)?;
+        round.observe_count(
+            self.source
+                .precision
+                .map_or(0, |digits| usize::from(digits) + 1),
+        )?;
+        let (kind, parameter) = match self.source.kind {
+            SourceKind::Supplied => (0, 0.0),
+            SourceKind::Exact => (1, 0.0),
+            SourceKind::Adaptive(seed) => (2, seed as f64),
+            SourceKind::Additive(step) => (3, step),
+            SourceKind::LogIntegral => (4, 0.0),
+            SourceKind::LogSubset(count) => (5, count as f64),
+            SourceKind::LogInterval(step) => {
+                round.observe_count((step >> 32) as usize)?;
+                round.observe_count((step & 0xffff_ffff) as usize)?;
+                (6, 0.0)
             }
+            SourceKind::Midpoint => (7, 0.0),
+            SourceKind::ExactCount => (8, 0.0),
+            SourceKind::Multiplicative => (9, 0.0),
+            SourceKind::Function => (10, 0.0),
+            SourceKind::Temporal { automatic } => (11, f64::from(automatic)),
+        };
+        round.observe_count(kind)?;
+        round.observe_number(parameter)?;
+        for tick in &self.ticks {
+            round.observe_number(tick.position)?;
+            round.observe_number(tick.cell.center)?;
+            if tick.label.is_some() {
+                round.observe_number(tick.cell.start)?;
+                round.observe_number(tick.cell.end)?;
+                round.observe_count(usize::from(tick.cell.inward.is_some()))?;
+            }
+        }
+        for (plan, _) in self
+            .ticks
+            .iter()
+            .filter_map(|tick| tick.label.as_ref())
+            .chain(self.title.iter())
+            .chain(self.explanations.iter().map(|(_, placed)| placed))
+            .chain(self.temporal_context.iter())
+        {
+            round.observe_text(plan)?;
         }
         Ok(())
     }
