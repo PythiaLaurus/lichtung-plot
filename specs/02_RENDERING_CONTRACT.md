@@ -175,6 +175,10 @@ stroke operation. For `DashUnit::LineWidth` use its effective painted
 width, including canonical width rounding on ordinary polylines. SVG,
 raster, picks and frozen extraction must use the same phase and vertices.
 Named patterns retain their fixed CSS lengths and zero phase.
+For a solid-color dash gap supplied by the theme, use the same quantized
+vector operand for live scientific connectors, picking and capture.
+An independently visible gap paint keeps a stroke visible even when the
+main paint is transparent.
 
 For a scientific overlay use the host panel's actual `MeasuredScientificDraw`
 and its `SelectedMarkPlan`. The overlay registration supplies that panel's

@@ -368,5 +368,42 @@ fn custom_dash_phase_and_width_follow_the_actual_connector_including_replay(
             assert!(stroke.contains(&format!("stroke-dashoffset=\"{}\"", 5. * scale)));
         }
     }
+    // No vector edit: the theme's second color must reach the live
+    // device and picks as well as the frozen connector.
+    let theme = lichtung_plot::Theme::publication();
+    let lines = theme.marks().get_data_lines();
+    let path = lines.get_path_line().clone().width(3.)?.pattern(
+        LinePattern::dashes([14., 12.], 5.)?.gap_paint(lichtung_plot::Color::rgb(220, 20, 0)),
+    )?;
+    let marks = theme
+        .marks()
+        .clone()
+        .data_lines(lines.clone().path_line(path)?)?;
+    let frame = base
+        .theme(theme.customize().marks(marks).build()?)
+        .render_for_picking()?;
+    let out = frame.output();
+    let replay = Plot::drawing()
+        .size(520, 300)
+        .add(out.drawn_element(&line)?)?
+        .render()?;
+    for output in [out, &replay] {
+        let bytes = output.encode(Format::svg())?;
+        let svg = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+        let gap = svg
+            .descendants()
+            .find(|n| n.attribute("stroke-dasharray") == Some("12 14"))
+            .unwrap();
+        assert_eq!(gap.attribute("stroke-dashoffset"), Some("17"));
+        let p = kurbo::BezPath::from_svg(gap.attribute("d").unwrap())
+            .unwrap()
+            .elements()[0]
+            .end_point()
+            .unwrap();
+        assert!(frame
+            .hit_test((p.x + 15., p.y))?
+            .iter()
+            .any(|h| h.element().and_then(|e| e.reference()) == Some(&line)));
+    }
     Ok(())
 }

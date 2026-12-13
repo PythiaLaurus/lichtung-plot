@@ -1158,10 +1158,15 @@ impl Stroke {
         self.space
     }
 
-    /// True if width is zero or paint is fully transparent.
+    /// True if width is zero or neither dash paint contributes ink.
     #[must_use]
     pub fn is_invisible(&self) -> bool {
-        self.width <= 0.0 || self.paint.is_fully_transparent()
+        self.width <= 0.0
+            || (self.paint.is_fully_transparent()
+                && self
+                    .pattern
+                    .get_gap_paint()
+                    .is_none_or(Paint::is_fully_transparent))
     }
 }
 

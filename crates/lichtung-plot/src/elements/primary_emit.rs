@@ -15,7 +15,8 @@
 //! extraction across all 25 published scientific plot families (`02`).
 //!
 //! Invariant: when a primary mark has no active `LocalEditRecord` override (and
-//! `primary_visible` is `true` and no stroke gap is reserved), `PrimaryOverrideBackend` forwards the exact
+//! `primary_visible` is `true` and no stroke gap or second dash paint requires
+//! vector emission), `PrimaryOverrideBackend` forwards the exact
 //! unmodified canonical `Backend` call so unedited and cleared (`None`) plots
 //! stay byte-for-byte identical.
 
@@ -2214,12 +2215,23 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     kind,
                 );
             }
-            self.record_drawn_op(DrawOp::Path(CanonicalVectorPath {
+            // The simple polyline backend only draws the main paint.
+            // A theme can supply a second paint even without any edit.
+            // Replay the very same quantized operand used for capture.
+            let two_color = stroke.gap_paint.is_some();
+            let vector = CanonicalVectorPath {
                 svg_d: path.to_kurbo().to_svg(),
                 fill: None,
                 fill_rule: FillRule::NonZero,
                 stroke: Some(stroke),
-            }));
+            };
+            if two_color {
+                self.emit_owned(kind, |b| b.draw_vector_path(&vector))?;
+            }
+            self.record_drawn_op(DrawOp::Path(vector));
+            if two_color {
+                return Ok(());
+            }
         } else if self.current_tag().is_some_and(|t| !t.is_chrome) {
             let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
             if let Ok(path) = Path2D::from_points(css_pts, false) {
