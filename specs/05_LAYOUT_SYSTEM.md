@@ -502,9 +502,12 @@ choices. A missing row has no placement, while a hidden row has zero lines.
   scopes and native viewport to individual painted pieces before union,
   without subtracting later objects.
   Retain the outward ink boxes of wholly included glyphs. For partial overlap
-  use the clipped frozen glyph fill, image support or rule fill; an intersection with a
-  bounding box alone does not prove visible ink. An indeterminate clipped
-  extent is a query error.
+  use the clipped frozen glyph fill, image support or rule fill (resolving
+  curved geometric masks on glyphs and rules via exact planar region
+  intersection under each mask's fill rule, never treating auxiliary bounding
+  boxes as hard clips); an intersection with a bounding box alone does not
+  prove visible ink. An indeterminate clipped extent or unrepresentable
+  rounded boundary topology is a query error.
 
 A missing role is a target error. A hidden role succeeds with `is_hidden()`
 true, no lines and no page bounds. Fully clipped text keeps its selected

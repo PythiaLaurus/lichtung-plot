@@ -1725,7 +1725,7 @@ fn prepare_standalone_authored_layer(
                         &[],
                         frame.figure_height,
                         sealed_fonts.as_deref(),
-                    )
+                    )?
                     .is_none()
                     {
                         return Ok(FixedSource::Empty);
@@ -1744,7 +1744,8 @@ fn prepare_standalone_authored_layer(
                         &[],
                         frame.figure_height,
                         sealed_fonts.as_deref(),
-                    ) else {
+                    )?
+                    else {
                         return Ok(FixedSource::Empty);
                     };
                     (
@@ -2475,12 +2476,11 @@ fn emit_element_captured(
                 ops,
             )?;
             let span_end = child_drawn.len();
-            let child_ink = crate::elements::drawn::compute_clipped_ink_bounds(
+            let child_ink = crate::elements::drawn::compute_group_child_ink_bounds(
                 &ops[op_start..],
                 &next_clip_rects,
                 root_h,
-                None,
-            );
+            )?;
             let child_blend = child.blend.unwrap_or(BlendMode::Normal);
             child_spans.push((span_start..span_end, child_ink, child_blend));
         }
