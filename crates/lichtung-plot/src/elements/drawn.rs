@@ -1162,16 +1162,20 @@ pub(crate) fn compute_clipped_ink_bounds(
 ) -> Option<Rect> {
     let mut paths = Vec::new();
     // Restore the exact path stack when either kind of clip closes.
-    let mut clip_stack: Vec<_> = inherited_clips.iter().map(|r| (Some(*r), 0)).collect();
+    // The boolean flags genuine rectangular clips (as opposed to auxiliary path-clip bboxes).
+    let mut clip_stack: Vec<_> = inherited_clips
+        .iter()
+        .map(|r| (Some(*r), true, 0))
+        .collect();
     let mut acc: Option<(f64, f64, f64, f64)> = None;
 
-    let current_clip = |stack: &[(Option<Rect>, usize)]| -> Option<Option<Rect>> {
+    let current_clip = |stack: &[(Option<Rect>, bool, usize)]| -> Option<Option<Rect>> {
         // Returns `None` if an active clip collapsed to empty!
         // Returns `Some(None)` if unclipped.
         // Returns `Some(Some(r))` if clipped to non-empty `r`.
         let mut active: Option<Rect> = None;
-        for (c, _) in stack {
-            let rect = (*c)?;
+        for &(c, _, _) in stack {
+            let rect = c?;
             active = match active {
                 None => Some(rect),
                 Some(prev) => Some(prev.intersection(rect)?),
@@ -1180,33 +1184,49 @@ pub(crate) fn compute_clipped_ink_bounds(
         Some(active)
     };
 
-    let mut include_box = |x0: f64, y0: f64, x1: f64, y1: f64, stack: &[(Option<Rect>, usize)]| {
-        if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
-            return;
+    let current_rect_clip = |stack: &[(Option<Rect>, bool, usize)]| -> Option<Rect> {
+        let mut active: Option<Rect> = None;
+        for &(c, is_rect, _) in stack {
+            if !is_rect {
+                continue;
+            }
+            let rect = c?;
+            active = match active {
+                None => Some(rect),
+                Some(prev) => Some(prev.intersection(rect)?),
+            };
         }
-        let Some(active) = current_clip(stack) else {
-            return;
-        };
-        let (rx0, ry0, rx1, ry1) = if let Some(c) = active {
-            let ix0 = x0.max(c.left());
-            let iy0 = y0.max(c.top());
-            let ix1 = x1.min(c.left() + c.width());
-            let iy1 = y1.min(c.top() + c.height());
-            if ix1 <= ix0 || iy1 <= iy0 {
-                return;
-            }
-            (ix0, iy0, ix1, iy1)
-        } else {
-            if x1 <= x0 && y1 <= y0 {
-                return;
-            }
-            (x0, y0, x1, y1)
-        };
-        acc = Some(match acc {
-            None => (rx0, ry0, rx1, ry1),
-            Some(a) => (a.0.min(rx0), a.1.min(ry0), a.2.max(rx1), a.3.max(ry1)),
-        });
+        active
     };
+
+    let mut include_box =
+        |x0: f64, y0: f64, x1: f64, y1: f64, stack: &[(Option<Rect>, bool, usize)]| {
+            if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
+                return;
+            }
+            let Some(active) = current_clip(stack) else {
+                return;
+            };
+            let (rx0, ry0, rx1, ry1) = if let Some(c) = active {
+                let ix0 = x0.max(c.left());
+                let iy0 = y0.max(c.top());
+                let ix1 = x1.min(c.left() + c.width());
+                let iy1 = y1.min(c.top() + c.height());
+                if ix1 <= ix0 || iy1 <= iy0 {
+                    return;
+                }
+                (ix0, iy0, ix1, iy1)
+            } else {
+                if x1 <= x0 && y1 <= y0 {
+                    return;
+                }
+                (x0, y0, x1, y1)
+            };
+            acc = Some(match acc {
+                None => (rx0, ry0, rx1, ry1),
+                Some(a) => (a.0.min(rx0), a.1.min(ry0), a.2.max(rx1), a.3.max(ry1)),
+            });
+        };
 
     let mut suppressed_depth = 0_usize;
     for op in ops {
@@ -1219,7 +1239,7 @@ pub(crate) fn compute_clipped_ink_bounds(
             }
             _ if suppressed_depth > 0 => {}
             DrawOp::BeginRectClip(_) => {
-                clip_stack.push((clip_op_rect(op, source_root_height), paths.len()));
+                clip_stack.push((clip_op_rect(op, source_root_height), true, paths.len()));
             }
             DrawOp::BeginPathClip { svg_d, fill_rule } => {
                 let path = ClipPath::new(svg_d, *fill_rule).ok();
@@ -1227,11 +1247,11 @@ pub(crate) fn compute_clipped_ink_bounds(
                     .as_ref()
                     .and_then(|p| p.bounds().ok())
                     .filter(|r| r.width() > 0. && r.height() > 0.);
-                clip_stack.push((rect, paths.len()));
+                clip_stack.push((rect, false, paths.len()));
                 paths.extend(path);
             }
             DrawOp::EndClip => {
-                if let Some((_, depth)) = clip_stack.pop() {
+                if let Some((_, _, depth)) = clip_stack.pop() {
                     paths.truncate(depth);
                 }
             }
@@ -1359,10 +1379,12 @@ pub(crate) fn compute_clipped_ink_bounds(
                         .ok()?;
                         &shifted
                     };
+                    let rect_clip = current_rect_clip(&clip_stack);
                     crate::TextMetrics::clipped_ink(
                         command,
                         retained.as_deref().or(fonts),
                         active,
+                        rect_clip,
                         &mut paths,
                     )
                     .ok()
