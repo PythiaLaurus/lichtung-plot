@@ -208,16 +208,12 @@ fn continuous_selection(
 }
 
 impl crate::orchestrator::registration::BaseAxisRef<'_> {
-    pub(crate) fn empty_numeric_source(self, raw: Option<(f64, f64)>) -> Result<bool, Error> {
+    pub(crate) fn empty_numeric_source(self) -> Result<bool, Error> {
         let generation = &self
             .authored()
             .expect("coordinate authored intent")
             .generation;
-        let log = matches!(
-            self.source.witness.space,
-            crate::orchestrator::registration::AxisSpace::Continuous(AxisScale::Log10)
-        );
-        crate::numeric::source::empty_fixed_source(generation, self.source.base_seed, log, raw)
+        crate::numeric::context::DomainInfo::base_axis(self)?.empty_fixed_source(generation)
     }
 
     pub(crate) fn numeric_probe(
@@ -249,14 +245,11 @@ impl crate::orchestrator::registration::BaseAxisRef<'_> {
         else {
             return Ok(None);
         };
-        if request.empty_fixed_source()? {
+        if request.domain.empty_fixed_source(request.generation)? {
             return Ok(None);
         }
-        let range = self.extent()?.pair();
-        let logarithmic = matches!(
-            self.source.witness.space,
-            crate::orchestrator::registration::AxisSpace::Continuous(AxisScale::Log10)
-        );
+        let range = crate::numeric::context::NumericDomain(&request.domain).scale_limits();
+        let logarithmic = request.domain.scale.is_log10();
         let Some(format) = request.format else {
             return Ok(None);
         };
@@ -1555,13 +1548,9 @@ pub(crate) fn complete_shared_bases(
                                     "shared Scatter range requires root-prepared inputs".into(),
                                 )
                             })?;
-                        crate::layout::continuous_auto_range(
+                        panel.source.x_axis_spec().physical_range(
                             panel.axes.as_ref().expect("prepared Scatter axes").ranges()[0],
-                            panel
-                                .source
-                                .x_axis_spec()
-                                .window
-                                .map(crate::layout::RawWindow::pair),
+                            "x-axis",
                         )?
                     } else if matches!(
                         panel.source.kind(),

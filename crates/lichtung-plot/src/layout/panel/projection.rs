@@ -664,17 +664,22 @@ impl AxisMapping<'_> {
     }
 
     fn unit(self, value: f64) -> crate::Result<Option<f64>> {
-        let scaled = self.scale.forward(value)?;
-        Ok(match self.map {
+        Ok(self.scaled_unit(self.scale.forward(value)?))
+    }
+
+    fn scaled_unit(self, scaled: f64) -> Option<f64> {
+        match self.map {
             Some(map) => map.project_scaled(scaled),
             None => Some(fraction(scaled, self.scaled_range)),
-        })
+        }
+    }
+
+    pub(super) fn scaled_key(self, scaled: f64) -> Option<u64> {
+        unit_key(self.scaled_unit(scaled)?, self.reversed)
     }
 
     pub(super) fn key(self, value: f64) -> crate::Result<Option<u64>> {
-        Ok(self
-            .unit(value)?
-            .and_then(|unit| unit_key(unit, self.reversed)))
+        Ok(self.scaled_key(self.scale.forward(value)?))
     }
 
     // Invert a data-directed fraction for the automatic singleton fallback.

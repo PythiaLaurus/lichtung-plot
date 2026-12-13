@@ -1069,21 +1069,9 @@ impl PreparedLine {
         ranges[0] = if let Some(levels) = &conditions {
             (0.0, categorical_index(levels.len())?)
         } else {
-            crate::layout::continuous_auto_range(
-                ranges[0],
-                chart
-                    .x_axis_spec()
-                    .window
-                    .map(crate::layout::RawWindow::pair),
-            )?
+            chart.x_axis_spec().physical_range(ranges[0], "x-axis")?
         };
-        ranges[1] = crate::layout::continuous_auto_range(
-            ranges[1],
-            chart
-                .y_axis_spec()
-                .window
-                .map(crate::layout::RawWindow::pair),
-        )?;
+        ranges[1] = chart.y_axis_spec().physical_range(ranges[1], "y-axis")?;
         let primary_accent_slots = usize::from(chart.hue_col().is_none());
         Ok((
             Self {

@@ -2061,7 +2061,7 @@ pub(super) fn set_axis_ticks<P: Into<crate::coordinates::AxisValue>>(
         axis.temporal_exact_ticks = Some(
             converted
                 .into_iter()
-                .map(|(position, label)| TemporalExactTick { position, label })
+                .map(|(position, label)| TemporalExactTick::new(position, label))
                 .collect(),
         );
     }

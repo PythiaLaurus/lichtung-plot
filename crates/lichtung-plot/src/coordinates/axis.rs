@@ -142,9 +142,6 @@ impl Axis {
             ));
         }
         spec.validate("independent Canvas axis")?;
-        // Like a primary coordinate, ticks enter projection in raw data units,
-        // not in the pre-transformed exponent space of a Forest plot.
-        spec.generation.validate_scale(false)?;
         spec.breaks = super::scale::normalize_breaks(&spec.breaks, "independent Canvas axis")?;
         let window = spec.window.expect("numeric window").pair();
         // Validate break coverage before replacement, without executing a

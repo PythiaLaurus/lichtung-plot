@@ -279,6 +279,60 @@ fn log_locator_formats_only_visible_raw_decades() -> Result<()> {
 }
 
 #[test]
+fn log_positions_filter_in_their_source_space_before_formatting() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{Axis, AxisInterval, AxisOptions, AxisScale, TickPositions},
+        formatting::{NumericIdentity, NumericOperand},
+    };
+    let positions = TickGeneration::function(|ctx| {
+        assert_eq!(ctx.domain().scale_limits(), (0., 4.));
+        Ok(if ctx.owner().plot_kind().is_some() {
+            TickPositions::Data(vec![0., 1., 10., 100., 1000., 10000.])
+        } else {
+            TickPositions::Log10Exponents(vec![-1., 0., 1., 2., 3., 4.])
+        })
+    });
+    let labels = NumericFormat::default().set_function(|ctx| {
+        if ctx.purpose() == NumericPurpose::ActualSet {
+            let expected = [(1, 0., 1.), (2, 1., 10.), (4, 3., 1000.), (5, 4., 10000.)];
+            assert_eq!(ctx.values().len(), expected.len());
+            for (v, (index, power, raw)) in ctx.values().iter().zip(expected) {
+                assert!(matches!(v.identity(), NumericIdentity::Tick{source_index,..} if source_index==index));
+                match (ctx.owner().plot_kind(),v.operand()) {
+                    (Some(_), NumericOperand::Binary64(x)) => assert_eq!(x.to_bits(), f64::to_bits(raw)),
+                    (None, NumericOperand::PowerOfTen{exponent}) => assert_eq!(exponent.to_bits(),f64::to_bits(power)),
+                    other => panic!("wrong Log10 operand: {other:?}"),
+                }
+            }
+        }
+        Ok(NumericLabels::new((0..ctx.values().len()).map(|i|i.to_string()).collect()))
+    });
+    let gap = AxisInterval::open(10., 1000.)?;
+    let chart = plot()
+        .x_limits(1., 10000.)
+        .x_scale(AxisScale::Log10)
+        .x_breaks([gap])?
+        .x_tick_generation(positions.clone())
+        .x_tick_format(labels.clone());
+    let ruler = Axis::bottom((1., 10000.))?.options(
+        AxisOptions::new()
+            .scale(AxisScale::Log10)
+            .breaks([gap])?
+            .generation(positions)
+            .format(Some(labels)),
+    );
+    let out = Canvas::grid(2, 1)?
+        .panel(0, 0, chart)?
+        .panel(1, 0, ruler)?
+        .size(900, 640)
+        .render()?;
+    for row in 0..2 {
+        out.text_metrics_in(&(row, 0).into(), TextTarget::tick_label(AxisRef::X, 3))?;
+    }
+    Ok(())
+}
+
+#[test]
 fn minor_explanations_do_not_alias_major_slots_on_primary_or_secondary_axes() -> Result<()> {
     use lichtung_plot::coordinates::MinorTicks;
     let minor = |name| -> Result<_> {

@@ -140,7 +140,6 @@ impl Intrinsics {
         let theme = &input.request;
         let diagnostic_scope = input.diagnostic_scope;
         let y_labels_visible = input.y_visible;
-        let windows = input.registered.raw_windows();
         let pair = [
             axes.axis(input.registered.source, 0),
             axes.axis(input.registered.source, 1),
@@ -153,7 +152,7 @@ impl Intrinsics {
             crate::layout::canvas::MINIMUM_PANEL_SPAN.max(titles.1),
         );
         let mut without_y_categories = minimum_body.1;
-        for side in 0..2 {
+        for (side, axis) in pair.into_iter().enumerate() {
             let appearance = theme.tick_text_appearance(if side == 0 {
                 AxisSide::Bottom
             } else {
@@ -179,7 +178,7 @@ impl Intrinsics {
                     continue;
                 }
                 let span = crate::layout::category_label_span(
-                    &pair[side]
+                    &axis
                         .authored()
                         .expect("coordinate authored intent")
                         .category_labels,
@@ -216,14 +215,14 @@ impl Intrinsics {
                     minimum_body.1 = minimum_body.1.max(span);
                 }
             } else if !effective.has_exact()
-                && pair[side].source.temporal.is_none()
-                && !pair[side].empty_numeric_source(windows[side].map(|window| window.pair()))?
+                && axis.source.temporal.is_none()
+                && !axis.empty_numeric_source()?
             {
                 // The terminal source is derived from this scientific domain,
                 // using the same indivisible numeric formatter as tick selection.
                 let value = f64::midpoint(axes.ranges()[side].0, axes.ranges()[side].1);
                 let power = axes.logarithmic() && side == 0;
-                let label = if let Some(probe) = pair[side].numeric_probe(
+                let label = if let Some(probe) = axis.numeric_probe(
                     theme,
                     input.registered.axis_numeric_binding(input.operation)?,
                 )? {
@@ -473,10 +472,10 @@ impl InteriorRoute {
                             .map(|label| crate::data::source::copy_source_string(label)),
                     )?);
                     crate::data::source::collect_source(display.iter().map(|tick| {
-                        Ok(crate::layout::DisplayTick {
-                            position: tick.position,
-                            label: crate::data::source::copy_source_string(&tick.label)?.into(),
-                        })
+                        Ok(crate::layout::DisplayTick::new(
+                            tick.position,
+                            crate::data::source::copy_source_string(&tick.label)?,
+                        ))
                     }))?
                 } else {
                     Vec::new()

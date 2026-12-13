@@ -130,42 +130,23 @@ fn singleton_value(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one complete exact source consumes the same assigned axis operands as automatic sources"
-)]
-pub(crate) fn plan(
-    range: (f64, f64),
+pub(super) fn plan(
+    view: super::LocatorView<'_>,
     parameters: (usize, TickSpace, TickSingleton),
-    log: bool,
-    raw: Option<(f64, f64)>,
     projection: &Projection,
     side: AxisSide,
     theme: &crate::text::TextRequestContext<'_, '_>,
     format: Option<&crate::numeric::source::AxisRequest<'_>>,
     scope: &FitScope,
 ) -> Result<NumericTickPlan, PlanError> {
-    let mut positions = positions(range, raw, parameters, log)?;
-    super::retain_visible(
-        projection.axis_mapping(side),
-        &mut positions.coordinates,
-        positions.data.as_mut(),
-    );
+    let mut positions = positions(view.range, view.raw, parameters, view.log)?;
     let source = TickSource {
         kind: SourceKind::ExactCount,
         ordinal: 0,
         cap: 1,
         precision: None,
     };
-    if positions.coordinates.is_empty() {
-        return Ok(NumericTickPlan {
-            ticks: Vec::new(),
-            source,
-            numeric: None,
-            temporal_context: None,
-        });
-    }
-    let operands = crate::data::source::collect_source(
+    let mut operands = crate::data::source::collect_source(
         positions
             .data
             .as_deref()
@@ -178,6 +159,15 @@ pub(crate) fn plan(
                 ))
             }),
     )?;
+    view.retain_visible(&mut positions.coordinates, Some(&mut operands))?;
+    if positions.coordinates.is_empty() {
+        return Ok(NumericTickPlan {
+            ticks: Vec::new(),
+            source,
+            numeric: None,
+            temporal_context: None,
+        });
+    }
     let selected = if let Some(format) = format.filter(|req| req.format.is_some()) {
         NumericTickPlan::formatted(
             &positions.coordinates,
@@ -190,7 +180,8 @@ pub(crate) fn plan(
     } else {
         NumericTickPlan::omitted(&positions.coordinates, &operands, false, source)?
     };
-    if let Some(selected) = selected {
+    if let Some(mut selected) = selected {
+        view.physical_ticks(&mut selected.ticks, &operands)?;
         if super::labels_fit(&selected, projection, side, theme)? {
             return Ok(selected);
         }

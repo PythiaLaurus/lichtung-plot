@@ -40,7 +40,7 @@ pub(crate) use semantics::{
 pub(crate) use sources::format_guide_label;
 pub(crate) use sources::format_label;
 pub(crate) use sources::interval::fixed_is_empty as fixed_interval_is_empty;
-pub(crate) use sources::{labels_fit_for_source, numeric_tick_plan, NumericTickPlan, TickSource};
+pub(crate) use sources::{labels_fit_for_source, NumericTickPlan, TickCoordinates, TickSource};
 
 pub(crate) use axis_frame_grid::{AxisPanelPlan, AxisSystemPlan};
 pub(crate) use cells::category_label_span;
@@ -117,6 +117,9 @@ impl<P> From<AxisTick<P>> for (P, crate::Text) {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DisplayTick<P = f64> {
     pub(crate) position: P,
+    /// A generated mathematical coordinate, when the physical value would
+    /// have to round-trip through the inverse scale to recover its position.
+    pub(crate) scaled: Option<f64>,
     pub(crate) label: crate::Text,
 }
 
@@ -124,6 +127,7 @@ impl<P> DisplayTick<P> {
     pub(crate) fn new(position: P, label: impl Into<crate::Text>) -> Self {
         Self {
             position,
+            scaled: None,
             label: label.into(),
         }
     }
@@ -132,7 +136,11 @@ impl<P> DisplayTick<P> {
     where
         P: Clone,
     {
-        Ok(Self::new(self.position.clone(), self.label.try_copy()?))
+        Ok(Self {
+            position: self.position.clone(),
+            scaled: self.scaled,
+            label: self.label.try_copy()?,
+        })
     }
 
     pub(crate) fn suppressed(&self) -> bool {

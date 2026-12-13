@@ -220,14 +220,6 @@ impl<'v> AxisRequest<'v> {
         let Some((format, generation, matrix_variable)) = Self::policy(axis) else {
             return Ok(None);
         };
-        let range = axis.extent()?.pair();
-        let scale = match &axis.witness().space {
-            crate::orchestrator::registration::AxisSpace::Categorical => {
-                crate::coordinates::AxisScale::Linear
-            }
-            crate::orchestrator::registration::AxisSpace::Continuous(scale) => scale.clone(),
-        };
-        let is_log10 = scale.is_log10();
         Ok(Some(Self {
             binding: NumericBinding {
                 plot_id: Some(&axis.witness().plot_id),
@@ -239,16 +231,7 @@ impl<'v> AxisRequest<'v> {
                 crate::layout::AxisSide::Bottom => AxisRef::X,
                 crate::layout::AxisSide::Left => AxisRef::Y,
             },
-            domain: DomainInfo::axis(
-                range,
-                scale,
-                axis.provenance(),
-                if is_log10 {
-                    axis.raw_window().map(|window| window.pair())
-                } else {
-                    Some(range)
-                },
-            ),
+            domain: DomainInfo::base_axis(axis)?,
             phase: AxisNumericPhase::Base,
             explanation_role: None,
             matrix_variable,
@@ -345,20 +328,6 @@ impl<'v> AxisRequest<'v> {
         }
     }
 
-    pub(crate) fn empty_fixed_source(&self) -> Result<bool> {
-        empty_fixed_source(
-            self.generation,
-            Some(crate::orchestrator::registration::DisplayExtent {
-                lower: f64::from_bits(self.domain.limits.0),
-                upper: f64::from_bits(self.domain.limits.1),
-            }),
-            self.domain.scale == crate::coordinates::AxisScale::Log10,
-            self.domain
-                .data
-                .map(|(a, b)| (f64::from_bits(a), f64::from_bits(b))),
-        )
-    }
-
     pub(crate) fn probe_context(
         &self,
         operands: &[super::operand::Operand],
@@ -425,36 +394,67 @@ impl<'v> AxisRequest<'v> {
     }
 }
 
-/// The original source-emptiness program is shared by intrinsic admission and requests.
-pub(crate) fn empty_fixed_source(
-    generation: &crate::coordinates::TickGeneration,
-    extent: Option<crate::orchestrator::registration::DisplayExtent>,
-    log: bool,
-    raw: Option<(f64, f64)>,
-) -> Result<bool> {
-    if generation
-        .exact_parameters()
-        .is_some_and(|(count, _, _)| count == 0)
-    {
-        return Ok(true);
+impl DomainInfo {
+    pub(crate) fn base_axis(
+        axis: crate::orchestrator::registration::BaseAxisRef<'_>,
+    ) -> Result<Self> {
+        use crate::coordinates::AxisScale;
+        use crate::orchestrator::registration::AxisSpace;
+        let range = axis.extent()?.pair();
+        // The witness describes stored coordinates. Only Forest stores its
+        // base seed in exponent space; other Log10 seeds are physical.
+        let (limits, scale, raw) = match &axis.witness().space {
+            AxisSpace::Continuous(AxisScale::Log10) => (
+                range,
+                AxisScale::Log10,
+                axis.raw_window().map(|window| window.pair()),
+            ),
+            AxisSpace::Continuous(_) if axis.authored().is_some_and(|s| s.scale.is_log10()) => (
+                AxisScale::Log10.validate_range(range, "numeric axis")?,
+                AxisScale::Log10,
+                Some(range),
+            ),
+            AxisSpace::Continuous(scale) => (range, scale.clone(), Some(range)),
+            AxisSpace::Categorical => (range, AxisScale::Linear, Some(range)),
+        };
+        Ok(Self::axis(limits, scale, axis.provenance(), raw))
     }
-    let range = extent.expect("prepared axis display seed").pair();
-    let maximum = generation.get_maximum_count().unwrap_or(usize::MAX);
-    if let Some((anchor, ratio, requirement)) = generation.multiplicative_parameters() {
-        let count =
-            crate::numeric::lattice::generation::LatticeRange::new(range, log, anchor, ratio)?
-                .count();
-        if requirement == crate::coordinates::TickRequirement::Fixed
-            && count > num_bigint::BigInt::from(maximum)
+
+    pub(crate) fn empty_fixed_source(
+        &self,
+        generation: &crate::coordinates::TickGeneration,
+    ) -> Result<bool> {
+        if generation
+            .exact_parameters()
+            .is_some_and(|(count, _, _)| count == 0)
         {
-            return Err(Error::Render("fixed multiplicative count exceeds its configured maximum or platform representation".into()));
+            return Ok(true);
         }
-        return Ok(count == num_bigint::BigInt::ZERO);
+        let range = crate::numeric::context::NumericDomain(self).scale_limits();
+        let log = self.scale.is_log10();
+        let maximum = generation.get_maximum_count().unwrap_or(usize::MAX);
+        if let Some((anchor, ratio, requirement)) = generation.multiplicative_parameters() {
+            let count =
+                crate::numeric::lattice::generation::LatticeRange::new(range, log, anchor, ratio)?
+                    .count();
+            if requirement == crate::coordinates::TickRequirement::Fixed
+                && count > num_bigint::BigInt::from(maximum)
+            {
+                return Err(Error::Render("fixed multiplicative count exceeds its configured maximum or platform representation".into()));
+            }
+            return Ok(count == num_bigint::BigInt::ZERO);
+        }
+        if let Some(parameters) = generation.interval_parameters() {
+            return crate::layout::fixed_interval_is_empty(
+                range,
+                crate::numeric::context::NumericDomain(self).data_limits(),
+                log,
+                parameters,
+                maximum,
+            );
+        }
+        Ok(false)
     }
-    if let Some(parameters) = generation.interval_parameters() {
-        return crate::layout::fixed_interval_is_empty(range, raw, log, parameters, maximum);
-    }
-    Ok(false)
 }
 
 /// Construct exact numeric operands for axis ticks, preserving `PowerOfTen` for

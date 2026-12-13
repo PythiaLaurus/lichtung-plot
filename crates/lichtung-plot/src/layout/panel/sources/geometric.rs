@@ -65,6 +65,7 @@ fn positions(
 }
 
 fn selected(
+    view: super::LocatorView<'_>,
     mut positions: Positions,
     source: TickSource,
     projection: &Projection,
@@ -72,11 +73,7 @@ fn selected(
     theme: &crate::text::TextRequestContext<'_, '_>,
     format: Option<&crate::numeric::source::AxisRequest<'_>>,
 ) -> Result<Option<NumericTickPlan>> {
-    super::retain_visible(
-        projection.axis_mapping(side),
-        &mut positions.coordinates,
-        Some(&mut positions.operands),
-    );
+    view.retain_visible(&mut positions.coordinates, Some(&mut positions.operands))?;
     let plan = if let Some(format) = format {
         NumericTickPlan::formatted(
             &positions.coordinates,
@@ -89,7 +86,8 @@ fn selected(
     } else {
         NumericTickPlan::omitted(&positions.coordinates, &positions.operands, false, source)?
     };
-    if let Some(plan) = plan {
+    if let Some(mut plan) = plan {
+        view.physical_ticks(&mut plan.ticks, &positions.operands)?;
         if super::labels_fit(&plan, projection, side, theme)? {
             return Ok(Some(plan));
         }
@@ -102,8 +100,7 @@ fn selected(
     reason = "the normalized locator consumes complete scientific and assigned-axis inputs"
 )]
 pub(super) fn plan(
-    view: (f64, f64),
-    log: bool,
+    view: super::LocatorView<'_>,
     parameters: (f64, f64, TickRequirement),
     maximum: Option<usize>,
     projection: &Projection,
@@ -113,7 +110,7 @@ pub(super) fn plan(
     scope: &FitScope,
 ) -> std::result::Result<NumericTickPlan, PlanError> {
     let (anchor, ratio, requirement) = parameters;
-    let range = LatticeRange::new(view, log, anchor, ratio)?;
+    let range = LatticeRange::new(view.range, view.log, anchor, ratio)?;
     let maximum = maximum.unwrap_or(usize::MAX);
     let count = range.count();
     let fixed = requirement == TickRequirement::Fixed;
@@ -149,10 +146,10 @@ pub(super) fn plan(
         &range.first,
         &range.last,
         &BigInt::from(1_u8),
-        log,
+        view.log,
         maximum,
     )? {
-        if let Some(plan) = selected(positions, source, projection, side, theme, format)? {
+        if let Some(plan) = selected(view, positions, source, projection, side, theme, format)? {
             return Ok(plan);
         }
     }
@@ -166,10 +163,17 @@ pub(super) fn plan(
                 continue;
             }
             previous_stride = Some(stride.clone());
-            if let Some(positions) =
-                positions(&range, &range.first, &range.last, &stride, log, maximum)?
-            {
-                if let Some(plan) = selected(positions, source, projection, side, theme, format)? {
+            if let Some(positions) = positions(
+                &range,
+                &range.first,
+                &range.last,
+                &stride,
+                view.log,
+                maximum,
+            )? {
+                if let Some(plan) =
+                    selected(view, positions, source, projection, side, theme, format)?
+                {
                     return Ok(plan);
                 }
             }
@@ -182,10 +186,11 @@ pub(super) fn plan(
             &midpoint,
             &midpoint,
             &BigInt::from(1_u8),
-            log,
+            view.log,
             maximum,
         )? {
-            if let Some(plan) = selected(positions, source, projection, side, theme, format)? {
+            if let Some(plan) = selected(view, positions, source, projection, side, theme, format)?
+            {
                 return Ok(plan);
             }
         }

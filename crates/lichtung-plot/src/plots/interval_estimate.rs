@@ -1500,13 +1500,12 @@ pub(crate) fn log_tick_plan(
             .expect("coordinate authored intent")
             .generation
             .clone(),
-        true,
+        crate::layout::panel::TickCoordinates::Exponents { raw },
         &projection,
         crate::layout::AxisSide::Bottom,
         theme,
         format.as_ref(),
         scope,
-        raw,
         axis.automatic_tick_frame(theme.axes.get_frame()),
     )
 }

@@ -43,15 +43,6 @@ impl PlotDescription {
             // Other nonlinear scales project through Projection while Forest's log10 keeps exact exponent rules.
             self.axis_scale_spec().validate()?;
         }
-        for (spec, logarithmic) in [
-            (
-                self.x_axis_spec(),
-                kind == PlotKind::Forest && self.axis_scale_spec() == crate::spec::AxisScale::Log10,
-            ),
-            (self.y_axis_spec(), false),
-        ] {
-            spec.generation.validate_scale(logarithmic)?;
-        }
         if !self.scale_groups_spec().is_empty() {
             let _ =
                 crate::scales::resolve::reconcile_scale_groups(self.scale_groups_spec(), |sref| {

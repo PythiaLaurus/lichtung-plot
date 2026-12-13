@@ -18,6 +18,7 @@ mod tests;
 
 impl AuthoredAxisSpec {
     pub(crate) fn validate(&self, axis: &str) -> Result<(), Error> {
+        self.generation.validate_scale(self.scale.is_log10())?;
         if let Some(message) = &self.window_type_error {
             return Err(Error::Data(format!("{axis}: {message}").into()));
         }
@@ -874,10 +875,10 @@ impl Axis {
     ) -> Result<f64, PlanError> {
         let side = AxisSide::Left;
         let scope = &fit::ROOT_SCOPE;
-        let ticks = super::numeric_tick_plan(
+        let ticks = super::NumericTickPlan::measure_selected_source(
             projection.y_range(),
             crate::coordinates::TickGeneration::automatic(),
-            false,
+            super::TickCoordinates::Data,
             projection,
             side,
             theme,

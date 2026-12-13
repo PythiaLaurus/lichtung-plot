@@ -650,10 +650,7 @@ impl AxisOptions {
         } else {
             let temp = ticks
                 .into_iter()
-                .map(|t| crate::coordinates::time::TemporalExactTick {
-                    position: t.position,
-                    label: t.label.into(),
-                })
+                .map(|t| crate::coordinates::time::TemporalExactTick::new(t.position, t.label))
                 .collect();
             Ok(self.temporal_ticks(temp))
         }

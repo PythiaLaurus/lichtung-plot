@@ -15,8 +15,7 @@ fn materialize(request: &AxisRequest<'_>) -> Result<std::sync::Arc<TickPositions
 }
 
 pub(super) fn plan(
-    range: (f64, f64),
-    log: bool,
+    view: super::LocatorView<'_>,
     projection: &Projection,
     side: AxisSide,
     theme: &crate::text::TextRequestContext<'_, '_>,
@@ -28,7 +27,7 @@ pub(super) fn plan(
     let returned = materialize(request)?;
     let (values, power) = match returned.as_ref() {
         TickPositions::Data(values) => (values, false),
-        TickPositions::Log10Exponents(values) if log => (values, true),
+        TickPositions::Log10Exponents(values) if view.log => (values, true),
         TickPositions::Log10Exponents(_) => {
             return Err(Error::Data(
                 format!(
@@ -40,8 +39,7 @@ pub(super) fn plan(
             .into())
         }
     };
-    let mapping = projection.axis_mapping(side);
-    let coordinate = |value| coordinate(value, range, log, power, request.binding.owner, mapping);
+    let coordinate = |value| coordinate(value, view, power, request.binding.owner);
     let mut count = 0_usize;
     for &value in values {
         if coordinate(value)?.is_some() {
@@ -111,6 +109,7 @@ pub(super) fn plan(
             )?);
             selected.numeric = Some(crate::data::source::source_arc(set)?);
         }
+        view.physical_ticks(&mut selected.ticks, &operands)?;
         if super::labels_fit(&selected, projection, side, theme)? {
             return Ok(selected);
         }
@@ -125,28 +124,27 @@ pub(super) fn plan(
 
 fn coordinate(
     value: f64,
-    range: (f64, f64),
-    log: bool,
+    view: super::LocatorView<'_>,
     power: bool,
     owner: &crate::numeric::context::OwnerInfo,
-    mapping: super::AxisMapping<'_>,
 ) -> Result<Option<f64>, Error> {
     if !value.is_finite() {
         return Err(Error::Render(
             format!("unprojectable position for {owner:?}").into(),
         ));
     }
-    if log && !power && value <= 0.0 {
-        return Ok(None);
-    }
-    let position = if log && !power { value.log10() } else { value };
-    if !position.is_finite() {
-        return Err(Error::Render(
-            format!("unprojectable position for {owner:?}").into(),
-        ));
-    }
-    Ok(
-        (position >= range.0 && position <= range.1 && !mapping.in_break(position))
-            .then_some(position),
-    )
+    let position = if view.log && !power {
+        if value <= 0.0
+            || (view.projected_log() && view.raw.is_some_and(|(lo, hi)| value < lo || value > hi))
+        {
+            return Ok(None);
+        }
+        crate::numeric::log10(value)?
+    } else {
+        value
+    };
+    Ok((position >= view.range.0
+        && position <= view.range.1
+        && view.visible(position, (!power).then_some(value))?)
+    .then_some(position))
 }

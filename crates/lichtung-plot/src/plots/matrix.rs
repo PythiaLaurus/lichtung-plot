@@ -924,12 +924,9 @@ pub(crate) fn measure(
                         None
                     },
                     temporal_context: None,
-                    ticks: crate::data::source::collect_source(ticks.ticks.iter().map(|tick| {
-                        Ok(layout::DisplayTick {
-                            position: tick.position,
-                            label: tick.label.try_copy()?,
-                        })
-                    }))?,
+                    ticks: crate::data::source::collect_source(
+                        ticks.ticks.iter().map(layout::DisplayTick::try_copy),
+                    )?,
                     label: label
                         .map(crate::data::source::copy_source_string)
                         .transpose()?
@@ -1291,13 +1288,12 @@ fn matrix_ticks<'a>(
         let plan = layout::NumericTickPlan::measure_selected_source(
             range,
             crate::coordinates::TickGeneration::automatic(),
-            false,
+            layout::panel::TickCoordinates::Data,
             projection,
             side,
             theme,
             request.as_ref(),
             scope,
-            None,
             corner_frame,
         )?;
 

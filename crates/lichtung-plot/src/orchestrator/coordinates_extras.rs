@@ -1637,6 +1637,7 @@ fn generate_major_ticks_for_axis(
         || generation.multiplicative_parameters().is_some()
         || generation.exact_parameters().is_some();
     if use_plan {
+        use crate::layout::panel::TickCoordinates;
         let (plan_range, is_log, raw_opt) = if use_log10_plan {
             (
                 (
@@ -1681,10 +1682,14 @@ fn generate_major_ticks_for_axis(
         };
         let format_arg =
             (format.is_some() || generation.position_function().is_some()).then_some(&tick_request);
-        match crate::layout::panel::numeric_tick_plan(
+        match crate::layout::NumericTickPlan::measure_selected_source(
             plan_range,
             generation.clone(),
-            is_log,
+            if is_log {
+                TickCoordinates::Exponents { raw: raw_opt }
+            } else {
+                TickCoordinates::Data
+            },
             &dummy_proj,
             layout_side,
             &scaled_request,

@@ -76,10 +76,10 @@ pub(crate) fn layout_axis_ticks<'a>(
         });
     }
     if supplied.is_empty() {
-        super::numeric_tick_plan(
+        NumericTickPlan::measure_selected_source(
             range,
             generation.clone(),
-            false,
+            super::TickCoordinates::Data,
             projection,
             side,
             theme,

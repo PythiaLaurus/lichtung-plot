@@ -430,10 +430,7 @@ pub(crate) fn horizontal_gutter_preference(
             for label in temporal.probe_labels(policy)? {
                 include_label(&label)?;
             }
-        } else if !base.empty_numeric_source(
-            registered.expect("prepared axis occurrence").raw_windows()[1]
-                .map(|window| window.pair()),
-        )? {
+        } else if !base.empty_numeric_source()? {
             for value in [
                 axes.ranges()[1].0,
                 f64::midpoint(axes.ranges()[1].0, axes.ranges()[1].1),

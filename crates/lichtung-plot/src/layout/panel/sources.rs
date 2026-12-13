@@ -2,6 +2,7 @@
 
 use super::{projection::AxisMapping, AxisSide, DisplayTick, Projection};
 use crate::layout::PhysicalTextAlignment;
+use crate::numeric::operand::Operand;
 use crate::theme::FrameTheme;
 use crate::{coordinates::TickGeneration, Error};
 
@@ -242,36 +243,131 @@ pub(super) fn span_quanta(span: f64) -> Result<i64, Error> {
     crate::layout::maximum_width_quanta(span).map_err(Error::from)
 }
 
-// Filter before formatting and fitting, keeping raw/data operands paired with
-// the corresponding display coordinates for fixed and adaptive locators alike.
-fn retain_visible<T>(
-    mapping: AxisMapping<'_>,
-    coordinates: &mut Vec<f64>,
-    mut paired: Option<&mut Vec<T>>,
-) {
-    if mapping.breaks.is_empty() {
-        return;
-    }
-    let mut retained = 0;
-    for i in 0..coordinates.len() {
-        if !mapping.in_break(coordinates[i]) {
-            coordinates.swap(retained, i);
-            if let Some(values) = &mut paired {
-                values.swap(retained, i);
-            }
-            retained += 1;
-        }
-    }
-    coordinates.truncate(retained);
-    if let Some(values) = paired {
-        values.truncate(retained);
-    }
+/// Coordinate representation consumed by Projection, independent of the locator.
+#[derive(Clone, Copy)]
+pub(crate) enum TickCoordinates {
+    Data,
+    Exponents { raw: Option<(f64, f64)> },
 }
 
-struct Sources<'a> {
+// The locator works in the scientific scale window for configured Log10
+// sources. Forest already supplies exponents to a linear projection, whereas
+// ordinary plots and rulers still need physical values for e.g. minor ticks.
+#[derive(Clone, Copy)]
+struct LocatorView<'a> {
     mapping: AxisMapping<'a>,
     range: (f64, f64),
+    raw: Option<(f64, f64)>,
     log: bool,
+}
+
+impl<'a> LocatorView<'a> {
+    fn new(
+        mapping: AxisMapping<'a>,
+        range: (f64, f64),
+        coordinates: TickCoordinates,
+        automatic: bool,
+    ) -> Self {
+        match coordinates {
+            TickCoordinates::Exponents { raw } => Self {
+                mapping,
+                range,
+                raw,
+                log: true,
+            },
+            TickCoordinates::Data if mapping.scale.is_log10() && !automatic => Self {
+                mapping,
+                range: mapping.scaled_range,
+                raw: Some(range),
+                log: true,
+            },
+            TickCoordinates::Data => Self {
+                mapping,
+                range,
+                raw: None,
+                log: false,
+            },
+        }
+    }
+
+    fn projected_log(self) -> bool {
+        self.log && self.mapping.scale.is_log10()
+    }
+
+    fn visible(self, coordinate: f64, data: Option<f64>) -> crate::Result<bool> {
+        if self.mapping.breaks.is_empty() {
+            return Ok(true);
+        }
+        if !self.projected_log() {
+            return Ok(!self.mapping.in_break(coordinate));
+        }
+        if let Some(value) = data {
+            return Ok(!self.mapping.in_break(value));
+        }
+        // Compare in the source space: inverting a rounded exponent can move
+        // an open break endpoint a few ulps into the gap.
+        for gap in self.mapping.breaks {
+            if gap.upper() > 0.
+                && (gap.lower() <= 0. || coordinate > crate::numeric::log10(gap.lower())?)
+                && coordinate < crate::numeric::log10(gap.upper())?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn retain_visible(
+        &self,
+        coordinates: &mut Vec<f64>,
+        mut paired: Option<&mut Vec<Operand>>,
+    ) -> crate::Result<()> {
+        if self.mapping.breaks.is_empty() {
+            return Ok(());
+        }
+        let mut retained = 0;
+        for i in 0..coordinates.len() {
+            let data = match paired.as_ref().map(|v| &v[i]) {
+                Some(Operand::Binary64(bits)) => Some(f64::from_bits(*bits)),
+                _ => None,
+            };
+            if self.visible(coordinates[i], data)? {
+                coordinates.swap(retained, i);
+                if let Some(values) = &mut paired {
+                    values.swap(retained, i);
+                }
+                retained += 1;
+            }
+        }
+        coordinates.truncate(retained);
+        if let Some(values) = paired {
+            values.truncate(retained);
+        }
+        Ok(())
+    }
+
+    fn physical_ticks(self, ticks: &mut [DisplayTick], operands: &[Operand]) -> crate::Result<()> {
+        if !self.projected_log() {
+            return Ok(());
+        }
+        let raw = self.raw.expect("projected Log10 has physical limits");
+        let mut formatter = crate::numeric::power::certified::PowerFormatter::default();
+        for (tick, operand) in ticks.iter_mut().zip(operands) {
+            let exponent = tick.position;
+            tick.scaled = Some(exponent);
+            tick.position = match operand {
+                Operand::Binary64(bits) => f64::from_bits(*bits),
+                _ if exponent.to_bits() == self.range.0.to_bits() => raw.0,
+                _ if exponent.to_bits() == self.range.1.to_bits() => raw.1,
+                Operand::Multiplicative(value) => formatter.lattice_binary(value)?,
+                Operand::PowerOfTen(_) => formatter.affine_binary64((exponent, exponent), 0, 1)?,
+            };
+        }
+        Ok(())
+    }
+}
+struct Sources<'a> {
+    view: LocatorView<'a>,
     generation: TickGeneration,
     upper: usize,
     ordinal: usize,
@@ -282,7 +378,6 @@ struct Sources<'a> {
     previous_step: Option<f64>,
     intervals_done: bool,
     terminal_emitted: bool,
-    raw: Option<(f64, f64)>,
     operands: Option<Vec<crate::numeric::operand::Operand>>,
     corners: Option<corners::CornerSpan<'a>>,
 }
@@ -291,12 +386,17 @@ impl<'a> Sources<'a> {
     fn new(
         projection: &'a Projection,
         side: AxisSide,
-        range: (f64, f64),
-        log: bool,
+        view: LocatorView<'a>,
         generation: TickGeneration,
         theme: &crate::text::TextRequestContext<'_, '_>,
         corner_frame: Option<&FrameTheme>,
     ) -> Result<Self, Error> {
+        let LocatorView {
+            range,
+            log,
+            mapping,
+            ..
+        } = view;
         // Validate semantic inputs before asking for the metric probe or environment.
         if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
             return Err(Error::Data(
@@ -304,7 +404,6 @@ impl<'a> Sources<'a> {
             ));
         }
         generation.validate_scale(log)?;
-        let mapping = projection.axis_mapping(side);
         let upper = if generation.is_automatic() && mapping.scale.is_nonlinear() {
             let span = match side {
                 AxisSide::Bottom => projection.panel_box().width(),
@@ -358,9 +457,7 @@ impl<'a> Sources<'a> {
             .map_or(0.0, |parameters| parameters.0);
         let log_base = generation.decade_step().map_or(0, u64::from);
         Ok(Self {
-            mapping,
-            range,
-            log,
+            view,
             generation,
             upper,
             ordinal: 0,
@@ -371,14 +468,13 @@ impl<'a> Sources<'a> {
             previous_step: None,
             intervals_done: false,
             terminal_emitted: false,
-            raw: None,
             operands: None,
             corners,
         })
     }
 
     fn uses_scale_locator(&self) -> bool {
-        self.generation.is_automatic() && self.mapping.scale.is_nonlinear()
+        self.generation.is_automatic() && self.view.mapping.scale.is_nonlinear()
     }
 
     fn next_kind(&mut self) -> SourceKind {
@@ -394,22 +490,19 @@ impl<'a> Sources<'a> {
             loop {
                 let decades = self.generation.decade_step().is_some();
                 let maximum = if decades {
-                    self.range
-                        .0
-                        .max(-323.0)
-                        .abs()
-                        .max(self.range.1.min(308.0).abs())
+                    let (lo, hi) = self.view.range;
+                    lo.max(-323.0).abs().max(hi.min(308.0).abs())
                 } else {
-                    let view = if self.log
+                    let view = if self.view.log
                         && self
                             .generation
                             .interval_parameters()
                             .is_some_and(|parameters| {
                                 parameters.2 == crate::coordinates::TickSpace::Data
                             }) {
-                        self.raw.unwrap_or(self.range)
+                        self.view.raw.unwrap_or(self.view.range)
                     } else {
-                        self.range
+                        self.view.range
                     };
                     let origin = self
                         .generation
@@ -456,9 +549,10 @@ impl<'a> Sources<'a> {
         }
         if !interval {
             let minimum_seed = if self.uses_scale_locator() { 2 } else { 1 };
-            let count = (self.range.1.min(308.0).floor() - self.range.0.max(-323.0).ceil() + 1.0)
-                .max(0.0) as usize;
-            if self.log && count >= 2 {
+            let count =
+                (self.view.range.1.min(308.0).floor() - self.view.range.0.max(-323.0).ceil() + 1.0)
+                    .max(0.0) as usize;
+            if self.view.log && count >= 2 {
                 if target.is_some() {
                     let desired = self.upper.min(count).saturating_sub(self.ordinal);
                     return if desired < 2 {
@@ -493,13 +587,13 @@ impl<'a> Sources<'a> {
             ));
         }
 
-        if self.log
+        if self.view.log
             && self
                 .generation
                 .interval_parameters()
                 .is_some_and(|parameters| parameters.2 == crate::coordinates::TickSpace::Data)
         {
-            self.raw = Some(interval::data_range(self.range, self.raw)?);
+            self.view.raw = Some(interval::data_range(self.view.range, self.view.raw)?);
         }
         self.operands = None;
         let kind = self.next_kind();
@@ -515,7 +609,8 @@ impl<'a> Sources<'a> {
             if let Some(corners) = self.corners {
                 corners.select(positions)?
             } else {
-                retain_visible(self.mapping, &mut positions, self.operands.as_mut());
+                self.view
+                    .retain_visible(&mut positions, self.operands.as_mut())?;
                 (!positions.is_empty() || self.fixed()).then_some(positions)
             }
         } else {
@@ -536,15 +631,20 @@ impl<'a> Sources<'a> {
             maximum = maximum.min(MAX_TICKS);
         }
         Ok(match kind {
-            SourceKind::Adaptive(seed) if self.uses_scale_locator() => {
-                Some(self.mapping.scale.automatic_ticks(self.range, seed)?)
-            }
+            SourceKind::Adaptive(seed) if self.uses_scale_locator() => Some(
+                self.view
+                    .mapping
+                    .scale
+                    .automatic_ticks(self.view.range, seed)?,
+            ),
             SourceKind::Adaptive(seed) => {
-                adaptive_positions(self.range, seed, maximum, self.corners.is_none())?
+                adaptive_positions(self.view.range, seed, maximum, self.corners.is_none())?
             }
-            SourceKind::Additive(step) => self.interval_positions(self.range, step, maximum)?,
+            SourceKind::Additive(step) => {
+                self.interval_positions(self.view.range, step, maximum)?
+            }
             SourceKind::LogInterval(step) => {
-                let clamped = (self.range.0.max(-323.0), self.range.1.min(308.0));
+                let clamped = (self.view.range.0.max(-323.0), self.view.range.1.min(308.0));
                 if clamped.0 > clamped.1 {
                     self.intervals_done = true;
                     None
@@ -553,8 +653,8 @@ impl<'a> Sources<'a> {
                 }
             }
             SourceKind::LogIntegral | SourceKind::LogSubset(_) => {
-                let first = self.range.0.max(-323.0).ceil() as i32;
-                let count = (self.range.1.min(308.0).floor() as i32 - first + 1) as usize;
+                let first = self.view.range.0.max(-323.0).ceil() as i32;
+                let count = (self.view.range.1.min(308.0).floor() as i32 - first + 1) as usize;
                 let desired = if let SourceKind::LogSubset(desired) = kind {
                     desired
                 } else {
@@ -577,7 +677,7 @@ impl<'a> Sources<'a> {
                 let position = if let Some(corners) = self.corners {
                     corners.midpoint()?
                 } else {
-                    Some(f64::midpoint(self.range.0, self.range.1))
+                    Some(f64::midpoint(self.view.range.0, self.view.range.1))
                 };
                 if let Some(position) = position {
                     let mut positions = Vec::new();
@@ -617,8 +717,8 @@ impl<'a> Sources<'a> {
             .ok_or_else(|| Error::Render("interval source lacks its normalized policy".into()))?;
         let positions = interval::positions(
             range,
-            self.raw,
-            self.log,
+            self.view.raw,
+            self.view.log,
             (step, origin, space, requirement),
             maximum,
         )?;
@@ -646,32 +746,6 @@ impl<'a> Sources<'a> {
             .transpose()?;
         Ok(Some(positions.coordinates))
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn numeric_tick_plan(
-    range: (f64, f64),
-    generation: TickGeneration,
-    log: bool,
-    projection: &Projection,
-    side: AxisSide,
-    theme: &crate::text::TextRequestContext<'_, '_>,
-    format: Option<&crate::numeric::source::AxisRequest<'_>>,
-    scope: &crate::layout::fit::FitScope,
-    corner_frame: Option<&FrameTheme>,
-) -> Result<NumericTickPlan, crate::layout::fit::PlanError> {
-    NumericTickPlan::measure_selected_source(
-        range,
-        generation,
-        log,
-        projection,
-        side,
-        theme,
-        format,
-        scope,
-        None,
-        corner_frame,
-    )
 }
 
 impl NumericTickPlan {
@@ -760,28 +834,30 @@ impl NumericTickPlan {
     pub(crate) fn measure_selected_source(
         range: (f64, f64),
         generation: TickGeneration,
-        log: bool,
+        coordinates: TickCoordinates,
         projection: &Projection,
         side: AxisSide,
         theme: &crate::text::TextRequestContext<'_, '_>,
         format: Option<&crate::numeric::source::AxisRequest<'_>>,
         scope: &crate::layout::fit::FitScope,
-        raw: Option<(f64, f64)>,
         corner_frame: Option<&FrameTheme>,
     ) -> Result<Self, crate::layout::fit::PlanError> {
+        let view = LocatorView::new(
+            projection.axis_mapping(side),
+            range,
+            coordinates,
+            generation.is_automatic(),
+        );
         if generation.position_function().is_some() {
-            return function::plan(range, log, projection, side, theme, format, scope);
+            return function::plan(view, projection, side, theme, format, scope);
         }
         let format = format.filter(|request| request.format.is_some());
         if let Some(parameters) = generation.exact_parameters() {
-            return count::plan(
-                range, parameters, log, raw, projection, side, theme, format, scope,
-            );
+            return count::plan(view, parameters, projection, side, theme, format, scope);
         }
         if let Some(parameters) = generation.multiplicative_parameters() {
             return geometric::plan(
-                range,
-                log,
+                view,
                 parameters,
                 generation.get_maximum_count(),
                 projection,
@@ -791,16 +867,7 @@ impl NumericTickPlan {
                 scope,
             );
         }
-        let mut sources = Sources::new(
-            projection,
-            side,
-            range,
-            log,
-            generation,
-            theme,
-            corner_frame,
-        )?;
-        sources.raw = raw;
+        let mut sources = Sources::new(projection, side, view, generation, theme, corner_frame)?;
         loop {
             let (source, positions) = sources.next()?;
             let corner_miss = source.kind == SourceKind::Midpoint && positions.is_none();
@@ -813,23 +880,19 @@ impl NumericTickPlan {
                         temporal_context: None,
                     });
                 }
-                let operands =
-                    if let Some(operands) = sources.operands.take() {
-                        operands
-                    } else if format.is_some() && sources.mapping.scale.is_nonlinear() {
-                        crate::numeric::source::operands_for_axis_scale(
-                            sources.mapping.scale,
-                            &positions,
-                        )?
-                    } else {
-                        crate::data::source::collect_source(positions.iter().map(|value| {
-                            Ok(crate::numeric::operand::Operand::number(*value, log))
-                        }))?
-                    };
+                let operands = if let Some(operands) = sources.operands.take() {
+                    operands
+                } else if !view.log && format.is_some() && view.mapping.scale.is_nonlinear() {
+                    crate::numeric::source::operands_for_axis_scale(view.mapping.scale, &positions)?
+                } else {
+                    crate::data::source::collect_source(positions.iter().map(|value| {
+                        Ok(crate::numeric::operand::Operand::number(*value, view.log))
+                    }))?
+                };
                 let plan = if let Some(format) = format {
                     Self::formatted(&positions, &operands, format, theme, source, None)?
                 } else {
-                    let integral = log
+                    let integral = view.log
                         && matches!(
                             source.kind,
                             SourceKind::LogIntegral
@@ -838,7 +901,8 @@ impl NumericTickPlan {
                         );
                     Self::omitted(&positions, &operands, integral, source)?
                 };
-                if let Some(plan) = plan {
+                if let Some(mut plan) = plan {
+                    view.physical_ticks(&mut plan.ticks, &operands)?;
                     if labels_fit(&plan, projection, side, theme)? {
                         return Ok(plan);
                     }
