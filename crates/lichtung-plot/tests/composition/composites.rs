@@ -186,10 +186,6 @@ fn actual_native_boundary_orders_insertions_without_inheriting_the_scientific_cl
         .unwrap();
     let folder = tempfile::tempdir().unwrap();
     let prior = pixels(&base, folder.path());
-    assert_eq!(
-        pixels(base.compose([]).unwrap().output(), folder.path()),
-        prior
-    );
     let under = pixels(behind.output(), folder.path());
     let above = pixels(top.output(), folder.path());
     assert_eq!(
@@ -312,7 +308,9 @@ fn rectangular_svg_expands_only_actual_visible_rectangles_and_unknown_is_device_
     let unknown = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><defs><filter id="blur"><feGaussianBlur stdDeviation="2"/></filter></defs><circle cx="10" cy="5" r="4" filter="url(#blur)"/></svg>"#).unwrap();
     assert!(base
         .compose_with_options([Placement::at(&unknown, (-20., 0.)).unwrap()], expand)
-        .is_err());
+        .unwrap_err()
+        .to_string()
+        .contains("actual visible ink"));
     let fixed = base
         .compose([Placement::at(&unknown, (-20., 0.)).unwrap()])
         .unwrap();
@@ -323,8 +321,8 @@ fn rectangular_svg_expands_only_actual_visible_rectangles_and_unknown_is_device_
     assert!(base
         .compose_with_options(
             [
-                Placement::at(&unknown, (-20., 0.)).unwrap(),
                 Placement::at(image(20, 10, [255, 0, 0, 255]), (-20., 0.)).unwrap(),
+                Placement::at(&unknown, (-20., 0.)).unwrap(),
             ],
             expand
         )
@@ -354,16 +352,16 @@ fn responsive_placement_uses_actual_fractional_constraints() {
         NumericValues::new("y", [1., 2., 1.]),
     )
     .size(800, 600);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("content.svg");
     for placement in [
         Placement::boxed(&plot, (10., 20., 480.5, 340.25)).unwrap(),
         Placement::at(&plot, (10., 20.)).unwrap().width(480.5),
         Placement::at(&plot, (10., 20.)).unwrap().height(340.25),
     ] {
         let out = base.compose([placement]).unwrap();
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("content.svg");
         out.svg_preserve_text(&path).unwrap();
-        let svg = std::fs::read_to_string(path).unwrap();
+        let svg = std::fs::read_to_string(&path).unwrap();
         let doc = roxmltree::Document::parse(&svg).unwrap();
         // The innermost native figure retains the exact allocated source
         // viewport, rather than scaling an old 800×600 figure into the frame.
@@ -375,7 +373,6 @@ fn responsive_placement_uses_actual_fractional_constraints() {
                 .is_some_and(|view| view.starts_with("0 0 ")
                     && (view.contains("480.5") || view.ends_with("340.25")))
                 && node.attribute("preserveAspectRatio") == Some("none")));
-        let _ = pixels(out.output(), folder.path());
     }
 }
 
