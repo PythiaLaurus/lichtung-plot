@@ -513,8 +513,9 @@ or whitespace-only lines still have logical metrics even without ink.
 
 ### Native Path Ink
 
-For `Element::path`, the source commands and effective transform determine
-the stroke whether or not a label references it. On the bounded separable
+For `Element::path` and native polylines (`Element::line_xy`, `Element::line`),
+the source commands and effective transform determine the stroke whether
+or not a label references it. On the bounded separable
 maps below, use the same source-parameter intersections, one-sided axis
 branches and smooth intervals as for path labels. Draw every retained run
 as a separate subpath. Include closing edges in the projection and keep
@@ -546,8 +547,8 @@ retains the supplied `Text` and `elements::PathTextGuide` with one `carrier`:
   axes. The default frame is inherited; `transform(Transform2D::figure_px())`
   specifies top-down page pixels.
 - `Element(ElementRef)` accepts an owned or borrowed declaration reference
-  on the same Plot. Resolve an `Element::path` leaf, directly or through
-  native Group ancestors, or its unambiguous layer. A group reference
+  on the same Plot. Resolve a native path or polyline leaf, directly or
+  through native Group ancestors, or its unambiguous layer. A group reference
   itself is not a leaf. For scientific paths use the `ElementRole::Line`
   of ordinary Line or LinePath on the primary layer or an already
   installed scientific overlay. Query the
@@ -590,8 +591,18 @@ edits, part selection, travel and alignment independently within each route.
 Absent groups produce no placement. A present route without a usable segment
 or selected part fails with its panel, original group and part.
 
-For a native path use the referenced declaration's source commands, effective
-layer and element transforms, axis bindings and local edits in that panel.
+For a native polyline, accept one unkeyed route. Use the inline vertices
+of `Element::line_xy`; for `Element::line()` require both x and y columns
+on the owning layer. Reject group or hue
+bindings even when only one key occurs, split layers, member selections
+and `repeat_groups`. A missing pair starts a new source contour at the
+next valid vertex. Domain and break cuts can produce several parts of
+one contour. Measure on the projected source segments, never on the
+flattened ink or chords between projected vertices.
+
+For either native carrier use the referenced declaration's source commands,
+effective layer and element transforms, axis bindings and local edits in
+that panel.
 Layer shorthand searches through groups, never into marker prototypes.
 Follow each group in order. A complete element transform replaces the
 inherited transform. A group's `.at` resolves in the incoming frame and
@@ -620,7 +631,7 @@ installed leaves. Readback, edits, measurement and picking use the same
 panel owner. Rebinding by replacement requires a live carrier in that
 placement.
 
-Whole-Plot overlay migrates native path, primary line and installed line
+Whole-Plot overlay migrates native path, polyline, primary line and installed line
 dependencies, including labels ordered before their carriers. The overlay
 assigns axes to the carrier; the label follows it without a second axis
 assignment. For a retained carrier's own independent secondary axis, reuse

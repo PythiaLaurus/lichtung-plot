@@ -191,13 +191,18 @@ primary scientific layer while enabling direct authored layers and editing.
   editing properties preserve identity. Walk real Group children for both
   endpoints, including in detached subtree snapshots, Canvas installations,
   whole-Plot transfers and early scientific preparation. A marker prototype
-  is not a declaration with one placement. Each nested label or native path
-  keeps its immediate parent as well as its owning layer. Resolve the ancestor
-  chain anew from the live declaration, never from a saved child index.
+  is not a declaration with one placement. Each nested label, native path
+  or polyline keeps its immediate parent as well as its owning layer.
+  Resolve the ancestor chain anew from the live declaration, never from
+  a saved child index.
   On whole-Plot overlay remap the group and leaf births but obtain the
   installation slot from the owning layer. For an installed scientific line,
   resolve the host placement, added slot, installation identity and Line
   child together. Installing the same source twice gives distinct carriers.
+  Native polylines and scientific lines both have role `Line`; the owning
+  declaration determines which geometry to use. Within one panel measurement,
+  share a referenced native polyline's source commands by leaf birth across
+  ink and all its labels, whichever comes first.
 - A group selection on a primary or installed line addresses the complete
   original key in its connection fields. Recheck membership on the current binding.
   Changing row IDs preserves a stable key. Changing a connection field or

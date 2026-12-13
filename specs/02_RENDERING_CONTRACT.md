@@ -191,6 +191,15 @@ as for drawing the path. Keep its source commands and project the selected
 continuous parts in that frame. Group opacity, visibility and visual clips
 affect carrier ink, not the default centreline or the label's paint scope.
 
+Native `Element::line_xy` and layer-bound `Element::line()` connect in
+**source space**. Take paired inline vertices when present, otherwise
+resolve the owning layer's x and y columns in the effective frame. Preserve
+input order, including repeated x and reversals. A missing or nonfinite
+coordinate ends the run; begin a new contour at the next valid pair.
+Use these same moves and straight source segments for the stroke and its
+labels. Project them as [native paths](05_LAYOUT_SYSTEM.md#native-path-ink).
+Scientific Line and LinePath instead connect their prepared screen vertices.
+
 On the label side, descend through ordinary visual groups in sibling order.
 Prepare a referenced scientific installation once even if a nested label
 precedes it. Use the carrier's panel geometry once; the label's ancestors

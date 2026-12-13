@@ -10,9 +10,11 @@ use crate::{Error, Result, Text};
 pub enum PathTextCarrier {
     /// Explicit guide. The label neither paints it nor trains axes from it.
     Path(Path2D),
-    /// A native path, primary Line, or installed scientific Line on this plot.
-    /// Query added layers on the host plot. Layer shorthand binds to
-    /// the actual leaf at attachment. Select one Line or LinePath route per
+    /// A native path or ungrouped polyline, or a primary or installed
+    /// scientific line on this plot. Native [inline](Element::line_xy) and
+    /// [layer-bound](Element::line) polylines connect in source coordinates.
+    /// Query added layers on the host plot. Layer shorthand binds to the
+    /// actual leaf at attachment. Select one scientific Line or LinePath route per
     /// panel with [`ElementRef::group`] in the declared group dimension order.
     /// An unqualified line must have exactly one route in each target panel
     /// unless [`PathText::repeat_groups`] is enabled.

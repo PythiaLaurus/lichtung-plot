@@ -181,7 +181,6 @@ fn resolve<'a>(
                     });
                 }
             };
-            let path = native.leaf.get_path().expect("resolved native path");
             let overrides = &source.payload.element_overrides;
             let patched;
             let layer = if overrides.is_empty() {
@@ -209,6 +208,12 @@ fn resolve<'a>(
                     local |= el.at.is_some();
                 }
             }
+            let path = if let Some(path) = native.leaf.get_path() {
+                path
+            } else {
+                let frame = super::frame_with_secondary_temporal(frame, &tf);
+                context.lines.native.path(native.leaf, layer, &frame)?
+            };
             (GuidePath::Source(path), tf)
         }
     };

@@ -192,6 +192,10 @@ or full clipping preserves the placement but leaves no visible ink or pick.
 An overlapping sibling can require extraction of the jointly composited
 group; the individual label still owns its metrics.
 
+For a native polyline the first valid row of each route still supplies
+its representative stroke paint and mapped width. Neither that row's
+paint nor its visibility selects a path label's carrier.
+
 `GuideStyle` owns complete Color, finite positive CSS stroke width and closed
 LinePattern. Its consuming edits are `color(value)`, `width(value)` and
 `pattern(value)`, with paired `get_color()`, `get_width()` and `get_pattern()`

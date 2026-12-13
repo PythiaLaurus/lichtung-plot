@@ -2,6 +2,7 @@
 
 mod group;
 mod nested;
+mod polyline;
 
 use lichtung_plot::{
     coordinates::{AxisRef, AxisScale, AxisSide, SecondaryAxis, Transform2D},

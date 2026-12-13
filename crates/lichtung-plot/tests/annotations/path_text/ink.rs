@@ -9,7 +9,7 @@ use lichtung_plot::{
     Element, Output, Plot, Result,
 };
 
-fn stroke(out: &Output) -> Result<BezPath> {
+pub(super) fn stroke(out: &Output) -> Result<BezPath> {
     let bytes = out.encode(Format::svg().preserve_text(true))?;
     let svg = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
     let path = svg
@@ -19,7 +19,7 @@ fn stroke(out: &Output) -> Result<BezPath> {
     Ok(BezPath::from_svg(path.attribute("d").unwrap()).unwrap())
 }
 
-fn distance(path: &BezPath, p: impl Into<Point>) -> f64 {
+pub(super) fn distance(path: &BezPath, p: impl Into<Point>) -> f64 {
     let p = p.into();
     path.segments()
         .map(|s| s.nearest(p, 1e-5).distance_sq)

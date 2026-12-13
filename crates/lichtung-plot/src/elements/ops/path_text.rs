@@ -50,7 +50,7 @@ pub(crate) fn label(layer: &AuthoredLayer) -> Option<&Element> {
 }
 
 fn repeat_error() -> Error {
-    Error::Data("pathtext repeat_groups requires an unselected Line or LinePath with original connection groups".into())
+    Error::Data("pathtext repeat_groups requires an unselected scientific Line or LinePath with original connection groups".into())
 }
 
 pub(crate) fn resolve_guide<'a>(
@@ -221,10 +221,23 @@ impl<'a> NativePath<'a> {
 
     fn new(layer: &'a AuthoredLayer, indices: Vec<usize>) -> Result<Self> {
         let leaf = element_at_path(layer, &indices).expect("resolved leaf");
-        if !matches!(leaf.kind, ElementKind::Path { .. }) {
-            return Err(Error::Data(
-                "pathtext carrier must be a native Element::path leaf".into(),
-            ));
+        match &leaf.kind {
+            ElementKind::Path { .. } => {}
+            ElementKind::Line { x, y } => {
+                if layer.group.is_some() || layer.hue.is_some() {
+                    return Err(Error::Data(
+                        "pathtext requires a native polyline without group or hue bindings".into(),
+                    ));
+                }
+                if (x.is_none() || y.is_none()) && (layer.x.is_none() || layer.y.is_none()) {
+                    return Err(Error::Data(
+                        "pathtext Element::line requires both x and y columns on its layer".into(),
+                    ));
+                }
+            }
+            _ => return Err(Error::Data(
+                "pathtext carrier must be a native Element::path, Element::line_xy or Element::line leaf".into(),
+            )),
         }
         if layer.split.is_some() || layer.split_col.is_some() || leaf.viewport.is_some() {
             return Err(Error::Data(
@@ -336,14 +349,14 @@ pub(crate) fn resolve<'a>(
     }
     let (index, path) = match target {
         _ if reference.selection().is_some() => return Err(Error::Data(
-            "pathtext group selection requires a Line or LinePath; other member selections are unsupported".into(),
+            "pathtext group selection requires a scientific Line or LinePath; other member selections are unsupported".into(),
         )),
         ResolvedTarget::AuthoredRoot { vec_index, .. } => (vec_index, None),
         ResolvedTarget::AuthoredElement {
             vec_index, path, ..
         } => (vec_index, Some(path)),
         _ => return Err(Error::Data(format!(
-            "pathtext cannot use {:?} {:?} on {:?}; expected a native Element::path or a Line or LinePath",
+            "pathtext cannot use {:?} {:?} on {:?}; expected a native path or polyline, or a scientific Line or LinePath",
             reference.layer_slot(), reference.role(), desc.kind()
         ).into())),
     };

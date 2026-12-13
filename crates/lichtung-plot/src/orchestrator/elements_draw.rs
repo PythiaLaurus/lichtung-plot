@@ -8,6 +8,7 @@
 //! and `Element` declarations (`01` / `03` / `03a` / `04` / `27bk` / `27cb`).
 
 mod path_text;
+mod polyline;
 mod text;
 
 use std::sync::Arc;
@@ -258,6 +259,7 @@ impl AuthoredElementsSnapshot {
         let mut lines = PanelLines {
             panel: active_panel,
             primary: primary_line,
+            native: polyline::Sources::new(source),
             installed: std::collections::HashMap::new(),
         };
         let measure = |slot, sci: &crate::builder::ScientificLayer| -> Result<_> {
@@ -3419,8 +3421,7 @@ fn emit_element(
                 });
             }
         }
-        ElementKind::Line { x, y } => {
-            let coords = resolve_xy_pairs(x.as_deref(), y.as_deref(), layer, frame);
+        ElementKind::Line { .. } => {
             let default_stroke = Stroke::new(default_stroke_color, 1.5)?;
             let base_stroke =
                 resolve_style_stroke(&el.stroke, Some(&default_stroke), &eff_tf, frame, theme)?;
@@ -3442,11 +3443,9 @@ fn emit_element(
                 theme,
             )?;
             let inherit_stroke_color = matches!(el.stroke, StyleOverride::Inherited);
-            let groups = group_indices(coords.len(), layer, row_mask);
-            for indices in groups {
-                let first_valid = indices.iter().copied().find(|&i| coords[i].is_some());
+            polyline::visit(el, layer, layer_scales, row_mask, frame, |raw, rep_idx| {
                 let mut group_stroke = base_stroke.clone();
-                if let (Some(ref mut st), Some(rep_idx)) = (&mut group_stroke, first_valid) {
+                if let Some(st) = &mut group_stroke {
                     if inherit_stroke_color {
                         if let Some(c) = prepared_colors.color_at(rep_idx) {
                             st.paint = CanonicalSvgPaint::Solid(c);
@@ -3458,36 +3457,22 @@ fn emit_element(
                         }
                     }
                 }
-                let mut raw = Path2D::new();
-                let mut started = false;
-                for idx in indices {
-                    if let Some((sx, sy)) = coords[idx] {
-                        if started {
-                            raw = raw.line_to(sx, sy)?;
-                        } else {
-                            raw = raw.move_to(sx, sy)?;
-                            started = true;
-                        }
-                    } else {
-                        started = false;
-                    }
+                let mapped = project_native_path(raw, &eff_tf, frame)
+                    .map_err(|e| e.with_prefix("native polyline"))?;
+                if !mapped.is_empty() {
+                    let group_meta = layer
+                        .and_then(|l| authored_row_group_key(l, rep_idx))
+                        .map(crate::elements::drawn_store::ScatterPointMeta::group);
+                    shapes.push(PreparedShape {
+                        path_css: mapped,
+                        base_fill: None,
+                        base_stroke: group_stroke,
+                        fill_rule: FillRule::NonZero,
+                        member: group_meta,
+                    });
                 }
-                if !raw.is_empty() {
-                    let mapped = project_path(&raw, &eff_tf, frame);
-                    if !mapped.is_empty() {
-                        let group_meta = first_valid
-                            .and_then(|rep| layer.and_then(|l| authored_row_group_key(l, rep)))
-                            .map(crate::elements::drawn_store::ScatterPointMeta::group);
-                        shapes.push(PreparedShape {
-                            path_css: mapped,
-                            base_fill: None,
-                            base_stroke: group_stroke,
-                            fill_rule: FillRule::NonZero,
-                            member: group_meta,
-                        });
-                    }
-                }
-            }
+                Ok(())
+            })?;
         }
         ElementKind::Segment { x0, y0, x1, y1 } => {
             let quads = resolve_endpoint_quads(
@@ -5847,6 +5832,7 @@ fn build_custom_context(
 struct PanelLines<'a> {
     panel: &'a crate::layout::PanelPath,
     primary: Option<&'a crate::plots::line::LinePayload>,
+    native: polyline::Sources,
     installed: std::collections::HashMap<usize, Option<Arc<MeasuredScientificDraw>>>,
 }
 
