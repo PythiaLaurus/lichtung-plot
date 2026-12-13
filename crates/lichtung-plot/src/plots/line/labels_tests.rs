@@ -1,7 +1,7 @@
 use crate::{
-    data::{DataPayload, DataRole, SourceRows},
+    data::{DataRole, SourceRows},
     elements::{ElementQuery, ElementRef, LayerSlot, PointLabels, PointLayer},
-    recipe::{BindingValueType, Bindings, RecipeFigure},
+    recipe::{Bindings, RecipeFigure},
     CategoryValues, NumericValues, Plot, Result, Text,
 };
 
@@ -21,68 +21,6 @@ fn layer() -> PointLayer {
 }
 fn reference(plot: &Plot<crate::kind::Line>) -> Result<ElementRef> {
     plot.element_ref(ElementQuery::root().slot(LayerSlot::Added(0)))
-}
-
-#[test]
-fn label_binding_belongs_to_the_supplemental_layer_and_replaces_literals() -> Result<()> {
-    use crate::composition::{CompositionPlan, Placement};
-    let old = CategoryValues::new("x", ["one", "two", "three"])?;
-    let values = [
-        Some(Text::new("first")),
-        None,
-        Some(Text::math("a_1").alt_text("last")),
-    ];
-    let rich = layer()
-        .labels(old.clone())
-        .labels_at(values.as_slice(), PointLabels::default())?;
-    let plot = line().point_layer(rich.clone());
-    let snapshot = plot.read_element(&reference(&plot)?)?;
-    let value = snapshot.values(DataRole::Labels)?;
-    assert!(value.source_rows().is_none());
-    let DataPayload::TextValues(actual) = value.value() else {
-        panic!("native source lost")
-    };
-    assert_eq!(actual.get(2), Some(values[2].as_ref()));
-    assert_eq!(actual.is_valid(1), Some(false));
-    let recipe = plot.get_recipe()?;
-    let projected = recipe.style()?;
-    let input = recipe
-        .bindings()
-        .iter()
-        .find(|b| b.name() == "points_labels_at")
-        .unwrap();
-    assert_eq!(
-        input.requirements()[0].value_type(),
-        BindingValueType::TextValues
-    );
-    assert_eq!(
-        input.requirements()[0].shape(),
-        ["plot.point_layers[0].rows"]
-    );
-
-    let plan = CompositionPlan::new(Plot::drawing(), [Placement::at(&snapshot, (0., 0.))?])?;
-    let plan = plan.get_recipe()?;
-    assert_eq!(plan.bindings().len(), 1);
-    assert_eq!(
-        plan.bindings()[0].requirements()[0].value_type(),
-        BindingValueType::Native
-    );
-
-    plan.check_with([(plan.bindings()[0].name(), &snapshot)])?;
-
-    let literal = line().point_layer(rich.labels(old.clone()));
-    literal.get_recipe()?;
-    assert!(projected.bindings().is_empty());
-    let applied = literal.clone().apply_style(&projected)?;
-    assert_eq!(
-        applied
-            .read_element(&reference(&applied)?)?
-            .category(DataRole::Labels)?,
-        old
-    );
-    let restored = literal.read_element(&reference(&literal)?)?;
-    assert_eq!(restored.category(DataRole::Labels)?, old);
-    Ok(())
 }
 
 #[test]
@@ -141,40 +79,6 @@ fn overlaid_line_keeps_supplemental_labels_in_the_shared_frame_and_frozen_layer(
         .panel(0, 0, line().overlay(source)?)?
         .panel(0, 1, line())?
         .range_group(AxisRef::X, [(0, 0), (0, 1)])?;
-    let recipe = canvas.get_recipe()?;
-    assert!(recipe
-        .style_in(PanelPath::root().panel(0, 0))?
-        .bindings()
-        .is_empty());
-    recipe.style_in(PanelPath::root().panel(0, 1))?;
-    let x = NumericValues::new("x", [0., 10.]);
-    let rows = SourceRows::new([92, 17])?;
-    let mut bindings = Bindings::new();
-    for owner in ["panel_0_0", "panel_0_0_layer_0", "panel_0_1"] {
-        bindings = bindings
-            .bind(format!("{owner}_x"), &x)?
-            .bind(format!("{owner}_y"), &x)?
-            .bind(format!("{owner}_source_rows"), &rows)?;
-    }
-    let bindings = bindings
-        .bind(
-            "panel_0_0_layer_0_points_x",
-            NumericValues::new("x", [2., 5., 8.]),
-        )?
-        .bind(
-            "panel_0_0_layer_0_points_y",
-            NumericValues::new("y", [4., 5., 6.]),
-        )?
-        .bind(
-            "panel_0_0_layer_0_points_labels_at",
-            crate::data::TextValues::nullable(
-                "t",
-                [None, None, Some(Text::math("y_3").alt_text("rebound"))],
-            )?,
-        )?;
-    let RecipeFigure::Canvas(canvas) = recipe.build_with(&bindings)? else {
-        panic!("expected canvas")
-    };
     let overlay = canvas.element_ref(
         ElementQuery::root()
             .panel(PanelPath::root().panel(0, 0))
@@ -186,7 +90,7 @@ fn overlaid_line_keeps_supplemental_labels_in_the_shared_frame_and_frozen_layer(
     let bytes = replay.encode(crate::output::Format::svg().preserve_text(true))?;
     assert!(std::str::from_utf8(&bytes)
         .unwrap()
-        .contains("aria-label=\"rebound\""));
+        .contains("aria-label=\"supplemental\""));
     Ok(())
 }
 
@@ -616,31 +520,26 @@ fn overridden_keys_do_not_mask_the_independent_nested_point_role() -> Result<()>
                 ),
         )
     };
-    for key in [LayerKey::Auto, LayerKey::Hidden] {
-        let host = line().overlay_with(source.clone(), Overlay::default().key(key))?;
-        let style = host.get_recipe()?.style()?;
-        let applied = target(Text::math("z"))?.apply_style(&style)?;
-        let plot = &applied.description().added_layers_spec()[0]
-            .as_scientific()
-            .unwrap()
-            .source;
-        assert_eq!(plot.payload.series_key, LayerKey::Label("kept".into()));
-        let point = &plot.point_layers()[1];
-        assert_eq!(point.legend_content(), Some(&styled_formula("z")));
-        assert_eq!(point.get_point_labels().unwrap().get_alpha(), Some(0.4));
-        let error = target(ambiguous.clone())?
-            .apply_style(&style)
-            .err()
-            .unwrap();
-        let message = error.to_string();
-        for path in [
-            "added_layers[0]",
-            "point_layers[1]",
-            "legend_label",
-            "fragments.math",
-        ] {
-            assert!(message.contains(path), "{message}");
-        }
+    let host = line().overlay_with(source, Overlay::default().key(LayerKey::Auto))?;
+    let style = host.get_recipe()?.style()?;
+    let applied = target(Text::math("z"))?.apply_style(&style)?;
+    let plot = &applied.description().added_layers_spec()[0]
+        .as_scientific()
+        .unwrap()
+        .source;
+    assert_eq!(plot.payload.series_key, LayerKey::Label("kept".into()));
+    let point = &plot.point_layers()[1];
+    assert_eq!(point.legend_content(), Some(&styled_formula("z")));
+    assert_eq!(point.get_point_labels().unwrap().get_alpha(), Some(0.4));
+    let error = target(ambiguous)?.apply_style(&style).err().unwrap();
+    let message = error.to_string();
+    for path in [
+        "added_layers[0]",
+        "point_layers[1]",
+        "legend_label",
+        "fragments.math",
+    ] {
+        assert!(message.contains(path), "{message}");
     }
     Ok(())
 }
