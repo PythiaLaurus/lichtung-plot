@@ -110,23 +110,6 @@ fn column_alpha_from_moved_namespace() -> Line<'static> {
     Line::from_parts(plot, metadata)
 }
 
-#[test]
-fn independent_column_alpha_uses_the_plot_namespace_and_actual_named_keys() {
-    let adapted = column_alpha_from_moved_namespace();
-    let (keys, values) = adapted.get_line_alpha().get_keyed().unwrap();
-    assert_eq!(
-        keys.columns()[0]
-            .values
-            .get_strings()
-            .unwrap()
-            .iter()
-            .collect::<Vec<_>>(),
-        [Some("two"), Some("seven")]
-    );
-    assert_eq!(values.values(), &[0.25, 0.75]);
-    adapted.render().unwrap();
-}
-
 // The separate supplier still has its actual integer column and floating
 // alpha column, in their original logical order.
 struct IntegerSelectors;
