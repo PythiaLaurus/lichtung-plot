@@ -1,29 +1,18 @@
 """Installed-wheel consumers of genuine Polars C streams and exact row IDs."""
 
 import gc
+import math
 from pathlib import Path
 import weakref
-import xml.etree.ElementTree as ET
 
 import polars as pl
 import pytest
 
 from lichtung_plot import DataError, scatter
-from lichtung_plot.coordinates import TickGeneration, TickPositions
-
-SVG = "{http://www.w3.org/2000/svg}"
+from lichtung_plot.data import DataRole
 
 
-def svg_text(path: Path) -> str:
-    return "\n".join(
-        "".join(node.itertext())
-        for node in ET.parse(path).getroot().iter(f"{SVG}text")
-    )
-
-
-def test_chunked_slice_snapshot_survives_series_release_and_keeps_aligned_domain(
-    tmp_path: Path,
-):
+def test_chunked_slice_snapshot_survives_series_release_and_keeps_aligned_domain():
     x = pl.concat(
         [
             pl.Series("Exposure", [-7.0, None, float("nan"), -0.0]),
@@ -34,57 +23,29 @@ def test_chunked_slice_snapshot_survives_series_release_and_keeps_aligned_domain
     y = pl.Series("Response", [0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
     assert x.n_chunks() >= 2
     x_ref, y_ref = weakref.ref(x), weakref.ref(y)
-    plot = scatter(x=x, y=y)
+    plot = scatter(x=x, y=y).size(640, 480)
     del x, y
     gc.collect()
     assert x_ref() is None and y_ref() is None
 
+    captured_x = plot.data(DataRole.X)
+    captured_y = plot.data(DataRole.Y)
+    assert captured_x.info.domain == captured_y.info.domain
+    assert captured_x[0] is None and not captured_x.is_valid(0)
+    assert math.isnan(captured_x[1]) and captured_x.is_valid(1)
+    assert math.copysign(1.0, captured_x[2]) == -1.0 and captured_x.is_valid(2)
+    assert math.copysign(1.0, captured_x[3]) == 1.0 and captured_x.is_valid(3)
+    assert captured_x[4] == 2.5
+    assert captured_x[5] is None and not captured_x.is_valid(5)
+    assert list(captured_y) == [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+
     native = scatter(
         x=[None, float("nan"), -0.0, +0.0, 2.5, None],
         y=[0, 1, 2, 3, 4, 5],
-    ).x_label("Exposure").y_label("Response")
-
-    def publish(current, name):
-        metadata = []
-
-        def positions(view):
-            domain = view.domain
-            metadata.append(
-                (
-                    view.axis,
-                    view.owner.plot_kind,
-                    view.owner.canvas_cell,
-                    domain.scale,
-                    domain.origin,
-                    domain.data_limits,
-                    domain.scale_limits,
-                    view.span,
-                )
-            )
-            return TickPositions.data(
-                [0.0, 1.0, 2.5] if view.axis == "x" else [2.0, 3.0, 4.0]
-            )
-
-        current.size(640, 480)
-        current.x_tick_generation(TickGeneration.function(positions))
-        current.y_tick_generation(TickGeneration.function(positions))
-        current.svg(tmp_path / name, preserve_text=True)
-        return metadata
-
-    domains = publish(plot, "slice")
-    native_domains = publish(native, "slice-native-reference")
-    assert domains
-    assert {axis for axis, *_ in domains} == {"x", "y"}
-    # Compare current padded domains, not raw extrema or callback repetition.
-    assert set(domains) == set(native_domains)
-    for axis, _, _, _, _, limits, _, _ in domains:
-        assert limits is not None
-        aligned = (-0.0, +0.0, 2.5) if axis == "x" else (2.0, 3.0, 4.0)
-        assert all(limits[0] <= value <= limits[1] for value in aligned)
-    text = svg_text(tmp_path / "slice.svg")
-    assert "Exposure" in text and "Response" in text
-    # Null-vs-NaN and signed-zero bits are checked privately before the native
-    # Scatter policy intentionally drops missing/NaN coordinate observations.
+    ).x_label("Exposure").y_label("Response").size(640, 480)
+    svg = plot.encode("svg", preserve_text=True)
+    assert svg == native.encode("svg", preserve_text=True)
+    assert b">Exposure</text>" in svg and b">Response</text>" in svg
 
 
 def test_uint64_ids_are_not_rounded_and_uint128_overflow_is_atomic(tmp_path: Path):
