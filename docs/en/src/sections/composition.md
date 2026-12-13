@@ -280,6 +280,40 @@ options. `check` validates the actual scientific inputs without drawing.
 See the shared [recipe contract](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/09_DATA_ADAPTERS.md)
 for the complete grammar.
 
+### Use panel text as a path
+
+This Full recipe draws the outline of the letter B at its position on
+the source page. Change the body in `notes` and rebuild to update the path.
+
+```toml
+recipe_version = "0.5.0"
+[sources.sheet.canvas]
+rows = 1
+columns = 1
+panels = [{row=0, column=0, name="notes", text={title="Key", body="B"}}]
+
+[plot]
+kind = "drawing"
+input.blank = {}
+primary_present = false
+[[plot.added_layers]]
+slot = 0
+elements = [{kind="path", transform="figure_px", path={text_outline={source="sheet", panel="notes", target="text_panel_body"}}}]
+```
+
+`panel` selects the owner on the source page. Here `[0,0]` and `"notes"`
+select the same cell. Use `target="title"` for a plot title and
+`target="text_panel_title"` for the heading of a text panel. For targets
+with arguments, use a table: `target={kind="row_title",row=1}` selects
+the second row on the Canvas itself (omit `panel`).
+On a scientific panel, `target={kind="tick_label",axis="x",index=1}`
+selects the original second tick slot, even on a reversed axis.
+
+The path uses the same frozen text and clipping as `text_metrics`.
+Use `space="local"` inside `text_outline` to place the first pen at the
+origin. The [target table](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/09_DATA_ADAPTERS.md#path-commands)
+also covers facet strips, annotations, legends and channel scales.
+
 ### Reuse the appearance of a formula
 
 To color the exponent in a second title, style the formula in the first

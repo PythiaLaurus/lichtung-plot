@@ -973,49 +973,51 @@ fn decode_arrow(item: &Item) -> Result<ArrowStyle> {
 
 // ── ScaleRef & ScaleGroup (shared between Plot and Canvas recipes) ───────────
 
-pub(crate) fn encode_scale_ref(sref: &ScaleRef) -> Value {
-    let mut t = InlineTable::new();
-    if !sref.panel().is_root() {
-        t.insert("panel", sref.panel().encode());
-    }
-    if sref.slot() != LayerSlot::Primary {
-        t.insert("layer", sref.slot().encode());
-    }
-    t.insert("channel", Value::from(sref.channel().as_str()));
-    if let Some(idx) = sref.component_index() {
-        t.insert("component", idx.encode());
-    }
-    Value::from(t)
-}
-
-pub(crate) fn decode_scale_ref(item: &Item) -> Result<ScaleRef> {
-    let t = table(item, &["panel", "layer", "channel", "component"])?;
-    let panel: PanelPath = field(t, "panel", Some(PanelPath::root()))?;
-    let slot: LayerSlot = field(t, "layer", Some(LayerSlot::Primary))?;
-    let ch = ScaleChannel::parse(str_field(t, "channel")?)?;
-    let mut sref = ScaleRef::at(panel, slot, ch);
-    if let Some(c) = t.get("component") {
-        sref = sref.component(usize::decode(c, None)?);
-    }
-    Ok(sref)
-}
-
-pub(crate) fn scale_ref_schema(ctx: &mut Schema) -> serde_json::Value {
-    serde_json::json!({
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["channel"],
-        "properties": {
-            "panel": ctx.reference::<PanelPath>(),
-            "layer": ctx.reference::<LayerSlot>(),
-            "channel": grammar::choices(&[
-                "color", "point_color", "line_color", "fill_color", "edge_color", "text_color",
-                "size", "point_size", "width", "line_width",
-                "point_alpha", "line_alpha", "fill_alpha"
-            ]),
-            "component": { "type": "integer", "minimum": 0 }
+impl Codec for ScaleRef {
+    fn encode(&self) -> Value {
+        let mut t = InlineTable::new();
+        if !self.panel().is_root() {
+            t.insert("panel", self.panel().encode());
         }
-    })
+        if self.slot() != LayerSlot::Primary {
+            t.insert("layer", self.slot().encode());
+        }
+        t.insert("channel", Value::from(self.channel().as_str()));
+        if let Some(idx) = self.component_index() {
+            t.insert("component", idx.encode());
+        }
+        Value::from(t)
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let t = table(item, &["panel", "layer", "channel", "component"])?;
+        let panel: PanelPath = field(t, "panel", Some(PanelPath::root()))?;
+        let slot: LayerSlot = field(t, "layer", Some(LayerSlot::Primary))?;
+        let ch = ScaleChannel::parse(str_field(t, "channel")?)?;
+        let mut sref = ScaleRef::at(panel, slot, ch);
+        if let Some(c) = t.get("component") {
+            sref = sref.component(usize::decode(c, None)?);
+        }
+        Ok(sref)
+    }
+
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["channel"],
+            "properties": {
+                "panel": ctx.reference::<PanelPath>(),
+                "layer": ctx.reference::<LayerSlot>(),
+                "channel": grammar::choices(&[
+                    "color", "point_color", "line_color", "fill_color", "edge_color", "text_color",
+                    "size", "point_size", "width", "line_width",
+                    "point_alpha", "line_alpha", "fill_alpha"
+                ]),
+                "component": ctx.reference::<usize>()
+            }
+        })
+    }
 }
 
 pub(crate) fn encode_scale_groups(groups: &[ScaleGroup]) -> Value {
@@ -1025,7 +1027,7 @@ pub(crate) fn encode_scale_groups(groups: &[ScaleGroup]) -> Value {
         t.insert("mode", Value::from(g.share.as_str()));
         let mut members = Array::new();
         for m in &g.members {
-            members.push(encode_scale_ref(m));
+            members.push(m.encode());
         }
         t.insert("members", Value::from(members));
         arr.push(Value::from(t));
@@ -1046,7 +1048,7 @@ pub(crate) fn decode_scale_groups(item: &Item) -> Result<Vec<ScaleGroup>> {
             .get("members")
             .ok_or_else(|| invalid("scale_group missing 'members'"))?;
         let members = array_items(members_it)?
-            .map(decode_scale_ref)
+            .map(|member| ScaleRef::decode(member, None))
             .collect::<Result<Vec<_>>>()?;
         out.push(ScaleGroup { share, members });
     }
@@ -1060,7 +1062,7 @@ pub(crate) fn scale_groups_schema(ctx: &mut Schema) -> serde_json::Value {
         "required": ["members"],
         "properties": {
             "mode": grammar::choices(&["full", "domain"]),
-            "members": grammar::array(scale_ref_schema(ctx))
+            "members": grammar::array(ctx.reference::<ScaleRef>())
         }
     }))
 }
@@ -8009,7 +8011,7 @@ pub(crate) fn capture_plot_v04(
     if !p.scale_color_formats.is_empty() {
         let mut pairs: Vec<(String, Value)> = Vec::new();
         for (sref, fmt) in &p.scale_color_formats {
-            let rv = encode_scale_ref(sref);
+            let rv = sref.encode();
             let key = rv.to_string();
             let mut it = InlineTable::new();
             it.insert("scale", rv);
@@ -8258,10 +8260,7 @@ pub(crate) fn read_plot_v04(
             array_items(it)?
                 .map(|row| {
                     let rt = table(row, &["scale", "format"])?;
-                    let sref = decode_scale_ref(
-                        rt.get("scale")
-                            .ok_or_else(|| invalid("scale_color_formats missing scale"))?,
-                    )?;
+                    let sref: ScaleRef = field(rt, "scale", None)?;
                     let fmt = Arc::new(NumericFormat::from_recipe_value(
                         rt.get("format")
                             .ok_or_else(|| invalid("scale_color_formats missing format"))?,
