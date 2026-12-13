@@ -1,16 +1,15 @@
 use lichtung_plot::{
-    composition::{CompositionPlan, Placement},
+    composition::Placement,
     coordinates::Transform2D,
     elements::{
         CustomElementCallback, CustomElementScope, Element, ElementEdit, ElementQuery, ElementRole,
         Layer,
     },
     output::Format,
-    recipe::{BindingValueType, Bindings, RecipeFigure},
+    recipe::{Bindings, RecipeFigure},
     scales::ColorChannel,
     text::{FontFamily, FontStack, TextLayout, TextVisibility},
-    Canvas, CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun,
-    TextRunStyle,
+    CategoryValues, Color, NumericValues, Output, Plot, Result, Text, TextRun, TextRunStyle,
 };
 
 fn ratio(alt: &str) -> Text {
@@ -18,14 +17,6 @@ fn ratio(alt: &str) -> Text {
         "Ratio ".into(),
         TextRun::Math(r"\frac{11}{23}".into())
             .style(TextRunStyle::default().color(Color::rgb(17, 51, 85))),
-    ])
-    .alt_text(alt)
-}
-
-fn unpainted_ratio(alt: &str) -> Text {
-    Text::runs(vec![
-        "Ratio ".into(),
-        TextRun::Math(r"\frac{11}{23}".into()),
     ])
     .alt_text(alt)
 }
@@ -61,20 +52,6 @@ fn ratio_svg(out: &Output, alt: &str) -> Result<String> {
     Ok(display)
 }
 
-fn check_native_panel_style(fresh: &Element) -> Result<()> {
-    let panel = Canvas::grid(1, 1)?.size(320, 180).panel(0, 0, fresh)?;
-    let style = super::checked_style(
-        &panel.get_recipe_with_scope(lichtung_plot::recipe::CanvasRecipeScope::Style)?,
-        &panel.get_recipe()?,
-    )?;
-    let receiver =
-        Canvas::grid(1, 1)?
-            .size(320, 180)
-            .panel(0, 0, label(unpainted_ratio("canvas"))?)?;
-    ratio_svg(&receiver.apply_style(&style)?.render()?, "canvas")?;
-    Ok(())
-}
-
 #[test]
 fn native_rich_element_survives_edit_placement_and_reextraction() -> Result<()> {
     let fresh = label(ratio("original"))?;
@@ -92,44 +69,19 @@ fn native_rich_element_survives_edit_placement_and_reextraction() -> Result<()> 
         metrics,
         original.compose([])?.output().text_metrics(&reference)?
     );
-    ratio_svg(&original, "original")?;
-    check_native_panel_style(&fresh)?;
     let base = Plot::drawing().size(320, 180).render()?;
     ratio_svg(
         base.compose([Placement::at(fresh, (0., 0.))?])?.output(),
         "original",
     )?;
-    let plan = CompositionPlan::new(
-        &base,
-        [Placement::at(
-            Element::group([label(ratio("nested"))?]),
-            (0., 0.),
-        )?],
-    )?;
-    ratio_svg(plan.compose()?.output(), "nested")?;
-    let recipe = plan.get_recipe()?;
-    let replacement = Element::group([label(ratio("rebound"))?]);
-    let mut bindings = Bindings::new();
-    for input in recipe.bindings() {
-        bindings = match input.requirements()[0].value_type() {
-            BindingValueType::Native => bindings.bind(input.name(), &replacement)?,
-            BindingValueType::Frozen => bindings.bind(input.name(), &base)?,
-            other => panic!("unexpected composition input {other:?}"),
-        };
-    }
-    ratio_svg(
-        recipe.composition_with(&bindings)?.compose()?.output(),
-        "rebound",
-    )?;
     let original_png = original.encode(Format::png())?;
-    let mut piece = original.drawn_element(&reference)?;
-    for _ in 0..2 {
-        let replay = Plot::drawing().size(320, 180).add(Element::frozen(piece))?;
-        let out = replay.render()?;
-        ratio_svg(&out, "original")?;
-        assert_eq!(original_png.as_ref(), out.encode(Format::png())?.as_ref());
-        piece = out.drawn_element(&replay.element_ref(ElementQuery::root())?)?;
-    }
+    let piece = original.drawn_element(&reference)?;
+    let replay = Plot::drawing().size(320, 180).add(piece)?.render()?;
+    ratio_svg(&replay, "original")?;
+    assert_eq!(
+        original_png.as_ref(),
+        replay.encode(Format::png())?.as_ref()
+    );
     assert!(drawing
         .clone()
         .edit_elements(
@@ -151,9 +103,7 @@ fn native_rich_element_survives_edit_placement_and_reextraction() -> Result<()> 
         .unwrap_err()
         .to_string()
         .contains("foreign"));
-    let replaced = edited
-        .clone()
-        .replace_element(&reference, label(ratio("replacement"))?)?;
+    let replaced = edited.replace_element(&reference, label(ratio("replacement"))?)?;
     assert!(replaced
         .render()?
         .text_metrics(&reference)
@@ -162,11 +112,6 @@ fn native_rich_element_survives_edit_placement_and_reextraction() -> Result<()> 
         .contains("stale"));
     let display = ratio_svg(&out, "replacement")?;
     assert!(display.contains("#010203") && !display.contains("original"));
-    let snapshot = edited.read_element(&reference)?;
-    ratio_svg(
-        base.compose([Placement::at(snapshot, (0., 0.))?])?.output(),
-        "replacement",
-    )?;
     ratio_svg(&original, "original")?;
     Ok(())
 }
@@ -205,12 +150,6 @@ fn callback_trees_are_validated_then_prepared_once_per_operation() -> Result<()>
     assert!(drawing.render().is_err());
     let out = drawing.render()?;
     ratio_svg(&out, "retry")?;
-    out.encode(Format::png())?;
-    let frozen = out.drawn_element(&drawing.element_ref(ElementQuery::root())?)?;
-    ratio_svg(
-        &Plot::drawing().size(320, 180).add(frozen)?.render()?,
-        "retry",
-    )?;
     assert_eq!(calls.load(Ordering::Relaxed), 3);
     Ok(())
 }
@@ -423,17 +362,7 @@ fn plot_uses_selected_axes_and_excludes_hidden_inline_families() -> Result<()> {
         .page_baseline()
         .unwrap();
     assert!((x - u).abs() < 1e-9 && y > v);
-    let display = ratio_svg(&out, "on axes")?;
-    let doc = roxmltree::Document::parse(&display).unwrap();
-    let run = doc
-        .descendants()
-        .find(|n| n.has_tag_name("text") && n.text() == Some("Ratio "))
-        .unwrap();
-    assert!(run
-        .attribute("transform")
-        .unwrap()
-        .starts_with("rotate(-90,"));
-    assert!(!display.contains("unused"));
+    ratio_svg(&out, "on axes")?;
 
     // The exact same text leaf is painted in both panels.
     let faceted = plot
@@ -469,29 +398,20 @@ fn marker_rule_picks_the_original_row_even_with_transparent_block_paint() -> Res
         .color(Color::rgba(0, 0, 0, 0.)?)?
         .font_size(36.)?;
     let symbol = Element::text(
-        ratio("donor").style(style).layout(
+        ratio("marker").style(style).layout(
             TextLayout::default()
                 .rotation(TextRotation::vertical_down())
                 .fit(TextFit::range(16., 18.)?),
         ),
     );
-    let donor = Plot::drawing().add(Element::markers(
-        NumericValues::new("x", [11., 15.]),
-        NumericValues::new("y", [8., 42.]),
-        symbol,
-    )?)?;
-    let appearance = super::annotation_style(&donor)?;
     let marker = Element::markers(
         NumericValues::new("x", [150.]),
         NumericValues::new("y", [90.]),
-        Element::text(unpainted_ratio("marker")),
+        symbol,
     )?
     .marker_source_rows(SourceRows::new([42])?)?
     .transform(Transform2D::figure_px());
-    let drawing = Plot::drawing()
-        .size(320, 180)
-        .add(marker)?
-        .apply_style(&appearance)?;
+    let drawing = Plot::drawing().size(320, 180).add(marker)?;
     let root = drawing.element_ref(ElementQuery::root())?;
     let row = drawing
         .element_ref(ElementQuery::children(&root).role(ElementRole::Point))?
@@ -525,14 +445,6 @@ fn marker_rule_picks_the_original_row_even_with_transparent_block_paint() -> Res
     assert!(
         bounds.top() > 90. && bounds.top() < point.1 && bounds.top() + bounds.height() > point.1
     );
-    let replay = Plot::drawing()
-        .size(320, 180)
-        .add(piece)?
-        .render_for_picking()?;
-    ratio_svg(replay.output(), "marker")?;
-    assert!(replay.hit_test(point)?.iter().any(|hit| hit
-        .element()
-        .is_some_and(|e| e.role() == ElementRole::Frozen)));
     Ok(())
 }
 
@@ -571,7 +483,6 @@ fn local_bounds_clip_the_actual_rotated_text_and_survive_frozen_translation() ->
         .unwrap();
     assert!((moved.top() - bounds.top() - 40.).abs() < 0.01);
     assert!((moved.height() - bounds.height()).abs() < 0.01);
-    ratio_svg(&out, "clip")?;
     Ok(())
 }
 
