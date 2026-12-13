@@ -304,3 +304,69 @@ fn outgoing_width_uses_the_original_slot_after_facet_and_sort() -> lichtung_plot
     }
     Ok(())
 }
+
+#[test]
+fn custom_dash_phase_and_width_follow_the_actual_connector_including_replay(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{ElementEdit, ElementQuery, ElementRole, LayerSlot},
+        output::Format,
+        style::{DashUnit, LinePattern},
+    };
+    let base = Plot::line_path(
+        NumericValues::new("x", [0.3, 2., 8.]),
+        NumericValues::new("y", [0.43; 3]),
+    )
+    .size(520, 300)
+    .x_limits(0., 10.)
+    .y_limits(0., 1.)
+    .show_markers(false);
+    let root = base.element_ref(LayerSlot::Primary)?;
+    let line = base.element_ref(ElementQuery::children(&root).role(ElementRole::Line))?;
+    for unit in [DashUnit::Px, DashUnit::LineWidth] {
+        let scale = if unit == DashUnit::Px { 1. } else { 3. };
+        let pattern = LinePattern::dashes([14., 12.], 5.)?.dash_unit(unit);
+        let frame = base
+            .clone()
+            .edit_elements(
+                [line.clone()],
+                [
+                    ElementEdit::line_width(3.0002)?,
+                    ElementEdit::line_pattern(Some(pattern)),
+                ],
+            )?
+            .render_for_picking()?;
+        let out = frame.output();
+        let bytes = out.encode(Format::svg())?;
+        let svg = std::str::from_utf8(&bytes).unwrap();
+        let tag = svg
+            .lines()
+            .find(|s| s.starts_with("<polyline ") && s.contains("stroke-width=\"3\""))
+            .unwrap();
+        let (x, y) = points(tag)[0];
+        for (distance, expected) in [(12., false), (23., true)] {
+            assert_eq!(
+                frame
+                    .hit_test((x + scale * distance, y))?
+                    .iter()
+                    .any(|h| h.element().and_then(|e| e.reference()) == Some(&line)),
+                expected,
+                "{tag} at {distance}"
+            );
+        }
+        let frozen = Plot::drawing()
+            .size(520, 300)
+            .add(out.drawn_element(&line)?)?
+            .render()?
+            .encode(Format::svg())?;
+        for stroke in [tag, std::str::from_utf8(&frozen).unwrap()] {
+            assert!(stroke.contains(&format!(
+                "stroke-dasharray=\"{} {}\"",
+                14. * scale,
+                12. * scale
+            )));
+            assert!(stroke.contains(&format!("stroke-dashoffset=\"{}\"", 5. * scale)));
+        }
+    }
+    Ok(())
+}

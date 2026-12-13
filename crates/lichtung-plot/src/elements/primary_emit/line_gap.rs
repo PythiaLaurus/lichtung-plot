@@ -2,12 +2,10 @@
 //! Vertex identity survives changes of paint, coincident visits and
 //! quantization. Only the fractional position is interpolated at paint.
 use super::{
-    line_style_to_canonical, CanonicalLineStyle, CanonicalSvgPaint, CanonicalSvgStroke, FillRule,
-    GeometryKind, LineCap, LineJoin, LinePattern, LineStyle, LocalEditRecord, Path2D, Point2D,
+    CanonicalSvgPaint, CanonicalSvgStroke, LineCap, LineJoin, LocalEditRecord, Path2D,
     PrimaryOverrideBackend,
 };
 use crate::elements::PathCommand;
-use crate::render::primitives::{self, PathKind};
 use crate::{Error, Result};
 use kurbo::{BezPath, Cap, Join, Point, Stroke};
 use std::{collections::HashMap, ops::Range};
@@ -62,38 +60,6 @@ impl LineGaps {
 impl PrimaryOverrideBackend<'_> {
     pub(super) fn connector_gap(&self) -> Option<&Gap> {
         self.line_gaps?.0.get(&self.current_tag()?.connector?)
-    }
-
-    /// Match the unwrapped draw_line backend, including validation,
-    /// rounding *before* Y inversion and the canonical stroke width.
-    pub(super) fn emit_gapped_line(&mut self, points: &[Point2D], style: &LineStyle) -> Result<()> {
-        let canonical = CanonicalLineStyle::new(style)?;
-        if !matches!(canonical.pattern, LinePattern::Solid) {
-            return Err(unsupported());
-        }
-        let pts = primitives::path(points, PathKind::Line, self.ctx.root_size.1, None)?;
-        let path = Path2D::from_points(
-            pts.iter().map(|p| {
-                let p = p.value();
-                (p.x, p.y)
-            }),
-            false,
-        )?;
-        let mut stroke = line_style_to_canonical(style);
-        stroke.width = canonical.width.value();
-        let kind = if points.len() == 2 {
-            GeometryKind::Segment
-        } else {
-            GeometryKind::Line
-        };
-        self.emit_vector_with_wrappers(
-            path,
-            None,
-            FillRule::NonZero,
-            Some(stroke),
-            &LocalEditRecord::default(),
-            kind,
-        )
     }
 }
 

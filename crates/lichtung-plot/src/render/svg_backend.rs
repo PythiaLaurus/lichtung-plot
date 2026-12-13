@@ -2379,12 +2379,16 @@ impl<S: SvgSink> SvgSerializer<S> {
         let stroke = SvgPaint::from(style.color).attributes("stroke");
         let pts_str = PointTokens(points);
         let buf = self.buf();
-        if let Some(dasharray) = style.pattern.svg_dasharray() {
-            let _ = writeln!(
+        if let Some((dasharray, offset)) = style.dash() {
+            let _ = write!(
                 buf,
-                "<polyline points=\"{pts_str}\" fill=\"none\" {stroke} stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-dasharray=\"{dasharray}\"/>",
+                "<polyline points=\"{pts_str}\" fill=\"none\" {stroke} stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-dasharray=\"{dasharray}\"",
                 style.width,
             );
+            if offset != 0. {
+                let _ = write!(buf, " stroke-dashoffset=\"{offset}\"");
+            }
+            let _ = writeln!(buf, "/>");
         } else {
             let _ = writeln!(
                 buf,

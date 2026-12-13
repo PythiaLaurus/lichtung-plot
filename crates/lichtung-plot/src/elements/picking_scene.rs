@@ -2408,11 +2408,9 @@ impl Backend for PickSceneBuilder {
             bez.line_to(Point::new(p.x.value(), p.y.value()));
         }
         let obj_bbox = bez.bounding_box();
-        let dashes = style
-            .pattern
-            .svg_dasharray()
-            .as_deref()
-            .map(parse_svg_dasharray)
+        let (dashes, dashoffset) = style
+            .dash()
+            .map(|(array, offset)| (parse_svg_dasharray(&array), offset))
             .unwrap_or_default();
         let pad = stroke_conservative_pad(w, LineCap::Round, LineJoin::Round, 4.0);
         let owner = self.current_owner();
@@ -2425,7 +2423,7 @@ impl Backend for PickSceneBuilder {
                 stroke: Box::new(CompiledStroke {
                     width: w,
                     dashes,
-                    dashoffset: 0.0,
+                    dashoffset,
                     cap: LineCap::Round,
                     join: LineJoin::Round,
                     miter_limit: 4.0,

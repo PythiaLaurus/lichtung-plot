@@ -1653,8 +1653,7 @@ fn stroke_to_canonical(
     }
 }
 
-fn line_style_to_canonical(style: &LineStyle) -> CanonicalSvgStroke {
-    let w = f64::from(style.width);
+fn line_style_to_canonical(style: &LineStyle, w: f64) -> CanonicalSvgStroke {
     let (dasharray, dashoffset) = match style.pattern.svg_dasharray_for_width(w) {
         Some((arr, off)) => (Some(arr), off),
         None => (None, 0.0),
@@ -2074,7 +2073,9 @@ impl Backend for PrimaryOverrideBackend<'_> {
                         }
                         c
                     }
-                    StyleOverride::Inherited => line_style_to_canonical(style),
+                    StyleOverride::Inherited => {
+                        line_style_to_canonical(style, f64::from(style.width))
+                    }
                     StyleOverride::Disabled => return Ok(()),
                 };
                 if let Some(c) = r.line_color.as_ref().and_then(ColorChannel::fixed_color) {
@@ -2083,7 +2084,19 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 if let Some(w) = r.line_width {
                     st.width = w;
                 }
-                if let Some(pat) = &r.line_pattern {
+                // Resolve relative lengths and phase only at the final width,
+                // including mapped widths retained under a complete stroke.
+                let inherited = match &r.stroke {
+                    StyleOverride::Set(s) => s.get_pattern(),
+                    _ => &style.pattern,
+                };
+                if let Some(pat) = r.line_pattern.as_ref().or_else(|| {
+                    matches!(
+                        inherited.dash_pattern()?.unit(),
+                        crate::style::DashUnit::LineWidth
+                    )
+                    .then_some(inherited)
+                }) {
                     match pat.svg_dasharray_for_width(st.width) {
                         Some((arr, off)) => {
                             st.dasharray = Some(arr);
@@ -2164,26 +2177,56 @@ impl Backend for PrimaryOverrideBackend<'_> {
         } else {
             style
         };
-        if self.connector_gap().is_some() {
-            return self.emit_gapped_line(points, style);
-        }
-        if self.current_tag().is_some_and(|t| !t.is_chrome) {
+        let kind = if points.len() == 2 {
+            GeometryKind::Segment
+        } else {
+            GeometryKind::Line
+        };
+        let gap = self.connector_gap().is_some();
+        let dashed_connector = self.current_tag().is_some_and(|t| t.connector.is_some())
+            && !matches!(style.pattern, LinePattern::Solid);
+        if gap || dashed_connector {
+            // Use the same vertices (rounded before Y inversion) and width
+            // for dash travel in frozen extraction and the native polyline.
+            use crate::render::primitives::{self, PathKind};
+            let canonical = CanonicalLineStyle::new(style)?;
+            let vertices = primitives::path(points, PathKind::Line, self.ctx.root_size.1, None)?;
+            let path = Path2D::from_points(
+                vertices.iter().map(|p| {
+                    let p = p.value();
+                    (p.x, p.y)
+                }),
+                false,
+            )?;
+            let stroke = line_style_to_canonical(style, canonical.width.value());
+            if gap {
+                return self.emit_vector_with_wrappers(
+                    path,
+                    None,
+                    FillRule::NonZero,
+                    Some(stroke),
+                    &LocalEditRecord::default(),
+                    kind,
+                );
+            }
+            self.record_drawn_op(DrawOp::Path(CanonicalVectorPath {
+                svg_d: path.to_kurbo().to_svg(),
+                fill: None,
+                fill_rule: FillRule::NonZero,
+                stroke: Some(stroke),
+            }));
+        } else if self.current_tag().is_some_and(|t| !t.is_chrome) {
             let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
             if let Ok(path) = Path2D::from_points(css_pts, false) {
                 let vp = CanonicalVectorPath {
                     svg_d: path.to_svg_d(),
                     fill: None,
                     fill_rule: FillRule::NonZero,
-                    stroke: Some(line_style_to_canonical(style)),
+                    stroke: Some(line_style_to_canonical(style, f64::from(style.width))),
                 };
                 self.record_drawn_op(DrawOp::Path(vp));
             }
         }
-        let kind = if points.len() == 2 {
-            GeometryKind::Segment
-        } else {
-            GeometryKind::Line
-        };
         self.emit_owned(kind, |b| b.draw_line(points, style))
     }
 

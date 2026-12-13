@@ -248,6 +248,10 @@ pub(crate) struct CanonicalLineStyle {
 }
 
 impl CanonicalLineStyle {
+    pub(crate) fn dash(&self) -> Option<(String, f64)> {
+        self.pattern.svg_dasharray_for_width(self.width.value())
+    }
+
     pub(crate) fn new(style: &LineStyle) -> Result<Self, Error> {
         backend::validate_line_style(style)?;
         Ok(Self {

@@ -8,8 +8,6 @@ pub use paint::{
     RadialPaint, SpreadMode, Stroke, StrokeSpace, StyleOverride, TilePaint, TileSource,
 };
 
-use std::borrow::Cow;
-
 use crate::Result;
 
 /// Named and custom dash patterns used by all stroke roles (`03`).
@@ -85,17 +83,6 @@ impl LinePattern {
         match self {
             Self::Dashes(p) => Some(p.as_ref()),
             _ => None,
-        }
-    }
-
-    /// Return the SVG `stroke-dasharray` string for default 1px/CSS unit callers.
-    pub(crate) fn svg_dasharray(&self) -> Option<Cow<'static, str>> {
-        match self {
-            Self::Solid => None,
-            Self::ShortDash => Some(Cow::Borrowed("3 2")),
-            Self::MediumDash => Some(Cow::Borrowed("4 3")),
-            Self::Dashed => Some(Cow::Borrowed("5 3")),
-            Self::Dashes(p) => Some(Cow::Owned(p.svg_for_width(1.0).0)),
         }
     }
 

@@ -170,6 +170,12 @@ slot after grouping and sorting. Keep that width on every break fragment
 and subdivision of the same connector. Source row IDs identify observations
 but never index the aligned width column.
 
+Resolve custom dash lengths and initial phase together for each scientific
+stroke operation. For `DashUnit::LineWidth` use its effective painted
+width, including canonical width rounding on ordinary polylines. SVG,
+raster, picks and frozen extraction must use the same phase and vertices.
+Named patterns retain their fixed CSS lengths and zero phase.
+
 For a scientific overlay use the host panel's actual `MeasuredScientificDraw`
 and its `SelectedMarkPlan`. The overlay registration supplies that panel's
 filtered groups for font admission; the selected marks supply the retained
