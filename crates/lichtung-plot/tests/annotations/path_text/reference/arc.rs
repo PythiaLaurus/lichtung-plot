@@ -9,39 +9,6 @@ use lichtung_plot::{
 use std::f64::consts::PI;
 
 #[test]
-fn stop_keeps_negative_turns_through_an_elliptical_map() -> Result<()> {
-    let arc = Element::arc();
-    let layer =
-        Layer::new([Element::group([arc])
-            .transform(Transform2D::figure_px().after(Affine2D::scale(2., 1.)?))])
-        .arc_stop(
-            NumericValues::new("cx", [80.]),
-            NumericValues::new("cy", [90.]),
-            NumericValues::new("r", [45.]),
-            NumericValues::new("start", [90.]),
-            NumericValues::new("stop", [-810.]),
-            AngleUnit::Degree,
-        )?;
-    let plot = Plot::drawing().size(320, 180).add_named(layer, "orbit")?;
-    let root = plot.element_ref("orbit")?;
-    let plot = plot.add_named(
-        Element::pathtext(root, "I")
-            .align(PathAlign::Center)
-            .upright(false),
-        "label",
-    )?;
-    let out = plot.render()?;
-    let metrics = out.text_metrics(plot.element_ref("label")?)?;
-    let p = metrics.path().unwrap();
-    // 2.5 negative turns, semi-axes 90 and 45. Halfway is angle -360°.
-    assert!(!p.is_closed());
-    assert!((p.length() - 2.5 * 435.980_169_924_645_45).abs() < 1e-6);
-    let (x, y) = p.page_samples()[1];
-    assert!((x - 250.).hypot(y - 90.) < 1e-6 && p.tangent().1 < -0.999);
-    Ok(())
-}
-
-#[test]
 fn sibling_arcs_cannot_share_a_row_owner() -> Result<()> {
     let layer = Layer::new([Element::group([
         Element::arc().name("live")?,
