@@ -7,7 +7,7 @@ use crate::errors::OperationPhase;
 use crate::font::canonical::PreparedFontEnvironment;
 use crate::layout::{
     fit, kernel,
-    text::{inline::Prose, PhysicalTextAlignment, ResolvedTextContent},
+    text::{inline::Prose, PhysicalTextAlignment, ResolvedTextContent, ResolvedTextPlan},
     Rect,
 };
 use crate::operation::{self, OperationOptions};
@@ -453,6 +453,18 @@ impl Text {
         bounds: Option<TextBounds>,
         options: &OperationOptions,
     ) -> Result<TextMetrics> {
+        self.with_local_plan(role, bounds, options, |plan, _| {
+            TextMetrics::from_content(plan)
+        })
+    }
+
+    pub(super) fn with_local_plan<T>(
+        &self,
+        role: Option<&TextTheme>,
+        bounds: Option<TextBounds>,
+        options: &OperationOptions,
+        read: impl FnOnce(&ResolvedTextPlan, &TextService) -> Result<T>,
+    ) -> Result<T> {
         operation::run(options, || {
             let theme = Theme::publication().resolve()?;
             let role = role.unwrap_or_else(|| theme.typography.get_composition().get_body());
@@ -486,7 +498,7 @@ impl Text {
                 &fit::ROOT_SCOPE,
             ))
             .map_err(fit::PlanError::into_error)?;
-            let result = TextMetrics::from_content(&plan)?;
+            let result = read(&plan, &service)?;
             operation::checkpoint()?;
             Ok(result)
         })
