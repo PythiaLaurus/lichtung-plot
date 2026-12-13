@@ -9,6 +9,7 @@
 
 mod path_text;
 mod polyline;
+pub(crate) use polyline::Partitions as NativePartitions;
 mod text;
 
 use std::sync::Arc;
@@ -256,10 +257,17 @@ impl AuthoredElementsSnapshot {
             placement,
             declaring_panel,
         };
+        let fallback;
+        let partitions = if let Some(ctx) = host_context {
+            &ctx.registered.native_lines
+        } else {
+            fallback = NativePartitions::prepare(source, facet_cell)?;
+            &fallback
+        };
         let mut lines = PanelLines {
             panel: active_panel,
             primary: primary_line,
-            native: polyline::Sources::new(source),
+            native: polyline::Sources::new(partitions),
             installed: std::collections::HashMap::new(),
         };
         let measure = |slot, sci: &crate::builder::ScientificLayer| -> Result<_> {
@@ -1310,7 +1318,7 @@ fn collect_authored_layer_text_requirements(
     }
     let has_projection = frame.is_none_or(|f| f.projection.is_some());
     let base_tf = layer_base_transform(layer, has_projection);
-    let row_mask = build_split_mask(layer, census.facet_cell);
+    let row_mask = layer.row_mask(census.facet_cell);
     let mut custom_ordinal = 0_usize;
     for element in &layer.elements {
         collect_element_text_requirements(
@@ -1358,12 +1366,8 @@ fn collect_element_text_requirements(
             if let (true, Some(layer), Some(host)) =
                 (guide.repeat_groups, layer, census.registration)
             {
-                let Some(line) = path_text::prepared_line(host, el) else {
-                    // A filtered-out carrier is diagnosed on the targeted panel.
-                    return Ok(());
-                };
                 let mut base = false;
-                for key in line.group_keys() {
+                let mut admit = |key: &crate::data::GroupKey| -> Result<()> {
                     crate::operation::check()?;
                     if let Some(edited) = path_text::edited_group(
                         host.source,
@@ -1379,6 +1383,18 @@ fn collect_element_text_requirements(
                     } else if !base {
                         census.push_element(text)?;
                         base = true;
+                    }
+                    Ok(())
+                };
+                if let Some(keys) =
+                    label_ops::dependency(el).and_then(|r| host.native_lines.keys(r.instance()))
+                {
+                    for key in keys {
+                        admit(key)?;
+                    }
+                } else if let Some(line) = path_text::prepared_line(host, el) {
+                    for key in line.group_keys() {
+                        admit(key)?;
                     }
                 }
             } else {
@@ -2198,7 +2214,7 @@ fn emit_authored_layer_captured(
         .iter()
         .filter_map(|op| crate::elements::drawn::clip_op_rect(op, root_h))
         .collect();
-    let row_mask = build_split_mask(layer, facet_cell);
+    let row_mask = layer.row_mask(facet_cell);
     let mut custom_ordinal = 0_usize;
     let mut drawn_entries = Vec::new();
     for (el_idx, element) in layer.elements.iter().enumerate() {
@@ -3124,7 +3140,7 @@ fn emit_authored_layer(
 ) -> Result<()> {
     let base_tf = layer_base_transform(layer, frame.projection.is_some());
     let clipped = push_clip(&layer.clip, &base_tf, frame, panel_clip, ops);
-    let row_mask = build_split_mask(layer, facet_cell);
+    let row_mask = layer.row_mask(facet_cell);
     let mut custom_ordinal = 0_usize;
     for element in &layer.elements {
         emit_element(
@@ -3161,31 +3177,6 @@ fn emit_authored_layer(
         ops.push(DrawOp::EndClip);
     }
     Ok(())
-}
-
-fn build_split_mask(
-    layer: &AuthoredLayer,
-    facet_cell: Option<&crate::layout::FacetCell>,
-) -> Option<Vec<bool>> {
-    let active = facet_cell?;
-    if let (Some(row_col), Some(col_col)) = (&layer.split, &layer.split_col) {
-        let (rk, ck) = active.get_grid()?;
-        let rkv = row_col.key_values();
-        let ckv = col_col.key_values();
-        let mask = (0..rkv.len().min(ckv.len()))
-            .map(|i| {
-                rkv.key_at(i).is_some_and(|r| r == *rk) && ckv.key_at(i).is_some_and(|c| c == *ck)
-            })
-            .collect();
-        return Some(mask);
-    }
-    let split = layer.split.as_ref()?;
-    let active_single = active.get_single()?;
-    let kv = split.key_values();
-    let mask = (0..kv.len())
-        .map(|i| kv.key_at(i).is_some_and(|k| k == *active_single))
-        .collect();
-    Some(mask)
 }
 
 /// Prepared vector geometry item before pass-major `PathEffect` expansion.
@@ -5889,7 +5880,7 @@ fn build_custom_context(
 struct PanelLines<'a> {
     panel: &'a crate::layout::PanelPath,
     primary: Option<&'a crate::plots::line::LinePayload>,
-    native: polyline::Sources,
+    native: polyline::Sources<'a>,
     installed: std::collections::HashMap<usize, Option<Arc<MeasuredScientificDraw>>>,
 }
 

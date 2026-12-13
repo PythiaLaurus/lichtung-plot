@@ -82,6 +82,19 @@ impl OverlayBatch {
                     if panel.is_some() {
                         layer.facet_target = None;
                     }
+                    if let Some(cell) = &options.source_view {
+                        if layer.split.is_some()
+                            && authored_declarations(&layer.elements)
+                                .any(crate::elements::ops::polyline::leaf)
+                        {
+                            let mask = layer.row_mask(Some(cell)).ok_or_else(|| Error::Data(
+                                "overlay: native polyline split does not match the selected source facet".into(),
+                            ))?;
+                            layer.overlay_row_mask = Some(mask.into());
+                            layer.split = None;
+                            layer.split_col = None;
+                        }
+                    }
                     layer.refresh_identity(|old, new| {
                         authored.insert(old, new);
                     });

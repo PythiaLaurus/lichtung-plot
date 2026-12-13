@@ -273,6 +273,7 @@ impl Scope {
 }
 
 pub(crate) struct PlotRegistration<'src> {
+    pub(crate) native_lines: super::elements_draw::NativePartitions,
     pub(crate) source: &'src PlotDescription,
     pub(crate) scope: Scope,
     pub(crate) row_source: crate::data::source::RowSourceContext<'src>,
@@ -676,6 +677,10 @@ impl<'src> PlotRegistryBuilder<'src> {
                 .family
                 .ok_or_else(|| Error::Render("prepared family is missing".into()))?;
             Ok(PlotRegistration {
+                native_lines: super::elements_draw::NativePartitions::prepare(
+                    panel.source,
+                    panel.scope.numeric_owner.original_facet.as_ref(),
+                )?,
                 source: panel.source,
                 scope: panel.scope,
                 row_source: panel.row_source,

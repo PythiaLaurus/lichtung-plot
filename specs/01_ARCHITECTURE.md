@@ -200,9 +200,12 @@ primary scientific layer while enabling direct authored layers and editing.
   resolve the host placement, added slot, installation identity and Line
   child together. Installing the same source twice gives distinct carriers.
   Native polylines and scientific lines both have role `Line`; the owning
-  declaration determines which geometry to use. Within one panel measurement,
-  share a referenced native polyline's source commands by leaf birth across
-  ink and all its labels, whichever comes first.
+  declaration determines which geometry to use. Register each referenced
+  native polyline's ordered groups of retained slots once per panel and
+  leaf birth. Font admission and hidden text use those original keys.
+  Within a measurement, resolve the vertices once in the effective frame
+  and share the source commands across ink and all labels, whichever
+  comes first. Index keyed routes without scanning the rows per label.
 - A group selection on a primary or installed line addresses the complete
   original key in its connection fields. Recheck membership on the current binding.
   Changing row IDs preserves a stable key. Changing a connection field or

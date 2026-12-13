@@ -210,6 +210,13 @@ groups. A mixed layer keeps its ordinary row domain: a composite row key
 cannot select or edit a line, nor can a line key select a composite row.
 Retire layer group edits when structural changes switch between domains.
 
+Apply `split` or both original `split_grid` keys before grouping. An
+excluded slot contributes no vertex or interruption. A retained missing
+coordinate interrupts only its own route. Consume the native layer's
+split when installing a selected source facet: keep the original slot
+mask for bounds, mappings, ink and labels across subsequent placements.
+Do not compact rows or match the old split against destination facet keys.
+
 On the label side, descend through ordinary visual groups in sibling order.
 Prepare a referenced scientific installation once even if a nested label
 precedes it. Use the carrier's panel geometry once; the label's ancestors

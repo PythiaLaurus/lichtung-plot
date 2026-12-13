@@ -50,7 +50,7 @@ pub(crate) fn label(layer: &AuthoredLayer) -> Option<&Element> {
 }
 
 fn repeat_error() -> Error {
-    Error::Data("pathtext repeat_groups requires an unselected scientific Line or LinePath with original connection groups".into())
+    Error::Data("pathtext repeat_groups requires an unselected native polyline or scientific Line or LinePath with original connection groups".into())
 }
 
 pub(crate) fn resolve_guide<'a>(
@@ -60,11 +60,16 @@ pub(crate) fn resolve_guide<'a>(
     repeat: bool,
 ) -> Result<Carrier<'a>> {
     let carrier = resolve(desc, scope, reference)?;
-    if repeat
-        && !matches!(carrier, Carrier::Line { source, group: None, .. }
-            if source.line_group_domain().is_some())
-    {
-        return Err(repeat_error());
+    if repeat {
+        let grouped = match &carrier {
+            Carrier::Native(path) => path.group.is_none() && path.domain().is_some(),
+            Carrier::Line { source, group, .. } => {
+                group.is_none() && source.line_group_domain().is_some()
+            }
+        };
+        if !grouped {
+            return Err(repeat_error());
+        }
     }
     Ok(carrier)
 }
@@ -155,6 +160,32 @@ pub(crate) fn line_source<'a>(
     }
 }
 
+pub(crate) fn native_line<'a>(
+    host: &'a PlotDescription,
+    label: &Element,
+) -> Option<NativePath<'a>> {
+    let r = dependency(label)?;
+    let LayerSlot::Added(slot) = r.layer_slot() else {
+        return None;
+    };
+    let layer = host
+        .added_layers_spec()
+        .iter()
+        .find(|entry| entry.slot == slot)?
+        .as_authored()?;
+    let path = NativePath::by_id(layer, r.instance()).ok()?;
+    (super::polyline::leaf(path.leaf) && r.parent_id() == Some(path.parent())).then_some(path)
+}
+
+pub(crate) fn label_domain(
+    host: &PlotDescription,
+    label: &Element,
+) -> Option<std::sync::Arc<crate::data::group_key::LineGroupDomain>> {
+    line_source(host, label)
+        .and_then(PlotDescription::line_group_domain)
+        .or_else(|| native_line(host, label)?.domain())
+}
+
 pub(super) fn contains_dependency(el: &Element) -> bool {
     match &el.kind {
         ElementKind::Group { children } => children.iter().any(contains_dependency),
@@ -214,6 +245,7 @@ pub(crate) enum Carrier<'a> {
 pub(crate) struct NativePath<'a> {
     pub layer: &'a AuthoredLayer,
     pub leaf: &'a Element,
+    pub group: Option<&'a GroupKey>,
     indices: Vec<usize>,
 }
 
@@ -233,11 +265,6 @@ impl<'a> NativePath<'a> {
         match &leaf.kind {
             ElementKind::Path { .. } => {}
             ElementKind::Line { x, y } => {
-                if layer.group.is_some() || layer.hue.is_some() {
-                    return Err(Error::Data(
-                        "pathtext requires a native polyline without group or hue bindings".into(),
-                    ));
-                }
                 if (x.is_none() || y.is_none()) && (layer.x.is_none() || layer.y.is_none()) {
                     return Err(Error::Data(
                         "pathtext Element::line requires both x and y columns on its layer".into(),
@@ -248,7 +275,9 @@ impl<'a> NativePath<'a> {
                 "pathtext carrier must be a native Element::path, Element::line_xy or Element::line leaf".into(),
             )),
         }
-        if layer.split.is_some() || layer.split_col.is_some() || leaf.viewport.is_some() {
+        if (!super::polyline::leaf(leaf) && (layer.split.is_some() || layer.split_col.is_some()))
+            || leaf.viewport.is_some()
+        {
             return Err(Error::Data(
                 "pathtext carrier with splitting or a leaf viewport is unsupported".into(),
             ));
@@ -256,8 +285,17 @@ impl<'a> NativePath<'a> {
         Ok(Self {
             layer,
             leaf,
+            group: None,
             indices,
         })
+    }
+
+    fn domain(&self) -> Option<std::sync::Arc<crate::data::group_key::LineGroupDomain>> {
+        if super::polyline::leaf(self.leaf) {
+            super::polyline::domain(self.layer)
+        } else {
+            None
+        }
     }
 
     fn parent(&self) -> &'a InstanceId {
@@ -357,9 +395,6 @@ pub(crate) fn resolve<'a>(
         return Ok(Carrier::Line { source, id, group });
     }
     let (index, path) = match target {
-        _ if reference.selection().is_some() => return Err(Error::Data(
-            "pathtext group selection requires a scientific Line or LinePath; other member selections are unsupported".into(),
-        )),
         ResolvedTarget::AuthoredRoot { vec_index, .. } => (vec_index, None),
         ResolvedTarget::AuthoredElement {
             vec_index, path, ..
@@ -372,12 +407,25 @@ pub(crate) fn resolve<'a>(
     let layer = desc.payload.added_layers[index]
         .as_authored()
         .expect("resolved authored layer");
-    let native = if let Some(path) = path {
+    let mut native = if let Some(path) = path {
         NativePath::new(layer, path)?
     } else {
         let leaf = unique_candidate(&layer.elements)?;
         NativePath::by_id(layer, &leaf.id)?
     };
+    if let Some(selection) = reference.selection() {
+        let ElementSelection::Group(key) = selection else {
+            return Err(Error::Data(
+                "native pathtext carriers accept only original connection groups".into(),
+            ));
+        };
+        if native.domain().is_none()
+            || (reference.role() == ElementRole::Layer && !super::polyline::shared(layer))
+        {
+            return Err(Error::Data("pathtext requires a grouped native polyline; select the line leaf for a mixed domain".into()));
+        }
+        native.group = Some(key);
+    }
     Ok(Carrier::Native(native))
 }
 
@@ -397,14 +445,36 @@ fn bind(
         let carrier = resolve_guide(desc, source, reference, guide.repeat_groups)
             .map_err(|e| e.with_prefix(&format!("pathtext {:?}", text.as_str())))?;
         let (parent, id, role, revision, domain, group) = match carrier {
-            Carrier::Native(path) => (
-                path.parent(),
-                &path.leaf.id,
-                path.leaf.role(),
-                path.layer.id.clone(),
-                None,
-                None,
-            ),
+            Carrier::Native(path) => {
+                if let Some(key) = path.group {
+                    super::validate_group_key(
+                        &super::polyline::groups(path.layer, Some(path.leaf)).1,
+                        key,
+                    )
+                    .map_err(|e| e.with_prefix(&format!("pathtext {:?} carrier", text.as_str())))?;
+                } else if let Some(mask) = &path.layer.overlay_row_mask {
+                    if super::polyline::leaf(path.leaf) {
+                        let column = super::polyline::column(path.layer);
+                        let rows = super::polyline::rows(path.layer, path.leaf);
+                        if !(0..rows.min(mask.len()))
+                            .any(|i| mask[i] && column.is_none_or(|c| c.key_at(i).is_some()))
+                        {
+                            return Err(Error::Data(format!(
+                                "pathtext {:?}: the source view removes all native polyline routes on {:?}",
+                                text.as_str(), reference.layer_slot()
+                            ).into()));
+                        }
+                    }
+                }
+                (
+                    path.parent(),
+                    &path.leaf.id,
+                    path.leaf.role(),
+                    path.layer.id.clone(),
+                    path.domain(),
+                    path.group,
+                )
+            }
             Carrier::Line { source, id, group } => {
                 let parent = match reference.layer_slot() {
                     LayerSlot::Primary => target.placement,

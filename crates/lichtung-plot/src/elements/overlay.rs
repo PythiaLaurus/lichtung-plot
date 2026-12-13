@@ -1389,14 +1389,9 @@ pub(crate) fn independent_secondary_auto_bounds(
         if !use_axis {
             continue;
         }
-        let row_mask = if filter_by_facet {
-            facet_cell
-                .and_then(|cell| split_mask_for_cols(content.split(), content.split_col(), cell))
-        } else {
-            None
-        };
         match content {
             AddedLayerContent::Authored(layer) => {
+                let row_mask = layer.row_mask(if filter_by_facet { facet_cell } else { None });
                 layer.axis_numeric_bounds_for_axis(
                     horizontal,
                     Some(&target),

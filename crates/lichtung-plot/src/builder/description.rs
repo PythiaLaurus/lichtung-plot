@@ -231,20 +231,6 @@ impl AddedLayerContent {
         }
     }
 
-    pub(crate) fn split(&self) -> Option<&CategoryValues> {
-        match self {
-            Self::Authored(a) => a.split.as_ref(),
-            Self::Scientific(s) => s.split.as_ref(),
-        }
-    }
-
-    pub(crate) fn split_col(&self) -> Option<&CategoryValues> {
-        match self {
-            Self::Authored(a) => a.split_col.as_ref(),
-            Self::Scientific(s) => s.split_col.as_ref(),
-        }
-    }
-
     pub(crate) fn domain_use(&self) -> crate::elements::DomainUse {
         match self {
             Self::Authored(a) => a.domain_use,

@@ -581,9 +581,10 @@ of source contour zero. Ordinary clipping preserves full travel;
 `visible_only(true)` selects panel-clipped runs before measurement.
 
 `PathText::repeat_groups(true)` sets `PathTextGuide.repeat_groups` (default
-false). Accept only an unselected primary or installed Line or LinePath
-with an original connection group domain. A point-paint hue alone on Neutral LinePath is
-insufficient. Reject explicit or native paths and single-key selection.
+false). Accept an unselected native polyline or primary or installed Line
+or LinePath with an original connection group domain. A point-paint hue
+alone on Neutral LinePath is insufficient. Reject explicit paths,
+`Element::path` and single-key selection.
 Keep one declaration and one dependency. In each targeted panel, walk
 the actual route ranges in paint order, sharing the shaped line across
 unchanged members. Never prepare or project the science again. Apply line
@@ -591,14 +592,22 @@ edits, part selection, travel and alignment independently within each route.
 Absent groups produce no placement. A present route without a usable segment
 or selected part fails with its panel, original group and part.
 
-For a native polyline, accept one unkeyed route. Use the inline vertices
-of `Element::line_xy`; for `Element::line()` require both x and y columns
-on the owning layer. Reject group or hue
-bindings even when only one key occurs, split layers, member selections
-and `repeat_groups`. A missing pair starts a new source contour at the
-next valid vertex. Domain and break cuts can produce several parts of
-one contour. Measure on the projected source segments, never on the
-flattened ink or chords between projected vertices.
+For a native polyline use the inline vertices of `Element::line_xy`; for
+`Element::line()` require both x and y columns on the owning layer.
+Use the [actual retained routes](02_RENDERING_CONTRACT.md#paths-layers-and-specialized-inputs)
+in each panel, including split and grid-split layers. Select the original
+group key, or hue key only in the absence of a group column. A mixed
+layer with a different row domain requires the actual line leaf for
+group selection. Without a selection or repetition require exactly one
+route, even if another route is hidden or has no usable segment.
+A missing key in a bound column never supplies a label. Repetition
+visits keyed routes only. An absent selected key is an error.
+
+Within each route a missing pair starts a new source contour at the next
+valid vertex. Restart `part` and source contour numbering for each key.
+Domain and break cuts can produce several parts of one contour. Measure
+on the projected source segments, never on the flattened ink or chords
+between projected vertices.
 
 For either native carrier use the referenced declaration's source commands,
 effective layer and element transforms, axis bindings and local edits in
@@ -613,7 +622,7 @@ Drawing order and carrier ink visibility do not determine the geometry.
 The label owns its text, station, normal offset, clip, metrics, pick target
 and frozen output. Reject a second placement or axis binding on the label.
 Reject other labels, other scientific roles or families, row and positional
-member carriers, marker prototypes, leaf viewports, split native paths,
+member carriers, marker prototypes, leaf viewports, split `Element::path` layers,
 and ambiguous layers. A targeted native path and its dependent layer
 must have the same target.
 

@@ -398,12 +398,8 @@ impl<'a> HiddenCapture<'a> {
                 unreachable!()
             };
             let ctx = self.scales;
-            for route in super::path_text::repeated_line(guide, ctx)?
-                .payload
-                .routes()
-            {
+            super::path_text::visit_keys(guide, ctx, |key| {
                 crate::operation::check()?;
-                let key = route.key.expect("repeated connection group");
                 let edited = super::path_text::edited_group(
                     ctx.source,
                     &ctx.members,
@@ -425,7 +421,8 @@ impl<'a> HiddenCapture<'a> {
                     id: None,
                     size: text.appearance(role).theme.get_font_size(),
                 });
-            }
+                Ok(())
+            })?;
         } else if matches!(element.kind, ElementKind::Text { .. }) && is_text_template(text) {
             if let (Some(column), Some(x), Some(y)) =
                 (&self.layer.text, &self.layer.x, &self.layer.y)
@@ -467,7 +464,7 @@ pub(super) fn hidden_layer(
     cell: Option<&crate::layout::FacetCell>,
     theme: &crate::theme::ResolvedTheme,
 ) -> Result<Vec<DrawnEntry>> {
-    let mask = super::build_split_mask(layer, cell);
+    let mask = layer.row_mask(cell);
     let capture = HiddenCapture::new(layer, slot, context, height, mask.as_deref(), theme, scales);
     let mut entries = Vec::new();
     for (i, element) in layer.elements.iter().enumerate() {

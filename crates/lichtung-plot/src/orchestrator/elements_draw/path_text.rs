@@ -40,6 +40,7 @@ impl GuidePath<'_> {
 pub(super) struct ResolvedGuide<'a> {
     guide: &'a PathTextGuide,
     geometry: GuidePath<'a>,
+    group: Option<&'a GroupKey>,
     transform: Transform2D,
 }
 
@@ -151,6 +152,41 @@ fn selected_line<'a>(
     })
 }
 
+fn native_transform(
+    native: &path_text::NativePath<'_>,
+    context: &AuthoredLayerScaleContext<'_>,
+    frame: &mut FrameContext<'_>,
+    theme: &super::ResolvedTheme,
+) -> Result<Transform2D> {
+    let source = context.source;
+    let overrides = &source.payload.element_overrides;
+    let patched;
+    let layer = if overrides.is_empty() {
+        native.layer
+    } else {
+        (patched, _) = super::apply_authored_layer_overrides(
+            native.layer,
+            overrides,
+            context.members.occurrence.as_ref(),
+            theme,
+        );
+        &patched
+    };
+    let fitted = super::fit_layer_viewport(source, layer, frame)?;
+    let layer = fitted.as_ref().map_or(layer, |(fitted, _)| fitted);
+    let mut tf = super::layer_base_transform(layer, frame.projection.is_some());
+    let mut local = false;
+    for el in native.chain(layer) {
+        tf = super::effective_element_transform(el, &tf, local)?;
+        if matches!(el.kind, crate::elements::ElementKind::Group { .. }) {
+            *frame =
+                super::group_child_frame(el, &super::frame_with_secondary_temporal(frame, &tf));
+            local |= el.at.is_some();
+        }
+    }
+    Ok(tf)
+}
+
 fn resolve<'a>(
     guide: &'a PathTextGuide,
     inherited: &Transform2D,
@@ -158,6 +194,7 @@ fn resolve<'a>(
     frame: &mut FrameContext<'_>,
     theme: &super::ResolvedTheme,
 ) -> Result<ResolvedGuide<'a>> {
+    let mut selected = None;
     let (path, transform) = match &guide.carrier {
         PathTextCarrier::Path(path) => (GuidePath::Source(path), inherited.clone()),
         PathTextCarrier::Element(reference) => {
@@ -177,42 +214,24 @@ fn resolve<'a>(
                     return Ok(ResolvedGuide {
                         guide,
                         geometry: GuidePath::ProjectedLine(path),
+                        group: None,
                         transform: Transform2D::figure_px(),
                     });
                 }
             };
-            let overrides = &source.payload.element_overrides;
-            let patched;
-            let layer = if overrides.is_empty() {
-                native.layer
-            } else {
-                (patched, _) = super::apply_authored_layer_overrides(
-                    native.layer,
-                    overrides,
-                    context.members.occurrence.as_ref(),
-                    theme,
-                );
-                &patched
-            };
-            let fitted = super::fit_layer_viewport(source, layer, frame)?;
-            let layer = fitted.as_ref().map_or(layer, |(fitted, _)| fitted);
-            let mut tf = super::layer_base_transform(layer, frame.projection.is_some());
-            let mut local = false;
-            for el in native.chain(layer) {
-                tf = super::effective_element_transform(el, &tf, local)?;
-                if matches!(el.kind, crate::elements::ElementKind::Group { .. }) {
-                    *frame = super::group_child_frame(
-                        el,
-                        &super::frame_with_secondary_temporal(frame, &tf),
-                    );
-                    local |= el.at.is_some();
-                }
-            }
+            let tf = native_transform(&native, context, frame, theme)?;
             let path = if let Some(path) = native.leaf.get_path() {
                 path
             } else {
                 let frame = super::frame_with_secondary_temporal(frame, &tf);
-                context.lines.native.path(native.leaf, layer, &frame)?
+                let routes = context
+                    .lines
+                    .native
+                    .routes(native.leaf, native.layer, &frame)?;
+                let (key, path) =
+                    routes.select(native.group, reference.layer_slot(), context.lines.panel)?;
+                selected = key;
+                path
             };
             (GuidePath::Source(path), tf)
         }
@@ -220,6 +239,7 @@ fn resolve<'a>(
     Ok(ResolvedGuide {
         guide,
         geometry: path,
+        group: selected,
         transform,
     })
 }
@@ -286,21 +306,53 @@ pub(super) fn edited_group(
     Some(edited)
 }
 
-pub(super) fn repeated_line<'a>(
+fn repeated_carrier<'a>(
     guide: &'a PathTextGuide,
     context: &AuthoredLayerScaleContext<'a>,
-) -> Result<SelectedLine<'a>> {
+) -> Result<(LayerSlot, Carrier<'a>)> {
     let PathTextCarrier::Element(reference) = &guide.carrier else {
         return Err(Error::Data(
-            "pathtext repeat_groups requires a scientific line reference".into(),
+            "pathtext repeat_groups requires a line reference".into(),
         ));
     };
-    let Carrier::Line { source, .. } =
-        path_text::resolve_guide(context.source, context.owner, reference, true)?
-    else {
-        unreachable!("repeat_groups requires a scientific line")
-    };
-    selected_line(context, reference.layer_slot(), source)
+    Ok((
+        reference.layer_slot(),
+        path_text::resolve_guide(context.source, context.owner, reference, true)?,
+    ))
+}
+
+/// Hidden ancestors still own one text occurrence per retained original key.
+/// No coordinate projection or font admission is needed for this lookup.
+pub(super) fn visit_keys(
+    guide: &PathTextGuide,
+    ctx: &AuthoredLayerScaleContext<'_>,
+    mut visit: impl FnMut(&GroupKey) -> Result<()>,
+) -> Result<()> {
+    let (slot, carrier) = repeated_carrier(guide, ctx)?;
+    match carrier {
+        Carrier::Line { source, .. } => {
+            for route in selected_line(ctx, slot, source)?.payload.routes() {
+                visit(route.key.expect("repeated scientific group"))?;
+            }
+        }
+        Carrier::Native(native) => {
+            let keys = ctx
+                .lines
+                .native
+                .partitions
+                .keys(&native.leaf.id)
+                .ok_or_else(|| Error::Render("missing native polyline partition".into()))?;
+            for key in keys {
+                visit(key)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+enum Operand<'a> {
+    Native(&'a super::polyline::Route),
+    Scientific(&'a SelectedLine<'a>, LineRoute<'a>),
 }
 
 #[expect(
@@ -326,7 +378,14 @@ pub(super) fn emit(
         let placed = shape(el, original, request, scope)?
             .as_ref()
             .map(|plan| place(plan, &resolved, &frame))
-            .transpose()?;
+            .transpose()
+            .map_err(|err| match (resolved.group, scales) {
+                (Some(key), Some(ctx)) => err.with_prefix(&format!(
+                    "native polyline group {key:?} in panel {:?}",
+                    ctx.lines.panel
+                )),
+                _ => err,
+            })?;
         return append(
             None,
             placed,
@@ -341,29 +400,36 @@ pub(super) fn emit(
             "pathtext repeat_groups requires its owning Plot".into(),
         ));
     };
-    let line = repeated_line(guide, ctx)?;
+    let (slot, carrier) = repeated_carrier(guide, ctx)?;
     let panel = ctx.lines.panel;
+    let mut frame = *frame;
+    let tf = match &carrier {
+        Carrier::Native(native) => native_transform(native, ctx, &mut frame, request.theme)?,
+        Carrier::Line { .. } => Transform2D::figure_px(),
+    };
+    let frame = super::frame_with_secondary_temporal(&frame, &tf);
     let mut shared = None;
-    for route in line.payload.routes() {
+    let mut emit_group = |key: &GroupKey, route: Operand<'_>| -> Result<()> {
         crate::operation::check()?;
-        let key = route
-            .key
-            .ok_or_else(|| Error::Render("missing original group on repeated line".into()))?;
         let edited = edited_group(ctx.source, &ctx.members, el, layer, key, request.theme);
         let item = edited.as_ref().unwrap_or(el);
         let text = item.kind.declared_text().expect("pathtext");
         let appearance = text.appearance(&request.typography.axes.tick_label);
         let size = appearance.theme.get_font_size();
         if item.visible == Some(false) || appearance.hidden() {
-            append(Some(key), None, size)?;
-            continue;
+            return append(Some(key), None, size);
         }
-        let mut positioned = || -> Result<_> {
-            let path = line.carrier(&route, ctx, frame.figure_height)?;
+        let positioned = || -> Result<_> {
             let resolved = ResolvedGuide {
                 guide,
-                geometry: GuidePath::ProjectedLine(path),
-                transform: Transform2D::figure_px(),
+                group: Some(key),
+                geometry: match route {
+                    Operand::Native(route) => GuidePath::Source(route.guide()?),
+                    Operand::Scientific(line, route) => {
+                        GuidePath::ProjectedLine(line.carrier(&route, ctx, frame.figure_height)?)
+                    }
+                },
+                transform: tf.clone(),
             };
             let local;
             let plan = if edited.is_some() && text != original {
@@ -375,11 +441,28 @@ pub(super) fn emit(
                 }
                 shared.as_ref()
             };
-            plan.map(|plan| place(plan, &resolved, frame)).transpose()
+            plan.map(|plan| place(plan, &resolved, &frame)).transpose()
         };
         let placed = positioned()
             .map_err(|e| e.with_prefix(&format!("group {key:?} in panel {panel:?}")))?;
-        append(Some(key), placed, size)?;
+        append(Some(key), placed, size)
+    };
+    match carrier {
+        Carrier::Native(native) => {
+            let routes = ctx.lines.native.routes(native.leaf, native.layer, &frame)?;
+            for (key, path) in routes.keyed() {
+                emit_group(key, Operand::Native(path))?;
+            }
+        }
+        Carrier::Line { source, .. } => {
+            let line = selected_line(ctx, slot, source)?;
+            for route in line.payload.routes() {
+                let key = route.key.ok_or_else(|| {
+                    Error::Render("missing original group on repeated line".into())
+                })?;
+                emit_group(key, Operand::Scientific(&line, route))?;
+            }
+        }
     }
     Ok(())
 }

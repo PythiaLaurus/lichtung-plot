@@ -154,34 +154,7 @@ fn bound_line_retains_row_order_missing_runs_and_live_group_ownership() -> Resul
 }
 
 #[test]
-fn only_an_unkeyed_leaf_can_bind_and_rebind_within_an_ambiguous_layer() -> Result<()> {
-    let route = Element::line_xy([0., 1.], [0., 1.])?;
-    let keys = CategoryValues::new("group", ["a", "a"])?;
-    for layer in [
-        Layer::new([route.clone()]).group(keys.clone())?,
-        Layer::new([route.clone()]).hue(keys)?,
-    ] {
-        let plot = Plot::drawing().add_named(layer, "roads")?;
-        let root = plot.element_ref("roads")?;
-        for r in [
-            root.clone(),
-            plot.element_ref(ElementQuery::children(&root))?,
-            root.group("a"),
-        ] {
-            assert!(plot.clone().pathtext(r, "bad").is_err());
-        }
-    }
-    let panels = CategoryValues::new("site", ["a", "b"])?;
-    let x = NumericValues::new("x", [0., 1.]);
-    let y = NumericValues::new("y", [0., 1.]);
-    let split = Plot::line(x.clone(), y.clone())
-        .facet(FacetSpec::column(panels.clone()))
-        .add_with(
-            Layer::new([Element::line()]).x(x)?.y(y)?,
-            Overlay::split(panels).name("split"),
-        )?;
-    let line = split.element_ref("split")?;
-    assert!(split.pathtext(line, "bad").is_err());
+fn leaf_binding_requires_coordinates_and_disambiguation() -> Result<()> {
     let incomplete = Plot::drawing().add_named(
         Layer::new([Element::line()]).x(NumericValues::new("x", [0., 1.]))?,
         "missing",
@@ -382,5 +355,276 @@ fn native_connection_groups_own_ink_and_edits_without_absorbing_row_marks() -> R
         .render()?;
     assert!(after.drawn_element(&point.group(red)).is_err());
     assert!(after.drawn_element(&line.group("a"))?.width() >= 160.);
+    Ok(())
+}
+
+fn interleaved_roads() -> Result<Layer> {
+    Layer::new([Element::group([Element::line()])])
+        .x(NumericValues::new(
+            "x",
+            [0., 0., 1., 1., 0., 0., 1., 0., 0., 1.],
+        ))?
+        .y(NumericValues::nullable(
+            "y",
+            [
+                Some(1.),
+                Some(2.),
+                Some(1.),
+                Some(2.),
+                None,
+                None,
+                Some(3.),
+                Some(4.),
+                Some(3.),
+                Some(4.),
+            ],
+        ))?
+        .group(CategoryValues::new(
+            "route",
+            ["u", "v", "u", "v", "u", "v", "u", "v", "u", "v"],
+        )?)?
+        .hue(CategoryValues::new(
+            "paint",
+            [
+                "red", "red", "blue", "blue", "blue", "blue", "red", "red", "blue", "blue",
+            ],
+        )?)
+}
+
+#[test]
+fn original_groups_repeat_local_contours_through_overlay_and_canvas() -> Result<()> {
+    use lichtung_plot::data::GroupKey;
+    let layer = interleaved_roads()?;
+    let base = || Plot::drawing().x_limits(0., 1.).y_limits(0., 5.);
+    let plot = base().add_named(layer, "roads")?;
+    let roads = plot.element_ref("roads")?;
+    let branch = plot.element_ref(ElementQuery::children(&roads))?;
+    let road = plot.element_ref(ElementQuery::children(&branch))?;
+    for bad in [
+        road.group("red"),
+        roads.group(GroupKey::tuple(["blue".into(), "u".into()])),
+        road.row_slot(0),
+    ] {
+        assert!(plot.clone().pathtext(bad, "bad").is_err());
+    }
+    assert!(plot
+        .clone()
+        .add(Element::pathtext(road.group("u"), "bad").repeat_groups(true))
+        .is_err());
+    let err = plot
+        .clone()
+        .pathtext(&roads, "amb")?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("ambiguous") && err.contains("2 routes"),
+        "{err}"
+    );
+    let label = |r| {
+        Element::pathtext(r, "I")
+            .part(1)
+            .align(PathAlign::Center)
+            .upright(false)
+    };
+    let plot = plot
+        .add_with(
+            Element::group([label(road.clone()).repeat_groups(true).into()]),
+            Overlay::default().order(LayerOrder::Below).name("names"),
+        )?
+        .add_named(label(roads.group("u")), "one")?;
+    let names = plot.element_ref("names")?;
+    let plot = plot
+        .edit_elements([names.group("u")], [ElementEdit::font_size(24.)?])?
+        .edit_elements([road.group("u")], [ElementEdit::visible(false)])?;
+    let canvas = Canvas::grid(1, 1)?
+        .size(550, 360)
+        .panel(0, 0, &base().overlay(plot)?)?;
+    let name = canvas.element_ref(ElementQuery::children(&child(&canvas, 0, "names")?))?;
+    let leaf = canvas.element_ref(ElementQuery::children(&child(&canvas, 0, "roads")?))?;
+    let one = child(&canvas, 0, "one")?;
+    assert_eq!(carrier(&canvas, &one)?, leaf.group("u"));
+    assert_eq!(carrier(&canvas, &name)?, leaf);
+    assert_eq!(
+        canvas.element_info(&name)?.group_keys(),
+        canvas.element_info(&leaf)?.group_keys()
+    );
+    let frame = canvas.render_for_picking()?;
+    let out = frame.output();
+    let u = out.text_metrics(name.group("u"))?;
+    let v = out.text_metrics(name.group("v"))?;
+    assert!((u.font_size() - 24.).abs() < 1e-6);
+    let path = u.path().unwrap();
+    assert_eq!(path.source_contour(), 1);
+    assert!(path.tangent().0 < 0. && v.path().unwrap().tangent().0 > 0.);
+    assert_eq!(
+        path.page_samples()[1],
+        out.text_metrics(&one)?.path().unwrap().page_samples()[1]
+    );
+    assert!(out.drawn_element(&leaf.group("u")).is_err());
+    assert!(!out.drawn_element(&name.group("v"))?.is_empty());
+    let bounds = v.visible_bounds().unwrap();
+    let center = (
+        bounds.left() + bounds.width() / 2.,
+        bounds.top() + bounds.height() / 2.,
+    );
+    assert!(frame
+        .hit_test(center)?
+        .iter()
+        .any(|h| h.element().and_then(|e| e.reference()) == Some(&name.group("v"))));
+    Ok(())
+}
+
+#[test]
+fn inline_hue_routes_use_the_original_split_rows_for_ink_labels_and_hidden_keys() -> Result<()> {
+    use lichtung_plot::data::GroupDimension;
+    let cells = CategoryValues::new("site", ["a", "a", "b", "b"])?;
+    let plot = Plot::line(
+        NumericValues::new("x", [0., 1., 0., 1.]),
+        NumericValues::new("y", [0.; 4]),
+    )
+    .size(900, 340)
+    .x_limits(0., 1.)
+    .y_limits(0., 4.)
+    .facet(FacetSpec::column(cells))
+    .add_with(
+        Layer::new([Element::line_xy(
+            [0., 1., 1., 0., 0., 1., 0., 1.],
+            [1., 2., 1., 2., 3., 3., 3.5, 3.5],
+        )?])
+        .hue(CategoryValues::nullable(
+            "key",
+            [
+                Some("both"),
+                Some("both"),
+                Some("both"),
+                Some("both"),
+                Some("only"),
+                Some("only"),
+                None,
+                None,
+            ],
+        )?)?,
+        Overlay::split(CategoryValues::new(
+            "site",
+            ["a", "b", "a", "b", "a", "a", "a", "a"],
+        )?)
+        .name("roads"),
+    )?;
+    let r = plot.element_ref("roads")?;
+    assert_eq!(
+        plot.element_info(&r)?.group_dimensions(),
+        &[GroupDimension::Hue.into()]
+    );
+    let missing = plot
+        .clone()
+        .pathtext(r.group("only"), "bad")?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        missing.contains("only") && missing.contains("panel") && missing.contains("no route"),
+        "{missing}"
+    );
+    let label = Element::pathtext(&r, "I")
+        .upright(false)
+        .align(PathAlign::Center);
+    let plot = plot
+        .add_named(label.clone().repeat_groups(true), "names")?
+        .add_with(label, Overlay::facet("b").name("b"))?;
+    let names = plot.element_ref("names")?;
+    let a = PanelPath::root().facet("a");
+    let b = PanelPath::root().facet("b");
+    let local = plot.element_ref(ElementQuery::root().panel(a.clone()).name("names"))?;
+    let plot = plot.edit_elements([local.group("both")], [ElementEdit::font_size(25.)?])?;
+    let out = plot.render()?;
+    let left = out.text_metrics_in(&a, names.group("both"))?;
+    let right = out.text_metrics_in(&b, names.group("both"))?;
+    assert!((left.font_size() - 25.).abs() < 1e-6);
+    assert!(left.path().unwrap().tangent().0 > 0. && right.path().unwrap().tangent().0 < 0.);
+    assert_eq!(
+        right.path(),
+        out.text_metrics(plot.element_ref("b")?)?.path()
+    );
+    assert!(out.text_metrics_in(&b, names.group("only")).is_err());
+    assert!(out.drawn_element_in(&b, &r.group("only")).is_err());
+    let local_road = plot.element_ref(ElementQuery::root().panel(a.clone()).name("roads"))?;
+    assert!(out.drawn_element_in(&b, &local_road.group("both")).is_err());
+    let installed = Plot::line(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 4.]),
+    )
+    .x_limits(0., 1.)
+    .y_limits(0., 4.)
+    .overlay_with(plot.clone(), Overlay::default().source_view("b"))?;
+    let names_view = installed.element_ref("names")?;
+    let view = installed.render()?;
+    let retained = view.text_metrics(names_view.group("both"))?;
+    assert!(retained.path().unwrap().tangent().0 < 0.);
+    assert!(view.text_metrics(names_view.group("only")).is_err());
+    assert!(view
+        .drawn_element(&installed.element_ref("roads")?.group("only"))
+        .is_err());
+    let hidden = plot
+        .edit_elements([names.clone()], [ElementEdit::visible(false)])?
+        .render()?;
+    assert!(hidden.text_metrics_in(&a, names.group("only"))?.is_hidden());
+    assert!(hidden.text_metrics_in(&b, names.group("only")).is_err());
+    Ok(())
+}
+
+#[test]
+fn split_grid_diagnoses_a_present_short_group_and_a_missing_local_part() -> Result<()> {
+    use lichtung_plot::layout::FacetCell;
+    let rows = CategoryValues::new("row", ["a", "a", "b", "b"])?;
+    let cols = CategoryValues::new("col", ["x", "y", "x", "y"])?;
+    let plot = Plot::line(
+        NumericValues::new("x", [0., 1., 0., 1.]),
+        NumericValues::new("y", [0.; 4]),
+    )
+    .x_limits(0., 1.)
+    .y_limits(0., 2.)
+    .size(800, 620)
+    .facet(FacetSpec::grid(rows, cols)?)
+    .add_with(
+        Layer::new([Element::line_xy([0., 1., 0., 1., 0., 1., 0.], [1.; 7])?])
+            .group(CategoryValues::new("route", ["road"; 7])?)?,
+        Overlay::split_grid(
+            CategoryValues::new("row", ["a", "a", "a", "a", "b", "b", "b"])?,
+            CategoryValues::new("col", ["x", "x", "y", "y", "x", "x", "y"])?,
+        )
+        .name("roads"),
+    )?;
+    let root = plot.element_ref("roads")?;
+    let each = Element::pathtext(&root, "I").repeat_groups(true);
+    for (label, cell, reason) in [
+        (
+            each.clone(),
+            FacetCell::grid("b", "y"),
+            "no retained segments",
+        ),
+        (each.clone().part(1), FacetCell::grid("a", "x"), "part 1"),
+    ] {
+        let err = plot
+            .clone()
+            .add_with(label, Overlay::facet(cell))?
+            .render()
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("road") && err.contains("panel") && err.contains(reason),
+            "{err}"
+        );
+    }
+    let plot = plot.add_with(
+        each,
+        Overlay::facet(FacetCell::grid("a", "y")).name("names"),
+    )?;
+    let names = plot.element_ref("names")?;
+    assert!(plot
+        .render()?
+        .text_metrics(names.group("road"))?
+        .path()
+        .is_some());
     Ok(())
 }

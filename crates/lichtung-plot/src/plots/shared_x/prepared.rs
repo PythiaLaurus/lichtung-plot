@@ -2487,15 +2487,9 @@ fn collect_added_layer_numeric_bounds(
         if !use_axis {
             continue;
         }
-        let row_mask = facet_cell.and_then(|cell| {
-            crate::elements::overlay::split_mask_for_cols(
-                content.split(),
-                content.split_col(),
-                cell,
-            )
-        });
         match content {
             crate::builder::AddedLayerContent::Authored(layer) => {
+                let row_mask = layer.row_mask(facet_cell);
                 layer.axis_numeric_bounds_masked(is_x, row_mask.as_deref(), acc);
             }
             crate::builder::AddedLayerContent::Scientific(_) => {
@@ -2551,15 +2545,9 @@ fn collect_added_layer_categories(
         if !use_axis {
             continue;
         }
-        let row_mask = facet_cell.and_then(|cell| {
-            crate::elements::overlay::split_mask_for_cols(
-                content.split(),
-                content.split_col(),
-                cell,
-            )
-        });
         match content {
             crate::builder::AddedLayerContent::Authored(layer) => {
+                let row_mask = layer.row_mask(facet_cell);
                 let target_axis = if is_x {
                     crate::coordinates::AxisRef::X
                 } else {

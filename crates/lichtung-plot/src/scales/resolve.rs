@@ -576,13 +576,7 @@ fn collect_slot_candidates(
                         );
                     }
                     crate::builder::AddedLayerContent::Authored(layer) => {
-                        let row_mask = facet_cell.and_then(|cell| {
-                            crate::elements::overlay::split_mask_for_cols(
-                                layer.split.as_ref(),
-                                layer.split_col.as_ref(),
-                                cell,
-                            )
-                        });
+                        let row_mask = layer.row_mask(facet_cell);
                         let mask_indices: Option<Vec<usize>> = row_mask.as_deref().map(|m| {
                             m.iter()
                                 .enumerate()

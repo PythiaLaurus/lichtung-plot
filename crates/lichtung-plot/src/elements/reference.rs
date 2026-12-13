@@ -170,9 +170,8 @@ impl ElementRef {
 
     fn with_label_domain(mut self, desc: &PlotDescription, label: Option<&super::Element>) -> Self {
         if let Some(label) = label {
-            self.line_domain = super::ops::path_text::line_source(desc, label)
-                .and_then(PlotDescription::line_group_domain)
-                .map(|mut domain| {
+            self.line_domain =
+                super::ops::path_text::label_domain(desc, label).map(|mut domain| {
                     std::sync::Arc::make_mut(&mut domain).label = Some(label.id.clone());
                     domain
                 });
@@ -187,6 +186,12 @@ impl ElementRef {
     pub(crate) fn is_repeated_label(&self) -> bool {
         self.line_group_domain()
             .is_some_and(|domain| domain.label.is_some())
+    }
+
+    pub(crate) fn is_line_group(&self) -> bool {
+        matches!(self.role(), ElementRole::Layer | ElementRole::Line)
+            && self.line_group_domain().is_some()
+            && matches!(self.selection(), Some(ElementSelection::Group(_)))
     }
 
     pub(crate) fn matches_group_domain(&self, current: &Self) -> bool {

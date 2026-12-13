@@ -2509,10 +2509,10 @@ fn validate_group_key(keys: &[GroupKey], key: &GroupKey) -> Result<()> {
     Ok(())
 }
 
-fn repeated_source<'a>(
-    desc: &'a PlotDescription,
+fn repeated_groups(
+    desc: &PlotDescription,
     target: &ResolvedTarget,
-) -> Option<&'a PlotDescription> {
+) -> Option<(Vec<GroupDimensionRef>, Vec<GroupKey>)> {
     let label = match target {
         ResolvedTarget::AuthoredRoot { vec_index, .. } => {
             path_text::label(desc.payload.added_layers[*vec_index].as_authored()?)?
@@ -2522,7 +2522,11 @@ fn repeated_source<'a>(
         } => element_at_path(desc.payload.added_layers[*vec_index].as_authored()?, path)?,
         _ => return None,
     };
-    path_text::line_source(desc, label)
+    if let Some(source) = path_text::line_source(desc, label) {
+        return Some(primary_group_keys(source));
+    }
+    let path = path_text::native_line(desc, label)?;
+    Some(polyline::groups(path.layer, Some(path.leaf)))
 }
 
 fn validate_selection(
@@ -2549,8 +2553,8 @@ fn validate_selection(
                     .into(),
             ));
         };
-        let source = repeated_source(desc, target).ok_or_else(|| stale_ref_error(reference))?;
-        return validate_group_key(&primary_group_keys(source).1, key);
+        let (_, keys) = repeated_groups(desc, target).ok_or_else(|| stale_ref_error(reference))?;
+        return validate_group_key(&keys, key);
     }
     let (source_rows, row_count, expected_rev, group_keys, member_kinds) = match target {
         ResolvedTarget::PrimaryRoot => (
@@ -2727,16 +2731,15 @@ pub(crate) fn element_info(
         .is_occurrence_restricted()
         .then(|| reference.panel().clone());
     let decl_ref = canonical.declaration();
-    let label_source = decl_ref
+    let label_groups = decl_ref
         .is_repeated_label()
-        .then(|| repeated_source(desc, &target))
+        .then(|| repeated_groups(desc, &target))
         .flatten();
     let authored_members = |layer: &AuthoredLayer| {
         if let Some((owner, line)) = polyline::owner(desc, &target) {
             let (dims, keys) = polyline::groups(owner, line);
             (dims, keys, Vec::new())
-        } else if let Some(source) = label_source {
-            let (dims, keys) = primary_group_keys(source);
+        } else if let Some((dims, keys)) = label_groups {
             (dims, keys, Vec::new())
         } else {
             let (dims, keys) = collect_group_keys(layer.hue.as_ref(), layer.group.as_ref(), None);
@@ -3222,8 +3225,28 @@ fn element_properties_resolved(
                 }
             }
         };
-        if reference.selection().is_some() && polyline::owner(desc, target).is_some() {
-            base_meta.supported.retain(|f| polyline::member_field(*f));
+        if matches!(reference.selection(), Some(ElementSelection::Group(_))) {
+            if let Some((layer, line)) = polyline::owner(desc, target) {
+                if line.is_none() {
+                    let children: Vec<_> = authored_declarations(&layer.elements)
+                        .filter(|el| polyline::leaf(el))
+                        .map(|el| (el.role(), authored_fields(el)))
+                        .collect();
+                    (base_meta.supported, base_meta.ambiguous, _) =
+                        aggregate_container_fields(&[ElementEditField::Visible], &children);
+                }
+                base_meta.supported.retain(|f| polyline::member_field(*f));
+            } else if let ResolvedTarget::AuthoredRoot { vec_index, .. } = target {
+                let layer = desc.payload.added_layers[*vec_index]
+                    .as_authored()
+                    .expect("authored layer");
+                if !polyline::shared(layer) {
+                    let plan = authored_field_plan(layer);
+                    base_meta
+                        .supported
+                        .retain(|f| !plan.delegates.get(f).is_some_and(|el| polyline::leaf(el)));
+                }
+            }
         }
         if reference.is_repeated_label() && reference.selection().is_some() {
             // Group members own text and visibility. Clip and compositing

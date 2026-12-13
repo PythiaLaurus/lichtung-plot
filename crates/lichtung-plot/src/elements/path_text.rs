@@ -10,12 +10,13 @@ use crate::{Error, Result, Text};
 pub enum PathTextCarrier {
     /// Explicit guide. The label neither paints it nor trains axes from it.
     Path(Path2D),
-    /// A native path or ungrouped polyline, or a primary or installed
+    /// A native path or polyline, or a primary or installed
     /// scientific line on this plot. Native [inline](Element::line_xy) and
     /// [layer-bound](Element::line) polylines connect in source coordinates.
     /// Query added layers on the host plot. Layer shorthand binds to the
-    /// actual leaf at attachment. Select one scientific Line or LinePath route per
-    /// panel with [`ElementRef::group`] in the declared group dimension order.
+    /// actual leaf at attachment. Select a route per panel with
+    /// [`ElementRef::group`] in the declared group dimension order. Native
+    /// polylines connect by group if bound, otherwise hue.
     /// An unqualified line must have exactly one route in each target panel
     /// unless [`PathText::repeat_groups`] is enabled.
     Element(ElementRef),
@@ -122,8 +123,8 @@ impl PathText {
         self
     }
 
-    /// Repeat this declaration along each grouped Line or LinePath
-    /// route in paint order. This requires an unselected scientific carrier.
+    /// Repeat in paint order along the original keyed routes of an unselected
+    /// native polyline, scientific Line or LinePath in each target panel.
     /// Select the label's original group key to retrieve one placement.
     /// Disabled by default.
     pub fn repeat_groups(mut self, repeat: bool) -> Self {

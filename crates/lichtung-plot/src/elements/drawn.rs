@@ -736,13 +736,13 @@ impl DrawnRegistry {
         reference: &ElementRef,
         panel: Option<&PanelPath>,
     ) -> Result<DrawnElement> {
-        if reference.is_repeated_label()
+        if (reference.is_repeated_label() || reference.is_line_group())
             && reference.is_occurrence_restricted()
             && panel.is_some_and(|p| p != reference.panel())
         {
             return Err(Error::Data(
                 format!(
-                    "pathtext reference is restricted to panel {:?}",
+                    "group reference is restricted to panel {:?}",
                     reference.panel()
                 )
                 .into(),

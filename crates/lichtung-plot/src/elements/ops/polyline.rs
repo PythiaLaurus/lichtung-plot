@@ -50,6 +50,12 @@ pub(crate) fn groups(
     );
     let mut seen = HashSet::new();
     let keys = (0..n.min(col.len()))
+        .filter(|&i| {
+            layer
+                .overlay_row_mask
+                .as_ref()
+                .is_none_or(|mask| mask.get(i) == Some(&true))
+        })
         .filter_map(|i| col.key_at(i))
         .filter(|k| seen.insert(k.clone()))
         .map(GroupKey::single)

@@ -353,9 +353,7 @@ pub(crate) fn collect_primary_temporal_domain(
         }
         match &entry.content {
             AddedLayerContent::Authored(layer) => {
-                let row_mask = facet_cell.and_then(|cell| {
-                    split_mask_for_cols(layer.split.as_ref(), layer.split_col.as_ref(), cell)
-                });
+                let row_mask = layer.row_mask(facet_cell);
                 layer.visit_axis_values(is_x, &target_axis, |col, include_bounds| {
                     if let Some(tk) = col.temporal_kind() {
                         if !host_accepts_temporal {
@@ -486,9 +484,7 @@ fn collect_secondary_temporal_domain(
         }
         match &entry.content {
             AddedLayerContent::Authored(layer) => {
-                let row_mask = facet_cell.and_then(|cell| {
-                    split_mask_for_cols(layer.split.as_ref(), layer.split_col.as_ref(), cell)
-                });
+                let row_mask = layer.row_mask(facet_cell);
                 layer.visit_axis_values(horiz, &axis_ref, |col, include_bounds| {
                     let _ = collector.observe_axis_values(
                         col,
@@ -1097,6 +1093,7 @@ fn prepare_overlay_registration<'src>(
         .family
         .ok_or_else(|| Error::Render("prepared overlay family is missing".into()))?;
     let registration = PlotRegistration {
+        native_lines: super::elements_draw::NativePartitions::default(),
         source: panel.source,
         scope: panel.scope,
         row_source: panel.row_source,

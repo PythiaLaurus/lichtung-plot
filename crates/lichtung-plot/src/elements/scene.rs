@@ -3041,6 +3041,8 @@ pub(crate) struct AuthoredLayer {
     pub(crate) facet_target: Option<crate::elements::ViewTarget>,
     pub(crate) split: Option<CategoryValues>,
     pub(crate) split_col: Option<CategoryValues>,
+    /// Original input slots retained when a source facet was installed.
+    pub(crate) overlay_row_mask: Option<Arc<[bool]>>,
     pub(crate) domain_use: crate::elements::DomainUse,
     pub(crate) layer_key: crate::elements::LayerKey,
     pub(crate) from_read_element: bool,
@@ -3083,6 +3085,7 @@ impl AuthoredLayer {
             facet_target: None,
             split: None,
             split_col: None,
+            overlay_row_mask: None,
             domain_use: crate::elements::DomainUse::Include,
             layer_key: crate::elements::LayerKey::Auto,
             from_read_element: false,
@@ -3114,6 +3117,22 @@ impl AuthoredLayer {
         self.elements.iter().any(Element::has_custom_callback)
             || non_portable_channel
             || non_portable_scale
+    }
+
+    pub(crate) fn row_mask(&self, cell: Option<&crate::layout::FacetCell>) -> Option<Vec<bool>> {
+        let mut mask = cell.and_then(|cell| {
+            super::overlay::split_mask_for_cols(self.split.as_ref(), self.split_col.as_ref(), cell)
+        });
+        if let Some(previous) = &self.overlay_row_mask {
+            if let Some(rows) = &mut mask {
+                for (i, keep) in rows.iter_mut().enumerate() {
+                    *keep &= previous.get(i) == Some(&true);
+                }
+            } else {
+                return Some(previous.to_vec());
+            }
+        }
+        mask
     }
 
     pub(crate) fn row_count(&self) -> Option<usize> {
@@ -3341,6 +3360,10 @@ impl AuthoredLayer {
             ("line_width", self.line_width.as_ref().map(|(v, _)| v.len())),
             ("split", self.split.as_ref().map(CategoryValues::len)),
             (
+                "source facet",
+                self.overlay_row_mask.as_ref().map(|m| m.len()),
+            ),
+            (
                 "split_col",
                 self.split_col.as_ref().map(CategoryValues::len),
             ),
@@ -3419,6 +3442,7 @@ impl AuthoredLayer {
         row_mask: Option<&[bool]>,
         acc: &mut Option<(f64, f64)>,
     ) {
+        let row_mask = row_mask.or(self.overlay_row_mask.as_deref());
         let default_axis = if horizontal { AxisRef::X } else { AxisRef::Y };
         let layer_axis = if horizontal {
             self.x_axis.as_ref()
