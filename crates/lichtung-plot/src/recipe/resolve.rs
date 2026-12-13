@@ -336,6 +336,9 @@ impl<'a> Resolver<'a> {
                         Some(super::declaration::BindingValueType::Rgba8) => {
                             self.fetch_rgba8_file(file, current)?
                         }
+                        Some(super::BindingValueType::Path2D) => {
+                            return Err(invalid("a Path2D binding requires an in-memory path"))
+                        }
                         Some(super::BindingValueType::FormulaBox) => {
                             return Err(invalid(
                                 "a FormulaBox binding requires an in-memory box; use asset and metrics for a file",
@@ -417,6 +420,11 @@ impl<'a> Resolver<'a> {
         let path = super::source::expand_path(path, self.base)?;
         crate::composition::ImageAsset::from_path(&path)
             .map_err(|error| error.with_input_path(&path))
+    }
+
+    pub(crate) fn path2d(&mut self, reference: &DataReference) -> Result<crate::elements::Path2D> {
+        let (object, _) = self.fetch(&reference.binding, Some(super::BindingValueType::Path2D))?;
+        object.select(&reference.selector)?.value.path_value()
     }
 
     pub(crate) fn formula_box(&mut self, reference: &DataReference) -> Result<crate::FormulaBox> {

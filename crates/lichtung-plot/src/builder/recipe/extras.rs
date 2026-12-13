@@ -29,7 +29,7 @@ use crate::{
 
 use crate::recipe::schema::{self as grammar, Schema};
 
-use super::{ConfigurePlot, PlotDescription};
+use super::{paths, ConfigurePlot, PlotDescription};
 
 use BindingValueType::{Category, Numeric};
 
@@ -503,19 +503,70 @@ impl Codec for InteractionStyle {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = grammar::record_fields(item, INTERACTION_FIELDS)?;
-        Self::new(field::<String>(fields, "group", None)?)?
-            .point_shape(field(
-                fields,
-                "point_shape",
-                Some(crate::style::PointShape::default()),
-            )?)?
-            .line_pattern(field(
-                fields,
-                "line_pattern",
-                Some(crate::style::LinePattern::default()),
-            )?)
+        let (style, fields) = interaction_base(item)?;
+        style.point_shape(field(
+            fields,
+            "point_shape",
+            Some(crate::style::PointShape::default()),
+        )?)
     }
+}
+
+fn interaction_base(item: &Item) -> Result<(InteractionStyle, &dyn TableLike)> {
+    let fields = grammar::record_fields(item, INTERACTION_FIELDS)?;
+    let style =
+        InteractionStyle::new(field::<String>(fields, "group", None)?)?.line_pattern(field(
+            fields,
+            "line_pattern",
+            Some(crate::style::LinePattern::default()),
+        )?)?;
+    Ok((style, fields))
+}
+
+pub(super) fn interaction_schema(ctx: &mut Schema) -> serde_json::Value {
+    let mut style = grammar::record(ctx, INTERACTION_FIELDS);
+    grammar::declare_property(&mut style, "point_shape", paths::shape_schema(ctx));
+    grammar::any_of([grammar::literal(false), grammar::array(style)])
+}
+
+struct Interaction {
+    style: InteractionStyle,
+    shape: Option<paths::Input<crate::style::PointShape>>,
+}
+
+impl Interaction {
+    fn build(self, resolver: &mut Resolver<'_>) -> Result<InteractionStyle> {
+        match self.shape {
+            Some(shape) => self.style.point_shape(shape.build(resolver)?),
+            None => Ok(self.style),
+        }
+    }
+}
+
+fn interactions(
+    fields: &dyn TableLike,
+    path: &str,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<Option<Vec<Interaction>>> {
+    let Some(items) = fields
+        .get("interaction_styles")
+        .filter(|v| v.as_bool() != Some(false))
+    else {
+        return Ok(None);
+    };
+    array_items(items)?
+        .enumerate()
+        .map(|(i, item)| {
+            let owner = format!("{path}.interaction_styles[{i}]");
+            let (style, fields) = interaction_base(item).map_err(|e| e.with_prefix(&owner))?;
+            let shape = fields
+                .get("point_shape")
+                .map(|v| paths::shape(v, &format!("{owner}.point_shape"), requirements))
+                .transpose()?;
+            Ok(Interaction { style, shape })
+        })
+        .collect::<Result<Vec<_>>>()
+        .map(Some)
 }
 
 fn point_pair(item: &Item) -> Result<(f64, f64)> {
@@ -1343,7 +1394,7 @@ pub(super) fn read(
     let categorical = field(fields, "categorical_color_scale", Some(None))?;
     let continuous = field(fields, "continuous_color_scale", Some(None))?;
     let significance_style = field(fields, "significance_mark_style", Some(None))?;
-    let interaction = field(fields, "interaction_styles", Some(None))?;
+    let interaction = interactions(fields, path, requirements)?;
     let guides = field(fields, "guides", Some(Vec::new()))?;
     let facet = fields
         .get("facet")
@@ -1391,7 +1442,14 @@ pub(super) fn read(
         let payload = description.payload_mut();
         payload.categorical_color_scale = categorical;
         payload.continuous_color_scale = continuous;
-        payload.interaction_styles = interaction;
+        payload.interaction_styles = interaction
+            .map(|styles| {
+                styles
+                    .into_iter()
+                    .map(|style| style.build(resolver))
+                    .collect::<Result<Vec<_>>>()
+            })
+            .transpose()?;
         payload.guides = guides;
         if let Some(significance) = significance {
             payload.significance = significance(resolver)?;

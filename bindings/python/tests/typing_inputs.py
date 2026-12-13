@@ -199,6 +199,7 @@ def round7_contracts(
         "facet_cells",
         "asset",
         "formula_box",
+        "path2d",
         "frozen",
         "native",
     ] = req.value_type

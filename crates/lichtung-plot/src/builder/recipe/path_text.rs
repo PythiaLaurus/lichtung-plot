@@ -8,12 +8,13 @@ use crate::{
     recipe::{
         codec::{choice, field, invalid, table, Codec},
         schema::{self as grammar, Schema},
+        BindingRequirement,
     },
     text::{PathAlign, PathStation},
     Result, Text,
 };
 
-use super::overrides::{decode_path2d, encode_path2d, path2d_schema};
+use super::{overrides::encode_path2d, paths};
 
 pub(super) const KIND: &str = ElementRole::PathText.as_str();
 
@@ -79,7 +80,7 @@ impl Codec for PathStation {
 }
 
 const GUIDE: &[grammar::Field] = &[
-    grammar::custom("path", false, path2d_schema),
+    grammar::custom("path", false, paths::schema),
     grammar::custom("layer_xy", false, |_| grammar::literal(true)),
     grammar::optional::<PathAlign>("align"),
     grammar::optional::<PathStation>("at"),
@@ -152,7 +153,12 @@ pub(super) fn encode(guide: &PathTextGuide) -> Result<Value> {
     Ok(fields.into())
 }
 
-pub(super) fn read(element: &dyn TableLike, text: Text) -> Result<Element> {
+pub(super) fn read(
+    element: &dyn TableLike,
+    text: Text,
+    owner: &str,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<paths::Input<Element>> {
     if text
         .get_layout()
         .is_some_and(crate::elements::path_text::conflicting_layout)
@@ -170,28 +176,55 @@ pub(super) fn read(element: &dyn TableLike, text: Text) -> Result<Element> {
             .ok_or_else(|| invalid("pathtext requires guide"))?,
         GUIDE,
     )?;
-    let carrier = match (guide.get("path"), guide.get("layer_xy")) {
-        (Some(path), None) => PathTextCarrier::Path(decode_path2d(path)?),
-        (None, Some(value)) if value.as_bool() == Some(true) => PathTextCarrier::LayerXY,
-        _ => {
-            return Err(invalid(
-                "pathtext guide requires exactly one of path or layer_xy=true",
-            ))
+    let align = field(guide, "align", Some(PathAlign::Start))?;
+    let part = field(guide, "part", Some(0))?;
+    let continuation = field(guide, "continue_parts", Some(false))?;
+    let visible = field(guide, "visible_only", Some(false))?;
+    let reverse = field(guide, "reverse", Some(false))?;
+    let offset = field(guide, "normal_offset", Some(0.))?;
+    let upright = field(guide, "upright", Some(false))?;
+    let at = guide
+        .get("at")
+        .map(|v| PathStation::decode(v, None))
+        .transpose()?;
+    let lines = guide
+        .get("line_parts")
+        .map(|v| Vec::<usize>::decode(v, None))
+        .transpose()?;
+    // Travel constraints are structural, even when the carrier is unresolved.
+    PathTextGuide::validate_line_parts(part, continuation, lines.as_deref())?;
+    if let Some(station) = at {
+        PathTextGuide::validate_station(station)?;
+    }
+    let make = move |carrier: PathTextCarrier| -> Result<Element> {
+        let mut label = Element::pathtext(carrier, text)
+            .align(align)
+            .part(part)
+            .continue_parts(continuation)
+            .visible_only(visible)
+            .reverse(reverse)
+            .normal_offset(offset)?
+            .upright(upright);
+        if let Some(station) = at {
+            label = label.at(station)?;
         }
+        if let Some(parts) = lines {
+            label = label.line_parts(parts)?;
+        }
+        Ok(label.into())
     };
-    let mut label = Element::pathtext(carrier, text)
-        .align(field(guide, "align", Some(PathAlign::Start))?)
-        .part(field(guide, "part", Some(0))?)
-        .continue_parts(field(guide, "continue_parts", Some(false))?)
-        .visible_only(field(guide, "visible_only", Some(false))?)
-        .reverse(field(guide, "reverse", Some(false))?)
-        .normal_offset(field(guide, "normal_offset", Some(0.))?)?
-        .upright(field(guide, "upright", Some(false))?);
-    if guide.contains_key("at") {
-        label = label.at(field::<PathStation>(guide, "at", None)?)?;
+    match (guide.get("path"), guide.get("layer_xy")) {
+        (Some(path), None) => paths::Input::read(
+            path,
+            format!("{owner}.guide.path"),
+            requirements,
+            move |p| make(PathTextCarrier::Path(p)),
+        ),
+        (None, Some(value)) if value.as_bool() == Some(true) => {
+            make(PathTextCarrier::LayerXY).map(paths::Input::Fixed)
+        }
+        _ => Err(invalid(
+            "pathtext guide requires exactly one of path or layer_xy=true",
+        )),
     }
-    if guide.contains_key("line_parts") {
-        label = label.line_parts(field::<Vec<usize>>(guide, "line_parts", None)?)?;
-    }
-    Ok(label.into())
 }
