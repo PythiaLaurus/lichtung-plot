@@ -8,7 +8,7 @@ use super::super::{
     CanonicalSvgStroke, CanonicalVectorPath, DrawOp, Element, ElementKind, PanelLines,
 };
 use super::{
-    baseline, member_plan, native_transform, place_on, FrameContext, PathTextGuide, PlacedText,
+    baseline, member, native_transform, place_on, FrameContext, PathTextGuide, PlacedText,
     PlotDescription,
 };
 use crate::coordinates::space::curve::CurveMap;
@@ -445,9 +445,14 @@ pub(in super::super) fn prepare<'a>(
                         let edited = group.and_then(|g| {
                             super::edited_group(source, &lines.members, el, layer, g, request.theme)
                         });
-                        let (plan, size) =
-                            member_plan(el, edited.as_ref(), request, scope, &mut shared)?;
-                        let Some(plan) = plan else {
+                        let (label, size) = member(
+                            el,
+                            edited.as_ref().unwrap_or(el),
+                            request,
+                            scope,
+                            &mut shared,
+                        )?;
+                        let Some(label) = label else {
                             placements.push(Placement {
                                 group: group.cloned(),
                                 placed: None,
@@ -481,14 +486,14 @@ pub(in super::super) fn prepare<'a>(
                         let placed = route.place(
                             guide,
                             key,
-                            &plan,
+                            label,
                             frame.figure_height,
                             visible,
                             &mut parallels,
                         )?;
                         placements.push(Placement {
                             group: group.cloned(),
-                            placed: Some(placed),
+                            placed,
                             size,
                         });
                         Ok(())
@@ -538,11 +543,11 @@ impl<'a> Route<'a> {
         &mut self,
         guide: &PathTextGuide,
         key: Key,
-        plan: &crate::layout::ResolvedTextPlan,
+        label: super::Label<'_, '_>,
         figure_height: f64,
         visible: bool,
         parallels: &mut Parallels,
-    ) -> Result<PlacedText> {
+    ) -> Result<Option<PlacedText>> {
         let (holes, part) = self.select(guide)?;
         let d = guide.source_offset();
         let offset: Option<&baseline::Offset> = if d == 0. {
@@ -555,12 +560,14 @@ impl<'a> Route<'a> {
             })
         };
         let baseline = offset.map_or(part, |q| &q.part);
-        let placed = place_on(plan, guide, baseline, figure_height)?;
-        if visible && has_paint(plan) {
+        let Some(placed) = place_on(label, guide, baseline, figure_height)? else {
+            return Ok(None);
+        };
+        if visible && has_paint(&placed.plan) {
             let metrics = &placed.plan.path.as_ref().expect("placed pathtext").metrics;
             reserve(holes, part, offset, metrics, guide)?;
         }
-        Ok(placed)
+        Ok(Some(placed))
     }
 
     fn select(&mut self, guide: &PathTextGuide) -> Result<(&mut Holes, &baseline::Part)> {

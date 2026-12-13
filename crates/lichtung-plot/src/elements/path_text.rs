@@ -63,11 +63,16 @@ pub(crate) fn conflicting_layout(layout: &crate::text::TextLayout) -> bool {
         || r.offset.is_some()
         || r.orientation.is_some()
         || r.rotation_mode.is_some()
-        || r.fit.is_some()
         || r.fit_priority.is_some()
         || r.bounds.is_some()
         || r.wrapping.is_some()
-        || r.overflow.is_some()
+        || r.overflow.as_ref().is_some_and(|overflow| {
+            overflow.get_ellipsis().is_some()
+                || !matches!(
+                    overflow.get_failure(),
+                    crate::text::TextFailure::Error | crate::text::TextFailure::Hide
+                )
+        })
         || r.overlap.is_some()
         || layout.get_alignment().is_some()
 }
@@ -129,6 +134,17 @@ impl Element {
     /// of built-in primary scales. Axis breaks and invalid scale inputs
     /// split the guide. Selecting an unbounded part fails placement.
     /// The default is start alignment on the first continuous part.
+    ///
+    /// Supply [`Text::layout`] with independent [`TextFit`](crate::text::TextFit)
+    /// to fit the complete line, including whitespace, at the chosen station.
+    /// Try the preferred permitted size first. A closed guide allows one
+    /// turn; open ends constrain both sides of the anchor. The default
+    /// keeps the preferred size and reports insufficient travel, as does
+    /// [`TextOverflow::complete`](crate::text::TextOverflow::complete) after fitting.
+    /// [`TextOverflow::hide`](crate::text::TextOverflow::hide) hides only a
+    /// spatial miss, retaining hidden metrics and releasing the stroke gap.
+    /// Uniform grouping, wrapping, ellipsis, fit priority and other overflow
+    /// modes are unsupported.
     pub fn pathtext(carrier: impl Into<PathTextCarrier>, text: impl Into<Text>) -> PathText {
         PathText {
             guide: PathTextGuide {
@@ -151,7 +167,7 @@ impl PathText {
     /// Repeat in paint order along the original keyed routes of an unselected
     /// native polyline, scientific Line or LinePath in each target panel.
     /// Select the label's original group key to retrieve one placement.
-    /// With [`Self::gap`], each member reserves its own edited advance.
+    /// With [`Self::gap`], each member reserves its own fitted advance.
     /// Disabled by default.
     pub fn repeat_groups(mut self, repeat: bool) -> Self {
         self.guide.repeat_groups = repeat;

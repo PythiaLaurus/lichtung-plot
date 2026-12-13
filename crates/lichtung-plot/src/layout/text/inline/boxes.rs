@@ -89,6 +89,39 @@ impl PartialEq for Object {
 impl Eq for Object {}
 
 impl Object {
+    pub(in crate::layout::text) fn fixed_advance(&self) -> bool {
+        self.style.fixed || matches!(self.run, TextRun::Formula(_))
+    }
+
+    /// Sums, maxima, shifts and fixed advances preserve a nondecreasing
+    /// horizontal pen. Height-dependent kern tables, variants and other
+    /// constructions still need the full certified cell search.
+    pub(in crate::layout::text) fn nondecreasing_advance(&self) -> bool {
+        let program = self.prepared.get().expect("placed inline object");
+        program.nodes.iter().all(|node| match &node.op {
+            Op::Glyphs(g) => {
+                g.shaped.glyphs[g.range.clone()]
+                    .iter()
+                    .all(|glyph| glyph.x_advance >= 0)
+                    && g.first.simple_script_spacing()
+                    && g.last.simple_script_spacing()
+            }
+            Op::Scripts { limits: None, .. } => program.references[node.reference]
+                .values
+                .as_ref()
+                .is_none_or(|v| v.space_after_script >= 0),
+            Op::Space(Length::Em(v) | Length::Mu(v)) => *v >= 0.,
+            Op::Image(_)
+            | Op::Space(_)
+            | Op::Empty(_)
+            | Op::Row(_)
+            | Op::Shift(_)
+            | Op::Fraction { .. }
+            | Op::Overlay(..) => true,
+            _ => false,
+        })
+    }
+
     pub(super) fn new(run: TextRun, style: Style, outer: bool) -> Result<Self> {
         let mut classes = Vec::new();
         let mut edges = Vec::new();

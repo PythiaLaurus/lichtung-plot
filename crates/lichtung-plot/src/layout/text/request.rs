@@ -458,7 +458,7 @@ fn capacity(value: f64) -> Result<i64, Error> {
     clippy::cast_precision_loss,
     reason = "a larger finite caller maximum does not consume geometry beyond the actual representable capacity"
 )]
-fn bound_capacity(value: f64, assigned: i64) -> Result<i64, Error> {
+pub(super) fn bound_capacity(value: f64, assigned: i64) -> Result<i64, Error> {
     if value >= assigned as f64 / 1024.0 {
         Ok(assigned)
     } else {

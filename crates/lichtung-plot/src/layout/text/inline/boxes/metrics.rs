@@ -158,6 +158,10 @@ pub(super) struct Attachment {
 }
 
 impl Attachment {
+    pub(super) fn simple_script_spacing(&self) -> bool {
+        self.italic >= 0 && self.kern.iter().flatten().all(Vec::is_empty)
+    }
+
     pub fn read(env: &PreparedFontEnvironment, face: FaceIdentity, glyph: u16) -> Result<Self> {
         env.inspect_face(face, |font| Self::from_font(font, face, glyph))?
     }

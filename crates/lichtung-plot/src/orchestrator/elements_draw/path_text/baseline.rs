@@ -800,47 +800,85 @@ impl Station<'_> {
     }
 }
 
-pub(super) fn locate<'a>(
-    guide: &super::PathTextGuide,
+/// The assignment and final interval belong to the same measured Q.
+pub(super) struct Window<'a> {
+    guide: &'a super::PathTextGuide,
     part: &'a Part,
-    advance: f64,
-) -> Result<Station<'a>> {
-    if part.edges.is_empty() {
-        return Err(direction_error());
+    anchor: f64,
+    factor: f64,
+    pub(super) available: f64,
+}
+
+impl<'a> Window<'a> {
+    pub(super) fn new(guide: &'a super::PathTextGuide, part: &'a Part) -> Result<Self> {
+        if part.edges.is_empty() {
+            return Err(direction_error());
+        }
+        let length = part.length;
+        let factor = match guide.align {
+            PathAlign::Start => 0.,
+            PathAlign::Center => 0.5,
+            PathAlign::End => 1.,
+        };
+        let anchor = match guide.at.unwrap_or(PathStation::Fraction(factor)) {
+            PathStation::Px(s) => s,
+            PathStation::Fraction(f) => f * length,
+        };
+        if anchor > length {
+            return Err(Error::Render(
+                format!(
+                    "source contour {}: pathtext station {anchor} outside [0, {length}] CSS px",
+                    part.source_contour
+                )
+                .into(),
+            ));
+        }
+        // Intersect s - fA >= 0 and s + (1-f)A <= L. A closed
+        // traversal may cross the seam, but can consume only one turn.
+        let available = if part.closed {
+            length
+        } else {
+            match guide.align {
+                PathAlign::Start => length - anchor,
+                PathAlign::Center => 2. * anchor.min(length - anchor),
+                PathAlign::End => anchor,
+            }
+        };
+        Ok(Self {
+            guide,
+            part,
+            anchor,
+            factor,
+            available,
+        })
     }
-    let length = part.length;
-    let factor = match guide.align {
-        PathAlign::Start => 0.,
-        PathAlign::Center => 0.5,
-        PathAlign::End => 1.,
-    };
-    let anchor = match guide.at.unwrap_or(PathStation::Fraction(factor)) {
-        PathStation::Px(s) => s,
-        PathStation::Fraction(f) => f * length,
-    };
-    let start = anchor - factor * advance;
-    let end = anchor + (1. - factor) * advance;
-    if !end.is_finite()
-        || anchor > length
-        || advance > length
-        || (!part.closed && (start < 0. || end > length))
-    {
-        return Err(Error::Render(format!("source contour {}: pathtext advance {advance} at {anchor} does not fit available length {length} CSS px",part.source_contour).into()));
+
+    pub(super) fn locate(self, advance: f64) -> Result<Station<'a>> {
+        let Self {
+            guide,
+            part,
+            anchor,
+            factor,
+            ..
+        } = self;
+        let length = part.length;
+        let start = anchor - factor * advance;
+        let end = anchor + (1. - factor) * advance;
+        let (middle, tangent) = part.sample(start.midpoint(end), guide.reverse, true)?;
+        let flipped = guide.upright && tangent.x < -1e-12;
+        Ok(Station {
+            source_contour: part.source_contour,
+            length,
+            closed: part.closed,
+            interval: (start, end),
+            samples: [
+                part.sample(start, guide.reverse, false)?.0,
+                middle,
+                part.sample(end, guide.reverse, false)?.0,
+            ],
+            tangent,
+            flipped,
+            part,
+        })
     }
-    let (middle, tangent) = part.sample(start.midpoint(end), guide.reverse, true)?;
-    let flipped = guide.upright && tangent.x < -1e-12;
-    Ok(Station {
-        source_contour: part.source_contour,
-        length,
-        closed: part.closed,
-        interval: (start, end),
-        samples: [
-            part.sample(start, guide.reverse, false)?.0,
-            middle,
-            part.sample(end, guide.reverse, false)?.0,
-        ],
-        tangent,
-        flipped,
-        part,
-    })
 }

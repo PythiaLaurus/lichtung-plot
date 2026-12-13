@@ -5,8 +5,8 @@ use lichtung_plot::{
     coordinates::{Affine2D, AxisRef, AxisSide, SecondaryAxis, Transform2D, UnitTransform},
     elements::Path2D,
     layout::{PanelPath, RectRef},
-    text::PathAlign,
-    Element, Plot, Result,
+    text::{PathAlign, TextLayout, TextOverflow},
+    Element, Plot, Result, Text,
 };
 
 #[test]
@@ -37,7 +37,9 @@ fn pole_splits_both_arms_before_selection_and_css_clipping() -> Result<()> {
         .line_to(1e-310, 1.)?
         .move_to(4., 0.5)?
         .line_to(2., 0.5)?;
-    let item = Element::pathtext(guide, "X")
+    // A pole remains a projection error even with spatial hiding enabled.
+    let text = Text::new("X").layout(TextLayout::default().overflow(TextOverflow::hide()));
+    let item = Element::pathtext(guide, text)
         .transform(tf)
         .align(PathAlign::Center);
     for (part, fraction) in [(0, 0.125), (1, 0.875)] {

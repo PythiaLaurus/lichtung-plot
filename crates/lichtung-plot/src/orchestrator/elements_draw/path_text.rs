@@ -458,47 +458,6 @@ fn resolve<'a>(
     })
 }
 
-fn shape(
-    el: &crate::Element,
-    text: &crate::Text,
-    request: &crate::text::TextRequestContext<'_, '_>,
-    scope: &crate::layout::fit::FitScope,
-) -> Result<Option<crate::layout::ResolvedTextPlan>> {
-    use crate::layout::{fit, text::request::measure_quanta, PhysicalTextAlignment};
-    let appearance = text
-        .appearance(&request.typography.axes.tick_label)
-        .require_single()?;
-    if appearance.hidden() || el.visible == Some(false) {
-        return Ok(None);
-    }
-    if el.at.is_some()
-        || el.anchor.is_some()
-        || el.rotation.is_some()
-        || !el.path_effects.is_empty()
-        || el.range_effect == Some(crate::elements::GuideRangeEffect::Include)
-        || appearance
-            .layout
-            .is_some_and(crate::elements::path_text::conflicting_layout)
-    {
-        return Err(Error::Data(
-            "pathtext requires natural single-line layout and path-owned placement".into(),
-        ));
-    }
-    let authored = request.authored(text, appearance)?;
-    let (bound, display) = authored.bind(request);
-    let plan = fit::measured(measure_quanta(
-        &bound,
-        display,
-        appearance,
-        i64::MAX,
-        PhysicalTextAlignment::Start,
-        "pathtext",
-        scope,
-    ))
-    .map_err(fit::PlanError::into_error)?;
-    Ok(Some(plan))
-}
-
 /// Resolve edits by original group, never by label ordinal or a row of the
 /// carrier. Use the same precedence for font admission and placement.
 pub(super) fn edited_group(
@@ -520,29 +479,63 @@ pub(super) fn edited_group(
     Some(edited)
 }
 
-/// Shape the unchanged declaration once per panel. An edited occurrence
-/// can have its own text and typography, including a hidden font size.
-fn member_plan(
+/// The carrier is resolved only for eligible members. Defer shaping and
+/// selection until the actual parallel and its station are available.
+struct Label<'a, 'src> {
+    text: &'a crate::Text,
+    appearance: crate::text::TextAppearance<'a>,
+    request: &'a crate::text::TextRequestContext<'a, 'src>,
+    scope: &'a crate::layout::fit::FitScope,
+    shared: Option<&'a mut Option<crate::layout::ResolvedTextPlan>>,
+}
+
+fn member<'a, 'src>(
     el: &crate::Element,
-    edited: Option<&crate::Element>,
-    request: &crate::text::TextRequestContext<'_, '_>,
-    scope: &crate::layout::fit::FitScope,
-    shared: &mut Option<crate::layout::ResolvedTextPlan>,
-) -> Result<(Option<crate::layout::ResolvedTextPlan>, f64)> {
-    let item = edited.unwrap_or(el);
+    item: &'a crate::Element,
+    request: &'a crate::text::TextRequestContext<'a, 'src>,
+    scope: &'a crate::layout::fit::FitScope,
+    shared: &'a mut Option<crate::layout::ResolvedTextPlan>,
+) -> Result<(Option<Label<'a, 'src>>, f64)> {
     let text = item.kind.declared_text().expect("pathtext");
-    let appearance = text.appearance(&request.typography.axes.tick_label);
+    let appearance = text
+        .appearance(&request.typography.axes.tick_label)
+        .require_single()?;
     let size = appearance.theme.get_font_size();
     if item.visible == Some(false) || appearance.hidden() {
         return Ok((None, size));
     }
-    if edited.is_some() && Some(text) != el.kind.declared_text() {
-        return Ok((shape(item, text, request, scope)?, size));
+    let fit = appearance.layout.and_then(crate::text::TextLayout::get_fit);
+    if fit.is_some_and(|f| f.get_grouping() == crate::text::TextFitGrouping::Uniform) {
+        return Err(Error::Data(
+            "pathtext supports independent TextFit only; Uniform grouping is unsupported".into(),
+        ));
     }
-    if shared.is_none() {
-        *shared = shape(item, text, request, scope)?;
+    if item.at.is_some()
+        || item.anchor.is_some()
+        || item.rotation.is_some()
+        || !item.path_effects.is_empty()
+        || item.range_effect == Some(crate::elements::GuideRangeEffect::Include)
+        || appearance
+            .layout
+            .is_some_and(crate::elements::path_text::conflicting_layout)
+    {
+        return Err(Error::Data(
+            "pathtext requires a single line with path-owned placement and complete or hide overflow".into(),
+        ));
     }
-    Ok((shared.clone(), size))
+    let shared =
+        (std::ptr::eq(el, item) || Some(text) == el.kind.declared_text()).then_some(shared);
+    let hidden_size = fit.and_then(|f| f.get_minimum()).unwrap_or(size);
+    Ok((
+        Some(Label {
+            text,
+            appearance,
+            request,
+            scope,
+            shared,
+        }),
+        hidden_size,
+    ))
 }
 
 fn repeated_carrier<'a>(
@@ -612,24 +605,18 @@ pub(super) fn emit(
     if guide.gap.is_some() {
         return gap::emit(el, scales, append);
     }
+    let mut shared = None;
     if !guide.repeat_groups {
-        let original = el.kind.declared_text().expect("pathtext");
+        let (label, size) = member(el, el, request, scope, &mut shared)?;
+        let Some(label) = label else {
+            return append(None, None, size);
+        };
         let mut frame = *frame;
         let resolved = resolve(guide, transform, scales, &mut frame)?;
         let frame = super::frame_with_secondary_temporal(&frame, &resolved.transform);
-        let placed = shape(el, original, request, scope)?
-            .as_ref()
-            .map(|plan| place(plan, &resolved, &frame))
-            .transpose()
-            .map_err(|err| resolved.placement_error(scales, err))?;
-        return append(
-            None,
-            placed,
-            original
-                .appearance(&request.typography.axes.tick_label)
-                .theme
-                .get_font_size(),
-        );
+        let placed =
+            place(label, &resolved, &frame).map_err(|err| resolved.placement_error(scales, err))?;
+        return append(None, placed, size);
     }
     let (Some(layer), Some(ctx)) = (layer, scales) else {
         return Err(Error::Data(
@@ -644,7 +631,6 @@ pub(super) fn emit(
         Carrier::Line { .. } => Transform2D::figure_px(),
     };
     let frame = super::frame_with_secondary_temporal(&frame, &tf);
-    let mut shared = None;
     let mut emit_group = |key: &GroupKey, route: Operand<'_>| -> Result<()> {
         crate::operation::check()?;
         let edited = edited_group(
@@ -656,8 +642,14 @@ pub(super) fn emit(
             request.theme,
         );
         let positioned = || -> Result<_> {
-            let (plan, size) = member_plan(el, edited.as_ref(), request, scope, &mut shared)?;
-            let Some(plan) = plan else {
+            let (label, size) = member(
+                el,
+                edited.as_ref().unwrap_or(el),
+                request,
+                scope,
+                &mut shared,
+            )?;
+            let Some(label) = label else {
                 return Ok((None, size));
             };
             let resolved = ResolvedGuide {
@@ -675,7 +667,7 @@ pub(super) fn emit(
                 },
                 transform: tf.clone(),
             };
-            Ok((Some(place(&plan, &resolved, &frame)?), size))
+            Ok((place(label, &resolved, &frame)?, size))
         };
         let (placed, size) = positioned()
             .map_err(|e| e.with_prefix(&format!("group {key:?} in panel {panel:?}")))?;
@@ -702,12 +694,12 @@ pub(super) fn emit(
 }
 
 fn place(
-    plan: &crate::layout::ResolvedTextPlan,
+    label: Label<'_, '_>,
     resolved: &ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
-) -> Result<PlacedText> {
+) -> Result<Option<PlacedText>> {
     place_on(
-        plan,
+        label,
         resolved.guide,
         &baseline::project(resolved, frame)?,
         frame.figure_height,
@@ -719,17 +711,42 @@ fn place(
     reason = "selected text coordinates in canonical CSS quanta"
 )]
 fn place_on(
-    plan: &crate::layout::ResolvedTextPlan,
+    label: Label<'_, '_>,
     guide: &PathTextGuide,
     part: &baseline::Part,
     figure_height: f64,
-) -> Result<crate::render::backend::PlacedText> {
+) -> Result<Option<PlacedText>> {
+    use crate::layout::{fit::FitOutcome, text::font_fit::path};
     use crate::render::backend::{PlacedText, PlannedTextPlacement, Point2D, TextAnchor};
-    let [line] = plan.lines.as_slice() else {
-        return Err(Error::Render("pathtext requires a single line".into()));
+    let window = baseline::Window::new(guide, part)?;
+    let selected = path::measure(
+        label.request,
+        label.text,
+        label.appearance,
+        window.available,
+        label.scope,
+        label.shared.unwrap_or(&mut None),
+    )?;
+    let path::Line { plan, units } = match selected {
+        FitOutcome::Measured(line) => line,
+        FitOutcome::Miss(_)
+            if label
+                .appearance
+                .layout
+                .and_then(crate::text::TextLayout::get_overflow)
+                .is_some_and(|o| o.get_failure() == crate::text::TextFailure::Hide) =>
+        {
+            return Ok(None)
+        }
+        FitOutcome::Miss(miss) => {
+            return Err(miss
+                .into_error()
+                .with_prefix(&format!("source contour {}", part.source_contour)))
+        }
     };
+    let line = &plan.lines[0];
     let advance = line.logical_advance_quanta as f64 / 1024.;
-    let station = baseline::locate(guide, part, advance)?;
+    let station = window.locate(advance)?;
     let reading = if station.flipped {
         -station.tangent
     } else {
@@ -766,7 +783,7 @@ fn place_on(
         flipped: station.flipped,
     };
     let mut rigid = true;
-    let mut path = crate::layout::text::path::PathPlan::new(plan, metrics, |a, b| {
+    let mut path = units.place(metrics, |a, b| {
         crate::operation::check()?;
         let (interval, middle, tangent) = station.unit(guide.reverse, a, b)?;
         // Straight lines keep the original unsplit runs and the same
@@ -794,8 +811,8 @@ fn place_on(
         rigid,
         kurbo::Vec2::new(origin.x, origin.y),
     )?;
-    Ok(PlacedText {
+    Ok(Some(PlacedText {
         placement,
-        plan: plan.without_analysis().on_path(path),
-    })
+        plan: plan.on_path(path),
+    }))
 }

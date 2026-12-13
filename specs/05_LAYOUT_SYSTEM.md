@@ -586,8 +586,9 @@ or LinePath with an original connection group domain. A point-paint hue
 alone on Neutral LinePath is insufficient. Reject explicit paths,
 `Element::path`, independent segments, arcs and curves, and single-key selection.
 Keep one declaration and one dependency. In each targeted panel, walk
-the actual route ranges in paint order, sharing the shaped line across
-unchanged members. Never prepare or project the science again. Apply line
+the actual route ranges in paint order, sharing the preferred shaped line
+across unchanged members. Fit each member on its own selected baseline.
+Never prepare or project the science again. Apply line
 edits, part selection, travel and alignment independently within each route.
 Absent groups produce no placement. A present route without a usable segment
 or selected part fails with its panel, original group and part.
@@ -928,8 +929,12 @@ velocity enclosures wider than 1e-10 of the speed.
 For part length `L` and selected advance `A`, `text::PathAlign::Start` (default),
 `Center` and `End` choose `f = 0, 1/2, 1`. The occupied interval starts
 at `s - f*A`, where `s` defaults to `f*L`. `at` accepts CSS pixels or
-`text::PathStation::Fraction` of `L`. Require the whole advance to fit, allowing
-one seam crossing on a closed part. `upright(true)` turns a leftward
+`text::PathStation::Fraction` of `L`. Require `0 <= s <= L` even on a loop.
+For an open part require `s - f*A >= 0` and `s + (1-f)*A <= L`. The available
+advance is therefore `L-s`, `2*min(s,L-s)` or `s`, respectively. A closed
+part allows one seam crossing and at most `L` of travel. Use the actual
+selected parallel `Q` after cuts, reversal and offset for both the assignment
+and final samples. `upright(true)` turns a leftward
 reading direction around the same middle station without changing `Q`.
 
 Use one naturally laid-out line. Traverse the selected visual bidi runs
@@ -939,8 +944,24 @@ such as a fraction, paired scripts or `FormulaBox`. A paint change need
 not start a new unit. Accumulate the selected design advances and exact
 box widths, including kerning and whitespace, rounding the cumulative
 boundaries to CSS quanta. Ink bearings and local shifts do not advance the
-pen. Reject forced lines, negative unit advances and conflicting block
-layout requests including fit, wrapping and overflow.
+pen.
+
+Without `TextFit`, keep the preferred size. For independent `TextFit`, try
+the preferred size clamped to the permitted interval first. On a spatial
+miss use the common measured size program down to the inclusive floor.
+Compare the complete rounded pen, including leading and trailing spaces,
+to the available travel without rounding the assignment up. Reshape with
+the original prepared fonts and inline tree. Fixed px runs and graphic
+advances keep their sizes; never scale a finished line or truncate it.
+Size trials do not project the guide or solve stations again.
+
+Omitted overflow and `TextOverflow::complete()` fail on exhaustion.
+`TextOverflow::hide()` alone converts that miss to a frozen hidden occurrence
+under its original owner and group, with no path placement or stroke gap.
+Invalid stations, missing or unbounded parts, projection, font, shaping
+and placement errors remain errors. Reject forced lines, negative unit
+advances, Uniform fitting, explicit fit priority, ellipsis, Clip, Visible,
+wrapping and conflicting block layout.
 
 Choose the interval `[s0,s1]` and upright direction once. For pen interval
 `[a,b]` use stations `[s0+a,s0+b]`, or `[s1-b,s1-a]` when flipped. Place
@@ -987,7 +1008,7 @@ unit boxes; pre-clip ink and visible bounds use the actual placed marks.
 
 `PathText::gap(padding: f64) -> Result<Self>` sets `PathTextGuide.gap`.
 The default `None` preserves the stroke. `Some(0.)` clears the full placed
-advance, including whitespace. Use the measured station interval `[a,b]`,
+advance, including whitespace. Use the selected size's station interval `[a,b]`,
 never glyph bounds. Both the advance and the finite nonnegative padding
 at each end are CSS distances along the actual label baseline `Q`.
 Apply `reverse` before the left normal offset as above. Upright reading

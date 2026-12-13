@@ -68,26 +68,21 @@ pub(crate) struct Decoration {
 }
 impl Eq for Decoration {}
 
-impl PathPlan {
-    // Even a single rigid cluster may have a curved decoration.
-    pub(crate) fn individual(&self) -> bool {
-        !self.rigid || !self.decorations.is_empty()
-    }
+/// Complete visual pen, validated independently of available travel.
+#[derive(Default)]
+pub(crate) struct PathUnits {
+    runs: Vec<Vec<Piece>>,
+    objects: Vec<usize>,
+    split_join: bool,
+    ends: Vec<i64>,
+}
 
-    pub(crate) fn new(
-        text: &ResolvedTextContent,
-        metrics: PathTextMetrics,
-        mut place: impl FnMut(f64, f64) -> Result<PathTextUnit>,
-    ) -> Result<Self> {
-        let line = &text.lines[0];
-        let mut plan = Self {
-            metrics,
-            decorations: Vec::new(),
-            runs: Vec::new(),
-            objects: Vec::new(),
-            rigid: true,
-            split_join: false,
+impl PathUnits {
+    pub(crate) fn new(text: &ResolvedTextContent) -> Result<Self> {
+        let [line] = text.lines.as_slice() else {
+            return Err(Error::Render("pathtext requires a single line".into()));
         };
+        let mut plan = Self::default();
         reserve_source(&mut plan.runs, line.runs.len())?;
         reserve_source(&mut plan.objects, line.objects.len())?;
         let mut objects = line.objects.iter().peekable();
@@ -151,20 +146,44 @@ impl PathPlan {
                 "pathtext requires a nonempty shaped line with a resolved advance".into(),
             ));
         }
-        reserve_source(&mut plan.metrics.units, ends.len())?;
+        if ends[0] < 0 || !ends.is_sorted() {
+            return Err(Error::Render(
+                "pathtext cannot station a negative cluster advance".into(),
+            ));
+        }
+        plan.ends = ends;
+        Ok(plan)
+    }
+
+    pub(crate) fn place(
+        self,
+        mut metrics: PathTextMetrics,
+        mut place: impl FnMut(f64, f64) -> Result<PathTextUnit>,
+    ) -> Result<PathPlan> {
+        reserve_source(&mut metrics.units, self.ends.len())?;
         let mut start = 0;
-        for end in ends {
-            if end < start {
-                return Err(Error::Render(
-                    "pathtext cannot station a negative cluster advance".into(),
-                ));
-            }
+        for end in self.ends {
             #[expect(clippy::cast_precision_loss, reason = "selected absolute CSS quanta")]
-            let unit = place(start as f64 / 1024., end as f64 / 1024.)?;
-            plan.metrics.units.push(unit);
+            metrics
+                .units
+                .push(place(start as f64 / 1024., end as f64 / 1024.)?);
             start = end;
         }
-        Ok(plan)
+        Ok(PathPlan {
+            metrics,
+            decorations: Vec::new(),
+            runs: self.runs,
+            objects: self.objects,
+            rigid: true,
+            split_join: self.split_join,
+        })
+    }
+}
+
+impl PathPlan {
+    // Even a single rigid cluster may have a curved decoration.
+    pub(crate) fn individual(&self) -> bool {
+        !self.rigid || !self.decorations.is_empty()
     }
 
     /// Top-down paint boxes relative to the command pivot. Clip continuous

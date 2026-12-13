@@ -759,7 +759,9 @@ select the same declaration. Use the winning native element registry's
 birth identity, occurrence and original member spans. A text leaf includes
 an authored `Element::text` inside a group and a [rigid path label](05_LAYOUT_SYSTEM.md#rigid-path-labels).
 The `PathText` leaf owns one frozen text command per placement including the unit
-placements defined in `05_LAYOUT_SYSTEM.md`. Its guide and glyphs do not
+placements defined in `05_LAYOUT_SYSTEM.md`. Freeze the selected size and
+complete line before capture. A fit-hidden occurrence retains hidden metrics
+under the original selection and contributes no command. Its guide and glyphs do not
 create observations or additional pick owners. Collision bounds, picking,
 ink, replay and publication use those same placements. Selectable SVG
 orders positioned tokens by logical source and emits the label description

@@ -1,5 +1,6 @@
 //! Local font fitting over certified metric cells, never a sampled-size quota.
 
+pub(crate) mod path;
 pub(crate) mod stability;
 #[cfg(test)]
 mod tests;
@@ -212,9 +213,13 @@ pub(crate) fn measure(
             }
         }
         proposal = proposal.clamp(minimum, ceiling);
-        if let Some(plan) = search(minimum, ceiling, &[target, proposal], |trace| {
-            selected(layout, trace)
-        })? {
+        if let Some(plan) = search(
+            minimum,
+            ceiling,
+            &[target, proposal],
+            Exhaustion::Cells,
+            |trace| selected(layout, trace),
+        )? {
             return finish(plan);
         }
     }
@@ -240,14 +245,22 @@ pub(crate) fn measure(
     }
 }
 
+#[derive(Clone, Copy)]
+enum Exhaustion {
+    Cells,
+    /// Every contributing metric is proven nondecreasing.
+    Floor,
+}
+
 /// Try real assignments before walking the remaining certified metric cells.
 /// Only the caller's spatial predicate may return `None`; errors are fatal.
-fn search(
+fn search<T>(
     minimum: f64,
     ceiling: f64,
     proposals: &[f64],
-    mut measure: impl FnMut(&Arc<stability::Stability>) -> Result<Option<ResolvedTextPlan>, Error>,
-) -> Result<Option<ResolvedTextPlan>, Error> {
+    exhaustion: Exhaustion,
+    mut measure: impl FnMut(&Arc<stability::Stability>) -> Result<Option<T>, Error>,
+) -> Result<Option<T>, Error> {
     let mut trace = Arc::new(stability::Stability::new(ceiling, minimum));
     if let Some(plan) = measure(&trace)? {
         return Ok(Some(plan));
@@ -263,6 +276,9 @@ fn search(
         if let Some(plan) = measure(&Arc::new(stability::Stability::new(minimum, minimum)))? {
             return Ok(Some(plan));
         }
+    }
+    if matches!(exhaustion, Exhaustion::Floor) {
+        return Ok(None);
     }
     loop {
         let lower = trace.lower().map_err(Error::from)?;
