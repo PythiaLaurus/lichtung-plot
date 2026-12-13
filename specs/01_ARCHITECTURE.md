@@ -208,14 +208,18 @@ primary scientific layer while enabling direct authored layers and editing.
   comes first. Index keyed routes without scanning the rows per label.
 - For [stroke gaps](05_LAYOUT_SYSTEM.md#path-label-stroke-gaps), collect
   reservations within one actual panel measurement before executing paint
-  order. Resolve a live carrier once, index its contours in traversal order,
+  order. Resolve a live carrier once, index its runs in traversal order,
   and retain each selected text plan and placement for its ordinary label
-  command. Build the station index lazily per selected contour using the
-  same continuous parts as ordinary path labels. Keep source arc commands
-  alongside the original paint ranges: one arc can expand to many cubics.
+  command. On broken axes build the run index during native ink projection.
+  Each entry links the original contour and one-sided restricted source
+  traces to their paint command ranges and subdivision parameters. Do not
+  repartition per label or infer parts from the painted subpaths. Build
+  stations lazily for selected runs only: an unselected run need not have
+  a regular tangent. Keep the directed arc source even when a single arc
+  expands to many cubics or chords.
   Share station inversion with placement and decoration tracing. Each
   part owns its `Close` topology, including any nonzero closing edge.
-  Within the measurement, reuse each parallel by leaf, contour and
+  Within the measurement, reuse each parallel by leaf, continuous part and
   signed source-direction offset. Refine the projected source edges,
   retaining each child's parent occurrence and parameter range. Only
   original stroke stations enter the union across different parallels.

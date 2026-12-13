@@ -587,22 +587,33 @@ impl Part {
         Ok(())
     }
 
-    pub(super) fn append_stroke(&self, path: &mut kurbo::BezPath, a: f64, b: f64) -> Result<()> {
-        let mut first = true;
-        let mut append = |curve: &Curve, t0, t1| {
-            if first {
-                path.move_to(curve.sample(t0)?.0);
-                first = false;
+    pub(super) fn append_stroke(
+        &self,
+        path: &mut kurbo::BezPath,
+        a: f64,
+        b: f64,
+        paint: Option<(&ink::Run, &[PathCommand])>,
+    ) -> Result<()> {
+        let mut append = |lo: f64, hi: f64| {
+            if lo >= hi {
+                return Ok(());
             }
-            curve.append_offset(t0, t1, 0., path)
+            if let Some((run, commands)) = paint {
+                return run.append(self, commands, path, lo, hi);
+            }
+            self.visit_interval(lo, hi, |curve, t0, t1| {
+                if path.is_empty() {
+                    path.move_to(curve.sample(t0)?.0);
+                }
+                curve.append_offset(t0, t1, 0., path)
+            })
         };
         if self.closed && a > b {
-            // One retained run across the seam: follow the actual closing
-            // edge, then continue without a MoveTo or an extra chord.
-            self.visit_interval(a, self.length, &mut append)?;
-            self.visit_interval(0., b, append)
+            // The suffix and prefix share a single MoveTo and seam join.
+            append(a, self.length)?;
+            append(0., b)
         } else {
-            self.visit_interval(a, b, append)
+            append(a, b)
         }
     }
 }

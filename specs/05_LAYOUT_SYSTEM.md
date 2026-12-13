@@ -993,11 +993,21 @@ at each end are CSS distances along the actual label baseline `Q`.
 Apply `reverse` before the left normal offset as above. Upright reading
 does not change the reservation.
 
-Clamp padded intervals on open parts. On a `Close` contour, the lap
+Require a live reference to `Element::path` with affine projection on
+each retained branch. For primary and secondary axis breaks select
+`part` from the same maximal source runs as ordinary placement, after
+combining both axes' exclusions and joining any retained closing seam.
+`source_contour` identifies the original contour, not the pen-down run.
+Empty and fully hidden contours contribute no run on broken axes.
+A real short run keeps its ordinal even if the advance cannot fit.
+
+Select the run before constructing `Q`. Clamp padded intervals on open
+parts, including a joined tail and head with open break ends. Padding
+cannot continue on another run. On an uninterrupted `Close` loop the lap
 includes the line from the last point to the first, if nonzero.
 Wrap both the occupied interval and its padding across the seam. If
 padding at each end is at least half the remaining lap, reserve the
-whole contour without adding the padding or iterating over turns.
+whole run without adding the padding or iterating over turns.
 Otherwise split at the seam into at most two intervals. For reverse
 travel reflect each bounded interval `[u,v]` to `[L-v,L-u]` in source
 order, where `L` is the length of `Q`. Keep metrics unwrapped.
@@ -1010,7 +1020,7 @@ distances nor a ratio of whole lengths gives this correspondence in
 general. Reject unresolved or degenerate offsets as for ordinary labels.
 
 Take the union in `P` stations per carrier leaf, actual panel and
-contour across all offsets and both travel directions. Open and
+continuous part across all offsets and both travel directions. Open and
 closed contours may coexist in one path. Hidden placements and zero-opacity
 branches contribute nothing. A cut may span a vertex but must leave other
 visits to the same point, other contours and other declarations intact.
@@ -1018,14 +1028,13 @@ It never changes the centreline, scale training, part numbering or text
 metrics. See the [rendering contract](02_RENDERING_CONTRACT.md) for stroke
 phase, clipping and extraction.
 
-Require a live reference to `Element::path` with affine projection
-without breaks. A reservation can cross lines, quadratic and cubic
+A reservation can cross lines, quadratic and cubic
 Béziers, directed arcs and their implicit connectors. For solid strokes
 invert both cuts on the measured continuous part, including its internal
 subdivisions. Restrict the polynomial at those parameters. A collinear
 traversal may use its exact monotone lines. For an arc use the unwrapped
 circle or parametric ellipse under the effective affine, with the 4096 radian
-angle bound above. Never measure the cubic paint approximation or search
+angle bound above. Never measure the ink approximation or search
 for a spatially nearest cut. Coincident endpoints do not imply `Close`.
 
 Support butt-capped solid-color strokes, including opaque dashes. For

@@ -161,16 +161,20 @@ impl PathText {
     /// whitespace), with `padding` extra CSS pixels at both ends. Zero
     /// clears exactly the advance. The default leaves the stroke intact.
     ///
-    /// Requires an affinely projected [`Element::path`] with a butt-capped
-    /// solid-color stroke. Supports lines, Béziers and directed arcs. On
-    /// contours closed by `Close`, the advance and padding wrap across the
-    /// seam. Coincident open endpoints do not wrap. Covering a full lap
-    /// suppresses only that contour's stroke.
+    /// Requires a referenced [`Element::path`] with a butt-capped solid-color
+    /// stroke and affine projection on each axis branch. Supports lines,
+    /// Béziers and directed arcs. On broken axes, [`Self::part`] selects
+    /// one continuous run. Padding stops at its break ends, even if the
+    /// next run belongs to the same contour.
+    ///
+    /// Only an uninterrupted `Close` loop wraps the advance and padding.
+    /// Coincident open endpoints do not wrap. Full coverage suppresses
+    /// only the selected run's stroke.
     ///
     /// With [`Self::normal_offset`], measure both advance and padding on
     /// the offset baseline, then cut the original stroke at the matching
     /// curve parameters. Nonzero offsets require smooth joins and a
-    /// regular offset throughout the selected contour.
+    /// regular offset throughout the selected run.
     ///
     /// Opaque dashes on curves or closed contours use the original path
     /// and CSS dash stations. Devices may locate those stations

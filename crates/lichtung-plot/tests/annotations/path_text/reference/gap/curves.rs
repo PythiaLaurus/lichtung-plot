@@ -9,6 +9,16 @@ use lichtung_plot::{
     Color, Element, Plot, Result,
 };
 
+pub(super) fn filled(out: &lichtung_plot::Output) -> Result<Vec<String>> {
+    let bytes = out.encode(Format::svg().preserve_text(true))?;
+    let svg = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    Ok(svg
+        .descendants()
+        .filter(|n| n.has_tag_name("path") && n.attribute("fill").is_some_and(|f| f != "none"))
+        .filter_map(|n| n.attribute("d").map(str::to_owned))
+        .collect())
+}
+
 #[test]
 fn mixed_beziers_keep_the_original_stations_fill_and_arrowheads() -> Result<()> {
     let quad = Path2D::new()
@@ -77,15 +87,6 @@ fn mixed_beziers_keep_the_original_stations_fill_and_arrowheads() -> Result<()> 
     for (actual, expected) in lengths.iter().zip(expected) {
         assert!((actual - expected).abs() < 1e-4, "{actual} {expected}");
     }
-    let filled = |out: &lichtung_plot::Output| -> Result<Vec<String>> {
-        let bytes = out.encode(Format::svg().preserve_text(true))?;
-        let svg = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
-        Ok(svg
-            .descendants()
-            .filter(|n| n.has_tag_name("path") && n.attribute("fill").is_some_and(|f| f != "none"))
-            .filter_map(|n| n.attribute("d").map(str::to_owned))
-            .collect())
-    };
     let fills = filled(&before)?;
     assert_eq!(fills.len(), 3);
     assert_eq!(filled(&out)?, fills);

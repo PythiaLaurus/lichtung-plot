@@ -418,6 +418,10 @@ impl Trace {
             .map_err(|e| e.with_prefix(&format!("command {} at t={t}", self.command)))
     }
 
+    pub(super) fn is_curve(&self) -> bool {
+        !matches!(self.source, Source::Line(..))
+    }
+
     /// A trace has already been restricted to one side of every break.
     /// Both consumers use this same command, cell and branch transform.
     pub(super) fn measure(&self, part: &mut Part) -> Result<()> {
@@ -601,7 +605,7 @@ impl Trace {
         Ok((velocity, vector(1)))
     }
 
-    fn locate(&self, error: Error) -> Error {
+    pub(super) fn locate(&self, error: Error) -> Error {
         error.with_prefix(&format!("command {}", self.command))
     }
 

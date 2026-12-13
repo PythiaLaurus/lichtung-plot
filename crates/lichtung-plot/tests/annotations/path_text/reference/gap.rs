@@ -1,4 +1,5 @@
 //! Gap ownership is by traversal, not by page coordinates or paint.
+mod breaks;
 mod closed;
 mod curves;
 mod dash;

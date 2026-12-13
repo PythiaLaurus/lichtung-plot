@@ -51,9 +51,15 @@ pub(in super::super) struct Route<'a> {
 
 struct Travel<'a> {
     ink: Range<usize>,
-    arc_source: Option<(usize, &'a [PathCommand])>,
+    source: Source<'a>,
     baseline: Option<baseline::Part>,
     holes: Vec<(f64, f64)>,
+}
+
+enum Source<'a> {
+    // Unbroken affine contours need their source commands only for arcs.
+    Whole(Option<(usize, &'a [PathCommand])>),
+    Run(baseline::ink::Run),
 }
 
 fn reserve(
@@ -197,18 +203,21 @@ pub(in super::super) fn prepare<'a>(
                 if route.address != address {
                     return Err(Error::Render("mismatched gap carrier address".into()));
                 }
-                let travel = route
-                    .parts
-                    .get_mut(guide.part)
-                    .ok_or_else(|| Error::Render("missing pathtext part".into()))?;
+                let count = route.parts.len();
+                let travel = route.parts.get_mut(guide.part).ok_or_else(|| {
+                    Error::Render(format!("missing pathtext part; {count} continuous parts").into())
+                })?;
                 let part: &baseline::Part = match &mut travel.baseline {
                     Some(part) => part,
-                    slot @ None => slot.insert(baseline::Part::affine_contour(
-                        guide.part,
-                        &route.path.commands()[travel.ink.clone()],
-                        travel.arc_source,
-                        &route.map,
-                    )?),
+                    slot @ None => slot.insert(match &mut travel.source {
+                        Source::Whole(arc) => baseline::Part::affine_contour(
+                            guide.part,
+                            &route.path.commands()[travel.ink.clone()],
+                            *arc,
+                            &route.map,
+                        )?,
+                        Source::Run(run) => run.measure()?,
+                    }),
                 };
                 let d = guide.source_offset();
                 let offset: Option<&baseline::Offset> = if d == 0. {
@@ -267,10 +276,28 @@ impl<'a> Route<'a> {
         let tf = native_transform(&native, source, lines, &mut frame)?;
         let frame = frame_with_secondary_temporal(&frame, &tf);
         let map = tf.curve_map(&frame, None)?;
-        if !map.affine() || map.gaps(&frame).iter().any(|g| !g.is_empty()) {
+        if !map.affine() {
             return Err(Error::Render(
-                "gap requires affine projection without axis breaks".into(),
+                "gap requires affine projection on each axis branch".into(),
             ));
+        }
+        if map.gaps(&frame).iter().any(|g| !g.is_empty()) {
+            let (projected, runs) = baseline::ink::indexed(path, &tf, &frame, &map)?;
+            let parts = runs
+                .into_iter()
+                .map(|run| Travel {
+                    ink: run.ink.clone(),
+                    source: Source::Run(run),
+                    baseline: None,
+                    holes: Vec::new(),
+                })
+                .collect();
+            return Ok(Self {
+                address,
+                path: projected,
+                map: Rc::new(map),
+                parts,
+            });
         }
         let projected = project_affine(path, &tf, &frame, &map)?;
         // Affine paint expands each Arc to cubics, preserving contour
@@ -284,7 +311,7 @@ impl<'a> Route<'a> {
                 let arc_source = baseline::has_arc(commands).then_some((range.start, commands));
                 Ok(Travel {
                     ink: ink?,
-                    arc_source,
+                    source: Source::Whole(arc_source),
                     baseline: None,
                     holes: Vec::new(),
                 })
@@ -338,13 +365,18 @@ impl<'a> Route<'a> {
                     continue;
                 }
             }
-            let contour_dash = cycle.as_deref().filter(|_| {
-                commands.iter().any(|c| {
+            let run = match &travel.source {
+                Source::Whole(_) => None,
+                Source::Run(run) => Some(run),
+            };
+            let contour_dash = cycle.as_deref().filter(|_| match run {
+                Some(run) => run.needs_dash_plan(),
+                None => commands.iter().any(|c| {
                     matches!(
                         c,
                         PathCommand::QuadTo(..) | PathCommand::CubicTo(..) | PathCommand::Close
                     )
-                })
+                }),
             });
             if reservation.is_none() || contour_dash.is_some() {
                 for &command in commands {
@@ -359,7 +391,7 @@ impl<'a> Route<'a> {
                         stroke.dashoffset,
                         &travel.holes,
                     )
-                    .map_err(|e| e.with_prefix(&format!("pathtext gap contour {index}")))?;
+                    .map_err(|e| e.with_prefix(&format!("pathtext gap part {index}")))?;
                     push(std::mem::take(&mut path), phase, Some(array));
                 } else if period.is_some() {
                     push(std::mem::take(&mut path), stroke.dashoffset, None);
@@ -381,7 +413,12 @@ impl<'a> Route<'a> {
                 crate::operation::check()?;
                 if part.is_closed() || cursor < a {
                     runs.truncate(0);
-                    part.append_stroke(&mut runs, cursor, a)?;
+                    part.append_stroke(
+                        &mut runs,
+                        cursor,
+                        a,
+                        run.map(|r| (r, self.path.commands())),
+                    )?;
                     path.extend_bez(&runs);
                     if let Some(period) = period {
                         let phase = (stroke.dashoffset + cursor).rem_euclid(period);

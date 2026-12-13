@@ -757,25 +757,33 @@ Apply [path-label gaps](05_LAYOUT_SYSTEM.md#path-label-stroke-gaps) to the
 carrier stroke before capturing draw operations. For offset labels use
 the union mapped back to the original traversal `P` for both solid cuts
 and dash windows. The offset baseline `Q` never replaces the stroke or
-determines its dash phase. Keep the carrier fill on the
-original path and arrows at the original tips, under the original clips
-and compositing scopes. Preserve joins within retained spans and reuse
-the original paint commands on uncut contours. For solid strokes retain
-Bézier subcurves and emit restricted directed arcs as tolerance-controlled
-cubics. When a closed solid's seam survives, emit the retained suffix
+determines its dash phase. Keep the carrier fill on the original projected
+path and arrows at the original tips, under the original clips and
+compositing scopes. Preserve joins within retained spans and reuse the
+original paint commands on uncut runs. For solid strokes retain Bézier
+subcurves. Emit restricted directed arcs as tolerance-controlled cubics
+on unbroken affine maps. Where native projection uses chords on a broken
+axis, retain the original interior vertices in source parameter order
+and evaluate new cut endpoints on the continuous branch. Do not retessellate
+the rest of the run.
+
+When a closed solid's seam survives, emit the retained suffix
 and prefix as one open run. Traverse the actual closing edge and turn
 through the original join; neither insert a cap at the seam nor close
 the run with a chord. Preserve `Close` on untouched contours.
 
-For an open dashed polyline span starting at original contour station
-`s`, use the original CSS dash offset plus `s` modulo the resolved cycle.
-Each original contour starts at the original phase.
+Each native `MoveTo` starts at the original dash phase, including a
+re-entry after an axis break. A retained tail and head joined through
+an old closing seam share one origin at the tail's re-entry. Neither
+the old seam nor a source subdivision resets the pattern. For an open
+dashed polyline span starting at station `s` from that origin, use the
+original CSS dash offset plus `s` modulo the resolved cycle.
 
-For a cut dashed contour that is closed or contains curves, keep the
-original paint path, including its `MoveTo`, Béziers, arc expansion,
+For a cut dashed run that is closed or contains curves (including arcs
+painted as chords), keep its original `MoveTo`, Béziers, arc expansion,
 connectors and any `Close`. This retains the join when the original
 terminal and initial dashes meet across an unreserved seam. Use
-one dash sequence on that contour alone. Intersect the original on
+one dash sequence on that run alone. Intersect the original on
 windows (including the initial offset) with the complement of the union
 of measured CSS gaps. Extend the sequence past the control polygon and
 the measured part so it cannot repeat within the traversal. A terminal
