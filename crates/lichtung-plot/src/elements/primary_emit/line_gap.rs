@@ -1,17 +1,12 @@
 //! Map route cuts back to the original scientific drawing operations.
 //! Vertex identity survives changes of paint, coincident visits and
 //! quantization. Only the fractional position is interpolated at paint.
-mod dash;
-
 use super::{
-    CanonicalSvgPaint, CanonicalSvgStroke, LineCap, LocalEditRecord, Path2D, PrimaryOverrideBackend,
+    CanonicalSvgPaint, CanonicalSvgStroke, LocalEditRecord, Path2D, PrimaryOverrideBackend,
 };
-use crate::elements::PathCommand;
+use crate::render::ink::polyline::{self, Site};
 use crate::{Error, Result};
-use kurbo::{BezPath, Point};
 use std::{collections::HashMap, ops::Range};
-
-type Site = (usize, f64);
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LineGaps(HashMap<usize, Gap>);
@@ -64,12 +59,6 @@ impl PrimaryOverrideBackend<'_> {
     }
 }
 
-struct Pen<'a> {
-    path: &'a Path2D,
-    stroke: &'a CanonicalSvgStroke,
-    out: Path2D,
-}
-
 impl Gap {
     /// A single nonzero fill per original operation keeps translucent
     /// self-crossings single-painted, with independently capped ends.
@@ -102,72 +91,6 @@ impl Gap {
             vector = path.map_affine(|(x, y)| (fmt_coord(x), fmt_coord(y)));
             &vector
         };
-        let mut pen = Pen {
-            path,
-            stroke,
-            out: Path2D::new(),
-        };
-        if let Some(array) = stroke.dasharray.as_deref() {
-            dash::paint(&mut pen, array, stroke.dashoffset, &self.0)?;
-        } else {
-            pen.retain((0, 0.)..last, &self.0)?;
-        }
-        Ok(pen.out)
-    }
-}
-
-impl Pen<'_> {
-    fn point(&self, i: usize) -> Point {
-        match self.path.commands()[i] {
-            PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => Point::new(x, y),
-            _ => unreachable!("scientific line vertex"),
-        }
-    }
-
-    fn sample(&self, (i, t): Site) -> Point {
-        if t == 0. {
-            self.point(i)
-        } else {
-            self.point(i).lerp(self.point(i + 1), t)
-        }
-    }
-
-    // A shared endpoint is a cut, too. Do not add a projecting cap when
-    // a label ends exactly at an original on transition (or vice versa).
-    fn retain(&mut self, on: Range<Site>, cuts: &[Range<Site>]) -> Result<()> {
-        let mut from = on.start;
-        let mut start_cap = self.stroke.cap;
-        for hole in cuts.iter().take_while(|h| h.start <= on.end) {
-            crate::operation::check()?;
-            if from < hole.start {
-                self.span(from, hole.start, start_cap, LineCap::Butt)?;
-            }
-            from = hole.end;
-            start_cap = LineCap::Butt;
-            if from >= on.end {
-                return Ok(());
-            }
-        }
-        if from < on.end {
-            self.span(from, on.end, start_cap, self.stroke.cap)?;
-        }
-        Ok(())
-    }
-
-    fn span(&mut self, from: Site, to: Site, start_cap: LineCap, end_cap: LineCap) -> Result<()> {
-        let mut center = BezPath::new();
-        center.move_to(self.sample(from));
-        for i in from.0 + 1..to.0 + usize::from(to.1 > 0.) {
-            crate::operation::checkpoint()?;
-            center.line_to(self.point(i));
-        }
-        center.line_to(self.sample(to));
-        crate::render::ink::append_span(
-            &mut self.out,
-            center.elements(),
-            self.stroke,
-            start_cap,
-            end_cap,
-        )
+        polyline::outline(path, stroke, &self.0)
     }
 }

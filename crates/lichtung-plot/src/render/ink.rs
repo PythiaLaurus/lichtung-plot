@@ -3,6 +3,7 @@
 //! can be established; unsupported effects keep an unknown extent.
 
 pub(crate) mod geometry;
+pub(crate) mod polyline;
 
 use kurbo::{Affine, BezPath, PathEl, Point, Vec2};
 use roxmltree::{Document, Node};
@@ -321,7 +322,7 @@ pub(crate) fn append_span(
         &kurbo::StrokeOpts::default(),
         0.0001,
     );
-    if ink.is_empty() && start == end && start != LineCap::Butt {
+    if ink.is_empty() && stroke.dasharray.is_none() && start == end && start != LineCap::Butt {
         // An uncut M..L or M..Z with no travel still owns a cap.
         if let Some(PathEl::MoveTo(point)) = center.first() {
             append_dot(out, *point, stroke);
