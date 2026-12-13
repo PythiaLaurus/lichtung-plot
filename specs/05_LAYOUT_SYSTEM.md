@@ -939,7 +939,7 @@ For part length `L` and selected advance `A`, `text::PathAlign::Start` (default)
 `Center` and `End` choose `f = 0, 1/2, 1`. The occupied interval starts
 at `s - f*A`, where `s` defaults to `f*L`. `at` accepts CSS pixels or
 `text::PathStation::Fraction` of `L`. Require `0 <= s <= L` even on a loop.
-For an open part require `s - f*A >= 0` and `s + (1-f)*A <= L`. The available
+To fit an open part require `s - f*A >= 0` and `s + (1-f)*A <= L`. The available
 advance is therefore `L-s`, `2*min(s,L-s)` or `s`, respectively. A closed
 part allows one seam crossing and at most `L` of travel. Use the actual
 selected parallel `Q` after cuts, reversal and offset for both the assignment
@@ -961,7 +961,7 @@ miss use the common measured size program down to the inclusive floor.
 Compare the complete rounded pen, including leading and trailing spaces,
 to the available travel without rounding the assignment up. Reshape with
 the original prepared fonts and inline tree. Fixed px runs and graphic
-advances keep their sizes; never scale a finished line or cut its glyphs.
+advances keep their sizes; never scale a finished line or trim glyphs to fit.
 Size trials do not project the guide or solve stations again.
 
 Explicit `TextOverflow::ellipsis` uses the ordinary grapheme views, including
@@ -997,7 +997,8 @@ Do not regroup after a terminal Hide.
 As for native rows, check explicit `distinct(true)` against earlier
 surviving displays of the same repeated leaf in actual route order,
 including independently sized members and ignoring bidi controls.
-The later member's failure policy determines error or hiding. Freeze
+The later member's failure policy determines error or hiding. Clip retains
+the selected display; a duplicate alone is not a spatial miss. Freeze
 the final view and size before stationing and reserving its gap.
 
 Omitted overflow and `TextOverflow::complete()` fail on exhaustion.
@@ -1006,7 +1007,26 @@ policy of `TextOverflow::ellipsis`, converts that miss to a frozen hidden
 occurrence under its original owner and group, with no placement or gap.
 Invalid stations, missing or unbounded parts, projection, font, shaping
 and placement errors remain errors. Reject forced lines, negative unit
-advances, Clip, Visible, wrapping and conflicting block layout.
+advances, Visible, wrapping and conflicting block layout.
+
+On a real travel miss, `TextOverflow::clip()` and terminal
+`TextFailure::Clip` after explicit ellipsis keep the **complete original
+pen** at the permitted floor (the fixed size without fitting). A local
+Clip participates in Uniform but does not count as a fitting trial.
+Use the common floor for a joint miss. A zero line cap still admits no
+placement. A successful complete or marked pen has no overflow clip.
+
+Terminal clipping requires an open straight continuous part; diagnose
+curved, returning or closed parts only if clipping is reached. Keep the
+original anchor and full rigid pen frame even when the middle or a unit
+lies outside the part. Intersect the painted result with the two inward
+half-planes normal to travel at `Q(0)` and `Q(L)`, including overhang at
+either end, displaced fragments, rules and inline graphics. This can cut
+through a single glyph. Do not bridge a break or repeat on another turn.
+Clamp both endpoints of each occupied station interval to `[0,L]` for
+reporting and gaps. Sample the occupied start, middle and end on the
+actual part. Keep full advances, page pen segments, local line metrics
+and pre-clip ink. Visual ancestor clips further restrict visible ink.
 
 Choose the interval `[s0,s1]` and upright direction once. For pen interval
 `[a,b]` use stations `[s0+a,s0+b]`, or `[s1-b,s1-a]` when flipped. Place
@@ -1053,7 +1073,8 @@ unit boxes; pre-clip ink and visible bounds use the actual placed marks.
 
 `PathText::gap(padding: f64) -> Result<Self>` sets `PathTextGuide.gap`.
 The default `None` preserves the stroke. `Some(0.)` clears the full placed
-advance, including whitespace. Use the selected size's station interval `[a,b]`,
+advance on the carrier, including whitespace. Use the selected size's
+occupied station interval `[a,b]` after any terminal travel clipping,
 never glyph bounds. Both the advance and the finite nonnegative padding
 at each end are CSS distances along the actual label baseline `Q`.
 Apply `reverse` before the left normal offset as above. Upright reading
@@ -1061,7 +1082,7 @@ does not change the reservation.
 
 Apply the label's effective visual clips **after** placement. A partial
 or empty intersection changes only visible ink. Keep the complete
-advance and padding, the selected part, stations and pre-clip metrics,
+reservation and padding, the selected part, stations and pre-clip metrics,
 including for each edited group occurrence. A fully clipped placement
 is not hidden. Explicit hiding or zero effective opacity releases its
 reservation. Only `visible_only(true)` requests the panel-rectangle

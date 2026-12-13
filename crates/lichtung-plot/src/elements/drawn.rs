@@ -1330,35 +1330,36 @@ pub(crate) fn compute_clipped_ink_bounds(
                 };
                 // A clip's enclosing box can include a hole or a glyph counter.
                 // Use the same frozen fills as text_metrics when available.
-                let clipped = |clip| {
-                    if paths.is_empty() || placed.plan.path.is_none() {
+                let mut clipped = || {
+                    let path = placed.plan.path.as_ref()?;
+                    if paths.is_empty() && path.clip.is_none() {
                         return None;
                     }
                     // Embedded fragments have no live capture. Use their own
                     // fonts and the translated command, just as for replay.
                     let shifted;
-                    let command = if let Some(frozen) = retained {
+                    let command = if let Some(command) = capture.as_ref().and_then(|c| c.get()) {
+                        command
+                    } else {
                         shifted = crate::render::primitives::CanonicalPlannedText::new_with_fonts(
                             placed.placement,
                             &placed.plan,
                             source_root_height,
                             None,
-                            Some(frozen.clone()),
+                            retained.clone(),
                         )
                         .ok()?;
                         &shifted
-                    } else {
-                        capture.as_ref()?.get()?
                     };
                     crate::TextMetrics::clipped_ink(
                         command,
                         retained.as_deref().or(fonts),
-                        clip,
-                        &paths,
+                        active,
+                        &mut paths,
                     )
                     .ok()
                 };
-                if let Some(ink) = active.and_then(clipped) {
+                if let Some(ink) = clipped() {
                     if let Some(b) = ink {
                         include_box(
                             b.left(),

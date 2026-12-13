@@ -9,7 +9,7 @@ use crate::render::ink::{
     geometry::{self, ClipPath},
     Precision,
 };
-use crate::render::primitives::CanonicalPlannedText;
+use crate::render::primitives::{CanonicalPlannedText, TextClip};
 use crate::scene::RenderedScene;
 use crate::{Error, Result};
 use kurbo::{Affine, BezPath, Point, Shape};
@@ -30,7 +30,10 @@ impl TextMetrics {
             .retained_fonts()
             .cloned()
             .or_else(|| scene.native_frozen_fonts());
-        let paths = PageInk::clip_scopes(scopes, viewport.height(), &mut clip)?;
+        let mut paths = PageInk::clip_scopes(scopes, viewport.height(), &mut clip)?;
+        if clip.is_some() {
+            clip = travel_clip(command, clip, &mut paths)?;
+        }
         let ink = PageInk::measure(command, fonts.as_deref(), clip, &paths)?;
         for (local, placed) in metrics.lines.iter_mut().zip(&text.lines) {
             place_logical(
@@ -60,11 +63,35 @@ impl TextMetrics {
     pub(crate) fn clipped_ink(
         command: &CanonicalPlannedText,
         fonts: Option<&FrozenFontRegistry>,
-        clip: Rect,
-        paths: &[ClipPath],
+        clip: Option<Rect>,
+        paths: &mut Vec<ClipPath>,
     ) -> Result<Option<Rect>> {
-        Ok(PageInk::measure(command, fonts, Some(clip), paths)?.visible)
+        let depth = paths.len();
+        let clip = travel_clip(command, clip, paths)?;
+        let result = PageInk::measure(command, fonts, clip, paths).map(|ink| ink.visible);
+        paths.truncate(depth);
+        result
     }
+}
+
+// An extracted fragment need not have an enclosing page clip. Its own
+// travel mask supplies the initial finite region in that case.
+fn travel_clip(
+    command: &CanonicalPlannedText,
+    clip: Option<Rect>,
+    paths: &mut Vec<ClipPath>,
+) -> Result<Option<Rect>> {
+    let Some(TextClip::Travel(path)) = &command.0.clip else {
+        return Ok(clip);
+    };
+    let mask = ClipPath {
+        path: path.clone(),
+        rule: crate::style::FillRule::NonZero,
+    };
+    let bounds = mask.bounds()?;
+    crate::data::source::reserve_source(paths, 1)?;
+    paths.push(mask);
+    Ok(clip.map_or(Some(bounds), |r| r.intersection(bounds)))
 }
 
 struct PageInk<'a> {
@@ -88,8 +115,8 @@ impl<'a> PageInk<'a> {
         let text = &command.0;
         if text.suppressed {
             clip = None;
-        } else if let (Some(region), Some(local)) = (clip, text.clip) {
-            clip = region.intersection(Rect::from_canonical(local)?);
+        } else if let (Some(region), Some(TextClip::Region(local))) = (clip, &text.clip) {
+            clip = region.intersection(Rect::from_canonical(*local)?);
         }
         for (line, placed) in text.text.lines.iter().zip(&text.lines) {
             let origin = placed.origin.value();

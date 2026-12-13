@@ -518,7 +518,7 @@ fn member<'a, 'src>(
             .is_some_and(crate::elements::path_text::conflicting_layout)
     {
         return Err(Error::Data(
-            "pathtext requires a single line with path-owned placement and error or hide as the terminal action".into(),
+            "pathtext requires a single line with path-owned placement and Error, Hide or Clip as the terminal action".into(),
         ));
     }
     let shared =
@@ -762,16 +762,18 @@ fn measure_on<'a>(
     reason = "selected text coordinates in canonical CSS quanta"
 )]
 fn place_on(
-    path_fit::Line { plan, units, .. }: path_fit::Line,
+    selected: path_fit::Line,
     window: baseline::Window,
     guide: &PathTextGuide,
     part: &baseline::Part,
     figure_height: f64,
 ) -> Result<PlacedText> {
     use crate::render::backend::{PlannedTextPlacement, Point2D, TextAnchor};
+    let clip = !selected.fits();
+    let path_fit::Line { plan, units, .. } = selected;
     let line = &plan.lines[0];
     let advance = line.logical_advance_quanta as f64 / 1024.;
-    let station = window.locate(guide, part, advance)?;
+    let station = window.locate(guide, part, advance, clip)?;
     let reading = if station.flipped {
         -station.tangent
     } else {
@@ -780,7 +782,7 @@ fn place_on(
     // The backend rotates about its ink-aligned block anchor. Undo the
     // selected line's bearing so its *advance* midpoint hits the station.
     let bearing = line.translation_x_quanta as f64 / 1024.;
-    let pivot = station.samples[1] - reading * (advance / 2. + bearing);
+    let pivot = station.pen_middle - reading * (advance / 2. + bearing);
     let placement = PlannedTextPlacement::baseline(
         Point2D::new(pivot.x, figure_height - pivot.y),
         TextAnchor::Start,
@@ -810,10 +812,16 @@ fn place_on(
     let mut rigid = true;
     let mut path = units.place(metrics, |a, b| {
         crate::operation::check()?;
-        let (interval, middle, tangent) = station.unit(guide.reverse, a, b)?;
+        let interval = station.stations(a, b);
         // Straight lines keep the original unsplit runs and the same
         // single rounded pivot as ordinary baseline placement.
         let target = pivot + reading * (bearing + a.midpoint(b));
+        let (middle, tangent) = if clip {
+            // Clip the occupied stations, not the unit's pen frame.
+            (target, reading)
+        } else {
+            station.unit(guide.reverse, interval)?
+        };
         rigid &= middle.distance(target) <= 1e-7 && (reading - tangent).hypot() <= 1e-10;
         Ok(crate::text::PathTextUnit {
             pen: (a, b),
@@ -822,6 +830,15 @@ fn place_on(
             direction: (tangent.x, tangent.y),
         })
     })?;
+    let origin = kurbo::Vec2::new(origin.x, origin.y);
+    if let Some(ports) = station.ports {
+        path.clip = Some(crate::layout::text::path::TravelClip::new(
+            ports,
+            station.tangent,
+            origin,
+            line,
+        )?);
+    }
     path.rigid = rigid;
     if rigid {
         for unit in &mut path.metrics.units {
@@ -830,12 +847,7 @@ fn place_on(
             unit.direction = (reading.x, reading.y);
         }
     }
-    path.decorations = station.decorations(
-        line,
-        guide.reverse,
-        rigid,
-        kurbo::Vec2::new(origin.x, origin.y),
-    )?;
+    path.decorations = station.decorations(line, guide.reverse, rigid, origin)?;
     Ok(PlacedText {
         placement,
         plan: plan.on_path(path),

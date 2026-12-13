@@ -246,10 +246,10 @@ enum PlannedCall {
 }
 
 impl PlannedCall {
-    fn text_clip(&self) -> Option<CanonicalBox> {
+    fn text_clip(&self) -> Option<&crate::render::primitives::TextClip> {
         match self {
-            Self::PlannedText(text) => text.canonical.0.clip,
-            Self::PlannedBracket(bracket) => bracket.canonical.text.0.clip,
+            Self::PlannedText(text) => text.canonical.0.clip.as_ref(),
+            Self::PlannedBracket(bracket) => bracket.canonical.text.0.clip.as_ref(),
             _ => None,
         }
     }

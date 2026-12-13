@@ -227,6 +227,26 @@ pub(super) struct Part {
 }
 
 impl Part {
+    fn straight(&self) -> Result<bool> {
+        if let Some(&straight) = self.straight.get() {
+            return Ok(straight);
+        }
+        let Curve::Line(origin, next) = self.edges[0].curve else {
+            return Ok(false);
+        };
+        let first = (next - origin).normalize();
+        for edge in &self.edges {
+            crate::operation::check()?;
+            if !matches!(edge.curve, Curve::Line(a,b)
+                if ((b-a).normalize() - first).hypot() <= 1e-10
+                    && (b - origin).cross(first).abs() <= ACCURACY)
+            {
+                return Ok(*self.straight.get_or_init(|| false));
+            }
+        }
+        Ok(*self.straight.get_or_init(|| true))
+    }
+
     // The scalar derivative in Bernstein form is proportional to
     // a(1-t)² + 2b(1-t)t + ct². Only simple interior roots split travel.
     // A repeated root has the same unit tangent on both sides; bisecting
@@ -767,36 +787,36 @@ pub(super) struct Station<'a> {
     part: &'a Part,
     pub(super) length: f64,
     pub(super) closed: bool,
+    // Full station arithmetic belongs to the pen. Only its intersection
+    // with the carrier can supply samples or reserve the stroke.
+    pen: (f64, f64),
     pub(super) interval: (f64, f64),
+    pub(super) pen_middle: Point,
+    pub(super) ports: Option<[Point; 2]>,
     pub(super) samples: [Point; 3],
     pub(super) tangent: Vec2,
     pub(super) flipped: bool,
 }
 
 impl Station<'_> {
-    fn stations(&self, start: f64, end: f64) -> (f64, f64) {
-        if self.flipped {
-            (self.interval.1 - end, self.interval.1 - start)
+    pub(super) fn stations(&self, start: f64, end: f64) -> (f64, f64) {
+        let (a, b) = if self.flipped {
+            (self.pen.1 - end, self.pen.1 - start)
         } else {
-            (self.interval.0 + start, self.interval.0 + end)
+            (self.pen.0 + start, self.pen.0 + end)
+        };
+        if self.ports.is_some() {
+            (a.clamp(0., self.length), b.clamp(0., self.length))
+        } else {
+            (a, b)
         }
     }
 
-    pub(super) fn unit(
-        &self,
-        reverse: bool,
-        start: f64,
-        end: f64,
-    ) -> Result<((f64, f64), Point, Vec2)> {
-        let interval = self.stations(start, end);
+    pub(super) fn unit(&self, reverse: bool, interval: (f64, f64)) -> Result<(Point, Vec2)> {
         let (point, tangent) = self
             .part
             .sample(interval.0.midpoint(interval.1), reverse, true)?;
-        Ok((
-            interval,
-            point,
-            if self.flipped { -tangent } else { tangent },
-        ))
+        Ok((point, if self.flipped { -tangent } else { tangent }))
     }
 }
 
@@ -854,17 +874,55 @@ impl Window {
         guide: &super::PathTextGuide,
         part: &'a Part,
         advance: f64,
+        clip: bool,
     ) -> Result<Station<'a>> {
         let Self { anchor, factor, .. } = self;
         let length = part.length;
         let start = anchor - factor * advance;
         let end = anchor + (1. - factor) * advance;
+        let ports = if clip {
+            if part.closed || !part.straight()? {
+                return Err(Error::Render(format!(
+                    "source contour {}: terminal pathtext Clip requires an open straight part; curved, returning and closed travel are unsupported", part.source_contour
+                ).into()));
+            }
+            if [start, end, length]
+                .iter()
+                .any(|s| s.abs().next_up() - s.abs() > ACCURACY)
+            {
+                return Err(Error::Render(
+                    "clipped pathtext station loses CSS precision".into(),
+                ));
+            }
+            Some([
+                part.sample(0., guide.reverse, true)?.0,
+                part.sample(length, guide.reverse, true)?.0,
+            ])
+        } else {
+            None
+        };
+        let pen = (start, end);
+        let (start, end) = if clip {
+            (start.max(0.), end.min(length))
+        } else {
+            pen
+        };
         let (middle, tangent) = part.sample(start.midpoint(end), guide.reverse, true)?;
+        let pen_middle = if clip {
+            // Extend only the rigid pen frame, never the route. In particular
+            // an off-centre anchor does not recenter the surviving ink.
+            part.sample(anchor, guide.reverse, false)?.0 + tangent * ((0.5 - factor) * advance)
+        } else {
+            middle
+        };
         let flipped = guide.upright && tangent.x < -1e-12;
         Ok(Station {
             source_contour: part.source_contour,
             length,
             closed: part.closed,
+            pen,
+            pen_middle,
+            ports,
             interval: (start, end),
             samples: [
                 part.sample(start, guide.reverse, false)?.0,

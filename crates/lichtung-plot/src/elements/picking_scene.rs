@@ -106,6 +106,20 @@ enum PickClipKind {
 }
 
 impl PickClipKind {
+    fn path(bez: BezPath, rule: FillRule) -> Self {
+        let bounds = if bez.elements().is_empty() {
+            KRect::ZERO
+        } else {
+            bez.bounding_box()
+        };
+        Self::Path {
+            bez: Arc::new(bez),
+            closed: OnceLock::new(),
+            rule,
+            bounds,
+        }
+    }
+
     fn bounds(&self) -> KRect {
         match self {
             Self::Rect(r) => *r,
@@ -2011,15 +2025,19 @@ impl PickSceneBuilder {
         else {
             return Ok(());
         };
-        let clip = payload.clip.map(canonical_box_to_krect);
-        if let Some(cr) = clip {
+        if let Some(clip) = &payload.clip {
+            use crate::render::primitives::TextClip;
+            let clip = match clip {
+                TextClip::Travel(path) => PickClipKind::path(path.clone(), FillRule::NonZero),
+                TextClip::Region(rect) => PickClipKind::Rect(canonical_box_to_krect(*rect)),
+            };
             self.push_group(
                 OpenGroupKind::Clip,
                 PickGroup {
                     opacity: 1.0,
                     blend: BlendMode::Normal,
                     isolation: Isolation::Auto,
-                    clip: Some(PickClipKind::Rect(cr)),
+                    clip: Some(clip),
                     bounds: None,
                     children: Vec::new(),
                 },
@@ -2069,7 +2087,7 @@ impl PickSceneBuilder {
                 self.text_fill(combined, alpha);
             }
         }
-        if clip.is_some() {
+        if payload.clip.is_some() {
             self.pop_group();
         }
         Ok(())
@@ -2286,23 +2304,13 @@ impl Backend for PickSceneBuilder {
 
     fn begin_path_clip(&mut self, svg_d: &str, fill_rule: FillRule) -> Result<()> {
         let bez = BezPath::from_svg(svg_d).unwrap_or_default();
-        let bounds = if bez.elements().is_empty() {
-            KRect::ZERO
-        } else {
-            bez.bounding_box()
-        };
         self.push_group(
             OpenGroupKind::Clip,
             PickGroup {
                 opacity: 1.0,
                 blend: BlendMode::Normal,
                 isolation: Isolation::Auto,
-                clip: Some(PickClipKind::Path {
-                    bez: Arc::new(bez),
-                    closed: OnceLock::new(),
-                    rule: fill_rule,
-                    bounds,
-                }),
+                clip: Some(PickClipKind::path(bez, fill_rule)),
                 bounds: None,
                 children: Vec::new(),
             },

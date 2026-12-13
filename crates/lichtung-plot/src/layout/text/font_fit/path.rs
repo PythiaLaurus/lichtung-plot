@@ -35,7 +35,7 @@ impl Line {
         })
     }
 
-    fn fits(&self) -> bool {
+    pub(crate) fn fits(&self) -> bool {
         self.plan.lines[0].logical_advance_quanta <= self.capacity
     }
 }
@@ -300,7 +300,23 @@ pub(crate) fn measure(
             .try_reserve(1)
             .map_err(|_| crate::Error::Render("pathtext assignment allocation failed".into()))?;
     }
-    if let Some(selected) = paragraph.fit(&line, minimum, maximum, available)? {
+    let selected = paragraph.fit(&line, minimum, maximum, available)?;
+    let selected = if selected.is_none()
+        && layout
+            .get_overflow()
+            .is_some_and(|o| o.get_failure() == crate::text::TextFailure::Clip)
+    {
+        // A terminal clip keeps the original pen at the floor, never a
+        // failed marker trial. Capacity stays attached for joint selection.
+        Some(if target.to_bits() == minimum.to_bits() {
+            line
+        } else {
+            Line::new(paragraph.full(minimum, None)?, capacity)?
+        })
+    } else {
+        selected
+    };
+    if let Some(selected) = selected {
         if cache {
             shared
                 .fitted

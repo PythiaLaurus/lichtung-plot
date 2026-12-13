@@ -75,7 +75,9 @@ impl<T> Joint<'_, '_, T> {
                 || self
                     .preferred(i)
                     .is_some_and(|s| s.to_bits() == size.to_bits());
+            // A locally clipped pen is a participant, not a successful trial.
             if trace.is_none()
+                && local.fits()
                 && item.size.to_bits() == size.to_bits()
                 && (allow || local.plan.display_map.is_none())
             {
@@ -244,15 +246,15 @@ pub(crate) fn select<T>(
         for (index, line) in trial.changed {
             let item = &mut members[index];
             item.size = line.plan.style.font_size;
-            item.line = if line.fits() {
-                Some(line)
-            } else if line
+            let failure = line
                 .plan
                 .request
                 .as_ref()
                 .and_then(TextLayout::get_overflow)
-                .is_some_and(|o| o.get_failure() == TextFailure::Hide)
-            {
+                .map(crate::text::TextOverflow::get_failure);
+            item.line = if line.fits() || failure == Some(TextFailure::Clip) {
+                Some(line)
+            } else if failure == Some(TextFailure::Hide) {
                 None
             } else {
                 return Err(scope.failure(FitKind::Text, format!(

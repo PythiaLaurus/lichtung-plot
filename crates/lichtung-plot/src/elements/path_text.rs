@@ -69,7 +69,9 @@ pub(crate) fn conflicting_layout(layout: &crate::text::TextLayout) -> bool {
         || r.overflow.as_ref().is_some_and(|overflow| {
             !matches!(
                 overflow.get_failure(),
-                crate::text::TextFailure::Error | crate::text::TextFailure::Hide
+                crate::text::TextFailure::Error
+                    | crate::text::TextFailure::Hide
+                    | crate::text::TextFailure::Clip
             )
         })
         || r.overlap.is_some()
@@ -151,7 +153,10 @@ impl Element {
     /// to try shortening at the preferred permitted size before shrinking.
     /// Measure the resulting line including spaces and the marker. An empty
     /// marker may retain a nonempty view. A zero line cap admits no view.
-    /// Wrapping, clipping overflow and visible overflow are unsupported.
+    /// On an open straight guide, [`TextOverflow::clip`](crate::text::TextOverflow::clip)
+    /// or a terminal [`Clip`](crate::text::TextFailure::Clip) keeps the full pen
+    /// at the minimum permitted size and clips its ink at both guide ends.
+    /// Wrapping and visible overflow are unsupported.
     pub fn pathtext(carrier: impl Into<PathTextCarrier>, text: impl Into<Text>) -> PathText {
         PathText {
             guide: PathTextGuide {
@@ -191,8 +196,9 @@ impl PathText {
     /// Interrupt the referenced stroke over the placed advance (including
     /// whitespace), with `padding` extra CSS pixels at both ends. Zero
     /// clears exactly the advance. The default leaves the stroke intact.
-    /// Clips on this label or its ancestors affect only its ink. Even a
-    /// fully clipped label reserves its complete advance and padding.
+    /// Terminal overflow clipping limits this interval to actual guide
+    /// travel. Visual clips on the label or its ancestors affect only ink;
+    /// even a fully obscured placement retains its reservation.
     ///
     /// For native ink, reference a path, polyline, segment, arc or curve
     /// with a base or effect stroke. Keep original caps, joins and miter

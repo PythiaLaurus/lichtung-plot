@@ -778,9 +778,12 @@ an authored `Element::text` inside a group and a [rigid path label](05_LAYOUT_SY
 The `PathText` leaf owns one frozen text command per placement including the unit
 placements defined in `05_LAYOUT_SYSTEM.md`. Freeze the selected size and
 single complete or explicitly abbreviated display before capture. Preserve
-the original source and reading, including alt text. Stationing, extraction
-and stroke reservations use the selected display's full advance, including
-spaces and any marker. A fit-hidden occurrence retains hidden metrics
+the original source and reading, including alt text. Place the selected
+display's full advance, including spaces and any marker. A terminal travel
+clip belongs to the command, relative to its rounded pivot. Use its actual
+normal edges for both SVG modes, raster replay, picking, visible bounds and
+frozen extraction. An empty intersection retains the placement and owner.
+Reserve only the occupied travel plus padding. A fit-hidden occurrence retains hidden metrics
 under the original selection and contributes no command. Its guide and glyphs do not
 create observations or additional pick owners. Collision bounds, picking,
 ink, replay and publication use those same placements. Selectable SVG

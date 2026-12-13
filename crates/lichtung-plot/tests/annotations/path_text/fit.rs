@@ -120,9 +120,7 @@ fn a_reversed_inner_parallel_can_use_one_turn_across_the_seam() -> Result<()> {
     let natural = source.measure()?.lines()[0].advance();
     let r = natural / std::f64::consts::TAU;
     let guide = Path2D::circle(100., 100., r * 1.5)?;
-    let text = source.layout(
-        TextLayout::default().fit(TextFit::shrink_to(10.)?.grouping(TextFitGrouping::Uniform)),
-    );
+    let text = source.layout(uniform(TextFit::shrink_to(10.)?).overflow(TextOverflow::clip()));
     let item = Element::pathtext(guide, text)
         .transform(Transform2D::figure_px())
         .reverse(true)
@@ -130,12 +128,18 @@ fn a_reversed_inner_parallel_can_use_one_turn_across_the_seam() -> Result<()> {
         .align(PathAlign::End)
         .at(2.)?;
     let plot = Plot::drawing().size(200, 200).add_named(item, "ring")?;
-    let metrics = plot.render()?.text_metrics(plot.element_ref("ring")?)?;
+    let ring = plot.element_ref("ring")?;
+    let metrics = plot.render()?.text_metrics(&ring)?;
     let path = metrics.path().unwrap();
     let (a, b) = path.interval();
     assert!(a < 0. && (b - 2.).abs() < 1e-8);
     assert!((path.length() - natural * 0.75).abs() < 1e-7);
     assert!((10. ..24.).contains(&metrics.font_size()) && b - a <= path.length());
+    let err = plot
+        .edit_elements([ring], [ElementEdit::text("W".repeat(40))])?
+        .render()
+        .unwrap_err();
+    assert!(err.to_string().contains("open straight part"), "{err}");
     Ok(())
 }
 
@@ -448,5 +452,162 @@ fn uniform_reselects_each_view_before_distinctness_and_reservation() -> Result<(
         .hit_test((140., 140.))?
         .iter()
         .any(|h| h.element().and_then(|e| e.reference()) == Some(&line.group("other"))));
+    Ok(())
+}
+
+#[test]
+fn oblique_ports_cut_the_original_shifted_glyph_and_rule() -> Result<()> {
+    let text = Text::runs(vec![TextRun::from("O").style(
+        TextRunStyle::default()
+            .font_size(48.)?
+            .offset(3., 2.)?
+            .underline(true),
+    )])
+    .alt_text("ring");
+    let draw = |extra: f64| -> Result<_> {
+        let path = Path2D::from_points(
+            [
+                (120. - 0.8 * extra, 90. - 0.6 * extra),
+                (128. + 0.8 * extra, 96. + 0.6 * extra),
+            ],
+            false,
+        )?;
+        let item = Element::pathtext(
+            path,
+            text.clone()
+                .layout(TextLayout::default().overflow(TextOverflow::clip())),
+        )
+        .transform(Transform2D::figure_px())
+        .reverse(true)
+        .upright(true)
+        .normal_offset(5.)?
+        .align(PathAlign::Center)
+        .at(extra + 2.)?;
+        Plot::drawing().size(240, 180).add_named(item, "ring")
+    };
+    let short = draw(0.)?;
+    let long = draw(80.)?;
+    let frame = short.render_for_picking()?;
+    let full = long.render_for_picking()?;
+    let reference = short.element_ref("ring")?;
+    let m = frame.output().text_metrics(&reference)?;
+    let original = full.output().text_metrics(long.element_ref("ring")?)?;
+    assert_eq!(m.lines(), original.lines());
+    let edges = |b: Rect| [b.left(), b.top(), b.width(), b.height()];
+    for (a, b) in edges(m.page_ink_bounds().unwrap())
+        .into_iter()
+        .zip(edges(original.page_ink_bounds().unwrap()))
+    {
+        assert!((a - b).abs() < 1e-7);
+    }
+    let guide = m.path().unwrap();
+    assert!(guide.is_flipped());
+    assert_eq!(guide.interval(), (0., 10.));
+    assert_eq!(
+        guide.page_samples(),
+        [(125., 100.), (121., 97.), (117., 94.)]
+    );
+    // Independent oracle: intersect uncut hits with the two normal planes.
+    let mut counts = [0; 3];
+    for x in 100..166 {
+        for y in 54..116 {
+            let p = (f64::from(x) + 0.25, f64::from(y) + 0.25);
+            let s = (125. - p.0) * 0.8 + (100. - p.1) * 0.6;
+            let inside = !full.hit_test(p)?.is_empty();
+            let side = if s < 0. {
+                0
+            } else if s > 10. {
+                2
+            } else {
+                1
+            };
+            counts[side] += usize::from(inside);
+            assert_eq!(!frame.hit_test(p)?.is_empty(), inside && side == 1, "{p:?}");
+        }
+    }
+    assert!(counts.iter().all(|&c| c > 0));
+    let svg = frame.output().encode(Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&svg).unwrap();
+    assert_eq!(svg.matches("aria-label=\"ring\"").count(), 1);
+    assert!(svg.contains(">O</") && svg.contains("clip-path="));
+    let piece = frame.output().drawn_element(&reference)?;
+    let bounds = m.visible_bounds().unwrap();
+    assert_eq!(piece.ink_bounds(), Some(bounds));
+    assert!(bounds.width() < m.page_ink_bounds().unwrap().width());
+    let replay = Plot::drawing().size(240, 180).add(piece)?.render()?;
+    assert_eq!(
+        frame.output().encode(Format::png())?,
+        replay.encode(Format::png())?
+    );
+    Ok(())
+}
+
+#[test]
+fn uniform_clip_uses_the_common_floor_and_only_reserves_occupied_travel() -> Result<()> {
+    let layout = uniform(TextFit::shrink_to(10.)?).overflow(TextOverflow::ellipsis(
+        TextEllipsis::new(TextElision::End).marker("WWWWWWWW"),
+        TextFailure::Clip,
+    ));
+    let text = Text::new(" WWWWWW ").layout(layout);
+    let plot = roads(true, text)?;
+    let labels = plot.element_ref("labels")?;
+    let line = plot.element_ref(ElementQuery::children(&plot.element_ref("roads")?))?;
+    let plot = plot.edit_elements(
+        [labels.group("other")],
+        [ElementEdit::text_layout(uniform(TextFit::shrink_to(16.)?))],
+    )?;
+    let frame = plot.render_for_picking()?;
+    let short = frame.output().text_metrics(labels.group("short"))?;
+    let wide = frame.output().text_metrics(labels.group("wide"))?;
+    assert_eq!(short.font_size().to_bits(), 16_f64.to_bits());
+    assert_eq!(wide.font_size().to_bits(), short.font_size().to_bits());
+    assert_eq!(
+        short.lines()[0].advance().to_bits(),
+        wide.lines()[0].advance().to_bits()
+    );
+    assert_eq!(short.path().unwrap().units().len(), 8);
+    assert_eq!(short.path().unwrap().interval(), (0., 45.));
+    let b = short.visible_bounds().unwrap();
+    assert!(b.left() >= 20. && b.left() + b.width() <= 65.);
+    assert!(frame
+        .hit_test((22., 40.))?
+        .iter()
+        .all(|hit| hit.element().and_then(|e| e.reference()) != Some(&line.group("short"))));
+    Ok(())
+}
+
+#[test]
+fn a_clipped_inline_box_keeps_its_pen_even_under_an_empty_ancestor() -> Result<()> {
+    use lichtung_plot::coordinates::DataClip;
+    let asset = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="14"><rect width="40" height="14" fill="red"/></svg>"#)?;
+    let object = FormulaBox::with_metrics(asset, 50., 14., 0., Rect::new(0., -14., 40., 14.)?)?;
+    let text = Text::runs(vec![TextRun::formula(object).alt_text("box")])
+        .layout(TextLayout::default().overflow(TextOverflow::clip()));
+    let path = Path2D::from_points([(80., 80.), (96., 92.)], false)?;
+    let item = Element::from(Element::pathtext(path, text).transform(Transform2D::figure_px()));
+    for right in [94., 79.] {
+        let clip = DataClip::path(Path2D::rect(0., 0., right, 150.)?)?
+            .transform(Transform2D::figure_px())?;
+        let plot = Plot::drawing()
+            .size(200, 150)
+            .add_named(item.clone().clip(clip), "item")?;
+        let reference = plot.element_ref("item")?;
+        let frame = plot.render_for_picking()?;
+        let m = frame.output().text_metrics(&reference)?;
+        assert_eq!(m.lines()[0].advance().to_bits(), 50_f64.to_bits());
+        assert_eq!(m.path().unwrap().interval(), (0., 20.));
+        let piece = frame.output().drawn_element(&reference)?;
+        if right < 80. {
+            assert!(m.visible_bounds().is_none() && piece.is_empty());
+        } else {
+            // Clipping the rotated viewport at x=94 cuts y at 80+14*3/4.
+            let b = m.visible_bounds().unwrap();
+            assert_eq!(piece.ink_bounds(), Some(b));
+            assert!((b.left() - 80.).abs() < 1e-6 && (b.width() - 14.).abs() < 1e-6);
+            assert!((b.top() + b.height() - 90.5).abs() < 1e-6);
+            assert!(!frame.hit_test((90., 80.))?.is_empty());
+            assert!(frame.hit_test((95., 84.))?.is_empty());
+        }
+    }
     Ok(())
 }

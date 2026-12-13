@@ -19,12 +19,65 @@ pub(crate) struct Piece {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PathPlan {
+    pub(crate) clip: Option<TravelClip>,
     pub(crate) decorations: Vec<Decoration>,
     pub(crate) metrics: PathTextMetrics,
     pub(crate) runs: Vec<Vec<Piece>>,
     pub(crate) objects: Vec<usize>,
     pub(crate) rigid: bool,
     pub(crate) split_join: bool,
+}
+
+/// Two normal cuts in top-down CSS coordinates relative to the rounded
+/// text pivot. The long edges lie outside all ink, including displaced runs.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TravelClip([kurbo::Point; 4]);
+impl Eq for TravelClip {}
+
+impl TravelClip {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "selected line ink in CSS quanta"
+    )]
+    pub(crate) fn new(
+        [a, b]: [kurbo::Point; 2],
+        tangent: kurbo::Vec2,
+        origin: kurbo::Vec2,
+        line: &super::TextLinePlan,
+    ) -> Result<Self> {
+        let half = line.ink_quanta.map_or(0., |v| {
+            (v.bottom as f64).abs().max((v.top as f64).abs()) / 1024.
+        }) + 1.;
+        let n = kurbo::Vec2::new(-tangent.y, tangent.x) * half;
+        let corners = [a - n, b - n, b + n, a + n];
+        if corners.iter().any(|p| !p.is_finite())
+            || corners[0] == corners[1]
+            || corners[0] == corners[3]
+        {
+            return Err(Error::Render("unrepresentable pathtext clip ports".into()));
+        }
+        Ok(Self(corners.map(|p| p - origin)))
+    }
+
+    pub(crate) fn at(&self, pivot: kurbo::Vec2) -> kurbo::BezPath {
+        let [a, b, c, d] = self.0.map(|p| p + pivot);
+        let mut path = kurbo::BezPath::new();
+        path.move_to(a);
+        for corner in [b, c, d] {
+            path.line_to(corner);
+        }
+        path.close_path();
+        path
+    }
+
+    // Intersect collision envelopes in pen space, before rotation.
+    fn pen_range(&self, frame: kurbo::Affine) -> (f64, f64) {
+        let inverse = frame.inverse();
+        let project = |p: kurbo::Point| (inverse * p).x;
+        let a = project(self.0[0]);
+        let b = project(self.0[1]);
+        (a.min(b), a.max(b))
+    }
 }
 
 // An unsafe boundary can mean just pair kerning in alphabetic text: the
@@ -170,6 +223,7 @@ impl PathUnits {
             start = end;
         }
         Ok(PathPlan {
+            clip: None,
             metrics,
             decorations: Vec::new(),
             runs: self.runs,
@@ -231,11 +285,28 @@ impl PathPlan {
             visit(bounds)?;
         }
         let line = &text.lines[0];
-        line.visit_ink(text.style.paint, Some(self), |id, ink| {
-            #[expect(clippy::cast_precision_loss, reason = "selected CSS quanta")]
-            let px = |v: i64| v as f64 / 1024.;
-            let rect = kurbo::Rect::new(px(ink.left), -px(ink.top), px(ink.right), -px(ink.bottom));
-            visit(self.metrics.units[id].transform().transform_rect_bbox(rect))
-        })
+        let travel = self
+            .clip
+            .as_ref()
+            .map(|clip| clip.pen_range(self.metrics.units[0].transform()));
+        // An unsplit line retains rectangular prose rules in the run.
+        line.visit_ink(
+            text.style.paint,
+            self.individual().then_some(self),
+            |id, ink| {
+                #[expect(clippy::cast_precision_loss, reason = "selected CSS quanta")]
+                let px = |v: i64| v as f64 / 1024.;
+                let mut rect =
+                    kurbo::Rect::new(px(ink.left), -px(ink.top), px(ink.right), -px(ink.bottom));
+                if let Some((start, end)) = travel {
+                    rect.x0 = rect.x0.max(start);
+                    rect.x1 = rect.x1.min(end);
+                    if rect.x0 >= rect.x1 {
+                        return Ok(());
+                    }
+                }
+                visit(self.metrics.units[id].transform().transform_rect_bbox(rect))
+            },
+        )
     }
 }

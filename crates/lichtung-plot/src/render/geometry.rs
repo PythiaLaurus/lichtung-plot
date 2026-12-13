@@ -1049,7 +1049,11 @@ fn visit_ink(
     } else {
         ANNOTATION_COLLISION_WEIGHT
     };
-    if let Some(path) = plan.path.as_deref().filter(|p| p.individual()) {
+    if let Some(path) = plan
+        .path
+        .as_deref()
+        .filter(|p| p.individual() || p.clip.is_some())
+    {
         let clip = match (clip, enclosing) {
             (Some(a), Some(b)) => Some(PixelRect::new(
                 a.x0.max(b.x0),

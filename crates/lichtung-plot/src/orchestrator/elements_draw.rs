@@ -1724,7 +1724,7 @@ fn prepare_standalone_authored_layer(
                         &ops,
                         &[],
                         frame.figure_height,
-                        None,
+                        sealed_fonts.as_deref(),
                     )
                     .is_none()
                     {
@@ -1743,7 +1743,7 @@ fn prepare_standalone_authored_layer(
                         &ops,
                         &[],
                         frame.figure_height,
-                        None,
+                        sealed_fonts.as_deref(),
                     ) else {
                         return Ok(FixedSource::Empty);
                     };
