@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use resvg::{tiny_skia as skia, usvg};
 
+use crate::composition::{ImageRendering, PngSamples};
 use crate::coordinates::Affine2D;
 use crate::output::{PixelFormat, PixelOptions, RowOrder};
 use crate::render::pixel_field::FrozenPixelImage;
@@ -26,7 +27,10 @@ struct Opacity {
 }
 
 enum ImageSamples {
-    Png(crate::composition::PngSamples),
+    Png {
+        samples: PngSamples,
+        rendering: ImageRendering,
+    },
     Svg(Box<ForeignSvg>),
     Field {
         field: Arc<FrozenPixelImage>,
@@ -45,10 +49,15 @@ struct RasterImage {
 }
 
 impl RasterImage {
-    fn prepare(href: &str) -> Result<Self> {
+    fn prepare(href: &str, rendering: Option<&str>) -> Result<Self> {
         let (mime, bytes) = crate::composition::read_data_uri(href)?;
         let samples = match mime.as_str() {
-            "image/png" => ImageSamples::Png(crate::composition::png_samples(&bytes)?),
+            "image/png" => ImageSamples::Png {
+                samples: crate::composition::png_samples(&bytes)?,
+                // usvg drops crisp-edges as a presentation attribute. Keep the
+                // native sampling mode per placement before normalizing geometry.
+                rendering: rendering.unwrap_or("auto").parse()?,
+            },
             "image/svg+xml" => ImageSamples::Svg(Box::new(ForeignSvg {
                 tree: crate::composition::raster_svg(&bytes)?,
                 raster: std::sync::Mutex::new(None),
@@ -60,7 +69,9 @@ impl RasterImage {
             }
         };
         let (width, height) = match &samples {
-            ImageSamples::Png(png) => (f64::from(png.width), f64::from(png.height)),
+            ImageSamples::Png { samples, .. } => {
+                (f64::from(samples.width), f64::from(samples.height))
+            }
             ImageSamples::Svg(svg) => (
                 f64::from(svg.tree.size().width()),
                 f64::from(svg.tree.size().height()),
@@ -310,16 +321,17 @@ impl RasterScene {
                 let href = node
                     .attribute_node("href")
                     .ok_or_else(|| Error::Render("native image has no retained source".into()))?;
+                let rendering = node.attribute("image-rendering");
                 let image = if let (Some(field), Some(&(iw, ih, local_to_root))) =
                     (inline_fields.get(id), image_transforms.get(id))
                 {
                     if iw > 0.0 && ih > 0.0 {
                         RasterImage::prepare_field(iw, ih, Arc::clone(field), local_to_root)?
                     } else {
-                        RasterImage::prepare(href.value())?
+                        RasterImage::prepare(href.value(), rendering)?
                     }
                 } else {
-                    RasterImage::prepare(href.value())?
+                    RasterImage::prepare(href.value(), rendering)?
                 };
                 if images.insert(id.to_owned(), image).is_some() {
                     return Err(Error::Render("duplicate native image identity".into()));
@@ -1008,12 +1020,7 @@ fn view_mask(
     clippy::cast_sign_loss,
     reason = "source indices are clamped to the validated PNG sample dimensions"
 )]
-pub(crate) fn png_sample(
-    png: &crate::composition::PngSamples,
-    x: f64,
-    y: f64,
-    nearest: bool,
-) -> Pixel {
+pub(crate) fn png_sample(png: &PngSamples, x: f64, y: f64, nearest: bool) -> Pixel {
     let at = |x: f64, y: f64| {
         let x = x.clamp(0., f64::from(png.width - 1)) as usize;
         let y = y.clamp(0., f64::from(png.height - 1)) as usize;
@@ -1046,8 +1053,8 @@ pub(crate) fn png_sample(
     reason = "actual target pixel coordinates are bounded by the raster device"
 )]
 fn draw_png_image(
-    png: &crate::composition::PngSamples,
-    placement: &usvg::Image,
+    png: &PngSamples,
+    rendering: ImageRendering,
     transform: skia::Transform,
     tile: &mut Tile,
     mask: &skia::Mask,
@@ -1055,7 +1062,7 @@ fn draw_png_image(
     let inverse = transform
         .invert()
         .ok_or_else(|| Error::Render("image transform is singular on the raster device".into()))?;
-    let nearest = placement.rendering_mode() == usvg::ImageRendering::CrispEdges;
+    let nearest = rendering == ImageRendering::CrispEdges;
     let width = tile.region.width() as usize;
     for (index, (pixel, coverage)) in tile.pixels.iter_mut().zip(mask.data()).enumerate() {
         if *coverage == 0 {
@@ -1151,7 +1158,9 @@ fn draw_image(
     let transform = transform.pre_concat(placement.abs_transform());
     let mask = view_mask(placement, transform, tile.region)?;
     match &image.samples {
-        ImageSamples::Png(png) => draw_png_image(png, placement, transform, tile, &mask),
+        ImageSamples::Png { samples, rendering } => {
+            draw_png_image(samples, *rendering, transform, tile, &mask)
+        }
         ImageSamples::Svg(svg) => draw_foreign_svg(svg, placement, transform, tile, &mask),
         ImageSamples::Field {
             field,
