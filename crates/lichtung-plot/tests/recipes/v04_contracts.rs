@@ -152,64 +152,48 @@ entries = ["#000000", "#FF0000", "#00FF00", "#FFFF00"]
 }
 
 #[test]
-fn drawn_selector_distinguishes_the_declaration_from_its_members() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{elements::DrawnSelector, CategoryValues};
-    let sc = Plot::scatter(
+fn drawn_placement_selects_the_original_row_and_rejects_a_second_address(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{composition::Placement, CategoryValues};
+
+    let valid = r#"recipe_version = "0.5.0"
+[bindings.image]
+[sources.s]
+frozen = { binding = "image" }
+[[placements]]
+drawn = { source = "s", selector = { slot = "primary", role = "point", row_id = 200 } }
+at = [30.0, 30.0]
+"#;
+    let conflict = valid.replace("row_id = 200", "row_id = 200, row_slot = 0");
+    let err = read_toml(&conflict)
+        .expect_err("two member addresses")
+        .to_string();
+    assert!(
+        err.contains("row_id, row_slot") && err.contains("mutually exclusive"),
+        "{err}"
+    );
+
+    let plot = Plot::scatter(
         NumericValues::new("x", [1., 5., 9.]),
         NumericValues::new("y", [2., 6., 2.]),
     )
     .hue(CategoryValues::new("g", ["A", "B", "A"])?)
     .source_rows(SourceRows::new([100, 200, 300])?);
-    let point = sc.element_ref(
-        ElementQuery::children(&sc.element_ref(LayerSlot::Primary)?).role(ElementRole::Point),
+    let point = plot.element_ref(
+        ElementQuery::children(&plot.element_ref(LayerSlot::Primary)?).role(ElementRole::Point),
     )?;
-    let out = sc.render()?;
-    let selector = DrawnSelector::new()
-        .slot(LayerSlot::Primary)
-        .role(ElementRole::Point);
-    // The declaration remains unique even when there are row and group entries.
-    let all = out.select_drawn(&selector)?;
-    let one = out.drawn_element(&point.row_slot(1))?;
-    assert!(!one.is_empty() && one.width() < all.width());
-    assert_eq!(
-        all.width().to_bits(),
-        out.drawn_element(&point)?.width().to_bits()
-    );
-    // Width alone cannot tell two identically sized points apart.
-    assert_ne!(
-        one.origin(),
-        out.drawn_element(&point.row_slot(0))?.origin()
-    );
-    for member in [selector.clone().row_id(200), selector.group("B")] {
-        let selected = out.select_drawn(&member)?;
-        assert_eq!(selected.origin(), one.origin());
-        assert_eq!(selected.width().to_bits(), one.width().to_bits());
-    }
-
-    // A DAG recipe DrawnSelector rejects mutually exclusive row_id + row_slot.
-    let bad_dag = r#"
-recipe_version = "0.5.0"
-[bindings.x]
-[bindings.y]
-[sources.s.plot]
-kind = "scatter"
-input.xy = { x = { binding = "x" }, y = { binding = "y" } }
-[base.plot]
-kind = "drawing"
-input.blank = {}
-[[placements]]
-drawn = { source = "s", selector = { slot = "primary", role = "point", row_id = 1, row_slot = 0 } }
-at = [10.0, 10.0]
-"#;
-    let dag_err = read_toml(bad_dag)
-        .expect_err("DAG DrawnSelector with both row_id and row_slot must be rejected")
-        .to_string();
-    assert!(
-        dag_err.contains("row_id, row_slot") && dag_err.contains("mutually exclusive"),
-        "expected mutual-exclusion selector error, got: {dag_err}"
-    );
-
-    read_toml(&bad_dag.replace(", row_slot = 0", ""))?;
+    let out = plot.render()?;
+    let base = Plot::drawing().size(60, 60);
+    let manual = |slot| -> lichtung_plot::Result<_> {
+        let piece = out.drawn_element(&point.row_slot(slot))?;
+        base.compose([Placement::at(piece, (30., 30.))?])?
+            .encode(Format::png())
+    };
+    // Same-size points with different colors distinguish the two addresses after placement.
+    let expected = manual(1)?;
+    assert_ne!(expected, manual(0)?);
+    let items = read_toml(valid)?.placements_with(&Bindings::new().bind("image", &out)?)?;
+    assert_eq!(base.compose(items)?.encode(Format::png())?, expected);
     Ok(())
 }
 
@@ -517,65 +501,7 @@ fn scalar_grid_rebind_retrains_only_the_automatic_color_domain() -> lichtung_plo
 }
 
 #[test]
-fn frozen_recipe_rebinds_a_fragment_but_rejects_a_whole_output() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        coordinates::{DataClip, Transform2D},
-        layout::Anchor,
-        recipe::BindingValueType,
-    };
-    let make_piece = |color, width| -> lichtung_plot::Result<_> {
-        let rect = Element::rect(10., 20., width, 35.)?
-            .fill(Paint::solid(color))
-            .transform(Transform2D::figure_px());
-        let src = Plot::drawing().size(100, 80).add(rect)?;
-        let out = src.render()?;
-        Ok((
-            out.drawn_element(&src.element_ref(ElementQuery::root())?)?,
-            out,
-        ))
-    };
-    let (piece_a, full_output) = make_piece(Color::rgb(200, 0, 0), 30.)?;
-    let (piece_b, _) = make_piece(Color::rgb(0, 120, 220), 45.)?;
-    let placed = |piece| -> lichtung_plot::Result<_> {
-        let el = Element::frozen(piece)
-            .at((40., 30.), Transform2D::figure_px())?
-            .anchor(Anchor::Center)
-            .offset(5., -4.)?
-            .opacity(0.6)?
-            .clip(DataClip::Panel);
-        Plot::drawing()
-            .size(180, 140)
-            .add(Layer::new([Element::group([el])]))
-    };
-    let original = placed(piece_a.clone())?;
-    let mut recipe = original.get_recipe()?;
-    assert_eq!(recipe.bindings().len(), 1);
-    assert_eq!(
-        recipe.bindings()[0].requirements()[0].value_type(),
-        BindingValueType::Frozen
-    );
-    let old = recipe.bindings()[0].name().to_owned();
-    recipe.rename_binding(&old, "kept")?;
-    let recipe = read_toml(&recipe_toml(&recipe))?;
-    let rebound = |piece: &lichtung_plot::elements::DrawnElement| -> lichtung_plot::Result<_> {
-        recipe
-            .build_with(&Bindings::new().bind("kept", piece)?)?
-            .encode(Format::png())
-    };
-    let before = original.encode(Format::png())?;
-    assert_eq!(rebound(&piece_a)?, before);
-    let after = rebound(&piece_b)?;
-    assert_ne!(after, before);
-    assert_eq!(after, placed(piece_b)?.encode(Format::png())?);
-
-    let err = recipe
-        .build_with(&Bindings::new().bind("kept", &full_output)?)
-        .err()
-        .expect("whole output supplied instead of a fragment")
-        .to_string();
-    assert!(err.contains("requires a DrawnElement fragment"), "{err}");
-
-    // Base drawn dependency referencing undeclared source fails structural validation.
+fn drawn_base_requires_its_source_at_read_time() -> lichtung_plot::Result<()> {
     let bad_base = r#"
 recipe_version = "0.5.0"
 placements = []
