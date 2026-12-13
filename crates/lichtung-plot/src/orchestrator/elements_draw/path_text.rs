@@ -630,7 +630,7 @@ pub(super) fn emit<'r>(
         Carrier::Line { .. } => Transform2D::figure_px(),
     };
     let frame = super::frame_with_secondary_temporal(&frame, &tf);
-    let mut batch = Batch::new();
+    let mut batch = Batch::new(request, scope);
     let mut paragraphs = Vec::new();
     let place = |part, window, line| place_on(line, window, guide, &part, frame.figure_height);
     let mut emit_group = |key: &GroupKey, route: Operand<'r, '_>| -> Result<()> {
@@ -691,10 +691,10 @@ pub(super) fn emit<'r>(
             }
         }
     }
-    Direct::finish(paragraphs, &mut batch, guide, scope, &frame)
+    Direct::finish(paragraphs, &mut batch, guide, &frame)
         .map_err(|e| e.with_prefix(&format!("panel {panel:?}")))?;
     let placements = batch
-        .finish(el, request, scope, place)
+        .finish(el, place)
         .map_err(|e| e.with_prefix(&format!("panel {panel:?}")))?;
     for item in placements {
         append(item.group.as_ref(), item.placed, item.size)?;
@@ -799,15 +799,13 @@ impl Direct {
 
     fn finish(
         paragraphs: Paragraphs<(ResolvedGuide<'_>, Self)>,
-        batch: &mut Batch<baseline::Part>,
+        batch: &mut Batch<'_, '_, baseline::Part>,
         guide: &PathTextGuide,
-        scope: &crate::layout::fit::FitScope,
         frame: &FrameContext<'_>,
     ) -> Result<()> {
         batch.paragraphs(
             paragraphs,
             guide,
-            scope,
             frame,
             |frame, (resolved, direct), _| direct.next(resolved, frame),
             |frame, member, plan| {

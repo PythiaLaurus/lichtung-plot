@@ -972,8 +972,8 @@ sizes, line counts and stroke reservations. Spare travel in another
 group cannot complete an exhausted route.
 
 Continuation requires one paragraph with Error or Hide overflow. Complete
-text supports Independent or Uniform fitting; explicit ellipsis requires
-Independent fitting, including on repeated labels. Reject mandatory breaks,
+text and explicit ellipsis support Independent and Uniform fitting,
+including on repeated labels. Reject mandatory breaks,
 other terminal actions and separate block wrapping instructions. Use the
 shared paragraph analysis and legal grapheme-aligned break opportunities.
 Use the same prefix proposal, contextual trial, retreat and extension
@@ -1065,20 +1065,23 @@ view from its original paragraph, never another route's abbreviation.
 Apply terminal actions at the common floor only after both passes fail.
 Do not regroup after a terminal Hide.
 
-For Uniform continuation the same role, eligibility, permitted intersection
-and terminal rules apply to whole paragraphs. The clamped local minimum
-is only a proposal. At each common size reflow every participating member
-from byte zero on its own successive assignments. A locally complete line
-can require further parts; conversely a trial may finish earlier. Resume
+For Uniform continuation the same role, eligibility, permitted intersection,
+priority passes and terminal rules apply to whole paragraphs. The clamped
+local minimum is only a proposal. Keep the original edited paragraph and
+layout even when local selection abbreviated it. At each common size start
+at byte zero on each member's own assignments under its own line caps.
+Try the original before any permitted views. A local abbreviation can
+expand to complete text or take different breaks on more parts. Resume
 the original route and panel index on demand. Never treat a local line
 count as a part limit. Use one joint metric certificate for the reached
 decisions, including when opposite endpoints fail on different members.
-Only if no common size succeeds, keep complete fits at the shared floor
-and apply Error or Hide to each remaining miss at that floor.
+If no common size succeeds, keep complete or abbreviated fits at the
+shared floor and apply Error or Hide to each remaining miss there.
 
 As for native rows, check explicit `distinct(true)` against earlier
 surviving displays of the same repeated leaf in actual route order,
-including independently sized members and ignoring bidi controls.
+including independently sized members. Compare the final display string
+without bidi controls, regardless of the selected soft breaks.
 The later member's failure policy determines error or hiding. Clip retains
 the selected display; a duplicate alone is not a spatial miss. Freeze
 the final view and size before stationing and reserving its gap.

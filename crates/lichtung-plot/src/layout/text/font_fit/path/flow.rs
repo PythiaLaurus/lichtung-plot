@@ -23,7 +23,14 @@ pub(crate) struct Flow {
     hide: bool,
     role: Option<crate::theme::TextTheme>,
     parts: Assignments,
-    trial: Option<Trial>,
+    selected: Option<Selected>,
+}
+
+// A local view is only a selection. Keep the original admitted paragraph
+// and its request for any later common-size trial.
+enum Selected {
+    Complete(Trial),
+    View(ResolvedTextPlan),
 }
 
 struct Assignments {
@@ -68,11 +75,6 @@ impl Flow {
             ));
         }
         let uniform = fit.get_grouping() == TextFitGrouping::Uniform;
-        if uniform && policy(layout).is_some() {
-            return Err(Error::Data(
-                "pathtext continue_parts with ellipsis requires Independent fitting".into(),
-            ));
-        }
         let preferred = appearance.theme.get_font_size();
         let (minimum, maximum) = fit.bounds(preferred)?;
         let target = preferred.clamp(minimum, maximum);
@@ -115,18 +117,18 @@ impl Flow {
                 limit,
                 exhausted: false,
             },
-            trial: None,
+            selected: None,
         };
         let mut preferred = Trial::default();
         if let Some(miss) = flow.parts.extend(&flow.basis, &mut preferred, &mut more)? {
             if limit > 0 {
                 flow.fit(&paragraph, layout, &mut more)?;
             }
-            if flow.trial.is_none() && !flow.hide {
+            if flow.selected.is_none() && !flow.hide {
                 return Err(miss);
             }
         } else {
-            flow.trial = Some(preferred);
+            flow.selected = Some(Selected::Complete(preferred));
         }
         Ok(flow)
     }
@@ -137,21 +139,18 @@ impl Flow {
         layout: &TextLayout,
         more: &mut impl FnMut() -> Result<Option<f64>>,
     ) -> Result<()> {
-        let marked = policy(layout);
         let target = self.basis.style.font_size;
-        let preferred_first = marked.is_some()
+        let preferred_first = policy(layout).is_some()
             && layout.get_fit_priority() == Some(TextFitPriority::PreferredSizeFirst);
         if preferred_first {
-            if let Some(plan) =
-                self.views(paragraph, &Arc::new(Stability::new(target, target)), more)?
-            {
-                self.basis = plan;
-                self.trial = Some(Trial::default());
+            let trace = Arc::new(Stability::new(target, target));
+            self.selected = self.parts.views(&self.basis, paragraph, &trace, more)?;
+            if self.selected.is_some() || self.minimum.to_bits() == self.maximum.to_bits() {
                 return Ok(());
             }
         }
         if self.minimum < self.maximum {
-            self.trial = search(
+            self.selected = search(
                 self.minimum,
                 self.maximum,
                 &[],
@@ -160,70 +159,40 @@ impl Flow {
                     crate::operation::checkpoint()?;
                     self.parts.fit(&self.basis, trace, more)
                 },
+            )?
+            .map(Selected::Complete);
+        }
+        if self.selected.is_none() && policy(layout).is_some() {
+            self.selected = search(
+                self.minimum,
+                self.maximum,
+                &[target],
+                Exhaustion::Cells,
+                |trace| self.parts.views(&self.basis, paragraph, trace, more),
             )?;
-        }
-        if self.trial.is_some()
-            || marked.is_none()
-            || (preferred_first && self.minimum.to_bits() == self.maximum.to_bits())
-        {
-            return Ok(());
-        }
-        if let Some(plan) = search(
-            self.minimum,
-            self.maximum,
-            &[target],
-            Exhaustion::Cells,
-            |trace| self.views(paragraph, trace, more),
-        )? {
-            self.basis = plan;
-            self.trial = Some(Trial::default());
         }
         Ok(())
     }
 
-    fn views(
-        &mut self,
-        paragraph: &Paragraph<'_, '_>,
-        trace: &Arc<Stability>,
-        more: &mut impl FnMut() -> Result<Option<f64>>,
-    ) -> Result<Option<ResolvedTextPlan>> {
-        // Only Middle consults rounded source weights. All other views
-        // depend on source boundaries and the original base direction.
-        let policy = policy(paragraph.appearance.layout.expect("marked layout")).expect("ellipsis");
-        let measured;
-        let basis = if policy.get_position() == TextElision::Middle {
-            measured = paragraph.full(trace.size, Some(trace))?;
-            &measured
-        } else {
-            &self.basis
-        };
-        // Do not certify incidental glyph positions in rejected views.
-        // Replay certifies all reached pen comparisons and constructions
-        // on one shared trace, including views which change the line count.
-        let local = Arc::new(Stability::new(trace.size, trace.size));
-        let selected = paragraph.abbreviate(basis, &local, |plan, _| {
-            require_paragraph(&plan)?;
-            let Some(trial) = self.parts.fit(&plan, trace, more)? else {
-                return Ok(None);
-            };
-            Ok(Some((trial.finish(&plan, self.line_height)?, ())))
-        })?;
-        Ok(selected.map(|(plan, ())| plan))
-    }
-
     pub(crate) fn size(&self) -> f64 {
-        self.trial.as_ref().map_or(self.minimum, |trial| {
-            trial
+        match &self.selected {
+            None => self.minimum,
+            Some(Selected::Complete(trial)) => trial
                 .resized
                 .as_ref()
-                .map_or(self.basis.style.font_size, |r| r.trace.size)
-        })
+                .map_or(self.basis.style.font_size, |r| r.trace.size),
+            Some(Selected::View(plan)) => plan.style.font_size,
+        }
     }
 
     pub(crate) fn finish(self) -> Result<Option<ResolvedTextPlan>> {
-        self.trial
-            .map(|trial| trial.finish(&self.basis, self.line_height))
-            .transpose()
+        match self.selected {
+            None => Ok(None),
+            Some(Selected::Complete(trial)) => {
+                trial.finish(&self.basis, self.line_height).map(Some)
+            }
+            Some(Selected::View(plan)) => Ok(Some(plan)),
+        }
     }
 }
 
@@ -237,6 +206,40 @@ fn require_paragraph(plan: &ResolvedTextPlan) -> Result<()> {
 }
 
 impl Assignments {
+    fn views(
+        &mut self,
+        original: &ResolvedTextPlan,
+        paragraph: &Paragraph<'_, '_>,
+        trace: &Arc<Stability>,
+        more: &mut impl FnMut() -> Result<Option<f64>>,
+    ) -> Result<Option<Selected>> {
+        // Only Middle consults rounded source weights. All other views
+        // depend on source boundaries and the original base direction.
+        let policy = policy(paragraph.appearance.layout.expect("marked layout")).expect("ellipsis");
+        let measured;
+        let basis = if policy.get_position() == TextElision::Middle {
+            measured = paragraph.full(trace.size, Some(trace))?;
+            &measured
+        } else {
+            original
+        };
+        // Do not certify incidental glyph positions in rejected views.
+        // Replay certifies all reached pen comparisons and constructions
+        // on one shared trace, including views which change the line count.
+        let local = Arc::new(Stability::new(trace.size, trace.size));
+        let selected = paragraph.abbreviate(basis, &local, |plan, _| {
+            require_paragraph(&plan)?;
+            let Some(trial) = self.fit(&plan, trace, more)? else {
+                return Ok(None);
+            };
+            Ok(Some((
+                trial.finish(&plan, paragraph.appearance.theme.get_line_height())?,
+                (),
+            )))
+        })?;
+        Ok(selected.map(|(plan, ())| Selected::View(plan)))
+    }
+
     fn record(&mut self, available: f64) -> Result<i64> {
         let capacity = bound_capacity(available, i64::MAX)?;
         crate::data::source::reserve_source(&mut self.capacities, 1)?;

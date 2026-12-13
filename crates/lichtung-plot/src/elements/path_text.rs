@@ -200,6 +200,7 @@ impl PathText {
     /// At the shared size each member selects its own view on its own route.
     /// [Distinctness](crate::text::TextEllipsis::distinct) compares final
     /// displays in route order before [`Self::gap`] reserves their advances.
+    /// Different soft breaks and bidi controls do not distinguish displays.
     /// Disabled by default.
     pub fn repeat_groups(mut self, repeat: bool) -> Self {
         self.guide.repeat_groups = repeat;
@@ -341,10 +342,13 @@ impl PathText {
     /// single occurrence locally. For [repeated groups](Self::repeat_groups),
     /// reflow each eligible paragraph on its own parts at the common size.
     ///
-    /// With independent [ellipsis](crate::text::TextOverflow::ellipsis),
+    /// With [ellipsis](crate::text::TextOverflow::ellipsis),
     /// try complete text at permitted sizes before reflowing shortened
     /// views from the starting part. [PreferredSizeFirst](crate::text::TextFitPriority::PreferredSizeFirst)
     /// tries shortening at the preferred permitted size before shrinking.
+    /// With Uniform fitting, this exception applies at the member's
+    /// preference clamped to the common interval. Reflow from the original
+    /// text at each common size, even after a local abbreviation.
     /// A view can use fewer or more parts. An empty marker must leave
     /// nonempty text. Both line caps apply to complete and shortened text:
     /// [ellipsis](crate::text::TextEllipsis::max_lines) defaults to one
@@ -357,8 +361,8 @@ impl PathText {
     ///
     /// Apply alignment, station, offset and upright separately per line.
     /// [`Self::reverse`] reverses travel within each part, never part order.
-    /// Requires Error or Hide. Uniform fitting with ellipsis, mandatory
-    /// breaks and separate wrapping instructions are unsupported.
+    /// Requires Error or Hide. Mandatory breaks and separate wrapping
+    /// instructions are unsupported.
     pub fn continue_parts(mut self, enabled: bool) -> Self {
         self.guide.continue_parts = enabled;
         self

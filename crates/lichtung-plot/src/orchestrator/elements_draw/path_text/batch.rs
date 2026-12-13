@@ -33,14 +33,18 @@ fn keep(plan: &ResolvedTextPlan, prior: &[Placement], scope: &FitScope) -> Resul
         .map_err(crate::layout::fit::PlanError::into_error)
 }
 
-pub(super) struct Batch<G> {
+pub(super) struct Batch<'a, 'src, G> {
+    request: &'a TextRequestContext<'a, 'src>,
+    scope: &'a FitScope,
     placements: Vec<Placement>,
     pending: Vec<uniform::Member<(usize, Window, G)>>,
 }
 
-impl<G> Batch<G> {
-    pub(super) fn new() -> Self {
+impl<'a, 'src, G> Batch<'a, 'src, G> {
+    pub(super) fn new(request: &'a TextRequestContext<'a, 'src>, scope: &'a FitScope) -> Self {
         Self {
+            request,
+            scope,
             placements: Vec::new(),
             pending: Vec::new(),
         }
@@ -65,19 +69,15 @@ impl<G> Batch<G> {
         &mut self,
         mut members: super::Paragraphs<T>,
         guide: &super::PathTextGuide,
-        scope: &FitScope,
         mut context: C,
         mut next: impl FnMut(&mut C, &mut T, usize) -> Result<Option<super::Assignment>>,
         mut place: impl FnMut(&mut C, super::Continuation<T>, ResolvedTextPlan) -> Result<PlacedText>,
     ) -> Result<()> {
         super::path_fit::Flow::uniform(
             &mut members,
-            scope,
-            |member| {
-                member
-                    .more(guide, |route, ordinal| next(&mut context, route, ordinal))
-                    .map_err(|e| self.placements[member.slot].locate(e))
-            },
+            self.request,
+            self.scope,
+            |member| member.more(guide, |route, ordinal| next(&mut context, route, ordinal)),
             |member, e| self.placements[member.slot].locate(e),
         )?;
         for (flow, member) in members {
@@ -85,7 +85,7 @@ impl<G> Batch<G> {
             let slot = &mut rest[0];
             slot.size = flow.size();
             if let Some(plan) = flow.finish().map_err(|e| slot.locate(e))? {
-                if keep(&plan, prior, scope)? {
+                if keep(&plan, prior, self.scope)? {
                     slot.placed =
                         Some(place(&mut context, member, plan).map_err(|e| slot.locate(e))?);
                 }
@@ -131,15 +131,13 @@ impl<G> Batch<G> {
     pub(super) fn finish(
         mut self,
         el: &crate::Element,
-        request: &TextRequestContext<'_, '_>,
-        scope: &FitScope,
         mut place: impl FnMut(G, Window, Line) -> Result<PlacedText>,
     ) -> Result<Vec<Placement>> {
         uniform::select(
             &mut self.pending,
             el.kind.declared_text().expect("pathtext"),
-            request,
-            scope,
+            self.request,
+            self.scope,
         )?;
         for item in self.pending {
             let (slot, window, geometry) = item.owner;
@@ -147,7 +145,7 @@ impl<G> Batch<G> {
             let output = &mut rest[0];
             output.size = item.size;
             if let Some(line) = item.line {
-                if !keep(&line.plan, prior, scope)? {
+                if !keep(&line.plan, prior, self.scope)? {
                     continue;
                 }
                 output.placed =

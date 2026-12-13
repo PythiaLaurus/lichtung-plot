@@ -622,3 +622,90 @@ fn a_clipped_inline_box_keeps_its_pen_even_under_an_empty_ancestor() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn uniform_continuation_reopens_local_views_before_distinctness_and_gaps() -> Result<()> {
+    // At 24 both short routes abbreviate the first word on part zero.
+    // At 16 one expands completely, the other needs a new inline view.
+    let roads = Layer::new([Element::line()])
+        .x(NumericValues::new(
+            "x",
+            [-90., 78., 0., 0., 34., 0., 78., 0., 0., 34., 0., 180.],
+        ))?
+        .y(NumericValues::nullable(
+            "y",
+            [30., 30., 0., 60., 60., 90., 90., 0., 120., 120., 150., 150.]
+                .map(|y| (y > 0.).then_some(y)),
+        ))?
+        .group(CategoryValues::new(
+            "g",
+            ["a", "a", "a", "a", "a", "b", "b", "b", "b", "b", "c", "c"],
+        )?)?
+        .transform(Transform2D::figure_px())?;
+    let plot = Plot::drawing().size(200, 180).add_named(roads, "roads")?;
+    let road = plot.element_ref("roads")?;
+    let stroke = plot.element_ref(ElementQuery::children(&road))?;
+    let layout = uniform(TextFit::shrink_to(12.)?)
+        .fit_priority(TextFitPriority::PreferredSizeFirst)
+        .overflow(TextOverflow::ellipsis(
+            TextEllipsis::new(TextElision::End)
+                .marker(".")
+                .max_lines(Some(2))
+                .distinct(true),
+            TextFailure::Hide,
+        ));
+    let role = Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone();
+    let text = Text::new("WWWW WW")
+        .style(role.clone().font_size(24.)?)
+        .layout(layout);
+    let plot = plot.add_named(
+        Element::pathtext(&road, text)
+            .continue_parts(true)
+            .repeat_groups(true)
+            .visible_only(true)
+            .gap(1.)?,
+        "names",
+    )?;
+    let names = plot.element_ref("names")?;
+    let fixed = |s: &str| -> Result<_> {
+        Ok(TextRun::from(s).style(TextRunStyle::default().font_size(12.)?))
+    };
+    let suffix = Text::runs(vec!["WWWW ".into(), fixed("WWWWWWWW")?]);
+    let duplicate = [
+        ElementEdit::text("WWWW \u{200e}WW"),
+        ElementEdit::font_size(16.)?,
+    ];
+    let plot = plot
+        .edit_elements([names.group("b")], [ElementEdit::text(suffix)])?
+        .edit_elements([names.group("c")], duplicate)?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let a = out.text_metrics(names.group("a"))?;
+    let b = out.text_metrics(names.group("b"))?;
+    assert_eq!((a.line_count(), b.line_count()), (2, 2));
+    let last = Text::runs(vec![fixed("WW")?, ".".into()]);
+    for (metrics, line) in [(a, Text::new("WW")), (b, last)] {
+        assert_eq!(metrics.font_size().to_bits(), 16_f64.to_bits());
+        let expected = line.style(role.clone().font_size(16.)?).measure()?;
+        assert_eq!(
+            metrics.lines()[1].path().unwrap().interval(),
+            (0., expected.lines()[0].advance())
+        );
+    }
+    // The one-line edit duplicates a only after reflow, ignoring LRM.
+    assert!(out.text_metrics(names.group("c"))?.is_hidden());
+    for (key, y, ink) in [("a", 60., false), ("b", 120., false), ("c", 150., true)] {
+        assert_eq!(
+            frame
+                .hit_test((10., y))?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(&stroke.group(key))),
+            ink
+        );
+    }
+    Ok(())
+}

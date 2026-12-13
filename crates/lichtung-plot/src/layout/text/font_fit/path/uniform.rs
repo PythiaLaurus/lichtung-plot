@@ -1,6 +1,8 @@
 //! Joint selection for one repeated path label in one panel. Only a
 //! complete pen can be reused across different assignments.
-use super::{evidence, policy, search, Evidence, Exhaustion, Line, Paragraph, Stability};
+use super::{
+    evidence, policy, search, Evidence, Exhaustion, Line, Paragraph, Stability, TextAppearance,
+};
 use crate::layout::{
     fit::{FitKind, FitScope, PlanError},
     text::font_fit::{uniform_group, Participant, UniformGroup},
@@ -16,10 +18,21 @@ pub(crate) struct Member<T> {
     pub(crate) size: f64,
 }
 
-struct Trial {
-    changed: Vec<(usize, Line)>,
+pub(super) struct Attempt<T> {
+    selected: T,
     miss: bool,
     exhausted: bool,
+}
+
+impl<T> Attempt<Option<T>> {
+    // A failed reflow at the floor proves nothing about interior sizes.
+    pub(super) fn reflow(selected: Option<T>) -> Self {
+        Self {
+            miss: selected.is_none(),
+            selected,
+            exhausted: false,
+        }
+    }
 }
 
 struct Joint<'a, 'src, T> {
@@ -31,23 +44,12 @@ struct Joint<'a, 'src, T> {
 }
 
 impl<T> Joint<'_, '_, T> {
-    fn preferred(&self, i: usize) -> Option<f64> {
-        let text = self.members[i].edited.as_ref().unwrap_or(self.original);
-        let layout = text.get_layout()?;
-        policy(layout)?;
-        if layout.get_fit_priority() != Some(TextFitPriority::PreferredSizeFirst) {
-            return None;
-        }
-        let role = &self.request.typography.axes.tick_label;
-        Some(
-            text.appearance(role)
-                .theme
-                .get_font_size()
-                .clamp(self.group.minimum, self.group.maximum),
-        )
-    }
-
-    fn trial(&self, size: f64, trace: Option<&Arc<Stability>>, marked: bool) -> Result<Trial> {
+    fn trial(
+        &self,
+        size: f64,
+        trace: Option<&Arc<Stability>>,
+        marked: bool,
+    ) -> Result<Attempt<Vec<(usize, Line)>>> {
         let mut changed = Vec::new();
         crate::data::source::reserve_source(&mut changed, self.group.indices.len())?;
         let mut miss = false;
@@ -71,10 +73,9 @@ impl<T> Joint<'_, '_, T> {
             crate::operation::check()?;
             let item = &self.members[i];
             let local = item.line.as_ref().expect("eligible");
-            let allow = marked
-                || self
-                    .preferred(i)
-                    .is_some_and(|s| s.to_bits() == size.to_bits());
+            let text = item.edited.as_ref().unwrap_or(self.original);
+            let appearance = text.appearance(&self.request.typography.axes.tick_label);
+            let allow = allows_view(&self.group, appearance, size, marked);
             // A locally clipped pen is a participant, not a successful trial.
             if trace.is_none()
                 && local.fits()
@@ -83,8 +84,6 @@ impl<T> Joint<'_, '_, T> {
             {
                 continue;
             }
-            let text = item.edited.as_ref().unwrap_or(self.original);
-            let appearance = text.appearance(&self.request.typography.axes.tick_label);
             let authored = self.request.authored(text, appearance)?;
             let (bound, display) = authored.bind(self.request);
             let paragraph = Paragraph {
@@ -105,7 +104,7 @@ impl<T> Joint<'_, '_, T> {
             let mut line = Line::new(plan, local.capacity)?;
             if !line.fits() {
                 let mut no_views = true;
-                if allow && appearance.layout.and_then(policy).is_some() {
+                if allow {
                     let views = paragraph.views(&line, trace, floor)?;
                     no_views = views.exhausted;
                     if let Some(view) = views.selected {
@@ -122,16 +121,113 @@ impl<T> Joint<'_, '_, T> {
             }
             changed.push((i, line));
         }
-        Ok(Trial {
-            changed,
+        Ok(Attempt {
+            selected: changed,
             miss,
             exhausted,
         })
     }
 
-    fn pass(&self, marked: bool, proposals: &[f64]) -> Result<Trial> {
-        let group = &self.group;
-        let mut trial = self.trial(group.target, None, marked)?;
+    fn choose(&self) -> Result<Vec<(usize, Line)>> {
+        let program = Program::new(&self.group, |i| {
+            let item = &self.members[i];
+            let text = item.edited.as_ref().unwrap_or(self.original);
+            (
+                text.appearance(&self.request.typography.axes.tick_label),
+                item.line
+                    .as_ref()
+                    .expect("eligible")
+                    .plan
+                    .display_map
+                    .is_some(),
+            )
+        })?;
+        program.choose(|size, trace, marked| self.trial(size, trace, marked))
+    }
+}
+
+pub(super) fn allows_view(
+    group: &UniformGroup,
+    appearance: TextAppearance<'_>,
+    size: f64,
+    marked: bool,
+) -> bool {
+    appearance.layout.and_then(policy).is_some()
+        && (marked || preferred(group, appearance).is_some_and(|s| s.to_bits() == size.to_bits()))
+}
+
+fn preferred(group: &UniformGroup, appearance: TextAppearance<'_>) -> Option<f64> {
+    let layout = appearance.layout?;
+    (layout.get_fit_priority() == Some(TextFitPriority::PreferredSizeFirst)).then(|| {
+        appearance
+            .theme
+            .get_font_size()
+            .clamp(group.minimum, group.maximum)
+    })
+}
+
+/// One priority program for a single pen or a continued paragraph.
+/// Only the predicate over the measured assignments differs.
+pub(super) struct Program<'g> {
+    group: &'g UniformGroup,
+    proposals: Vec<f64>,
+    marked: bool,
+    require_marked: bool,
+}
+
+impl<'g> Program<'g> {
+    pub(super) fn new<'a>(
+        group: &'g UniformGroup,
+        member: impl Fn(usize) -> (TextAppearance<'a>, bool),
+    ) -> Result<Self> {
+        let mut proposals = Vec::new();
+        let mut marked = false;
+        let mut require_marked = false;
+        for &i in &group.indices {
+            let (appearance, abbreviated) = member(i);
+            if appearance.layout.and_then(policy).is_some() {
+                marked = true;
+                if let Some(size) = preferred(group, appearance) {
+                    if size > group.minimum && size.to_bits() != group.target.to_bits() {
+                        crate::data::source::reserve_source(&mut proposals, 1)?;
+                        proposals.push(size);
+                    }
+                } else if abbreviated {
+                    // ContentFirst already exhausted the entire common subinterval.
+                    require_marked = true;
+                    break;
+                }
+            }
+        }
+        Ok(Self {
+            group,
+            proposals,
+            marked,
+            require_marked,
+        })
+    }
+
+    pub(super) fn choose<T>(
+        &self,
+        mut trial_at: impl FnMut(f64, Option<&Arc<Stability>>, bool) -> Result<Attempt<T>>,
+    ) -> Result<T> {
+        if !self.require_marked {
+            let complete = self.pass(false, &self.proposals, &mut trial_at)?;
+            if !complete.miss || !self.marked {
+                return Ok(complete.selected);
+            }
+        }
+        Ok(self.pass(true, &[], &mut trial_at)?.selected)
+    }
+
+    fn pass<T>(
+        &self,
+        marked: bool,
+        proposals: &[f64],
+        trial_at: &mut impl FnMut(f64, Option<&Arc<Stability>>, bool) -> Result<Attempt<T>>,
+    ) -> Result<Attempt<T>> {
+        let group = self.group;
+        let mut trial = trial_at(group.target, None, marked)?;
         if !trial.miss
             || group.minimum.to_bits() == group.maximum.to_bits()
             || (trial.exhausted && proposals.is_empty())
@@ -150,7 +246,7 @@ impl<T> Joint<'_, '_, T> {
                 if floor && group.target.to_bits() == group.minimum.to_bits() && !trial.exhausted {
                     return Ok(None);
                 }
-                let candidate = self.trial(trace.size, (!floor).then_some(trace), marked)?;
+                let candidate = trial_at(trace.size, (!floor).then_some(trace), marked)?;
                 if !candidate.miss || candidate.exhausted {
                     return Ok(Some(candidate));
                 }
@@ -161,37 +257,6 @@ impl<T> Joint<'_, '_, T> {
             },
         )?;
         Ok(selected.unwrap_or(trial))
-    }
-
-    fn choose(&self) -> Result<Trial> {
-        let mut proposals = Vec::new();
-        let mut marked = false;
-        for &i in &self.group.indices {
-            let local = self.members[i].line.as_ref().expect("eligible");
-            if local.plan.request.as_ref().and_then(policy).is_some() {
-                marked = true;
-                if let Some(preferred) = self.preferred(i) {
-                    if preferred > self.group.minimum
-                        && preferred.to_bits() != self.group.target.to_bits()
-                    {
-                        proposals.try_reserve(1).map_err(|_| {
-                            crate::Error::Render("pathtext size proposals allocation failed".into())
-                        })?;
-                        proposals.push(preferred);
-                    }
-                } else if local.plan.display_map.is_some() {
-                    // ContentFirst already exhausted this member's entire
-                    // complete interval, including the common subinterval.
-                    return self.pass(true, &[]);
-                }
-            }
-        }
-        let complete = self.pass(false, &proposals)?;
-        if complete.miss && marked {
-            self.pass(true, &[])
-        } else {
-            Ok(complete)
-        }
     }
 }
 
@@ -243,7 +308,7 @@ pub(crate) fn select<T>(
             scope,
         }
         .choose()?;
-        for (index, line) in trial.changed {
+        for (index, line) in trial {
             let item = &mut members[index];
             item.size = line.plan.style.font_size;
             let failure = line

@@ -461,16 +461,14 @@ impl Measurements<'_> {
     fn paragraphs(
         &mut self,
         paragraphs: super::Paragraphs<Key>,
-        batch: &mut Batch<Key>,
+        batch: &mut Batch<'_, '_, Key>,
         routes: &mut HashMap<Key, Route<'_>>,
         guide: &PathTextGuide,
-        scope: &FitScope,
         visible: bool,
     ) -> Result<()> {
         batch.paragraphs(
             paragraphs,
             guide,
-            scope,
             (routes, self),
             |(routes, metrics), key, ordinal| {
                 routes
@@ -523,7 +521,7 @@ pub(in super::super) fn prepare<'a>(
                     unreachable!()
                 };
                 let mut shared = super::path_fit::Shared::default();
-                let mut batch = Batch::new();
+                let mut batch = Batch::new(request, scope);
                 let mut paragraphs = Vec::new();
                 members(
                     source,
@@ -568,17 +566,10 @@ pub(in super::super) fn prepare<'a>(
                     },
                 )?;
                 metrics
-                    .paragraphs(
-                        paragraphs,
-                        &mut batch,
-                        &mut panel.routes,
-                        guide,
-                        scope,
-                        visible,
-                    )
+                    .paragraphs(paragraphs, &mut batch, &mut panel.routes, guide, visible)
                     .map_err(|e| e.with_prefix(&format!("panel {:?}", lines.panel)))?;
                 let placements = batch
-                    .finish(el, request, scope, |key, window, line| {
+                    .finish(el, |key, window, line| {
                         let route = panel.routes.get_mut(&key).expect("measured gap route");
                         route
                             .travel(guide, guide.part, &key, &mut metrics.parallels)?

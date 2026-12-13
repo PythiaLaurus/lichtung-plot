@@ -1,6 +1,10 @@
 //! A common size is a fresh reflow on each actual member. Only the
 //! certificate is shared; a common miss can change at any member's break.
-use super::{search, Arc, Exhaustion, FitScope, Flow, Stability, Trial};
+use super::super::uniform::{allows_view, Attempt, Program};
+use super::{
+    policy, Arc, FitScope, Flow, Paragraph, Selected, Stability, TextAppearance,
+    TextRequestContext, Trial,
+};
 use crate::layout::{
     fit::{FitKind, PlanError},
     text::font_fit::{uniform_group, Participant, UniformGroup},
@@ -8,8 +12,17 @@ use crate::layout::{
 use crate::Result;
 
 impl Flow {
+    fn appearance(&self) -> TextAppearance<'_> {
+        TextAppearance {
+            theme: self.role.as_ref().expect("uniform role"),
+            layout: self.basis.request.as_ref(),
+            exact_override: self.basis.style.exact_override,
+        }
+    }
+
     pub(crate) fn uniform<G>(
         members: &mut [(Self, G)],
+        request: &TextRequestContext<'_, '_>,
         scope: &FitScope,
         mut more: impl FnMut(&mut G) -> Result<Option<f64>>,
         context: impl Fn(&G, crate::Error) -> crate::Error,
@@ -21,7 +34,7 @@ impl Flow {
         for start in 0..members.len() {
             let Some(group) = uniform_group(start, &mut visited, scope, |i| {
                 let flow = &members[i].0;
-                flow.trial.as_ref()?;
+                flow.selected.as_ref()?;
                 Some(Participant {
                     style: flow.role.as_ref()?,
                     contrast: None,
@@ -40,36 +53,33 @@ impl Flow {
             {
                 continue;
             }
-            let mut probe = |trace: &Arc<Stability>, terminal| {
-                joint(&group, members, trace, terminal, &mut more)
+            let program = Program::new(&group, |i| {
+                let flow = &members[i].0;
+                (
+                    flow.appearance(),
+                    matches!(flow.selected, Some(Selected::View(_))),
+                )
+            })?;
+            let joint = Joint {
+                group: &group,
+                request,
+                scope,
+                context: &context,
             };
             let at = |size| Arc::new(Stability::new(size, size));
-            let mut selected = None;
-            // Search starts at the ceiling and separately tries the floor.
-            // A failed clamped proposal at the floor need not be tried twice.
-            if group.target < group.maximum {
-                selected = probe(&at(group.target), false)?;
-            }
-            if selected.is_none() && group.minimum < group.maximum {
-                selected = search(
-                    group.minimum,
-                    group.maximum,
-                    &[],
-                    Exhaustion::Cells,
-                    |trace| {
-                        if trace.size.to_bits() == group.minimum.to_bits()
-                            && group.target.to_bits() == group.minimum.to_bits()
-                        {
-                            return Ok(None);
-                        }
-                        probe(trace, false)
-                    },
-                )?;
-            }
-            // Apply each action once at the common floor, without regrouping.
-            let selected = match selected {
+            let trial = program.choose(|size, trace, marked| {
+                let trace = trace.cloned().unwrap_or_else(|| at(size));
+                joint
+                    .trial(members, &trace, marked, false, &mut more)
+                    .map(Attempt::reflow)
+            })?;
+            // Only now finish every survivor at the common floor. Do not
+            // demand tails or markers for a known joint miss during search.
+            let selected = match trial {
                 Some(trials) => trials,
-                None => probe(&at(group.minimum), true)?.expect("terminal trial"),
+                None => joint
+                    .trial(members, &at(group.minimum), true, true, &mut more)?
+                    .expect("terminal trial"),
             };
             for (i, trial) in group.indices.into_iter().zip(selected) {
                 let (flow, owner) = &mut members[i];
@@ -84,43 +94,89 @@ impl Flow {
                     }
                     flow.minimum = group.minimum;
                 }
-                flow.trial = trial;
+                flow.selected = trial;
             }
         }
         Ok(())
     }
 }
 
-fn joint<G>(
-    group: &UniformGroup,
-    members: &mut [(Flow, G)],
-    trace: &Arc<Stability>,
-    terminal: bool,
-    more: &mut impl FnMut(&mut G) -> Result<Option<f64>>,
-) -> Result<Option<Vec<Option<Trial>>>> {
-    crate::operation::checkpoint()?;
-    let mut trials = Vec::new();
-    crate::data::source::reserve_source(&mut trials, group.indices.len())?;
-    // Reject known misses before requesting any new part on another route.
-    for &i in &group.indices {
-        let flow = &members[i].0;
-        let local = Trial::replay(&flow.basis, trace, &flow.parts)?;
-        if local.is_none() && !terminal {
-            return Ok(None);
+struct Joint<'a, 'src, G> {
+    group: &'a UniformGroup,
+    request: &'a TextRequestContext<'a, 'src>,
+    scope: &'a FitScope,
+    context: &'a dyn Fn(&G, crate::Error) -> crate::Error,
+}
+
+impl<G> Joint<'_, '_, G> {
+    fn trial(
+        &self,
+        members: &mut [(Flow, G)],
+        trace: &Arc<Stability>,
+        marked: bool,
+        terminal: bool,
+        more: &mut impl FnMut(&mut G) -> Result<Option<f64>>,
+    ) -> Result<Option<Vec<Option<Selected>>>> {
+        crate::operation::checkpoint()?;
+        let indices = &self.group.indices;
+        let mut trials = Vec::new();
+        crate::data::source::reserve_source(&mut trials, indices.len())?;
+        // Reject known misses before requesting any new part on another route.
+        for &i in indices {
+            let (flow, owner) = &members[i];
+            crate::operation::check()?;
+            let allow = allows_view(self.group, flow.appearance(), trace.size, marked);
+            let local = Trial::replay(&flow.basis, trace, &flow.parts)
+                .map_err(|e| (self.context)(owner, e))?;
+            if local.is_none() && !allow && !terminal {
+                return Ok(None);
+            }
+            trials.push((local, allow));
         }
-        trials.push(local);
-    }
-    let mut selected = Vec::new();
-    crate::data::source::reserve_source(&mut selected, trials.len())?;
-    for (&i, local) in group.indices.iter().zip(trials) {
-        let (flow, geometry) = &mut members[i];
-        let trial = flow
-            .parts
-            .resume(&flow.basis, local, &mut || more(geometry))?;
-        if trial.is_none() && !terminal {
-            return Ok(None);
+        let mut selected = Vec::new();
+        crate::data::source::reserve_source(&mut selected, trials.len())?;
+        for (&i, (local, allow)) in indices.iter().zip(trials) {
+            let (flow, geometry) = &mut members[i];
+            let trial = flow
+                .parts
+                .resume(&flow.basis, local, &mut || more(geometry))
+                .map_err(|e| (self.context)(geometry, e))?;
+            if trial.is_none() && !allow && !terminal {
+                return Ok(None);
+            }
+            selected.push(trial.map(Selected::Complete));
         }
-        selected.push(trial);
+        // Admit markers only after all members which require complete
+        // text have passed, unless resolving terminal actions at the floor.
+        for (&i, selection) in indices.iter().zip(&mut selected) {
+            if selection.is_some() {
+                continue;
+            }
+            let (flow, geometry) = &mut members[i];
+            if flow.basis.request.as_ref().and_then(policy).is_some() {
+                // Bind the edited original tree, never the local display.
+                let mut bound = *self.request;
+                let analysis = flow.basis.1.as_ref().expect("original analysis");
+                bound.trial.styles = analysis.paragraphs[0].context.styles.as_ref();
+                let paragraph = Paragraph {
+                    bound,
+                    display: &flow.basis.source,
+                    appearance: TextAppearance {
+                        theme: flow.role.as_ref().expect("uniform role"),
+                        layout: flow.basis.request.as_ref(),
+                        exact_override: flow.basis.style.exact_override,
+                    },
+                    scope: self.scope,
+                };
+                *selection = flow
+                    .parts
+                    .views(&flow.basis, &paragraph, trace, &mut || more(geometry))
+                    .map_err(|e| (self.context)(geometry, e))?;
+            }
+            if selection.is_none() && !terminal {
+                return Ok(None);
+            }
+        }
+        Ok(Some(selected))
     }
-    Ok(Some(selected))
 }
