@@ -361,14 +361,18 @@ fn shared_guide_freezes_the_font_selected_at_parent_width() -> Result<()> {
 #[test]
 fn authored_keys_keep_ordinal_paint_and_text_at_their_own_anchor() -> Result<()> {
     use lichtung_plot::{
+        guides::GuideHit,
         layout::{InkExtent, PaintRole, RectRef},
         recipe::CanvasRecipeScope,
     };
-    let blue = LegendSymbol::fill(Color::rgba(16, 32, 48, 0.375)?);
+    let blue = Color::rgba(16, 32, 48, 0.375)?;
+    let other = Color::rgb(171, 205, 239);
+    let clear = Color::rgba(1, 2, 3, 0.)?;
     let keys = LegendGroup::entries([
-        LegendEntry::new("same", blue),
-        LegendEntry::new("same", LegendSymbol::fill(Color::rgb(171, 205, 239))),
-        LegendEntry::new(fraction("ratio"), blue),
+        LegendEntry::new("same", LegendSymbol::fill(blue)),
+        LegendEntry::new("same", LegendSymbol::fill(other)),
+        LegendEntry::new(fraction("ratio"), LegendSymbol::fill(clear)),
+        LegendEntry::new("same", LegendSymbol::fill(blue)),
     ])?;
     let mut page = Canvas::grid(2, 2)?
         .legend_policy(CanvasLegendPolicy::Hidden)
@@ -391,26 +395,21 @@ fn authored_keys_keep_ordinal_paint_and_text_at_their_own_anchor() -> Result<()>
         .text_metrics_in(&owner, TextTarget::guide_title(0))
         .is_err());
     let entry = |i| out.text_metrics_in(&owner, TextTarget::guide_entry(0, i));
-    let tops = [0, 1, 2].map(|i| entry(i).unwrap().page_logical_bounds().unwrap().top());
-    assert!(tops[0] < tops[1] && tops[1] < tops[2]);
+    let tops = [0, 1, 2, 3].map(|i| entry(i).unwrap().page_logical_bounds().unwrap().top());
+    assert!(tops.windows(2).all(|pair| pair[0] < pair[1]));
     let display = svg(out)?;
     let doc = roxmltree::Document::parse(&display).unwrap();
-    let paints: Vec<_> = doc
+    let swatches: Vec<_> = doc
         .descendants()
-        .filter_map(|node| {
-            let fill = node.attribute("fill")?;
-            matches!(fill, "#102030" | "#ABCDEF").then_some((fill, node.attribute("fill-opacity")))
-        })
+        .filter(|n| n.has_tag_name("polygon"))
         .collect();
-    assert_eq!(
-        paints,
-        [
-            ("#102030", Some("0.375")),
-            ("#ABCDEF", None),
-            ("#102030", Some("0.375"))
-        ]
-    );
-    assert_eq!(display.matches(">same</text>").count(), 2);
+    let fills: Vec<_> = swatches
+        .iter()
+        .map(|n| n.attribute("fill").unwrap())
+        .collect();
+    assert_eq!(fills, ["#102030", "#ABCDEF", "#010203", "#102030"]);
+    assert_eq!(swatches[0].attribute("fill-opacity"), Some("0.375"));
+    assert_eq!(display.matches(">same</text>").count(), 3);
     assert!(display.contains("aria-label=\"ratio\""));
 
     for scope in [
@@ -430,6 +429,32 @@ fn authored_keys_keep_ordinal_paint_and_text_at_their_own_anchor() -> Result<()>
     assert!(title.visible_bounds().is_some());
     assert!(titled.height() > out.height());
     assert_eq!(svg(out)?, display);
+
+    // Probe the old frame at the published keys, not at the label boxes.
+    for (index, color) in [blue, other, clear, blue].into_iter().enumerate() {
+        let vertices = swatches[index].attribute("points").unwrap();
+        let corner = vertices.split_whitespace().next().unwrap();
+        let (x, y) = corner.split_once(',').unwrap();
+        let (x, y) = (x.parse::<f64>().unwrap(), y.parse::<f64>().unwrap() - 0.5);
+        assert!(frame.hit_test((x - 0.5, y))?.is_empty());
+        let hits = frame.hit_test((x + 0.5, y))?;
+        if color == clear {
+            assert!(hits.is_empty());
+            continue;
+        }
+        let [hit] = hits.as_slice() else {
+            panic!("{hits:?}")
+        };
+        let expected = GuideHit::Swatch {
+            section: 0,
+            index,
+            color,
+        };
+        assert_eq!(hit.guide(), Some(&expected));
+        assert_eq!(hit.panel(), batch.owner());
+        assert!(hit.element().is_none() && hit.layer_slot().is_none());
+        assert!(hit.source_rows().is_none() && hit.data_position().is_none());
+    }
     Ok(())
 }
 

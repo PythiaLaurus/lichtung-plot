@@ -210,9 +210,13 @@ pub(crate) fn capture_selected(
             RootSource::Plot(source) => {
                 render_plot_scene(source, source.kind(), width, height, &plan, backend)
             }
-            RootSource::Canvas(source) => {
-                source.render_planned_canvas(&plan, width, height, backend)
-            }
+            RootSource::Canvas(source) => source.render_planned_canvas(
+                &plan,
+                width,
+                height,
+                backend,
+                root.operation.pick_collector.as_deref(),
+            ),
         }
     })
 }

@@ -47,6 +47,12 @@ pub(crate) enum LegendCall {
         Vec<crate::render::backend::GradientStop>,
     ),
     Fill([Point2D; 4], FillStyle),
+    Swatch {
+        section: usize,
+        index: usize,
+        points: [Point2D; 4],
+        style: FillStyle,
+    },
     Line([Point2D; 2], LineStyle),
     Point([Point2D; 1], PointStyle),
     Text(usize, GuideText, crate::render::backend::PlacedText),
@@ -71,7 +77,9 @@ impl LegendCall {
             Self::Gradient(bounds, start, end, stops) => {
                 geometry.linear_gradient(*bounds, *start, *end, stops, None)
             }
-            Self::Fill(points, style) => geometry.polygon(points, style, None),
+            Self::Fill(points, style) | Self::Swatch { points, style, .. } => {
+                geometry.polygon(points, style, None)
+            }
             Self::Line(points, style) => geometry.line(points, style, None),
             Self::Point(points, style) => geometry.scatter_with_clip(points, style, None),
             Self::Hidden(..) => Ok(()),
@@ -87,7 +95,9 @@ impl LegendCall {
             Self::Gradient(bounds, start, end, stops) => {
                 backend.draw_linear_gradient(*bounds, *start, *end, stops)
             }
-            Self::Fill(points, style) => backend.draw_polygon(points, style),
+            Self::Fill(points, style) | Self::Swatch { points, style, .. } => {
+                backend.draw_polygon(points, style)
+            }
             Self::Line(points, style) => backend.draw_line(points, style),
             Self::Point(points, style) => backend.draw_scatter(points, style),
             Self::Text(section, role, text) => backend.draw_layout_text(
@@ -140,6 +150,46 @@ impl LegendDrawPlan {
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
         for call in &self.calls {
             call.draw(backend)?;
+        }
+        Ok(())
+    }
+
+    /// Only the final Canvas assignment has a canonical anchor and emits pick owners.
+    pub(crate) fn draw_panel(
+        &self,
+        backend: &mut dyn Backend,
+        panel: &crate::layout::PanelPath,
+        picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
+    ) -> Result<(), Error> {
+        let Some(picking) = picking else {
+            return self.draw(backend);
+        };
+        for call in &self.calls {
+            if let LegendCall::Swatch {
+                section,
+                index,
+                style,
+                ..
+            } = call
+            {
+                let hit = crate::guides::GuideHit::Swatch {
+                    section: *section,
+                    index: *index,
+                    color: style.color,
+                };
+                let id = picking
+                    .lock()
+                    .map_err(|_| {
+                        Error::Render("guide pick collector synchronization failed".into())
+                    })?
+                    .register_guide_owner(panel, hit)?;
+                backend.begin_pick_owner(id);
+                let result = call.draw(backend);
+                backend.end_pick_owner();
+                result?;
+            } else {
+                call.draw(backend)?;
+            }
         }
         Ok(())
     }
@@ -227,7 +277,7 @@ impl ResolvedGuideKey {
                 outline.color = outline.color.with_alpha(1.0);
             }
         }
-        occupied.visit_calls(metrics, Point2D::new(0.0, 0.0), |call| {
+        occupied.visit_calls(metrics, Point2D::new(0.0, 0.0), None, |call| {
             call.geometry(&mut ink)
         })?;
 
@@ -247,20 +297,27 @@ impl ResolvedGuideKey {
         &self,
         metrics: &LegendMetrics,
         center: Point2D,
+        authored: Option<(usize, usize)>,
         mut emit: impl FnMut(LegendCall) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let half_width = metrics.handle_w / 2.0;
         if let Some(fill) = &self.fill {
             let half_height = metrics.font_size * 0.32;
-            emit(LegendCall::Fill(
-                [
-                    Point2D::new(center.x - half_width, center.y - half_height),
-                    Point2D::new(center.x + half_width, center.y - half_height),
-                    Point2D::new(center.x + half_width, center.y + half_height),
-                    Point2D::new(center.x - half_width, center.y + half_height),
-                ],
-                fill.clone(),
-            ))?;
+            let points = [
+                Point2D::new(center.x - half_width, center.y - half_height),
+                Point2D::new(center.x + half_width, center.y - half_height),
+                Point2D::new(center.x + half_width, center.y + half_height),
+                Point2D::new(center.x - half_width, center.y + half_height),
+            ];
+            emit(match authored {
+                Some((section, index)) => LegendCall::Swatch {
+                    section,
+                    index,
+                    points,
+                    style: fill.clone(),
+                },
+                None => LegendCall::Fill(points, fill.clone()),
+            })?;
         }
         if let Some(line) = &self.line {
             emit(LegendCall::Line(
@@ -1089,7 +1146,13 @@ impl Legend {
             }
             for (index, (entry, slot)) in section.entries().iter().zip(&layout.entries).enumerate()
             {
-                entry.key.visit_calls(m, translate(slot.key), &mut emit)?;
+                let authored = match entry.identity {
+                    GuideEntryIdentity::Authored(id) => Some((ordinal, id as usize)),
+                    _ => None,
+                };
+                entry
+                    .key
+                    .visit_calls(m, translate(slot.key), authored, &mut emit)?;
                 let label = slot.block.plan();
                 let (offset, anchor) = label_anchor(label)?;
                 let anchor_x = slot.label[0]

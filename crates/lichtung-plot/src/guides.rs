@@ -7,6 +7,21 @@ use std::sync::Arc;
 
 use crate::{Color, Error, Result, Text};
 
+/// Explanatory ink returned by [`Hit::guide`](crate::elements::Hit::guide).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GuideHit {
+    /// A literal fill in [`LegendGroup::entries`], independent of observations.
+    Swatch {
+        /// Zero-based section in the guide panel.
+        section: usize,
+        /// Zero-based declaration ordinal, including any transparent entries.
+        index: usize,
+        /// Original RGBA paint, before compositing.
+        color: Color,
+    },
+}
+
 /// A literal key in an authored legend, independent of scientific mappings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LegendSymbol {
