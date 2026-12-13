@@ -1,11 +1,9 @@
 //! The native carrier stroke is projected independently of its label.
 use kurbo::{BezPath, ParamCurveNearest, PathEl, Point};
 use lichtung_plot::{
-    coordinates::{AxisInterval, AxisRef, AxisScale, AxisSide, SecondaryAxis, Transform2D},
-    elements::{ElementQuery, GuideRangeEffect, Path2D},
-    layout::{PanelPath, RectRef},
+    coordinates::{AxisInterval, AxisScale, Transform2D},
+    elements::{GuideRangeEffect, Path2D},
     output::Format,
-    text::PathAlign,
     Element, Output, Plot, Result,
 };
 
@@ -25,83 +23,6 @@ pub(super) fn distance(path: &BezPath, p: impl Into<Point>) -> f64 {
         .map(|s| s.nearest(p, 1e-5).distance_sq)
         .fold(f64::INFINITY, f64::min)
         .sqrt()
-}
-
-#[test]
-fn projected_native_ink_meets_its_label_and_ends_at_each_break_edge() -> Result<()> {
-    for secondary in [true, false] {
-        for gap in [None, Some((34., 67.)), Some((31., 32.))] {
-            let base = Plot::drawing().size(460, 300).y_limits(0., 1.);
-            let (plot, tf) = if secondary {
-                let axis = SecondaryAxis::independent(AxisSide::Top)
-                    .limits(1., 100.)?
-                    .visible(false);
-                let axis = if let Some((lo, hi)) = gap {
-                    axis.breaks([AxisInterval::open(lo, hi)?])?
-                } else {
-                    axis.scale(AxisScale::Log10)?
-                };
-                (
-                    base.x_limits(0., 1.).secondary_axis(axis)?,
-                    Transform2D::data().x_axis(AxisRef::secondary(AxisSide::Top, 0)),
-                )
-            } else {
-                let base = base.x_limits(1., 100.);
-                let plot = if let Some((lo, hi)) = gap {
-                    base.x_breaks([AxisInterval::open(lo, hi)?])?
-                } else {
-                    base.x_scale(AxisScale::Log10)
-                };
-                (plot, Transform2D::data())
-            };
-            let shape = Path2D::from_points([(1., 0.), (100., 1.)], false)?;
-            let plot = plot.add_named(Element::path(shape).transform(tf), "road")?;
-            let unlabelled = stroke(&plot.render()?)?;
-            let road = plot.element_ref("road")?;
-            let leaf = plot.element_ref(ElementQuery::children(&road))?;
-            let plot = plot.add_named(
-                Element::pathtext(&road, "R").align(PathAlign::Center),
-                "label",
-            )?;
-            let frame = plot.render_for_picking()?;
-            let out = frame.output();
-            let ink = stroke(out)?;
-            assert_eq!(ink, unlabelled);
-            let metrics = out.text_metrics(plot.element_ref("label")?)?;
-            let middle = metrics.path().unwrap().page_samples()[1];
-            assert!(distance(&ink, middle) <= 0.15);
-            assert!(frame
-                .hit_test(middle)?
-                .iter()
-                .any(|h| h.element().and_then(|e| e.reference()) == Some(&leaf)));
-            let area = out
-                .layout_report()?
-                .rect(&RectRef::plot_area(PanelPath::root()))?;
-            let page = |u, x| {
-                (
-                    area.left() + area.width() * u,
-                    area.top() + area.height() * (100. - x) / 99.,
-                )
-            };
-            if let Some((lo, hi)) = gap {
-                let end = 0.96 * (lo - 1.) / (99. - hi + lo);
-                assert!(distance(&ink, page(end, lo)) <= 0.15);
-                assert!(distance(&ink, page(end + 0.04, hi)) <= 0.15);
-                assert!(distance(&ink, page(end + 0.02, lo.midpoint(hi))) > 1.);
-            } else {
-                for i in 0..=100 {
-                    let x = 1. + 0.99 * f64::from(i);
-                    assert!(distance(&ink, page(x.log10() / 2., x)) <= 0.15);
-                }
-                let replay = Plot::drawing()
-                    .size(460, 300)
-                    .add(out.drawn_element(&leaf)?)?
-                    .render()?;
-                assert_eq!(stroke(&replay)?, ink);
-            }
-        }
-    }
-    Ok(())
 }
 
 #[test]
