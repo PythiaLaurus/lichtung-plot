@@ -1424,6 +1424,35 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         Ok(self)
     }
 
+    /// Place one shaped line along independent `track` coordinates (`x`, `y`) without
+    /// drawing a visible line or modifying this plot's main lookup source.
+    ///
+    /// Resolves `x` and `y` against `track` via [`crate::LayerAdapter::from_data`] and
+    /// [`crate::elements::PathTextCarrier::LayerXY`], closing the layer snapshot on
+    /// attachment so `track`'s borrow does not outlive this call while preserving this
+    /// adapter's exact family and main-source binding context. Use
+    /// [`crate::LayerAdapter`] with [`crate::Element::pathtext`] for custom station,
+    /// part, alignment, or transform options.
+    pub fn pathtext_from_data(
+        self,
+        track: &polars_core::prelude::DataFrame,
+        x: impl crate::binding::AxisInput,
+        y: impl crate::binding::AxisInput,
+        label: impl Into<Text>,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let layer = crate::LayerAdapter::from_data(
+            track,
+            crate::Layer::new([crate::Element::pathtext(
+                crate::elements::PathTextCarrier::LayerXY,
+                label,
+            )
+            .into()]),
+        )?
+        .x(x)?
+        .y(y)?;
+        Ok(self.add(layer)?)
+    }
+
     /// Override primary marker shape (including `PointShape::path`).
     #[must_use]
     pub fn point_shape(mut self, shape: crate::style::PointShape) -> Self {

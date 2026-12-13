@@ -10,7 +10,8 @@
 //! for restoring the paired configuration with or without a fresh lookup source.
 //! Live references from [`PlotAdapter::element_ref`] can be passed directly to
 //! [`PlotAdapter::pathtext`] (or [`Element::pathtext`] via [`PlotAdapter::add`] /
-//! [`PlotAdapter::add_with`]) while retaining the exact family and DataFrame lookup.
+//! [`PlotAdapter::add_with`]), and independent coordinate tables bind through
+//! [`PlotAdapter::pathtext_from_data`], while retaining the exact family and DataFrame lookup.
 //!
 //! Null, present NaN, logical slot order, chunks and scalar-column lengths remain
 //! distinct. There are no implicit joins, query execution or new estimators.
