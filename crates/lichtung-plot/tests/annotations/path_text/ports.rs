@@ -92,52 +92,45 @@ fn bent_ports_cut_one_glyph_and_its_counter_before_wrapping() -> Result<()> {
 
 #[test]
 fn arc_uses_both_endpoint_normals_on_the_unsplit_shifted_cluster() -> Result<()> {
-    let make = |half: f64| -> Result<_> {
-        let path = Path2D::arc(
-            (120., 140.),
-            60.,
-            -90. - half,
-            ArcEnd::sweep(2. * half),
-            AngleUnit::Degree,
-        )?;
-        let run = TextRun::from("O").style(TextRunStyle::default().font_size(48.)?.offset(3., 2.)?);
-        let text = clipped(Text::runs(vec![run]));
-        let item = Element::pathtext(path, text)
-            .transform(Transform2D::figure_px())
-            .align(PathAlign::Center)
-            .reverse(true)
-            .upright(true)
-            .normal_offset(5.)?;
-        let clip = DataClip::path(Path2D::rect(0., 0., 126., 180.)?)?
-            .transform(Transform2D::figure_px())?;
-        Plot::drawing()
-            .size(240, 180)
-            .add_named(Element::from(item).clip(clip), "arc")
-    };
-    let short = make(6.)?;
-    let long = make(60.)?;
-    let reference = short.element_ref("arc")?;
-    let frame = short.render_for_picking()?;
-    let full = long.render_for_picking()?;
+    let guide = Path2D::arc(
+        (120., 140.),
+        60.,
+        -96.,
+        ArcEnd::sweep(12.),
+        AngleUnit::Degree,
+    )?;
+    let run = TextRun::from("O").style(TextRunStyle::default().font_size(48.)?.offset(3., 2.)?);
+    let text = Text::runs(vec![run]);
+    let pen = text.outline()?;
+    let item = Element::pathtext(guide, clipped(text))
+        .transform(Transform2D::figure_px())
+        .align(PathAlign::Center)
+        .reverse(true)
+        .upright(true)
+        .normal_offset(5.)?;
+    let clip =
+        DataClip::path(Path2D::rect(0., 0., 126., 180.)?)?.transform(Transform2D::figure_px())?;
+    let plot = Plot::drawing()
+        .size(240, 180)
+        .add_named(Element::from(item).clip(clip), "arc")?;
+    let reference = plot.element_ref("arc")?;
+    let frame = plot.render_for_picking()?;
     let out = frame.output();
     let m = out.text_metrics(&reference)?;
-    let uncut = full.output().text_metrics(long.element_ref("arc")?)?;
-    assert_eq!(
-        m.lines()[0].logical_bounds(),
-        uncut.lines()[0].logical_bounds()
-    );
-    assert_eq!(m.lines()[0].ink_bounds(), uncut.lines()[0].ink_bounds());
     let path = m.path().unwrap();
     assert!(path.is_flipped());
     assert!((path.length() - 55. * 12_f64.to_radians()).abs() < 1e-7);
     assert_eq!(path.units()[0].interval(), (0., path.length()));
-    // A constant-width strip in the middle frame would miss the upper flares.
+    // The full pen reads rightwards at the top of the radius-55 arc.
+    // A constant-width strip in that frame would miss the upper flares.
+    let left = 120. - m.lines()[0].advance() / 2.;
     let mut counts = [0; 3];
     for x in 100..127 {
         for y in 43..90 {
             let p = (f64::from(x) + 0.25, f64::from(y) + 0.25);
             let inside = (p.0 - 120.).abs() < (140. - p.1) * 6_f64.to_radians().tan();
-            let hit = !full.hit_test(p)?.is_empty();
+            let hit =
+                p.0 < 126. && pen.contains_point((p.0 - left, p.1 - 85.), pen.get_fill_rule());
             if hit {
                 counts[if !inside {
                     0

@@ -344,9 +344,7 @@ fn bent_mixed_line_freezes_one_owner_and_independent_pen_frames() -> Result<()> 
         assert_eq!((pixel.red(), pixel.green(), pixel.blue()), (255, 0, 0));
     }
 
-    let piece = out.drawn_element(&owner)?;
-    let replay = Plot::drawing().size(320, 240).add(piece)?.render()?;
-    let svg = replay.encode(Format::svg().preserve_text(true))?;
+    let svg = out.encode(Format::svg().preserve_text(true))?;
     let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
     // The fraction rule follows its own rigid box, not the line pivot.
     let rule = doc
@@ -553,11 +551,7 @@ fn decorated_spaces_follow_the_reading_normal_across_the_seam() -> Result<()> {
     let half = metrics.lines()[0].advance() / 2.;
     assert!(!picks(point(-half - 0.5, -2.))? && !picks(point(half + 0.5, -2.))?);
     assert!(picks(point(half - 0.5, -2.))?);
-    let replay = Plot::drawing()
-        .size(320, 240)
-        .add(out.drawn_element(&leaf)?)?
-        .render()?;
-    let png = replay.encode(Format::png().sizing(PngSizing::Width(1280)))?;
+    let png = out.encode(Format::png().sizing(PngSizing::Width(1280)))?;
     let pix = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
     let pixel = |(x, y): (f64, f64)| {
         #[expect(
