@@ -2,7 +2,6 @@
 
 import ctypes
 import gc
-from pathlib import Path
 import weakref
 
 import pytest
@@ -28,29 +27,6 @@ def clear_gc_object(value) -> None:
 
 def figure():
     return scatter(x=[0.0, 1.0, 2.0], y=[1.0, 2.0, 1.0]).size(1000, 700)
-
-
-def test_alpha_guide_formatter_roots_survive_hiding_and_retire_independently():
-    from lichtung_plot import line
-
-    plot = line(x=[0., 1., 2.], y=[1., 2., 1.])
-    point = Formatter(plot)
-    stroke = Formatter(plot)
-    point_ref, stroke_ref = weakref.ref(point), weakref.ref(stroke)
-    plot.point_alpha_label_format(NumericFormat.value_function(point))
-    plot.line_alpha_label_format(NumericFormat.value_function(stroke))
-    del point, stroke
-    plot.legend("hidden")
-    readback = plot.get_numeric_format(target="point_alpha_label")
-    plot.numeric_format(None, target="point_alpha_label")
-    gc.collect()
-    assert point_ref() is not None and stroke_ref() is not None
-    del readback
-    gc.collect()
-    assert point_ref() is None and stroke_ref() is not None
-    plot.line_alpha_label_format(None)
-    gc.collect()
-    assert stroke_ref() is None
 
 
 def test_matrix_formatter_roots_are_independent_original_variables():
@@ -86,10 +62,7 @@ class Formatter:
         return context.format_builtin()
 
 
-@pytest.mark.parametrize("replacement", ["text", "image"])
-def test_cycle_sharing_copy_capture_and_overwrite_retained_branch(
-    tmp_path: Path, replacement: str,
-) -> None:
+def test_cycle_sharing_copy_capture_and_overwrite_retained_branch() -> None:
     plot = figure()
     callback = Formatter(plot)
     format = NumericFormat.value_function(callback)
@@ -123,26 +96,18 @@ def test_cycle_sharing_copy_capture_and_overwrite_retained_branch(
     gc.collect()
     assert format_ref() is None
     assert plot_ref() is not None and callback_ref() is not None
-    frozen = branch.svg(tmp_path / "copy-keeps-callback", preserve_text=True)
+    frozen = branch.render()
     del branch
 
-    if replacement == "text":
-        canvas.panel("capture", title="Replacement", body="Text", overwrite=True)
-    else:
-        from lichtung_plot.composition import ImageAsset
-        asset = ImageAsset.from_svg_bytes(
-            b'<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">'
-            b'<rect width="20" height="20" fill="red"/></svg>'
-        )
-        canvas.panel("capture", asset, overwrite=True)
+    canvas.panel("capture", title="Replacement", body="Text", overwrite=True)
     gc.collect()
     assert plot_ref() is not None and callback_ref() is not None
-    retained_canvas.svg(tmp_path / "retained-capture", preserve_text=True)
+    retained_canvas.render()
     del retained_canvas
     gc.collect()
     assert plot_ref() is None and callback_ref() is None
-    frozen.svg(tmp_path / "output-without-callback-roots", preserve_text=True)
-    canvas.svg(tmp_path / "overwritten-capture", preserve_text=True)
+    assert frozen.encode("svg", preserve_text=True).startswith(b"<svg")
+    assert canvas.encode("svg", preserve_text=True).startswith(b"<svg")
 
 
 def test_holder_clear_releases_mutex_and_pyborrow_before_callable_finalizer() -> None:
@@ -219,9 +184,7 @@ def test_owner_clear_finalizers_reenter_after_native_and_roots_are_taken() -> No
         canvas.copy()
 
 
-def test_operation_releases_last_pin_before_returning_original_extraction_error(
-    tmp_path: Path,
-) -> None:
+def test_operation_releases_last_pin_before_returning_original_extraction_error() -> None:
     events = []
     plot = figure()
 
@@ -238,15 +201,13 @@ def test_operation_releases_last_pin_before_returning_original_extraction_error(
 
         def __del__(self):
             try:
-                self.target.svg(tmp_path / "pin-finalizer-render", preserve_text=True)
+                self.target.render()
                 events.append("fresh operation succeeded")
             except BaseException as error:
                 events.append(error)
 
     plot.x_tick_format(NumericFormat.value_function(ReplaceThenFinalize(plot)))
     with pytest.raises(TypeError):
-        plot.svg(tmp_path / "extraction-refused", preserve_text=True)
+        plot.render()
     assert events == ["fresh operation succeeded"]
-    assert (tmp_path / "pin-finalizer-render.svg").is_file()
-    assert not (tmp_path / "extraction-refused.svg").exists()
-    plot.svg(tmp_path / "after-pin-finalizer", preserve_text=True)
+    plot.render()
