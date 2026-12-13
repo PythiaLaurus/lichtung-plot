@@ -10,7 +10,7 @@ use projected::Source;
 use std::rc::Rc;
 
 use super::{FrameContext, Transform2D};
-use crate::elements::{ArcSegment, PathCommand, PathTextGuide};
+use crate::elements::{ArcSegment, PathCommand};
 use crate::text::{PathAlign, PathStation};
 use crate::{Error, Result};
 use kurbo::{CubicBez, ParamCurve, ParamCurveArclen, ParamCurveDeriv, Point, Vec2};
@@ -480,7 +480,9 @@ fn walk(
     Ok(false)
 }
 
-fn project(guide: &PathTextGuide, tf: &Transform2D, frame: &FrameContext<'_>) -> Result<Part> {
+fn project(resolved: &super::ResolvedGuide<'_>, frame: &FrameContext<'_>) -> Result<Part> {
+    let guide = resolved.guide;
+    let tf = &resolved.transform;
     let map = tf
         .curve_map(frame, None)
         .map_err(|e| e.with_prefix("command 0"))?;
@@ -493,7 +495,7 @@ fn project(guide: &PathTextGuide, tf: &Transform2D, frame: &FrameContext<'_>) ->
         source_contour: guide.part,
         ..Default::default()
     };
-    if let Some(run) = breaks::select(guide, tf, frame, &map)? {
+    if let Some(run) = breaks::select(resolved, frame, &map)? {
         part.source_contour = run.contour;
         part.closed = run.closed;
         let branch = run.branch(&map)?;
@@ -515,7 +517,7 @@ fn project(guide: &PathTextGuide, tf: &Transform2D, frame: &FrameContext<'_>) ->
                 })?;
         }
     } else {
-        let all = guide.path.commands();
+        let all = resolved.path.commands();
         let mut ranges = contours(all);
         let mut next = || {
             ranges
@@ -597,12 +599,12 @@ impl Station {
 }
 
 pub(super) fn locate(
-    guide: &PathTextGuide,
-    tf: &Transform2D,
+    resolved: &super::ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
     advance: f64,
 ) -> Result<Station> {
-    let part = project(guide, tf, frame)?;
+    let guide = resolved.guide;
+    let part = project(resolved, frame)?;
     let length = part.length;
     let factor = match guide.align {
         PathAlign::Start => 0.,

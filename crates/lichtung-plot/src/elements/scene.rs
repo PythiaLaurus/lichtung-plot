@@ -2216,21 +2216,24 @@ impl Element {
         }
     }
 
-    /// Inspect the vector [`Path2D`] of a path or path label.
+    /// Inspect an explicit [`Path2D`]. A referenced label owns no vector path.
     #[must_use]
     pub const fn get_path(&self) -> Option<&Path2D> {
         match &self.kind {
             ElementKind::Path { path } => Some(path),
-            ElementKind::PathText { guide, .. } => Some(&guide.path),
+            ElementKind::PathText { guide, .. } => match &guide.carrier {
+                super::PathTextCarrier::Path(path) => Some(path),
+                super::PathTextCarrier::Element(_) => None,
+            },
             _ => None,
         }
     }
 
-    /// Return an updated copy with a new vector [`Path2D`] for a path or path label.
+    /// Set an explicit [`Path2D`], removing any previous label dependency.
     pub fn with_path(mut self, path: Path2D) -> Result<Self> {
         match &mut self.kind {
             ElementKind::PathText { guide, .. } => {
-                guide.path = path;
+                guide.carrier = path.into();
                 Ok(self)
             }
             ElementKind::Path { path: slot } => {

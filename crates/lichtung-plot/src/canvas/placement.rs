@@ -506,6 +506,9 @@ impl Placements {
         payload: Payload,
         overlap: Overlap,
     ) -> Result<(), Error> {
+        if let Payload::Plot(plot) = &payload {
+            crate::elements::ops::path_text::reject_relocation(plot)?;
+        }
         // Filling an empty declared anchor consumes its whole slot; an explicit
         // different spanning rectangle still follows the normal overlap rules.
         let vacant = if matches!(overlap, Overlap::Reject)

@@ -513,14 +513,32 @@ or whitespace-only lines still have logical metrics even without ink.
 
 ### Rigid Path Labels
 
-Rust `Plot::pathtext(path, text)?` adds a native `ElementRole::PathText`
-leaf. `Element::pathtext(path, text)` builds an `elements::PathText` accepted by `add`
-and `add_with`, convertible into `Element`. The `ElementKind::PathText`
-snapshot retains the supplied `Text` and `elements::PathTextGuide`. The explicit
-`Path2D` guides placement only: it neither paints nor trains the axes.
-The default frame is inherited; `transform(Transform2D::figure_px())`
-specifies top-down page pixels. Full and style recipe export of a path
-label is unsupported.
+Rust `Plot::pathtext(carrier, text)?` adds a native `ElementRole::PathText`
+leaf. `Element::pathtext(carrier, text)` builds an `elements::PathText`
+accepted by `add` and `add_with`, convertible into `Element`. Both take
+`impl Into<elements::PathTextCarrier>`. The `ElementKind::PathText` snapshot
+retains the supplied `Text` and `elements::PathTextGuide` with one `carrier`:
+
+- `Path(Path2D)` guides placement only: it neither paints nor trains the
+  axes. The default frame is inherited; `transform(Transform2D::figure_px())`
+  specifies top-down page pixels.
+- `Element(ElementRef)` accepts an owned or borrowed declaration reference
+  on the same Plot. Resolve a direct `Element::path` leaf or its unambiguous
+  layer. Bind the layer shorthand to the actual path leaf at attachment.
+  `read_element` retains that reference, even when the snapshot is detached;
+  `get_path()` returns `None`. A same-named or same-slot replacement cannot
+  satisfy the dependency. `with_path` supplies an explicit guide instead.
+
+For each panel, use the referenced declaration's source commands, effective
+layer and element transforms, axis bindings and local edits in that render.
+Drawing order and carrier ink visibility do not determine the geometry.
+The label owns its text, station, normal offset, clip, metrics, pick target
+and frozen output. Reject a second placement or axis binding on the label.
+Only terminal native path leaves qualify: reject other labels, scientific
+or member carriers, group ancestors, marker prototypes, local viewports,
+targeted or split carriers, and ambiguous layers. Relocating live dependencies
+through Canvas or plot overlay requires rebinding and is unsupported.
+Full and style recipe export of a path label is unsupported.
 
 Select the zero-based continuous `part` (default 0) in declaration order
 before reversing. Without splitting this is the original contour index.

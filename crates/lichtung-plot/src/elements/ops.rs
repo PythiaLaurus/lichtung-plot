@@ -10,6 +10,8 @@
 //! batch operations (`edit_elements`, `replace_element`, `move_elements`,
 //! `remove_elements`) (`02`).
 
+pub(crate) mod path_text;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -1852,6 +1854,14 @@ fn authored_element_record(
     rec
 }
 
+fn authored_fields(el: &Element) -> Vec<ElementEditField> {
+    let mut fields = editable_fields_for_role(el.role());
+    if path_text::dependency(el).is_some() {
+        path_text::restrict_fields(&mut fields);
+    }
+    fields
+}
+
 fn authored_element_properties(
     layer: &AuthoredLayer,
     el: &Element,
@@ -1860,7 +1870,7 @@ fn authored_element_properties(
     let role = el.role();
     ElementProperties {
         label: format!("element role '{}'", role.as_str()),
-        supported: editable_fields_for_role(role),
+        supported: authored_fields(el),
         ambiguous: HashMap::new(),
         record: authored_element_record(layer, el, override_rec),
     }
@@ -1883,7 +1893,7 @@ pub(crate) fn element_own_properties(
     }
     ElementProperties {
         label: format!("element role '{}'", role.as_str()),
-        supported: editable_fields_for_role(role),
+        supported: authored_fields(el),
         ambiguous: HashMap::new(),
         record: rec,
     }
@@ -2290,9 +2300,16 @@ fn authored_root_properties(
     let child_fields: Vec<(ElementRole, Vec<ElementEditField>)> = layer
         .elements
         .iter()
-        .map(|el| (el.role(), editable_fields_for_role(el.role())))
+        .map(|el| (el.role(), authored_fields(el)))
         .collect();
-    let (supported, ambiguous, delegates) = aggregate_container_fields(&own, &child_fields);
+    let (mut supported, ambiguous, delegates) = aggregate_container_fields(&own, &child_fields);
+    if layer
+        .elements
+        .iter()
+        .any(|el| path_text::dependency(el).is_some())
+    {
+        path_text::restrict_fields(&mut supported);
+    }
     let mut rec = overrides
         .and_then(|map| {
             map.get(&OverrideKey {
@@ -3002,7 +3019,7 @@ fn element_properties_resolved(
                 let el = element_at_path(layer, path).expect("resolved element");
                 ElementProperties {
                     label: format!("element role '{}'", el.role().as_str()),
-                    supported: editable_fields_for_role(el.role()),
+                    supported: authored_fields(el),
                     ambiguous: HashMap::new(),
                     record: LocalEditRecord::default(),
                 }
@@ -5243,7 +5260,7 @@ pub(crate) fn apply_authored_root_edit(
         .expect("authored layer entry")
         .elements
         .iter()
-        .map(|el| (el.role(), editable_fields_for_role(el.role())))
+        .map(|el| (el.role(), authored_fields(el)))
         .collect();
     let (_, _, delegates) = aggregate_container_fields(&own, &child_fields);
     if let Some(&child_idx) = delegates.get(&edit.field) {
@@ -5596,7 +5613,7 @@ pub(crate) fn edit_elements(
                     let child_fields: Vec<(ElementRole, Vec<ElementEditField>)> = layer
                         .elements
                         .iter()
-                        .map(|el| (el.role(), editable_fields_for_role(el.role())))
+                        .map(|el| (el.role(), authored_fields(el)))
                         .collect();
                     let (_, _, delegates) = aggregate_container_fields(&own, &child_fields);
                     if let Some(&child_idx) = delegates.get(&edit.field) {
@@ -5789,6 +5806,14 @@ pub(crate) fn edit_elements(
     // Validate full final local state and intra-plot scale groups atomically before commit.
     for (target, _, r) in &resolved {
         validate_final_structural_state(&staged, placement, target, r, edits)?;
+        if let ResolvedTarget::AuthoredRoot { vec_index, .. }
+        | ResolvedTarget::AuthoredElement { vec_index, .. } = target
+        {
+            let layer = staged.payload.added_layers[*vec_index]
+                .as_authored()
+                .expect("authored layer");
+            path_text::validate_placement(&staged, layer)?;
+        }
     }
     if touches_scale_channel && !staged.payload.scale_groups.is_empty() {
         crate::scales::resolve::refresh_plot_scale_groups(&mut staged)?;
@@ -5911,7 +5936,7 @@ pub(crate) fn replace_element(
     placement: &InstanceId,
     declaring_panel: &PanelPath,
     reference: &ElementRef,
-    replacement: ElementSnapshot,
+    mut replacement: ElementSnapshot,
 ) -> Result<ElementRef> {
     if reference.selection().is_some() || reference.is_occurrence_restricted() {
         return Err(Error::Data(
@@ -5923,6 +5948,7 @@ pub(crate) fn replace_element(
     let (target, _) = resolve_ref(&staged, root, placement, declaring_panel, reference)?;
     let mut dead_ids: HashSet<InstanceId> = HashSet::new();
 
+    path_text::bind_replacement(desc, &mut replacement)?;
     let new_ref = match target {
         ResolvedTarget::PrimaryRoot => {
             if !staged.payload.drawing_editable {
@@ -6168,6 +6194,7 @@ pub(crate) fn replace_element(
         .payload_mut()
         .element_overrides
         .retain(|k, _| !dead_ids.contains(&k.instance));
+    path_text::validate_change(desc, &staged, root, &dead_ids)?;
     *desc = staged;
     Ok(new_ref)
 }
@@ -6581,6 +6608,7 @@ pub(crate) fn remove_elements(
         .payload_mut()
         .element_overrides
         .retain(|k, _| !dead_ids.contains(&k.instance));
+    path_text::validate_change(desc, &staged, root, &dead_ids)?;
     *desc = staged;
     Ok(())
 }

@@ -985,14 +985,14 @@ impl<K: crate::kind::Marker> Plot<K> {
         Ok(self)
     }
 
-    /// Place one shaped line along an explicit path using rigid clusters and boxes.
+    /// Place one shaped line along a `Path2D` or a referenced native path on this plot.
     /// Use [`crate::Element::pathtext`] to customize the station or transform.
     pub fn pathtext(
         self,
-        path: crate::elements::Path2D,
+        carrier: impl Into<crate::elements::PathTextCarrier>,
         text: impl Into<crate::Text>,
     ) -> crate::Result<Self> {
-        self.add(crate::Element::pathtext(path, text))
+        self.add(crate::Element::pathtext(carrier, text))
     }
 
     /// Attach a native element or layer with an explicit sibling `name`.

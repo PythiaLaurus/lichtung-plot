@@ -200,7 +200,7 @@ pub(super) fn emit(
     el: &Element,
     text: &Text,
     layer: Option<&AuthoredLayer>,
-    members: Option<&MemberOverrides>,
+    scales: Option<&super::AuthoredLayerScaleContext<'_>>,
     mask: Option<&[bool]>,
     transform: &Transform2D,
     frame: &FrameContext<'_>,
@@ -212,18 +212,17 @@ pub(super) fn emit(
 ) -> Result<()> {
     let appearance = text.appearance(&request.typography.axes.tick_label);
     if let ElementKind::PathText { guide, .. } = &el.kind {
-        let placed = super::path_text::measure(el, text, guide, transform, frame, request, scope);
+        let placed = super::path_text::resolve(guide, transform, scales, frame, request.theme)
+            .and_then(|resolved| {
+                super::path_text::measure(el, text, &resolved, frame, request, scope)
+            });
         let placed = placed.map_err(|e| {
             e.with_prefix(&format!("pathtext {:?} part {}", text.as_str(), guide.part))
         })?;
-        return append(
-            ops,
-            recorder,
-            None,
-            placed,
-            appearance.theme.get_font_size(),
-        );
+        let size = appearance.theme.get_font_size();
+        return append(ops, recorder, None, placed, size);
     }
+    let members = scales.map(|s| &s.members);
     if !is_text_template(text) {
         let point = if let Some((point, at)) = &el.at {
             let (dx, dy) = el.offset.unwrap_or_default();

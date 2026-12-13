@@ -2102,7 +2102,7 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
 fn emit_authored_layer_captured(
     slot: usize,
     layer: &AuthoredLayer,
-    layer_scales: Option<&AuthoredLayerScaleContext>,
+    layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
     frame: &FrameContext<'_>,
     panel_clip: PixelRect,
     root_h: f64,
@@ -2243,7 +2243,7 @@ fn emit_element_captured(
     el_path: &[usize],
     el: &Element,
     layer: &AuthoredLayer,
-    layer_scales: Option<&AuthoredLayerScaleContext>,
+    layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
     row_mask: Option<&[bool]>,
     inherited_tf: &Transform2D,
     ancestor_clip_ops: &[DrawOp],
@@ -3040,7 +3040,7 @@ fn push_clip(
 )]
 fn emit_authored_layer(
     layer: &AuthoredLayer,
-    layer_scales: Option<&AuthoredLayerScaleContext>,
+    layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
     frame: &FrameContext<'_>,
     panel_clip: PixelRect,
     theme: &ResolvedTheme,
@@ -3143,7 +3143,7 @@ fn authored_row_meta(
 fn emit_element(
     el: &Element,
     layer: Option<&AuthoredLayer>,
-    layer_scales: Option<&AuthoredLayerScaleContext>,
+    layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
     row_mask: Option<&[bool]>,
     inherited_tf: &Transform2D,
     frame: &FrameContext<'_>,
@@ -3762,7 +3762,7 @@ fn emit_element(
                 el,
                 text,
                 layer,
-                layer_scales.map(|s| &s.members),
+                layer_scales,
                 row_mask,
                 &eff_tf,
                 frame,
@@ -4126,7 +4126,7 @@ fn emit_pixel_image(
     pixels: &crate::elements::PixelData,
     el: &Element,
     layer: Option<&AuthoredLayer>,
-    layer_scales: Option<&AuthoredLayerScaleContext>,
+    layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
     eff_tf: &Transform2D,
     frame: &FrameContext<'_>,
     panel_clip: PixelRect,
@@ -5775,7 +5775,8 @@ fn build_custom_context(
     }
 }
 
-struct AuthoredLayerScaleContext {
+struct AuthoredLayerScaleContext<'a> {
+    source: &'a PlotDescription,
     shared_size_domain: Option<(f64, f64)>,
     shared_color_domain: Option<(f64, f64)>,
     shared_line_width_domain: Option<(f64, f64)>,
@@ -5795,9 +5796,9 @@ struct MemberOverrides {
     occurrence: Option<crate::layout::PanelPath>,
 }
 
-impl AuthoredLayerScaleContext {
+impl<'a> AuthoredLayerScaleContext<'a> {
     fn for_layer(
-        source: &PlotDescription,
+        source: &'a PlotDescription,
         scope_scales: Option<&crate::orchestrator::registration::EffectiveScaleOverrides>,
         slot: usize,
         layer: &AuthoredLayer,
@@ -5879,6 +5880,7 @@ impl AuthoredLayerScaleContext {
                 .categorical_color_scale
                 .clone()
                 .or_else(|| source.categorical_color_scale_spec().cloned()),
+            source,
             members: MemberOverrides::new(source, occurrence),
         }
     }
@@ -5967,7 +5969,7 @@ impl PreparedRowColors {
     fn prepare(
         channel: Option<&ColorChannel>,
         layer: Option<&AuthoredLayer>,
-        scales: Option<&AuthoredLayerScaleContext>,
+        scales: Option<&AuthoredLayerScaleContext<'_>>,
         row_mask: Option<&[bool]>,
         theme: &ResolvedTheme,
     ) -> Result<Self> {

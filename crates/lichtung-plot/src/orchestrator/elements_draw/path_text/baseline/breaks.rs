@@ -5,7 +5,7 @@ mod crossings;
 mod symlog;
 mod viewport;
 
-use super::{projected, CurveMap, FrameContext, PathTextGuide, Source, Transform2D};
+use super::{projected, CurveMap, FrameContext, Source, Transform2D};
 use crate::coordinates::space::curve::{BranchInput, CurveBranch};
 use crate::coordinates::{AxisInterval, AxisScale};
 use crate::elements::{AngleUnit, ArcEnd, ArcSegment};
@@ -404,11 +404,12 @@ impl Runs {
 }
 
 pub(super) fn select(
-    guide: &PathTextGuide,
-    tf: &Transform2D,
+    resolved: &super::super::ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
     map: &CurveMap,
 ) -> Result<Option<Run>> {
+    let guide = resolved.guide;
+    let tf = &resolved.transform;
     let gaps = map.gaps(frame);
     if !guide.visible_only
         && gaps.iter().all(|g| g.is_empty())
@@ -438,7 +439,7 @@ pub(super) fn select(
     let panel = guide
         .visible_only
         .then_some(viewport::Panel { tf, frame, map });
-    let commands = guide.path.commands();
+    let commands = resolved.path.commands();
     let mut ordinal = 0;
     for (contour, range) in super::contours(commands).enumerate() {
         let range = range?;

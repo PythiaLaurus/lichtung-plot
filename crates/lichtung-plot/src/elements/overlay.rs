@@ -1182,6 +1182,7 @@ pub(crate) fn build_overlay_entries(
     options: &Overlay,
     base_ordinal: usize,
 ) -> Result<Vec<(AddedLayerContent, bool)>> {
+    super::ops::path_text::reject_relocation(other)?;
     // 1. Validate source_view for faceted source plots.
     if let Some(spec) = other.facet_spec() {
         let Some(cell) = &options.source_view else {

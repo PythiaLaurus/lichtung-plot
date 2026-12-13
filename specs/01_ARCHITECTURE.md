@@ -178,10 +178,17 @@ primary scientific layer while enabling direct authored layers and editing.
 - The scientific object model exposes declared `ElementRole` structures via
   birth-identified `ElementRef` handles, member selections (`ElementSelection`),
   closed-environment `read_element` snapshots, 53-field `ElementProperties`,
-  atomic batch edits (`edit_elements`, `replace_element`, `move_element`,
-  `remove_element`), and same-frame hit testing (`render_for_picking` /
+  atomic batch edits (`edit_elements`, `replace_element`, `move_elements`,
+  `remove_elements`), and same-frame hit testing (`render_for_picking` /
   `PickFrame`). Querying or reading declarations never triggers layout or
   user callbacks.
+- A [referenced path label](05_LAYOUT_SYSTEM.md#rigid-path-labels) depends on
+  the carrier leaf's birth identity. Validate attachment and replacement
+  before commit. Check the surviving declarations against all identities
+  retired by a structural edit, including descendants. Removing the label
+  and carrier together is legal; replacing the carrier with identical
+  content while the dependency survives is not. Reordering siblings and
+  editing properties preserve identity.
 - `Output::drawn_element` extracts frozen vector/image/text fragments as
   `DrawnElement` without re-running callbacks or retaining source declarations,
   preserving exact clipped ink bounds, zero-size known-empty fragments (which

@@ -732,6 +732,7 @@ impl PlotDescription {
                         layer.clip = clip.clone();
                     }
                     layer.domain_use = options.domain;
+                    crate::elements::ops::path_text::bind_layer(self, layer)?;
                 }
                 AddedLayerContent::Scientific(sci) => {
                     if let Some(target) = &options.target {
@@ -845,8 +846,11 @@ impl PlotDescription {
 
     pub(crate) fn push_added_content(
         &mut self,
-        content: AddedLayerContent,
+        mut content: AddedLayerContent,
     ) -> crate::Result<usize> {
+        if let AddedLayerContent::Authored(layer) = &mut content {
+            crate::elements::ops::path_text::bind_layer(self, layer)?;
+        }
         if let AddedLayerContent::Scientific(sci) = &content {
             crate::elements::overlay::validate_scientific_overlay_compatibility(
                 self,

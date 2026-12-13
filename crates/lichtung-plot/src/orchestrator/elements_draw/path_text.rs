@@ -4,14 +4,69 @@
 mod baseline;
 
 use super::{FrameContext, Transform2D};
-use crate::elements::PathTextGuide;
+use crate::elements::{Path2D, PathTextCarrier, PathTextGuide};
 use crate::{Error, Result};
+
+/// A borrowed source for this panel only. Reference resolution is independent
+/// of the order (and visibility) of the two drawing operations.
+pub(super) struct ResolvedGuide<'a> {
+    guide: &'a PathTextGuide,
+    path: &'a Path2D,
+    transform: Transform2D,
+}
+
+pub(super) fn resolve<'a>(
+    guide: &'a PathTextGuide,
+    inherited: &Transform2D,
+    scales: Option<&super::AuthoredLayerScaleContext<'a>>,
+    frame: &FrameContext<'_>,
+    theme: &super::ResolvedTheme,
+) -> Result<ResolvedGuide<'a>> {
+    let (path, transform) = match &guide.carrier {
+        PathTextCarrier::Path(path) => (path, inherited.clone()),
+        PathTextCarrier::Element(reference) => {
+            let context = scales.ok_or_else(|| {
+                Error::Data("referenced pathtext requires its owning Plot".into())
+            })?;
+            let source = context.source;
+            let (layer, leaf) = crate::elements::ops::path_text::resolve(source, reference)?;
+            let path = leaf.get_path().expect("resolved native path");
+            let overrides = &source.payload.element_overrides;
+            let patched;
+            let (layer, leaf) = if overrides.is_empty() {
+                (layer, leaf)
+            } else {
+                (patched, _) = super::apply_authored_layer_overrides(
+                    layer,
+                    overrides,
+                    context.members.occurrence.as_ref(),
+                    theme,
+                );
+                let effective = patched
+                    .elements
+                    .iter()
+                    .find(|el| el.id == leaf.id)
+                    .expect("patched path");
+                (&patched, effective)
+            };
+            let base = super::layer_base_transform(layer, frame.projection.is_some());
+            (
+                path,
+                super::effective_element_transform(leaf, &base, false)?,
+            )
+        }
+    };
+    Ok(ResolvedGuide {
+        guide,
+        path,
+        transform,
+    })
+}
 
 pub(super) fn measure(
     el: &crate::Element,
     text: &crate::Text,
-    guide: &PathTextGuide,
-    tf: &Transform2D,
+    resolved: &ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
@@ -28,20 +83,9 @@ pub(super) fn measure(
         || el.rotation.is_some()
         || !el.path_effects.is_empty()
         || el.range_effect == Some(crate::elements::GuideRangeEffect::Include)
-        || appearance.layout.is_some_and(|layout| {
-            let r = layout.instructions();
-            r.anchor.is_some()
-                || r.offset.is_some()
-                || r.orientation.is_some()
-                || r.rotation_mode.is_some()
-                || r.fit.is_some()
-                || r.fit_priority.is_some()
-                || r.bounds.is_some()
-                || r.wrapping.is_some()
-                || r.overflow.is_some()
-                || r.overlap.is_some()
-                || layout.get_alignment().is_some()
-        })
+        || appearance
+            .layout
+            .is_some_and(crate::elements::path_text::conflicting_layout)
     {
         return Err(Error::Data(
             "pathtext requires natural single-line layout and path-owned placement".into(),
@@ -59,7 +103,8 @@ pub(super) fn measure(
         scope,
     ))
     .map_err(fit::PlanError::into_error)?;
-    place(&plan, guide, tf, frame).map(Some)
+    let frame = super::frame_with_secondary_temporal(frame, &resolved.transform);
+    place(&plan, resolved, &frame).map(Some)
 }
 
 #[expect(
@@ -68,8 +113,7 @@ pub(super) fn measure(
 )]
 fn place(
     plan: &crate::layout::ResolvedTextPlan,
-    guide: &PathTextGuide,
-    tf: &Transform2D,
+    resolved: &ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
 ) -> Result<crate::render::backend::PlacedText> {
     use crate::render::backend::{PlacedText, PlannedTextPlacement, Point2D, TextAnchor};
@@ -77,7 +121,8 @@ fn place(
         return Err(Error::Render("pathtext requires a single line".into()));
     };
     let advance = line.logical_advance_quanta as f64 / 1024.;
-    let station = baseline::locate(guide, tf, frame, advance)?;
+    let guide = resolved.guide;
+    let station = baseline::locate(resolved, frame, advance)?;
     let reading = if station.flipped {
         -station.tangent
     } else {

@@ -1,15 +1,64 @@
-//! Explicit, non-painting guides for rigid path labels.
+//! Source declarations for rigid path labels.
 
-use super::{Element, ElementKind, ElementSnapshot, GuideRangeEffect, Path2D};
+use super::{Element, ElementKind, ElementRef, ElementSnapshot, GuideRangeEffect, Path2D};
 use crate::coordinates::Transform2D;
 use crate::text::{PathAlign, PathStation};
 use crate::{Error, Result, Text};
 
-/// Original path and placement instructions, before page projection.
+/// The original geometry or a live dependency on another declaration.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PathTextCarrier {
+    /// Explicit guide. The label neither paints it nor trains axes from it.
+    Path(Path2D),
+    /// A native path on this plot. A layer shorthand is resolved to the
+    /// unique path leaf at attachment, including for snapshot readback.
+    Element(ElementRef),
+}
+
+impl From<Path2D> for PathTextCarrier {
+    fn from(path: Path2D) -> Self {
+        Self::Path(path)
+    }
+}
+
+impl From<ElementRef> for PathTextCarrier {
+    fn from(reference: ElementRef) -> Self {
+        Self::Element(reference)
+    }
+}
+
+impl From<&ElementRef> for PathTextCarrier {
+    fn from(reference: &ElementRef) -> Self {
+        Self::Element(reference.clone())
+    }
+}
+
+impl Default for PathTextCarrier {
+    fn default() -> Self {
+        Self::Path(Path2D::default())
+    }
+}
+
+pub(crate) fn conflicting_layout(layout: &crate::text::TextLayout) -> bool {
+    let r = layout.instructions();
+    r.anchor.is_some()
+        || r.offset.is_some()
+        || r.orientation.is_some()
+        || r.rotation_mode.is_some()
+        || r.fit.is_some()
+        || r.fit_priority.is_some()
+        || r.bounds.is_some()
+        || r.wrapping.is_some()
+        || r.overflow.is_some()
+        || r.overlap.is_some()
+        || layout.get_alignment().is_some()
+}
+
+/// Original carrier and placement instructions, before page projection.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PathTextGuide {
-    /// Explicit carrier, never painted or trained by the label.
-    pub path: Path2D,
+    /// The supplied declaration, independent of any particular render.
+    pub carrier: PathTextCarrier,
     /// Anchor on the advance.
     pub align: PathAlign,
     /// Explicit anchor station, if supplied.
@@ -42,10 +91,10 @@ impl Element {
     /// of built-in primary scales. Axis breaks and invalid scale inputs
     /// split the guide. Selecting an unbounded part fails placement.
     /// The default is start alignment on the first continuous part.
-    pub fn pathtext(path: Path2D, text: impl Into<Text>) -> PathText {
+    pub fn pathtext(carrier: impl Into<PathTextCarrier>, text: impl Into<Text>) -> PathText {
         PathText {
             guide: PathTextGuide {
-                path,
+                carrier: carrier.into(),
                 ..Default::default()
             },
             text: text.into(),
@@ -55,7 +104,7 @@ impl Element {
 }
 
 impl PathText {
-    /// Set the guide frame. By default the element inherits its layer's frame.
+    /// Set the frame for an explicit path. A reference owns its own transform.
     pub fn transform(mut self, transform: Transform2D) -> Self {
         self.transform = Some(transform);
         self
