@@ -394,6 +394,7 @@ fn push_source(
     source: Source,
     map: &Rc<CurveMap>,
     index: usize,
+    cell: projected::Cell,
     native: &impl Fn(Point) -> Result<Point>,
 ) -> Result<()> {
     match source {
@@ -416,10 +417,10 @@ fn push_source(
             if let Some(c) = circle(s, map)? {
                 part.push(c, 0)
             } else {
-                projected::push(part, source, map, index)
+                projected::push(part, source, map, index, cell)
             }
         }
-        _ => projected::push(part, source, map, index),
+        _ => projected::push(part, source, map, index, cell),
     }
 }
 
@@ -500,8 +501,8 @@ fn project(guide: &PathTextGuide, tf: &Transform2D, frame: &FrameContext<'_>) ->
         for piece in run.pieces {
             crate::operation::check()?;
             piece
-                .visit(&map, |s| {
-                    push_source(&mut part, s, &map, piece.command, &native)
+                .visit(&map, |s, cell| {
+                    push_source(&mut part, s, &map, piece.command, cell, &native)
                 })
                 .map_err(|e| {
                     piece
@@ -538,7 +539,9 @@ fn project(guide: &PathTextGuide, tf: &Transform2D, frame: &FrameContext<'_>) ->
                 .ok_or_else(|| Error::Render("cannot project pathtext coordinate".into()))
         };
         part.closed = walk(commands, range.start, |index, source| {
-            push_source(&mut part, source, &map, index, &native)
+            breaks::Piece::whole(source, index).visit(&map, |s, cell| {
+                push_source(&mut part, s, &map, index, cell, &native)
+            })
         })?;
     }
     let Some((first, last)) = part.edges.first().zip(part.edges.last()) else {

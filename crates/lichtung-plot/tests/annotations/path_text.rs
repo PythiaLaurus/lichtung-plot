@@ -1288,3 +1288,213 @@ fn neighboring_break_roots_keep_short_runs_or_report_loss_of_resolution() -> Res
     );
     Ok(())
 }
+
+#[test]
+fn symlog_crossings_keep_one_length_and_one_sided_corner_directions() -> Result<()> {
+    use lichtung_plot::{coordinates::AxisScale, TextRunStyle};
+    // The two affines give (250+20u,160+50S(u)), u=-8..8.
+    // S'=3/2 in the core and 1/(|u| ln 2) outside.
+    let panel = Plot::drawing()
+        .size(500, 320)
+        .x_limits(-8., 8.)
+        .y_limits(-8., 8.)
+        .x_scale(AxisScale::symlog(2., 1.5, 2.)?);
+    let guide = Path2D::from_points([(0., 0.), (0., 16.)], false)?;
+    let tf = Transform2D::data()
+        .before(Affine2D::matrix(1., 0., 1., 1., -8., -8.)?)
+        .after(Affine2D::matrix(0., 1., -1., 0., 410., -90.)?);
+    let item = |text| {
+        Element::pathtext(guide.clone(), text)
+            .transform(tf.clone())
+            .align(PathAlign::Center)
+    };
+    let k = 50. / 2_f64.ln();
+    let outer = |u| log_line_primitive(8., k, 20.) - log_line_primitive(u, k, 20.);
+    let corner = outer(2.);
+    let length = 2. * corner + 4. * 20_f64.hypot(75.);
+    for (reverse, sign) in [(false, 1.), (true, -1.)] {
+        let p = path_metrics(
+            &panel
+                .clone()
+                .add(item(Text::from("X")).at(outer(4.))?.reverse(reverse))?,
+        )?;
+        assert!((p.length() - length).abs() < 1e-7);
+        let (x, y) = p.page_samples()[1];
+        assert!((x - 250. + sign * 80.).hypot(y - 160. + sign * 200.) < 2e-7);
+        let (tx, ty) = p.tangent();
+        let speed = 20_f64.hypot(k / 4.);
+        assert!((tx - sign * 20. / speed).hypot(ty - sign * k / 4. / speed) < 1e-8);
+    }
+    let text = Text::runs(vec![
+        TextRun::from("      ").style(TextRunStyle::default().font_size(32.)?.underline(true))
+    ]);
+    for (label, why) in [
+        (item(Text::from("X")).at(corner)?, "no unique"),
+        (item(Text::from("X")).normal_offset(2.)?, "normal_offset"),
+        (item(text).at(corner + 7.)?, "continuous decoration"),
+        (item(Text::from("X")).part(1), "missing pathtext part"),
+    ] {
+        let err = path_metrics(&panel.clone().add(label)?)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(why), "{err}");
+    }
+    Ok(())
+}
+
+#[test]
+fn symlog_speed_changes_preserve_straight_offsets_and_break_endpoints() -> Result<()> {
+    use lichtung_plot::coordinates::{AxisInterval, AxisScale};
+    let scale = AxisScale::symlog(2., 1.5, 2.)?;
+    let panel = Plot::drawing()
+        .size(400, 300)
+        .x_limits(-8., 8.)
+        .y_limits(-8., 8.)
+        .x_scale(scale.clone())
+        .y_scale(scale);
+    // On the diagonal both axis speeds jump together. On the second
+    // contour one input coincides with the threshold for the entire edge.
+    let guide = Path2D::new()
+        .move_to(-8., -8.)?
+        .line_to(8., 8.)?
+        .move_to(2., -8.)?
+        .line_to(2., 8.)?;
+    for (i, len, x, y, nx, ny) in [
+        (0, 500., 320., 60., -3., -4.),
+        (1, 300., 320., 60., -5., 0.),
+    ] {
+        for (reverse, sign, f) in [(false, 1., 0.8), (true, -1., 0.2)] {
+            let label = Element::pathtext(guide.clone(), "X")
+                .part(i)
+                .reverse(reverse)
+                .align(PathAlign::Center)
+                .normal_offset(5.)?
+                .at(len * f)?;
+            let p = path_metrics(&panel.clone().add(label)?)?;
+            assert_eq!((p.part(), p.source_contour()), (i, i));
+            assert!((p.length() - len).abs() < 1e-7);
+            let (u, v) = p.page_samples()[1];
+            assert!((u - x - sign * nx).hypot(v - y - sign * ny) < 2e-7);
+        }
+    }
+    // The core is much narrower than one parameter ulp. Monotonicity
+    // proves the entire horizontal image without resolving those cuts.
+    let wide = panel.clone().x_limits(-1e20, 1e20);
+    let horizontal = Path2D::new()
+        .move_to(-1e20, 0.)?
+        .cubic_to(-1e20, 0., 0., 0., 1e20, 0.)?;
+    let p = path_metrics(
+        &wide.add(
+            Element::pathtext(horizontal, "X")
+                .reverse(true)
+                .align(PathAlign::Center)
+                .normal_offset(5.)?,
+        )?,
+    )?;
+    assert!((p.length() - 400.).abs() < 1e-7);
+    let (x, y) = p.page_samples()[1];
+    assert!((x - 200.).hypot(y - 155.) < 1e-7);
+
+    // Deleting the core makes each threshold a one-sided run endpoint.
+    let broken = panel.x_breaks([AxisInterval::open(-2., 2.)?])?;
+    for i in [0, 1] {
+        let p = path_metrics(
+            &broken.clone().add(
+                Element::pathtext(guide.clone(), "X")
+                    .part(i)
+                    .normal_offset(3.)?,
+            )?,
+        )?;
+        assert_eq!((p.part(), p.source_contour()), (i, 0));
+        assert!((p.length() - 192_f64.hypot(60.)).abs() < 1e-7);
+    }
+    Ok(())
+}
+
+#[test]
+fn symlog_bezier_reentry_and_tangency_follow_the_original_source() -> Result<()> {
+    use kurbo::ParamCurveArclen;
+    use lichtung_plot::coordinates::AxisScale;
+    let panel = Plot::drawing()
+        .size(420, 300)
+        .x_limits(0., 2.)
+        .y_limits(0., 3.)
+        .x_scale(AxisScale::symlog(1., 1., 2.)?);
+    // x=1+3(4t-1)(2t-1)(4t-3)/16. Integrating
+    // hypot(140 S'(x)x',300) over the four quarters gives these lengths.
+    let guide = Path2D::new()
+        .move_to(0.4375, 0.)?
+        .cubic_to(1.8125, 1., 0.1875, 2., 1.5625, 3.)?
+        .move_to(0.75, 0.)?
+        .quad_to(1.5, 1.5, 0., 3.)?;
+    let item = Element::pathtext(guide, "X");
+    let p = path_metrics(&panel.clone().add(item.clone())?)?;
+    assert!((p.length() - 451.388_625_619_695_2).abs() < 1e-7);
+    // The quadratic touches from inside at 1/3 despite a control outside.
+    let p = path_metrics(&panel.add(item.part(1))?)?;
+    let q = kurbo::QuadBez::new((210., 300.), (420., 150.), (0., 0.));
+    assert!((p.length() - q.arclen(1e-10)).abs() < 1e-7);
+    Ok(())
+}
+
+#[test]
+fn symlog_smooth_arc_freezes_decoration_through_a_threshold() -> Result<()> {
+    use lichtung_plot::{coordinates::AxisScale, TextRunStyle};
+    use std::f64::consts::{E, PI};
+    // S' is continuous here, S'' is not. Integrate the outer speed
+    // hypot(k tan θ,150 cos θ) to π/3 and the inner speed
+    // hypot(2k sin θ,150 cos θ) for the rest of the quadrant.
+    let k = 200. / (1. + 2_f64.ln());
+    let speed = (k * 3_f64.sqrt()).hypot(75.);
+    let (tx, ty) = (-k * 3_f64.sqrt() / speed, -75. / speed);
+    let turn = ty.atan2(tx) + PI / 2.;
+    let station = 164.734_536_144_057_1 + 4. * turn;
+    let text = Text::runs(vec![
+        TextRun::from("      ").style(TextRunStyle::default().font_size(32.)?.underline(true))
+    ]);
+    let plot = Plot::drawing()
+        .size(400, 300)
+        .x_limits(-2., 2.)
+        .y_limits(-2., 2.)
+        .x_scale(AxisScale::symlog(1., 1. - 1. / E, E)?)
+        .add(
+            Element::pathtext(Path2D::circle(0., 0., 2.)?, text)
+                .normal_offset(4.)?
+                .align(PathAlign::Center)
+                .at(station)?,
+        )?;
+    let root = plot.element_ref(ElementQuery::root())?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let metrics = out.text_metrics(&root)?;
+    let p = metrics.path().unwrap();
+    assert!(p.is_closed());
+    assert!((p.length() - 1_140.650_762_615_145_6 + 8. * PI).abs() < 1e-7);
+    let (x, y) = p.page_samples()[1];
+    let (px, py) = (200. + k, 150. - 75. * 3_f64.sqrt());
+    assert!((x - px - 4. * ty).hypot(y - py + 4. * tx) < 2e-7);
+    for angle in [PI / 3. - 0.06, PI / 3., PI / 3. + 0.06] {
+        let (sin, cos) = angle.sin_cos();
+        let (sx, dx) = if 2. * cos > 1. {
+            (1. + (2. * cos).ln(), -k * angle.tan())
+        } else {
+            (2. * cos, -2. * k * sin)
+        };
+        let dy = -150. * cos;
+        let norm = dx.hypot(dy);
+        for (d, inside) in [(-1.01, false), (-0.99, true), (0.99, true), (1.01, false)] {
+            let point = (
+                200. + k * sx + d * dy / norm,
+                150. - 150. * sin - d * dx / norm,
+            );
+            assert_eq!(!frame.hit_test(point)?.is_empty(), inside);
+        }
+    }
+    let replay = Plot::drawing()
+        .size(400, 300)
+        .add(out.drawn_element(&root)?)?
+        .render()?;
+    let png = Format::png().sizing(PngSizing::Width(800));
+    assert_eq!(out.encode(png.clone())?, replay.encode(png)?);
+    Ok(())
+}

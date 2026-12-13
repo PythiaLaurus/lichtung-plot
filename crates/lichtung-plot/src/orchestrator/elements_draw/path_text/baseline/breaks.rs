@@ -2,14 +2,16 @@
 //! A run stays in one rectangle of the two piecewise axis maps.
 
 mod crossings;
+mod symlog;
 
 use super::{projected, CurveMap, FrameContext, PathTextGuide, Source, Transform2D};
-use crate::coordinates::AxisInterval;
+use crate::coordinates::{AxisInterval, AxisScale};
 use crate::elements::{AngleUnit, ArcEnd, ArcSegment};
 use crate::{Error, Result};
 use crossings::{Axis, Cut};
 use kurbo::ParamCurve;
 use num_bigint::Sign;
+use projected::{Branch, Cell};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -24,6 +26,11 @@ fn push<T>(target: &mut Vec<T>, value: T) -> Result<()> {
 struct Boundaries<'a> {
     axes: [Axis; 2],
     gaps: [&'a [AxisInterval]; 2],
+}
+
+fn axes(map: &CurveMap) -> Result<[Axis; 2]> {
+    let [a, b, c, d, x, y] = map.before.coeffs();
+    Ok([Axis::new(a, c, x)?, Axis::new(b, d, y)?])
 }
 
 impl Boundaries<'_> {
@@ -70,7 +77,49 @@ pub(super) struct Piece {
 }
 
 impl Piece {
+    pub(super) fn whole(source: Source, command: usize) -> Self {
+        Self {
+            command,
+            source,
+            span: Cut::at(0.)..Cut::at(1.),
+        }
+    }
+
     pub(super) fn visit(
+        &self,
+        map: &Rc<CurveMap>,
+        mut visit: impl FnMut(Source, Cell) -> Result<()>,
+    ) -> Result<()> {
+        if self.source.empty() {
+            return Ok(());
+        }
+        let symlog = map
+            .scales
+            .iter()
+            .any(|s| matches!(s, AxisScale::SymLog { .. }));
+        let mut dispatch = |piece: &Self| {
+            if symlog {
+                piece.smooth(map, &mut visit)
+            } else {
+                piece.restrict(map, |s| visit(s, Cell::WHOLE))
+            }
+        };
+        // Remove parameter-only stops before finding thresholds. For a
+        // clipped command keep the original parameter until its break
+        // edges and threshold crossings have been compared exactly.
+        if self.span.start.t <= 0.
+            && self.span.end.t >= 1.
+            && !map.affine()
+            && projected::traverse_lines(self.source, 0.0..1.0, |line| {
+                dispatch(&Self::whole(line, self.command))
+            })?
+        {
+            return Ok(());
+        }
+        dispatch(self)
+    }
+
+    fn restrict(
         &self,
         map: &Rc<CurveMap>,
         mut visit: impl FnMut(Source) -> Result<()>,
@@ -187,7 +236,7 @@ impl Runs {
         let mut start = Cut::at(0.);
         for gap in bounds.hidden(source)? {
             crate::operation::check()?;
-            if start.precedes(gap.start, source, &bounds.axes)? {
+            if start.compare(gap.start, source, &bounds.axes)?.is_lt() {
                 self.append(Piece {
                     command,
                     source,
@@ -246,9 +295,8 @@ pub(super) fn select(
     if gaps.iter().all(|g| g.is_empty()) {
         return Ok(None);
     }
-    let [a, b, c, d, x, y] = map.before.coeffs();
     let bounds = Boundaries {
-        axes: [Axis::new(a, c, x)?, Axis::new(b, d, y)?],
+        axes: axes(map)?,
         gaps,
     };
     let commands = guide.path.commands();

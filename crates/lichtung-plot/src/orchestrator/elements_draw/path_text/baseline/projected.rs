@@ -4,6 +4,7 @@
 
 mod jet;
 mod line;
+pub(super) use line::axial;
 
 use super::{left, Curve, Part, ACCURACY};
 use crate::coordinates::{space::curve::CurveMap, Affine2D};
@@ -174,7 +175,30 @@ fn linear(m: Affine2D, [x, y]: [Jet; 2]) -> [Jet; 2] {
     [x.scale(a).add(y.scale(c)), x.scale(b).add(y.scale(d))]
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Branch {
+    Negative,
+    Central,
+    Positive,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Cell {
+    pub branches: [Branch; 2],
+    // A restricted subcurve has a new unit parameter, but only its
+    // original fraction of the retained piece's quadrature tolerance.
+    pub share: f64,
+}
+
+impl Cell {
+    pub(super) const WHOLE: Self = Self {
+        branches: [Branch::Central; 2],
+        share: 1.,
+    };
+}
+
 struct Trace {
+    cell: Cell,
     source: Source,
     map: Rc<CurveMap>,
     command: usize,
@@ -192,8 +216,8 @@ fn magnitude(i: I) -> f64 {
 impl Motion {
     // Simpson remainder <= h^5 max |speed''''| / 2880. Test the
     // error per unit parameter, so accepted errors sum over [0,1].
-    fn integrable(&self, h: f64) -> bool {
-        magnitude(self.speed.0[4]) * h.powi(4) / 120. <= ACCURACY / 4.
+    fn integrable(&self, h: f64, share: f64) -> bool {
+        magnitude(self.speed.0[4]) * h.powi(4) / 120. <= ACCURACY / 4. * share
     }
 
     fn regular(&self, d: f64) -> bool {
@@ -266,12 +290,19 @@ impl Trace {
         crate::operation::checkpoint()?;
         for (i, (x, v)) in self.inputs(t).into_iter().enumerate() {
             let scale = &self.map.scales[i];
-            if x.scaled_velocity(v, scale).is_none() {
+            // SymLog has a real domain on both sides of either threshold.
+            // Its one-sided derivative is chosen by the source partition.
+            if matches!(scale, crate::coordinates::AxisScale::SymLog { .. }) {
+                continue;
+            }
+            if x.scaled_velocity(v, scale, self.cell.branches[i]).is_none() {
                 // An unresolved point is already necessary for both
                 // children. Subdividing either child cannot remove it.
                 let mid = exact(t.low.midpoint(t.high));
                 let (position, velocity) = self.inputs(mid)[i];
-                let unresolved = position.scaled_velocity(velocity, scale).is_none();
+                let unresolved = position
+                    .scaled_velocity(velocity, scale, self.cell.branches[i])
+                    .is_none();
                 if t.high - t.low <= MIN_WIDTH || unresolved {
                     return Err(interval_error(
                         if unresolved { mid } else { t },
@@ -296,7 +327,7 @@ impl Trace {
         let scale = |i: usize| {
             inputs[i]
                 .0
-                .scaled_velocity(inputs[i].1, &self.map.scales[i])
+                .scaled_velocity(inputs[i].1, &self.map.scales[i], self.cell.branches[i])
         };
         let [x, y] = linear(self.map.after, [scale(0)?, scale(1)?]);
         let speed = x.mul(x).add(y.mul(y)).sqrt()?;
@@ -371,7 +402,7 @@ impl Trace {
         }
         // Do not refine a long tail towards an endpoint whose required
         // quadrature width already falls below parameter resolution.
-        if !m.integrable(MIN_WIDTH) {
+        if !m.integrable(MIN_WIDTH, self.cell.share) {
             return Err(interval_error(
                 exact(t),
                 "arc length bound requires finer parameter resolution",
@@ -409,7 +440,7 @@ impl Trace {
         let why = match motion {
             None => "cannot bound scale domain, branch or nonzero velocity",
             Some(m) if !m.regular(part.offset) => "cannot establish regular projected offset",
-            Some(m) if !m.integrable(h) => "arc length error bound exceeded",
+            Some(m) if !m.integrable(h, self.cell.share) => "arc length error bound exceeded",
             Some(_) => {
                 if part.edges.len().is_multiple_of(64) {
                     crate::operation::checkpoint()?;
@@ -448,6 +479,7 @@ pub(super) fn check_cut(
     endpoint: Point,
 ) -> Result<()> {
     let trace = Trace {
+        cell: Cell::WHOLE,
         source,
         map: Rc::clone(map),
         command,
@@ -471,20 +503,6 @@ pub(super) fn check_cut(
     };
     let p = map.point(endpoint.into())?;
     trace.check_position(inputs, p.into())
-}
-
-pub(super) fn push(
-    part: &mut Part,
-    source: Source,
-    map: &Rc<CurveMap>,
-    command: usize,
-) -> Result<()> {
-    if !traverse_lines(source, 0.0..1.0, |segment| {
-        project(part, segment, map, command)
-    })? {
-        project(part, source, map, command)?;
-    }
-    Ok(())
 }
 
 // Test the original controls: rounding a subsegment can change the
@@ -516,7 +534,13 @@ pub(super) fn traverse_lines(
     Ok(false)
 }
 
-fn project(part: &mut Part, source: Source, map: &Rc<CurveMap>, command: usize) -> Result<()> {
+pub(super) fn push(
+    part: &mut Part,
+    source: Source,
+    map: &Rc<CurveMap>,
+    command: usize,
+    cell: Cell,
+) -> Result<()> {
     if let Source::Arc(s) = source {
         if s.start_radians().abs() + s.sweep_radians().abs() > 4096. {
             return Err(Error::Render(
@@ -525,6 +549,7 @@ fn project(part: &mut Part, source: Source, map: &Rc<CurveMap>, command: usize) 
         }
     }
     let trace = Rc::new(Trace {
+        cell,
         source,
         map: Rc::clone(map),
         command,
@@ -534,9 +559,9 @@ fn project(part: &mut Part, source: Source, map: &Rc<CurveMap>, command: usize) 
         trace.domain(full)?;
     }
     if let Source::Line(a, b) = source {
-        if line::axial(a, b, map.before)? {
-            // Validated built-in branches are monotone; the final CSS
-            // affine preserves this straight image and its traversal.
+        if axial(a, b, map.before)? {
+            // Even across SymLog thresholds the image is monotone and
+            // straight, so no velocity integration or derivative is needed.
             let endpoint = |u| {
                 trace
                     .checked_point(u)

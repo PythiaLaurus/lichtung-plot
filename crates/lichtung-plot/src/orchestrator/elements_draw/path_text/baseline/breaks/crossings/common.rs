@@ -5,21 +5,22 @@ use super::{power, repeated, unresolved, Axis, Cut, Equation, Source};
 use crate::numeric::binary::units;
 use crate::Result;
 use num_bigint::{BigInt, Sign};
+use std::cmp::Ordering;
 
 impl Cut {
-    pub(in super::super) fn precedes(
+    pub(in super::super) fn compare(
         self,
         other: Self,
         source: Source,
         axes: &[Axis; 2],
-    ) -> Result<bool> {
+    ) -> Result<Ordering> {
         let (Some((i, x)), Some((j, y))) = (self.edge, other.edge) else {
-            return Ok(self.t < other.t);
+            return Ok(self.t.total_cmp(&other.t));
         };
         // Distinct nearest-even polynomial results have a strict order,
         // even when there is no representable parameter between them.
         if (self.t - other.t).abs() > self.radius + other.radius {
-            return Ok(self.t < other.t);
+            return Ok(self.t.total_cmp(&other.t));
         }
         let first = axes[i].equation(source, x)?;
         let last = axes[j].equation(source, y)?;
@@ -34,7 +35,7 @@ impl Cut {
         if !shared {
             return Err(unresolved().with_prefix(&format!("t={}..{}", self.t, other.t)));
         }
-        Ok(false)
+        Ok(Ordering::Equal)
     }
 }
 

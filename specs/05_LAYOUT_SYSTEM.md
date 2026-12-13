@@ -538,15 +538,15 @@ For continuous projection apply source affines, the selected separable
 frame components (including blends), and CSS affines in order. Use the
 panel's actual scaled ranges, axis directions and pixel box before point
 quantization. On primary data axes support linear, Log10, general log,
-asinh, logit and a single smooth SymLog branch per command. Use the
+asinh, logit and SymLog including changes of smooth branch. Use the
 scale's own forward operation for positions and differentiate the chain
 analytically. Projecting control points or connecting projected endpoints
 does not define a nonlinear image. A control need not be in the scale
 domain if the entire curve is. Measure the whole selected part before
 ordinary clipping, including projectable portions outside the window.
-Reject a used category remap, secondary axis, custom scale
-or joint projection. Reject unresolved domain boundaries and branch
-changes; never bridge them. Identify the part and command on failure.
+Reject a used category remap, secondary axis, custom scale or joint
+projection. Reject unresolved domain boundaries and branch changes;
+never bridge them. Identify the part and command on failure.
 
 On a broken primary data axis, intersect the source after the pre-affines
 with every raw open break strip. Use exact binary signs for lines and
@@ -590,6 +590,26 @@ it with the panel's actual `PiecewiseBreakMap` scaled and output intervals,
 including outer extrapolation, axis reversal and subsequent CSS affines.
 Neither excluded travel nor the display gap contributes length.
 
+For SymLog, `±linthresh` are **integration boundaries within a run**.
+Intersect both pre-affine scale inputs with the thresholds on the
+original source command, using the same root and coincidence proofs as
+for open strips. Restrict to the selected run before projecting. At a
+break edge use only the retained side; simultaneous crossings change
+both branches at one position. Even contacts stay on the incident
+branch and a coordinate identically on a threshold has zero derivative.
+Thresholds do not consume part numbers, break a closed seam or add gaps.
+
+For `h = linthresh`, use derivative `linscale / (1 - 1/base) / h` on
+the central branch and `1 / (|x| ln(base))` on the outer branches,
+including the respective one-sided endpoint values. Carry the branch
+through quadrature, inversion, offset and decoration. Evaluate positions
+with the continuous scale itself. Compare **normalized CSS directions
+after the final affine**, not speeds. A directional corner has no unique
+tangent there, cannot carry a nonzero normal offset and cannot be
+straddled by a continuous decoration. Equal limiting directions permit
+all three subject to the existing regularity tests. A proven monotone
+axis line needs no derivative integration, even across both thresholds.
+
 Before nonlinear projection, test Bézier control-edge collinearity with
 exact binary determinants. A collinear quadratic or cubic is a sequence
 of monotone **source** lines. Split at simple interior roots of the scalar
@@ -615,7 +635,9 @@ box to exclude zero and `|v|³ + d cross(v,v') > 0` throughout a panel,
 where `d` is the signed source-direction offset. This keeps turning
 unambiguous. For parameter width `h`, bound the Simpson truncation error
 by `h⁵ sup |speed''''| / 2880`. Allocate `2.5e-8 * h` CSS px per panel
-on the unit source interval. The same bound covers partial panels during
+on the unit source interval. When SymLog cuts reparameterize a retained
+piece, multiply this allowance by the cell's share of the original
+parameter span. The same bound covers partial panels during
 inverse bisection. Evaluate the original projection and tangent at the
 recovered parameter. Accumulate panel lengths with compensation. Domain
 and quadrature subdivision have no cumulative panel limit. Check

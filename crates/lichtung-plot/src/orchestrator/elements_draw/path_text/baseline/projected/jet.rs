@@ -1,6 +1,7 @@
 //! Interval Taylor coefficients over an entire parameter interval. Entry k
 //! encloses f^(k)/k!, so products are ordinary truncated convolutions.
 
+use super::Branch;
 use crate::coordinates::AxisScale;
 use crate::numeric::interval::Interval as I;
 
@@ -57,8 +58,12 @@ impl Jet {
 
     // Apply the analytic scale derivative, not a difference of two rounded
     // mark positions. No interval may straddle a domain boundary or a kink.
-    pub(super) fn scaled_velocity(self, v: Self, scale: &AxisScale) -> Option<Self> {
-        let range = self.0[0];
+    pub(super) fn scaled_velocity(
+        self,
+        v: Self,
+        scale: &AxisScale,
+        branch: Branch,
+    ) -> Option<Self> {
         match *scale {
             AxisScale::Linear => Some(v),
             AxisScale::Log10 => Some(v.divide(self)?.scale(std::f64::consts::LOG10_E)),
@@ -74,20 +79,13 @@ impl Jet {
                 linthresh: h,
                 linscale,
                 base,
-            } => {
-                if range.low >= -h && range.high <= h {
-                    Some(v.scale(linscale / (1. - base.recip()) / h))
-                } else if range.low > h || range.high < -h {
-                    let abs = if range.high < 0. {
-                        self.scale(-1.)
-                    } else {
-                        self
-                    };
-                    Some(v.divide(abs)?.scale(base.ln().recip()))
-                } else {
-                    None
-                }
-            }
+            } => match branch {
+                // Both endpoints use the branch of the open interval.
+                // Position is continuous but the two derivatives can differ.
+                Branch::Central => Some(v.scale(linscale / (1. - base.recip()) / h)),
+                Branch::Negative => Some(v.divide(self.scale(-1.))?.scale(base.ln().recip())),
+                Branch::Positive => Some(v.divide(self)?.scale(base.ln().recip())),
+            },
             AxisScale::Function(_) => None,
         }
     }

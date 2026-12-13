@@ -17,7 +17,7 @@ fn delta(a: Point, b: Point) -> Result<Delta> {
 // The input to each scale is affine in t. If either component is
 // identically constant the other traverses a single interval monotonically.
 // This test must precede scale evaluation, including for axis-mixing affines.
-pub(super) fn axial(a: Point, b: Point, before: Affine2D) -> Result<bool> {
+pub(in super::super) fn axial(a: Point, b: Point, before: Affine2D) -> Result<bool> {
     let [dx, dy] = delta(a, b)?;
     let [xx, yx, xy, yy, _, _] = before.coeffs();
     let constant =
