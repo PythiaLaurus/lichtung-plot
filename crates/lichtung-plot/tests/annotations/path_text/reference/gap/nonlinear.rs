@@ -7,7 +7,7 @@ use lichtung_plot::{
         Affine2D, AxisInterval, AxisRef, AxisScale, AxisSide, SecondaryAxis, Transform2D,
         UnitTransform,
     },
-    elements::{GuideRangeEffect, Path2D},
+    elements::{ElementEdit, ElementQuery, GuideRangeEffect, Path2D},
     style::{LinePattern, Stroke},
     text::PathAlign,
     Color, Element, Plot, Result,
@@ -66,6 +66,20 @@ fn a_log_line_keeps_its_unshifted_dash_stations_and_native_knots() -> Result<()>
             }
             assert!(ends.iter().any(|s| (s - p(40.)).abs() < 2e-6), "{ends:?}");
             assert!(ends.contains(&235.));
+            // A translucent pen needs an actual outline. The label
+            // still measures Q, but the dash ends are on device chords.
+            let leaf = plot.element_ref(ElementQuery::children(&road))?;
+            let translucent = plot
+                .clone()
+                .edit_elements(
+                    [leaf],
+                    [ElementEdit::stroke(
+                        Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 4.)?
+                            .pattern(LinePattern::dashes([15., 5.], 0.)?),
+                    )],
+                )?
+                .render_for_picking()?;
+            check_chord_positions(&original, &translucent)?;
             let uncut = dash::png(&before, 640)?;
             let after = dash::png(out, 640)?;
             for y in 0..after.height() {
@@ -94,6 +108,42 @@ fn a_log_line_keeps_its_unshifted_dash_stations_and_native_knots() -> Result<()>
             .add(out.drawn_element(&road)?)?
             .render()?;
         assert_eq!(dash::png(&replay, 320)?.data(), dash::png(out, 320)?.data());
+    }
+    Ok(())
+}
+
+fn check_chord_positions(
+    original: &kurbo::BezPath,
+    frame: &lichtung_plot::elements::PickFrame,
+) -> Result<()> {
+    let mut distance = 0.;
+    let mut boundaries = Vec::new();
+    for seg in original.segments() {
+        let kurbo::PathSeg::Line(line) = seg else {
+            unreachable!()
+        };
+        let delta = line.p1 - line.p0;
+        let length = delta.hypot();
+        // y is affine in the source parameter. The first cut at
+        // source x=40 has y=120 on the original, uncut chord.
+        if line.p0.y >= 120. && line.p1.y < 120. {
+            boundaries.push((
+                line.p0 + delta * ((120. - line.p0.y) / delta.y),
+                delta.normalize(),
+            ));
+        }
+        if distance <= 235. && distance + length > 235. {
+            boundaries.push((
+                line.p0 + delta.normalize() * (235. - distance),
+                delta.normalize(),
+            ));
+        }
+        distance += length;
+    }
+    assert_eq!(boundaries.len(), 2);
+    for (pt, tangent) in boundaries {
+        assert!(!frame.hit_test((pt - tangent * 0.0001).into())?.is_empty());
+        assert!(frame.hit_test((pt + tangent * 0.0001).into())?.is_empty());
     }
     Ok(())
 }

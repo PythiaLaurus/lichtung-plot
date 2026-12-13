@@ -177,6 +177,14 @@ enum Source<'a> {
     Run(baseline::ink::Run),
 }
 
+impl Travel<'_> {
+    fn covered(&self) -> bool {
+        matches!((&self.baseline, self.holes.as_slice()),
+            (Some((_, part)), [(a, b)]) if *a <= 0. && *b >= part.length())
+            || matches!(&self.source, Source::Run(run) if run.covered())
+    }
+}
+
 fn reserve(
     holes: &mut Holes,
     source: &baseline::Part,
@@ -760,6 +768,57 @@ impl<'a> Route<'a> {
         self.stroke(el, stroke, member, shapes)
     }
 
+    // One fill for all contours of the original vector stroke. Never
+    // overpaint a translucent crossing, including an untouched sibling.
+    fn outlined_dashes(
+        &self,
+        stroke: &CanonicalSvgStroke,
+        member: Option<&ScatterPointMeta>,
+    ) -> Result<Option<PreparedShape>> {
+        use crate::elements::path::fmt_coord;
+        use crate::render::ink::polyline;
+        let mut cuts = Vec::new();
+        for travel in &self.pens {
+            crate::operation::check()?;
+            let commands = &self.path.commands()[travel.ink.clone()];
+            let part = travel.baseline.as_ref().map(|(_, part)| part);
+            if commands.len() < 2 {
+                continue;
+            }
+            if travel.covered() {
+                cuts.push((travel.ink.start, 0.)..(travel.ink.end - 1, 0.));
+                continue;
+            }
+            if commands.iter().any(|c| {
+                matches!(
+                    c,
+                    PathCommand::CubicTo(..) | PathCommand::QuadTo(..) | PathCommand::Arc(..)
+                )
+            }) {
+                return Err(polyline::curved());
+            }
+            match &travel.source {
+                Source::Run(run) => run.mesh_cuts(part, &travel.holes, &mut cuts)?,
+                Source::Whole(_) if !travel.holes.is_empty() => part
+                    .expect("reserved")
+                    .linear_cuts(commands, travel.ink.start, &travel.holes, &mut cuts)?,
+                Source::Whole(_) => (),
+            }
+        }
+        let path = self.path.try_map_affine(
+            |(x, y)| Ok((fmt_coord(x), fmt_coord(y))),
+            |_| crate::operation::check(),
+        )?;
+        let outline = polyline::outline(&path, stroke, &cuts)?;
+        Ok((!outline.is_empty()).then(|| PreparedShape {
+            path_css: outline,
+            base_fill: Some(stroke.paint.clone()),
+            base_stroke: None,
+            fill_rule: FillRule::NonZero,
+            member: member.cloned(),
+        }))
+    }
+
     pub(in super::super) fn stroke(
         &self,
         el: &Element,
@@ -772,6 +831,12 @@ impl<'a> Route<'a> {
             shapes.extend(self.solid(stroke, member)?);
             return Ok(());
         };
+        if stroke.cap != LineCap::Butt
+            || matches!(stroke.paint, CanonicalSvgPaint::Solid(c) if c.get_alpha() < 1.)
+        {
+            shapes.extend(self.outlined_dashes(stroke, member)?);
+            return Ok(());
+        }
         let cycle = crate::render::vector::parse_svg_dasharray(array);
         let period = cycle.iter().sum::<f64>();
         if period <= 0. || !period.is_finite() {
@@ -782,22 +847,17 @@ impl<'a> Route<'a> {
         };
         let mut runs = kurbo::BezPath::new();
         for travel in &self.pens {
+            if travel.covered() {
+                continue;
+            }
             let commands = &self.path.commands()[travel.ink.clone()];
             let reservation = (!travel.holes.is_empty())
                 .then(|| travel.baseline.as_ref().expect("reserved contour"));
-            if let (Some((_, part)), [(start, end)]) = (reservation, travel.holes.as_slice()) {
-                if *start <= 0. && *end >= part.length() {
-                    continue;
-                }
-            }
             let run = match &travel.source {
                 Source::Whole(_) => None,
                 Source::Run(run) => Some(run),
             };
             let window = run.filter(|run| run.reserved());
-            if window.is_some_and(baseline::ink::Run::covered) {
-                continue;
-            }
             if reservation.is_none() || needs_dash_plan(run, commands) {
                 let mut path = Path2D::new();
                 for &command in commands {
@@ -896,20 +956,6 @@ fn carrier_stroke<'a>(
     if stroke.gap_paint.is_some() || !matches!(stroke.paint, CanonicalSvgPaint::Solid(_)) {
         return Err(Error::Render(
             "pathtext gap requires a solid-color stroke without dash gap paint".into(),
-        ));
-    }
-    if stroke.dasharray.is_some() && stroke.cap != LineCap::Butt {
-        return Err(Error::Render(
-            "native pathtext gap requires butt caps on dashed strokes".into(),
-        ));
-    }
-    // Different phases require separate stroke operations. Repainting a
-    // translucent crossing would change its alpha outside the gap.
-    if stroke.dasharray.is_some()
-        && matches!(stroke.paint, CanonicalSvgPaint::Solid(c) if c.get_alpha() < 1.)
-    {
-        return Err(Error::Render(
-            "pathtext gap requires opaque dash paint".into(),
         ));
     }
     Ok(stroke)

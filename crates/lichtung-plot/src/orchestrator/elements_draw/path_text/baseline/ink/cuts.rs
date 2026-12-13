@@ -126,24 +126,7 @@ impl Run {
         if let Some(part) = part {
             for &(a, b) in holes {
                 crate::operation::check()?;
-                let locate = |s| {
-                    let i = self.pieces.partition_point(|p| p.stations.end < s);
-                    let p = &self.pieces[i];
-                    let local = s - p.stations.start;
-                    let t = if s <= p.stations.start {
-                        0.
-                    } else if s >= p.stations.end {
-                        1.
-                    } else if p.straight()? {
-                        local / (p.stations.end - p.stations.start)
-                    } else if matches!(part.edges[part.edge_at(s)].curve, Curve::Line(..)) {
-                        p.inverse(local, p.stations.end - p.stations.start)?
-                    } else {
-                        part.trace_parameter(s)?
-                    };
-                    Self::mark(i, t, part.sample(s, false, false)?.0)
-                };
-                self.reserve(locate(a)?, locate(b)?)?;
+                self.reserve(self.locate(part, a)?, self.locate(part, b)?)?;
             }
         }
         self.cuts.sort_unstable_by(|a, b| a.0.compare(b.0));
@@ -156,6 +139,66 @@ impl Run {
             }
             true
         });
+        Ok(())
+    }
+
+    fn locate(&self, part: &Part, s: f64) -> Result<Site> {
+        let i = self.pieces.partition_point(|p| p.stations.end < s);
+        let p = &self.pieces[i];
+        let local = s - p.stations.start;
+        let t = if s <= p.stations.start {
+            0.
+        } else if s >= p.stations.end {
+            1.
+        } else if p.straight()? {
+            local / (p.stations.end - p.stations.start)
+        } else if matches!(part.edges[part.edge_at(s)].curve, Curve::Line(..)) {
+            p.inverse(local, p.stations.end - p.stations.start)?
+        } else {
+            part.trace_parameter(s)?
+        };
+        Self::mark(i, t, part.sample(s, false, false)?.0)
+    }
+
+    // The line mesh is indexed by trace parameter, not by label
+    // distance. Find the owning chord before rounding the paint vertices.
+    fn chord(&self, site: Site) -> Result<(usize, f64)> {
+        let Some(piece) = self.pieces.get(site.trace) else {
+            return Ok((self.ink.end - 1, 0.));
+        };
+        if site.t == 0. {
+            return Ok((piece.commands.start - 1, 0.));
+        }
+        let i = piece.knots.partition_point(|&t| t <= site.t);
+        let lo = if i == 0 { 0. } else { piece.knots[i - 1] };
+        let hi = piece.knots.get(i).copied().unwrap_or(1.);
+        let fraction = (site.t - lo) / (hi - lo);
+        if !(0. ..=1.).contains(&fraction) || i >= piece.commands.len() {
+            return Err(precision());
+        }
+        Ok((piece.commands.start - 1 + i, fraction))
+    }
+
+    pub(in super::super::super) fn mesh_cuts(
+        &self,
+        part: Option<&Part>,
+        holes: &[(f64, f64)],
+        out: &mut Vec<std::ops::Range<(usize, f64)>>,
+    ) -> Result<()> {
+        // If a visible placement reserved this pen, merge() already
+        // folded every full placement into the ordered site union.
+        for &(a, b) in &self.cuts {
+            crate::operation::check()?;
+            push(out, self.chord(a)?..self.chord(b)?)?;
+        }
+        for &(a, b) in holes {
+            crate::operation::check()?;
+            let part = part.expect("full reservation");
+            push(
+                out,
+                self.chord(self.locate(part, a)?)?..self.chord(self.locate(part, b)?)?,
+            )?;
+        }
         Ok(())
     }
 
@@ -431,6 +474,61 @@ impl Piece {
                 }
                 path.line_to(end);
             }
+        }
+        Ok(())
+    }
+}
+
+// Match each measured straight edge to its own drawing command. A
+// repeated point has no measured edge but retains its command index.
+impl Part {
+    pub(in super::super::super) fn linear_cuts(
+        &self,
+        commands: &[PathCommand],
+        base: usize,
+        holes: &[(f64, f64)],
+        out: &mut Vec<std::ops::Range<(usize, f64)>>,
+    ) -> Result<()> {
+        let mut vertices = Vec::new();
+        let Some(PathCommand::MoveTo(x, y)) = commands.first() else {
+            return Err(precision());
+        };
+        let first = (*x, *y);
+        let mut prev = first;
+        for (i, command) in commands[1..].iter().enumerate() {
+            crate::operation::check()?;
+            let next = match *command {
+                PathCommand::LineTo(x, y) => (x, y),
+                PathCommand::Close => first,
+                _ => return Err(precision()),
+            };
+            if prev != next {
+                push(&mut vertices, base + i)?;
+            }
+            prev = next;
+        }
+        if vertices.len() != self.edges.len() {
+            return Err(precision());
+        }
+        let locate = |s: f64| -> Result<_> {
+            if s <= 0. {
+                return Ok((base, 0.));
+            }
+            if s >= self.length() {
+                return Ok((base + commands.len() - 1, 0.));
+            }
+            let i = self.edge_at(s);
+            let e = &self.edges[i];
+            let t = e.parameter(s, self.offset)?;
+            Ok(if t >= 1. {
+                (vertices[i] + 1, 0.)
+            } else {
+                (vertices[i], t)
+            })
+        };
+        for &(a, b) in holes {
+            crate::operation::check()?;
+            push(out, locate(a)?..locate(b)?)?;
         }
         Ok(())
     }

@@ -1092,18 +1092,23 @@ unwrapped parameter through the effective projection, with the 4096 radian
 angle bound above. Never measure the ink approximation or search
 for a spatially nearest cut. Coincident endpoints do not imply `Close`.
 
-For native carriers support solid-color undashed strokes with any cap
-and join, plus opaque butt-capped dashes. Identify surviving original
-ends by occurrence, not by a coordinate match. Neither end of a cut
-closed loop is an original cap. For dashed curves, closed contours and
-panel selections use measured CSS
+For native carriers support solid-color strokes with any cap and join.
+Dashed strokes with projecting caps or translucent paint require linear
+paint operands. Map each reservation by occurrence and parameter to
+the owning painted edge, including the closing edge and the original
+chords of a nonlinear projection. Only placement uses continuous label
+travel; consume dash travel on the serialized paint vertices.
+Identify surviving original ends by occurrence, not by a coordinate
+match. Neither end of a cut
+closed loop is an original cap. For opaque butt dashes on curves,
+closed contours and panel selections use measured CSS
 stations as off intervals in the original traversal's dash sequence. Native dash
 measurement can place a station differently on the curve; it cannot
 change the placement, metrics or reservation. Reject explicit guides,
 other carrier kinds, unbounded centreline callbacks, repetition outside
 grouped polylines and scientific lines, custom path clips on the label
-branch, carrier path effects, missing strokes, unsupported caps or paints, translucent dash
-paint and separately painted dash gaps.
+branch, carrier path effects, missing strokes, unsupported paints and
+separately painted dash gaps.
 
 ### Inline Mathematics And Paired Scripts
 

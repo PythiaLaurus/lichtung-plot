@@ -811,7 +811,8 @@ Do not cut markers, bands or observation labels, or change domains or
 legends. Reject non-solid paints, gap paint and
 carrier path effects on affected operations.
 
-For scientific dashes use the effective theme or edited pattern. Walk
+For scientific dashes and outlined native dashes use the effective
+pattern, width, units and initial phase of the uncut stroke. Walk
 each original operation from its own first painted coordinate, consuming
 the initial offset once. Continue through vertices, off-panel prefixes,
 spaces and reservations. Intersect each on interval with the retained
@@ -861,7 +862,24 @@ the old seam nor a source subdivision resets the pattern. When emitting
 separate open dashed polyline spans, use the original CSS dash offset
 plus each span's start station `s` from that origin modulo the cycle.
 
-For a cut dashed run that is closed, contains curves or has panel
+For native dashes with projecting caps or translucent paint, expand all
+surviving contours of the stroke together, including untouched siblings,
+into one nonzero fill. Start each clock at its own original move. Count
+dash pairs across those contours before expansion, rounding the aggregate
+up once. Zero-travel contours consume no dashes and paint no dots.
+When the initial and terminal on spans meet through a real closing edge,
+retain the original join and miter limit. A reservation touching either
+copy of that seam also flattens the other copy. Coincident open ends
+remain independent.
+
+Require lines on the actual vector operand for this expansion. Locate
+cuts on a projected chord mesh by original trace and knot parameter,
+then walk the rounded vertices, including the off-panel prefix and
+closing edge. Never run this clock on label arc length. Reject retained
+quadratic or cubic commands, including expanded arcs, since device
+flattening can change the phase at each output scale.
+
+For a cut opaque butt-dashed run that is closed, contains curves or has panel
 reservations, keep its original `MoveTo`, Béziers, arc expansion,
 connectors and any `Close`.
 This retains the join when the original terminal and initial dashes
@@ -897,7 +915,7 @@ Before expanding a one-pass dash plan, check the native dash capacity
 stroke). Use `ceil(length × pairs / period)` with the measured CSS length
 and resolved cycle, and check the emitted cycle in raster precision.
 Keep generation cancellable. This is a local stroke limit, not a sum
-across labels, contours or panels.
+across separate strokes, labels or panels.
 
 The resulting fragments belong to the carrier in
 SVG, raster output, picking and frozen extraction. No background patch or

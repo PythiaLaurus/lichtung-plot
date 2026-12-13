@@ -303,3 +303,79 @@ fn separated_reservations_follow_the_mixed_loop_in_traversal_order() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn translucent_dashes_share_one_paint_across_a_real_seam_and_independent_moves() -> Result<()> {
+    // At the seam the final five and initial seven pixels form one
+    // mitered dash. The open sibling restarts at the original phase.
+    let mixed = Path2D::rect(30., 30., 101., 100.)?
+        .move_to(54., 8.)?
+        .line_to(54., 8.)?
+        .line_to(54., 145.)?
+        .move_to(156., 155.)?
+        .line_to(156., 155.)?;
+    for cap in [LineCap::Round, LineCap::Butt] {
+        let pen = Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 12.)?
+            .cap(cap)
+            .join(LineJoin::Miter)
+            .pattern(LinePattern::dashes([10., 10., 10., 10., 0., 10.], 3.)?);
+        let plot = Plot::drawing()
+            .size(180, 180)
+            .add_named(carrier(mixed.clone(), false)?.stroke(pen), "road")?;
+        let road = plot.element_ref("road")?;
+        let before = super::dash::png(&plot.render()?, 360)?;
+        assert_eq!(before.pixel(312, 310), before.pixel(0, 0));
+        for (visible, padding) in [(true, None), (true, Some(0.)), (false, Some(12.))] {
+            let mut plot = plot.clone().add(
+                Element::pathtext(&road, " ")
+                    .visible_only(visible)
+                    .at(55.)?
+                    .gap(8.)?,
+            )?;
+            if let Some(pad) = padding {
+                plot = plot.add(Element::pathtext(&road, " ").at(0.)?.gap(pad)?)?;
+            }
+            let frame = plot.render_for_picking()?;
+            let out = frame.output();
+            let after = super::dash::png(out, 360)?;
+            let replay = Plot::drawing()
+                .size(180, 180)
+                .add(out.drawn_element(&road)?)?
+                .render()?;
+            assert_eq!(after.data(), super::dash::png(&replay, 360)?.data());
+            // A hole starting at the seam must also flatten the incoming
+            // cap. A wrapped hole consumes the tail itself.
+            for ((x, y), expected) in [
+                ((25, 25), padding.is_none()),
+                ((30, 27), padding.is_none()),
+                ((30, 32), padding != Some(12.)),
+                ((54, 30), true),
+                ((54, 11), true),
+                ((54, 19), cap == LineCap::Round),
+                // The zero on at station 37 owns a dot. At the open
+                // sibling's exact end (137) there is no next dot.
+                ((67, 30), cap == LineCap::Round),
+                ((54, 145), false),
+                // The reservation starts at the next on edge (47).
+                ((75, 30), false),
+                ((90, 30), false),
+                ((156, 155), false),
+            ] {
+                let at = (f64::from(x), f64::from(y));
+                assert_eq!(
+                    !frame.hit_test(at)?.is_empty(),
+                    expected,
+                    "{cap:?} {padding:?} {at:?}"
+                );
+                assert_eq!(
+                    after.pixel(2 * x, 2 * y) != after.pixel(0, 0),
+                    expected,
+                    "{cap:?} {padding:?} {at:?}"
+                );
+            }
+            assert_eq!(after.pixel(108, 60), before.pixel(108, 60));
+            assert_eq!(after.pixel(108, 60), after.pixel(108, 22));
+        }
+    }
+    Ok(())
+}

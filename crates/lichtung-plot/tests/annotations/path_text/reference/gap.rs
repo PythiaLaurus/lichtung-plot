@@ -270,15 +270,28 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
         )?
         .render()
         .is_err_and(|e| e.to_string().contains("gap")));
-    for bad in [
-        Element::path(path.close()).no_stroke(),
-        line(90.)?.path_effects([PathEffect::Normal]),
-        line(90.)?
-            .stroke(Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 2.)?.pattern(LinePattern::Dashed)),
-        line(90.)?.stroke(
-            Stroke::new(Color::rgb(0, 0, 0), 2.)?
-                .cap(LineCap::Round)
-                .pattern(LinePattern::Dashed),
+    let curve = Element::path(
+        Path2D::new()
+            .move_to(20., 90.)?
+            .quad_to(80., 10., 200., 90.)?,
+    )
+    .transform(Transform2D::figure_px());
+    for (bad, reason) in [
+        (Element::path(path.close()).no_stroke(), "gap"),
+        (line(90.)?.path_effects([PathEffect::Normal]), "gap"),
+        (
+            curve
+                .clone()
+                .stroke(Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 2.)?.pattern(LinePattern::Dashed)),
+            "device dash phase",
+        ),
+        (
+            curve.stroke(
+                Stroke::new(Color::rgb(0, 0, 0), 2.)?
+                    .cap(LineCap::Round)
+                    .pattern(LinePattern::Dashed),
+            ),
+            "device dash phase",
         ),
     ] {
         let plot = Plot::drawing()
@@ -288,7 +301,7 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
             .add_named(bad, "link")?;
         let label = Element::pathtext(plot.element_ref("link")?, "I").gap(1.)?;
         let err = plot.add(label)?.render().unwrap_err().to_string();
-        assert!(err.contains("gap"), "{err}");
+        assert!(err.contains(reason), "{err}");
     }
     Ok(())
 }
@@ -399,7 +412,17 @@ fn padding_crosses_a_corner_without_reprojecting_its_group_anchor() -> Result<()
 
 #[test]
 fn dashed_line_fragments_belong_to_their_group_beside_anonymous_ink() -> Result<()> {
-    use lichtung_plot::{style::StyleOverride, CategoryValues};
+    for cap in [LineCap::Butt, LineCap::Square] {
+        check_group_dash(cap)?;
+    }
+    Ok(())
+}
+
+fn check_group_dash(cap: LineCap) -> Result<()> {
+    use lichtung_plot::{
+        style::{DashUnit, StyleOverride},
+        CategoryValues,
+    };
     let road = |y| Element::line_xy([20., 20., 280., 280.], [y, y + 30., y, y + 30.]);
     let layer = Layer::new([road(40.)?.name("selected")?, road(110.)?.name("other")?])
         .group(CategoryValues::nullable(
@@ -415,7 +438,14 @@ fn dashed_line_fragments_belong_to_their_group_beside_anonymous_ink() -> Result<
     let plot = plot.edit_elements(
         [selected.clone()],
         [ElementEdit::stroke(StyleOverride::Set(
-            Stroke::new(Color::rgb(210, 0, 0), 6.)?.pattern(LinePattern::dashes([10., 10.], 3.)?),
+            Stroke::new(
+                Color::rgba(210, 0, 0, if cap == LineCap::Butt { 1. } else { 0.5 })?,
+                6.,
+            )?
+            .cap(cap)
+            .pattern(
+                LinePattern::dashes([10. / 6., 10. / 6.], 0.5)?.dash_unit(DashUnit::LineWidth),
+            ),
         ))],
     )?;
     // One real key plus the anonymous bucket is still ambiguous.
@@ -429,7 +459,7 @@ fn dashed_line_fragments_belong_to_their_group_beside_anonymous_ink() -> Result<
         Element::pathtext(&first, "  ")
             .repeat_groups(true)
             .align(PathAlign::End)
-            .at(106.)?
+            .at(109.)?
             .gap(8.)?,
         "names",
     )?;
@@ -462,7 +492,12 @@ fn dashed_line_fragments_belong_to_their_group_beside_anonymous_ink() -> Result<
                 .hit_test((s + 20., 40.))?
                 .iter()
                 .any(|h| h.element().and_then(|e| e.reference()) == Some(&selected)),
-            !in_gap && (s + 3.) % 20. < 10.
+            !in_gap
+                && if cap == LineCap::Square {
+                    (s + 6.) % 20. < 16.
+                } else {
+                    (s + 3.) % 20. < 10.
+                }
         );
     }
     for (y, owner) in [(70, first), (110, other.group("a")), (140, other)] {
