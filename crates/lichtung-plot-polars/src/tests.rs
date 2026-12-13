@@ -117,12 +117,8 @@ fn empty_semantic_dtypes_are_rejected_before_physical_materialization() {
 )]
 fn polars_component_color_wide_and_layer_adapter_preserve_table_selectors_and_rebind() {
     use crate::data::{BindingSelector, DataRole, RawKey};
-    use crate::elements::{Element, Layer, LayerAdapter};
-    use crate::output::Format;
-    use crate::scales::{
-        ColorChannel, ColorLut, ColorSpace, ComponentColorScale, SizeScale, TableSampling,
-        WidthScale,
-    };
+    use crate::elements::{Element, Layer, LayerAdapter, LayerSlot};
+    use crate::scales::{ColorChannel, ColorLut, ComponentColorScale, SizeScale, WidthScale};
     use crate::style::OpaqueColor;
     use polars_core::prelude::*;
 
@@ -137,12 +133,7 @@ fn polars_component_color_wide_and_layer_adapter_preserve_table_selectors_and_re
         ],
     )
     .unwrap();
-    let scale = ComponentColorScale::table(lut)
-        .unwrap()
-        .sampling(TableSampling::Bilinear)
-        .unwrap()
-        .space(ColorSpace::Srgb)
-        .unwrap();
+    let scale = ComponentColorScale::table(lut).unwrap();
 
     let df = df!(
         "x" => [1.0_f64, 2.0, 3.0],
@@ -151,16 +142,14 @@ fn polars_component_color_wide_and_layer_adapter_preserve_table_selectors_and_re
         "u" => [0.0_f64, 50.0, 100.0],
         "v" => [100.0_f64, 50.0, 0.0],
         "w" => [2.0_f64, 5.0, 8.0],
-        "grp" => ["a", "b", "a"],
     )
     .unwrap();
-    let p = crate::Scatter::from_data(&df, "x", "y")
+    let p = crate::Scatter::from_data(&df, "x", ["y", "y2"])
         .unwrap()
         .point_color_components(["u", "v"], scale.clone())
         .unwrap()
         .point_size("w", SizeScale::default())
-        .unwrap()
-        .size(640, 420);
+        .unwrap();
     let recipe = p.get_recipe().unwrap();
     assert_eq!(recipe.bindings().len(), 1);
     assert_eq!(recipe.bindings()[0].name(), "data");
@@ -181,18 +170,25 @@ fn polars_component_color_wide_and_layer_adapter_preserve_table_selectors_and_re
         "plot.point_size.values",
         &BindingSelector::Key(RawKey::from("w"))
     )));
-    let same = recipe
-        .build_with(&crate::recipe::Bindings::new().bind("data", &df).unwrap())
+    let primary = p
+        .read_element(&p.element_ref(LayerSlot::Primary).unwrap())
         .unwrap();
-    let crate::recipe::RecipeFigure::Scatter(same) = same else {
-        panic!("expected scatter");
+    let Some(ColorChannel::Components { values, .. }) = primary.properties().point_color().unwrap()
+    else {
+        panic!("expected captured components");
     };
     assert_eq!(
-        same.encode(Format::svg()).unwrap().as_ref(),
-        p.encode(Format::svg()).unwrap().as_ref()
+        values[0].iter().flatten().collect::<Vec<_>>(),
+        [0., 0., 50., 50., 100., 100.]
+    );
+    let sizes = p.data(DataRole::PointSize).unwrap().numeric().unwrap();
+    assert_eq!(
+        sizes.iter().flatten().collect::<Vec<_>>(),
+        [2., 2., 5., 5., 8., 8.]
     );
 
     let reordered = df!(
+        "y2" => [2.0_f64, 1.0, 3.0],
         "v" => [0.0_f64, 2.0, 3.0],
         "w" => [9.0_f64, 4.0, 1.0],
         "x" => [1.0_f64, 2.0, 3.0],
@@ -200,26 +196,34 @@ fn polars_component_color_wide_and_layer_adapter_preserve_table_selectors_and_re
         "y" => [1.0_f64, 2.0, 1.0],
     )
     .unwrap();
-    let expected = crate::Scatter::from_data(&reordered, "x", "y")
-        .unwrap()
-        .point_color_components(["u", "v"], scale.clone())
-        .unwrap()
-        .point_size("w", SizeScale::default())
-        .unwrap()
-        .size(640, 420);
-    let rebuilt = recipe
-        .build_with(
-            &crate::recipe::Bindings::new()
-                .bind("data", &reordered)
-                .unwrap(),
-        )
-        .unwrap();
-    let crate::recipe::RecipeFigure::Scatter(rebuilt) = rebuilt else {
+    let crate::recipe::RecipeFigure::Scatter(rebuilt) =
+        recipe.build_with([("data", &reordered)]).unwrap()
+    else {
         panic!("expected scatter");
     };
+    let primary = rebuilt
+        .read_element(&rebuilt.element_ref(LayerSlot::Primary).unwrap())
+        .unwrap();
+    let Some(ColorChannel::Components { values, .. }) = primary.properties().point_color().unwrap()
+    else {
+        panic!("expected rebound components");
+    };
     assert_eq!(
-        rebuilt.encode(Format::svg()).unwrap().as_ref(),
-        expected.encode(Format::svg()).unwrap().as_ref()
+        values[0].iter().flatten().collect::<Vec<_>>(),
+        [2., 2., 3., 3., 1., 1.]
+    );
+    assert_eq!(
+        values[1].iter().flatten().collect::<Vec<_>>(),
+        [0., 0., 2., 2., 3., 3.]
+    );
+    let sizes = rebuilt
+        .data(DataRole::PointSize)
+        .unwrap()
+        .numeric()
+        .unwrap();
+    assert_eq!(
+        sizes.iter().flatten().collect::<Vec<_>>(),
+        [9., 9., 4., 4., 1., 1.]
     );
 
     // Direct Series stay independent WHOLE bindings even when named like table columns.
@@ -229,39 +233,27 @@ fn polars_component_color_wide_and_layer_adapter_preserve_table_selectors_and_re
         .unwrap()
         .point_color_components([&s_u, &s_v], scale.clone())
         .unwrap();
-    let direct_names: Vec<String> = direct_p
-        .get_recipe()
-        .unwrap()
+    let direct = direct_p.get_recipe().unwrap();
+    let direct_names: Vec<_> = direct
         .bindings()
         .iter()
-        .map(|b| b.name().to_owned())
+        .map(crate::recipe::BindingInfo::name)
         .collect();
     assert_eq!(direct_names, vec!["data", "point_color_0", "point_color_1"]);
-
-    // Wide scatter & wide line bind row-scoped channels cleanly and rebind byte-identically.
-    let wide_sc = crate::Scatter::from_data(&df, "x", ["y", "y2"])
-        .unwrap()
-        .point_color_components(["u", "v"], scale.clone())
-        .unwrap()
-        .size(640, 420);
-    let wide_recipe = wide_sc.get_recipe().unwrap();
-    assert_eq!(wide_recipe.bindings().len(), 1);
-    let crate::recipe::RecipeFigure::Scatter(wide_rebuilt) = wide_recipe
-        .build_with(&crate::recipe::Bindings::new().bind("data", &df).unwrap())
-        .unwrap()
-    else {
-        panic!("expected scatter");
-    };
-    assert_eq!(
-        wide_rebuilt.encode(Format::svg()).unwrap().as_ref(),
-        wide_sc.encode(Format::svg()).unwrap().as_ref()
-    );
 
     let wide_ln = crate::Line::from_data(&df, "x", ["y", "y2"])
         .unwrap()
         .line_width("w", WidthScale::default())
+        .unwrap();
+    let widths = wide_ln
+        .data(DataRole::LineWidth)
         .unwrap()
-        .size(640, 420);
+        .numeric()
+        .unwrap();
+    assert_eq!(
+        widths.iter().flatten().collect::<Vec<_>>(),
+        [2., 2., 5., 5., 8., 8.]
+    );
     assert_eq!(wide_ln.get_recipe().unwrap().bindings().len(), 1);
 
     // Re-attaching a second DataFrame via from_parts_with_data never merges into original `data`.
@@ -271,12 +263,11 @@ fn polars_component_color_wide_and_layer_adapter_preserve_table_selectors_and_re
     let separate = crate::PlotAdapter::from_parts_with_data(native, meta, &df)
         .point_color_components(["u", "v"], scale.clone())
         .unwrap();
-    let sep_names: Vec<String> = separate
-        .get_recipe()
-        .unwrap()
+    let separate = separate.get_recipe().unwrap();
+    let sep_names: Vec<_> = separate
         .bindings()
         .iter()
-        .map(|b| b.name().to_owned())
+        .map(crate::recipe::BindingInfo::name)
         .collect();
     assert_eq!(sep_names, vec!["data", "data_2"]);
 
@@ -327,9 +318,8 @@ fn polars_component_color_wide_and_layer_adapter_preserve_table_selectors_and_re
 fn polars_authored_layer_temporal_and_channels_recipe_rebind() {
     use lichtung_plot::coordinates::AxisRef;
     use lichtung_plot::data::DataRole;
-    use lichtung_plot::elements::{Element, ElementQuery, ElementSnapshot, Layer, LayerSlot};
-    use lichtung_plot::output::Format;
-    use lichtung_plot::recipe::{Bindings, Recipe, RecipeFigure};
+    use lichtung_plot::elements::{Element, Layer, LayerSlot};
+    use lichtung_plot::recipe::RecipeFigure;
     use lichtung_plot::scales::{SizeScale, WidthScale};
     use lichtung_plot::Plot;
     use polars_core::prelude::{DataFrame, DataType, IntoColumn, Series, TimeUnit, TimeZone};
@@ -379,7 +369,6 @@ fn polars_authored_layer_temporal_and_channels_recipe_rebind() {
     let plot1 = Plot::drawing()
         .axes([AxisRef::X, AxisRef::Y])
         .unwrap()
-        .size(640, 400)
         .add(layer)
         .unwrap();
     let rec = plot1.get_recipe().unwrap();
@@ -388,10 +377,10 @@ fn polars_authored_layer_temporal_and_channels_recipe_rebind() {
 
     // Rebind against a reordered Polars DataFrame with shifted exact 1ns timestamps.
     let df2 = DataFrame::new_infer_height(vec![
+        Series::new("y".into(), &[9.0_f64, 2.0]).into_column(),
         Series::new("lw".into(), &[3.0_f64, 1.0]).into_column(),
         Series::new("site".into(), &["B", "A"]).into_column(),
         Series::new("id".into(), &[20_u64, 10]).into_column(),
-        Series::new("y".into(), &[9.0_f64, 2.0]).into_column(),
         Series::new("sz".into(), &[8.0_f64, 3.0]).into_column(),
         Series::new("t".into(), &[t0 + 10_000, t0 + 10_001])
             .cast(&DataType::Datetime(
@@ -410,52 +399,26 @@ fn polars_authored_layer_temporal_and_channels_recipe_rebind() {
             .into_column(),
     ])
     .unwrap();
-    let rec_path =
-        std::env::temp_dir().join(format!("lichtung_polars_layer_{}.toml", std::process::id()));
-    rec.write(&rec_path).unwrap();
-    let reparsed = Recipe::read(&rec_path).unwrap();
-    let _ = std::fs::remove_file(&rec_path);
-    let RecipeFigure::Drawing(rebuilt) = reparsed
-        .build_with(&Bindings::new().bind("layer_0_data", &df2).unwrap())
-        .unwrap()
-    else {
+    let RecipeFigure::Drawing(rebuilt) = rec.build_with([("layer_0_data", &df2)]).unwrap() else {
         panic!("expected drawing");
     };
-    let fresh = Plot::drawing()
-        .axes([AxisRef::X, AxisRef::Y])
-        .unwrap()
-        .size(640, 400)
-        .add(
-            crate::elements::LayerAdapter::from_data(&df2, Layer::new([Element::point()]))
-                .unwrap()
-                .x("t")
-                .unwrap()
-                .y("y")
-                .unwrap()
-                .source_rows("id")
-                .unwrap()
-                .hue("site")
-                .unwrap()
-                .point_size("sz", SizeScale::area(3.0, 9.0).unwrap())
-                .unwrap()
-                .line_width("lw", WidthScale::linear(1.0, 4.0).unwrap())
-                .unwrap(),
-        )
+    let read_layer = rebuilt
+        .read_element(&rebuilt.element_ref(LayerSlot::Added(0)).unwrap())
         .unwrap();
+    let y = read_layer.values(DataRole::Y).unwrap();
     assert_eq!(
-        rebuilt.encode(Format::svg()).unwrap().as_ref(),
-        fresh.encode(Format::svg()).unwrap().as_ref()
+        y.source_rows().unwrap(),
+        &crate::data::SourceRows::new([20, 10]).unwrap()
     );
-    let ElementSnapshot::Layer(read_layer) = rebuilt
-        .read_element(
-            &rebuilt
-                .element_ref(ElementQuery::default().slot(LayerSlot::Added(0)))
-                .unwrap(),
-        )
-        .unwrap()
-    else {
-        panic!("expected layer");
-    };
+    let y = y.numeric().unwrap();
+    assert_eq!(y.field_key(), Some(&"y".into()));
+    assert_eq!(y.iter().collect::<Vec<_>>(), [Some(9.), Some(2.)]);
+    let hue = read_layer.category(DataRole::Hue).unwrap();
+    assert_eq!(hue.iter().collect::<Vec<_>>(), [Some("B"), Some("A")]);
+    let sizes = read_layer.numeric(DataRole::PointSize).unwrap();
+    let widths = read_layer.numeric(DataRole::LineWidth).unwrap();
+    assert_eq!(sizes.iter().flatten().collect::<Vec<_>>(), [8., 3.]);
+    assert_eq!(widths.iter().flatten().collect::<Vec<_>>(), [3., 1.]);
     let x_axis = read_layer.axis(DataRole::X).unwrap();
     let inst = x_axis.get_instant().unwrap();
     assert_eq!(
@@ -480,11 +443,23 @@ fn polars_authored_layer_temporal_and_channels_recipe_rebind() {
                 .unwrap(),
         )
         .unwrap();
-    assert!(dd_plot
+    let RecipeFigure::Drawing(rebuilt) = dd_plot
         .get_recipe()
         .unwrap()
-        .build_with(&Bindings::new().bind("layer_0_data", &df2).unwrap())
-        .is_ok());
+        .build_with([("layer_0_data", &df2)])
+        .unwrap()
+    else {
+        panic!("expected drawing");
+    };
+    let layer = rebuilt
+        .read_element(&rebuilt.element_ref(LayerSlot::Added(0)).unwrap())
+        .unwrap();
+    let dates = layer.axis(DataRole::X).unwrap();
+    let durations = layer.axis(DataRole::Y).unwrap();
+    let date = dates.get_date().unwrap().get(0).flatten().unwrap();
+    let duration = durations.get_duration().unwrap().get(1).flatten().unwrap();
+    assert_eq!(date.days_since_epoch(), 20_100);
+    assert_eq!(duration.nanoseconds(), 4_500_000);
 
     let naive = Series::new("t".into(), &[t0, t0 + 1])
         .cast(&DataType::Datetime(TimeUnit::Nanoseconds, None))
