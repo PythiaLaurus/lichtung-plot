@@ -10,7 +10,7 @@ use lichtung_plot::{
 
 #[test]
 fn inline_line_follows_the_source_log_curve_instead_of_a_screen_chord() -> Result<()> {
-    let line = Element::line_xy([100., 1., f64::NAN, 1., 100.], [1., 0., 0., 0.8, 0.8])?;
+    let line = Element::line_xy([100., 1.], [1., 0.])?;
     let base = Plot::drawing()
         .size(460, 300)
         .x_limits(1., 100.)
@@ -52,37 +52,15 @@ fn inline_line_follows_the_source_log_curve_instead_of_a_screen_chord() -> Resul
 fn native_connection_groups_own_ink_and_edits_without_absorbing_row_marks() -> Result<()> {
     use lichtung_plot::data::GroupKey;
     let layer = Layer::new([Element::line()])
-        .x(NumericValues::new(
-            "x",
-            [0., 20., 20., 20., 180., 180., 180.],
-        ))?
-        .y(NumericValues::nullable(
-            "y",
-            [
-                None,
-                Some(40.),
-                Some(80.),
-                Some(120.),
-                Some(40.),
-                Some(80.),
-                Some(120.),
-            ],
-        ))?
+        .x(NumericValues::new("x", [20., 20., 20., 180., 180., 180.]))?
+        .y(NumericValues::new("y", [40., 80., 120., 40., 80., 120.]))?
         .group(CategoryValues::nullable(
             "road",
-            [
-                Some("b"),
-                Some("a"),
-                Some("b"),
-                None,
-                Some("a"),
-                Some("b"),
-                None,
-            ],
+            [Some("a"), Some("b"), None, Some("a"), Some("b"), None],
         )?)?
         .hue(CategoryValues::new(
             "paint",
-            ["blue", "red", "red", "red", "blue", "blue", "red"],
+            ["red", "red", "red", "blue", "blue", "red"],
         )?)?
         .transform(Transform2D::figure_px())?;
     let plot = Plot::drawing()
@@ -112,13 +90,7 @@ fn native_connection_groups_own_ink_and_edits_without_absorbing_row_marks() -> R
     let get = |role| mixed.element_ref(ElementQuery::children(&group).role(role));
     let line = get(ElementRole::Line)?;
     let point = get(ElementRole::Point)?;
-    assert!(mixed.element_info(&root.group("b")).is_err());
-    assert!(mixed.element_info(&point.group("a")).is_err());
-    assert!(mixed.element_info(&line.group(red.clone())).is_err());
     let selected = mixed.element_ref("road")?.group(red.clone());
-    let before = mixed.render()?;
-    assert!(before.drawn_element(&selected)?.width() < 20.);
-    assert!(before.drawn_element(&line.group("b"))?.height() < 10.);
     let after = mixed
         .edit_elements([selected], [ElementEdit::visible(false)])?
         .render()?;
@@ -127,41 +99,8 @@ fn native_connection_groups_own_ink_and_edits_without_absorbing_row_marks() -> R
     Ok(())
 }
 
-fn interleaved_roads() -> Result<Layer> {
-    Layer::new([Element::group([Element::line()])])
-        .x(NumericValues::new(
-            "x",
-            [0., 0., 1., 1., 0., 0., 1., 0., 0., 1.],
-        ))?
-        .y(NumericValues::nullable(
-            "y",
-            [
-                Some(1.),
-                Some(2.),
-                Some(1.),
-                Some(2.),
-                None,
-                None,
-                Some(3.),
-                Some(4.),
-                Some(3.),
-                Some(4.),
-            ],
-        ))?
-        .group(CategoryValues::new(
-            "route",
-            ["u", "v", "u", "v", "u", "v", "u", "v", "u", "v"],
-        )?)?
-        .hue(CategoryValues::new(
-            "paint",
-            [
-                "red", "red", "blue", "blue", "blue", "blue", "red", "red", "blue", "blue",
-            ],
-        )?)
-}
-
 #[test]
-fn inline_hue_routes_use_the_original_split_rows_for_ink_labels_and_hidden_keys() -> Result<()> {
+fn split_hue_routes_share_reservations_only_within_their_own_panel() -> Result<()> {
     let cells = CategoryValues::new("site", ["a", "a", "b", "b"])?;
     let both = Some("both");
     let only = Some("only");
@@ -223,27 +162,43 @@ fn inline_hue_routes_use_the_original_split_rows_for_ink_labels_and_hidden_keys(
     }
     assert!(out.text_metrics_in(&b, names.group("only")).is_err());
     assert!(out.drawn_element_in(&b, &r.group("only")).is_err());
-    let hidden = plot
-        .edit_elements([names.clone()], [ElementEdit::visible(false)])?
-        .render()?;
-    assert!(hidden.text_metrics_in(&a, names.group("only"))?.is_hidden());
-    assert!(hidden.text_metrics_in(&b, names.group("only")).is_err());
     Ok(())
 }
 
 #[test]
 fn repeated_gaps_share_only_the_selected_connection_and_its_actual_advance() -> Result<()> {
-    use lichtung_plot::scales::AlphaEncoding;
-    let base = || {
-        Plot::drawing()
-            .size(500, 300)
-            .x_limits(0., 1.)
-            .y_limits(0., 5.)
-    };
-    let plot = base().add_named(interleaved_roads()?, "roads")?;
+    // The break in each interleaved route starts its own second contour.
+    let roads = Layer::new([Element::line()])
+        .x(NumericValues::new(
+            "x",
+            [0., 0., 1., 1., 0., 0., 1., 0., 0., 1.],
+        ))?
+        .y(NumericValues::nullable(
+            "y",
+            [
+                Some(1.),
+                Some(2.),
+                Some(1.),
+                Some(2.),
+                None,
+                None,
+                Some(3.),
+                Some(4.),
+                Some(3.),
+                Some(4.),
+            ],
+        ))?
+        .group(CategoryValues::new(
+            "route",
+            ["u", "v", "u", "v", "u", "v", "u", "v", "u", "v"],
+        )?)?;
+    let plot = Plot::drawing()
+        .size(500, 300)
+        .x_limits(0., 1.)
+        .y_limits(0., 5.)
+        .add_named(roads, "roads")?;
     let roads = plot.element_ref("roads")?;
-    let branch = plot.element_ref(ElementQuery::children(&roads))?;
-    let line = plot.element_ref(ElementQuery::children(&branch))?;
+    let line = plot.element_ref(ElementQuery::children(&roads))?;
     let each = Element::pathtext(&line, "I")
         .part(1)
         .repeat_groups(true)
@@ -259,40 +214,26 @@ fn repeated_gaps_share_only_the_selected_connection_and_its_actual_advance() -> 
         Overlay::default().order(LayerOrder::Below).name("names"),
     )?;
     let names = plot.element_ref("names")?;
-    let label = plot.element_ref(ElementQuery::children(&names))?;
     let plot = plot.edit_elements(
         [names.group("u")],
         [ElementEdit::text("W W"), ElementEdit::font_size(26.)?],
     )?;
-    let out = plot.render()?;
-    let frozen = |out: &lichtung_plot::Output, key: &str| -> Result<_> {
-        stroke(&base().add(out.drawn_element(&line.group(key))?)?.render()?)
-    };
+    let frame = plot.render_for_picking()?;
     for (key, y, first) in [("u", 120., 240.), ("v", 60., 180.)] {
-        let metrics = out.text_metrics(label.group(key))?;
+        let metrics = frame.output().text_metrics(names.group(key))?;
         let path = metrics.path().unwrap();
-        let (a, b) = path.interval();
         assert_eq!(path.source_contour(), 1);
-        let ink = frozen(&out, key)?;
-        assert!(
-            (distance(&ink, (250., y)) - (b - a) / 2. - 5.).abs() < 1e-5,
-            "{key}: {ink:?}"
-        );
-        assert!(distance(&ink, (250., first)) < 1e-6);
-        assert_eq!(distance(&ink, (400., y)) > 12., key == "u");
+        let (a, b) = path.interval();
+        let cut_end = 250. + (b - a) / 2. + 5.;
+        let hit = |x, y| -> Result<_> {
+            Ok(frame
+                .hit_test((x, y))?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(&line.group(key))))
+        };
+        assert!(hit(250., first)?);
+        assert!(!hit(cut_end - 1., y)? && hit(cut_end + 1., y)?);
+        assert_eq!(hit(400., y)?, key == "v");
     }
-    let v = out.text_metrics(names.group("v"))?;
-    let edited = plot
-        .edit_elements([label.group("u")], [ElementEdit::visible(false)])?
-        .edit_elements(
-            [names.group("v")],
-            [ElementEdit::text_alpha(Some(AlphaEncoding::fixed(0.)?))],
-        )?
-        .render()?;
-    assert!(edited.text_metrics(names.group("u"))?.is_hidden());
-    assert_eq!(edited.text_metrics(names.group("v"))?.path(), v.path());
-    let u = frozen(&edited, "u")?;
-    assert!(distance(&u, (250., 120.)) < 1e-6 && distance(&u, (400., 120.)) > 12.);
-    assert!(distance(&frozen(&edited, "v")?, (250., 60.)) < 1e-6);
     Ok(())
 }

@@ -66,12 +66,12 @@ fn exact_dash_edges_lose_caps_without_restarting_the_remaining_pattern() -> Resu
         .transparent(true);
     let before = original.pixels_with_options(opts.clone())?;
     let after = frame.output().pixels_with_options(opts)?;
-    let row = (0..600).find(|&i| f64::from(i) >= 2. * y).unwrap();
+    let row = (0..600).position(|i| f64::from(i) >= 2. * y).unwrap();
     let pixel = |station: f64| {
         let col = (0..1280)
-            .find(|&i| f64::from(i) >= 2. * (x + station))
+            .position(|i| f64::from(i) >= 2. * (x + station))
             .unwrap();
-        (row as usize * after.stride()) + col as usize * 4
+        row * after.stride() + col * 4
     };
     for station in [190., 202., 268.] {
         assert_eq!(after.as_bytes()[pixel(station) + 3], 0);

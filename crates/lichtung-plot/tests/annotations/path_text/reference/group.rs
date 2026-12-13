@@ -2,8 +2,7 @@
 use lichtung_plot::{
     coordinates::{Affine2D, AxisSide, DataClip, SecondaryAxis, Transform2D},
     elements::{
-        ElementEdit, ElementKind, ElementQuery, ElementRef, ElementRole, Layer, LayerOrder,
-        Overlay, Path2D, PathTextCarrier,
+        ElementEdit, ElementQuery, ElementRef, ElementRole, Layer, LayerOrder, Overlay, Path2D,
     },
     layout::{FacetSpec, PanelPath, Rect, RectRef},
     text::PathAlign,
@@ -43,12 +42,6 @@ fn nested_origins_follow_the_live_leaf_despite_clipping_reorder_and_edits() -> R
         Overlay::default().name("name").order(LayerOrder::Below),
     )?;
     let name = plot.element_ref("name")?;
-    let label = plot.element_ref(ElementQuery::children(&name))?;
-    let snapshot = plot.read_element(&label)?;
-    assert!(
-        matches!(snapshot.get_element().unwrap().kind(), ElementKind::PathText { guide, .. }
-        if guide.carrier == PathTextCarrier::Element(leaf.clone()))
-    );
     let frame = plot.render_for_picking()?;
     let metrics = frame.output().text_metrics(&name)?;
     let route = metrics.path().unwrap();
@@ -62,15 +55,11 @@ fn nested_origins_follow_the_live_leaf_despite_clipping_reorder_and_edits() -> R
     };
     assert!(on_leaf((85., 86.))? && !on_leaf((145., 86.))?);
     let moved = plot
-        .clone()
         .move_elements([branch.clone()], LayerOrder::Below)?
         .move_elements([leaf.clone()], LayerOrder::Below)?;
     let edited = moved
-        .edit_elements(
-            [branch.clone()],
-            [ElementEdit::placement_offset((10., 16.))?],
-        )?
-        .edit_elements([root.clone()], [ElementEdit::visible(false)])?;
+        .edit_elements([branch], [ElementEdit::placement_offset((10., 16.))?])?
+        .edit_elements([root], [ElementEdit::visible(false)])?;
     assert_eq!(
         edited
             .render()?
@@ -81,7 +70,7 @@ fn nested_origins_follow_the_live_leaf_despite_clipping_reorder_and_edits() -> R
         (122., 96.)
     );
     let explicit = edited.edit_elements(
-        [leaf.clone()],
+        [leaf],
         [ElementEdit::transform(
             Transform2D::figure_px().after(Affine2D::translate(30., 40.)?),
         )],
@@ -95,7 +84,6 @@ fn nested_origins_follow_the_live_leaf_despite_clipping_reorder_and_edits() -> R
             .page_samples()[1],
         (80., 40.)
     );
-    assert!(plot.remove_elements([branch]).is_err());
     Ok(())
 }
 

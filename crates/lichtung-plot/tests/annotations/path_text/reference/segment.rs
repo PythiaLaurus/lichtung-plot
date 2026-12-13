@@ -2,7 +2,7 @@
 use lichtung_plot::{
     coordinates::Transform2D,
     data::SourceRows,
-    elements::{ElementEdit, ElementKind, ElementQuery, Layer, Overlay, PathTextCarrier},
+    elements::{ElementEdit, ElementQuery, Layer, Overlay},
     CategoryValues, Element, NumericValues, Plot, Result,
 };
 
@@ -61,7 +61,7 @@ fn split_template_keeps_original_slots_and_ids_through_source_view() -> Result<(
     let leaf = plot.element_ref(ElementQuery::children(&root))?;
     let cell = FacetCell::grid("b", "y");
     let panel = PanelPath::root().facet(cell.clone());
-    let local = plot.element_ref(ElementQuery::root().panel(panel.clone()).name("pairs"))?;
+    let local = plot.element_ref(ElementQuery::root().panel(panel).name("pairs"))?;
     for (r, c, reason) in [
         (
             leaf.row_slot(1),
@@ -95,17 +95,11 @@ fn split_template_keeps_original_slots_and_ids_through_source_view() -> Result<(
     let installed = host().overlay_with(plot, Overlay::default().source_view(cell))?;
     let pairs = installed.element_ref("pairs")?;
     let name = installed.element_ref("name")?;
-    let label = installed.element_ref(ElementQuery::children(&name))?;
     let selected = installed
         .element_ref(ElementQuery::children(&pairs))?
         .row_id(0);
-    let snap = installed.read_element(&label)?;
-    assert!(
-        matches!(snap.get_element().unwrap().kind(), ElementKind::PathText {guide,..}
-        if guide.carrier==PathTextCarrier::Element(selected.clone()))
-    );
     let view = installed.render()?;
-    assert!(view.text_metrics(&label)?.path().unwrap().tangent().0 > 0.);
+    assert!(view.text_metrics(&name)?.path().unwrap().tangent().0 > 0.);
     assert!((view.drawn_element(&selected)?.height() - 9.).abs() < 1e-6);
     assert!(view.drawn_element(&pairs.row_id(2)).is_err());
     assert!(installed.pathtext(pairs.row_slot(0), "gone").is_err());

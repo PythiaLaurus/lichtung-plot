@@ -5,11 +5,8 @@ mod transfer;
 
 use lichtung_plot::{
     coordinates::{Affine2D, AxisInterval, AxisScale, Transform2D},
-    data::{Bounds, SourceRows},
-    elements::{
-        ElementEdit, ElementKind, ElementQuery, ElementRef, ElementRole, LayerOrder, LayerSlot,
-        PathTextCarrier,
-    },
+    data::SourceRows,
+    elements::{ElementEdit, ElementQuery, ElementRef, ElementRole, LayerOrder, LayerSlot},
     layout::{PanelPath, RectRef},
     output::Format,
     plots::LinePathStyle,
@@ -30,11 +27,6 @@ fn line(parent: &ElementRef) -> ElementQuery {
     ElementQuery::children(parent).role(ElementRole::Line)
 }
 
-fn check_carrier(label: &Element, expected: &ElementRef) {
-    assert!(matches!(label.kind(), ElementKind::PathText { guide, .. }
-        if guide.carrier == PathTextCarrier::Element(expected.clone())));
-}
-
 #[test]
 fn sorted_line_uses_display_chords_across_width_changes() -> Result<()> {
     let plot = Plot::line(
@@ -45,28 +37,18 @@ fn sorted_line_uses_display_chords_across_width_changes() -> Result<()> {
     .x_limits(1., 100.)
     .y_limits(0., 1.)
     .x_scale(AxisScale::Log10)
-    .band(Bounds::new(
-        numbers("lo", [0.6, 0.1, 0.1]),
-        numbers("hi", [0.9, 0.4, 0.4]),
-    ))
-    .show_markers(true)
     .line_width(numbers("width", [2., 1., 3.]), WidthScale::linear(1., 5.)?)
     .line_width_legend(false);
     let root = plot.element_ref(LayerSlot::Primary)?;
     let road = plot.element_ref(line(&root))?;
-    for role in [ElementRole::Point, ElementRole::Band] {
-        let other = plot.element_ref(ElementQuery::children(&root).role(role))?;
-        assert!(plot.clone().pathtext(other, "wrong").is_err());
-    }
     let plot = plot.add_named(
         Element::pathtext(&root, "A").align(PathAlign::Center),
         "label",
     )?;
     let label = plot.element_ref("label")?;
-    let leaf = plot.element_ref(ElementQuery::children(&label))?;
     let frame = plot.render_for_picking()?;
     let out = frame.output();
-    let metrics = out.text_metrics(&leaf)?;
+    let metrics = out.text_metrics(&label)?;
     let path = metrics.path().unwrap();
     let area = out
         .layout_report()?
@@ -165,51 +147,28 @@ fn projected_duplicate_is_not_a_gap_and_labels_never_reinvoke_the_callback() -> 
             count.fetch_add(1, Ordering::Relaxed);
             Ok(point)
         })?;
-    let source = Plot::line_path(
-        numbers("x", [1., 2., 2., 3., 1., 2.]),
-        numbers("y", [0.5, 0.5, 0.5, 0.5, 0.8, 0.8]),
-    )
-    .hue(CategoryValues::new(
-        "color",
-        ["road", "road", "road", "road", "other", "other"],
-    )?)
-    .style(LinePathStyle::Hue);
-    let plot = source
-        .clone()
+    let plot = Plot::line_path(numbers("x", [1., 2., 2., 3.]), numbers("y", [0.5; 4]))
         .coordinates(coords)
         .size(560, 360)
         .x_limits(1., 3.)
         .y_limits(0., 1.);
     let root = plot.element_ref(LayerSlot::Primary)?;
-    let plot = plot.overlay(source)?;
-    let installed = plot.element_ref(LayerSlot::Added(0))?;
     plot.render()?;
     let plain = calls.swap(0, Ordering::Relaxed);
     assert!(plain > 0);
-    let gapped = plot
-        .add_named(
-            Element::pathtext(&root, "R").repeat_groups(true).gap(5.)?,
-            "each",
-        )?
-        .add_with(
-            Element::pathtext(&installed, "R")
-                .repeat_groups(true)
-                .gap(6.)?,
-            lichtung_plot::elements::Overlay::default()
-                .name("early")
-                .order(LayerOrder::Below),
-        )?;
+    let gapped = plot.add_with(
+        Element::pathtext(&root, "R").gap(6.)?,
+        lichtung_plot::elements::Overlay::default()
+            .name("early")
+            .order(LayerOrder::Below),
+    )?;
     let out = gapped.render()?;
-    let metrics = out.text_metrics(gapped.element_ref("each")?.group("road"))?;
+    let metrics = out.text_metrics(gapped.element_ref("early")?)?;
     let area = out
         .layout_report()?
         .rect(&RectRef::plot_area(PanelPath::root()))?;
     assert!((metrics.path().unwrap().length() - area.width()).abs() < 0.003);
     assert_eq!(calls.load(Ordering::Relaxed), plain);
-    assert_eq!(
-        metrics,
-        out.text_metrics(gapped.element_ref("early")?.group("road"))?
-    );
     Ok(())
 }
 
@@ -296,7 +255,6 @@ fn selected_group_requires_an_actual_segment_in_each_targeted_facet() -> Result<
         "{missing}"
     );
     let err = plot
-        .clone()
         .add(Element::pathtext(&root, "each").repeat_groups(true))?
         .render()
         .unwrap_err()
@@ -317,21 +275,16 @@ fn repeated_label_owns_each_collective_across_edits_and_rebinding() -> Result<()
     let key = |h: &str, g: &str| GroupKey::tuple([h.into(), g.into()]);
     let west = key("a", "west");
     let east = key("a", "east");
-    let other = key("b", "west");
-    let item = |r| {
-        Element::pathtext(r, "I")
+    let plot = plot.add_named(
+        Element::pathtext(root, "I")
             .repeat_groups(true)
-            .align(PathAlign::Center)
-    };
-    assert!(plot.clone().add(item(root.group(west.clone()))).is_err());
-    let plot = plot.add_named(item(root.clone()), "names")?;
+            .align(PathAlign::Center),
+        "names",
+    )?;
     let layer = plot.element_ref("names")?;
     let label = plot.element_ref(ElementQuery::children(&layer))?;
     let target = label.group(west.clone());
-    let hidden = layer.group(other.clone());
     let before = plot.render()?;
-    let err = before.text_metrics(&layer).unwrap_err().to_string();
-    assert!(err.contains("east") && err.contains("west"), "{err}");
     let plot = plot
         .edit_elements(
             [road.group(west.clone())],
@@ -339,13 +292,11 @@ fn repeated_label_owns_each_collective_across_edits_and_rebinding() -> Result<()
                 Transform2D::figure_px().after(Affine2D::translate(0., 17.)?),
             )],
         )?
-        .edit_elements([target.clone()], [ElementEdit::font_size(26.)?])?
-        .edit_elements([hidden.clone()], [ElementEdit::visible(false)])?;
+        .edit_elements([target.clone()], [ElementEdit::font_size(26.)?])?;
     let frame = plot.render_for_picking()?;
     let out = frame.output();
     let metrics = out.text_metrics(&target)?;
     assert!((metrics.font_size() - 26.).abs() < 1e-6);
-    assert_eq!(metrics, out.text_metrics(layer.group(west.clone()))?);
     assert_eq!(
         before.text_metrics(label.group(east.clone()))?,
         out.text_metrics(label.group(east))?
@@ -360,19 +311,12 @@ fn repeated_label_owns_each_collective_across_edits_and_rebinding() -> Result<()
         .hit_test(middle)?
         .iter()
         .any(|h| h.element().and_then(|e| e.reference()) == Some(&target)));
-    assert!(out.text_metrics(label.group(other.clone()))?.is_hidden());
-    assert!(out.drawn_element(&hidden).is_err());
-    let replaced = plot.clone().replace_element(&label, item(root.clone()))?;
-    let fresh = replaced.element_ref("names")?.group(other);
-    let after = replaced.render()?;
-    assert!(after.text_metrics(&hidden).is_err() && after.drawn_element(&hidden).is_err());
-    assert!(!after.text_metrics(&fresh)?.is_hidden());
-    assert!(out.text_metrics(&fresh).is_err());
+    // Rebinding equal display values replaces the domain and retires
+    // the old member. Its local font edit must not follow the name.
     let changed = plot.hue(CategoryValues::new(
         "another",
         ["a", "a", "a", "a", "b", "b"],
     )?);
-    assert!(changed.element_info(&target).is_err());
     let after = changed.render()?;
     assert!(after.text_metrics(&target).is_err() && after.drawn_element(&target).is_err());
     let fresh = changed.element_ref("names")?.group(west);

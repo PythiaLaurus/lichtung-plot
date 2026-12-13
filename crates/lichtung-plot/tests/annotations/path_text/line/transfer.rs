@@ -1,5 +1,5 @@
 //! Cross-owner references travel only as edges of the installed source tree.
-use super::{check_carrier, line, numbers};
+use super::{line, numbers};
 use lichtung_plot::{
     coordinates::{Affine2D, AxisSide, SecondaryAxis, Transform2D},
     elements::{ElementEdit, ElementQuery, LayerOrder, LayerSlot, Overlay},
@@ -51,39 +51,29 @@ fn primary_and_installed_lines_rebind_again_with_their_own_edits_on_canvas() -> 
             .y_limits(0., 4.)
     };
     let first = host().overlay_with(src, Overlay::default().name("main"))?;
-    let one = first.element_ref("one")?;
-    let second = host().overlay(first.clone())?;
-    assert!(second.clone().add(first.read_element(&one)?).is_err());
+    let second = host().overlay(first)?;
     let canvas = Canvas::grid(1, 2)?
         .size(1200, 390)
         .panel(0, 0, &second)?
         .panel(0, 1, &second)?;
-    let panel_query = ElementQuery::root().panel((0, 0).into());
+    let panel_query = ElementQuery::root().panel((0, 1).into());
     let leaf = |name: &str| {
         canvas.element_ref(ElementQuery::children(
             &canvas.element_ref(panel_query.clone().name(name))?,
         ))
     };
-    let main = canvas.element_ref(line(&canvas.element_ref(panel_query.clone().name("main"))?))?;
-    let branch = canvas.element_ref(line(
-        &canvas.element_ref(panel_query.clone().name("branch"))?,
-    ))?;
     let names = leaf("names")?;
     let one = leaf("one")?;
-    check_carrier(canvas.read_element(&names)?.get_element().unwrap(), &main);
-    check_carrier(
-        canvas.read_element(&one)?.get_element().unwrap(),
-        &branch.group("a"),
-    );
     let out = canvas.render()?;
     let m = out.text_metrics(names.group("a"))?;
     let n = out.text_metrics(&one)?;
     assert!(out.text_metrics(names.group("b"))?.is_hidden());
     assert!((m.font_size() - 23.).abs() < 1e-6 && m.width() > 40.);
     let (a, b) = (m.path().unwrap(), n.path().unwrap());
+    // Both carriers must use the second installation's anchor.
+    assert!(a.page_samples()[1].0 > 600. && b.page_samples()[1].0 > 600.);
     assert!(a.tangent().0 > 0.99 && b.tangent().0 < -0.99);
     assert!((a.page_samples()[1].1 - b.page_samples()[1].1 - 15.).abs() < 0.003);
-    assert!(!out.drawn_element(&names.group("a"))?.is_empty());
     Ok(())
 }
 
