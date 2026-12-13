@@ -192,6 +192,11 @@ or full clipping preserves the placement but leaves no visible ink or pick.
 An overlapping sibling can require extraction of the jointly composited
 group; the individual label still owns its metrics.
 
+The [stroke reservation](05_LAYOUT_SYSTEM.md#path-label-stroke-gaps) belongs
+to the label, including its padding and effective visibility. The carrier
+continues to own the stroke, its phase and its surviving ink. Removing or
+hiding a label releases only its own reservation.
+
 For a native polyline the first valid row of each route still supplies
 its representative stroke paint and mapped width. Neither that row's
 paint nor its visibility selects a path label's carrier. Hue changes

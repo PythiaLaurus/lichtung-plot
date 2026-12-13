@@ -206,6 +206,12 @@ primary scientific layer while enabling direct authored layers and editing.
   Within a measurement, resolve the vertices once in the effective frame
   and share the source commands across ink and all labels, whichever
   comes first. Index keyed routes without scanning the rows per label.
+- For [stroke gaps](05_LAYOUT_SYSTEM.md#path-label-stroke-gaps), collect
+  reservations within one actual panel measurement before executing paint
+  order. Resolve a live carrier once, index its contours in traversal order,
+  and retain each selected text plan and placement for its ordinary label
+  command. Reuse the projected centreline for stroke splitting. Do not
+  re-run projection callbacks, shaping or placement for capture or replay.
 - Independent segments, directed arcs and curves keep the original row selector
   on the live leaf. Use its actual kind and birth, never just the public
   role: arcs, curves and explicit paths all have role `Path`. Resolve IDs with

@@ -267,6 +267,7 @@ impl AuthoredElementsSnapshot {
         };
         let carriers = path_text::NativeLayers::new(source, facet_cell, active_panel, theme)?;
         let mut lines = PanelLines {
+            gaps: path_text::gap::Panel::default(),
             panel: active_panel,
             carriers: &carriers,
             members: MemberOverrides::new(source, facet_cell.is_some().then_some(active_panel)),
@@ -274,6 +275,7 @@ impl AuthoredElementsSnapshot {
             native: polyline::Sources::new(partitions),
             installed: std::collections::HashMap::new(),
         };
+        lines.gaps = path_text::gap::prepare(source, owner, &lines, &frame, request, scope)?;
         let measure = |slot, sci: &crate::builder::ScientificLayer| -> Result<_> {
             let ctx = host_context.ok_or_else(|| Error::Render(
                 "measuring an overlaid native scientific layer requires host PlotMeasureContext".into(),
@@ -3572,8 +3574,16 @@ fn emit_element(
             )?;
         }
         ElementKind::Path { path } => {
-            let mapped = project_native_path(path, &eff_tf, frame, NativeInk::Path)
-                .map_err(|e| e.with_prefix("native path"))?;
+            let gap = layer_scales
+                .zip(layer)
+                .and_then(|(s, l)| s.lines.gaps.route(l, el));
+            let mapped = match gap {
+                Some(route) => std::borrow::Cow::Borrowed(&route.path),
+                None => std::borrow::Cow::Owned(
+                    project_native_path(path, &eff_tf, frame, NativeInk::Path)
+                        .map_err(|e| e.with_prefix("native path"))?,
+                ),
+            };
             if !mapped.is_empty() {
                 let fill_rule = el.fill_rule.unwrap_or_else(|| path.get_fill_rule());
                 let closed = path.has_closed_contour();
@@ -3593,13 +3603,26 @@ fn emit_element(
                     .arrow
                     .filter(|_| !closed)
                     .map(|arrow| (arrow, arrow_tips(&mapped)));
-                shapes.push(PreparedShape {
-                    path_css: mapped,
-                    base_fill,
-                    base_stroke: base_stroke.clone(),
-                    fill_rule,
-                    member: None,
-                });
+                if let Some(route) = gap {
+                    if base_fill.is_some() {
+                        shapes.push(PreparedShape {
+                            path_css: mapped.into_owned(),
+                            base_fill,
+                            base_stroke: None,
+                            fill_rule,
+                            member: None,
+                        });
+                    }
+                    route.stroke(el, base_stroke.as_ref(), &mut shapes)?;
+                } else {
+                    shapes.push(PreparedShape {
+                        path_css: mapped.into_owned(),
+                        base_fill,
+                        base_stroke: base_stroke.clone(),
+                        fill_rule,
+                        member: None,
+                    });
+                }
                 if let Some((style, tips)) = arrow {
                     append_arrowheads(style, tips, base_stroke.as_ref(), None, &mut shapes)?;
                 }
@@ -4522,20 +4545,29 @@ fn project_native_path(
     if !map.affine() || map.gaps(frame).iter().any(|g| !g.is_empty()) {
         return path_text::project_ink(path, tf, frame, &map, connector);
     }
+    let mapped = project_affine(path, tf, frame, &map)?;
+    if let Some((_, tips)) = connector {
+        *tips = arrow_tips(&mapped);
+    }
+    Ok(mapped)
+}
+
+fn project_affine(
+    path: &Path2D,
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    map: &crate::coordinates::space::curve::CurveMap,
+) -> Result<Path2D> {
     // Match the guide's continuous component mapping on secondary axes:
     // point projection can also consult an unused primary component.
-    let mapped = path.try_map_affine(|p| {
+    path.try_map_affine(|p| {
         if map.uses_secondary() {
             map.point(p)
         } else {
             tf.resolve_css(p, frame)
                 .ok_or_else(|| Error::Render("cannot project native path coordinate".into()))
         }
-    })?;
-    if let Some((_, tips)) = connector {
-        *tips = arrow_tips(&mapped);
-    }
-    Ok(mapped)
+    })
 }
 
 fn project_path(path: &Path2D, tf: &Transform2D, frame: &FrameContext<'_>) -> Path2D {
@@ -5640,6 +5672,7 @@ fn build_custom_context(
 /// Shared only within this panel and measurement pass. A cached `None`
 /// means this installation had no selected plan in this occurrence.
 struct PanelLines<'a> {
+    gaps: path_text::gap::Panel,
     members: MemberOverrides,
     carriers: &'a path_text::NativeLayers<'a>,
     panel: &'a crate::layout::PanelPath,

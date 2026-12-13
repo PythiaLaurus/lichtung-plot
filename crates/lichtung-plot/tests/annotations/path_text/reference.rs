@@ -2,6 +2,7 @@
 
 mod arc;
 mod curve;
+mod gap;
 mod group;
 mod nested;
 mod polyline;

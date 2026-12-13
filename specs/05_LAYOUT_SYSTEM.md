@@ -983,6 +983,31 @@ is absent when the line needs multiple transforms. Local line metrics stay
 in the selected line frame. Page logical bounds enclose the transformed
 unit boxes; pre-clip ink and visible bounds use the actual placed marks.
 
+### Path Label Stroke Gaps
+
+`PathText::gap(padding: f64) -> Result<Self>` sets `PathTextGuide.gap`.
+The default `None` preserves the stroke. `Some(0.)` clears the full placed
+advance, including whitespace. Add finite nonnegative padding in CSS px
+at each end. Use the measured station interval `[a,b]`, never glyph
+bounds. For reverse travel on length `L` use `[L-b,L-a]` in original
+traversal order. Upright reading does not change this interval.
+
+Clamp padded intervals to the selected part and take their union per
+carrier leaf, actual panel and contour. Hidden placements and zero-opacity
+branches contribute nothing. A cut may span a vertex but must leave other
+visits to the same point, other contours and other declarations intact.
+It never changes the centreline, scale training, part numbering or text
+metrics. See the [rendering contract](02_RENDERING_CONTRACT.md) for stroke
+phase, clipping and extraction.
+
+Require a live reference to `Element::path` with only open `MoveTo` and
+`LineTo` contours and affine projection without breaks. Support butt-capped
+solid-color strokes, including ordinary dashes. Reject explicit guides,
+other carrier kinds, closed or curved commands, nonlinear maps,
+`visible_only`, nonzero normal offsets, group repetition, custom path clips
+on the label branch, carrier path effects, missing strokes, unsupported
+caps or paints, translucent dash paint and separately painted dash gaps.
+
 ### Inline Mathematics And Paired Scripts
 
 `Text::math`, explicit math imports and Presentation MathML use the same

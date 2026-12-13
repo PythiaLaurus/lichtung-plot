@@ -83,6 +83,9 @@ pub struct PathTextGuide {
     pub carrier: PathTextCarrier,
     /// Place once per actual connection group in each target panel.
     pub repeat_groups: bool,
+    /// Extra CSS pixels to clear at each end of the label's advance on
+    /// the referenced stroke. `None` leaves the stroke intact.
+    pub gap: Option<f64>,
     /// Anchor on the advance.
     pub align: PathAlign,
     /// Explicit anchor station, if supplied.
@@ -141,6 +144,28 @@ impl PathText {
     pub fn repeat_groups(mut self, repeat: bool) -> Self {
         self.guide.repeat_groups = repeat;
         self
+    }
+
+    /// Interrupt the referenced stroke over the placed advance (including
+    /// whitespace), with `padding` extra CSS pixels at both ends. Zero
+    /// clears exactly the advance. The default leaves the stroke intact.
+    ///
+    /// Requires an open, affinely projected [`Element::path`] of straight
+    /// edges with a butt-capped solid-color stroke. Opaque dashes retain phase.
+    /// Offsets, visible-only selection and path effects are unsupported.
+    pub fn gap(mut self, padding: f64) -> Result<Self> {
+        if !padding.is_finite() || padding < 0. {
+            return Err(Error::Data(
+                "pathtext gap requires finite nonnegative padding in CSS px".into(),
+            ));
+        }
+        if !matches!(self.guide.carrier, PathTextCarrier::Element(_)) {
+            return Err(Error::Data(
+                "pathtext gap requires a referenced carrier".into(),
+            ));
+        }
+        self.guide.gap = Some(padding);
+        Ok(self)
     }
 
     /// Select the point of the advance to align.

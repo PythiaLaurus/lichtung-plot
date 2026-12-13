@@ -144,6 +144,9 @@ pub(crate) fn installed<'a>(
     el: &Element,
 ) -> Option<(usize, &'a crate::builder::ScientificLayer)> {
     let r = dependency(el)?;
+    if r.role() != ElementRole::Line {
+        return None;
+    }
     let LayerSlot::Added(slot) = r.layer_slot() else {
         return None;
     };
@@ -153,8 +156,7 @@ pub(crate) fn installed<'a>(
         .find(|entry| entry.slot == slot)?
         .as_scientific()?;
     let source = &sci.source;
-    (r.role() == ElementRole::Line
-        && r.parent_id() == Some(&source.identity)
+    (r.parent_id() == Some(&source.identity)
         && source
             .payload
             .primary_child_ids
@@ -178,6 +180,9 @@ pub(crate) fn native_line<'a>(
     label: &Element,
 ) -> Option<NativePath<'a>> {
     let r = dependency(label)?;
+    if r.role() != ElementRole::Line {
+        return None;
+    }
     let LayerSlot::Added(slot) = r.layer_slot() else {
         return None;
     };
@@ -456,12 +461,26 @@ fn bind(
     guide: &mut PathTextGuide,
     text: &crate::Text,
 ) -> Result<()> {
+    if guide.gap.is_some()
+        && (guide.repeat_groups || guide.visible_only || guide.normal_offset != 0.)
+    {
+        return Err(Error::Data(
+            "pathtext gap does not support repeat_groups, visible_only or normal_offset".into(),
+        ));
+    }
     if guide.repeat_groups && !matches!(guide.carrier, PathTextCarrier::Element(_)) {
         return Err(repeat_error());
     }
     if let PathTextCarrier::Element(reference) = &mut guide.carrier {
         let carrier = resolve_guide(desc, source, reference, guide.repeat_groups)
             .map_err(|e| e.with_prefix(&format!("pathtext {:?}", text.as_str())))?;
+        if guide.gap.is_some()
+            && !matches!(&carrier, Carrier::Native(path) if path.leaf.get_path().is_some())
+        {
+            return Err(Error::Data(
+                "pathtext gap requires a referenced Element::path".into(),
+            ));
+        }
         let (parent, id, role, revision, domain) = match carrier {
             Carrier::Native(path) => {
                 if let Some(key) = path.group {

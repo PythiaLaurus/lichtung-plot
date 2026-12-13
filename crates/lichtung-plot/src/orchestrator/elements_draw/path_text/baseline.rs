@@ -189,9 +189,11 @@ struct Edge {
 }
 
 #[derive(Default)]
-struct Part {
+pub(super) struct Part {
     source_contour: usize,
     edges: Vec<Edge>,
+    // Decorations may query this once per label on a shared contour.
+    straight: std::cell::OnceCell<bool>,
     length: f64,
     // Carry low-order bits across the adaptive quadrature panels.
     length_residual: f64,
@@ -383,6 +385,63 @@ fn contours(commands: &[PathCommand]) -> impl Iterator<Item = Result<std::ops::R
     })
 }
 
+/// Build a station index once for every open contour of a projected
+/// line path. Empty moves still own their original contour ordinal.
+pub(super) fn linear_parts(path: &crate::elements::Path2D) -> Result<Vec<Part>> {
+    let commands = path.commands();
+    contours(commands)
+        .enumerate()
+        .map(|(source_contour, range)| {
+            let range = range?;
+            let mut part = Part {
+                source_contour,
+                ..Part::default()
+            };
+            walk(&commands[range.clone()], range.start, |_, source| {
+                let Source::Line(a, b) = source else {
+                    return Err(Error::Render("pathtext gap needs straight edges".into()));
+                };
+                part.push(Curve::Line(a, b), 0)
+            })?;
+            Ok(part)
+        })
+        .collect()
+}
+
+impl Part {
+    pub(super) fn length(&self) -> f64 {
+        self.length
+    }
+
+    /// Keep every interior join. In particular, never locate a cut by
+    /// spatial proximity: two visits to a crossing are different stations.
+    pub(super) fn append_lines(
+        &self,
+        path: &mut crate::elements::Path2D,
+        from: f64,
+        to: f64,
+    ) -> Result<()> {
+        let first = self.edges.partition_point(|edge| edge.end <= from);
+        for (i, edge) in self.edges[first..].iter().enumerate() {
+            crate::operation::check()?;
+            if edge.start >= to {
+                break;
+            }
+            let Curve::Line(a, b) = edge.curve else {
+                unreachable!("linear part")
+            };
+            let at = |s: f64| a.lerp(b, (s - edge.start) / (edge.end - edge.start));
+            if i == 0 {
+                let p = if from <= edge.start { a } else { at(from) };
+                path.push_projected(PathCommand::MoveTo(p.x, p.y))?;
+            }
+            let p = if to >= edge.end { b } else { at(to) };
+            path.push_projected(PathCommand::LineTo(p.x, p.y))?;
+        }
+        Ok(())
+    }
+}
+
 impl Source {
     fn empty(self) -> bool {
         match self {
@@ -481,7 +540,10 @@ fn walk(
     Ok(false)
 }
 
-fn project(resolved: &super::ResolvedGuide<'_>, frame: &FrameContext<'_>) -> Result<Part> {
+pub(super) fn project(
+    resolved: &super::ResolvedGuide<'_>,
+    frame: &FrameContext<'_>,
+) -> Result<Part> {
     let guide = resolved.guide;
     let tf = &resolved.transform;
     let map = tf
@@ -548,9 +610,9 @@ fn project(resolved: &super::ResolvedGuide<'_>, frame: &FrameContext<'_>) -> Res
     Ok(part)
 }
 
-pub(super) struct Station {
+pub(super) struct Station<'a> {
     pub(super) source_contour: usize,
-    part: Part,
+    part: &'a Part,
     pub(super) length: f64,
     pub(super) closed: bool,
     pub(super) interval: (f64, f64),
@@ -559,7 +621,7 @@ pub(super) struct Station {
     pub(super) flipped: bool,
 }
 
-impl Station {
+impl Station<'_> {
     fn stations(&self, start: f64, end: f64) -> (f64, f64) {
         if self.flipped {
             (self.interval.1 - end, self.interval.1 - start)
@@ -586,13 +648,14 @@ impl Station {
     }
 }
 
-pub(super) fn locate(
-    resolved: &super::ResolvedGuide<'_>,
-    frame: &FrameContext<'_>,
+pub(super) fn locate<'a>(
+    guide: &super::PathTextGuide,
+    part: &'a Part,
     advance: f64,
-) -> Result<Station> {
-    let guide = resolved.guide;
-    let part = project(resolved, frame)?;
+) -> Result<Station<'a>> {
+    if part.edges.is_empty() {
+        return Err(direction_error());
+    }
     let length = part.length;
     let factor = match guide.align {
         PathAlign::Start => 0.,

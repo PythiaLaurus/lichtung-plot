@@ -2,6 +2,7 @@
 //! positioned glyphs, rules, and image viewports.
 
 mod baseline;
+pub(super) mod gap;
 pub(super) use baseline::ink::project as project_ink;
 
 use super::{AuthoredLayer, AuthoredLayerScaleContext, FrameContext, MemberOverrides, Transform2D};
@@ -177,9 +178,10 @@ fn selected_line<'a>(
 // Carrier ink and labels may occur in either order. Keep a single effective
 // layer and slot mask for each referenced native layer in this measurement:
 // copying an edited inline collection per label would be quadratic.
-pub(super) struct NativeLayers<'a>(
-    std::collections::HashMap<crate::data::InstanceId, NativeView<'a>>,
-);
+pub(super) struct NativeLayers<'a> {
+    views: std::collections::HashMap<crate::data::InstanceId, NativeView<'a>>,
+    gap_hosts: Vec<crate::data::InstanceId>,
+}
 
 pub(super) struct NativeView<'a> {
     pub(super) layer: std::borrow::Cow<'a, AuthoredLayer>,
@@ -200,16 +202,30 @@ impl<'a> NativeLayers<'a> {
         use std::borrow::Cow;
         let entries = source.added_layers_spec();
         let mut slots = std::collections::HashMap::new();
-        for reference in entries
-            .iter()
-            .filter_map(|e| e.as_authored())
-            .flat_map(|l| super::authored_declarations(&l.elements))
-            .filter_map(path_text::dependency)
-        {
-            slots
-                .entry(reference.layer_slot())
-                .or_insert_with(Vec::new)
-                .push(reference);
+        let mut gap_hosts = Vec::new();
+        for entry in entries {
+            let Some(host) = entry.as_authored() else {
+                continue;
+            };
+            let mut gap = false;
+            for el in super::authored_declarations(&host.elements) {
+                if let Some(reference) = path_text::dependency(el) {
+                    slots
+                        .entry(reference.layer_slot())
+                        .or_insert_with(Vec::new)
+                        .push(reference);
+                    gap |= matches!(&el.kind, super::ElementKind::PathText { guide, .. } if guide.gap.is_some());
+                }
+            }
+            if gap
+                && host
+                    .facet_target
+                    .as_ref()
+                    .is_none_or(|t| t.matches_panel(cell, panel))
+            {
+                slots.entry(LayerSlot::Added(entry.slot)).or_default();
+                gap_hosts.push(host.id.clone());
+            }
         }
         let mut layers = std::collections::HashMap::new();
         for entry in entries {
@@ -250,11 +266,14 @@ impl<'a> NativeLayers<'a> {
                 },
             );
         }
-        Ok(Self(layers))
+        Ok(Self {
+            views: layers,
+            gap_hosts,
+        })
     }
 
     pub(super) fn get(&self, layer: &AuthoredLayer) -> Option<&NativeView<'a>> {
-        self.0.get(&layer.id)
+        self.views.get(&layer.id)
     }
 }
 
@@ -272,12 +291,11 @@ pub(super) fn row_mask<'a>(
 
 fn native_transform(
     native: &path_text::NativePath<'_>,
-    context: &AuthoredLayerScaleContext<'_>,
+    source: &PlotDescription,
+    lines: &super::PanelLines<'_>,
     frame: &mut FrameContext<'_>,
 ) -> Result<Transform2D> {
-    let source = context.source;
-    let view = context
-        .lines
+    let view = lines
         .carriers
         .get(native.layer)
         .ok_or_else(|| Error::Render("unregistered native pathtext layer".into()))?;
@@ -306,13 +324,12 @@ fn native_transform(
                     format!(
                         "{} row_slot({slot}) is not retained in panel {:?}",
                         super::record::name(el),
-                        context.lines.panel
+                        lines.panel
                     )
                     .into(),
                 ));
             }
-            let edit = context
-                .lines
+            let edit = lines
                 .members
                 .resolve_row_override(&el.id, Some(layer), slot);
             tf = super::record::transform(el, tf, edit.as_ref())?;
@@ -352,7 +369,7 @@ fn resolve<'a>(
                     });
                 }
             };
-            let tf = native_transform(&native, context, frame)?;
+            let tf = native_transform(&native, context.source, context.lines, frame)?;
             if let Some(slot) = native.row {
                 let frame = super::frame_with_secondary_temporal(frame, &tf);
                 let Some(path) = super::record::source(
@@ -542,14 +559,18 @@ pub(super) fn emit(
 ) -> Result<()> {
     let original = el.kind.declared_text().expect("pathtext");
     if !guide.repeat_groups {
-        let mut frame = *frame;
-        let resolved = resolve(guide, transform, scales, &mut frame)?;
-        let frame = super::frame_with_secondary_temporal(&frame, &resolved.transform);
-        let placed = shape(el, original, request, scope)?
-            .as_ref()
-            .map(|plan| place(plan, &resolved, &frame))
-            .transpose()
-            .map_err(|err| resolved.placement_error(scales, err))?;
+        let placed = if guide.gap.is_some() {
+            gap::placement(el, scales)?
+        } else {
+            let mut frame = *frame;
+            let resolved = resolve(guide, transform, scales, &mut frame)?;
+            let frame = super::frame_with_secondary_temporal(&frame, &resolved.transform);
+            shape(el, original, request, scope)?
+                .as_ref()
+                .map(|plan| place(plan, &resolved, &frame))
+                .transpose()
+                .map_err(|err| resolved.placement_error(scales, err))?
+        };
         return append(
             None,
             placed,
@@ -568,7 +589,7 @@ pub(super) fn emit(
     let panel = ctx.lines.panel;
     let mut frame = *frame;
     let tf = match &carrier {
-        Carrier::Native(native) => native_transform(native, ctx, &mut frame)?,
+        Carrier::Native(native) => native_transform(native, ctx.source, ctx.lines, &mut frame)?,
         Carrier::Line { .. } => Transform2D::figure_px(),
     };
     let frame = super::frame_with_secondary_temporal(&frame, &tf);
@@ -638,22 +659,35 @@ pub(super) fn emit(
     Ok(())
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "selected text coordinates in canonical CSS quanta"
-)]
 fn place(
     plan: &crate::layout::ResolvedTextPlan,
     resolved: &ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
+) -> Result<PlacedText> {
+    place_on(
+        plan,
+        resolved.guide,
+        &baseline::project(resolved, frame)?,
+        frame.figure_height,
+    )
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "selected text coordinates in canonical CSS quanta"
+)]
+fn place_on(
+    plan: &crate::layout::ResolvedTextPlan,
+    guide: &PathTextGuide,
+    part: &baseline::Part,
+    figure_height: f64,
 ) -> Result<crate::render::backend::PlacedText> {
     use crate::render::backend::{PlacedText, PlannedTextPlacement, Point2D, TextAnchor};
     let [line] = plan.lines.as_slice() else {
         return Err(Error::Render("pathtext requires a single line".into()));
     };
     let advance = line.logical_advance_quanta as f64 / 1024.;
-    let guide = resolved.guide;
-    let station = baseline::locate(resolved, frame, advance)?;
+    let station = baseline::locate(guide, part, advance)?;
     let reading = if station.flipped {
         -station.tangent
     } else {
@@ -664,7 +698,7 @@ fn place(
     let bearing = line.translation_x_quanta as f64 / 1024.;
     let pivot = station.samples[1] - reading * (advance / 2. + bearing);
     let placement = PlannedTextPlacement::baseline(
-        Point2D::new(pivot.x, frame.figure_height - pivot.y),
+        Point2D::new(pivot.x, figure_height - pivot.y),
         TextAnchor::Start,
         reading.angle().to_degrees(),
     );
@@ -676,7 +710,7 @@ fn place(
         crate::render::coordinates::CoordinatePrecision::CssQuantum,
     )?
     .position
-    .inverted(frame.figure_height)?
+    .inverted(figure_height)?
     .value();
     let metrics = crate::text::PathTextMetrics {
         units: Vec::new(),

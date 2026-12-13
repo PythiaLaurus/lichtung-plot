@@ -1,0 +1,291 @@
+//! Per-panel stroke reservations. Measure the requested labels before
+//! paint order is visited; replay the same placements in their own scopes.
+use super::super::{
+    frame_with_secondary_temporal, label_ops, project_affine, CanonicalSvgPaint,
+    CanonicalSvgStroke, Element, ElementKind, PanelLines, PreparedShape,
+};
+use super::{
+    baseline, native_transform, place_on, shape, FrameContext, PlacedText, PlotDescription,
+};
+use crate::coordinates::DataClip;
+use crate::data::InstanceId;
+use crate::elements::{ElementRef, Path2D, PathCommand};
+use crate::layout::fit::FitScope;
+use crate::style::{FillRule, LineCap};
+use crate::text::TextRequestContext;
+use crate::{Error, Result};
+use std::collections::{hash_map::Entry, HashMap};
+
+#[derive(Default)]
+pub(in super::super) struct Panel {
+    labels: HashMap<InstanceId, Option<PlacedText>>,
+    // Leaf births are unique inside this measurement and placement.
+    routes: HashMap<InstanceId, Route>,
+}
+
+impl Panel {
+    pub(in super::super) fn route(
+        &self,
+        layer: &super::AuthoredLayer,
+        el: &Element,
+    ) -> Option<&Route> {
+        self.routes
+            .get(&el.id)
+            .filter(|route| route.address.domain_revision() == Some(&layer.id))
+    }
+}
+
+pub(in super::super) struct Route {
+    address: ElementRef,
+    pub(in super::super) path: Path2D,
+    parts: Vec<Travel>,
+}
+
+struct Travel {
+    baseline: baseline::Part,
+    holes: Vec<(f64, f64)>,
+}
+
+pub(super) fn placement(
+    el: &Element,
+    scales: Option<&super::AuthoredLayerScaleContext<'_>>,
+) -> Result<Option<PlacedText>> {
+    scales
+        .and_then(|s| s.lines.gaps.labels.get(&el.id))
+        .cloned()
+        .ok_or_else(|| {
+            Error::Render("pathtext gap requires a prepared reference in this panel".into())
+        })
+}
+
+fn visit(
+    elements: &[Element],
+    visible: bool,
+    clipped: bool,
+    label: &mut impl FnMut(&Element, bool, bool) -> Result<()>,
+) -> Result<()> {
+    for el in elements {
+        crate::operation::check()?;
+        if el.visible == Some(false) {
+            continue;
+        }
+        let visible = visible && el.opacity.is_none_or(|v| v > 0.);
+        let clipped = clipped || matches!(el.clip, Some(DataClip::Path { .. }));
+        match &el.kind {
+            ElementKind::Group { children } => visit(children, visible, clipped, label)?,
+            ElementKind::PathText { guide, text } if guide.gap.is_some() => {
+                label(el, visible, clipped).map_err(|e| {
+                    e.with_prefix(&format!(
+                        "pathtext gap {:?} part {}",
+                        text.as_str(),
+                        guide.part
+                    ))
+                })?;
+            }
+            _ => (),
+        }
+    }
+    Ok(())
+}
+
+pub(in super::super) fn prepare(
+    source: &PlotDescription,
+    owner: label_ops::Scope<'_>,
+    lines: &PanelLines<'_>,
+    frame: &FrameContext<'_>,
+    request: &TextRequestContext<'_, '_>,
+    scope: &FitScope,
+) -> Result<Panel> {
+    let mut panel = Panel::default();
+    for host in &lines.carriers.gap_hosts {
+        let view = &lines.carriers.views[host];
+        let layer = &view.layer;
+        if !layer.visible {
+            continue;
+        }
+        visit(
+            &layer.elements,
+            view.group.is_none_or(|(opacity, ..)| opacity > 0.),
+            matches!(layer.clip, DataClip::Path { .. }),
+            &mut |el, visible, clipped| {
+                let ElementKind::PathText { guide, text } = &el.kind else {
+                    unreachable!()
+                };
+                let Some(plan) = shape(el, text, request, scope)? else {
+                    panel.labels.insert(el.id.clone(), None);
+                    return Ok(());
+                };
+                if clipped {
+                    return Err(Error::Render(
+                        "custom clip on gap label or its ancestors is unsupported".into(),
+                    ));
+                }
+                let address = label_ops::dependency(el)
+                    .ok_or_else(|| Error::Render("missing gap carrier".into()))?;
+                let route = match panel.routes.entry(address.instance().clone()) {
+                    Entry::Occupied(entry) => entry.into_mut(),
+                    Entry::Vacant(entry) => {
+                        entry.insert(Route::new(source, owner, lines, frame, address)?)
+                    }
+                };
+                if route.address != *address {
+                    return Err(Error::Render("mismatched gap carrier address".into()));
+                }
+                let travel = route
+                    .parts
+                    .get_mut(guide.part)
+                    .ok_or_else(|| Error::Render("missing pathtext part".into()))?;
+                let placed = place_on(&plan, guide, &travel.baseline, frame.figure_height)?;
+                if visible {
+                    let metrics = &placed.plan.path.as_ref().expect("placed pathtext").metrics;
+                    let (a, b) = metrics.interval;
+                    // Upright changes reading order only. Reverse changes the
+                    // station origin, including for whitespace-only advances.
+                    let (a, b) = if guide.reverse {
+                        (metrics.length - b, metrics.length - a)
+                    } else {
+                        (a, b)
+                    };
+                    let pad = guide.gap.expect("gap label");
+                    let range = ((a - pad).max(0.), (b + pad).min(metrics.length));
+                    if range.0 < range.1 {
+                        travel.holes.push(range);
+                    }
+                }
+                panel.labels.insert(el.id.clone(), Some(placed));
+                Ok(())
+            },
+        )?;
+    }
+    panel
+        .routes
+        .retain(|_, route| route.parts.iter().any(|t| !t.holes.is_empty()));
+    for route in panel.routes.values_mut() {
+        for travel in &mut route.parts {
+            travel.holes.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        }
+    }
+    Ok(panel)
+}
+
+impl Route {
+    fn new(
+        source: &PlotDescription,
+        owner: label_ops::Scope<'_>,
+        lines: &PanelLines<'_>,
+        frame: &FrameContext<'_>,
+        address: &ElementRef,
+    ) -> Result<Self> {
+        let label_ops::Carrier::Native(native) = label_ops::resolve(source, owner, address)? else {
+            return Err(Error::Render("expected a native gap carrier".into()));
+        };
+        let ElementKind::Path { path } = &native.leaf.kind else {
+            return Err(Error::Render("gap requires Element::path".into()));
+        };
+        if !path
+            .commands()
+            .iter()
+            .all(|c| matches!(c, PathCommand::MoveTo(..) | PathCommand::LineTo(..)))
+        {
+            return Err(Error::Render(
+                "gap requires open contours of MoveTo and LineTo only".into(),
+            ));
+        }
+        let mut frame = *frame;
+        let tf = native_transform(&native, source, lines, &mut frame)?;
+        let frame = frame_with_secondary_temporal(&frame, &tf);
+        let map = tf.curve_map(&frame, None)?;
+        if !map.affine() || map.gaps(&frame).iter().any(|g| !g.is_empty()) {
+            return Err(Error::Render(
+                "gap requires affine projection without axis breaks".into(),
+            ));
+        }
+        let path = project_affine(path, &tf, &frame, &map)?;
+        let parts = baseline::linear_parts(&path)?
+            .into_iter()
+            .map(|baseline| Travel {
+                baseline,
+                holes: Vec::new(),
+            })
+            .collect();
+        Ok(Self {
+            address: address.clone(),
+            path,
+            parts,
+        })
+    }
+
+    pub(in super::super) fn stroke(
+        &self,
+        el: &Element,
+        stroke: Option<&CanonicalSvgStroke>,
+        shapes: &mut Vec<PreparedShape>,
+    ) -> Result<()> {
+        if !el.path_effects.is_empty() {
+            return Err(Error::Render(
+                "pathtext gap does not support carrier path effects".into(),
+            ));
+        }
+        let stroke =
+            stroke.ok_or_else(|| Error::Render("pathtext gap requires a carrier stroke".into()))?;
+        if stroke.cap != LineCap::Butt
+            || stroke.gap_paint.is_some()
+            || !matches!(stroke.paint, CanonicalSvgPaint::Solid(_))
+        {
+            return Err(Error::Render(
+                "pathtext gap requires a butt-capped solid-color stroke without dash gap paint"
+                    .into(),
+            ));
+        }
+        // Different phases require separate stroke operations. Repainting a
+        // translucent crossing would change its alpha outside the gap.
+        if stroke.dasharray.is_some()
+            && matches!(stroke.paint,CanonicalSvgPaint::Solid(c) if c.get_alpha()<1.)
+        {
+            return Err(Error::Render(
+                "pathtext gap requires opaque dash paint".into(),
+            ));
+        }
+        let period = stroke.dasharray.as_deref().map(|arr| {
+            crate::render::vector::parse_svg_dasharray(arr)
+                .iter()
+                .sum::<f64>()
+        });
+        if period.is_some_and(|p| p <= 0. || !p.is_finite()) {
+            return Err(Error::Render("invalid pathtext gap dash period".into()));
+        }
+        let mut push = |path_css, phase| {
+            let mut st = stroke.clone();
+            st.dashoffset = phase;
+            shapes.push(PreparedShape {
+                path_css,
+                base_fill: None,
+                base_stroke: Some(st),
+                fill_rule: FillRule::NonZero,
+                member: None,
+            });
+        };
+        let mut path = Path2D::new();
+        for travel in &self.parts {
+            // Each original MoveTo starts its own dash cycle. Only a
+            // newly exposed fragment consumes the preceding hidden travel.
+            let mut cursor = 0_f64;
+            let end = travel.baseline.length();
+            for &(a, b) in travel.holes.iter().chain(std::iter::once(&(end, end))) {
+                crate::operation::check()?;
+                if cursor < a {
+                    travel.baseline.append_lines(&mut path, cursor, a)?;
+                    if let Some(period) = period {
+                        let phase = (stroke.dashoffset + cursor).rem_euclid(period);
+                        push(std::mem::take(&mut path), phase);
+                    }
+                }
+                cursor = cursor.max(b);
+            }
+        }
+        if !path.is_empty() {
+            push(path, stroke.dashoffset);
+        }
+        Ok(())
+    }
+}

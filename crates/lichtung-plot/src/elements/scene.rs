@@ -2237,6 +2237,11 @@ impl Element {
     pub fn with_path(mut self, path: Path2D) -> Result<Self> {
         match &mut self.kind {
             ElementKind::PathText { guide, .. } => {
+                if guide.gap.is_some() {
+                    return Err(Error::Data(
+                        "pathtext gap requires a referenced carrier".into(),
+                    ));
+                }
                 if guide.repeat_groups {
                     return Err(Error::Data(
                         "pathtext repeat_groups conflicts with an explicit path".into(),

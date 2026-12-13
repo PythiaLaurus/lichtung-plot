@@ -57,7 +57,7 @@ fn spans(line: &TextLinePlan) -> Result<Vec<Span>> {
     Ok(spans)
 }
 
-impl Station {
+impl Station<'_> {
     pub(in super::super) fn decorations(
         &self,
         line: &TextLinePlan,
@@ -112,13 +112,15 @@ fn curvature_error() -> Error {
 
 impl Part {
     fn straight(&self) -> bool {
-        let Curve::Line(a, b) = self.edges[0].curve else {
-            return false;
-        };
-        let first = (b - a).normalize();
-        self.edges.iter().all(
+        *self.straight.get_or_init(|| {
+            let Curve::Line(a, b) = self.edges[0].curve else {
+                return false;
+            };
+            let first = (b - a).normalize();
+            self.edges.iter().all(
             |e| matches!(e.curve, Curve::Line(a,b) if ((b-a).normalize() - first).hypot() <= 1e-10),
         )
+        })
     }
 
     fn band(&self, first: f64, width: f64, offsets: [f64; 2]) -> Result<BezPath> {
