@@ -135,6 +135,7 @@ fn retained(source: Source, axes: &[Axis], mut hidden: Vec<Range<Cut>>) -> Resul
     Ok(kept)
 }
 
+#[derive(Clone)]
 pub(super) struct Piece {
     pub command: usize,
     negative: [bool; 2],
@@ -323,6 +324,10 @@ impl Run {
 }
 
 impl Piece {
+    fn unbounded(&self) -> bool {
+        self.span.start.singular || self.span.end.singular
+    }
+
     fn branch(&self, map: &CurveMap) -> CurveBranch {
         let p = self;
         let (x, y) = map.before.apply(
@@ -353,6 +358,43 @@ impl Piece {
     }
 }
 
+/// Partition a command once in source order, before any drawing window.
+/// The sign arms select equations, never traversal order.
+fn partition(arms: &[Boundaries<'_>], command: usize, source: Source) -> Result<Vec<Piece>> {
+    let mut pieces = Vec::new();
+    for bounds in arms {
+        crate::operation::check()?;
+        for span in retained(source, &bounds.axes, bounds.hidden(source)?)? {
+            push(
+                &mut pieces,
+                Piece {
+                    command,
+                    source,
+                    span,
+                    negative: bounds.negative,
+                },
+            )?;
+        }
+    }
+    pieces.sort_unstable_by(|a, b| a.span.start.t.total_cmp(&b.span.start.t));
+    Ok(pieces)
+}
+
+fn window(pieces: Vec<Piece>, panel: &viewport::Panel<'_>) -> Result<Vec<Piece>> {
+    if panel.ink && pieces.iter().all(|p| !p.unbounded()) {
+        return Ok(pieces);
+    }
+    let mut visible = Vec::new();
+    for piece in pieces {
+        if !panel.ink || piece.unbounded() {
+            panel.clip(&piece, &mut visible)?;
+        } else {
+            push(&mut visible, piece)?;
+        }
+    }
+    Ok(visible)
+}
+
 #[derive(Default)]
 struct Runs {
     list: Vec<Run>,
@@ -373,38 +415,8 @@ impl Runs {
         push(&mut self.list.last_mut().expect("open run").pieces, piece)
     }
 
-    fn add(
-        &mut self,
-        arms: &[Boundaries<'_>],
-        command: usize,
-        source: Source,
-        viewport: Option<&viewport::Panel<'_>>,
-    ) -> Result<()> {
-        if source.empty() {
-            return Ok(());
-        }
+    fn connect(&mut self, pieces: impl IntoIterator<Item = Piece>) -> Result<()> {
         let mut reaches_end = false;
-        let mut pieces = Vec::new();
-        for bounds in arms {
-            crate::operation::check()?;
-            for span in retained(source, &bounds.axes, bounds.hidden(source)?)? {
-                let piece = Piece {
-                    command,
-                    source,
-                    span,
-                    negative: bounds.negative,
-                };
-                if let Some(panel) = viewport
-                    .filter(|p| !p.ink || piece.span.start.singular || piece.span.end.singular)
-                {
-                    panel.clip(&piece, &mut pieces)?;
-                } else {
-                    push(&mut pieces, piece)?;
-                }
-            }
-        }
-        // Signs select equations, never traversal order.
-        pieces.sort_unstable_by(|a, b| a.span.start.t.total_cmp(&b.span.start.t));
         for piece in pieces {
             let span = &piece.span;
             if span.start.t > 0. || span.start.singular {
@@ -441,6 +453,12 @@ impl Runs {
     }
 }
 
+fn needs_partition(map: &CurveMap, frame: &FrameContext<'_>) -> bool {
+    map.gaps(frame).iter().any(|g| !g.is_empty())
+        || map.scales.iter().any(open_domain)
+        || (0..2).any(|i| map.reciprocal(i).is_some())
+}
+
 pub(super) fn select(
     resolved: &super::super::ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
@@ -448,12 +466,7 @@ pub(super) fn select(
 ) -> Result<Option<Run>> {
     let guide = resolved.guide;
     let tf = &resolved.transform;
-    let gaps = map.gaps(frame);
-    if !guide.visible_only
-        && gaps.iter().all(|g| g.is_empty())
-        && !map.scales.iter().any(open_domain)
-        && (0..2).all(|i| map.reciprocal(i).is_none())
-    {
+    if !guide.visible_only && !needs_partition(map, frame) {
         return Ok(None);
     }
     let clip = if guide.visible_only {
@@ -530,7 +543,15 @@ pub(super) fn visit_runs<T>(
         let range = range?;
         let mut runs = Runs::default();
         let closed = super::walk(&commands[range.clone()], range.start, |index, source| {
-            runs.add(&arms, index, source, panel.as_ref())
+            if source.empty() {
+                return Ok(());
+            }
+            let pieces = partition(&arms, index, source)?;
+            let pieces = match panel.as_ref() {
+                Some(panel) => window(pieces, panel)?,
+                None => pieces,
+            };
+            runs.connect(pieces)
         })
         .map_err(|e| e.with_prefix(&format!("source contour {contour}")))?;
         for mut run in runs.finish(closed)? {
