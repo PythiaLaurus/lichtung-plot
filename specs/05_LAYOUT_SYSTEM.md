@@ -1360,7 +1360,7 @@ reporting and gaps. Sample the occupied start, middle and end on the
 actual part. Keep full advances, page pen segments, local line metrics
 and pre-clip ink. Visual ancestor clips further restrict visible ink.
 
-At each window end intersect ink with the inward half-plane normal to
+In rigid mode, at each window end intersect ink with the inward half-plane normal to
 travel there. Apply it only to the incident visit: from the port to
 the unit's station, projection along the port tangent must remain forward.
 Check the intervening primitives, not just the two tangents. A reversal
@@ -1448,8 +1448,19 @@ curvature. Bound their derivatives through the same projection chain over
 the panels covering the pen interval, tightening to the inverse endpoints
 when necessary. Quadrature boundaries alone do not split the frozen ink.
 
+For terminal Clip on a curved guide, express each line's unwrapped
+window in reading pen x using the full pen origin and upright choice.
+Intersect each displaced nonzero fill, including counters and rules,
+with that strip in pen space before mapping. Use actual Bézier boundaries.
+This selects the incident visit even across the original seam, a return
+pass or a whole turn inside one cluster. Do not apply page half-planes.
+Extend the complete pen and logical box along the one-sided port tangents;
+include the affine extrema of discarded ink only in pre-clip page ink.
+Only the surviving fill uses the continuous map. A straight guide retains
+its ordinary selectable placement and travel clip.
+
 Reject unsupported primitives or projections, interior corners, ink reaching
-the center of curvature, external graphics and terminal overflow cuts.
+the center of curvature and external graphics.
 Ordinary visual clips apply to the frozen fills. Rendering, picking, page
 ink, collision bounds, outline extraction and replay share those fills.
 Selectable SVG rejects continuously bent outlines at publication; the same

@@ -12,6 +12,85 @@ fn clipped(text: Text) -> Text {
 }
 
 #[test]
+fn bent_ports_cut_one_glyph_and_its_counter_before_wrapping() -> Result<()> {
+    // One cluster straddles both ports. Raise its underline clear of
+    // the centre of curvature even on the short, complete turn.
+    let text = Text::runs(vec![TextRun::from("O").style(
+        TextRunStyle::default()
+            .font_size(32.)?
+            .offset(0., 8.)?
+            .underline(true),
+    )]);
+    let pen = text.outline()?;
+    let advance = text.measure()?.lines()[0].advance();
+    let length = 14.;
+    for closed in [false, true] {
+        let radius = if closed {
+            length / std::f64::consts::TAU
+        } else {
+            48.
+        };
+        let sweep = (length / radius).to_degrees();
+        let guide = if closed {
+            Path2D::circle(100., 100., radius)?
+        } else {
+            Path2D::arc(
+                (100., 100.),
+                radius,
+                -90. - sweep / 2.,
+                ArcEnd::sweep(sweep),
+                AngleUnit::Degree,
+            )?
+        };
+        let item = Element::pathtext(guide, clipped(text.clone()))
+            .transform(Transform2D::figure_px())
+            .bend(true)
+            .reverse(true)
+            .upright(true)
+            .align(PathAlign::Center)
+            .at(PathStation::Fraction(if closed { 0.25 } else { 0.5 }))?;
+        let plot = Plot::drawing().size(200, 200).add_named(item, "pen")?;
+        let frame = plot.render_for_picking()?;
+        let metrics = frame.output().text_metrics(plot.element_ref("pen")?)?;
+        let unit = &metrics.path().unwrap().units()[0];
+        assert!((unit.advance() - advance).abs() < 1e-7);
+        let (start, end) = unit.interval();
+        assert!((end - start - length).abs() < 1e-7);
+        let excess = (advance - length) / 2.;
+        for x in [-9., -6.75, -2., 0., 2., 6.75, 9.] {
+            let inside = (-7.0..7.0).contains(&x);
+            if closed && !inside {
+                continue; // another station owns this page point
+            }
+            let (s, c) = (x / radius).sin_cos();
+            for i in -33..0 {
+                let y = f64::from(i) + 0.25;
+                let point = (100. + (radius - y) * s, 100. - (radius - y) * c);
+                let hit = pen.contains_point((x + advance / 2., y), pen.get_fill_rule());
+                assert_eq!(
+                    !frame.hit_test(point)?.is_empty(),
+                    inside && hit,
+                    "{closed} {x} {y}"
+                );
+            }
+        }
+        let (s, c) = (7. / radius).sin_cos();
+        let [(x, y), _] = unit.page_baseline();
+        assert!(
+            (x - (100. - radius * s - excess * c)).hypot(y - (100. - radius * c + excess * s))
+                < 1e-7
+        );
+        if !closed {
+            assert!(
+                metrics.page_ink_bounds().unwrap().width()
+                    > metrics.visible_bounds().unwrap().width()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn arc_uses_both_endpoint_normals_on_the_unsplit_shifted_cluster() -> Result<()> {
     let make = |half: f64| -> Result<_> {
         let path = Path2D::arc(
