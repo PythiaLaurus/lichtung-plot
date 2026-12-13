@@ -1321,20 +1321,44 @@ pub(crate) fn compute_clipped_ink_bounds(
                 }
             }
             DrawOp::Text {
-                placed, capture, ..
+                placed,
+                capture,
+                fonts: retained,
             } => {
                 let Some(active) = current_clip(&clip_stack) else {
                     continue;
                 };
                 // A clip's enclosing box can include a hole or a glyph counter.
                 // Use the same frozen fills as text_metrics when available.
-                let frozen = capture
-                    .as_ref()
-                    .and_then(|c| c.get())
-                    .filter(|_| !paths.is_empty() && placed.plan.path.is_some());
-                if let Some(ink) = frozen.zip(active).and_then(|(command, clip)| {
-                    crate::TextMetrics::clipped_ink(command, fonts, clip, &paths).ok()
-                }) {
+                let clipped = |clip| {
+                    if paths.is_empty() || placed.plan.path.is_none() {
+                        return None;
+                    }
+                    // Embedded fragments have no live capture. Use their own
+                    // fonts and the translated command, just as for replay.
+                    let shifted;
+                    let command = if let Some(frozen) = retained {
+                        shifted = crate::render::primitives::CanonicalPlannedText::new_with_fonts(
+                            placed.placement,
+                            &placed.plan,
+                            source_root_height,
+                            None,
+                            Some(frozen.clone()),
+                        )
+                        .ok()?;
+                        &shifted
+                    } else {
+                        capture.as_ref()?.get()?
+                    };
+                    crate::TextMetrics::clipped_ink(
+                        command,
+                        retained.as_deref().or(fonts),
+                        clip,
+                        &paths,
+                    )
+                    .ok()
+                };
+                if let Some(ink) = active.and_then(clipped) {
                     if let Some(b) = ink {
                         include_box(
                             b.left(),

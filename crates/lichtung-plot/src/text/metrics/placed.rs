@@ -212,7 +212,7 @@ impl PageInk<'_> {
                     let rotation = text.transform(unit);
                     let rect = Rect::from_canonical(bounds)?;
                     self.add(project(rect, rotation)?, clip, |clip, boundary| {
-                        if boundary.is_some() {
+                        if !boundary.is_empty() {
                             return clipped_fill(&rule.path(text), clip, boundary);
                         }
                         geometry::rectangle(rect, rotation, clip)
@@ -242,12 +242,12 @@ impl PageInk<'_> {
                 let rotation = text.transform(image.unit);
                 let bounds = project(Rect::from_canonical(support)?, rotation)?;
                 self.add(bounds, clip, |clip, boundary| {
-                    if boundary.is_some() {
-                        return Ok(InkExtent::Unknown);
-                    }
                     let viewport = Rect::from_canonical(image.viewport)?;
                     let transform = rotation * Affine::translate((viewport.left(), viewport.top()));
-                    image.graphic.content.projected_ink(transform, clip)
+                    image
+                        .graphic
+                        .content
+                        .projected_ink(transform, clip, boundary)
                 })?;
             }
         }
@@ -292,33 +292,26 @@ impl PageInk<'_> {
         &mut self,
         bounds: Rect,
         clip: Option<Rect>,
-        clipped: impl FnOnce(Rect, Option<&ClipPath>) -> Result<InkExtent>,
+        clipped: impl FnOnce(Rect, &[ClipPath]) -> Result<InkExtent>,
     ) -> Result<()> {
         include(&mut self.full, bounds);
         let Some(clip) = clip else { return Ok(()) };
         let Some(piece) = clip.intersection(bounds) else {
             return Ok(());
         };
-        let mut boundary = None;
-        let mut multiple = false;
+        let mut cut = false;
         for path in self.paths {
             match geometry::covers_rect(&path.path, path.rule, piece)? {
                 Some(true) => {}
                 Some(false) => return Ok(()),
-                None if boundary.is_none() => boundary = Some(path),
-                None => multiple = true,
+                None => cut = true,
             }
         }
-        if multiple {
-            return Err(Error::Render(
-                "cannot establish text ink across intersecting clip boundaries".into(),
-            ));
-        }
-        if boundary.is_none() && clip.contains(bounds) {
+        if !cut && clip.contains(bounds) {
             include(&mut self.visible, bounds);
         } else {
-            let region = if boundary.is_some() { piece } else { clip };
-            match clipped(region, boundary)? {
+            let boundary = if cut { self.paths } else { &[] };
+            match clipped(if cut { piece } else { clip }, boundary)? {
                 InkExtent::Bounds(rect) => include(&mut self.visible, rect),
                 InkExtent::Empty => {}
                 InkExtent::Unknown => {
@@ -330,22 +323,11 @@ impl PageInk<'_> {
     }
 }
 
-// When a fill covers the entire candidate region (e.g. a straight
-// underline), its visible ink is exactly the clip fill in that region.
-// Never promote an overlap of two bounding boxes to visible ink.
-fn clipped_fill(path: &BezPath, clip: Rect, boundary: Option<&ClipPath>) -> Result<InkExtent> {
+fn clipped_fill(path: &BezPath, clip: Rect, boundary: &[ClipPath]) -> Result<InkExtent> {
     use crate::style::FillRule::NonZero;
-    let Some(boundary) = boundary else {
-        return geometry::filled_path(path, NonZero, clip, Precision::OutwardQuantum);
-    };
-    match geometry::covers_rect(path, NonZero, clip)? {
-        Some(true) => geometry::filled_path(
-            &boundary.path,
-            boundary.rule,
-            clip,
-            Precision::OutwardQuantum,
-        ),
-        Some(false) => Ok(InkExtent::Empty),
-        None => Ok(InkExtent::Unknown),
+    if boundary.is_empty() {
+        geometry::filled_path(path, NonZero, clip, Precision::OutwardQuantum)
+    } else {
+        geometry::intersect_fill(path, NonZero, clip, boundary)
     }
 }

@@ -217,12 +217,13 @@ impl PreparedImage {
         &self,
         transform: kurbo::Affine,
         clip: Rect,
+        masks: &[crate::render::ink::geometry::ClipPath],
     ) -> Result<crate::layout::InkExtent> {
         let (w, h) = self.source_size;
         let placement = transform
             * kurbo::Affine::scale_non_uniform(self.frame.width() / w, self.frame.height() / h);
         self.asset
-            .projected_ink(Rect::new(0., 0., w, h)?, placement, clip, &self.view)
+            .projected_ink(Rect::new(0., 0., w, h)?, placement, clip, &self.view, masks)
     }
 
     pub(crate) fn href(&self, outline: bool) -> Result<&str> {

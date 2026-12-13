@@ -62,7 +62,16 @@ fn curve_crossings<const N: usize>(controls: [Point; N], point: Point) -> i32 {
 }
 
 pub(super) fn roots(seg: PathSeg, axis: usize, value: f64) -> impl Iterator<Item = f64> {
-    let delta = |p: Point| if axis == 0 { p.x - value } else { p.y - value };
+    residual_roots(
+        seg,
+        move |p| if axis == 0 { p.x - value } else { p.y - value },
+    )
+}
+
+pub(super) fn residual_roots(
+    seg: PathSeg,
+    delta: impl Fn(Point) -> f64,
+) -> impl Iterator<Item = f64> {
     match seg {
         PathSeg::Line(l) => {
             let start = delta(l.p0);

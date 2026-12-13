@@ -4,6 +4,9 @@
 //! is required before an outward-rounded tight bound is accepted.
 
 mod crossings;
+mod intersection;
+
+pub(crate) use intersection::intersect_fill;
 
 use super::Precision;
 use crate::style::FillRule;
@@ -209,7 +212,7 @@ pub(crate) fn covers_rect(path: &BezPath, rule: FillRule, clip: Rect) -> Result<
     )))
 }
 
-fn witness(path: &BezPath, rule: FillRule, axis: usize, value: f64, clip: Rect) -> Result<bool> {
+fn witness(fills: &[(&BezPath, FillRule)], axis: usize, value: f64, clip: Rect) -> Result<bool> {
     let [left, top, right, bottom] = edges(clip);
     let (low, high) = if axis == 0 {
         (top, bottom)
@@ -217,7 +220,11 @@ fn witness(path: &BezPath, rule: FillRule, axis: usize, value: f64, clip: Rect) 
         (left, right)
     };
     let mut events = vec![low, high];
-    for (index, seg) in path.segments().enumerate() {
+    for (index, seg) in fills
+        .iter()
+        .flat_map(|(path, _)| path.segments())
+        .enumerate()
+    {
         if index.is_multiple_of(256) {
             crate::operation::check()?;
         }
@@ -239,7 +246,10 @@ fn witness(path: &BezPath, rule: FillRule, axis: usize, value: f64, clip: Rect) 
             } else {
                 Point::new(middle, value)
             };
-            if contains(path, rule, point) {
+            if fills
+                .iter()
+                .all(|&(path, rule)| contains(path, rule, point))
+            {
                 return Ok(true);
             }
         }
@@ -266,7 +276,7 @@ fn proves_extreme(
         if !(edge.min(opposite) < probe && probe < edge.max(opposite)) {
             return Ok(false);
         }
-        return witness(path, rule, axis, probe, clip);
+        return witness(&[(path, rule)], axis, probe, clip);
     }
     let quantum = if low {
         ((edge * 1024.).floor() + 1.) / 1024.
@@ -283,7 +293,7 @@ fn proves_extreme(
     let mut probe = f64::midpoint(edge, boundary);
     while probe > edge.min(boundary) && probe < edge.max(boundary) {
         crate::operation::check()?;
-        if witness(path, rule, axis, probe, clip)? {
+        if witness(&[(path, rule)], axis, probe, clip)? {
             return Ok(true);
         }
         let next = f64::midpoint(edge, probe);
@@ -568,6 +578,25 @@ pub(super) fn convex_polygon(points: &[Point], transform: Affine, clip: Rect) ->
         bounds.point(point);
     }
     bounds.extent()
+}
+
+pub(crate) fn masked_rectangle(
+    rect: Rect,
+    transform: Affine,
+    clip: Rect,
+    masks: &[ClipPath],
+) -> Result<InkExtent> {
+    if masks.is_empty() {
+        return rectangle(rect, transform, clip);
+    }
+    let rect =
+        kurbo::Rect::from_origin_size((rect.left(), rect.top()), (rect.width(), rect.height()));
+    intersect_fill(
+        &(transform * rect.to_path(0.)),
+        FillRule::NonZero,
+        clip,
+        masks,
+    )
 }
 
 pub(crate) fn rectangle(rect: Rect, transform: Affine, clip: Rect) -> Result<InkExtent> {

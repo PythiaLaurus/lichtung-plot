@@ -627,12 +627,13 @@ enum Clip {
     Unknown,
 }
 
-struct Search {
+struct Search<'a> {
+    masks: &'a [geometry::ClipPath],
     precision: Precision,
     issue: std::cell::RefCell<Option<String>>,
 }
 
-impl Search {
+impl Search<'_> {
     fn record(&self, node: Node<'_, '_>) {
         let mut issue = self.issue.borrow_mut();
         if issue.is_none() {
@@ -648,7 +649,7 @@ impl Search {
 struct Drawing<'a, 'input> {
     document: &'a Document<'input>,
     native: bool,
-    search: &'a Search,
+    search: &'a Search<'a>,
 }
 
 impl<'a, 'input> Drawing<'a, 'input> {
@@ -887,6 +888,7 @@ impl<'a, 'input> Drawing<'a, 'input> {
         let ink = match node.tag_name().name() {
             "g" => self.children(node, frame)?,
             "svg" => self.viewport(node, frame)?,
+            "image" if !self.search.masks.is_empty() => Unknown,
             "image" => self.image(node, frame)?,
             _ => self.shape(node, frame)?,
         };
@@ -1068,6 +1070,26 @@ impl<'a, 'input> Drawing<'a, 'input> {
         } else {
             None
         };
+        if !self.search.masks.is_empty() {
+            if pen.is_some() {
+                return Ok(InkExtent::Unknown);
+            }
+            match node.tag_name().name() {
+                "rect" if node.attribute("rx").is_none() && node.attribute("ry").is_none() => {
+                    let Some(rect) = frame.rect(node) else {
+                        return Ok(InkExtent::Unknown);
+                    };
+                    return geometry::masked_rectangle(
+                        rect,
+                        frame.transform,
+                        frame.clip,
+                        self.search.masks,
+                    );
+                }
+                "polygon" | "polyline" | "path" | "line" => {}
+                _ => return Ok(InkExtent::Unknown),
+            }
+        }
         match node.tag_name().name() {
             "circle" | "ellipse" => ellipse(node, frame, fill, pen.as_ref()),
             "rect" => rectangle(node, frame, fill, pen.as_ref()),
@@ -1108,7 +1130,11 @@ impl<'a, 'input> Drawing<'a, 'input> {
                 return Ok(InkExtent::Unknown);
             };
             let path = frame.transform * geometry::close_for_fill(path);
-            let fill = geometry::filled_path(&path, rule, frame.clip, self.search.precision)?;
+            let fill = if self.search.masks.is_empty() {
+                geometry::filled_path(&path, rule, frame.clip, self.search.precision)?
+            } else {
+                geometry::intersect_fill(&path, rule, frame.clip, self.search.masks)?
+            };
             // A fill with unproved extrema is still enclosed by its full
             // actual path. A separately proven stroke may establish all of
             // the combined shape's extrema, even when the fill cancels.
@@ -1259,7 +1285,7 @@ fn svg_document_ink(
     placement: Affine,
     clip: Rect,
     native: bool,
-    search: &Search,
+    search: &Search<'_>,
     seed: InkExtent,
 ) -> Result<InkExtent> {
     let Some(clip) = (if axis_aligned(placement) {
@@ -1314,7 +1340,17 @@ fn svg_document_ink(
             ));
         let region = Rect::new(local.x0, local.y0, local.width(), local.height())?;
         if !source.contains(region) {
-            match drawing.children(
+            // Check source support in its own frame, before page masks.
+            let local_search = Search {
+                masks: &[],
+                precision: search.precision,
+                issue: std::cell::RefCell::new(None),
+            };
+            let local_drawing = Drawing {
+                search: &local_search,
+                ..drawing
+            };
+            match local_drawing.children(
                 root,
                 Frame {
                     transform,
@@ -1344,10 +1380,12 @@ pub(crate) fn projected_svg_ink(
     viewport: Rect,
     placement: Affine,
     clip: Rect,
+    masks: &[geometry::ClipPath],
 ) -> Result<InkExtent> {
     let document = Document::parse(source)
         .map_err(|error| Error::Render(format!("retained SVG: {error}").into()))?;
     let search = Search {
+        masks,
         precision: Precision::Continuous,
         issue: std::cell::RefCell::new(None),
     };
@@ -1373,6 +1411,7 @@ pub(crate) fn svg_ink(
     let document = Document::parse(source)
         .map_err(|error| Error::Render(format!("visible ink SVG: {error}").into()))?;
     let search = Search {
+        masks: &[],
         precision,
         issue: std::cell::RefCell::new(None),
     };

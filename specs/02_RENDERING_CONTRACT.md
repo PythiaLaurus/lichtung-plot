@@ -214,6 +214,12 @@ Use one [signed crossing rule](05_LAYOUT_SYSTEM.md#native-path-ink) for
 glyphs and expanded stroke outlines. Apply NonZero or EvenOdd to the sum
 over the whole compound fill. A hole excludes covered marks from visible
 bounds, extraction and picking even when their bounding boxes overlap.
+For frozen text cut by straight-edged masks, measure the common filled
+interior in page space. Include extrema, Bézier/edge intersections and
+intersections of clip edges. A tangent contact or a clip entirely within
+a counter contributes no ink. Apply the same masks to rules and supported
+inline image fills. More general curved boundary intersections may still
+have unknown support.
 
 Native `Element::line_xy` and layer-bound `Element::line()` connect in
 **source space**. Take paired inline vertices when present, otherwise

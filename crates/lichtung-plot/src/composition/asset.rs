@@ -288,26 +288,28 @@ impl ImageAsset {
         placement: kurbo::Affine,
         clip: crate::layout::Rect,
         view: &AssetView,
+        masks: &[crate::render::ink::geometry::ClipPath],
     ) -> Result<crate::layout::InkExtent> {
         use crate::layout::InkExtent;
-        use crate::render::ink::{geometry::rectangle, projected_svg_ink};
+        use crate::render::ink::{geometry, projected_svg_ink};
+        let support = |rect| geometry::masked_rectangle(rect, placement, clip, masks);
         match &*self.0 {
             Asset::Png { bytes, metadata } => match metadata.coverage {
                 png::Coverage::Empty => Ok(InkExtent::Empty),
-                png::Coverage::Full => rectangle(source, placement, clip),
+                png::Coverage::Full => support(source),
                 png::Coverage::Partial => super::ink::png_support(
                     &png::decode(bytes, false)?,
                     source,
                     source,
                     super::ImageRendering::Auto,
-                    |r| rectangle(r, placement, clip),
+                    support,
                 ),
             },
             Asset::Svg(_) => {
                 let (_, bytes) = read_data_uri(view.href(true)?)?;
                 let svg = std::str::from_utf8(&bytes)
                     .map_err(|error| Error::Render(format!("retained SVG: {error}").into()))?;
-                projected_svg_ink(svg, source, placement, clip)
+                projected_svg_ink(svg, source, placement, clip, masks)
             }
         }
     }
