@@ -786,7 +786,9 @@ and continuous parts are checked at measurement.
 [Full recipes](09_DATA_ADAPTERS.md#rigid-path-labels) retain explicit
 paths, independent layer coordinates and same-Plot dependencies. Resolve
 references to the actual leaves of the rebuilt Plot before restoring
-member edits. Style extraction and projection reject path labels.
+member edits. [Style](09_DATA_ADAPTERS.md#native-element-text-and-local-text-edits)
+transfers appearance between path labels. The receiving label owns
+the entire guide, including the carrier, travel, bending and stroke gap.
 
 Select the zero-based continuous `part` (default 0) in declaration order
 before reversing. Without splitting this is the original contour index.

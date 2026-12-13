@@ -246,7 +246,14 @@ the new length. For a line already on the plot, use
 A full recipe reconnects the label to the rebuilt line, even if the
 label draws first. Query the rebuilt plot for fresh references. Use
 `repeat_groups(true)` to label each original connection group and
-`group(key)` to edit one label. Style recipes do not support path labels.
+`group(key)` to edit one label.
+
+To reuse the lettering, call `target.apply_style(&full.style()?)?` in Rust
+or `target.apply_style(full.style())` in Python. You can also capture
+Style directly. Match a path label at the same position in the named
+layer and its groups. The target keeps its words, path, direction,
+station, gap and per-group edits. The source path can remain unbound.
+An ordinary text element cannot stand in for a path label.
 
 To make a declaration usable without a plotting program, create
 `measurements.csv` containing two columns `day,rain` with rows `1,2`

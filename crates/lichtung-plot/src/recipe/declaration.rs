@@ -9,6 +9,47 @@ use super::{
     resolve::{DataReference, Resolver, ValueScope},
 };
 
+/// Dependencies of a single declaration owner. Scene links select a frozen
+/// source, never a data binding or an observation axis.
+#[derive(Default)]
+pub(crate) struct Inputs {
+    pub(crate) bindings: Vec<BindingRequirement>,
+    pub(crate) sources: Vec<SourceLink>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SourceLink {
+    pub(crate) name: String,
+    pub(crate) role: String,
+}
+
+impl SourceLink {
+    pub(crate) fn context(&self, error: crate::Error) -> crate::Error {
+        error.with_prefix(&format!("{} (source {:?})", self.role, self.name))
+    }
+
+    pub(crate) fn missing(&self) -> crate::Error {
+        invalid(format!("{}: undeclared source {:?}", self.role, self.name))
+    }
+}
+
+impl Inputs {
+    pub(crate) fn source(&mut self, fields: &dyn TableLike, owner: &str) -> Result<SourceLink> {
+        let role = format!("{owner}.source");
+        let name = fields
+            .get("source")
+            .and_then(Item::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| invalid(format!("{role}: requires a nonempty source name")))?;
+        let link = SourceLink {
+            name: name.to_owned(),
+            role,
+        };
+        self.sources.push(link.clone());
+        Ok(link)
+    }
+}
+
 /// The logical value type required by an authored role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
