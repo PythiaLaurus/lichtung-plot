@@ -372,6 +372,14 @@ metrics query that cannot establish ink must diagnose uncertainty. Preserve,
 outline and raster capability failures belong to the requesting device.
 Publication and metric readback never reopen the asset or re-enter text layout.
 
+Both standalone and placed outline queries use the selected image viewport
+and pen transform, independently of the ink proof. A vector outline can
+therefore be available even when the metrics query reports unknown ink.
+Apply the asset's own `viewBox` mapping within its frozen source size, then
+scale each axis to fill the quantized formula viewport. The viewport clips
+the image even for standalone outlines. See `02_RENDERING_CONTRACT.md` for
+the supported geometry and fragment diagnostics.
+
 #### Local LaTeX Producer
 
 `lichtung_plot_cli::LocalLatex::default().preamble(preamble).math(source, size_px)`
