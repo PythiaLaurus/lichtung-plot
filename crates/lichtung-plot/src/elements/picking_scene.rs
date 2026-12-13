@@ -2054,15 +2054,15 @@ impl PickSceneBuilder {
         else {
             return Ok(());
         };
-        if let Some(clip) = &payload.clip {
-            use crate::render::primitives::TextClip;
-            let clip = match clip {
-                TextClip::Travel(path) => PickClipKind::path(path.clone(), FillRule::NonZero),
-                TextClip::Region(rect) => PickClipKind::Rect(canonical_box_to_krect(*rect)),
-            };
-            self.text_clip(clip);
+        if let Some(rect) = payload.clip {
+            self.text_clip(PickClipKind::Rect(canonical_box_to_krect(rect)));
         }
-        for (line, geometry) in payload.text.lines.iter().zip(&payload.lines) {
+        for (index, (line, geometry)) in payload.text.lines.iter().zip(&payload.lines).enumerate() {
+            let strip = payload.travel_clip(index);
+            let clipped = strip.is_some();
+            if let Some(path) = strip {
+                self.text_clip(PickClipKind::path(path, FillRule::NonZero));
+            }
             // The canonical stream interleaves prose, mathematical fragments
             // and rules. All are owned by the same point/element, but can
             // have independent paint, size and visibility.
@@ -2112,6 +2112,9 @@ impl PickSceneBuilder {
                     scene.text_fill(combined, alpha);
                     Ok(())
                 })?;
+            }
+            if clipped {
+                self.pop_group();
             }
         }
         if payload.clip.is_some() {

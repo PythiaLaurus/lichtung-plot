@@ -623,10 +623,7 @@ fn a_clipped_inline_box_keeps_its_pen_even_under_an_empty_ancestor() -> Result<(
     Ok(())
 }
 
-#[test]
-fn uniform_continuation_reopens_local_views_before_distinctness_and_gaps() -> Result<()> {
-    // At 24 both short routes abbreviate the first word on part zero.
-    // At 16 one expands completely, the other needs a new inline view.
+fn continued_roads() -> Result<Plot<lichtung_plot::kind::Drawing>> {
     let roads = Layer::new([Element::line()])
         .x(NumericValues::new(
             "x",
@@ -642,7 +639,14 @@ fn uniform_continuation_reopens_local_views_before_distinctness_and_gaps() -> Re
             ["a", "a", "a", "a", "a", "b", "b", "b", "b", "b", "c", "c"],
         )?)?
         .transform(Transform2D::figure_px())?;
-    let plot = Plot::drawing().size(200, 180).add_named(roads, "roads")?;
+    Plot::drawing().size(200, 180).add_named(roads, "roads")
+}
+
+#[test]
+fn uniform_continuation_reopens_local_views_before_distinctness_and_gaps() -> Result<()> {
+    // At 24 both short routes abbreviate the first word on part zero.
+    // At 16 one expands completely, the other needs a new inline view.
+    let plot = continued_roads()?;
     let road = plot.element_ref("roads")?;
     let stroke = plot.element_ref(ElementQuery::children(&road))?;
     let layout = uniform(TextFit::shrink_to(12.)?)
@@ -706,6 +710,76 @@ fn uniform_continuation_reopens_local_views_before_distinctness_and_gaps() -> Re
                 .any(|h| h.element().and_then(|e| e.reference()) == Some(&stroke.group(key))),
             ink
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn uniform_continuation_clips_the_original_before_testing_later_duplicates() -> Result<()> {
+    let base = continued_roads()?;
+    let road = base.element_ref("roads")?;
+    let stroke = base.element_ref(ElementQuery::children(&road))?;
+    let role = Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone();
+    // A can shorten at its own preference (12), but even its marker
+    // cannot fit at the common floor. C can show the same original on one line.
+    let ellipsis = TextEllipsis::new(TextElision::End)
+        .marker("WWWWW")
+        .max_lines(Some(2))
+        .distinct(true);
+    let layout = uniform(TextFit::range(12., 24.)?)
+        .fit_priority(TextFitPriority::PreferredSizeFirst)
+        .overflow(TextOverflow::ellipsis(ellipsis.clone(), TextFailure::Clip));
+    let label = Text::new("WWWWWWW WW")
+        .style(role.clone().font_size(12.)?)
+        .layout(layout);
+    let item = Element::pathtext(road, label)
+        .continue_parts(true)
+        .repeat_groups(true)
+        .visible_only(true)
+        .gap(0.)?;
+    let base = base.add_named(item, "names")?;
+    let names = base.element_ref("names")?;
+    let duplicate = uniform(TextFit::range(12., 24.)?)
+        .overflow(TextOverflow::ellipsis(ellipsis, TextFailure::Hide));
+    let base = base.edit_elements([names.group("c")], [ElementEdit::text_layout(duplicate)])?;
+    // Only B raises the floor, even when B itself needs terminal Clip.
+    let common = uniform(TextFit::range(18., 24.)?).overflow(TextOverflow::clip());
+    for b in ["I", "WWWWWWW W"] {
+        let plot = base.clone().edit_elements(
+            [names.group("b")],
+            [
+                ElementEdit::text(b),
+                ElementEdit::font_size(24.)?,
+                ElementEdit::text_layout(common.clone()),
+            ],
+        )?;
+        let frame = plot.render_for_picking()?;
+        let out = frame.output();
+        let a = out.text_metrics(names.group("a"))?;
+        assert_eq!(a.font_size().to_bits(), 18_f64.to_bits());
+        assert_eq!(a.line_count(), 2);
+        for (line, s) in a.lines().iter().zip(["WWWWWWW ", "WW"]) {
+            let expected = Text::new(s).style(role.clone().font_size(18.)?).measure()?;
+            assert_eq!(
+                line.advance().to_bits(),
+                expected.lines()[0].advance().to_bits()
+            );
+            let path = line.path().unwrap();
+            assert_eq!(path.interval(), (0., path.length()));
+        }
+        assert!(out.text_metrics(names.group("c"))?.is_hidden());
+        let road_at = |key: &str, y| -> Result<_> {
+            Ok(frame
+                .hit_test((10., y))?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(&stroke.group(key))))
+        };
+        assert!(!road_at("a", 60.)? && road_at("c", 150.)?);
+        assert_eq!(road_at("b", 120.)?, b == "I");
     }
     Ok(())
 }

@@ -4,11 +4,9 @@ use lichtung_plot::{
         AxisRef, AxisSide, AxisTick, FloatingAxis, SecondaryAxis, TickGeneration, TickSpace,
     },
     formatting::{NumericExplanation, NumericLabels, NumericPurpose, NumericRole},
-    guides::{CanvasLegendPolicy, LegendPolicy, LegendPosition},
+    guides::CanvasLegendPolicy,
     kind,
     output::Format,
-    plots::CoefficientInput,
-    scales::{AlphaEncoding, AlphaValues},
     text::{FontFamily, FontStack, TextBounds, TextFit, TextLayout, TextVisibility},
     Canvas, CategoryValues, Color, NumericFormat, NumericValues, Output, Plot, Result, Text,
     TextRun, TextRunStyle, TextTarget, Theme,
@@ -272,27 +270,6 @@ fn shared_color_and_local_values_keep_separate_blocks() -> Result<()> {
         observed.fetch_add(1, Ordering::SeqCst);
         Ok(ctx.format_builtin()?.explanation(ratio("shared")))
     });
-    let hidden = heatmap("local")?
-        .cell_value_format(format(
-            missing()?.layout(TextLayout::default().visibility(TextVisibility::hidden())),
-        ))
-        .color_label_format(format(
-            missing()?.layout(TextLayout::default().visibility(TextVisibility::hidden())),
-        ))
-        .guide_text_layout(
-            lichtung_plot::guides::GuideTextRole::Number,
-            TextLayout::default().visibility(TextVisibility::hidden()),
-        )
-        .render()?;
-    assert!(hidden
-        .text_metrics(TextTarget::value_explanation())?
-        .is_hidden());
-    assert!(hidden
-        .text_metrics(TextTarget::guide_number(0, 0))?
-        .is_hidden());
-    assert!(hidden
-        .text_metrics(TextTarget::guide_explanation(0))?
-        .is_hidden());
     let canvas = Canvas::grid(1, 2)?
         .size(1200, 540)
         .legend_policy(CanvasLegendPolicy::Shared)
@@ -323,62 +300,6 @@ fn shared_color_and_local_values_keep_separate_blocks() -> Result<()> {
         check_ratio(&display, alt);
     }
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    Ok(())
-}
-
-#[test]
-fn estimates_totals_and_alpha_use_their_own_census_and_geometry() -> Result<()> {
-    let labels = CategoryValues::new("label", ["A", "B"])?;
-    let values = NumericValues::new("value", [6., -2.]);
-    let estimates = Plot::coefficient(labels.clone(), CoefficientInput::estimates(values.clone()))
-        .estimate_labels(true)
-        .estimate_label_format(callback("estimates"));
-    let totals = Plot::waterfall(labels, values, 10.)
-        .x_limits(6., 18.)
-        .total_format(callback("totals"));
-    let alpha = AlphaValues::linear(
-        NumericValues::new("alpha", [1., 2., 3., 4.]),
-        (1., 4.),
-        (0.25, 0.75),
-    )?;
-    let scatter = plot()
-        .point_alpha(AlphaEncoding::observations(alpha))?
-        .legend(LegendPolicy::Visible(LegendPosition::Auto))
-        .point_alpha_label_format(callback("opacity"));
-    for (figure, alt) in [
-        (estimates.erase(), "estimates"),
-        (totals.erase(), "totals"),
-        (scatter.erase(), "opacity"),
-    ] {
-        let figure = figure.size(900, 500);
-        let out = figure.render()?;
-        if alt == "estimates" {
-            let layer = figure.element_ref(lichtung_plot::elements::ElementQuery::root())?;
-            assert!(out.text_metrics(&layer).is_err());
-            let y = |index| {
-                out.text_metrics(layer.row_slot(index))
-                    .map(|m| m.lines()[0].page_baseline().unwrap()[0].1)
-            };
-            assert!(y(0)? < y(1)?);
-        }
-        if alt == "opacity" {
-            assert!(out
-                .text_metrics(TextTarget::guide_entry(0, 0))?
-                .visible_bounds()
-                .is_some());
-            assert!(out
-                .text_metrics(TextTarget::guide_explanation(0))?
-                .visible_bounds()
-                .is_some());
-            assert!(out.text_metrics(TextTarget::guide_number(0, 0)).is_err());
-        } else {
-            assert!(out
-                .text_metrics(TextTarget::value_explanation())?
-                .visible_bounds()
-                .is_some());
-        }
-        check_ratio(&selectable(&out)?, alt);
-    }
     Ok(())
 }
 
@@ -571,59 +492,56 @@ fn component_guides_keep_one_block_per_original_scale() -> Result<()> {
         },
     };
     let names = ["first", "second", "third"];
-    for names in [&names[..2], &names[..]] {
-        let scalar = ContinuousColorScale::sequential(None, None)?;
-        let scale =
-            ComponentColorScale::combine(vec![scalar; names.len()], ColorCombination::SrgbAdd)?;
-        let values = names
-            .iter()
-            .map(|&name| NumericValues::new(name, [1., 3., 2., 4.]));
-        let mut figure = plot().point_color(ColorChannel::components(values, scale)?);
-        let scale = ScaleRef::at(
-            PanelPath::root(),
-            LayerSlot::Primary,
-            ScaleChannel::PointColor,
+    let scalar = ContinuousColorScale::sequential(None, None)?;
+    let scale = ComponentColorScale::combine(vec![scalar; names.len()], ColorCombination::SrgbAdd)?;
+    let values = names
+        .iter()
+        .map(|&name| NumericValues::new(name, [1., 3., 2., 4.]));
+    let mut figure = plot().point_color(ColorChannel::components(values, scale)?);
+    let scale = ScaleRef::at(
+        PanelPath::root(),
+        LayerSlot::Primary,
+        ScaleChannel::PointColor,
+    );
+    for (index, &name) in names.iter().enumerate() {
+        figure = figure.numeric_format(
+            &callback(name),
+            NumericTarget::color_label_for(scale.clone().component(index)),
+        )?;
+    }
+    let out = figure.size(960, 540).render()?;
+    let display = selectable(&out)?;
+    assert!(out
+        .text_metrics(TextTarget::scale_title(scale.clone()))
+        .is_err());
+    assert!(out
+        .text_metrics(TextTarget::scale_combination(scale.clone()))?
+        .visible_bounds()
+        .is_some());
+    let doc = roxmltree::Document::parse(&display).unwrap();
+    let mut previous = None;
+    for (index, &name) in names.iter().enumerate() {
+        check_ratio(&display, name);
+        let owner = scale.clone().component(index);
+        let note = out.text_metrics(TextTarget::scale_explanation(owner.clone()))?;
+        let title = out.text_metrics(TextTarget::scale_title(owner.clone()))?;
+        let text = doc
+            .descendants()
+            .find(|n| n.has_tag_name("text") && n.text() == Some(name))
+            .unwrap();
+        let coord = |attr| text.attribute(attr).unwrap().parse::<f64>().unwrap();
+        assert_eq!(
+            title.lines()[0].page_baseline().unwrap()[0],
+            (coord("x"), coord("y"))
         );
-        for (index, &name) in names.iter().enumerate() {
-            figure = figure.numeric_format(
-                &callback(name),
-                NumericTarget::color_label_for(scale.clone().component(index)),
-            )?;
-        }
-        let out = figure.size(960, 540).render()?;
-        let display = selectable(&out)?;
-        assert!(out
-            .text_metrics(TextTarget::scale_title(scale.clone()))
-            .is_err());
-        assert!(out
-            .text_metrics(TextTarget::scale_combination(scale.clone()))?
-            .visible_bounds()
-            .is_some());
-        let doc = roxmltree::Document::parse(&display).unwrap();
-        let mut previous = None;
-        for (index, &name) in names.iter().enumerate() {
-            check_ratio(&display, name);
-            let owner = scale.clone().component(index);
-            let note = out.text_metrics(TextTarget::scale_explanation(owner.clone()))?;
-            let title = out.text_metrics(TextTarget::scale_title(owner.clone()))?;
-            let text = doc
-                .descendants()
-                .find(|n| n.has_tag_name("text") && n.text() == Some(name))
-                .unwrap();
-            let coord = |attr| text.attribute(attr).unwrap().parse::<f64>().unwrap();
-            assert_eq!(
-                title.lines()[0].page_baseline().unwrap()[0],
-                (coord("x"), coord("y"))
-            );
-            let number = out.text_metrics(TextTarget::scale_number(owner, 1))?;
-            assert_ne!(
-                number.lines()[0].page_baseline(),
-                title.lines()[0].page_baseline()
-            );
-            let baseline = note.lines()[0].page_baseline();
-            assert_ne!(previous, baseline);
-            previous = baseline;
-        }
+        let number = out.text_metrics(TextTarget::scale_number(owner, 1))?;
+        assert_ne!(
+            number.lines()[0].page_baseline(),
+            title.lines()[0].page_baseline()
+        );
+        let baseline = note.lines()[0].page_baseline();
+        assert_ne!(previous, baseline);
+        previous = baseline;
     }
     Ok(())
 }

@@ -189,6 +189,15 @@ impl<S: SvgSink> SvgSerializer<S> {
             let policy = super::ReplayPolicy::new(false);
             let preserve = self.buf();
             masks(preserve, &text.0, identity, line_index)?;
+            // Keep the line scope outside the native/outline replacement.
+            let strip = text.0.travel_clip(line_index);
+            if let Some(path) = &strip {
+                let _ = writeln!(
+                    preserve,
+                    r#"<clipPath id="__lichtung_travel_{identity}"><path d="{}"/></clipPath><g clip-path="url(#__lichtung_travel_{identity})">"#,
+                    path.to_svg()
+                );
+            }
             let start = preserve.len();
             // The range must also exist for a rule-only line or an assembly
             // whose individual parts have no selectable text.
@@ -228,6 +237,9 @@ impl<S: SvgSink> SvgSerializer<S> {
                     identity,
                 })),
             )?;
+            if strip.is_some() {
+                let _ = writeln!(self.buf(), "</g>");
+            }
         }
         let _ = writeln!(self.buf(), "</g>");
         self.buf().check()

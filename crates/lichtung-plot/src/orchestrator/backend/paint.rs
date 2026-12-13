@@ -3,7 +3,7 @@
 use super::PlannedCall;
 use crate::layout::{InkExtent, PaintBatch, PaintBatchRef, Rect};
 use crate::render::coordinates::CanonicalPoint;
-use crate::render::primitives::{CanonicalMarkers, CanonicalPlannedText, TextClip};
+use crate::render::primitives::{CanonicalMarkers, CanonicalPlannedText};
 use crate::render::svg_backend::{CountBuffer, SvgSerializer};
 use crate::{Error, Result};
 
@@ -64,7 +64,7 @@ fn text_extent(text: &CanonicalPlannedText, clip: Rect) -> Result<InkExtent> {
     if text.suppressed {
         return Ok(InkExtent::Empty);
     }
-    let clip = if let Some(TextClip::Region(local)) = &text.clip {
+    let clip = if let Some(local) = &text.clip {
         let Some(clip) = clip.intersection(Rect::from_canonical(*local)?) else {
             return Ok(InkExtent::Empty);
         };
@@ -297,7 +297,7 @@ fn batch_geometry(calls: &[PlannedCall], viewport: Rect) -> Result<(InkExtent, V
                     crate::data::source::reserve_source(&mut clips, 1)?;
                     clips.push(content.frame);
                 }
-                if let Some(TextClip::Region(clip)) = call.text_clip() {
+                if let Some(clip) = call.text_clip() {
                     crate::data::source::reserve_source(&mut clips, 1)?;
                     clips.push(Rect::from_canonical(*clip)?);
                 }

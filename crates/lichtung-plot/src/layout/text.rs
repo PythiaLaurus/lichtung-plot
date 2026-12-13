@@ -865,7 +865,7 @@ impl ResolvedTextPlan {
                 let (next, line) = paragraph.select(
                     analysis,
                     start,
-                    input.maximum_width_quanta,
+                    LineAssignment::Fit(input.maximum_width_quanta),
                     paragraph.whole_width,
                     None,
                     exact_line_width,
@@ -1043,6 +1043,15 @@ impl TextAnalysis {
     }
 }
 
+#[derive(Clone, Copy)]
+enum LineAssignment {
+    Fit(i64),
+    // Terminal continuation keeps at least the first legal span, and
+    // keeps the entire suffix on the last available part.
+    Clip(i64),
+    Remainder,
+}
+
 impl AnalyzedParagraph {
     // Both rectangular reflow and path continuation keep paragraph context.
     // Only the assignment and the acceptance measure change between lines.
@@ -1050,7 +1059,7 @@ impl AnalyzedParagraph {
         &self,
         analysis: &TextAnalysis,
         start: usize,
-        capacity: i64,
+        assignment: LineAssignment,
         failed_whole: i64,
         trial: Option<(FontScale<'_>, &[ExactRational])>,
         width: impl Fn(&BuiltLine) -> Result<i64, TextPlanError>,
@@ -1076,7 +1085,7 @@ impl AnalyzedParagraph {
         let (end, line) = select_line(
             prefixes,
             start,
-            capacity,
+            assignment,
             (start == 0).then_some(failed_whole),
             span(start + 1)?,
             width,
@@ -1483,7 +1492,7 @@ fn measure_text(
                 let (end, selected) = select_line(
                     &prefixes,
                     start,
-                    input.maximum_width_quanta,
+                    LineAssignment::Fit(input.maximum_width_quanta),
                     (start == 0).then_some(whole_width),
                     TextSourceSpan::new(
                         seed.span.start_byte as usize + boundaries[start],
@@ -1561,13 +1570,17 @@ struct ParagraphSeed {
 fn select_line(
     prefixes: &[ExactRational],
     start: usize,
-    maximum_width_quanta: i64,
+    assignment: LineAssignment,
     failed_paragraph_width: Option<i64>,
     first_span: TextSourceSpan,
     measure: impl Fn(&BuiltLine) -> Result<i64, TextPlanError>,
     mut shape: impl FnMut(usize) -> Result<BuiltLine, TextPlanError>,
 ) -> Result<(usize, BuiltLine), TextPlanError> {
     let last = prefixes.len() - 1;
+    let maximum_width_quanta = match assignment {
+        LineAssignment::Remainder => return Ok((last, shape(last)?)),
+        LineAssignment::Fit(width) | LineAssignment::Clip(width) => width,
+    };
     let mut end = start + 1;
     for candidate in start + 1..=last {
         #[cfg(test)]
@@ -1599,6 +1612,9 @@ fn select_line(
         }
         failed = Some(end);
         if end == start + 1 {
+            if matches!(assignment, LineAssignment::Clip(_)) {
+                return Ok((end, trial.map_or_else(|| shape(end), Ok)?));
+            }
             return Err(TextFitMiss {
                 source_span: first_span,
                 maximum_width_quanta,

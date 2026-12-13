@@ -799,10 +799,11 @@ Uniform selection shares a size, not the selected lines, placements or
 stroke reservations. Metrics, bounds, picking,
 extraction and publication consume those frames without reflow.
 
-A terminal travel clip belongs to the command, relative to its rounded
-pivot. Freeze a shared strip for straight travel or visit-local masks for
-rigid units on a bend, together with continuous bands cut at their
-displaced stations.
+A terminal travel clip belongs to one line of the command, relative to
+the common rounded pivot. Apply it only to that line, even where different
+lines visit the same page points. Freeze a strip for straight travel or
+visit-local masks for rigid units on a bend, together with continuous
+bands cut at their displaced stations.
 For a clipped loop freeze the placements and cuts derived from both
 one-sided frames of the alignment-selected turn. Replay does not wrap
 overflow onto the guide.

@@ -53,13 +53,6 @@ impl Flow {
             {
                 continue;
             }
-            let program = Program::new(&group, |i| {
-                let flow = &members[i].0;
-                (
-                    flow.appearance(),
-                    matches!(flow.selected, Some(Selected::View(_))),
-                )
-            })?;
             let joint = Joint {
                 group: &group,
                 request,
@@ -67,12 +60,29 @@ impl Flow {
                 context: &context,
             };
             let at = |size| Arc::new(Stability::new(size, size));
-            let trial = program.choose(|size, trace, marked| {
-                let trace = trace.cloned().unwrap_or_else(|| at(size));
-                joint
-                    .trial(members, &trace, marked, false, &mut more)
-                    .map(Attempt::reflow)
-            })?;
+            // A local Clip already exhausted the whole permitted interval,
+            // hence also its intersection. It still constrains the floor.
+            let trial = if group
+                .indices
+                .iter()
+                .any(|&i| matches!(members[i].0.selected, Some(Selected::Clip)))
+            {
+                None
+            } else {
+                let program = Program::new(&group, |i| {
+                    let flow = &members[i].0;
+                    (
+                        flow.appearance(),
+                        matches!(flow.selected, Some(Selected::View(_))),
+                    )
+                })?;
+                program.choose(|size, trace, marked| {
+                    let trace = trace.cloned().unwrap_or_else(|| at(size));
+                    joint
+                        .trial(members, &trace, marked, false, &mut more)
+                        .map(Attempt::reflow)
+                })?
+            };
             // Only now finish every survivor at the common floor. Do not
             // demand tails or markers for a known joint miss during search.
             let selected = match trial {
@@ -83,18 +93,16 @@ impl Flow {
             };
             for (i, trial) in group.indices.into_iter().zip(selected) {
                 let (flow, owner) = &mut members[i];
-                if trial.is_none() {
-                    if !flow.hide {
+                flow.selected = trial;
+                if flow.selected.is_none() {
+                    flow.terminal(group.minimum, || {
                         let message = format!(
                             "uniform pathtext cannot finish its paragraph at common minimum {}",
                             group.minimum
                         );
-                        let error = scope.failure(FitKind::Text, message).into_error();
-                        return Err(context(owner, error));
-                    }
-                    flow.minimum = group.minimum;
+                        context(owner, scope.failure(FitKind::Text, message).into_error())
+                    })?;
                 }
-                flow.selected = trial;
             }
         }
         Ok(())

@@ -5,7 +5,7 @@
 use super::{Curve, Part, Station};
 use crate::layout::text::{
     path::{PathPlan, TravelClip, UnitClip},
-    ResolvedTextContent,
+    TextLinePlan,
 };
 use crate::{Error, Result};
 use kurbo::{BezPath, ParamCurve, ParamCurveDeriv, Point, Rect, Shape, Vec2};
@@ -14,14 +14,14 @@ impl Station<'_> {
     pub(in super::super) fn clip_units(
         &self,
         path: &mut PathPlan,
-        text: &ResolvedTextContent,
+        line: &TextLinePlan,
+        paint: crate::Color,
         reverse: bool,
         pivot: Vec2,
     ) -> Result<()> {
         let Some(ports) = self.ports else {
             return Ok(());
         };
-        let line = &text.lines[0];
         if self.straight_clip {
             path.clip = Some(TravelClip::new(
                 ports.frames.map(|p| p.0),
@@ -37,7 +37,7 @@ impl Station<'_> {
         let units = &path.metrics.units;
         let mut boxes =
             crate::data::source::collect_source(units.iter().map(|_| Ok(None::<Rect>)))?;
-        line.visit_ink(text.style.paint, Some(path), |i, ink| {
+        line.visit_ink(paint, Some(path), |i, ink| {
             crate::operation::check()?;
             let rect = units[i].transform().transform_rect_bbox(ink.rect());
             boxes[i] = Some(boxes[i].map_or(rect, |prior| prior.union(rect)));

@@ -354,15 +354,20 @@ impl PathText {
     /// [ellipsis](crate::text::TextEllipsis::max_lines) defaults to one
     /// line; set `max_lines(None)` to remove that cap. Zero admits no line.
     ///
-    /// Insufficient travel or running out of parts fails the placement
-    /// unless [Hide](crate::text::TextOverflow::hide) is requested. Hide
-    /// omits the entire paragraph and all its stroke gaps. A missing first
-    /// part or an invalid guide still fails.
+    /// If all permitted displays fail, [Hide](crate::text::TextOverflow::hide)
+    /// omits the entire paragraph and its gaps.
+    /// [Clip](crate::text::TextOverflow::clip) starts again with the original
+    /// text at the minimum permitted size. A locally clipped member still
+    /// participates in Uniform fitting and uses the common minimum.
+    /// A part too short for the first legal
+    /// span takes that span; the last part allowed by the route or line
+    /// caps takes all remaining text. Only overlong lines are clipped,
+    /// each to its own travel window. Advances stay complete.
+    /// A missing first part or an invalid guide still fails.
     ///
     /// Apply alignment, station, offset and upright separately per line.
     /// [`Self::reverse`] reverses travel within each part, never part order.
-    /// Requires Error or Hide. Mandatory breaks and separate wrapping
-    /// instructions are unsupported.
+    /// Mandatory breaks and separate wrapping instructions are unsupported.
     pub fn continue_parts(mut self, enabled: bool) -> Self {
         self.guide.continue_parts = enabled;
         self
