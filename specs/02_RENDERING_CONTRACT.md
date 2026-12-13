@@ -777,12 +777,19 @@ birth identity, occurrence and original member spans. A text leaf includes
 an authored `Element::text` inside a group and a [rigid path label](05_LAYOUT_SYSTEM.md#rigid-path-labels).
 The `PathText` leaf owns one frozen text command per placement including the unit
 placements defined in `05_LAYOUT_SYSTEM.md`. Freeze the selected size and
-single complete or explicitly abbreviated display before capture. Preserve
+complete or explicitly abbreviated display before capture. Preserve
 the original source and reading, including alt text. Place the selected
-display's full advance, including spaces and any marker. A terminal travel
-clip belongs to the command, relative to its rounded pivot. Freeze a
-shared strip for straight travel or visit-local masks for rigid units on
-a bend, together with continuous bands cut at their displaced stations.
+display's full advance, including spaces and any marker. With explicit
+part continuation, freeze all selected lines in that same command. Index
+each run, object and decoration by its own line and local frame relative
+to the common pivot. End decorations at each break. Keep a single member,
+source and description in reading order. Metrics, bounds, picking,
+extraction and publication consume those frames without reflow.
+
+A terminal travel clip belongs to the command, relative to its rounded
+pivot. Freeze a shared strip for straight travel or visit-local masks for
+rigid units on a bend, together with continuous bands cut at their
+displaced stations.
 For a clipped loop freeze the placements and cuts derived from both
 one-sided frames of the alignment-selected turn. Replay does not wrap
 overflow onto the guide.

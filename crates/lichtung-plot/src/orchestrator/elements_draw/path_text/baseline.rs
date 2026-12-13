@@ -9,7 +9,10 @@ mod projected;
 
 use crate::coordinates::{space::curve::CurveMap, Affine2D};
 use projected::Source;
-use std::{ops::Range, rc::Rc};
+use std::{
+    ops::{ControlFlow, Range},
+    rc::Rc,
+};
 
 use super::{FrameContext, Transform2D};
 use crate::elements::{ArcSegment, PathCommand};
@@ -742,35 +745,45 @@ pub(super) fn project(
     resolved: &super::ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
 ) -> Result<Part> {
+    visit_parts(resolved, frame, |_, part| Ok(ControlFlow::Break(part)))
+}
+
+/// Walk only as far as the last consumed part, preserving ordinals before
+/// reversal and contour identity through domain and viewport splits.
+pub(super) fn visit_parts<T>(
+    resolved: &super::ResolvedGuide<'_>,
+    frame: &FrameContext<'_>,
+    mut visit: impl FnMut(usize, Part) -> Result<ControlFlow<T>>,
+) -> Result<T> {
     let guide = resolved.guide;
     let tf = &resolved.transform;
     let map = tf
         .curve_map(frame, None)
         .map_err(|e| e.with_prefix("command 0"))?;
-    let mut part = Part {
+    let new_part = |contour| Part {
         offset: guide.source_offset(),
-        source_contour: resolved.geometry.source_contour(guide.part),
+        source_contour: resolved.geometry.source_contour(contour),
         ..Default::default()
     };
-    if let Some(run) = breaks::select(resolved, frame, &map)? {
-        part.source_contour = resolved.geometry.source_contour(run.contour);
+    if let Some(value) = breaks::select(resolved, frame, &map, |ordinal, run| {
+        let mut part = new_part(run.contour);
         part.closed = run.closed;
         run.visit(tf, frame, &map, |_, trace| trace.measure(&mut part))?;
-    } else {
-        let all = resolved.geometry.path().commands();
-        let mut ranges = contours(all);
-        let mut next = || {
-            ranges
-                .next()
-                .transpose()?
-                .ok_or_else(|| Error::Render("missing pathtext part".into()))
-        };
-        for _ in 0..guide.part {
-            next()?;
+        visit(ordinal, part.finish()?)
+    })? {
+        return Ok(value);
+    }
+    let all = resolved.geometry.path().commands();
+    let map = Rc::new(map);
+    let mut count = 0;
+    for (ordinal, range) in contours(all).enumerate() {
+        let range = range?;
+        count += 1;
+        if ordinal < guide.part {
+            continue;
         }
-        let range = next()?;
+        let mut part = new_part(ordinal);
         let commands = &all[range.clone()];
-        let map = Rc::new(map);
         // Arc joins and secondary bindings need the continuous component
         // map: point projection can also consult an unused primary axis.
         let continuous = map.uses_secondary() || has_arc(commands);
@@ -783,8 +796,13 @@ pub(super) fn project(
                 .ok_or_else(|| Error::Render("cannot project pathtext coordinate".into()))
         };
         part.whole(commands, range.start, &map, &native)?;
+        if let ControlFlow::Break(value) = visit(ordinal, part.finish()?)? {
+            return Ok(value);
+        }
     }
-    part.finish()
+    Err(Error::Render(
+        format!("missing pathtext part; {count} continuous parts").into(),
+    ))
 }
 
 // Limits are unwrapped in travel order. At a closed cut the two

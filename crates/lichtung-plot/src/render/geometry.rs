@@ -1049,11 +1049,7 @@ fn visit_ink(
     } else {
         ANNOTATION_COLLISION_WEIGHT
     };
-    if let Some(path) = plan
-        .path
-        .as_deref()
-        .filter(|p| p.individual() || p.clip.is_some())
-    {
+    if crate::layout::text::path::needs_path_ink(&plan.paths) {
         let clip = match (clip, enclosing) {
             (Some(a), Some(b)) => Some(PixelRect::new(
                 a.x0.max(b.x0),
@@ -1063,7 +1059,7 @@ fn visit_ink(
             )),
             (a, b) => a.or(b),
         };
-        return visit_path_ink(plan, path, placement, clip, weight, &mut visit);
+        return visit_path_ink(plan, placement, clip, weight, &mut visit);
     }
     let quanta = CSS_PIXEL_QUANTA as f64;
     let width = plan.width_quanta as f64 / quanta;
@@ -1121,7 +1117,6 @@ fn visit_ink(
 
 fn visit_path_ink(
     plan: &ResolvedTextPlan,
-    path: &crate::layout::text::path::PathPlan,
     placement: PlannedTextPlacement,
     enclosing: Option<PixelRect>,
     weight: f64,
@@ -1139,7 +1134,7 @@ fn visit_path_ink(
         .map(|r| crate::layout::Rect::new(r.x0 - pivot.x, pivot.y - r.y1, r.width(), r.height()))
         .transpose()
         .ok()?;
-    path.visit_ink(plan, local, |rect| {
+    crate::layout::text::path::visit_ink(&plan.paths, plan, local, |rect| {
         let bounds = GeometryBox {
             left: pivot.x + rect.x0,
             right: pivot.x + rect.x1,

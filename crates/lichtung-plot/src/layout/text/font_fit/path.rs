@@ -1,7 +1,9 @@
-//! Fit one unwrapped visual pen. Ink, leading and local displacements
-//! never consume travel. Each derived view has its own measured pen.
+//! Fit visual pens to measured path travel. Ink, leading and local
+//! displacements never consume travel. Each view has its own measured pen.
 
+mod flow;
 pub(crate) mod uniform;
+pub(crate) use flow::Flow;
 
 use super::{
     metric_ceiling, pixels, search, stability::Stability, Affine, ExactRational, Exhaustion,
@@ -81,7 +83,7 @@ impl Paragraph<'_, '_> {
                 self.scope,
             )
             .map_err(PlanError::into_error)?;
-        Ok(plan.without_analysis().with_request(self.appearance.layout))
+        Ok(plan.with_request(self.appearance.layout))
     }
 
     fn full(&self, size: f64, trace: Option<&Arc<Stability>>) -> Result<ResolvedTextPlan> {
@@ -91,6 +93,7 @@ impl Paragraph<'_, '_> {
             .and_then(TextLayout::get_direction)
             .unwrap_or_default();
         self.shape(&self.bound, self.display, direction, size, trace)
+            .map(|plan| plan.without_analysis())
     }
 
     /// The original pen has already failed. Keep the original admission,
@@ -121,7 +124,9 @@ impl Paragraph<'_, '_> {
                 if view.chars().all(ellipsis::bidi_control) {
                     return Ok(None);
                 }
-                let plan = self.shape(candidate, view, direction, size, Some(trace))?;
+                let plan = self
+                    .shape(candidate, view, direction, size, Some(trace))?
+                    .without_analysis();
                 let units = PathUnits::new(&plan)?;
                 let pen = &plan.lines[0];
                 if pen.logical_advance_quanta <= basis.capacity {

@@ -486,11 +486,12 @@ fn needs_partition(map: &CurveMap, frame: &FrameContext<'_>) -> bool {
     map.gaps(frame).iter().any(|g| !g.is_empty()) || can_have_poles(map)
 }
 
-pub(super) fn select(
+pub(super) fn select<T>(
     resolved: &super::super::ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
     map: &CurveMap,
-) -> Result<Option<Run>> {
+    mut visit: impl FnMut(usize, Run) -> Result<ControlFlow<T>>,
+) -> Result<Option<T>> {
     let guide = resolved.guide;
     let tf = &resolved.transform;
     if !guide.visible_only && !needs_partition(map, frame) {
@@ -503,11 +504,12 @@ pub(super) fn select(
     };
     let mut ordinal = 0;
     let selected = visit_runs(resolved.geometry.path(), tf, frame, map, clip, |run| {
-        if ordinal == guide.part {
-            return Ok(ControlFlow::Break(run));
-        }
+        let part = ordinal;
         ordinal += 1;
-        Ok(ControlFlow::Continue(()))
+        if part < guide.part {
+            return Ok(ControlFlow::Continue(()));
+        }
+        visit(part, run)
     })?;
     if let Some(run) = selected {
         return Ok(Some(run));

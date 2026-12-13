@@ -360,7 +360,8 @@ pub(crate) struct ResolvedTextPayload {
     pub(crate) request: Option<crate::text::TextLayout>,
     pub(crate) clip_size: Option<(i64, i64)>,
     pub(crate) paint_region: Option<[u64; 4]>,
-    pub(crate) path: Option<std::sync::Arc<path::PathPlan>>,
+    /// Empty for ordinary text; otherwise one frame plan per selected line.
+    pub(crate) paths: std::sync::Arc<[path::PathPlan]>,
 }
 
 /// Selected text and pure fit metadata, without operational analysis or fonts.
@@ -376,7 +377,7 @@ pub(crate) struct FrozenText {
     pub(crate) selected_rotation: Option<crate::text::TextRotation>,
     pub(crate) clip_size: Option<(i64, i64)>,
     pub(crate) paint_region: Option<[u64; 4]>,
-    pub(crate) path: Option<std::sync::Arc<path::PathPlan>>,
+    pub(crate) paths: std::sync::Arc<[path::PathPlan]>,
 }
 
 impl std::ops::Deref for FrozenText {
@@ -501,7 +502,7 @@ impl ResolvedTextPlan {
             selected_rotation: self.selected_rotation,
             clip_size: self.clip_size,
             paint_region: self.paint_region,
-            path: self.path.clone(),
+            paths: self.paths.clone(),
         }
     }
 
@@ -651,13 +652,15 @@ impl ResolvedTextPlan {
                 request: appearance.layout.cloned(),
                 clip_size: None,
                 paint_region: None,
-                path: None,
+                paths: std::sync::Arc::default(),
             }),
             None,
         ))
     }
-    pub(crate) fn on_path(mut self, path: path::PathPlan) -> Self {
-        self.payload_mut().path = Some(std::sync::Arc::new(path));
+    pub(crate) fn on_paths(mut self, paths: impl Into<std::sync::Arc<[path::PathPlan]>>) -> Self {
+        let paths = paths.into();
+        debug_assert_eq!(self.lines.len(), paths.len());
+        self.payload_mut().paths = paths;
         self
     }
     pub(crate) fn clip_region(mut self, region: crate::layout::PixelRect) -> Self {
@@ -831,12 +834,11 @@ impl ResolvedTextPlan {
         Ok(result)
     }
 
-    pub(crate) fn reflow(&self, mut input: TextPlanInput<'_>) -> Result<Self, TextPlanError> {
+    pub(crate) fn reflow(&self, input: TextPlanInput<'_>) -> Result<Self, TextPlanError> {
         let analysis = self
             .1
             .as_ref()
             .ok_or(TextPlanError::Arithmetic("missing text analysis"))?;
-        let environment = &analysis.environment;
         let original = &analysis.original;
 
         if !canonical::same_bytes(input.source, &original.source)
@@ -858,67 +860,21 @@ impl ResolvedTextPlan {
                 retain_line(&mut lines, copy_line(whole, advance, ascent, descent)?)?;
                 continue;
             }
-            let wrapping = paragraph.wrapping(input.source, whole, input.font_size)?;
-            let boundaries = &wrapping.boundaries;
-            let bidi = paragraph
-                .bidi
-                .as_ref()
-                .ok_or(TextPlanError::Arithmetic("empty paragraph reflow"))?;
             let mut start = 0;
-            while start + 1 < boundaries.len() {
-                let (end, line) = select_line(
-                    &wrapping.prefixes,
+            loop {
+                let (next, line) = paragraph.select(
+                    analysis,
                     start,
                     input.maximum_width_quanta,
-                    (start == 0).then_some(paragraph.whole_width),
-                    TextSourceSpan::new(
-                        paragraph.span.start_byte as usize + boundaries[start],
-                        paragraph.span.start_byte as usize + boundaries[start + 1],
-                    )?,
-                    |end| {
-                        prepare_line(
-                            environment,
-                            input.source,
-                            paragraph.span,
-                            TextSourceSpan::new(
-                                paragraph.span.start_byte as usize + boundaries[start],
-                                paragraph.span.start_byte as usize + boundaries[end],
-                            )?,
-                            ending_grapheme_index(
-                                &paragraph.grapheme_ends,
-                                boundaries[end],
-                                paragraph.grapheme_start,
-                            )?,
-                            input.font_size,
-                            bidi,
-                            &paragraph.items,
-                            &paragraph.context,
-                        )
-                    },
+                    paragraph.whole_width,
+                    exact_line_width,
                 )?;
                 retain_line(&mut lines, line)?;
+                let Some(end) = next else { break };
                 start = end;
             }
         }
-        let mut candidates = Vec::new();
-        let provenance = &original.pair_provenance;
-
-        super::unicode16::reserve(&mut candidates, provenance.candidates.len())?;
-        candidates.extend_from_slice(&provenance.candidates);
-        input.provenance.pair_ordinal = provenance.pair_ordinal;
-        let stack = input.stack;
-        let mut plan = finalize_plan(
-            input,
-            stack,
-            PairProvenance {
-                pair_ordinal: provenance.pair_ordinal,
-                weight: provenance.weight,
-                candidates,
-            },
-            original.inline_coverage.clone(),
-            line_height,
-            lines,
-        )?;
+        let mut plan = analysis.finalize_reflow(input, line_height, lines)?;
         plan.1 = Some(std::sync::Arc::clone(analysis));
         Ok(plan)
     }
@@ -1056,7 +1012,90 @@ impl ResolvedTextPlan {
     }
 }
 
+impl TextAnalysis {
+    fn finalize_reflow(
+        &self,
+        mut input: TextPlanInput<'_>,
+        line_height: i64,
+        lines: Vec<BuiltLine>,
+    ) -> Result<ResolvedTextPlan, TextPlanError> {
+        let original = &self.original;
+        let mut candidates = Vec::new();
+        let provenance = &original.pair_provenance;
+
+        super::unicode16::reserve(&mut candidates, provenance.candidates.len())?;
+        candidates.extend_from_slice(&provenance.candidates);
+        input.provenance.pair_ordinal = provenance.pair_ordinal;
+        let stack = input.stack;
+        finalize_plan(
+            input,
+            stack,
+            PairProvenance {
+                pair_ordinal: provenance.pair_ordinal,
+                weight: provenance.weight,
+                candidates,
+            },
+            original.inline_coverage.clone(),
+            line_height,
+            lines,
+        )
+    }
+}
+
 impl AnalyzedParagraph {
+    // Both rectangular reflow and path continuation keep paragraph context.
+    // Only the assignment and the acceptance measure change between lines.
+    fn select(
+        &self,
+        analysis: &TextAnalysis,
+        start: usize,
+        capacity: i64,
+        failed_whole: i64,
+        width: fn(&BuiltLine) -> Result<i64, TextPlanError>,
+    ) -> Result<(Option<usize>, BuiltLine), TextPlanError> {
+        let original = &analysis.original;
+        let source = &original.source;
+        let size = original.style.font_size;
+        let wrapping = self.wrapping(source, self.whole(original).0, size)?;
+        let boundaries = &wrapping.boundaries;
+        let bidi = self
+            .bidi
+            .as_ref()
+            .ok_or(TextPlanError::Arithmetic("empty paragraph reflow"))?;
+        let span = |end: usize| {
+            TextSourceSpan::new(
+                self.span.start_byte as usize + boundaries[start],
+                self.span.start_byte as usize + boundaries[end],
+            )
+        };
+        let (end, line) = select_line(
+            &wrapping.prefixes,
+            start,
+            capacity,
+            (start == 0).then_some(failed_whole),
+            span(start + 1)?,
+            width,
+            |end| {
+                prepare_line(
+                    &analysis.environment,
+                    source,
+                    self.span,
+                    span(end)?,
+                    ending_grapheme_index(
+                        &self.grapheme_ends,
+                        boundaries[end],
+                        self.grapheme_start,
+                    )?,
+                    size,
+                    bidi,
+                    &self.items,
+                    &self.context,
+                )
+            },
+        )?;
+        Ok(((end + 1 < boundaries.len()).then_some(end), line))
+    }
+
     fn whole<'a>(
         &'a self,
         original: &'a ResolvedTextPayload,
@@ -1445,6 +1484,7 @@ fn measure_text(
                         seed.span.start_byte as usize + boundaries[start],
                         seed.span.start_byte as usize + boundaries[start + 1],
                     )?,
+                    exact_line_width,
                     |end| shape(start, end),
                 )?;
                 retain_line(&mut built_lines, selected)?;
@@ -1519,6 +1559,7 @@ fn select_line(
     maximum_width_quanta: i64,
     failed_paragraph_width: Option<i64>,
     first_span: TextSourceSpan,
+    measure: fn(&BuiltLine) -> Result<i64, TextPlanError>,
     mut shape: impl FnMut(usize) -> Result<BuiltLine, TextPlanError>,
 ) -> Result<(usize, BuiltLine), TextPlanError> {
     let last = prefixes.len() - 1;
@@ -1545,7 +1586,7 @@ fn select_line(
             (None, width)
         } else {
             let trial = shape(end)?;
-            let width = exact_line_width(&trial)?;
+            let width = measure(&trial)?;
             (Some(trial), width)
         };
         if width <= maximum_width_quanta {
@@ -1567,7 +1608,7 @@ fn select_line(
             break;
         }
         let trial = shape(end + 1)?;
-        if exact_line_width(&trial)? > maximum_width_quanta {
+        if measure(&trial)? > maximum_width_quanta {
             break;
         }
         selected = trial;
@@ -2962,7 +3003,7 @@ fn finalize_plan(
             request: None,
             clip_size: None,
             paint_region: None,
-            path: None,
+            paths: std::sync::Arc::default(),
         }),
         None,
     ))

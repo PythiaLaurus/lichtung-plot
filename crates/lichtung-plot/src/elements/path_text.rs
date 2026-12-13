@@ -98,6 +98,8 @@ pub struct PathTextGuide {
     pub at: Option<PathStation>,
     /// Zero-based continuous part in source order.
     pub part: usize,
+    /// Continue at legal soft breaks on successive parts in source order.
+    pub continue_parts: bool,
     /// Restrict the projected centerline to the panel before selecting a part.
     pub visible_only: bool,
     /// Travel from the original end.
@@ -130,7 +132,7 @@ pub struct PathText {
 }
 
 impl Element {
-    /// Place a single shaped line of clusters and inline boxes on a projected path.
+    /// Place shaped clusters and inline boxes on a projected path.
     /// The guide is measured in page CSS pixels, including on smooth portions
     /// of built-in primary scales. Axis breaks and invalid scale inputs
     /// split the guide. Selecting an unbounded part fails placement.
@@ -161,7 +163,8 @@ impl Element {
     /// cuts only its own passage. A unit centered beyond the end uses
     /// the one-sided tangent there, retaining its full advance and any
     /// ink reaching back inside.
-    /// Wrapping and visible overflow are unsupported.
+    /// For soft breaks on successive parts of an explicit guide, see
+    /// [`PathText::continue_parts`]. Visible overflow is unsupported.
     pub fn pathtext(carrier: impl Into<PathTextCarrier>, text: impl Into<Text>) -> PathText {
         PathText {
             guide: PathTextGuide {
@@ -313,6 +316,22 @@ impl PathText {
     /// Counting starts at zero and includes parts with unbounded ends.
     pub fn part(mut self, part: usize) -> Self {
         self.guide.part = part;
+        self
+    }
+
+    /// Continue one paragraph across successive continuous parts of an
+    /// explicit [`Path2D`], starting at [`Self::part`]. Disabled by default.
+    /// Use legal soft breaks and each part's available advance, including
+    /// whitespace. No part is skipped to make a word fit. Failure to place
+    /// all text is an error.
+    ///
+    /// Apply alignment, station, offset and upright separately per line.
+    /// [`Self::reverse`] reverses travel within each part, never part order.
+    /// Requires the preferred fixed size and complete text with Error
+    /// overflow. Mandatory breaks, line caps and separate wrapping
+    /// instructions are unsupported.
+    pub fn continue_parts(mut self, enabled: bool) -> Self {
+        self.guide.continue_parts = enabled;
         self
     }
 

@@ -1,7 +1,7 @@
 //! Logical native text and painted rules share a replacement range per line.
 //! Only a preserve-text publication requires a selectable mapping.
 use super::{
-    primitives::{CanonicalImage, CanonicalRule, CanonicalTextPayload},
+    primitives::{CanonicalImage, CanonicalRule, CanonicalTextPayload, Unit},
     CanonicalPlannedText, Error, EscapedAttribute, EscapedText, FontWeight, PlannedLineOutline,
     ReplacementKind, SvgPaint, SvgSerializer, SvgSink,
 };
@@ -18,8 +18,8 @@ pub(super) fn validate_selectable(outline: &PlannedLineOutline) -> Result<(), Er
         .text
         .0
         .text
-        .path
-        .as_ref()
+        .paths
+        .get(outline.line_index)
         .is_some_and(|p| p.split_join)
     {
         return Err(Error::Render("preserve_text cannot split a connected pathtext group across styled runs; use outlined SVG or PNG".into()));
@@ -41,7 +41,7 @@ pub(super) fn validate_selectable(outline: &PlannedLineOutline) -> Result<(), Er
     Ok(())
 }
 
-fn transform<S: SvgSink>(out: &mut S, text: &CanonicalTextPayload, unit: Option<usize>) {
+fn transform<S: SvgSink>(out: &mut S, text: &CanonicalTextPayload, unit: Option<Unit>) {
     if unit.is_some() {
         let [xx, yx, xy, yy, dx, dy] = text.transform(unit).as_coeffs();
         let _ = write!(out, " transform=\"matrix({xx} {yx} {xy} {yy} {dx} {dy})\"");
@@ -60,11 +60,12 @@ fn masks<S: SvgSink>(
     out: &mut S,
     text: &CanonicalTextPayload,
     identity: usize,
+    line: usize,
 ) -> Result<(), Error> {
-    if let Some(path) = &text.text.path {
+    if let Some(path) = text.text.paths.get(line) {
         for i in 0..path.unit_clips.len() {
             crate::operation::check()?;
-            if let Some(mask) = text.unit_clip(Some(i)).filter(|p| !p.is_empty()) {
+            if let Some(mask) = text.unit_clip(Some((line, i))).filter(|p| !p.is_empty()) {
                 let _ = writeln!(
                     out,
                     r#"<clipPath id="__lichtung_port_{identity}_{i}"><path d="{}"/></clipPath>"#,
@@ -80,10 +81,10 @@ pub(super) fn begin_unit<S: SvgSink>(
     out: &mut S,
     text: &CanonicalTextPayload,
     identity: usize,
-    unit: Option<usize>,
+    unit: Option<Unit>,
 ) -> bool {
-    let Some(i) = unit else { return false };
-    let Some(Some(mask)) = text.text.path.as_ref().and_then(|p| p.unit_clips.get(i)) else {
+    let Some((line, i)) = unit else { return false };
+    let Some(Some(mask)) = text.text.paths[line].unit_clips.get(i) else {
         return false;
     };
     if mask.0.is_empty() {
@@ -187,7 +188,7 @@ impl<S: SvgSink> SvgSerializer<S> {
             let identity = self.replacement_count;
             let policy = super::ReplayPolicy::new(false);
             let preserve = self.buf();
-            masks(preserve, &text.0, identity)?;
+            masks(preserve, &text.0, identity, line_index)?;
             let start = preserve.len();
             // The range must also exist for a rule-only line or an assembly
             // whose individual parts have no selectable text.

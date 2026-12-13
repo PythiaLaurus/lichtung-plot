@@ -1329,11 +1329,19 @@ pub(crate) fn compute_clipped_ink_bounds(
                     continue;
                 };
                 // A clip's enclosing box can include a hole or a glyph counter.
-                // Use the same frozen fills as text_metrics when available.
+                // For independent path lines also union the actual page ink,
+                // before outward rounding of individual collision boxes.
                 let mut clipped = || {
-                    let path = placed.plan.path.as_ref()?;
-                    if paths.is_empty() && path.clip.is_none() && path.unit_clips.is_empty() {
-                        return None;
+                    match placed.plan.paths.as_ref() {
+                        [] => return None,
+                        [path]
+                            if paths.is_empty()
+                                && path.clip.is_none()
+                                && path.unit_clips.is_empty() =>
+                        {
+                            return None
+                        }
+                        _ => {}
                     }
                     // Embedded fragments have no live capture. Use their own
                     // fonts and the translated command, just as for replay.

@@ -552,7 +552,7 @@ impl TravelWindow<'_> {
             if full_turn {
                 self.holes.push((0., self.part.length()));
             } else {
-                let metrics = &placed.plan.path.as_ref().expect("placed pathtext").metrics;
+                let metrics = &placed.plan.paths[0].metrics;
                 reserve(self.holes, self.part, self.offset, metrics, guide)?;
             }
         }

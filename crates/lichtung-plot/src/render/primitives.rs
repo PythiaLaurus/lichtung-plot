@@ -18,7 +18,7 @@ use crate::{
 use std::sync::Arc;
 
 mod text;
-pub(crate) use text::{CanonicalImage, CanonicalRule, CanonicalTextLine, RuleGeometry};
+pub(crate) use text::{CanonicalImage, CanonicalRule, CanonicalTextLine, RuleGeometry, Unit};
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum TextClip {
@@ -111,7 +111,7 @@ impl CanonicalPlannedText {
             stage.as_deref_mut(),
             "prepared text lines",
         )?;
-        for line in &plan.lines {
+        for (index, line) in plan.lines.iter().enumerate() {
             let x = left
                 .checked_add(line.translation_x_quanta)
                 .ok_or_else(overflow)?;
@@ -127,7 +127,10 @@ impl CanonicalPlannedText {
             lines.push(CanonicalTextLine::new(
                 line,
                 &plan.style,
-                plan.path.as_deref().filter(|p| p.individual()),
+                plan.paths
+                    .get(index)
+                    .filter(|p| plan.paths.len() > 1 || p.individual())
+                    .map(|p| (index, p)),
                 x,
                 baseline,
                 height,
@@ -147,7 +150,7 @@ impl CanonicalPlannedText {
             })
             .transpose()?;
         let center = canonical.position.inverted(height)?;
-        let clip = if let Some(travel) = plan.path.as_ref().and_then(|p| p.clip.as_ref()) {
+        let clip = if let Some(travel) = plan.paths.first().and_then(|p| p.clip.as_ref()) {
             debug_assert!(clip.is_none(), "path placement owns the local clip");
             let pivot = center.value();
             Some(TextClip::Travel(
@@ -162,7 +165,7 @@ impl CanonicalPlannedText {
                     plan.inline_coverage.as_ref().and_then(|c| c.original())
                 {
                     Some(original.reading()?)
-                } else if plan.path.is_some() {
+                } else if !plan.paths.is_empty() {
                     Some(crate::text::value::Reading {
                         text: crate::data::source::copy_source_string(plan.original_source())?,
                         missing: false,

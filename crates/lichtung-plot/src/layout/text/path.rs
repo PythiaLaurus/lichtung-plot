@@ -143,6 +143,10 @@ impl PathUnits {
         let [line] = text.lines.as_slice() else {
             return Err(Error::Render("pathtext requires a single line".into()));
         };
+        Self::for_line(line, text.style.font_size)
+    }
+
+    pub(crate) fn for_line(line: &super::TextLinePlan, size: f64) -> Result<Self> {
         let mut plan = Self::default();
         reserve_source(&mut plan.runs, line.runs.len())?;
         reserve_source(&mut plan.objects, line.objects.len())?;
@@ -173,11 +177,7 @@ impl PathUnits {
                 // Accumulate exact advances before rounding each absolute
                 // boundary. Neither offsets nor ink bearings advance the pen.
                 let design = cluster.iter().map(|g| i64::from(g.design_x_advance)).sum();
-                let advance = scale_design(
-                    design,
-                    run.scale(text.style.font_size.into()),
-                    run.units_per_em,
-                )?;
+                let advance = scale_design(design, run.scale(size.into()), run.units_per_em)?;
                 pen = pen.add(&advance, "pathtext cluster advance")?;
                 let x = pen.nearest_even_i64("pathtext cluster end")?;
                 if join {
@@ -248,12 +248,35 @@ impl PathPlan {
     pub(crate) fn individual(&self) -> bool {
         !self.rigid || !self.decorations.is_empty() || !self.unit_clips.is_empty()
     }
+}
 
+pub(crate) fn needs_path_ink(paths: &[PathPlan]) -> bool {
+    paths.len() > 1
+        || paths
+            .first()
+            .is_some_and(|p| p.individual() || p.clip.is_some())
+}
+
+pub(crate) fn visit_ink(
+    paths: &[PathPlan],
+    text: &ResolvedTextContent,
+    clip: Option<crate::layout::Rect>,
+    mut visit: impl FnMut(kurbo::Rect) -> Result<()>,
+) -> Result<()> {
+    for (path, line) in paths.iter().zip(&text.lines) {
+        crate::operation::check()?;
+        path.visit_ink(line, text.style.paint, clip, &mut visit)?;
+    }
+    Ok(())
+}
+
+impl PathPlan {
     /// Top-down paint boxes relative to the command pivot. Clip continuous
     /// fills before taking their bounds: the entire clip may lie in a hole.
-    pub(crate) fn visit_ink(
+    fn visit_ink(
         &self,
-        text: &ResolvedTextContent,
+        line: &super::TextLinePlan,
+        paint: crate::Color,
         clip: Option<crate::layout::Rect>,
         mut visit: impl FnMut(kurbo::Rect) -> Result<()>,
     ) -> Result<()> {
@@ -293,57 +316,52 @@ impl PathPlan {
             }
             visit(bounds)?;
         }
-        let line = &text.lines[0];
         let travel = self
             .clip
             .as_ref()
             .map(|clip| clip.pen_range(self.metrics.units[0].transform()));
         // An unsplit line retains rectangular prose rules in the run.
-        line.visit_ink(
-            text.style.paint,
-            self.individual().then_some(self),
-            |id, ink| {
-                let mut rect = ink.rect();
-                if let Some((start, end)) = travel {
-                    rect.x0 = rect.x0.max(start);
-                    rect.x1 = rect.x1.min(end);
-                    if rect.x0 >= rect.x1 {
-                        return Ok(());
-                    }
-                }
-                let frame = self.metrics.units[id].transform();
-                let Some(Some(mask)) = self.unit_clips.get(id) else {
-                    return visit(frame.transform_rect_bbox(rect));
-                };
-                if mask.0.is_empty() {
+        line.visit_ink(paint, self.individual().then_some(self), |id, ink| {
+            let mut rect = ink.rect();
+            if let Some((start, end)) = travel {
+                rect.x0 = rect.x0.max(start);
+                rect.x1 = rect.x1.min(end);
+                if rect.x0 >= rect.x1 {
                     return Ok(());
                 }
-                // A tilted port can miss the support even when the two
-                // enclosing boxes overlap. Clip before taking page extrema.
-                let mask = geometry::ClipPath {
-                    path: mask.0.clone(),
-                    rule: crate::style::FillRule::NonZero,
-                };
-                let region = match clip {
-                    Some(region) => region,
-                    None => mask.bounds()?,
-                };
-                match geometry::masked_rectangle(
-                    crate::layout::Rect::new(rect.x0, rect.y0, rect.width(), rect.height())?,
-                    frame,
-                    region,
-                    &[mask],
-                )? {
-                    InkExtent::Bounds(b) => visit(kurbo::Rect::from_origin_size(
-                        (b.left(), b.top()),
-                        (b.width(), b.height()),
-                    )),
-                    InkExtent::Empty => Ok(()),
-                    InkExtent::Unknown => Err(Error::Render(
-                        "cannot establish pathtext unit support at clip port".into(),
-                    )),
-                }
-            },
-        )
+            }
+            let frame = self.metrics.units[id].transform();
+            let Some(Some(mask)) = self.unit_clips.get(id) else {
+                return visit(frame.transform_rect_bbox(rect));
+            };
+            if mask.0.is_empty() {
+                return Ok(());
+            }
+            // A tilted port can miss the support even when the two
+            // enclosing boxes overlap. Clip before taking page extrema.
+            let mask = geometry::ClipPath {
+                path: mask.0.clone(),
+                rule: crate::style::FillRule::NonZero,
+            };
+            let region = match clip {
+                Some(region) => region,
+                None => mask.bounds()?,
+            };
+            match geometry::masked_rectangle(
+                crate::layout::Rect::new(rect.x0, rect.y0, rect.width(), rect.height())?,
+                frame,
+                region,
+                &[mask],
+            )? {
+                InkExtent::Bounds(b) => visit(kurbo::Rect::from_origin_size(
+                    (b.left(), b.top()),
+                    (b.width(), b.height()),
+                )),
+                InkExtent::Empty => Ok(()),
+                InkExtent::Unknown => Err(Error::Render(
+                    "cannot establish pathtext unit support at clip port".into(),
+                )),
+            }
+        })
     }
 }

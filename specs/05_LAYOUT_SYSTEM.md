@@ -690,7 +690,7 @@ Full and style recipe export of a path label is unsupported.
 
 Select the zero-based continuous `part` (default 0) in declaration order
 before reversing. Without splitting this is the original contour index.
-`MoveTo` starts a new contour; a label never bridges parts. Project the
+`MoveTo` starts a new contour; a line never bridges parts. Project the
 source line, quadratic/cubic Bézier or directed circular arc, including
 arc connectors and closing lines. An affine line or Bézier keeps its
 native representation. A similarity keeps the exact circle; unequal
@@ -946,7 +946,30 @@ selected parallel `Q` after cuts, reversal and offset for both the assignment
 and final samples. `upright(true)` turns a leftward
 reading direction around the same middle station without changing `Q`.
 
-Use one naturally laid-out line. Traverse the selected visual bidi runs
+By default use one naturally laid-out line on the selected part, even
+when more parts are available. `PathText::continue_parts(true)` sets
+`PathTextGuide.continue_parts` (default `false`) for a single explicit
+`Path2D`. Start at `part(k)` and consume successive continuous parts in
+declaration order, one nonempty shaped line per used part. Retain both
+the run ordinal and the original contour index. Stop when the paragraph
+ends. Never charge distance across a discontinuity, skip a short part,
+or repeat the last part. Reverse changes travel within each part only.
+Reapply offset, alignment, station and upright independently to each line.
+
+Continuation requires one paragraph at its preferred fixed size with
+complete text and Error overflow. Reject references (including repetition
+and stroke gaps), mandatory breaks, other fit or overflow policies, line
+caps, fit priority and separate block wrapping instructions. Use the
+shared paragraph analysis and legal grapheme-aligned break opportunities.
+Use the same prefix proposal, contextual trial, retreat and extension
+rules as rectangular reflow, but test each trial's **rounded logical
+advance** against that part's available travel rounded down to quanta.
+Include leading and trailing whitespace and any selected soft hyphen;
+ignore ink overhangs. Keep the paragraph bidi levels, line-specific visual
+order, original source spans and inline styles. Fail the whole label if
+the first legal span cannot fit or the parts end before the source does.
+
+For each line traverse the selected visual bidi runs
 and inline boxes in pen order. Retain glyph clusters (including ligatures
 and combining marks), connected shaping groups and indivisible objects
 such as a fraction, paired scripts or `FormulaBox`. A paint change need
@@ -955,8 +978,9 @@ box widths, including kerning and whitespace, rounding the cumulative
 boundaries to CSS quanta. Ink bearings and local shifts do not advance the
 pen.
 
-Without `TextFit`, keep the preferred size. For local `TextFit`, try
-the preferred size clamped to the permitted interval first. On a spatial
+For single-part placement without `TextFit`, keep the preferred size.
+For local `TextFit`, try the preferred size clamped to the permitted
+interval first. On a spatial
 miss use the common measured size program down to the inclusive floor.
 Compare the complete rounded pen, including leading and trailing spaces,
 to the available travel without rounding the assignment up. Reshape with
@@ -1085,9 +1109,12 @@ the entire piece. On parametric projections, use cubic Hermite edges of
 component's error by `h⁴ sup |E''''| / 384`, testing the combined norm.
 Fail after 24 subdivision levels if the bound cannot be established.
 
-`TextMetrics::path()` returns `text::PathTextMetrics` for a placed path
-label: part, length, closure, unwrapped interval, actual page samples of
-`Q` (start, middle, end), middle travel tangent and reading flip. Samples
+`TextLineMetrics::path()` returns `text::PathTextMetrics` for a placed path
+line. `TextMetrics::path()` is a shorthand only for exactly one line;
+otherwise it returns `None`. Lines follow source part order regardless
+of their page positions. Each reports part, length, closure, unwrapped
+interval, actual page samples of `Q` (start, middle, end), middle travel
+tangent and reading flip. Samples
 do not define a polyline. `units()` gives `text::PathTextUnit` values in
 visual pen order: advance, increasing travel interval, reading tangent and
 actual rigid `page_baseline()` segment. `TextLineMetrics::page_baseline()`

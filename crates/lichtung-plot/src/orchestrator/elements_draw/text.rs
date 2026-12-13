@@ -220,7 +220,14 @@ pub(super) fn emit(
         return super::path_text::emit(
             el, guide, layer, scales, transform, frame, request, scope, record,
         )
-        .map_err(|e| e.with_prefix(&format!("pathtext {:?} part {}", text.as_str(), guide.part)));
+        .map_err(|e| {
+            let start = if guide.continue_parts { "from " } else { "" };
+            e.with_prefix(&format!(
+                "pathtext {:?} {start}part {}",
+                text.as_str(),
+                guide.part
+            ))
+        });
     }
     let members = scales.map(|s| &s.lines.members);
     if !is_text_template(text) {

@@ -461,6 +461,11 @@ fn bind(
     guide: &mut PathTextGuide,
     text: &crate::Text,
 ) -> Result<()> {
+    if guide.continue_parts && !matches!(guide.carrier, PathTextCarrier::Path(_)) {
+        return Err(Error::Data(
+            "pathtext continue_parts requires an explicit Path2D".into(),
+        ));
+    }
     if guide.repeat_groups && !matches!(guide.carrier, PathTextCarrier::Element(_)) {
         return Err(repeat_error());
     }

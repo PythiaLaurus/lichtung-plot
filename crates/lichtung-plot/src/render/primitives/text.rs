@@ -8,6 +8,9 @@ use crate::layout::text::{
 };
 use kurbo::{Affine, BezPath, Point, Shape};
 
+/// (selected line, visual pen unit within that line).
+pub(crate) type Unit = (usize, usize);
+
 #[derive(Debug, PartialEq)]
 pub(crate) struct CanonicalTextRun {
     pub(crate) origin: Option<CanonicalPoint>,
@@ -17,7 +20,7 @@ pub(crate) struct CanonicalTextRun {
     source: Source,
     first: usize,
     pub(crate) span: crate::layout::text::TextSourceSpan,
-    pub(crate) unit: Option<usize>,
+    pub(crate) unit: Option<Unit>,
 }
 
 #[derive(Debug, PartialEq, Copy, Clone)]
@@ -71,16 +74,19 @@ pub(crate) struct CanonicalRule {
 pub(crate) enum RuleGeometry {
     Rectangle {
         bounds: CanonicalBox,
-        unit: Option<usize>,
+        unit: Option<Unit>,
     },
-    Decoration(usize),
+    Decoration {
+        line: usize,
+        index: usize,
+    },
 }
 
 impl CanonicalRule {
-    pub(crate) fn unit(&self) -> Option<usize> {
+    pub(crate) fn unit(&self) -> Option<Unit> {
         match self.geometry {
             RuleGeometry::Rectangle { unit, .. } => unit,
-            RuleGeometry::Decoration(_) => None,
+            RuleGeometry::Decoration { .. } => None,
         }
     }
 
@@ -94,8 +100,8 @@ impl CanonicalRule {
                 );
                 text.transform(unit) * rect.to_path(0.)
             }
-            RuleGeometry::Decoration(index) => {
-                let plan = text.text.path.as_ref().expect("frozen path decoration");
+            RuleGeometry::Decoration { line, index } => {
+                let plan = &text.text.paths[line];
                 let center = text.center.value();
                 Affine::translate((center.x, center.y)) * &plan.decorations[index].path
             }
@@ -105,7 +111,7 @@ impl CanonicalRule {
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct CanonicalImage {
-    pub(crate) unit: Option<usize>,
+    pub(crate) unit: Option<Unit>,
     pub(crate) before_run: usize,
     pub(crate) viewport: CanonicalBox,
     pub(crate) support: Option<CanonicalBox>,
@@ -132,7 +138,7 @@ impl CanonicalTextLine {
     pub(super) fn new(
         line: &TextLinePlan,
         style: &ResolvedTextStyle,
-        path: Option<&crate::layout::text::path::PathPlan>,
+        path: Option<(usize, &crate::layout::text::path::PathPlan)>,
         x: i64,
         baseline: i64,
         height: f64,
@@ -143,7 +149,9 @@ impl CanonicalTextLine {
             y: Coord::from_quanta(baseline),
         }
         .inverted(height)?;
-        let prose_count = path.map_or(line.runs.len(), |p| p.runs.iter().map(Vec::len).sum());
+        let prose_count = path
+            .filter(|(_, p)| p.individual())
+            .map_or(line.runs.len(), |(_, p)| p.runs.iter().map(Vec::len).sum());
         let count = line.objects.iter().try_fold(prose_count, |count, obj| {
             count.checked_add(obj.runs.len()).ok_or_else(overflow)
         })?;
@@ -196,18 +204,18 @@ impl CanonicalTextLine {
         &mut self,
         line: &TextLinePlan,
         style: &ResolvedTextStyle,
-        path: Option<&crate::layout::text::path::PathPlan>,
+        path: Option<(usize, &crate::layout::text::path::PathPlan)>,
         mut stage: Option<&mut FinalStage<'_>>,
     ) -> Result<(), Error> {
         let mut decorations = path
             .into_iter()
-            .flat_map(|p| &p.decorations)
+            .flat_map(|(_, p)| &p.decorations)
             .enumerate()
             .peekable();
         let mut objects = line.objects.iter().enumerate().peekable();
         for i in 0..=line.runs.len() {
             while let Some((index, object)) = objects.next_if(|(_, obj)| obj.before_run == i) {
-                let unit = path.map(|p| p.objects[index]);
+                let unit = path.map(|(line, p)| (line, p.objects[index]));
                 for image in &object.images {
                     self.images.push(CanonicalImage {
                         unit,
@@ -236,12 +244,12 @@ impl CanonicalTextLine {
                 }
             }
             if let Some(run) = line.runs.get(i) {
-                if let Some(path) = path {
+                if let Some((ordinal, path)) = path.filter(|(_, p)| p.individual()) {
                     for piece in &path.runs[i] {
                         self.run(
                             run,
                             Source::Prose(i),
-                            Some(piece.unit),
+                            Some((ordinal, piece.unit)),
                             Some(piece),
                             style,
                             stage.as_deref_mut(),
@@ -252,7 +260,10 @@ impl CanonicalTextLine {
                     {
                         self.rules.push(CanonicalRule {
                             before_run: self.runs.len(),
-                            geometry: RuleGeometry::Decoration(index),
+                            geometry: RuleGeometry::Decoration {
+                                line: ordinal,
+                                index,
+                            },
                             paint: band.paint,
                         });
                     }
@@ -260,7 +271,8 @@ impl CanonicalTextLine {
                     self.run(
                         run,
                         Source::Prose(i),
-                        None,
+                        // An unsplit straight line needs only its first frame.
+                        path.map(|(ordinal, _)| (ordinal, 0)),
                         None,
                         style,
                         stage.as_deref_mut(),
@@ -282,7 +294,7 @@ impl CanonicalTextLine {
         &mut self,
         bounds: TextInkBounds,
         paint: Color,
-        unit: Option<usize>,
+        unit: Option<Unit>,
     ) -> Result<(), Error> {
         crate::operation::check()?;
         self.rules.push(CanonicalRule {
@@ -311,7 +323,7 @@ impl CanonicalTextLine {
         &mut self,
         run: &ShapedTextRun,
         source: Source,
-        unit: Option<usize>,
+        unit: Option<Unit>,
         piece: Option<&crate::layout::text::path::Piece>,
         style: &ResolvedTextStyle,
         stage: Option<&mut FinalStage<'_>>,
@@ -367,17 +379,18 @@ impl CanonicalTextLine {
 }
 
 impl super::CanonicalTextPayload {
-    pub(crate) fn unit_clip(&self, unit: Option<usize>) -> Option<BezPath> {
-        let mask = self.text.path.as_ref()?.unit_clips.get(unit?)?.as_ref()?;
+    pub(crate) fn unit_clip(&self, unit: Option<Unit>) -> Option<BezPath> {
+        let (line, index) = unit?;
+        let mask = self.text.paths[line].unit_clips.get(index)?.as_ref()?;
         let pivot = self.center.value();
         Some(Affine::translate((pivot.x, pivot.y)) * &mask.0)
     }
 
-    pub(crate) fn transform(&self, unit: Option<usize>) -> Affine {
-        if let Some(index) = unit {
-            let pen = self.lines[0].origin.value();
+    pub(crate) fn transform(&self, unit: Option<Unit>) -> Affine {
+        if let Some((line, index)) = unit {
+            let pen = self.lines[line].origin.value();
             let pivot = self.center.value();
-            let path = self.text.path.as_ref().expect("placed path unit");
+            let path = &self.text.paths[line];
             return Affine::translate((pivot.x, pivot.y))
                 * path.metrics.units[index].transform()
                 * Affine::translate((-pen.x, -pen.y));
@@ -397,7 +410,7 @@ impl super::CanonicalTextPayload {
 
     pub(crate) fn glyph_transform(
         &self,
-        unit: Option<usize>,
+        unit: Option<Unit>,
         origin: CanonicalPoint,
         scale: f64,
     ) -> Affine {
@@ -409,7 +422,7 @@ impl super::CanonicalTextPayload {
     /// Read the same retained face and page transform used for native outlines.
     pub(crate) fn glyph_path(
         &self,
-        unit: Option<usize>,
+        unit: Option<Unit>,
         fonts: &crate::font::canonical::FrozenFontRegistry,
         glyph: &crate::layout::text::PlannedGlyph,
         origin: CanonicalPoint,

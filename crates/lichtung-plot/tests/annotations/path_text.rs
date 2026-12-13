@@ -1,5 +1,6 @@
-//! A path label consumes an already selected advance on a single CSS contour.
+//! Path labels consume selected advances on continuous CSS parts.
 mod fit;
+mod flow;
 mod ink;
 mod line;
 mod ports;
@@ -201,6 +202,20 @@ fn svg_transform(token: roxmltree::Node<'_, '_>) -> kurbo::Affine {
     )
 }
 
+// The same shaped pen can occupy different travel or have no guide at all.
+fn assert_same_line_geometry(
+    actual: &lichtung_plot::TextMetrics,
+    expected: &lichtung_plot::TextMetrics,
+) {
+    let ([a], [b]) = (actual.lines(), expected.lines()) else {
+        panic!("expected two single-line placements");
+    };
+    assert_eq!(a.logical_bounds(), b.logical_bounds());
+    assert_eq!(a.ink_bounds(), b.ink_bounds());
+    assert_eq!(a.baseline().to_bits(), b.baseline().to_bits());
+    assert_eq!(a.page_baseline(), b.page_baseline());
+}
+
 #[test]
 fn straight_path_matches_the_same_ordinary_shaped_line() -> Result<()> {
     use lichtung_plot::{
@@ -238,7 +253,9 @@ fn straight_path_matches_the_same_ordinary_shaped_line() -> Result<()> {
     let plot = drawing.add(path)?;
     let on_path = plot.render()?;
     let m = on_path.text_metrics(plot.element_ref(ElementQuery::root())?)?;
-    assert_eq!(m.lines(), expected.lines());
+    assert_same_line_geometry(&m, &expected);
+    assert!(expected.lines()[0].path().is_none());
+    assert_eq!(m.lines()[0].path().unwrap(), m.path().unwrap());
     assert_eq!(m.page_ink_bounds(), expected.page_ink_bounds());
     assert_eq!(
         on_path.encode(Format::png())?,

@@ -499,7 +499,11 @@ fn oblique_ports_cut_the_original_shifted_glyph_and_rule() -> Result<()> {
     let reference = short.element_ref("ring")?;
     let m = frame.output().text_metrics(&reference)?;
     let original = full.output().text_metrics(long.element_ref("ring")?)?;
-    assert_eq!(m.lines(), original.lines());
+    assert_same_line_geometry(&m, &original);
+    assert_ne!(
+        m.lines()[0].path().unwrap().interval(),
+        original.lines()[0].path().unwrap().interval()
+    );
     let edges = |b: Rect| [b.left(), b.top(), b.width(), b.height()];
     for (a, b) in edges(m.page_ink_bounds().unwrap())
         .into_iter()

@@ -322,7 +322,7 @@ impl PyTextMetrics {
             self.native
                 .lines()
                 .iter()
-                .copied()
+                .cloned()
                 .map(|native| PyTextLineMetrics { native }),
         )
     }

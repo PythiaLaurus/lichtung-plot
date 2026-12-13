@@ -23,7 +23,6 @@ impl TextMetrics {
     ) -> Result<Self> {
         let text = &command.0;
         let mut metrics = Self::from_content(&text.text)?;
-        metrics.path = path_metrics(command, offset);
         let viewport = scene.viewport()?;
         let mut clip = Some(viewport);
         let fonts = command
@@ -35,14 +34,8 @@ impl TextMetrics {
             clip = travel_clip(command, clip, &mut paths)?;
         }
         let ink = PageInk::measure(command, fonts.as_deref(), clip, &mut paths, false)?;
-        for (local, placed) in metrics.lines.iter_mut().zip(&text.lines) {
-            place_logical(
-                local,
-                &mut metrics.page_logical,
-                text,
-                placed.origin.value(),
-                offset,
-            )?;
+        for (index, local) in metrics.lines.iter_mut().enumerate() {
+            place_logical(local, &mut metrics.page_logical, text, index, offset)?;
         }
         let shift = |r: Rect| {
             Rect::new(
@@ -180,10 +173,19 @@ fn place_logical(
     local: &mut super::TextLineMetrics,
     page: &mut Option<Rect>,
     text: &crate::render::primitives::CanonicalTextPayload,
-    origin: crate::render::backend::Point2D,
+    index: usize,
     offset: (f64, f64),
 ) -> Result<()> {
-    let rotation = text.transform(None);
+    let origin = text.lines[index].origin.value();
+    let path = text.text.paths.get(index);
+    if let Some(path) = path {
+        let center = text.center.value();
+        local.path = Some(Box::new(
+            path.metrics
+                .clone()
+                .translated(center.x + offset.0, center.y + offset.1),
+        ));
+    }
     let logical = |x, width| {
         Rect::new(
             origin.x + x,
@@ -192,12 +194,13 @@ fn place_logical(
             local.logical.height(),
         )
     };
-    if let Some(path) = text.text.path.as_ref().filter(|p| !p.rigid) {
+    if let Some(path) = path.filter(|p| !p.rigid) {
         for (i, unit) in path.metrics.units.iter().enumerate() {
             let rect = logical(unit.pen.0, unit.advance())?;
-            include(page, project(rect, text.transform(Some(i)))?);
+            include(page, project(rect, text.transform(Some((index, i))))?);
         }
     } else {
+        let rotation = text.transform((text.text.paths.len() > 1).then_some((index, 0)));
         include(page, project(logical(0., local.advance())?, rotation)?);
         local.page_baseline = Some([0., local.advance()].map(|dx| {
             let p = rotation * Point::new(origin.x + dx, origin.y);
@@ -205,19 +208,6 @@ fn place_logical(
         }));
     }
     Ok(())
-}
-
-fn path_metrics(
-    command: &CanonicalPlannedText,
-    offset: (f64, f64),
-) -> Option<crate::text::PathTextMetrics> {
-    let path = command.0.text.path.as_deref()?;
-    let center = command.0.center.value();
-    Some(
-        path.metrics
-            .clone()
-            .translated(center.x + offset.0, center.y + offset.1),
-    )
 }
 
 fn project(rect: Rect, rotation: Affine) -> Result<Rect> {
@@ -260,13 +250,8 @@ impl PageInk<'_> {
                         },
                     )?;
                 }
-                RuleGeometry::Decoration(i) => {
-                    let band = &text
-                        .text
-                        .path
-                        .as_ref()
-                        .expect("path decoration")
-                        .decorations[i];
+                RuleGeometry::Decoration { line, index } => {
+                    let band = &text.text.paths[line].decorations[index];
                     if let Some(b) = band.extensions {
                         let pivot = text.center.value();
                         include(

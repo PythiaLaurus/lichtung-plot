@@ -15,15 +15,21 @@ use crate::theme::TextTheme;
 use crate::{Error, Result, Text, Theme};
 
 /// One selected line, in the same local CSS coordinates as [`TextMetrics`].
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TextLineMetrics {
     logical: Rect,
     ink: Option<Rect>,
     baseline: f64,
     page_baseline: Option<[(f64, f64); 2]>,
+    path: Option<Box<PathTextMetrics>>,
 }
 
 impl TextLineMetrics {
+    /// Independent guide stations and page frames for this placed path line.
+    pub fn path(&self) -> Option<&PathTextMetrics> {
+        self.path.as_deref()
+    }
+
     /// Horizontal pen advance including whitespace, independent of ink overhangs.
     pub const fn advance(&self) -> f64 {
         self.logical.width()
@@ -93,7 +99,7 @@ impl PathTextUnit {
     }
 }
 
-/// Frozen position of one label on its directed offset baseline.
+/// Frozen position of one line on its directed offset baseline.
 /// Stations increase in the chosen travel direction even when upright
 /// reading flips the text. All distances are CSS pixels.
 #[derive(Clone, Debug, PartialEq)]
@@ -200,16 +206,18 @@ pub struct TextMetrics {
     page_logical: Option<Rect>,
     page_ink: Option<Rect>,
     visible: Option<Rect>,
-    path: Option<PathTextMetrics>,
 }
 
 impl TextMetrics {
-    /// Path stations and page geometry for a placed path label only.
-    pub const fn path(&self) -> Option<&PathTextMetrics> {
-        self.path.as_ref()
+    /// Shorthand for [`TextLineMetrics::path`] when exactly one line is placed.
+    pub fn path(&self) -> Option<&PathTextMetrics> {
+        let [line] = self.lines.as_slice() else {
+            return None;
+        };
+        line.path()
     }
 
-    /// Selected lines in top-to-bottom order.
+    /// Selected lines in local block order (source part order for path text).
     pub fn lines(&self) -> &[TextLineMetrics] {
         &self.lines
     }
@@ -275,7 +283,6 @@ impl TextMetrics {
             page_logical: None,
             page_ink: None,
             visible: None,
-            path: None,
         })
     }
 
@@ -329,6 +336,7 @@ impl TextMetrics {
                 ink: line_ink,
                 baseline: px(y),
                 page_baseline: None,
+                path: None,
             });
         }
         Ok(Self {
@@ -340,7 +348,6 @@ impl TextMetrics {
             page_logical: None,
             page_ink: None,
             visible: None,
-            path: None,
         })
     }
 }
