@@ -504,9 +504,10 @@ fn finish(
         });
     }
     if let Some(color) = continuous {
+        let (field, title) = color.mapping()?;
         retained.push(PreparedGuideSection {
-            identity: GuideSectionIdentity::ContinuousColor(color.field.clone()),
-            display_title: Some(Arc::clone(&color.title)),
+            identity: GuideSectionIdentity::ContinuousColor(field.clone()),
+            display_title: Some(Arc::clone(title)),
             body: GuideSectionBody::ContinuousColor(color),
         });
     }

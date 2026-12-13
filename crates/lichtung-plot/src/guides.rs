@@ -5,7 +5,9 @@ pub use crate::text::roles::GuideTextRole;
 
 use std::sync::Arc;
 
-use crate::{Color, Error, Result, Text};
+use crate::coordinates::Orientation;
+use crate::scales::ContinuousColorScale;
+use crate::{Color, Error, NumericFormat, Result, Text};
 
 /// A literal key in an authored legend, independent of scientific mappings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,15 +40,32 @@ impl LegendEntry {
     }
 }
 
-/// An independent group of keys for a [`Canvas`](crate::Canvas) panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LegendBody {
+    Entries(Arc<[LegendEntry]>),
+    Colorbar(Arc<ContinuousColorScale>),
+}
+
+/// An independent group of keys or a colorbar for a [`Canvas`](crate::Canvas) panel.
 /// Entry indices follow declaration order, even for identical labels or paints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegendGroup {
-    pub(crate) entries: Arc<[LegendEntry]>,
+    pub(crate) body: LegendBody,
+    pub(crate) orientation: Orientation,
+    pub(crate) format: Option<Arc<NumericFormat>>,
     pub(crate) title: Option<Arc<Text>>,
 }
 
 impl LegendGroup {
+    fn new(body: LegendBody) -> Self {
+        Self {
+            body,
+            title: None,
+            orientation: Orientation::Vertical,
+            format: None,
+        }
+    }
+
     /// Declare a nonempty sequence of keys, initially without a title.
     pub fn entries(entries: impl IntoIterator<Item = LegendEntry>) -> Result<Self> {
         let entries = crate::data::source::collect_source(entries.into_iter().map(|entry| {
@@ -58,10 +77,65 @@ impl LegendGroup {
                 "LegendGroup requires at least one entry".into(),
             ));
         }
-        Ok(Self {
-            entries: entries.into(),
-            title: None,
-        })
+        Ok(Self::new(LegendBody::Entries(entries.into())))
+    }
+
+    /// Explain a continuous scale in its own panel, vertically by default.
+    /// An automatic scale has no observations here: supply its limits first
+    /// with `scale.domain(Some(ColorDomain::exact(low, high)?))?`.
+    /// The native gradient requires opaque stops; non-opaque alpha ramps
+    /// are rejected rather than rendered as opaque colors.
+    pub fn colorbar(scale: ContinuousColorScale) -> Result<Self> {
+        let domain = scale.get_domain().ok_or_else(|| Error::Data(
+            "a standalone colorbar requires an explicit color domain; set scale.domain(Some(domain))".into(),
+        ))?;
+        if let crate::scales::Normalization::Binned { boundaries, .. } = scale.get_normalization() {
+            if boundaries.len() < 2
+                || boundaries.first() != Some(&domain.minimum())
+                || boundaries.last() != Some(&domain.maximum())
+            {
+                return Err(Error::Data(
+                    "a binned colorbar domain must span its declared boundaries".into(),
+                ));
+            }
+        }
+        if scale
+            .get_alpha_range()
+            .is_some_and(|(lo, hi)| lo < 1.0 || hi < 1.0)
+        {
+            return Err(Error::Data(
+                "standalone colorbars do not support alpha ramps".into(),
+            ));
+        }
+        Ok(Self::new(LegendBody::Colorbar(Arc::new(scale))))
+    }
+
+    /// Set the direction of increasing values on a colorbar.
+    #[must_use]
+    pub const fn orientation(mut self, orientation: Orientation) -> Self {
+        self.orientation = orientation;
+        self
+    }
+
+    /// Format the complete set of colorbar ticks and its optional explanation.
+    #[must_use]
+    pub fn format(mut self, format: NumericFormat) -> Self {
+        self.format = Some(Arc::new(format));
+        self
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        if let Some(title) = &self.title {
+            title.validate_content("legend group title")?;
+        }
+        if matches!(self.body, LegendBody::Entries(_))
+            && (self.format.is_some() || self.orientation == Orientation::Horizontal)
+        {
+            return Err(Error::Data(
+                "numeric format and horizontal orientation require a colorbar".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Set the section title, using the owning Canvas's guide title role.

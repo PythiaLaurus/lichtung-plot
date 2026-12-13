@@ -4,8 +4,7 @@ use crate::Error;
 
 use crate::builder::PlotDescription;
 use crate::decorations::legend::discrete::scoped::{
-    ConsumedGuideDependency, DependencyUse, GuideAllocation, GuideConsumption, GuideOrientation,
-    SUPPRESSED_GUIDES,
+    ConsumedGuideDependency, DependencyUse, GuideAllocation, GuideConsumption, SUPPRESSED_GUIDES,
 };
 use crate::decorations::plan::LegendRole;
 use crate::layout::canvas::EdgeSpaceRequirements;
@@ -396,7 +395,7 @@ pub(super) fn native_parent(
                     (
                         DependencyUse::DescriptorAndAllocation {
                             descriptor: std::sync::Arc::clone(&slot.descriptor),
-                            orientation: GuideOrientation::from_horizontal(false),
+                            orientation: crate::coordinates::Orientation::Vertical,
                             compact: false,
                         },
                         cell,

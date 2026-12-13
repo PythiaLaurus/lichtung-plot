@@ -1967,6 +1967,7 @@ impl Canvas {
     fn prepare_interiors(
         &self,
         stage: &mut crate::layout::kernel::PreparedStage<'_>,
+        root: &ResolvedTheme,
         appearances: Vec<Option<ResolvedTheme>>,
     ) -> Result<
         (
@@ -1990,7 +1991,7 @@ impl Canvas {
                 slots.push(match self.placements.payload(index) {
                     Some(placement::Payload::Text(_)) => Some(CanvasAnchor::Text),
                     Some(placement::Payload::Guide(group)) => Some(CanvasAnchor::Guide(Box::new(
-                        guide_panel::GuidePanel::new(index, group)?,
+                        guide_panel::GuidePanel::new(index, self.columns, group, root, &resources)?,
                     ))),
                     Some(placement::Payload::Fixed(_)) => Some(CanvasAnchor::Fixed),
                     _ => None,
@@ -2624,6 +2625,7 @@ impl Canvas {
     fn prepare_registrations<'src>(
         &'src self,
         stage: &mut crate::layout::kernel::PreparedStage<'_>,
+        root: &ResolvedTheme,
         appearances: Vec<Option<ResolvedTheme>>,
     ) -> Result<
         (
@@ -2633,7 +2635,7 @@ impl Canvas {
         ),
         Error,
     > {
-        let (mut registry, topology) = self.prepare_interiors(stage, appearances)?;
+        let (mut registry, topology) = self.prepare_interiors(stage, root, appearances)?;
         let slots = &topology.slots;
         self.prepare_color_domains(&mut registry, slots)?;
         let operation = stage.operation();
@@ -2647,7 +2649,7 @@ impl Canvas {
 
     pub(crate) fn check_recipe_science(&self) -> crate::Result<()> {
         self.root_size.validate()?;
-        let (_, appearances) = resolve_appearances(
+        let (root, appearances) = resolve_appearances(
             self.get_theme().or(self.get_default_theme()),
             &self.placements,
             &self.guide_text_layouts,
@@ -2655,7 +2657,9 @@ impl Canvas {
         if self.placements.slots().next().is_some() {
             self.validate_structure()?;
             crate::layout::kernel::prepare_only(|stage| {
-                self.prepare_registrations(stage, appearances)?.0.finish()?;
+                self.prepare_registrations(stage, &root, appearances)?
+                    .0
+                    .finish()?;
                 Ok(())
             })?;
         }
@@ -2693,7 +2697,7 @@ impl Canvas {
         let request = crate::text::TextRequestContext::new(&root_appearance, &text);
         let bands = self.validate_structure()?;
         let (registry, mut topology, shared_guide) =
-            self.prepare_registrations(stage, appearances)?;
+            self.prepare_registrations(stage, &root_appearance, appearances)?;
         let slots = &topology.slots;
         let operation = stage.operation();
         let plots = registry.finish()?;

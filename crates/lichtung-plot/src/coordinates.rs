@@ -28,6 +28,15 @@ pub use transform::{
     Inverse2D, TriangulatedMesh,
 };
 
+/// Direction of a component's increasing coordinate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Orientation {
+    /// From left to right.
+    Horizontal,
+    /// From bottom to top.
+    Vertical,
+}
+
 /// Reference to an actual scientific coordinate axis (primary, secondary, or named floating).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]

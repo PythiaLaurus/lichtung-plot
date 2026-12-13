@@ -475,7 +475,7 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   zero-based within the final descriptor, before visibility and column flow.
   `guide_explanation(s)` and `guide_missing(s)` identify distinct blocks;
   neither consumes a number or entry index. Shared legends belong to the
-  root even when routed through a child. A local legend or independent symbol
+  root even when routed through a child. A local legend or independent legend
   group uses its own panel.
 - Panel channel guides use `TextTarget::scale_title(scale)`,
   `scale_entry(scale, i)`, `scale_number(scale, i)`, `scale_explanation(scale)`
@@ -2378,13 +2378,16 @@ rules apply to spans, named fills and replacements. Validate before mutating
 the owner or releasing the previous panel's callbacks.
 
 Rust `canvas.panel(0, 1, group)?` accepts an owned or borrowed
-[independent symbol group](08_GUIDE_SYSTEM.md#independent-symbol-groups).
+[independent legend group](08_GUIDE_SYSTEM.md#independent-legend-groups).
 It has its own grid allocation, including when named, spanned or replaced.
 The anchor owns a `Panel` with a `Legend` child and a `Legend` paint batch,
-without a PlotArea. Use the vertical guide's minimum and preferred widths;
-reserve at least its tallest key plus chrome vertically. Measure the preferred
-height at assigned width. Flow the complete group from the upper left of the
-finite allocation, retaining exterior insets but no gap to a scientific body.
+without a PlotArea. A symbol group requires at least its tallest key plus
+chrome vertically. A colorbar projects measured labels, gaps and end caps along
+its declared axis. Include this span in horizontal minimum/preferred widths
+or in vertical height, with the label row/column on the perpendicular axis.
+Measure the preferred height at assigned width. Flow the group from the upper
+left of the finite allocation, retaining exterior insets but no gap to a
+scientific body.
 A fit miss cannot discard entries. Full, Style and Layout recipe capture reject
 a grid containing a `LegendGroup` until its declaration can be represented.
 

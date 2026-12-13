@@ -132,9 +132,48 @@ pub(super) fn shared_slice<T>(values: Vec<T>) -> Result<Arc<[T]>> {
 }
 
 impl PreparedGuide {
+    pub(crate) fn authored(
+        group: &crate::guides::LegendGroup,
+        cell: (usize, usize),
+        theme: &crate::theme::ResolvedTheme,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Arc<Self>> {
+        use crate::guides::LegendBody;
+        let body = match &group.body {
+            LegendBody::Entries(entries) => Self::authored_symbols(entries)?,
+            LegendBody::Colorbar(scale) => {
+                GuideSectionBody::ContinuousColor(crate::data::source::source_arc(
+                    super::descriptor::ContinuousDescriptor::authored(
+                        scale,
+                        group.format.clone(),
+                        cell,
+                        theme,
+                        operation,
+                    )?,
+                )?)
+            }
+        };
+        let section = PreparedGuideSection {
+            identity: GuideSectionIdentity::Authored,
+            display_title: group.title.clone(),
+            body,
+        };
+        let len = count(section.entries().len())?;
+        crate::data::source::source_arc(Self {
+            composition: LegendComposition::Separate,
+            counts: GuideCounts {
+                sections: 1,
+                entries: len,
+                fills: len,
+                ..GuideCounts::default()
+            },
+            sections: Arc::from([section]),
+        })
+    }
+
     /// Literal keys have declaration ordinals, never producer occurrences.
-    pub(crate) fn authored(group: &crate::guides::LegendGroup) -> Result<Arc<Self>> {
-        let entries = crate::data::source::collect_source(group.entries.iter().enumerate().map(
+    fn authored_symbols(entries: &[crate::guides::LegendEntry]) -> Result<GuideSectionBody> {
+        let entries = crate::data::source::collect_source(entries.iter().enumerate().map(
             |(ordinal, entry)| {
                 Ok(PreparedGuideEntry {
                     identity: GuideEntryIdentity::Authored(count(ordinal)?),
@@ -151,21 +190,7 @@ impl PreparedGuide {
                 })
             },
         ))?;
-        let len = count(entries.len())?;
-        crate::data::source::source_arc(Self {
-            composition: LegendComposition::Separate,
-            counts: GuideCounts {
-                sections: 1,
-                entries: len,
-                fills: len,
-                ..GuideCounts::default()
-            },
-            sections: Arc::from([PreparedGuideSection {
-                identity: GuideSectionIdentity::Authored,
-                display_title: group.title.clone(),
-                body: GuideSectionBody::Symbols(shared_slice(entries)?),
-            }]),
-        })
+        Ok(GuideSectionBody::Symbols(shared_slice(entries)?))
     }
 
     /// A shared alpha guide first merges its complete declarations and
@@ -273,9 +298,10 @@ impl PreparedGuide {
                 stage.as_deref_mut(),
             )?;
             if let GuideSectionBody::ContinuousColor(color) = &section.body {
-                let eligible =
-                    crate::data::source::collect_source((0..color.numeric.labels.len()).map(Ok))?;
-                for (index, label) in color.numeric.labels.iter().enumerate() {
+                let eligible = crate::data::source::collect_source(
+                    (0..color.ticks.numeric.labels.len()).map(Ok),
+                )?;
+                for (index, label) in color.ticks.numeric.labels.iter().enumerate() {
                     if !theme
                         .guide_text_appearance(crate::guides::GuideTextRole::Number)
                         .includes(index, &eligible)
@@ -295,10 +321,12 @@ impl PreparedGuide {
                 }
                 PreparedTextRequirement::push_authored(
                     requirements,
-                    section_owner
-                        .child(AddressRole::GuideLabel, count(color.numeric.labels.len())?)?,
+                    section_owner.child(
+                        AddressRole::GuideLabel,
+                        count(color.ticks.numeric.labels.len())?,
+                    )?,
                     PreparedTextRole::LegendLabel,
-                    color.numeric.explanation.as_ref(),
+                    color.ticks.numeric.explanation.as_ref(),
                     theme.guide_text_appearance(crate::guides::GuideTextRole::Number),
                     false,
                     stage.as_deref_mut(),

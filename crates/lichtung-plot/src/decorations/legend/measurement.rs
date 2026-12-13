@@ -81,8 +81,27 @@ struct SectionIntrinsics {
     title_preferred: i64,
     entries: Vec<EntryIntrinsics>,
     preferred_column: i64,
-    color_width: Option<ExactLength>,
+    color_widths: Option<(ExactLength, ExactLength)>,
     explanation: Option<(ExactLength, ExactLength)>,
+}
+
+fn explanation_widths(
+    text: Option<&crate::Text>,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+) -> Result<Option<(ExactLength, ExactLength)>, Error> {
+    let Some(text) = text else {
+        return Ok(None);
+    };
+    let (minimum, preferred) = fit::authored_widths(
+        theme,
+        text,
+        text.appearance(theme.guide_text_appearance(crate::guides::GuideTextRole::Number)),
+        "legend numeric explanation",
+    )?;
+    Ok(Some((
+        ExactLength::pixels(minimum)?,
+        ExactLength::pixels(preferred.max(minimum))?,
+    )))
 }
 
 fn guide_intrinsics(
@@ -138,36 +157,21 @@ fn guide_intrinsics(
                 key,
             });
         }
-        let color_width = match &section.body {
+        let color_widths = match &section.body {
             GuideSectionBody::ContinuousColor(color) => {
-                Some(super::continuous::intrinsic_width(color, theme, metrics)?)
+                let width = super::continuous::intrinsic_width(color, theme, metrics)?;
+                Some((width.times(1), width))
             }
             GuideSectionBody::Symbols(_) | GuideSectionBody::Alpha(_) => None,
         };
-        let explanation = section
-            .symbol_explanation()
-            .map(|text| {
-                let (minimum, preferred) = fit::authored_widths(
-                    theme,
-                    text,
-                    text.appearance(
-                        theme.guide_text_appearance(crate::guides::GuideTextRole::Number),
-                    ),
-                    "legend numeric explanation",
-                )?;
-                Ok::<_, Error>((
-                    ExactLength::pixels(minimum)?,
-                    ExactLength::pixels(preferred.max(minimum))?,
-                ))
-            })
-            .transpose()?;
+        let explanation = explanation_widths(section.symbol_explanation(), theme)?;
         sections.push(SectionIntrinsics {
             title_minimum: LayoutScalar::from_css_pixels(minimum, SpatialRounding::Ceil)?.quanta(),
             title_preferred: LayoutScalar::from_css_pixels(natural, SpatialRounding::Ceil)?
                 .quanta(),
             entries,
             preferred_column,
-            color_width,
+            color_widths,
             explanation,
         });
     }
@@ -973,31 +977,49 @@ pub(super) fn width_requirements(
         GuidePlacement::Outside { horizontal: false },
     )?;
     let intrinsics = guide_intrinsics(descriptor, theme, &metrics)?;
-    vertical_widths(intrinsics, &metrics, frame_minimum.0)
+    section_widths(intrinsics, &metrics, frame_minimum.0)
 }
 
-/// A standalone symbol panel needs at least its tallest key and frame.
-/// The assigned width then determines label wrapping and actual row demand.
+/// Independent panels contain one section. Use its real number plans to
+/// project endpoint overhang and adjacent clearance on the requested axis.
 pub(super) fn panel_intrinsics(
-    descriptor: &PreparedGuide,
+    slot: &super::discrete::GuideSlot,
+    placement: GuidePlacement,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<((f64, f64), f64), Error> {
-    let (metrics, frame_minimum) = Legend::allocation_metrics(
-        descriptor,
-        theme,
-        GuidePlacement::Outside { horizontal: false },
-    )?;
-    let intrinsics = guide_intrinsics(descriptor, theme, &metrics)?;
+    let descriptor = &slot.descriptor;
+    let (metrics, frame_minimum) = Legend::allocation_metrics(descriptor, theme, placement)?;
+    let mut intrinsics = guide_intrinsics(descriptor, theme, &metrics)?;
     let mut height = 0;
     for entry in intrinsics.iter().flat_map(|section| &section.entries) {
         height = height.max(add(entry.key.ascent, entry.key.descent)?);
     }
+    if let Some(color) = descriptor.continuous() {
+        let scope = FitScope::new(&slot.owner, 0).child(AddressRole::LegendSection, 0)?;
+        let width = add(hard(&preferred_content_width(&intrinsics)?)?, 1)?;
+        let body = ColorContent::prepare(
+            color,
+            width,
+            placement.horizontal(),
+            theme,
+            &metrics,
+            &scope,
+        )
+        .map_err(PlanError::into_error)?;
+        height = body.track(&length(0)?, &metrics)?.min;
+        if placement.horizontal() {
+            let section = &mut intrinsics[0];
+            section.color_widths = Some(body.horizontal_widths(&metrics)?);
+            section.explanation =
+                explanation_widths(color.ticks.numeric.explanation.as_ref(), theme)?;
+        }
+    }
     let minimum_height = metrics.outer_height(&length(height)?)?.max(frame_minimum.1);
-    let widths = vertical_widths(intrinsics, &metrics, frame_minimum.0)?;
+    let widths = section_widths(intrinsics, &metrics, frame_minimum.0)?;
     Ok(((widths.minimum, minimum_height), widths.preferred))
 }
 
-fn vertical_widths(
+fn section_widths(
     intrinsics: Vec<SectionIntrinsics>,
     metrics: &LegendMetrics,
     frame_minimum: f64,
@@ -1008,7 +1030,7 @@ fn vertical_widths(
     for section in intrinsics {
         title = title.max(section.title_minimum);
         for candidate in std::iter::once(length(section.title_minimum)?)
-            .chain(section.color_width)
+            .chain(section.color_widths.map(|(minimum, _)| minimum))
             .chain(section.explanation.map(|(minimum, _)| minimum))
             .chain(section.entries.into_iter().map(|entry| entry.minimum))
         {
@@ -1038,7 +1060,12 @@ fn preferred_content_width(intrinsics: &[SectionIntrinsics]) -> Result<ExactLeng
             .transpose()?;
         for candidate in std::iter::once(&title)
             .chain(symbols.as_ref())
-            .chain(section.color_width.as_ref())
+            .chain(
+                section
+                    .color_widths
+                    .as_ref()
+                    .map(|(_, preferred)| preferred),
+            )
             .chain(section.explanation.as_ref().map(|(_, preferred)| preferred))
         {
             if preferred.compare(candidate).is_lt() {

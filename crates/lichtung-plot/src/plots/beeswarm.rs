@@ -27,7 +27,7 @@ struct PreparedColor {
     selection: crate::theme::ContinuousColorScale,
     scale: crate::theme::ContinuousColors,
     colorbar_stops: Vec<GradientStop>,
-    values: Option<crate::numeric::set::FormattedSet>,
+    values: Option<std::sync::Arc<crate::decorations::legend::descriptor::ContinuousTicks>>,
     format: Option<std::sync::Arc<crate::numeric::format::NumericFormat>>,
     color_label: crate::Text,
 }
@@ -353,7 +353,7 @@ impl PreparedBeeswarm {
         let mapped = self.mapped.as_mut().ok_or_else(|| {
             Error::Render("unmapped Beeswarm cannot receive a continuous color domain".into())
         })?;
-        let values = Some(descriptor.numeric.try_copy()?);
+        let values = Some(descriptor.ticks.clone());
         let scale =
             crate::theme::ContinuousColors::selected(descriptor.domain, &descriptor.selection)?;
         let colorbar_stops =
@@ -417,8 +417,10 @@ impl PreparedBeeswarm {
         };
         Ok(Some(
             crate::decorations::legend::descriptor::ContinuousDescriptor {
-                field,
-                title: crate::data::source::source_arc(mapped.color_label.try_copy()?)?,
+                mapping: Some((
+                    field,
+                    crate::data::source::source_arc(mapped.color_label.try_copy()?)?,
+                )),
                 stops: crate::data::source::collect_source(
                     mapped.colorbar_stops.iter().copied().map(Ok),
                 )?,
@@ -428,7 +430,7 @@ impl PreparedBeeswarm {
                 domain: mapped.scale.domain(),
                 exact: mapped.selection.get_domain().is_some(),
                 format: mapped.format.clone(),
-                numeric: values.try_copy()?,
+                ticks: values.clone(),
             },
         ))
     }

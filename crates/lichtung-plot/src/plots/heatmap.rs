@@ -41,7 +41,8 @@ pub(crate) struct HeatmapData {
     value_labels: Vec<Option<String>>,
     value_owners: Vec<Option<String>>,
     value_presentation: Option<std::sync::Arc<crate::numeric::set::NumericPresentation>>,
-    colorbar_values: Option<crate::numeric::set::FormattedSet>,
+    colorbar_values:
+        Option<std::sync::Arc<crate::decorations::legend::descriptor::ContinuousTicks>>,
     color_format: Option<std::sync::Arc<crate::numeric::format::NumericFormat>>,
     pub(crate) color_label: crate::Text,
 }
@@ -163,7 +164,7 @@ impl HeatmapData {
                 center: descriptor.center,
             },
             descriptor.selection.clone(),
-            &descriptor.numeric,
+            descriptor.ticks.clone(),
         )?;
         self.colorbar_stops =
             crate::data::source::collect_source(descriptor.stops.iter().copied().map(Ok))?;
@@ -174,7 +175,7 @@ impl HeatmapData {
         &mut self,
         domain: ResolvedColorDomain,
         selection: ContinuousColorScale,
-        numeric: &crate::numeric::set::FormattedSet,
+        ticks: std::sync::Arc<crate::decorations::legend::descriptor::ContinuousTicks>,
     ) -> Result<(), Error> {
         let color = PreparedHeatmapColor::resolve(domain, selection)?;
         let fills = crate::data::source::collect_source(
@@ -183,11 +184,10 @@ impl HeatmapData {
                 .map(|value| value.map(|v| color.scale.color_rgba(Some(v))).transpose()),
         )?;
         let colorbar_stops = color.guide_stops(&self.guide_samples()?)?;
-        let colorbar_values = Some(numeric.try_copy()?);
         self.color = color;
         self.fills = fills;
         self.colorbar_stops = colorbar_stops;
-        self.colorbar_values = colorbar_values;
+        self.colorbar_values = Some(ticks);
         Ok(())
     }
 
@@ -202,8 +202,10 @@ impl HeatmapData {
         let semantics = self.guide_semantics(theme)?;
         Ok(Some(
             crate::decorations::legend::descriptor::ContinuousDescriptor {
-                field,
-                title: crate::data::source::source_arc(self.color_label.try_copy()?)?,
+                mapping: Some((
+                    field,
+                    crate::data::source::source_arc(self.color_label.try_copy()?)?,
+                )),
                 stops: crate::data::source::collect_source(
                     self.colorbar_stops.iter().copied().map(Ok),
                 )?,
@@ -213,7 +215,7 @@ impl HeatmapData {
                 domain: semantics.domain,
                 exact: self.color.selection.get_domain().is_some(),
                 format: semantics.format,
-                numeric: values.try_copy()?,
+                ticks: values.clone(),
             },
         ))
     }

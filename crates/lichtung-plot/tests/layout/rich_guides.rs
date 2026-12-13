@@ -460,3 +460,119 @@ fn authored_group_does_not_join_a_shared_continuous_guide() -> Result<()> {
         .is_err());
     Ok(())
 }
+
+#[test]
+fn independent_colorbars_freeze_one_numeric_set_per_anchor_in_scale_space() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::Orientation,
+        formatting::{
+            NumericIdentity, NumericOperand, NumericPurpose, NumericRangeOrigin, NumericRole,
+        },
+        scales::{ColorDomain, ContinuousColorScale},
+        NumericFormat,
+    };
+    use std::sync::{Arc, Mutex};
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    let format = NumericFormat::default().set_function(move |ctx| {
+        assert_eq!(ctx.role(), NumericRole::ContinuousColor);
+        assert_eq!(ctx.purpose(), NumericPurpose::ActualSet);
+        assert!(!ctx.owner().is_shared() && ctx.owner().plot_kind().is_none());
+        let domain = ctx.domain().unwrap();
+        assert_eq!(domain.origin(), NumericRangeOrigin::Explicit);
+        assert_eq!(domain.data_limits(), None);
+        assert_eq!(domain.scale_limits(), (-2., 6.));
+        assert_eq!(ctx.values().len(), 3);
+        for (i, n) in [-2.0_f64, 0., 6.].into_iter().enumerate() {
+            let value = &ctx.values()[i];
+            assert!(matches!(value.identity(), NumericIdentity::GuideTick { source_index } if source_index == i));
+            assert!(matches!(value.operand(), NumericOperand::Binary64(x) if x.to_bits() == n.to_bits()));
+        }
+        observed
+            .lock()
+            .unwrap()
+            .push(ctx.owner().canvas_cell().unwrap());
+        Ok(ctx.format_builtin()?.explanation(fraction("unit")))
+    });
+    let auto = ContinuousColorScale::diverging(0., None, None)?;
+    assert!(LegendGroup::colorbar(auto.clone()).is_err());
+    let vertical =
+        LegendGroup::colorbar(auto.domain(Some(ColorDomain::exact(-2., 6.)?))?)?.format(format);
+    let horizontal = vertical
+        .clone()
+        .title(Text::math(r"\Delta T"))
+        .orientation(Orientation::Horizontal);
+    let out = Canvas::grid(1, 2)?
+        .legend_policy(CanvasLegendPolicy::Hidden)
+        .panel(0, 0, &vertical)?
+        .panel(0, 1, horizontal)?
+        .name_panel(0, 1, "bar")?
+        .render()?;
+    for (path, horizontal) in [
+        (PanelPath::from((0, 0)), false),
+        (PanelPath::from("bar"), true),
+    ] {
+        let metrics = |target| out.text_metrics_in(&path, target);
+        assert_eq!(metrics(TextTarget::guide_title(0)).is_ok(), horizontal);
+        assert!(metrics(TextTarget::guide_explanation(0))?
+            .visible_bounds()
+            .is_some());
+        let [low, center, high] = [0, 1, 2].map(|i| {
+            let tick = metrics(TextTarget::guide_number(0, i)).unwrap();
+            if horizontal {
+                let ink = tick.page_ink_bounds().unwrap();
+                ink.left() + ink.width() / 2.
+            } else {
+                let line = tick.page_logical_bounds().unwrap();
+                -(line.top() + line.height() / 2.)
+            }
+        });
+        assert!(high > low && ((center - low) / (high - low) - 0.25).abs() < 0.001);
+    }
+    assert_eq!(svg(&out)?.matches("aria-label=\"unit\"").count(), 2);
+    assert_eq!(*calls.lock().unwrap(), [(0, 0), (0, 1)]);
+    Ok(())
+}
+
+#[test]
+fn binned_and_constant_colorbars_keep_their_own_ticks_beside_shared_heat() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::Orientation,
+        scales::{ColorDomain, ContinuousColorScale},
+    };
+    let bins = LegendGroup::colorbar(ContinuousColorScale::binned(
+        [-f64::MAX, 0., f64::MAX],
+        false,
+        None,
+    )?)?
+    .orientation(Orientation::Horizontal);
+    let constant = LegendGroup::colorbar(ContinuousColorScale::sequential(
+        None,
+        Some(ColorDomain::exact(23., 23.)?),
+    )?)?;
+    let heat = Plot::heatmap(
+        CategoryValues::new("x", ["A", "B"])?,
+        CategoryValues::new("y", ["run", "run"])?,
+        NumericValues::new("temperature", [20., 30.]),
+    );
+    let out = Canvas::grid(2, 2)?
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, heat)?
+        .panel(0, 1, constant)?
+        .panel_span(1, 0, 1, 2, bins)?
+        .render()?;
+    for (path, count) in [
+        (PanelPath::root(), 2),
+        (PanelPath::from((0, 1)), 1),
+        (PanelPath::from((1, 0)), 3),
+    ] {
+        let number = |i| out.text_metrics_in(&path, TextTarget::guide_number(0, i));
+        assert!(number(count - 1)?.visible_bounds().is_some());
+        assert!(number(count).is_err());
+    }
+    let display = svg(&out)?;
+    assert_eq!(display.matches("<linearGradient ").count(), 2);
+    assert!(display.contains(">20</text>") && display.contains(">30</text>"));
+    Ok(())
+}
