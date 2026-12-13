@@ -102,6 +102,17 @@ pub struct PathTextGuide {
     pub upright: bool,
 }
 
+impl PathTextGuide {
+    /// Express left of travel in the original traversal's normal frame.
+    pub(crate) fn source_offset(&self) -> f64 {
+        if self.reverse {
+            -self.normal_offset
+        } else {
+            self.normal_offset
+        }
+    }
+}
+
 /// Typed builder for [`Element::pathtext`]. Pass directly to [`crate::Plot::add`]
 /// or convert to [`Element`] to use general element operations.
 #[derive(Debug, Clone)]

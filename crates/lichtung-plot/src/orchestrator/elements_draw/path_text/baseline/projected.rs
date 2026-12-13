@@ -598,7 +598,7 @@ impl Trace {
                     last,
                 };
                 return part
-                    .push(Curve::Projected(span), 0)
+                    .push(Curve::Projected(span))
                     .map_err(|e| e.with_prefix(&format!("t={}..{}", t.low, t.high)));
             }
         };
@@ -715,7 +715,7 @@ pub(super) fn push(
             if start == end {
                 return Err(interval_error(full, "unresolvable projected line"));
             }
-            return part.push(Curve::Line(start, end), 0);
+            return part.push(Curve::Line(start, end));
         }
     }
     let first = trace.derivatives(0., part.offset)?.0;

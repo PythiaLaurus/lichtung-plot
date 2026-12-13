@@ -216,7 +216,9 @@ impl Curve {
                     path.push(el);
                 }
             }
-            Self::Bezier { cubic, quadratic } => {
+            Self::Bezier {
+                cubic, quadratic, ..
+            } => {
                 let c = cubic.subsegment(a..b);
                 if quadratic && d == 0. {
                     // Undo degree elevation on the restricted polynomial.

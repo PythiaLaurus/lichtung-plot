@@ -8,7 +8,7 @@ mod projected;
 
 use crate::coordinates::{space::curve::CurveMap, Affine2D};
 use projected::Source;
-use std::rc::Rc;
+use std::{ops::Range, rc::Rc};
 
 use super::{FrameContext, Transform2D};
 use crate::elements::{ArcSegment, PathCommand};
@@ -34,6 +34,8 @@ enum Curve {
     Bezier {
         cubic: CubicBez,
         quadratic: bool,
+        // The original parameter interval survives regularity splits.
+        domain: Range<f64>,
     },
     Circle {
         center: Point,
@@ -226,15 +228,15 @@ impl Part {
             for t in kurbo::common::solve_quadratic(a, 2. * (b - a), a - 2. * b + c) {
                 if t > 0. && t < 1. {
                     let turn = curve.eval(t);
-                    self.push(Curve::Line(start, turn), 0)?;
+                    self.push(Curve::Line(start, turn))?;
                     start = turn;
                 }
             }
         }
-        self.push(Curve::Line(start, curve.p3), 0)
+        self.push(Curve::Line(start, curve.p3))
     }
 
-    fn push(&mut self, curve: Curve, depth: u8) -> Result<()> {
+    fn push(&mut self, curve: Curve) -> Result<()> {
         crate::operation::check()?;
         match curve {
             Curve::Line(a, b) if a == b => return Ok(()),
@@ -244,26 +246,33 @@ impl Part {
             Curve::Bezier {
                 cubic: c,
                 quadratic,
+                ref domain,
             } => {
                 // Even a regular collinear cubic can have nonuniform speed.
                 // Exact line lookup keeps every station on one pen frame,
                 // instead of comparing independently rounded inversions.
-                if depth == 0 {
+                if *domain == (0. ..1.) {
                     if let Some(velocity) = linear_velocity(c) {
                         return self.push_linear(c, velocity);
                     }
                 }
                 if !regular(c, self.offset) {
-                    if depth == 32 {
+                    // At most 32 dyadic subdivisions of the original command.
+                    if domain.end - domain.start <= 2_f64.powi(-32) {
                         return Err(Error::Render(
                             "cannot establish a regular pathtext tangent or offset near a cusp"
                                 .into(),
                         ));
                     }
                     let (a, b) = c.subdivide();
-                    let child = |cubic| Curve::Bezier { cubic, quadratic };
-                    self.push(child(a), depth + 1)?;
-                    return self.push(child(b), depth + 1);
+                    let mid = domain.start.midpoint(domain.end);
+                    let child = |cubic, domain| Curve::Bezier {
+                        cubic,
+                        quadratic,
+                        domain,
+                    };
+                    self.push(child(a, domain.start..mid))?;
+                    return self.push(child(b, mid..domain.end));
                 }
             }
             _ => (),
@@ -453,7 +462,17 @@ impl Part {
         } else {
             part.whole(projected, 0, map, &Ok)?;
         }
-        Ok(part)
+        part.finish()
+    }
+
+    fn finish(self) -> Result<Self> {
+        let Some((first, last)) = self.edges.first().zip(self.edges.last()) else {
+            return Err(direction_error());
+        };
+        if self.closed {
+            self.validate_join(&last.curve, &first.curve)?;
+        }
+        Ok(self)
     }
 
     pub(super) fn length(&self) -> f64 {
@@ -525,24 +544,20 @@ fn push_source(
 ) -> Result<()> {
     match source {
         s if s.empty() => Ok(()),
-        Source::Line(a, b) if map.affine() => part.push(Curve::Line(native(a)?, native(b)?), 0),
-        Source::Quad(q) if map.affine() => part.push(
-            Curve::Bezier {
-                cubic: kurbo::QuadBez::new(native(q.p0)?, native(q.p1)?, native(q.p2)?).raise(),
-                quadratic: true,
-            },
-            0,
-        ),
-        Source::Cubic(c) if map.affine() => part.push(
-            Curve::Bezier {
-                cubic: CubicBez::new(native(c.p0)?, native(c.p1)?, native(c.p2)?, native(c.p3)?),
-                quadratic: false,
-            },
-            0,
-        ),
+        Source::Line(a, b) if map.affine() => part.push(Curve::Line(native(a)?, native(b)?)),
+        Source::Quad(q) if map.affine() => part.push(Curve::Bezier {
+            cubic: kurbo::QuadBez::new(native(q.p0)?, native(q.p1)?, native(q.p2)?).raise(),
+            quadratic: true,
+            domain: 0. ..1.,
+        }),
+        Source::Cubic(c) if map.affine() => part.push(Curve::Bezier {
+            cubic: CubicBez::new(native(c.p0)?, native(c.p1)?, native(c.p2)?, native(c.p3)?),
+            quadratic: false,
+            domain: 0. ..1.,
+        }),
         Source::Arc(s) if map.affine() => {
             if let Some(c) = circle(s, map)? {
-                part.push(c, 0)
+                part.push(c)
             } else {
                 projected::push(part, source, map, index, cell)
             }
@@ -613,11 +628,7 @@ pub(super) fn project(
         .curve_map(frame, None)
         .map_err(|e| e.with_prefix("command 0"))?;
     let mut part = Part {
-        offset: if guide.reverse {
-            -guide.normal_offset
-        } else {
-            guide.normal_offset
-        },
+        offset: guide.source_offset(),
         source_contour: resolved.geometry.source_contour(guide.part),
         ..Default::default()
     };
@@ -657,13 +668,7 @@ pub(super) fn project(
         };
         part.whole(commands, range.start, &map, &native)?;
     }
-    let Some((first, last)) = part.edges.first().zip(part.edges.last()) else {
-        return Err(direction_error());
-    };
-    if part.closed {
-        part.validate_join(&last.curve, &first.curve)?;
-    }
-    Ok(part)
+    part.finish()
 }
 
 pub(super) struct Station<'a> {
