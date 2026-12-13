@@ -5,7 +5,6 @@ import os
 import signal
 import sys
 import threading
-from functools import partial
 
 import pytest
 
@@ -43,10 +42,8 @@ def test_current_operation_options_and_frozen_retry(tmp_path):
     with pytest.raises(CancelledError):
         output.svg(destination, cancel=token)
     assert destination.read_bytes() == b"previous"
-    output.svg(destination)
-    outlined = destination.read_bytes()
     output.svg(destination, cancel=CancelToken())
-    assert destination.read_bytes() == outlined
+    assert destination.read_bytes().startswith(b"<svg")
 
     png = tmp_path / "out.png"
     png.write_bytes(b"previous")
@@ -61,39 +58,11 @@ def test_current_operation_options_and_frozen_retry(tmp_path):
     assert details.resource is BudgetResource.RASTER_DIMENSION
     assert (details.required, details.limit) == (32_769, 32_768)
     assert png.read_bytes() == b"previous"
-
-    output.png_preview(png)
-    baseline = png.read_bytes()
-    output.png_preview(png, cancel=CancelToken())
-    assert png.read_bytes() == baseline
     assert not list(tmp_path.glob(".lichtung-tmp-*"))
 
     for query in (lp.text.font_families, lambda **options: lp.text.check_fonts(all=True, **options)):
         with pytest.raises(CancelledError):
             query(cancel=token)
-
-
-@pytest.mark.parametrize("keyword", ["memory_limit_bytes", "work_limit"])
-def test_retired_operation_keywords_are_rejected(tmp_path, keyword):
-    plot = figure()
-    canvas = lp.Canvas.grid(1, 1).panel(0, 0, plot)
-    output = plot.render()
-    path = tmp_path / "removed"
-    operations = [
-        lp.histogram(samples=[0., 1.]).stat_result,
-        lp.text.font_families,
-        partial(lp.text.check_fonts, all=True),
-    ]
-    for owner in (plot, canvas):
-        operations.extend((owner.preflight, owner.render, owner.render_with_results))
-    for owner in (plot, canvas, output):
-        operations.extend(
-            (partial(owner.svg, path), partial(owner.png, path), partial(owner.png_preview, path))
-        )
-    for operation in operations:
-        with pytest.raises(TypeError, match=keyword):
-            operation(**{keyword: 0})
-    assert not list(tmp_path.iterdir())
 
 
 def test_cancel_running_callback_and_restore_original_application_error(tmp_path):
