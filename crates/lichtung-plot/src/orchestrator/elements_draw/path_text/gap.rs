@@ -15,6 +15,7 @@ use crate::data::{GroupKey, InstanceId};
 use crate::elements::{
     drawn_store::ScatterPointMeta, ElementRef, ElementSelection, Path2D, PathCommand,
 };
+use crate::elements::{primary_emit::LineGaps, LayerSlot};
 use crate::layout::fit::FitScope;
 use crate::style::{FillRule, LineCap};
 use crate::text::{PathTextMetrics, TextRequestContext};
@@ -32,6 +33,7 @@ enum Member {
     Whole,
     Row(usize),
     Group(GroupKey),
+    Scientific(LayerSlot, Option<GroupKey>),
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -41,42 +43,50 @@ impl Key {
     fn matches(&self, first: &ElementRef, next: &ElementRef) -> bool {
         first == next
             || match &self.1 {
-                Member::Whole => false,
+                Member::Whole | Member::Scientific(_, None) => false,
                 Member::Row(slot) => first.row_slot(*slot) == next.row_slot(*slot),
-                Member::Group(key) => first.group(key.clone()) == next.group(key.clone()),
+                Member::Group(key) | Member::Scientific(_, Some(key)) => {
+                    first.group(key.clone()) == next.group(key.clone())
+                }
             }
     }
 }
 
 // Explicit and repeated labels can cut the same stroke. Only the latter
 // carry a group selection on their own text commands.
-struct Placement<'a> {
-    group: Option<&'a GroupKey>,
+struct Placement {
+    group: Option<GroupKey>,
     placed: Option<PlacedText>,
     size: f64,
 }
 
 #[derive(Default)]
 pub(in super::super) struct Panel<'a> {
-    labels: HashMap<InstanceId, Vec<Placement<'a>>>,
+    labels: HashMap<InstanceId, Vec<Placement>>,
+    pub(in super::super) scientific: HashMap<LayerSlot, LineGaps>,
     // Leaf births are unique inside this measurement and placement.
     routes: HashMap<Key, Route<'a>>,
 }
 
 impl Panel<'_> {
     fn finish(&mut self) -> Result<()> {
-        for route in self.routes.values_mut() {
+        for (key, route) in &mut self.routes {
             if let Some(windows) = route.index.as_mut().and_then(|i| i.windows.take()) {
                 windows.distribute(route.pens.iter_mut().map(|p| match &mut p.source {
                     Source::Run(r) => r,
                     Source::Whole(_) => unreachable!(),
                 }))?;
             }
+            let scientific = matches!(key.1, Member::Scientific(..));
+            let mut cuts = Vec::new();
             for travel in &mut route.pens {
                 crate::operation::check()?;
                 if let Source::Run(run) = &mut travel.source {
-                    if run.reserved() {
+                    if run.reserved() || (scientific && !travel.holes.is_empty()) {
                         run.merge(travel.baseline.as_ref().map(|(_, p)| p), &travel.holes)?;
+                        if scientific {
+                            run.line_cuts(&mut cuts)?;
+                        }
                         travel.holes.clear();
                         continue;
                     }
@@ -90,7 +100,18 @@ impl Panel<'_> {
                     overlap
                 });
             }
+            if let Member::Scientific(slot, _) = key.1 {
+                if !cuts.is_empty() {
+                    self.scientific
+                        .entry(slot)
+                        .or_default()
+                        .reserve(&route.operations, &cuts)?;
+                }
+            }
         }
+        // Science replays its own marks; only native ink still needs P.
+        self.routes
+            .retain(|key, _| !matches!(key.1, Member::Scientific(..)));
         Ok(())
     }
 
@@ -137,6 +158,7 @@ pub(in super::super) struct Route<'a> {
     map: Rc<CurveMap>,
     // Full and panel ordinals name different domains, even on the same pen.
     index: Option<baseline::ink::Index>,
+    operations: Vec<(usize, Range<usize>)>,
     pens: Vec<Travel<'a>>,
 }
 
@@ -219,28 +241,77 @@ pub(super) fn emit(
         })?;
     for item in placements {
         crate::operation::check()?;
-        append(item.group, item.placed.clone(), item.size)?;
+        append(item.group.as_ref(), item.placed.clone(), item.size)?;
     }
     Ok(())
 }
 
+type Scientific<'a> = (&'a super::SelectedLine<'a>, super::LineRoute<'a>);
+
 fn members<'a>(
+    source: &PlotDescription,
+    owner: label_ops::Scope<'_>,
     lines: &PanelLines<'a>,
     el: &'a Element,
-    mut apply: impl FnMut(&'a ElementRef, Key, Option<&'a GroupKey>) -> Result<()>,
+    mut apply: impl FnMut(&'a ElementRef, Key, Option<&GroupKey>, Option<Scientific<'_>>) -> Result<()>,
 ) -> Result<()> {
     let address =
         label_ops::dependency(el).ok_or_else(|| Error::Render("missing gap carrier".into()))?;
     let id = address.instance();
+    let repeat = label_ops::repeated(el);
+    if label_ops::line_source(source, el).is_some() {
+        let label_ops::Carrier::Line { source, group, .. } =
+            label_ops::resolve_guide(source, owner, address, repeat)?
+        else {
+            return Err(Error::Render("expected scientific gap carrier".into()));
+        };
+        let slot = address.layer_slot();
+        let line = super::selected_line(lines, slot, source)?;
+        let mut visit = |route: super::LineRoute<'_>| {
+            crate::operation::check()?;
+            let key = route.key;
+            let label_group = if repeat {
+                Some(key.ok_or_else(|| {
+                    Error::Render("missing original group on repeated line".into())
+                })?)
+            } else {
+                None
+            };
+            apply(
+                address,
+                Key(id.clone(), Member::Scientific(slot, key.cloned())),
+                label_group,
+                Some((&line, route)),
+            )
+            .map_err(|e| {
+                e.with_prefix(&format!(
+                    "{slot:?} {:?} group {key:?} in panel {:?}",
+                    source.kind(),
+                    lines.panel
+                ))
+            })
+        };
+        if repeat {
+            for route in line.payload.routes() {
+                visit(route)?;
+            }
+            return Ok(());
+        }
+        return visit(
+            line.payload
+                .route(group, slot, source.kind(), lines.panel)?,
+        );
+    }
     let mut keyed = |group: &GroupKey, label_group| {
         apply(
             address,
             Key(id.clone(), Member::Group(group.clone())),
             label_group,
+            None,
         )
         .map_err(|e| e.with_prefix(&format!("group {group:?} in panel {:?}", lines.panel)))
     };
-    if label_ops::repeated(el) {
+    if repeat {
         let keys = lines
             .native
             .partitions
@@ -263,7 +334,7 @@ fn members<'a>(
         .and_then(|layer| lines.carriers.views.get(layer))
         .and_then(|view| view.records.slot(address))
         .map_or(Member::Whole, Member::Row);
-    apply(address, Key(id.clone(), member), None)
+    apply(address, Key(id.clone(), member), None, None)
 }
 
 fn visit<'a>(
@@ -296,7 +367,11 @@ fn visit<'a>(
     Ok(())
 }
 
-fn visible_windows(lines: &PanelLines<'_>) -> Result<HashMap<Key, usize>> {
+fn visible_windows(
+    source: &PlotDescription,
+    owner: label_ops::Scope<'_>,
+    lines: &PanelLines<'_>,
+) -> Result<HashMap<Key, usize>> {
     // Determine which routes need a panel index before the first label
     // (possibly a full-run label) causes native projection.
     let mut windows = HashMap::new();
@@ -308,7 +383,7 @@ fn visible_windows(lines: &PanelLines<'_>) -> Result<HashMap<Key, usize>> {
                     unreachable!()
                 };
                 if guide.visible_only {
-                    members(lines, el, |_, key, _| {
+                    members(source, owner, lines, el, |_, key, _, _| {
                         let last = windows.entry(key).or_insert(guide.part);
                         *last = (*last).max(guide.part);
                         Ok(())
@@ -333,7 +408,7 @@ pub(in super::super) fn prepare<'a>(
     // Only placements and P survive measurement. Reuse each signed
     // parallel within this actual panel, including reverse/-d aliases.
     let mut parallels = HashMap::new();
-    let windows = visible_windows(lines)?;
+    let windows = visible_windows(source, owner, lines)?;
     for host in &lines.carriers.gap_hosts {
         let view = &lines.carriers.views[host];
         let layer = &view.layer;
@@ -350,55 +425,69 @@ pub(in super::super) fn prepare<'a>(
                 };
                 let mut shared = None;
                 let mut placements = Vec::new();
-                members(lines, el, |address, key, group| {
-                    let edited = group.and_then(|g| {
-                        super::edited_group(source, &lines.members, el, layer, g, request.theme)
-                    });
-                    let (plan, size) =
-                        member_plan(el, edited.as_ref(), request, scope, &mut shared)?;
-                    let Some(plan) = plan else {
+                members(
+                    source,
+                    owner,
+                    lines,
+                    el,
+                    |address, key, group, scientific| {
+                        let edited = group.and_then(|g| {
+                            super::edited_group(source, &lines.members, el, layer, g, request.theme)
+                        });
+                        let (plan, size) =
+                            member_plan(el, edited.as_ref(), request, scope, &mut shared)?;
+                        let Some(plan) = plan else {
+                            placements.push(Placement {
+                                group: group.cloned(),
+                                placed: None,
+                                size,
+                            });
+                            return Ok(());
+                        };
+                        if clipped {
+                            return Err(Error::Render(
+                                "custom clip on gap label or its ancestors is unsupported".into(),
+                            ));
+                        }
+                        let route = match panel.routes.entry(key.clone()) {
+                            Entry::Occupied(entry) => entry.into_mut(),
+                            Entry::Vacant(entry) => {
+                                let visible = windows.get(&key).copied();
+                                entry.insert(if let Some((line, route)) = scientific {
+                                    Route::scientific(
+                                        (line, route),
+                                        owner,
+                                        lines,
+                                        frame,
+                                        address,
+                                        visible,
+                                    )?
+                                } else {
+                                    Route::new(
+                                        source, owner, lines, frame, address, &key.1, visible,
+                                    )?
+                                })
+                            }
+                        };
+                        if !key.matches(route.address, address) {
+                            return Err(Error::Render("mismatched gap carrier address".into()));
+                        }
+                        let placed = route.place(
+                            guide,
+                            key,
+                            &plan,
+                            frame.figure_height,
+                            visible,
+                            &mut parallels,
+                        )?;
                         placements.push(Placement {
-                            group,
-                            placed: None,
+                            group: group.cloned(),
+                            placed: Some(placed),
                             size,
                         });
-                        return Ok(());
-                    };
-                    if clipped {
-                        return Err(Error::Render(
-                            "custom clip on gap label or its ancestors is unsupported".into(),
-                        ));
-                    }
-                    let route = match panel.routes.entry(key.clone()) {
-                        Entry::Occupied(entry) => entry.into_mut(),
-                        Entry::Vacant(entry) => entry.insert(Route::new(
-                            source,
-                            owner,
-                            lines,
-                            frame,
-                            address,
-                            &key.1,
-                            windows.get(&key).copied(),
-                        )?),
-                    };
-                    if !key.matches(route.address, address) {
-                        return Err(Error::Render("mismatched gap carrier address".into()));
-                    }
-                    let placed = route.place(
-                        guide,
-                        key,
-                        &plan,
-                        frame.figure_height,
-                        visible,
-                        &mut parallels,
-                    )?;
-                    placements.push(Placement {
-                        group,
-                        placed: Some(placed),
-                        size,
-                    });
-                    Ok(())
-                })?;
+                        Ok(())
+                    },
+                )?;
                 panel.labels.insert(el.id.clone(), placements);
                 Ok(())
             },
@@ -471,15 +560,24 @@ impl<'a> Route<'a> {
     }
 
     fn select(&mut self, guide: &PathTextGuide) -> Result<(&mut Holes, &baseline::Part)> {
-        let ordinal = guide.part;
-        if guide.visible_only {
-            return self
-                .index
+        let scientific = !self.operations.is_empty();
+        let (holes, part) = if guide.visible_only {
+            self.index
                 .as_mut()
                 .and_then(|i| i.windows.as_mut())
                 .expect("requested panel index")
-                .select(ordinal);
+                .select(guide.part)?
+        } else {
+            self.full(guide.part)?
+        };
+        // All break contours came from the same original connection.
+        if scientific {
+            part.source_contour = 0;
         }
+        Ok((holes, part))
+    }
+
+    fn full(&mut self, ordinal: usize) -> Result<(&mut Holes, &mut baseline::Part)> {
         let pen = match &self.index {
             Some(index) => index.resolve(ordinal)?,
             None => ordinal,
@@ -488,7 +586,7 @@ impl<'a> Route<'a> {
         let travel = self.pens.get_mut(pen).ok_or_else(|| {
             Error::Render(format!("missing pathtext part; {count} continuous parts").into())
         })?;
-        let (_, part): &(usize, baseline::Part) = match &mut travel.baseline {
+        let (_, part): &mut (usize, baseline::Part) = match &mut travel.baseline {
             Some(part) => part,
             slot @ None => slot.insert((
                 ordinal,
@@ -505,6 +603,52 @@ impl<'a> Route<'a> {
         };
 
         Ok((&mut travel.holes, part))
+    }
+
+    fn scientific(
+        (line, route): Scientific<'_>,
+        owner: label_ops::Scope<'_>,
+        lines: &PanelLines<'_>,
+        frame: &FrameContext<'_>,
+        address: &'a ElementRef,
+        visible: Option<usize>,
+    ) -> Result<Self> {
+        let mut ops = Vec::new();
+        let path = line.carrier(&route, owner, lines, frame.figure_height, |i, r| {
+            ops.try_reserve(1)
+                .map_err(|_| Error::Render("line operation index allocation failed".into()))?;
+            ops.push((i, r));
+            Ok(())
+        })?;
+        let tf = super::Transform2D::figure_px();
+        let map = tf.curve_map(frame, None)?;
+        let indexed = baseline::ink::affine_indexed(&path, &tf, frame, &map, visible)?;
+        Ok(Route::indexed(address, map, indexed, ops))
+    }
+
+    fn indexed(
+        address: &'a ElementRef,
+        map: CurveMap,
+        (projected, runs, index): (Path2D, Vec<baseline::ink::Run>, baseline::ink::Index),
+        operations: Vec<(usize, Range<usize>)>,
+    ) -> Self {
+        let pens = runs
+            .into_iter()
+            .map(|run| Travel {
+                ink: run.ink.clone(),
+                source: Source::Run(run),
+                baseline: None,
+                holes: Vec::new(),
+            })
+            .collect();
+        Self {
+            address,
+            path: projected,
+            map: Rc::new(map),
+            index: Some(index),
+            pens,
+            operations,
+        }
     }
 
     fn new(
@@ -542,33 +686,12 @@ impl<'a> Route<'a> {
         let map = tf.curve_map(&frame, None)?;
         let affine = map.affine() && map.gaps(&frame).iter().all(|g| g.is_empty());
         if !affine || visible.is_some() {
-            let (projected, runs, index) = if affine {
-                baseline::ink::affine_indexed(
-                    path,
-                    &tf,
-                    &frame,
-                    &map,
-                    visible.expect("panel index"),
-                )?
+            let indexed = if affine {
+                baseline::ink::affine_indexed(path, &tf, &frame, &map, visible)?
             } else {
                 baseline::ink::indexed(path, &tf, &frame, &map, visible)?
             };
-            let pens = runs
-                .into_iter()
-                .map(|run| Travel {
-                    ink: run.ink.clone(),
-                    source: Source::Run(run),
-                    baseline: None,
-                    holes: Vec::new(),
-                })
-                .collect();
-            return Ok(Self {
-                address,
-                path: projected,
-                map: Rc::new(map),
-                index: Some(index),
-                pens,
-            });
+            return Ok(Self::indexed(address, map, indexed, Vec::new()));
         }
         let projected = project_affine(path, &tf, &frame, &map, |_| Ok(()))?;
         // Affine paint expands each Arc to cubics, preserving contour
@@ -593,6 +716,7 @@ impl<'a> Route<'a> {
             path: projected,
             map: Rc::new(map),
             index: None,
+            operations: Vec::new(),
             pens,
         })
     }

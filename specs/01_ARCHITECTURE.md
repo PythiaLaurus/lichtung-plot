@@ -241,6 +241,13 @@ primary scientific layer while enabling direct authored layers and editing.
   projection at paint time, even if all its placements are transparent.
   Cache the label's ordered occurrences separately from the carrier,
   including the original keys, effective sizes and hidden members.
+  For primary and installed scientific lines use the selected `LinePayload`
+  in that panel. If a reservation needs an installation early, populate
+  the ordinary installation cache. Walk `LineRoute` once to index both
+  the continuous CSS path and each connector operation's vertex range.
+  Key reservations by installation, leaf and original connection group.
+  Pass the resulting per-operation cuts with the selected panel to
+  primary emission; never mutate a shared scientific plan.
 - Independent segments, directed arcs and curves keep the original row selector
   on the live leaf. Use its actual kind and birth, never just the public
   role: arcs, curves and explicit paths all have role `Path`. Resolve IDs with

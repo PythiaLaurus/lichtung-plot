@@ -424,6 +424,7 @@ fn finish_selected_interior(
         } else {
             Some(crate::data::source::source_arc(
                 elements_draw::AuthoredElementsSnapshot {
+                    primary_gaps: None,
                     before_primary: combined_before,
                     after_primary: combined_after,
                 },

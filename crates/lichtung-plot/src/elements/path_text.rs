@@ -151,7 +151,7 @@ impl PathText {
     /// Repeat in paint order along the original keyed routes of an unselected
     /// native polyline, scientific Line or LinePath in each target panel.
     /// Select the label's original group key to retrieve one placement.
-    /// With [`Self::gap`], repetition requires a native polyline.
+    /// With [`Self::gap`], each member reserves its own edited advance.
     /// Disabled by default.
     pub fn repeat_groups(mut self, repeat: bool) -> Self {
         self.guide.repeat_groups = repeat;
@@ -162,13 +162,18 @@ impl PathText {
     /// whitespace), with `padding` extra CSS pixels at both ends. Zero
     /// clears exactly the advance. The default leaves the stroke intact.
     ///
-    /// Requires a referenced native path, polyline, segment, arc or curve
+    /// For native ink, reference a path, polyline, segment, arc or curve
     /// with a butt-capped solid-color stroke. For batches and
     /// bound templates, select the original record as for ordinary labels.
     /// Labels selecting the same record share gaps, including selections
     /// by row ID and by slot. Fills and original arrows stay intact.
     ///
-    /// For [`Element::line_xy`] and bound [`Element::line`], select a
+    /// Primary and installed scientific Line and LinePath support solid
+    /// round strokes of a single color per operation. Cuts have flat ends.
+    /// Dashes are unsupported on scientific carriers. Markers, bands
+    /// and observation labels keep their own ink.
+    ///
+    /// For scientific lines, [`Element::line_xy`] and bound [`Element::line`], select a
     /// single route or use [`Self::repeat_groups`] to reserve each keyed
     /// group's own edited advance. Explicit and repeated labels on the
     /// same route share gaps. Hidden or fully transparent labels cut nothing.

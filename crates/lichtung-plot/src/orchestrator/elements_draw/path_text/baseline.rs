@@ -213,7 +213,7 @@ impl Edge {
 
 #[derive(Default)]
 pub(super) struct Part {
-    source_contour: usize,
+    pub(super) source_contour: usize,
     edges: Vec<Edge>,
     // Decorations may query this once per label on a shared contour.
     straight: std::cell::OnceCell<bool>,

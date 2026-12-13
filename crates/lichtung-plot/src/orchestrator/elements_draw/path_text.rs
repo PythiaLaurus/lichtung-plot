@@ -102,29 +102,31 @@ impl SelectedLine<'_> {
     fn carrier(
         &self,
         route: &LineRoute<'_>,
-        ctx: &AuthoredLayerScaleContext<'_>,
+        owner: path_text::Scope<'_>,
+        lines: &super::PanelLines<'_>,
         height: f64,
+        record: impl FnMut(usize, std::ops::Range<usize>) -> Result<()>,
     ) -> Result<Path2D> {
-        let path = route.carrier(height).map_err(|e| {
+        let path = route.carrier(height, record).map_err(|e| {
             e.with_prefix(&format!(
                 "{:?} {:?} carrier group {:?} in panel {:?}",
                 self.slot,
                 self.source.kind(),
                 route.key,
-                ctx.lines.panel
+                lines.panel
             ))
         })?;
         // Line edits belong to the scientific source, text edits to the host.
         let edit = crate::elements::ops::resolve_primary_mark_override(
             self.source,
-            Some(ctx.owner.placement),
+            Some(owner.placement),
             crate::elements::ElementRole::Line,
             None,
             None,
             None,
             route.key,
             None,
-            ctx.lines.members.occurrence.as_ref(),
+            lines.members.occurrence.as_ref(),
         );
         Ok(crate::elements::primary_emit::apply_path_transform(
             path, &edit,
@@ -133,11 +135,10 @@ impl SelectedLine<'_> {
 }
 
 fn selected_line<'a>(
-    context: &AuthoredLayerScaleContext<'a>,
+    lines: &'a super::PanelLines<'_>,
     slot: LayerSlot,
     source: &'a PlotDescription,
 ) -> Result<SelectedLine<'a>> {
-    let lines = context.lines;
     let (payload, source) = match slot {
         LayerSlot::Primary => lines.primary.map(|line| (line, source)),
         LayerSlot::Added(index) => lines
@@ -178,8 +179,8 @@ fn selected_line<'a>(
 // layer and slot mask for each referenced native layer in this measurement:
 // copying an edited inline collection per label would be quadratic.
 pub(super) struct NativeLayers<'a> {
-    views: std::collections::HashMap<crate::data::InstanceId, NativeView<'a>>,
-    gap_hosts: Vec<crate::data::InstanceId>,
+    pub(super) views: std::collections::HashMap<crate::data::InstanceId, NativeView<'a>>,
+    pub(super) gap_hosts: Vec<crate::data::InstanceId>,
 }
 
 pub(super) struct NativeView<'a> {
@@ -404,11 +405,17 @@ fn resolve<'a>(
                 Carrier::Native(path) => path,
                 Carrier::Line { source, group, .. } => {
                     let slot = reference.layer_slot();
-                    let line = selected_line(context, slot, source)?;
+                    let line = selected_line(context.lines, slot, source)?;
                     let route =
                         line.payload
                             .route(group, slot, source.kind(), context.lines.panel)?;
-                    let path = line.carrier(&route, context, frame.figure_height)?;
+                    let path = line.carrier(
+                        &route,
+                        context.owner,
+                        context.lines,
+                        frame.figure_height,
+                        |_, _| Ok(()),
+                    )?;
                     return Ok(ResolvedGuide {
                         guide,
                         geometry: GuidePath::ProjectedLine(path),
@@ -563,7 +570,7 @@ pub(super) fn visit_keys(
     let (slot, carrier) = repeated_carrier(guide, ctx)?;
     match carrier {
         Carrier::Line { source, .. } => {
-            for route in selected_line(ctx, slot, source)?.payload.routes() {
+            for route in selected_line(ctx.lines, slot, source)?.payload.routes() {
                 visit(route.key.expect("repeated scientific group"))?;
             }
         }
@@ -658,9 +665,13 @@ pub(super) fn emit(
                 group: Some(key),
                 geometry: match route {
                     Operand::Native(route) => GuidePath::Source(route.guide()?),
-                    Operand::Scientific(line, route) => {
-                        GuidePath::ProjectedLine(line.carrier(&route, ctx, frame.figure_height)?)
-                    }
+                    Operand::Scientific(line, route) => GuidePath::ProjectedLine(line.carrier(
+                        &route,
+                        ctx.owner,
+                        ctx.lines,
+                        frame.figure_height,
+                        |_, _| Ok(()),
+                    )?),
                 },
                 transform: tf.clone(),
             };
@@ -678,7 +689,7 @@ pub(super) fn emit(
             }
         }
         Carrier::Line { source, .. } => {
-            let line = selected_line(ctx, slot, source)?;
+            let line = selected_line(ctx.lines, slot, source)?;
             for route in line.payload.routes() {
                 let key = route.key.ok_or_else(|| {
                     Error::Render("missing original group on repeated line".into())

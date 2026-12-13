@@ -779,6 +779,21 @@ repetition assigns the carrier's group key to the label's own metrics,
 pick target and frozen text. An explicit group selection still emits one
 unselected label.
 
+For primary and installed scientific Line and LinePath, merge cuts on
+each continuous route before intersecting them with the original drawing
+operations. Use vertex occurrence and edge fraction, preserving both
+copies of a shared vertex. A cut exactly at an operation boundary also
+removes the adjoining projecting cap. Use the original `draw_line`
+coordinate and width quantization (including Y inversion order), or
+the effective edited vector path when drawn as a vector. Retain round
+joins and original round ends; use flat ends only at cuts. Emit the
+retained outlines together as one nonzero fill per affected operation,
+including for translucent paint. Keep its original order, group, clip,
+compositing, pick and extraction owners. Omit fully covered operations.
+Do not cut markers, bands or observation labels, or change domains or
+legends. Reject scientific dashes, non-round strokes, non-solid paints
+and carrier path effects on affected operations.
+
 Preserve joins within retained spans and reuse the original paint
 commands on uncut runs. For solid strokes retain native
 affine Bézier subcurves. Emit restricted directed arcs as tolerance-controlled

@@ -256,13 +256,18 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
         lichtung_plot::NumericValues::new("x", [0., 1.]),
         lichtung_plot::NumericValues::new("y", [0., 1.]),
     );
-    let label = Element::pathtext(
-        science.element_ref(lichtung_plot::elements::LayerSlot::Primary)?,
-        "I",
-    )
-    .gap(0.)?;
+    let primary = science.element_ref(lichtung_plot::elements::LayerSlot::Primary)?;
+    let connector = science.element_ref(
+        ElementQuery::children(&primary).role(lichtung_plot::elements::ElementRole::Line),
+    )?;
+    let label = Element::pathtext(primary, "I").gap(0.)?;
     assert!(science
-        .add(label)
+        .add(label)?
+        .edit_elements(
+            [connector],
+            [ElementEdit::path_effects([PathEffect::Normal])]
+        )?
+        .render()
         .is_err_and(|e| e.to_string().contains("gap")));
     for bad in [
         Element::path(path.close()).no_stroke(),

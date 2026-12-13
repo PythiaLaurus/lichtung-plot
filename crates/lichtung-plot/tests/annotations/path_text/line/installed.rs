@@ -33,6 +33,7 @@ fn installed_line_uses_its_effective_breaks_before_and_after_reordering() -> Res
         .is_err());
     let snapshot = plot.read_element(&road)?;
     let fork = plot.clone().replace_element(&road, snapshot.clone())?;
+    let base = plot.clone();
     let plot = plot.add_with(
         Element::pathtext(road.group("a"), "N")
             .part(1)
@@ -68,6 +69,7 @@ fn installed_line_uses_its_effective_breaks_before_and_after_reordering() -> Res
         .hit_test(at)?
         .iter()
         .any(|h| h.element().and_then(|e| e.reference()) == Some(&selected)));
+    check_broken_gap(base, &road, &selected, at, area.width())?;
     let moved = plot
         .clone()
         .move_elements([road.clone()], LayerOrder::Below)?
@@ -86,6 +88,46 @@ fn installed_line_uses_its_effective_breaks_before_and_after_reordering() -> Res
         "{err}"
     );
     plot.remove_elements([name, road])?.render()?;
+    Ok(())
+}
+
+fn check_broken_gap(
+    plot: Plot<lichtung_plot::kind::Line>,
+    road: &lichtung_plot::elements::ElementRef,
+    selected: &lichtung_plot::elements::ElementRef,
+    at: (f64, f64),
+    width: f64,
+) -> Result<()> {
+    let retained = width * 0.96 / 2.;
+    let reserving = plot
+        .add_with(
+            Element::pathtext(road, "N")
+                .repeat_groups(true)
+                .visible_only(true)
+                .part(1)
+                .align(PathAlign::Center)
+                .gap(13.)?,
+            Overlay::default().name("gap").order(LayerOrder::Below),
+        )?
+        .add(
+            Element::pathtext(road.group("a"), "I")
+                .align(PathAlign::Center)
+                .part(1)
+                .gap(1.)?,
+        )?;
+    let cut = reserving.render_for_picking()?;
+    let label = reserving.element_ref("gap")?.group("a");
+    let gap = cut.output().text_metrics(&label)?;
+    assert_eq!(gap.path().unwrap().source_contour(), 0);
+    for (dx, expected) in [(10., false), (30., true), (retained + width * 0.04, true)] {
+        assert_eq!(
+            cut.hit_test((at.0 + dx, at.1))?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(selected)),
+            expected
+        );
+    }
+    assert!(!cut.output().drawn_element(selected)?.is_empty());
     Ok(())
 }
 

@@ -467,12 +467,6 @@ fn bind(
     if let PathTextCarrier::Element(reference) = &mut guide.carrier {
         let carrier = resolve_guide(desc, source, reference, guide.repeat_groups)
             .map_err(|e| e.with_prefix(&format!("pathtext {:?}", text.as_str())))?;
-        if guide.gap.is_some() && !matches!(&carrier, Carrier::Native(_)) {
-            return Err(Error::Data(
-                "pathtext gap requires a referenced native path, segment, arc, curve or polyline"
-                    .into(),
-            ));
-        }
         let (parent, id, role, revision, domain) = match carrier {
             Carrier::Native(path) => {
                 if let Some(key) = path.group {

@@ -294,7 +294,7 @@ pub(in super::super) fn affine_indexed(
     tf: &Transform2D,
     frame: &FrameContext<'_>,
     map: &super::CurveMap,
-    last: usize,
+    last: Option<usize>,
 ) -> Result<(Path2D, Vec<Run>, Index)> {
     let mut ranges = Vec::new();
     let ink = super::super::super::project_affine(path, tf, frame, map, |range| {
@@ -302,7 +302,7 @@ pub(in super::super) fn affine_indexed(
     })?;
     let contours = super::contours(ink.commands()).collect::<Result<Vec<_>>>()?;
     let mut index = Index::default();
-    index.windows = Some(Windows::new(last));
+    index.windows = last.map(Windows::new);
     let mut pens = Vec::new();
     breaks::visit_runs::<()>(
         path,

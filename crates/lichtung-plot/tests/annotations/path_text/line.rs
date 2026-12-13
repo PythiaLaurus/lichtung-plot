@@ -184,12 +184,20 @@ fn inward_rounding_at_open_break_edges_loses_neither_ink_nor_label_part() -> Res
     };
     let labelled = plot
         .add_named(label(0), "first")?
-        .add_named(label(1), "last")?;
-    let out = labelled.render()?;
+        .add_named(label(1).gap(f64::MAX)?, "last")?;
+    let frame = labelled.render_for_picking()?;
+    let out = frame.output();
     for (name, length) in [("first", 25.), ("last", 8.)] {
         let metrics = out.text_metrics(labelled.element_ref(name)?)?;
         let path = metrics.path().unwrap();
         assert!((path.length() - length * unit).abs() < 0.003);
+        assert_eq!(
+            frame
+                .hit_test(path.page_samples()[1])?
+                .iter()
+                .any(|hit| hit.element().and_then(|e| e.reference()) == Some(&road)),
+            name == "first"
+        );
         assert!(plain
             .hit_test(path.page_samples()[1])?
             .iter()
@@ -340,6 +348,7 @@ fn projected_duplicate_is_not_a_gap_and_labels_never_reinvoke_the_callback() -> 
     let plain = calls.swap(0, Ordering::Relaxed);
     assert!(plain > 0);
     let labelled = plot
+        .clone()
         .pathtext(root.group("road"), "R")?
         .add_named(Element::pathtext(&root, "R").repeat_groups(true), "each")?
         .add_with(
@@ -367,7 +376,27 @@ fn projected_duplicate_is_not_a_gap_and_labels_never_reinvoke_the_callback() -> 
         "{metrics:?}, {area:?}"
     );
     assert_eq!(strokes(&out)?, plain_strokes);
+    assert_eq!(calls.swap(0, Ordering::Relaxed), plain);
+    let gapped = plot
+        .add_named(
+            Element::pathtext(&root, "R").repeat_groups(true).gap(5.)?,
+            "each",
+        )?
+        .add_with(
+            Element::pathtext(&installed, "R")
+                .repeat_groups(true)
+                .gap(6.)?,
+            lichtung_plot::elements::Overlay::default()
+                .name("early")
+                .order(LayerOrder::Below),
+        )?;
+    let out = gapped.render()?;
     assert_eq!(calls.load(Ordering::Relaxed), plain);
+    assert_eq!(
+        metrics,
+        out.text_metrics(gapped.element_ref("early")?.group("road"))?
+    );
+    assert!(strokes(&out)? < plain_strokes);
     Ok(())
 }
 
@@ -750,7 +779,7 @@ fn repeated_neutral_routes_select_parts_within_the_group() -> Result<()> {
     )?)
     .x_breaks([AxisInterval::open(0.4, 0.6)?])?;
     let road = plot.element_ref(line(&plot.element_ref(LayerSlot::Primary)?))?;
-    let plot = plot.add_named(item(road), "names")?;
+    let plot = plot.add_named(item(road).gap(4.)?, "names")?;
     let original = plot.element_ref("names")?.group("v");
     let canvas = Canvas::grid(1, 2)?
         .size(1000, 330)
@@ -766,7 +795,7 @@ fn repeated_neutral_routes_select_parts_within_the_group() -> Result<()> {
     for (group, sign) in [("u", 1.), ("v", -1.)] {
         let m = out.text_metrics(names.group(group))?;
         let path = m.path().unwrap();
-        assert_eq!(path.part(), 1);
+        assert_eq!((path.source_contour(), path.part()), (0, 1));
         assert!(path.tangent().0 * sign > 0.999);
     }
     Ok(())
@@ -821,5 +850,186 @@ fn repeated_members_are_local_to_their_panel_even_when_hidden_or_clipped() -> Re
         .render()?;
     assert!(hidden.text_metrics_in(&b, &common)?.is_hidden());
     assert!(hidden.text_metrics(names.group("only"))?.is_hidden());
+    Ok(())
+}
+
+#[test]
+fn gap_spans_sorted_strokes_with_round_original_ends_and_flat_cuts() -> Result<()> {
+    use kurbo::{BezPath, Shape};
+    use lichtung_plot::style::LinePattern;
+    let plot = Plot::line(numbers("x", [50., 2., 10.]), numbers("y", [0.57; 3]))
+        .size(643, 360)
+        .x_scale(AxisScale::Log10)
+        .x_limits(1., 100.)
+        .y_limits(0., 1.)
+        .source_rows(SourceRows::new([23, 2, 18])?)
+        .show_markers(false)
+        .line_width(numbers("width", [2., 1., 3.]), WidthScale::linear(4., 12.)?)
+        .line_width_legend(false);
+    let root = plot.element_ref(LayerSlot::Primary)?;
+    let road = plot.element_ref(line(&root))?;
+    let label = Element::pathtext(&root, "I")
+        .align(PathAlign::Center)
+        .reverse(true)
+        .upright(true)
+        .normal_offset(17.)?;
+    let plain = plot.clone().add_named(label.clone(), "name")?;
+    let reference = plain.render()?;
+    let bytes = reference.encode(Format::svg())?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    let original = doc
+        .descendants()
+        .filter(|n| {
+            n.has_tag_name("polyline") && matches!(n.attribute("stroke-width"), Some("4" | "12"))
+        })
+        .flat_map(|n| n.attribute("points").unwrap().split_whitespace())
+        .map(|p| {
+            let (x, y) = p.split_once(',').unwrap();
+            (x.parse::<f64>().unwrap(), y.parse::<f64>().unwrap())
+        })
+        .collect::<Vec<_>>();
+    let [(left, y), (x, _), _, (right, _)] = original[..] else {
+        panic!("{original:?}")
+    };
+    let plot = plot.add_named(label.gap(10.)?, "name")?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let m = out.text_metrics(plot.element_ref("name")?)?;
+    assert_eq!(m, reference.text_metrics(plain.element_ref("name")?)?);
+    let (start, end) = m.path().unwrap().interval();
+    let half = (end - start) / 2. + 10.;
+    let hit = |dx, dy| -> Result<_> {
+        Ok(frame
+            .hit_test((x + dx, y + dy))?
+            .iter()
+            .any(|h| h.element().and_then(|e| e.reference()) == Some(&road)))
+    };
+    for (sign, r) in [(-1., 2.), (1., 6.)] {
+        assert!(!hit(sign * (half - 0.2), 0.)?);
+        assert!(hit(sign * (half + 0.2), r - 0.2)?);
+        assert!(!hit(sign * (half + 0.2), r + 0.2)?);
+    }
+    assert!(hit(left - x - 1.8, 0.)? && hit(right - x + 5.8, 0.)?);
+    assert!(!hit(right - x + 5., 5.)?);
+    for target in [&road, &root] {
+        let replay = Plot::drawing()
+            .size(643, 360)
+            .add(out.drawn_element(target)?)?
+            .render()?;
+        let bytes = replay.encode(Format::svg())?;
+        let doc = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+        let boxes = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("path") && n.attribute("fill").is_some_and(|s| s != "none"))
+            .map(|n| {
+                BezPath::from_svg(n.attribute("d").unwrap())
+                    .unwrap()
+                    .bounding_box()
+            })
+            .collect::<Vec<_>>();
+        let [first, last] = boxes[..] else {
+            panic!("{boxes:?}")
+        };
+        assert!(
+            (first.x0 - left + 2.).abs() < 2e-6 && (last.x1 - right - 6.).abs() < 2e-6,
+            "{boxes:?}"
+        );
+        assert!((first.x1 - x + half).abs() < 0.002 && (last.x0 - x - half).abs() < 0.002);
+    }
+    let err = plot
+        .edit_elements(
+            [road],
+            [ElementEdit::line_pattern(Some(LinePattern::Dashed))],
+        )?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("gap") && err.contains("dash"), "{err}");
+    Ok(())
+}
+
+#[test]
+fn line_path_merges_visible_and_full_cuts_on_the_edited_member_only() -> Result<()> {
+    let plot = Plot::line_path_grouped(
+        numbers("x", [-1., 0., 0.5, 1., 0.5, 0.9]),
+        numbers("y", [0.2, 0.5, 0.2, 0.5, 0.8, 0.8]),
+        CategoryValues::new("route", ["u", "v", "u", "v", "u", "u"])?,
+    )
+    .size(640, 360)
+    .x_limits(0., 1.)
+    .y_limits(0., 1.)
+    .show_markers(false);
+    let root = plot.element_ref(LayerSlot::Primary)?;
+    let road = plot.element_ref(line(&root))?;
+    let member = road.group("u");
+    let plot = plot
+        .add_named(
+            Element::pathtext(&root, "I")
+                .repeat_groups(true)
+                .visible_only(true)
+                .at(70.)?
+                .align(PathAlign::Center)
+                .gap(8.)?,
+            "names",
+        )?
+        .add(
+            Element::pathtext(&member, "I")
+                .at(55.)?
+                .align(PathAlign::Center)
+                .reverse(true)
+                .upright(true)
+                .gap(14.)?,
+        )?;
+    let names = plot.element_ref("names")?;
+    let plot = plot
+        .edit_elements([names.group("v")], [ElementEdit::visible(false)])?
+        .edit_elements(
+            [names.group("u")],
+            [ElementEdit::text("WW"), ElementEdit::font_size(24.)?],
+        )?
+        .edit_elements(
+            [member.clone()],
+            [
+                ElementEdit::line_width(12.)?,
+                ElementEdit::transform(
+                    Transform2D::figure_px().after(Affine2D::translate(0., 7.)?),
+                ),
+            ],
+        )?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let area = out
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let hit = |r: &ElementRef, x, y| -> Result<_> {
+        Ok(frame
+            .hit_test((area.left() + x, area.top() + y))?
+            .iter()
+            .any(|h| h.element().and_then(|e| e.reference()) == Some(r)))
+    };
+    let (w, h) = (area.width(), area.height());
+    let (lo, hi) = (0.8 * h + 7., 0.2 * h + 7.);
+    let m = out.text_metrics(names.group("u"))?;
+    let (_, b) = m.path().unwrap().interval();
+    assert!(b > 80. && !hit(&member, b + 7., lo)? && hit(&member, b + 9., lo)?);
+    assert!(!hit(&member, 0.9 * w - 55., hi)? && hit(&member, 0.9 * w - 10., hi)?);
+    assert!(hit(&member, 0.5 * w + 4., lo + 4.)? && !hit(&member, 0.5 * w + 5., lo + 5.)?);
+    assert!(hit(&road.group("v"), 70., h / 2.)?);
+    assert!(out.text_metrics(names.group("v"))?.is_hidden());
+    let replay = Plot::drawing()
+        .size(640, 360)
+        .add(out.drawn_element(&member)?)?
+        .render()?;
+    let bytes = replay.encode(Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&bytes).unwrap();
+    assert!(!svg.contains("<polyline ") && !svg.contains("<text "));
+    let image = resvg::tiny_skia::Pixmap::decode_png(
+        &replay.encode(Format::png().sizing(lichtung_plot::output::PngSizing::Width(640)))?,
+    )
+    .unwrap();
+    let index = |p: f64| (0..640).find(|i| f64::from(*i) >= p).unwrap();
+    let pixel = |dx| image.pixel(index(area.left() + dx), index(area.top() + lo));
+    assert_eq!(pixel(70.), image.pixel(0, 0));
+    assert_ne!(pixel(b + 12.), image.pixel(0, 0));
     Ok(())
 }

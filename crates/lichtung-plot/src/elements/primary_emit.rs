@@ -15,9 +15,12 @@
 //! extraction across all 25 published scientific plot families (`02`).
 //!
 //! Invariant: when a primary mark has no active `LocalEditRecord` override (and
-//! `primary_visible` is `true`), `PrimaryOverrideBackend` forwards the exact
+//! `primary_visible` is `true` and no stroke gap is reserved), `PrimaryOverrideBackend` forwards the exact
 //! unmodified canonical `Backend` call so unedited and cleared (`None`) plots
 //! stay byte-for-byte identical.
+
+mod line_gap;
+pub(crate) use line_gap::LineGaps;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -73,6 +76,7 @@ pub(crate) struct PrimaryMarkTag {
     /// A selected text occurrence, bound by observation or scientific member.
     /// Literal supplemental text still uses the legacy layer-wide edits.
     label: Option<LabelBinding>,
+    connector: Option<usize>,
     pub(crate) row_slot: Option<usize>,
     pub(crate) row_id: Option<usize>,
     pub(crate) group_key: Option<GroupKey>,
@@ -152,6 +156,7 @@ impl PrimaryMarkTag {
             role,
             side: None,
             label: None,
+            connector: None,
             row_slot: None,
             row_id: None,
             group_key: None,
@@ -198,6 +203,12 @@ impl PrimaryMarkTag {
     }
 
     #[must_use]
+    pub(crate) const fn with_connector(mut self, index: usize) -> Self {
+        self.connector = Some(index);
+        self
+    }
+
+    #[must_use]
     pub(crate) fn with_group(mut self, group_key: Option<GroupKey>) -> Self {
         self.group_key = group_key;
         self
@@ -225,6 +236,7 @@ impl PrimaryMarkTag {
             role,
             side: None,
             label: None,
+            connector: None,
             row_slot: None,
             row_id: None,
             group_key: None,
@@ -242,6 +254,7 @@ impl PrimaryMarkTag {
             role: ElementRole::Layer,
             side: None,
             label: None,
+            connector: None,
             row_slot: None,
             row_id: None,
             group_key: None,
@@ -537,6 +550,7 @@ pub(crate) struct PrimaryOverrideBackend<'a> {
     source: &'a PlotDescription,
     ctx: &'a PrimaryRenderContext,
     has_overrides: bool,
+    line_gaps: Option<&'a LineGaps>,
     line_domain: Option<Arc<crate::data::group_key::LineGroupDomain>>,
     primary_visible: bool,
     capture_picks: bool,
@@ -589,6 +603,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             source,
             ctx,
             has_overrides,
+            line_gaps: None,
             line_domain: source.line_group_domain(),
             primary_visible,
             capture_picks,
@@ -610,6 +625,13 @@ impl<'a> PrimaryOverrideBackend<'a> {
         }
     }
 
+    #[must_use]
+    pub(crate) fn with_line_gaps(mut self, gaps: Option<&'a LineGaps>) -> Self {
+        self.line_gaps = gaps;
+        self
+    }
+
+    #[must_use]
     pub(crate) fn with_domain_clip(mut self, svg_d: Option<&str>) -> Self {
         self.domain_clip_d = svg_d.map(str::to_owned);
         self
@@ -1328,6 +1350,16 @@ impl<'a> PrimaryOverrideBackend<'a> {
         geom_kind: GeometryKind,
     ) -> Result<()> {
         let path_css = apply_path_transform(path_css, rec);
+        let (path_css, fill, stroke) = if let Some(gap) = self.connector_gap() {
+            let stroke = stroke.expect("line connector stroke");
+            let outline = gap.outline(&path_css, &stroke, rec)?;
+            if outline.is_empty() {
+                return Ok(());
+            }
+            (outline, Some(stroke.paint), None)
+        } else {
+            (path_css, fill, stroke)
+        };
         let clip_svg = rec.clip.as_ref().and_then(|c| self.clip_to_svg_path(c));
         if let Some((ref d, rule)) = clip_svg {
             self.inner.begin_path_clip(d, rule)?;
@@ -2099,7 +2131,10 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     kind,
                 );
             }
-            let mut modified = style.clone();
+        }
+        let mut modified;
+        let style = if let Some(r) = rec.as_ref() {
+            modified = style.clone();
             if let StyleOverride::Set(s) = &r.stroke {
                 if let Some(c) = s.get_paint().as_solid() {
                     modified.color = c;
@@ -2125,25 +2160,13 @@ impl Backend for PrimaryOverrideBackend<'_> {
             {
                 modified.color = modified.color.with_alpha(a);
             }
-            let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
-            if let Ok(path) = Path2D::from_points(css_pts, false) {
-                let vp = CanonicalVectorPath {
-                    svg_d: path.to_svg_d(),
-                    fill: None,
-                    fill_rule: FillRule::NonZero,
-                    stroke: Some(line_style_to_canonical(&modified)),
-                };
-                self.record_drawn_op(DrawOp::Path(vp));
-            }
-            let kind = if points.len() == 2 {
-                GeometryKind::Segment
-            } else {
-                GeometryKind::Line
-            };
-            return self.emit_owned(kind, |b| b.draw_line(points, &modified));
+            &modified
+        } else {
+            style
+        };
+        if self.connector_gap().is_some() {
+            return self.emit_gapped_line(points, style);
         }
-
-        // Unedited fast path: forward verbatim + passively capture drawn ops and pick owner.
         if self.current_tag().is_some_and(|t| !t.is_chrome) {
             let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
             if let Ok(path) = Path2D::from_points(css_pts, false) {

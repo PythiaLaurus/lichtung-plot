@@ -26,6 +26,7 @@ use crate::elements::scene::{
     resolve_asset_dimensions, AuthoredLayer, CustomElementContext, CustomElementScope, Element,
     ElementKind,
 };
+use crate::elements::{primary_emit::LineGaps, LayerSlot};
 use crate::font::canonical::FrozenFontRegistry;
 use crate::layout::{fit, Anchor, PixelRect, Projection};
 use crate::render::backend::{Backend, PlacedText, PlannedTextPlacement, Point2D, TextAnchor};
@@ -82,13 +83,14 @@ pub(crate) enum DrawOp {
 #[derive(Debug, Clone)]
 pub(crate) enum MeasuredAddedOp {
     Authored(Vec<DrawOp>),
-    Scientific(Arc<MeasuredScientificDraw>),
+    Scientific(Arc<MeasuredScientificDraw>, Option<LineGaps>),
 }
 
 /// Frozen authored and native scientific attached-layer content ready for deterministic replay
 /// (`01`–`04` / `B04`), partitioned around `LayerSlot::Primary` according to `layer_draw_order` (`02`).
 #[derive(Debug, Clone)]
 pub(crate) struct AuthoredElementsSnapshot {
+    pub(crate) primary_gaps: Option<LineGaps>,
     pub(crate) before_primary: Vec<MeasuredAddedOp>,
     pub(crate) after_primary: Vec<MeasuredAddedOp>,
 }
@@ -276,7 +278,6 @@ impl AuthoredElementsSnapshot {
             native: &native,
             installed: std::collections::HashMap::new(),
         };
-        lines.gaps = path_text::gap::prepare(source, owner, &lines, &frame, request, scope)?;
         let measure = |slot, sci: &crate::builder::ScientificLayer| -> Result<_> {
             let ctx = host_context.ok_or_else(|| Error::Render(
                 "measuring an overlaid native scientific layer requires host PlotMeasureContext".into(),
@@ -295,6 +296,18 @@ impl AuthoredElementsSnapshot {
             )?
             .map(Arc::new))
         };
+        // Gap reservations precede both paint positions. Use the same
+        // installation cache as ordinary guide dependencies.
+        for host in &carriers.gap_hosts {
+            for el in authored_declarations(&carriers.views[host].layer.elements) {
+                if matches!(&el.kind, ElementKind::PathText {guide,..} if guide.gap.is_some()) {
+                    if let Some((slot, sci)) = label_ops::installed(source, el) {
+                        lines.ensure(slot, || measure(slot, sci))?;
+                    }
+                }
+            }
+        }
+        lines.gaps = path_text::gap::prepare(source, owner, &lines, &frame, request, scope)?;
         for (entry, is_before) in ordered_entries {
             let target_items = if is_before {
                 &mut before_primary
@@ -316,7 +329,8 @@ impl AuthoredElementsSnapshot {
                     // Only the original drawing slot contributes geometry and ink.
                     if let Some(draw) = draw {
                         geometry.append(&draw.marks.geometry)?;
-                        target_items.push(MeasuredAddedOp::Scientific(draw));
+                        let gaps = lines.gaps.scientific.remove(&LayerSlot::Added(entry.slot));
+                        target_items.push(MeasuredAddedOp::Scientific(draw, gaps));
                     }
                     continue;
                 }
@@ -439,7 +453,8 @@ impl AuthoredElementsSnapshot {
                 target_items.push(MeasuredAddedOp::Authored(layer_ops));
             }
         }
-        if before_primary.is_empty() && after_primary.is_empty() {
+        let primary_gaps = lines.gaps.scientific.remove(&LayerSlot::Primary);
+        if before_primary.is_empty() && after_primary.is_empty() && primary_gaps.is_none() {
             return Ok(None);
         }
         for item in before_primary.iter().chain(after_primary.iter()) {
@@ -452,6 +467,7 @@ impl AuthoredElementsSnapshot {
             }
         }
         Ok(Some(Self {
+            primary_gaps,
             before_primary,
             after_primary,
         }))
@@ -487,6 +503,7 @@ impl AuthoredElementsSnapshot {
             )?;
         }
         Ok(Self {
+            primary_gaps: None,
             before_primary: Vec::new(),
             after_primary: if after_primary.is_empty() {
                 Vec::new()
@@ -1750,7 +1767,7 @@ fn replay_added_ops(items: &[MeasuredAddedOp], backend: &mut dyn Backend) -> Res
     for item in items {
         match item {
             MeasuredAddedOp::Authored(ops) => replay_draw_ops(ops, backend)?,
-            MeasuredAddedOp::Scientific(sci) => sci.draw(backend)?,
+            MeasuredAddedOp::Scientific(sci, gaps) => sci.draw(backend, gaps.as_ref())?,
         }
     }
     Ok(())

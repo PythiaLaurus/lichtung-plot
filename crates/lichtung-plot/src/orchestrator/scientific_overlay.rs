@@ -133,11 +133,16 @@ impl std::fmt::Debug for MeasuredScientificDraw {
 
 impl MeasuredScientificDraw {
     /// Replay the frozen native scientific marks through [`PrimaryOverrideBackend`].
-    pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<()> {
+    pub(crate) fn draw(
+        &self,
+        backend: &mut dyn Backend,
+        gaps: Option<&crate::elements::primary_emit::LineGaps>,
+    ) -> Result<()> {
         if let Some((opacity, blend, isolation)) = self.layer_group {
             backend.begin_composite_group(opacity, blend, isolation)?;
         }
-        let mut wrapped = PrimaryOverrideBackend::new(backend, &self.source, &self.primary_context);
+        let mut wrapped = PrimaryOverrideBackend::new(backend, &self.source, &self.primary_context)
+            .with_line_gaps(gaps);
         let begin = wrapped.begin_primary_root_effects();
         let drawn = match begin {
             Ok(()) => self.marks.draw(&self.owner, &self.source, &mut wrapped),

@@ -159,6 +159,30 @@ impl Run {
         Ok(())
     }
 
+    /// Scientific paths have one straight trace per nonempty edge.
+    /// At a repeated vertex include all zero-length operands in the cut.
+    pub(in super::super::super) fn line_cuts(
+        &self,
+        out: &mut Vec<std::ops::Range<(usize, f64)>>,
+    ) -> Result<()> {
+        for &(a, b) in &self.cuts {
+            crate::operation::check()?;
+            let start = if a.t == 0. {
+                a.trace
+                    .checked_sub(1)
+                    .map_or(self.ink.start, |i| self.pieces[i].trace.command)
+            } else {
+                self.pieces[a.trace].trace.command - 1
+            };
+            let end = self
+                .pieces
+                .get(b.trace)
+                .map_or(self.ink.end - 1, |p| p.trace.command - 1);
+            push(out, (start, a.t)..(end, b.t))?;
+        }
+        Ok(())
+    }
+
     pub(in super::super::super) fn reserved(&self) -> bool {
         !self.cuts.is_empty()
     }

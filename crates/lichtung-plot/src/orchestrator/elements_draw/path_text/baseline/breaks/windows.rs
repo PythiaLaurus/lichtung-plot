@@ -149,7 +149,7 @@ impl Windows {
     pub(in super::super::super) fn select(
         &mut self,
         ordinal: usize,
-    ) -> Result<(&mut Vec<(f64, f64)>, &Part)> {
+    ) -> Result<(&mut Vec<(f64, f64)>, &mut Part)> {
         let count = self.parts.len();
         let Some(w) = self.parts.get_mut(ordinal) else {
             return Err(Error::Render(

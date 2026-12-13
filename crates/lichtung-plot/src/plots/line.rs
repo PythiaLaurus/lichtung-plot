@@ -1899,16 +1899,21 @@ fn project(
 pub(crate) struct LineRoute<'a> {
     pub(crate) key: Option<&'a GroupKey>,
     marks: &'a [LineMark],
+    first_mark: usize,
 }
 
 impl LineRoute<'_> {
     /// Adapt the chosen connector operands to the page-space baseline.
     /// No producer, data lookup, projection or style callback runs here.
-    pub(crate) fn carrier(&self, height: f64) -> Result<crate::elements::Path2D, Error> {
+    pub(crate) fn carrier(
+        &self,
+        height: f64,
+        mut record: impl FnMut(usize, std::ops::Range<usize>) -> crate::Result<()>,
+    ) -> Result<crate::elements::Path2D, Error> {
         use crate::elements::{Path2D, PathCommand};
         let mut path = Path2D::new();
         let mut has_length = false;
-        for mark in self.marks {
+        for (index, mark) in self.marks.iter().enumerate() {
             crate::operation::check()?;
             let LineMark::Line {
                 points, continues, ..
@@ -1919,6 +1924,10 @@ impl LineRoute<'_> {
             if points.len() < 2 {
                 continue;
             }
+            // A style change reuses the previous vertex but still owns
+            // both endpoints in its own backend operation.
+            let start = path.commands().len() - usize::from(*continues);
+            record(self.first_mark + index, start..start + points.len())?;
             for (i, p) in points.iter().enumerate() {
                 crate::operation::checkpoint()?;
                 if i == 0 && *continues {
@@ -1950,6 +1959,7 @@ impl LinePayload {
             LineRoute {
                 key: key.as_ref(),
                 marks: &self.marks[*start..end],
+                first_mark: *start,
             }
         })
     }
@@ -2008,7 +2018,7 @@ impl LinePayload {
             Some(LayerSlot::Primary),
             |backend| {
                 with_clip(backend, self.clip, |backend| {
-                    for mark in &self.marks {
+                    for (index, mark) in self.marks.iter().enumerate() {
                         match mark {
                             LineMark::Ribbon(points, style, group_key) => {
                                 with_mark_tag(
@@ -2027,6 +2037,7 @@ impl LinePayload {
                                 with_mark_tag(
                                     backend,
                                     &PrimaryMarkTag::role(ElementRole::Line)
+                                        .with_connector(index)
                                         .with_group(group_key.clone()),
                                     |b| b.draw_line(points, style),
                                 )?;

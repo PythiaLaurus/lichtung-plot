@@ -955,7 +955,13 @@ impl PlotRenderResult {
                 let mut wrapped = crate::elements::primary_emit::PrimaryOverrideBackend::new(
                     backend, source, pctx,
                 )
-                .with_domain_clip(domain_clip);
+                .with_domain_clip(domain_clip)
+                .with_line_gaps(
+                    annotations
+                        .authored
+                        .as_ref()
+                        .and_then(|a| a.primary_gaps.as_ref()),
+                );
                 if let Some(plan) = &self.significance {
                     wrapped.bind_brackets(plan, significance_visible)?;
                 }

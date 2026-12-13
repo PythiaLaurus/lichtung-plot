@@ -993,9 +993,10 @@ at each end are CSS distances along the actual label baseline `Q`.
 Apply `reverse` before the left normal offset as above. Upright reading
 does not change the reservation.
 
-Require a live reference to `Element::path`, a native polyline or one
-independent segment, directed arc or curvature connector. Use ordinary
-record selection for single declarations, batches and bound templates.
+Require a live reference to `Element::path`, a native polyline, a scientific
+Line or LinePath, or one independent segment, directed arc or curvature
+connector. Use ordinary record selection for single declarations,
+batches and bound templates.
 Layer and leaf references to the same original slot share reservations,
 whether selected by ID or slot. Apply the panel mask and effective member
 transform before measuring.
@@ -1010,6 +1011,13 @@ Shape each effective label after its group edits, sharing the unedited
 plan. A hidden member or a fully transparent placement removes no stroke;
 transparent text still has placement metrics. Missing vertices keep their
 ordinary contour breaks and do not reset the connection identity.
+
+For primary and installed scientific Line and LinePath, apply the same
+group selection and reservation rules to the real panel routes. Consume
+the projected connectors in their selected order, including custom
+subdivisions and break fragments. Paint changes do not start a new part.
+Keep `source_contour` zero and number full or panel-visible parts as for
+ordinary labels. Support solid-color, solid round strokes only.
 
 Require the same certified continuous projection of the centreline as
 ordinary placement. This includes logarithmic, Logit, SymLog and Asinh
@@ -1079,14 +1087,14 @@ unwrapped parameter through the effective projection, with the 4096 radian
 angle bound above. Never measure the ink approximation or search
 for a spatially nearest cut. Coincident endpoints do not imply `Close`.
 
-Support butt-capped solid-color strokes, including opaque dashes. For
-dashed curves, closed contours and panel selections use measured CSS
+For native carriers support butt-capped solid-color strokes, including
+opaque dashes. For dashed curves, closed contours and panel selections use measured CSS
 stations as off intervals in the original traversal's dash sequence. Native dash
 measurement can place a station differently on the curve; it cannot
 change the placement, metrics or reservation. Reject explicit guides,
 other carrier kinds, unbounded centreline callbacks, repetition outside
-native polylines, custom path clips on the label branch, carrier path
-effects, missing strokes, unsupported caps or paints, translucent dash
+grouped polylines and scientific lines, custom path clips on the label
+branch, carrier path effects, missing strokes, unsupported caps or paints, translucent dash
 paint and separately painted dash gaps.
 
 ### Inline Mathematics And Paired Scripts
