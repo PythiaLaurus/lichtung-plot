@@ -1027,6 +1027,17 @@ for the corresponding Style declarations.
 Capture rejects dynamic formatters and custom element callbacks without
 invoking them. Style scope retains its separate appearance-only grammar.
 
+#### Path Commands
+
+Native paths, polygon geometry, custom point shapes, path clips and
+explicit path labels share one `Path2D` declaration: ordered `commands`,
+optional `fill_rule` and optional positive `reference_area`. A directed
+arc command `{op="A", cx=0, cy=0, r=116, start=12, sweep=110, unit="degree"}`
+requires exactly one of `stop` (absolute end angle) or `sweep` (signed
+angular travel). Preserve the supplied branch and unwrapped value in
+the declared unit (`degree` by default, or `radian`). Converting a sweep
+to a stop can lose precision at a large start angle.
+
 #### Rigid Path Labels
 
 In an authored layer or group, `kind="path_text"` requires the same Full
@@ -1047,8 +1058,8 @@ slot = 1
 elements = [{kind="path_text", text="A", transform="figure_px", guide={path={commands=[{op="M",x=30,y=60},{op="L",x=200,y=60}]}, at={px=20}}}]
 ```
 
-Choose exactly one guide source: `path` uses the native Path2D command
-grammar; `layer_xy=true` reads both coordinates on the owning layer,
+Choose exactly one guide source: `path` uses the shared
+[path commands](#path-commands); `layer_xy=true` reads both coordinates on the owning layer,
 without group or hue. Layer bindings keep their own selections, row
 domain and validity on replacement. They do not borrow the plot's
 primary columns or extend its ranges just to position a label.

@@ -456,15 +456,16 @@ impl Codec for LinePattern {
 }
 
 impl Codec for PointShape {
-    fn schema(_: &mut Schema) -> serde_json::Value {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::any_of([
-            crate::recipe::schema::choices(&["circle", "triangle_up"]),
-            serde_json::json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["path"],
-                "properties": { "path": { "type": "object" } }
-            }),
+            grammar::choices(&["circle", "triangle_up"]),
+            grammar::object(
+                [(
+                    "path",
+                    crate::builder::recipe::overrides::path2d_schema(ctx),
+                )],
+                &["path"],
+            ),
         ])
     }
 

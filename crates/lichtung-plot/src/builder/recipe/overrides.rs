@@ -120,6 +120,49 @@ fn parse_str_item<T>(item: &Item, label: &str, f: impl FnOnce(&str) -> Result<T>
 
 // ── Path2D / Geometry2D ──────────────────────────────────────────────────────
 
+// Required numeric operands. Arcs also take one typed end and an optional unit.
+const PATH_COMMANDS: &[(&str, &[&str])] = &[
+    ("M", &["x", "y"]),
+    ("L", &["x", "y"]),
+    ("Q", &["cx", "cy", "x", "y"]),
+    ("C", &["c1x", "c1y", "c2x", "c2y", "x", "y"]),
+    ("A", &["cx", "cy", "r", "start"]),
+    ("Z", &[]),
+];
+
+pub(crate) fn path2d_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("Path2D", |ctx| {
+        let commands = grammar::one_of(PATH_COMMANDS.iter().map(|&(op, operands)| {
+            let mut fields = vec![grammar::mandatory::<String>("op")];
+            fields.extend(operands.iter().map(|name| grammar::mandatory::<f64>(name)));
+            if op == "A" {
+                fields.extend([
+                    grammar::optional::<f64>("stop"),
+                    grammar::optional::<f64>("sweep"),
+                    grammar::custom("unit", false, |_| grammar::choices(&["degree", "radian"])),
+                ]);
+            }
+            let mut command = grammar::record(ctx, &fields);
+            grammar::declare_property(&mut command, "op", grammar::literal(op));
+            if op == "A" {
+                command = grammar::with(command, grammar::exclusive(&["stop", "sweep"]));
+            }
+            command
+        }));
+        grammar::object(
+            [
+                ("commands", grammar::array(commands)),
+                ("fill_rule", grammar::choices(&["nonzero", "evenodd"])),
+                (
+                    "reference_area",
+                    serde_json::json!({"type":"number","exclusiveMinimum":0}),
+                ),
+            ],
+            &["commands"],
+        )
+    })
+}
+
 pub(crate) fn encode_path2d(path: &Path2D) -> Value {
     let mut t = InlineTable::new();
     let mut cmds = Array::new();
@@ -158,7 +201,12 @@ pub(crate) fn encode_path2d(path: &Path2D) -> Value {
                 c.insert("cy", seg.center().1.encode());
                 c.insert("r", seg.radius().encode());
                 c.insert("start", seg.start().encode());
-                c.insert("stop", seg.stop().encode());
+                // Deriving a stop can round away a small sweep at a large start.
+                let (key, value) = match seg.end() {
+                    ArcEnd::Stop(stop) => ("stop", stop),
+                    ArcEnd::Sweep(sweep) => ("sweep", sweep),
+                };
+                c.insert(key, value.encode());
                 c.insert("unit", Value::from(seg.unit().as_str()));
             }
             PathCommand::Close => {
@@ -184,24 +232,20 @@ pub(crate) fn decode_path2d(item: &Item) -> Result<Path2D> {
         .get("commands")
         .ok_or_else(|| invalid("path requires 'commands'"))?;
     for c_item in array_items(cmds)? {
-        let ct = table_checked(c_item, |k| {
-            matches!(
-                k,
-                "op" | "x"
-                    | "y"
-                    | "cx"
-                    | "cy"
-                    | "c1x"
-                    | "c1y"
-                    | "c2x"
-                    | "c2y"
-                    | "r"
-                    | "start"
-                    | "stop"
-                    | "unit"
-            )
+        let op = c_item
+            .get("op")
+            .and_then(Item::as_str)
+            .ok_or_else(|| invalid("path command requires a string op"))?;
+        let (_, operands) = PATH_COMMANDS
+            .iter()
+            .find(|(name, _)| *name == op)
+            .ok_or_else(|| invalid(format!("unknown path command op {op:?}")))?;
+        let ct = table_checked(c_item, |key| {
+            key == "op"
+                || operands.contains(&key)
+                || (op == "A" && matches!(key, "stop" | "sweep" | "unit"))
         })?;
-        match str_field(ct, "op")? {
+        match op {
             "M" => {
                 path = path.move_to(
                     num(ct.get("x").ok_or_else(|| invalid("missing x"))?, "x")?,
@@ -240,22 +284,26 @@ pub(crate) fn decode_path2d(item: &Item) -> Result<Path2D> {
                     ct.get("start").ok_or_else(|| invalid("missing start"))?,
                     "start",
                 )?;
-                let stop = num(
-                    ct.get("stop").ok_or_else(|| invalid("missing stop"))?,
-                    "stop",
-                )?;
+                let end = match (ct.get("stop"), ct.get("sweep")) {
+                    (Some(v), None) => ArcEnd::Stop(num(v, "stop")?),
+                    (None, Some(v)) => ArcEnd::Sweep(num(v, "sweep")?),
+                    _ => {
+                        return Err(invalid(
+                            "path command A requires exactly one of stop or sweep",
+                        ))
+                    }
+                };
                 let unit = ct
                     .get("unit")
-                    .and_then(Item::as_str)
-                    .map(AngleUnit::parse_str)
+                    .map(|v| parse_str_item(v, "unit", AngleUnit::parse_str))
                     .transpose()?
                     .unwrap_or(AngleUnit::Degree);
-                path = path.append_arc((cx, cy), r, start, ArcEnd::Stop(stop), unit)?;
+                path = path.append_arc((cx, cy), r, start, end, unit)?;
             }
             "Z" => {
                 path = path.close();
             }
-            other => return Err(invalid(format!("unknown path command op {other:?}"))),
+            _ => unreachable!("validated path command"),
         }
     }
     if let Some(fr) = t.get("fill_rule") {
@@ -348,6 +396,22 @@ pub(crate) fn decode_transform(item: &Item) -> Result<Transform2D> {
         tf = tf.y_axis(AxisRef::decode(ya, None)?);
     }
     Ok(tf)
+}
+
+fn clip_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("DataClip", |ctx| {
+        grammar::any_of([
+            grammar::choices(&["panel", "visible"]),
+            grammar::object(
+                [
+                    ("kind", grammar::literal("path")),
+                    ("path", path2d_schema(ctx)),
+                    ("transform", serde_json::json!({})),
+                ],
+                &["kind", "path"],
+            ),
+        ])
+    })
 }
 
 pub(crate) fn encode_clip(clip: &DataClip) -> Value {
@@ -3626,7 +3690,7 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
             ("blend", serde_json::json!({ "type": "string" })),
             ("isolation", serde_json::json!({ "type": "string" })),
             ("transform", serde_json::json!({})),
-            ("clip", serde_json::json!({})),
+            ("clip", clip_schema(ctx)),
             (
                 "at",
                 serde_json::json!({
@@ -3692,11 +3756,7 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                 ],
                 &[],
             ),
-            variant(
-                "path",
-                vec![("path", serde_json::json!({ "type": "object" }))],
-                &["path"],
-            ),
+            variant("path", vec![("path", path2d_schema(ctx))], &["path"]),
             variant(
                 "arc",
                 vec![
@@ -3758,11 +3818,7 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                 ],
                 &["x", "y", "width", "height"],
             ),
-            variant(
-                "polygon",
-                vec![("path", serde_json::json!({ "type": "object" }))],
-                &["path"],
-            ),
+            variant("polygon", vec![("path", path2d_schema(ctx))], &["path"]),
             variant(
                 "ribbon",
                 vec![
@@ -3870,7 +3926,7 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                     "blend": { "type": "string" },
                     "isolation": { "type": "string" },
                     "transform": {},
-                    "clip": {},
+                    "clip": clip_schema(ctx),
                     "at": {
                         "type": "object",
                         "additionalProperties": false,
@@ -3913,7 +3969,7 @@ pub(super) fn added_layers_schema(ctx: &mut Schema) -> serde_json::Value {
             "source_region": ctx.reference::<PanelPath>(),
             "x_axis": ctx.reference::<AxisRef>(),
             "y_axis": ctx.reference::<AxisRef>(),
-            "clip": {},
+            "clip": clip_schema(ctx),
             "domain_use": domain_use.clone(),
             "layer_key": ctx.reference::<LayerKey>(),
             "color_offset": { "type": "integer", "minimum": 0 },
@@ -3990,7 +4046,7 @@ pub(super) fn added_layers_schema(ctx: &mut Schema) -> serde_json::Value {
                     &["values"],
                 ),
             ),
-            ("clip", serde_json::json!({})),
+            ("clip", clip_schema(ctx)),
             ("x_axis", ctx.reference::<AxisRef>()),
             ("y_axis", ctx.reference::<AxisRef>()),
             ("transform", serde_json::json!({})),
@@ -7179,6 +7235,8 @@ fn override_rows_schema(ctx: &mut Schema, style_only: bool) -> serde_json::Value
                 "properties": {
                     "text": text,
                     "text_style": ctx.reference::<TextTheme>(),
+                    "clip": clip_schema(ctx),
+                    "point_shape": ctx.reference::<PointShape>(),
                     "text_layout": ctx.reference::<TextLayout>()
                 }
             }

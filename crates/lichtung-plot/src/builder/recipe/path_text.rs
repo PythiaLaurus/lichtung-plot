@@ -13,7 +13,7 @@ use crate::{
     Result, Text,
 };
 
-use super::overrides::{decode_path2d, encode_path2d};
+use super::overrides::{decode_path2d, encode_path2d, path2d_schema};
 
 pub(super) const KIND: &str = ElementRole::PathText.as_str();
 
@@ -79,7 +79,7 @@ impl Codec for PathStation {
 }
 
 const GUIDE: &[grammar::Field] = &[
-    grammar::custom("path", false, |_| grammar::primitive("object")),
+    grammar::custom("path", false, path2d_schema),
     grammar::custom("layer_xy", false, |_| grammar::literal(true)),
     grammar::optional::<PathAlign>("align"),
     grammar::optional::<PathStation>("at"),
