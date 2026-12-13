@@ -9,6 +9,7 @@
 
 mod path_text;
 mod polyline;
+mod segment;
 pub(crate) use polyline::Partitions as NativePartitions;
 mod text;
 
@@ -901,13 +902,17 @@ fn effective_element_transform(
     inherited_tf: &Transform2D,
     in_local_symbol: bool,
 ) -> Result<Transform2D> {
-    let mut eff_tf = if let Some(tf) = &el.transform {
+    let eff_tf = if let Some(tf) = &el.transform {
         tf.clone()
     } else if in_local_symbol {
         Transform2D::local()
     } else {
         inherited_tf.clone()
     };
+    terminal_offset(el, eff_tf)
+}
+
+fn terminal_offset(el: &Element, mut eff_tf: Transform2D) -> Result<Transform2D> {
     if let Some((dx, dy)) = el.offset {
         if el.at.is_none() {
             eff_tf = eff_tf.after(Affine2D::translate(dx, dy)?);
@@ -2668,6 +2673,7 @@ fn emit_element_captured(
                 let is_row_pick = matches!(
                     &el.kind,
                     ElementKind::Point { x: None, y: None }
+                        | ElementKind::Segment { .. }
                         | ElementKind::Markers { .. }
                         | ElementKind::Text { .. }
                         | ElementKind::Custom {
@@ -2753,6 +2759,7 @@ fn emit_element_captured(
                                         };
                                         let (x_src, y_src) = match &el.kind {
                                             ElementKind::Markers { x, y, .. } => (Some(x), Some(y)),
+                                            ElementKind::Segment { .. } => (None, None),
                                             _ => (layer.x.as_ref(), layer.y.as_ref()),
                                         };
                                         let data_pos = x_src
@@ -3530,51 +3537,18 @@ fn emit_element(
                 },
             )?;
         }
-        ElementKind::Segment { x0, y0, x1, y1 } => {
-            let quads = resolve_endpoint_quads(
-                x0.as_deref(),
-                y0.as_deref(),
-                x1.as_deref(),
-                y1.as_deref(),
+        ElementKind::Segment { .. } => {
+            segment::prepare(
+                el,
                 layer,
+                layer_scales,
+                row_mask,
+                &eff_tf,
                 frame,
-            );
-            let default_stroke = Stroke::new(default_stroke_color, 1.5)?;
-            let base_stroke =
-                resolve_style_stroke(&el.stroke, Some(&default_stroke), &eff_tf, frame, theme)?;
-            for (idx, q) in quads.into_iter().enumerate() {
-                if !row_allowed(idx) {
-                    continue;
-                }
-                let Some((ax, ay, bx, by)) = q else { continue };
-                let raw = Path2D::from_points([(ax, ay), (bx, by)], false)?;
-                let mapped = project_path(&raw, &eff_tf, frame);
-                if !mapped.is_empty() {
-                    let end_pts = extract_polyline_endpoints(&mapped);
-                    let row_meta = authored_row_meta(layer, idx);
-                    shapes.push(PreparedShape {
-                        path_css: mapped,
-                        base_fill: None,
-                        base_stroke: base_stroke.clone(),
-                        fill_rule: FillRule::NonZero,
-                        member: row_meta.clone(),
-                    });
-                    if let (Some(arrow), Some((p_start, p_next, p_prev, p_end))) =
-                        (el.arrow, end_pts)
-                    {
-                        append_arrowheads(
-                            arrow,
-                            p_start,
-                            p_next,
-                            p_prev,
-                            p_end,
-                            base_stroke.as_ref(),
-                            row_meta.as_ref(),
-                            &mut shapes,
-                        )?;
-                    }
-                }
-            }
+                theme,
+                member_recorder.as_deref_mut(),
+                &mut shapes,
+            )?;
         }
         ElementKind::Path { path } => {
             let mapped = project_native_path(path, &eff_tf, frame)
@@ -3685,29 +3659,17 @@ fn emit_element(
                 }
             }
         }
-        ElementKind::Curve {
-            x0,
-            y0,
-            x1,
-            y1,
-            shape,
-        } => {
-            let quads = resolve_endpoint_quads(
-                x0.as_deref(),
-                y0.as_deref(),
-                x1.as_deref(),
-                y1.as_deref(),
-                layer,
-                frame,
-            );
+        ElementKind::Curve { shape, .. } => {
             let default_st = Stroke::new(default_stroke_color, 1.5)?;
             let base_stroke =
                 resolve_style_stroke(&el.stroke, Some(&default_st), &eff_tf, frame, theme)?;
-            for (idx, q) in quads.into_iter().enumerate() {
+            for idx in 0..segment::count(el, layer).unwrap_or(0) {
                 if !row_allowed(idx) {
                     continue;
                 }
-                let Some((ax, ay, bx, by)) = q else { continue };
+                let Some([(ax, ay), (bx, by)]) = segment::endpoints(el, layer, frame, idx) else {
+                    continue;
+                };
                 let path_opt: Option<Path2D> = match shape.get_space() {
                     crate::layers::LineSpace::Projected => {
                         let Some(p0) = eff_tf.resolve_css((ax, ay), frame) else {
@@ -5606,47 +5568,6 @@ fn resolve_xy_pairs(
         .collect()
 }
 
-fn resolve_endpoint_quads(
-    a: Option<&[f64]>,
-    b: Option<&[f64]>,
-    c: Option<&[f64]>,
-    d: Option<&[f64]>,
-    layer: Option<&AuthoredLayer>,
-    frame: &FrameContext<'_>,
-) -> Vec<Option<(f64, f64, f64, f64)>> {
-    if let (Some(x0), Some(y0), Some(x1), Some(y1)) = (a, b, c, d) {
-        return x0
-            .iter()
-            .zip(y0)
-            .zip(x1)
-            .zip(y1)
-            .map(|(((&ax, &ay), &bx), &by)| {
-                [ax, ay, bx, by]
-                    .iter()
-                    .all(|v| v.is_finite())
-                    .then_some((ax, ay, bx, by))
-            })
-            .collect();
-    }
-    let Some(l) = layer else {
-        return Vec::new();
-    };
-    let (Some(x0), Some(y0), Some(x1), Some(y1)) = (&l.x0, &l.y0, &l.x1, &l.y1) else {
-        return Vec::new();
-    };
-    let n = x0.len().min(y0.len()).min(x1.len()).min(y1.len());
-    (0..n)
-        .map(|i| {
-            Some((
-                axis_coord(x0, i, frame, true)?,
-                axis_coord(y0, i, frame, false)?,
-                axis_coord(x1, i, frame, true)?,
-                axis_coord(y1, i, frame, false)?,
-            ))
-        })
-        .collect()
-}
-
 fn resolve_ribbon_rows(
     x: Option<&[f64]>,
     lo: Option<&[f64]>,
@@ -5914,10 +5835,10 @@ struct AuthoredLayerScaleContext<'a> {
 
 #[derive(Default)]
 struct MemberOverrides {
-    member_overrides: Vec<(
+    member_overrides: std::collections::HashMap<
         crate::elements::model::OverrideKey,
         crate::elements::model::LocalEditRecord,
-    )>,
+    >,
     occurrence: Option<crate::layout::PanelPath>,
 }
 
@@ -6017,7 +5938,7 @@ impl<'a> AuthoredLayerScaleContext<'a> {
 
 impl MemberOverrides {
     fn new(source: &PlotDescription, occurrence: Option<&crate::layout::PanelPath>) -> Self {
-        let member_overrides: Vec<_> = source
+        let member_overrides = source
             .payload
             .element_overrides
             .iter()
@@ -6068,6 +5989,7 @@ impl MemberOverrides {
         layer: Option<&AuthoredLayer>,
         row_idx: usize,
     ) -> Option<crate::elements::model::LocalEditRecord> {
+        use crate::elements::model::{ElementSelection, OverrideKey};
         if self.member_overrides.is_empty() {
             return None;
         }
@@ -6077,31 +5999,20 @@ impl MemberOverrides {
             .and_then(|sr| sr.get(row_idx));
         let group_key = layer.and_then(|l| authored_row_group_key(l, row_idx));
         let mut merged = crate::elements::model::LocalEditRecord::default();
-        let matches_sel = |sel: &crate::elements::model::ElementSelection, pass: u8| -> bool {
-            match (pass, sel) {
-                (0, crate::elements::model::ElementSelection::Group(gk)) => {
-                    group_key.as_ref() == Some(gk)
-                }
-                (1, crate::elements::model::ElementSelection::RowSlot(s)) => *s == row_idx,
-                (2, crate::elements::model::ElementSelection::RowId(id)) => row_id == Some(*id),
-                _ => false,
-            }
-        };
-        for target_id in layer_id.into_iter().chain(std::iter::once(el_id)) {
-            for is_occ in [false, true] {
-                if is_occ && self.occurrence.is_none() {
-                    continue;
-                }
-                for pass in 0..3_u8 {
-                    for (k, v) in &self.member_overrides {
-                        if &k.instance != target_id || is_occ != k.occurrence.is_some() {
-                            continue;
-                        }
-                        if let Some(sel) = &k.selection {
-                            if matches_sel(sel, pass) {
-                                merged.merge_from(v);
-                            }
-                        }
+        let selections = [
+            group_key.map(ElementSelection::Group),
+            Some(ElementSelection::RowSlot(row_idx)),
+            row_id.map(ElementSelection::RowId),
+        ];
+        for instance in layer_id.into_iter().chain(std::iter::once(el_id)) {
+            for occurrence in std::iter::once(None).chain(self.occurrence.as_ref().map(Some)) {
+                for selection in selections.iter().flatten() {
+                    if let Some(rec) = self.member_overrides.get(&OverrideKey {
+                        instance: instance.clone(),
+                        occurrence: occurrence.cloned(),
+                        selection: Some(selection.clone()),
+                    }) {
+                        merged.merge_from(rec);
                     }
                 }
             }

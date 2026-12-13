@@ -736,13 +736,13 @@ impl DrawnRegistry {
         reference: &ElementRef,
         panel: Option<&PanelPath>,
     ) -> Result<DrawnElement> {
-        if (reference.is_repeated_label() || reference.is_line_group())
+        if (reference.is_repeated_label() || reference.is_line_group() || reference.is_row())
             && reference.is_occurrence_restricted()
             && panel.is_some_and(|p| p != reference.panel())
         {
             return Err(Error::Data(
                 format!(
-                    "group reference is restricted to panel {:?}",
+                    "member reference is restricted to panel {:?}",
                     reference.panel()
                 )
                 .into(),
@@ -863,6 +863,15 @@ impl DrawnRegistry {
     ) -> Option<Result<DrawnElement>> {
         // Another text sibling can invalidate layer shorthand while the
         // formerly delegated leaf and its own group keys remain live.
+        if layer_ref.is_row()
+            && self.entries.iter().any(|entry| {
+                entry.reference.same_declaration(layer_ref)
+                    && !layer_ref.matches_row_delegate(&entry.reference)
+                    && target_panel.is_none_or(|panel| panel == &entry.panel)
+            })
+        {
+            return None;
+        }
         if matches!(sel, ElementSelection::Group(_))
             && !self.entries.iter().any(|entry| {
                 entry.reference.same_declaration(layer_ref)

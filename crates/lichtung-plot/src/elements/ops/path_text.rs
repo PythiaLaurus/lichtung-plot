@@ -75,11 +75,12 @@ pub(crate) fn resolve_guide<'a>(
 }
 
 /// Structural edits may preserve the layer but change which leaf it
-/// delegates its original group selections to.
+/// delegates its original group or row selections to.
 pub(super) fn prune_delegated_edits(before: &PlotDescription, after: &mut PlotDescription) {
     if after.payload.element_overrides.is_empty() {
         return;
     }
+    let mut retired_rows = HashSet::new();
     let mut changed: std::collections::HashMap<_, _> = before
         .added_layers_spec()
         .iter()
@@ -87,7 +88,10 @@ pub(super) fn prune_delegated_edits(before: &PlotDescription, after: &mut PlotDe
         .map(|l| {
             (
                 &l.id,
-                (label(l).map(|el| &el.id), super::polyline::shared(l)),
+                (
+                    (label(l).map(|el| &el.id), super::polyline::shared(l)),
+                    super::segment::delegate(l).map(|el| &el.id),
+                ),
             )
         })
         .collect();
@@ -99,7 +103,10 @@ pub(super) fn prune_delegated_edits(before: &PlotDescription, after: &mut PlotDe
         .iter()
         .filter_map(|e| e.as_authored())
     {
-        if let Some(previous) = changed.get(&layer.id) {
+        if let Some((previous, rows)) = changed.get(&layer.id) {
+            if super::segment::delegate(layer).map(|el| &el.id) != *rows {
+                retired_rows.insert(layer.id.clone());
+            }
             if (
                 label(layer).map(|el| &el.id),
                 super::polyline::shared(layer),
@@ -109,10 +116,16 @@ pub(super) fn prune_delegated_edits(before: &PlotDescription, after: &mut PlotDe
             }
         }
     }
-    after.payload_mut().element_overrides.retain(|key, _| {
-        !changed.contains_key(&key.instance)
-            || !matches!(key.selection, Some(ElementSelection::Group(_)))
-    });
+    after
+        .payload_mut()
+        .element_overrides
+        .retain(|key, _| match key.selection {
+            Some(ElementSelection::RowSlot(_) | ElementSelection::RowId(_)) => {
+                !retired_rows.contains(&key.instance)
+            }
+            Some(ElementSelection::Group(_)) => !changed.contains_key(&key.instance),
+            _ => true,
+        });
 }
 
 pub(crate) fn dependency(el: &Element) -> Option<&ElementRef> {

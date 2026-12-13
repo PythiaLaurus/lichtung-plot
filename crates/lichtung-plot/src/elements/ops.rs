@@ -12,6 +12,7 @@
 
 pub(crate) mod path_text;
 pub(crate) mod polyline;
+pub(crate) mod segment;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -1466,7 +1467,9 @@ pub(crate) fn resolve_ref(
                                 )
                                 .with_domain_revision(Some(layer.id.clone()))
                                 .with_authored_layer(desc, Some(layer));
-                                if !reference.matches_group_domain(&canonical) {
+                                if !reference.matches_group_domain(&canonical)
+                                    || !reference.matches_row_delegate(&canonical)
+                                {
                                     return Err(stale_ref_error(reference));
                                 }
                                 return Ok((
@@ -2538,6 +2541,11 @@ fn validate_selection(
     let Some(sel) = reference.selection() else {
         return Ok(());
     };
+    if let Some((layer, el)) = segment::owner(desc, target) {
+        if !matches!(sel, ElementSelection::Group(_)) {
+            return segment::selected(layer, el, reference).map(|_| ());
+        }
+    }
     if let Some((layer, line)) = polyline::owner(desc, target) {
         let ElementSelection::Group(key) = sel else {
             return Err(Error::Data(
@@ -2667,7 +2675,7 @@ fn validate_selection(
                     "row_id({id}) requires bound source_rows on this layer"
                 )));
             };
-            if !rows.as_slice().contains(id) {
+            if rows.slot(*id).is_none() {
                 return Err(unknown_key_error(format!(
                     "source row id {id} is not present in bound source_rows"
                 )));
@@ -2740,6 +2748,9 @@ pub(crate) fn element_info(
             let (dims, keys) = polyline::groups(owner, line);
             (dims, keys, Vec::new())
         } else if let Some((dims, keys)) = label_groups {
+            (dims, keys, Vec::new())
+        } else if segment::owner(desc, &target).is_some() {
+            let (dims, keys) = collect_group_keys(layer.hue.as_ref(), layer.group.as_ref(), None);
             (dims, keys, Vec::new())
         } else {
             let (dims, keys) = collect_group_keys(layer.hue.as_ref(), layer.group.as_ref(), None);
@@ -3247,6 +3258,12 @@ fn element_properties_resolved(
                         .retain(|f| !plan.delegates.get(f).is_some_and(|el| polyline::leaf(el)));
                 }
             }
+        }
+        if reference.selection().is_some() && segment::owner(desc, target).is_some() {
+            use ElementEditField as F;
+            base_meta
+                .supported
+                .retain(|f| polyline::member_field(*f) || matches!(f, F::Arrow | F::Transform));
         }
         if reference.is_repeated_label() && reference.selection().is_some() {
             // Group members own text and visibility. Clip and compositing
@@ -6114,7 +6131,7 @@ fn selection_row_slot(
                     return None;
                 }
             };
-            sr.as_slice().iter().position(|x| x == id)
+            sr.slot(*id)
         }
         _ => None,
     }

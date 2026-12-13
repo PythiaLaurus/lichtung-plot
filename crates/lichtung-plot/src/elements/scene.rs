@@ -3168,6 +3168,15 @@ impl AuthoredLayer {
                 })
             })
             .or_else(|| self.single_markers().map(|(x, _, _)| x.len()))
+            .or_else(|| {
+                let mut leaves = super::ops::authored_declarations(&self.elements)
+                    .filter(|el| !matches!(el.kind, ElementKind::Group { .. }));
+                let el = leaves.next()?;
+                if leaves.next().is_some() || !super::ops::segment::leaf(el) {
+                    return None;
+                }
+                super::ops::segment::endpoint_count(el, Some(self))
+            })
     }
 
     pub(crate) fn markers_at_path(

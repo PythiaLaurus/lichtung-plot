@@ -33,6 +33,8 @@ pub struct ElementRef {
     declaring_panel: PanelPath,
     selection: Option<Box<ElementSelection>>,
     domain_revision: Option<InstanceId>,
+    // Layer row shorthand can lose its record source without losing the layer.
+    row_delegate: Option<InstanceId>,
     // Stable group values may survive row revisions, but cannot cross
     // different original fields even when their raw values coincide.
     line_domain: Option<std::sync::Arc<data::group_key::LineGroupDomain>>,
@@ -51,6 +53,7 @@ impl PartialEq for ElementRef {
             && self.declaring_panel == other.declaring_panel
             && self.selection == other.selection
             && self.domain_revision == other.domain_revision
+            && self.matches_row_delegate(other)
             && self.matches_group_domain(other)
     }
 }
@@ -70,6 +73,9 @@ impl std::hash::Hash for ElementRef {
         self.declaring_panel.hash(state);
         self.selection.hash(state);
         self.domain_revision.hash(state);
+        if self.is_row() {
+            self.row_delegate.hash(state);
+        }
         if matches!(self.selection(), Some(ElementSelection::Group(_))) {
             self.line_domain.hash(state);
         }
@@ -97,6 +103,7 @@ impl ElementRef {
             declaring_panel: declaring_panel.clone(),
             selection: None,
             domain_revision: None,
+            row_delegate: None,
             line_domain: None,
         }
     }
@@ -129,6 +136,7 @@ impl ElementRef {
             declaring_panel: declaring_panel.clone(),
             selection: None,
             domain_revision,
+            row_delegate: None,
             line_domain: None,
         }
     }
@@ -142,11 +150,12 @@ impl ElementRef {
     }
 
     pub(crate) fn with_authored_layer(
-        self,
+        mut self,
         desc: &PlotDescription,
         layer: Option<&super::scene::AuthoredLayer>,
     ) -> Self {
         let Some(layer) = layer else { return self };
+        self.row_delegate = super::ops::segment::delegate(layer).map(|el| el.id.clone());
         if super::ops::polyline::shared(layer) && super::ops::polyline::column(layer).is_some() {
             return self.with_line_domain(super::ops::polyline::domain(layer));
         }
@@ -192,6 +201,17 @@ impl ElementRef {
         matches!(self.role(), ElementRole::Layer | ElementRole::Line)
             && self.line_group_domain().is_some()
             && matches!(self.selection(), Some(ElementSelection::Group(_)))
+    }
+
+    pub(crate) fn is_row(&self) -> bool {
+        matches!(
+            self.selection(),
+            Some(ElementSelection::RowId(_) | ElementSelection::RowSlot(_))
+        )
+    }
+
+    pub(crate) fn matches_row_delegate(&self, current: &Self) -> bool {
+        !self.is_row() || self.row_delegate == current.row_delegate
     }
 
     pub(crate) fn matches_group_domain(&self, current: &Self) -> bool {

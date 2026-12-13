@@ -201,6 +201,12 @@ leaf, shared before panel-local at each address. Transform, effects,
 clipping and compositing belong to the declaration. A row is not an
 independently editable piece of a collective stroke.
 
+Independent segment records accept fixed stroke, arrow, visibility and
+transform edits. Apply layer then leaf directives, shared then local,
+group before slot before ID at each address. Effects, compositing and
+clip scopes belong to the declaration. Replacing the delegated segment
+retires layer row selections and their edits along with the old leaf.
+
 `GuideStyle` owns complete Color, finite positive CSS stroke width and closed
 LinePattern. Its consuming edits are `color(value)`, `width(value)` and
 `pattern(value)`, with paired `get_color()`, `get_width()` and `get_pattern()`

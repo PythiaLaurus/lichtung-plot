@@ -200,6 +200,14 @@ Use these same moves and straight source segments for the stroke and its
 labels. Project them as [native paths](05_LAYOUT_SYSTEM.md#native-path-ink).
 Scientific Line and LinePath instead connect their prepared screen vertices.
 
+Each native segment is one independent directed endpoint pair. Use the
+inline pairs of `Element::segment` or `Element::segments`, or the four
+`Layer::endpoints` columns for `Element::segment_template()`. Project each
+in source space as a native path. Never connect records across rows.
+Keep the original zero-based slot through filtering and missing endpoints.
+Only explicit `SourceRows` give a row ID; hits prefer that exact ID and
+otherwise use the slot. Arrowheads and effect passes share the row owner.
+
 For each native polyline partition retained input slots by the original
 `group` key if bound, otherwise by `hue`, in first-retained order. With
 neither column there is one anonymous route. Missing keys keep their

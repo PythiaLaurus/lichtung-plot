@@ -1,6 +1,6 @@
 //! Immutable Rust-native values accepted by plot constructors.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::data::source::{collect_source, copy_source_string, reserve_source};
@@ -11,6 +11,7 @@ use crate::Error;
 #[derive(Debug, Clone)]
 pub struct SourceRows {
     rows: Arc<[usize]>,
+    slots: Arc<HashMap<usize, usize>>,
     source: VectorSource,
 }
 
@@ -18,13 +19,14 @@ impl SourceRows {
     /// Construct unique source-row identities.
     pub fn new(rows: impl IntoIterator<Item = usize>) -> Result<Self, Error> {
         let rows = collect_source(rows.into_iter().map(Ok))?;
-        let mut seen = HashSet::new();
+        let mut slots = HashMap::new();
         crate::operation::check()?;
-        seen.try_reserve(rows.len())
+        slots
+            .try_reserve(rows.len())
             .map_err(|error| Error::Data(format!("source-row identity storage: {error}").into()))?;
-        for &row in &rows {
+        for (slot, &row) in rows.iter().enumerate() {
             crate::operation::check()?;
-            if !seen.insert(row) {
+            if slots.insert(row, slot).is_some() {
                 return Err(Error::Data(
                     format!("source-row identities must be unique; found duplicate {row}").into(),
                 ));
@@ -34,7 +36,12 @@ impl SourceRows {
         Ok(Self {
             source: VectorSource::direct(rows.len()),
             rows: rows.into(),
+            slots: Arc::new(slots),
         })
+    }
+
+    pub(crate) fn slot(&self, id: usize) -> Option<usize> {
+        self.slots.get(&id).copied()
     }
 
     /// Retain the real source of the exact identity column or rectangle.
