@@ -835,6 +835,9 @@ impl PlotDescription {
         if let Some(created) = new_vert_sec {
             payload.secondary_axes.push(created);
         }
+        if let Some(t) = &mut transfer {
+            t.install_axes(&mut payload.secondary_axes)?;
+        }
         let mut slots = Vec::with_capacity(items.len());
         let start = insert_pos.min(payload.layer_draw_order.len());
         for (cursor, (content, _)) in (start..).zip(items) {

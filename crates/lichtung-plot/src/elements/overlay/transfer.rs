@@ -1,6 +1,7 @@
 //! Whole-plot installation. Mint identities while copying declarations,
 //! then bind edges only after the host has assigned its real slots.
 use super::{AddedLayerContent, LayerSlot, Overlay, PanelPath, PlotDescription};
+use crate::coordinates::{AxisRef, SecondaryAxis, SecondaryAxisKind, Transform2D};
 use crate::data::InstanceId;
 use crate::elements::{
     model::{LocalEditRecord, OverrideKey},
@@ -8,7 +9,7 @@ use crate::elements::{
     ElementKind, ElementRef, ElementSelection, PathTextCarrier,
 };
 use crate::{Error, Result};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 type Births = HashMap<InstanceId, InstanceId>;
 type Edits = HashMap<OverrideKey, LocalEditRecord>;
@@ -36,19 +37,38 @@ impl OverlayBatch {
             .as_ref()
             .map(|c| PanelPath::root().facet(c.clone()))
             .or_else(|| options.source_region.clone());
+        // Resolve both ends in the original owner. A label can precede its
+        // carrier, and even a host clone can contain the same original IDs.
+        let mut carriers = HashSet::new();
+        for (content, _) in &mut items {
+            if let AddedLayerContent::Authored(layer) = content {
+                path_text::bind_layer(source, layer)?;
+                for reference in layer.elements.iter().filter_map(path_text::dependency) {
+                    carriers.insert(reference.instance().clone());
+                }
+            }
+        }
+        let references = !carriers.is_empty();
         let mut authored = Births::new();
         let mut scientific = Births::new();
-        let mut references = false;
-        for (content, _) in &mut items {
+        let mut axes = Vec::new();
+        for (content, primary) in &mut items {
+            if references {
+                collect_axes(
+                    source,
+                    content,
+                    *primary,
+                    &carriers,
+                    options,
+                    panel.as_ref(),
+                    &mut axes,
+                )?;
+            }
             match content {
                 AddedLayerContent::Authored(layer) => {
-                    // Validate against the source owner even when a host clone
-                    // happens to contain a declaration with the very same ID.
-                    path_text::bind_layer(source, layer)?;
                     if panel.is_some() {
                         layer.facet_target = None;
                     }
-                    references |= path_text::has_reference(layer);
                     layer.refresh_identity(|old, new| {
                         authored.insert(old, new);
                     });
@@ -77,6 +97,7 @@ impl OverlayBatch {
                 edits,
                 slots: HashMap::new(),
                 references,
+                axes,
             }),
         })
     }
@@ -114,9 +135,28 @@ pub(crate) struct Transfer {
     edits: Edits,
     slots: HashMap<InstanceId, usize>,
     references: bool,
+    axes: Vec<CarrierAxis>,
 }
 
 impl Transfer {
+    pub(crate) fn install_axes(&mut self, existing: &mut Vec<SecondaryAxis>) -> Result<()> {
+        // A higher index may only follow a real lower index, not a placeholder.
+        self.axes.sort_by_key(|a| a.index);
+        for axis in self.axes.drain(..) {
+            let binding = AxisRef::secondary(axis.source.side(), axis.index);
+            if let Some(created) = super::plan_secondary_axis_for_overlay(
+                existing,
+                Some(&binding),
+                false,
+                axis.horizontal,
+                Some(axis.source.get_options()),
+            )? {
+                existing.push(created);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn installed(&mut self, id: &InstanceId, slot: usize) {
         if self.references {
             self.slots.insert(id.clone(), slot);
@@ -206,6 +246,123 @@ impl Transfer {
             _ => reference,
         })
     }
+}
+
+struct CarrierAxis {
+    source: SecondaryAxis,
+    index: usize,
+    horizontal: bool,
+}
+
+/// Plan only axes actually read by retained carriers. The outer option
+/// already has its own B08 plan, including orientation and kind checks.
+fn collect_axes(
+    source: &PlotDescription,
+    content: &AddedLayerContent,
+    primary: bool,
+    carriers: &HashSet<InstanceId>,
+    options: &Overlay,
+    panel: Option<&PanelPath>,
+    axes: &mut Vec<CarrierAxis>,
+) -> Result<()> {
+    let outer = [options.x_axis.as_ref(), options.y_axis.as_ref()];
+    let mut inherit = |bindings: [Option<&AxisRef>; 2]| -> Result<()> {
+        for (i, axis) in bindings.into_iter().enumerate() {
+            let Some(binding @ AxisRef::Secondary { side, index }) = axis else {
+                continue;
+            };
+            if outer[i] == axis
+                || axes
+                    .iter()
+                    .any(|a| a.source.side() == *side && a.index == *index)
+            {
+                continue;
+            }
+            let sec = source.get_secondary_axis_spec(binding).ok_or_else(|| {
+                Error::Data(
+                    format!("overlay pathtext carrier has no source axis {binding:?}").into(),
+                )
+            })?;
+            if !matches!(sec.kind(), SecondaryAxisKind::Independent) {
+                return Err(Error::Data("overlay pathtext cannot inherit a converted carrier axis as an independent axis".into()));
+            }
+            axes.push(CarrierAxis {
+                source: source.effective_secondary_axis(
+                    sec,
+                    *index,
+                    options.source_view.as_ref(),
+                    panel.unwrap_or(&PanelPath::root()),
+                )?,
+                index: *index,
+                horizontal: i == 0,
+            });
+        }
+        Ok(())
+    };
+    let mut base = [content.x_axis(), content.y_axis()];
+    for (binding, option) in base.iter_mut().zip(outer) {
+        if primary || binding.is_none() {
+            *binding = option.or(*binding);
+        }
+    }
+    match content {
+        AddedLayerContent::Scientific(sci) => {
+            if sci
+                .source
+                .payload
+                .primary_child_ids
+                .get(crate::elements::ElementRole::Line, None, 0)
+                .is_some_and(|id| carriers.contains(id))
+            {
+                inherit(base)?;
+            }
+        }
+        AddedLayerContent::Authored(layer) => {
+            let edited = |id: &InstanceId| {
+                panel.into_iter().map(Some).chain([None]).find_map(|occ| {
+                    source
+                        .payload
+                        .element_overrides
+                        .get(&OverrideKey {
+                            instance: id.clone(),
+                            occurrence: occ.cloned(),
+                            selection: None,
+                        })?
+                        .transform
+                        .as_ref()
+                })
+            };
+            for leaf in layer.elements.iter().filter(|el| carriers.contains(&el.id)) {
+                // A complete leaf transform replaces the layer transform.
+                let (tf, bindings) =
+                    if let Some(tf) = edited(&leaf.id).or_else(|| leaf.get_transform()) {
+                        (Some(tf), [None, None])
+                    } else {
+                        (edited(&layer.id).or(layer.transform.as_ref()), base)
+                    };
+                inherit(tf.map_or(bindings, |tf| {
+                    std::array::from_fn(|i| native_axis(tf, i, bindings[i]))
+                }))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Match component projection: only a data coordinate consumes a binding;
+/// an explicit blend child replaces the binding from its parent.
+fn native_axis<'a>(
+    mut tf: &'a Transform2D,
+    i: usize,
+    root: Option<&'a AxisRef>,
+) -> Option<&'a AxisRef> {
+    let axis = |t: &'a Transform2D| [t.get_x_axis(), t.get_y_axis()][i];
+    let mut binding = root.or_else(|| axis(tf));
+    while let Some((x, y)) = tf.blended_parts() {
+        tf = [x, y][i];
+        binding = axis(tf).or(binding);
+    }
+    binding.filter(|_| [tf.uses_data_x(), tf.uses_data_y()][i])
 }
 
 /// A child's split belongs to the source plot, not to a future host with

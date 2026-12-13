@@ -220,3 +220,102 @@ fn source_view_consumes_old_splits_and_rejects_orphan_edges() -> Result<()> {
     assert!(m.path().unwrap().tangent().0 < -0.99 && (m.font_size() - 25.).abs() < 1e-6);
     Ok(())
 }
+
+#[test]
+fn nested_carrier_reuses_or_inherits_its_independent_axis() -> Result<()> {
+    let host = || {
+        Plot::line(numbers("x", [0., 1.]), numbers("y", [0., 1.]))
+            .x_limits(0., 1.)
+            .y_limits(0., 1.)
+    };
+    let axis = || SecondaryAxis::independent(AxisSide::Top).limits(10., 20.);
+    let source = host()
+        .secondary_axis(axis()?.reversed(true)?)?
+        .overlay_with(
+            Plot::line_path(numbers("x", [10., 20.]), numbers("y", [0.5, 0.5])),
+            Overlay::default().x_axis(AxisSide::Top).name("river"),
+        )?;
+    let river = source.element_ref("river")?;
+    let source = source.add_named(
+        Element::pathtext(&river, "I").align(PathAlign::Center),
+        "name",
+    )?;
+    for (target, sign) in [(host(), -1.), (host().secondary_axis(axis()?)?, 1.)] {
+        let plot = target.overlay(source.clone())?;
+        let label = plot.element_ref("name")?;
+        let road = plot.element_ref(line(&plot.element_ref("river")?))?;
+        let frame = plot.render_for_picking()?;
+        let out = frame.output();
+        let m = out.text_metrics(&label)?;
+        let path = m.path().unwrap();
+        let area = out
+            .layout_report()?
+            .rect(&RectRef::plot_area(PanelPath::root()))?;
+        assert!(
+            (path.length() - area.width()).abs() < 0.003 && path.tangent().0 * sign > 0.99,
+            "{path:?}"
+        );
+        assert!(frame
+            .hit_test((area.left() + area.width() * 0.25, path.page_samples()[1].1))?
+            .iter()
+            .any(|hit| hit.element().and_then(|e| e.reference()) == Some(&road)));
+    }
+    Ok(())
+}
+
+#[test]
+fn selected_native_edit_follows_the_carrier_only_in_the_target_facet() -> Result<()> {
+    let panels = || -> Result<_> {
+        Ok(Plot::line(
+            numbers("x", [0., 1., 0., 1.]),
+            numbers("y", [0., 0., 1., 1.]),
+        )
+        .x_limits(0., 1.)
+        .y_limits(0., 1.)
+        .facet(FacetSpec::column(CategoryValues::new(
+            "panel",
+            ["a", "a", "b", "b"],
+        )?)))
+    };
+    let source = panels()?
+        .secondary_axis(
+            SecondaryAxis::independent(AxisSide::Top)
+                .limits(0., 10.)?
+                .reversed(true)?,
+        )?
+        .add_named(
+            Element::path(Path2D::from_points([(0., 0.5), (10., 0.5)], false)?),
+            "river",
+        )?;
+    let river = source.element_ref("river")?;
+    let local = source.element_ref(
+        ElementQuery::root()
+            .name("river")
+            .panel(PanelPath::root().facet("b")),
+    )?;
+    let local = source.element_ref(ElementQuery::children(&local))?;
+    let source = source
+        .edit_elements(
+            [local],
+            [ElementEdit::transform(Transform2D::blend(
+                Transform2D::data().x_axis(AxisSide::Top.into()),
+                Transform2D::data(),
+            )?)],
+        )?
+        .add_named(Element::pathtext(river, "B"), "name")?;
+    let plot = panels()?.overlay_with(source, Overlay::facet("a").source_view("b"))?;
+    let label = plot.element_ref("name")?;
+    let output = plot.render()?;
+    let a = PanelPath::root().facet("a");
+    let metrics = output.text_metrics_in(&a, &label)?;
+    let path = metrics.path().unwrap();
+    let width = output
+        .layout_report()?
+        .rect(&RectRef::plot_area(a))?
+        .width();
+    assert!((path.length() - width).abs() < 0.003 && path.tangent().0 < -0.99);
+    assert!(output
+        .text_metrics_in(&PanelPath::root().facet("b"), &label)
+        .is_err());
+    Ok(())
+}

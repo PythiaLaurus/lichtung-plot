@@ -604,7 +604,10 @@ requires a live carrier in that placement.
 Whole-Plot overlay migrates native path, primary line and installed line
 dependencies, including labels ordered before their carriers. The overlay
 assigns axes to the carrier; the label follows it without a second axis
-assignment. Preserve the original group selection or `repeat_groups`.
+assignment. For a retained carrier's own independent secondary axis, reuse
+the host's compatible side and index or inherit the source axis options
+at the next free index. Do not substitute a primary or converted axis.
+Preserve the original group selection or `repeat_groups`.
 If source selection removes the label, it creates no dependency. If it
 leaves a label without its carrier, or filters away its required rows
 in a destination panel, reject the installation. Actual projected segments
