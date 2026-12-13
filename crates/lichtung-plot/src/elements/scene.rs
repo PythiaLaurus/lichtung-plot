@@ -2550,19 +2550,27 @@ impl Element {
                 shape,
             } => {
                 let mut acc = None;
-                for (((&x0, &y0), &x1), &y1) in a.iter().zip(b).zip(c).zip(d) {
-                    if let Ok(pts) = shape.sample_points((x0, y0), (x1, y1)) {
-                        let path = Path2D::from_points(pts, false)?;
-                        acc = union_opt(
-                            acc,
-                            path_ink_bounds(
-                                &path,
-                                &StyleOverride::Disabled,
-                                &self.stroke,
-                                &self.path_effects,
-                            ),
-                        );
+                for (slot, (((&x0, &y0), &x1), &y1)) in a.iter().zip(b).zip(c).zip(d).enumerate() {
+                    if ![x0, y0, x1, y1].into_iter().all(f64::is_finite) {
+                        continue;
                     }
+                    crate::operation::check()?;
+                    let path = match shape.get_space() {
+                        crate::layers::LineSpace::Projected => {
+                            shape.screen_path((x0, y0), (x1, y1))
+                        }
+                        crate::layers::LineSpace::Data => shape.path((x0, y0), (x1, y1)),
+                    }
+                    .map_err(|err| err.with_prefix(&format!("native curve row_slot({slot})")))?;
+                    acc = union_opt(
+                        acc,
+                        path_ink_bounds(
+                            &path,
+                            &StyleOverride::Disabled,
+                            &self.stroke,
+                            &self.path_effects,
+                        ),
+                    );
                 }
                 acc
             }

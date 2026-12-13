@@ -211,6 +211,14 @@ Each `Element::arc()` record is one directed `ArcSegment` in a source
 all turns without angle wrapping. Equal endpoints imply neither closure
 nor zero travel. A zero radius or sweep contributes no directed travel.
 
+`CurveShape` defines an open quadratic spline. Its signed curvature,
+angle, interior control count and square option determine the control
+net. Interpolate the endpoints and join adjacent quadratic spans at the
+midpoint of their controls. Inflection joins two lobes of opposite
+curvature at the chord midpoint. Zero curvature gives just the directed
+chord. `sample_points` samples each non-flat span in eight equal parameter
+steps, sharing join vertices; these samples do not define the spline.
+
 Project each segment or arc in source space as a native path. Never
 connect records across rows. Keep the original zero-based slot through
 filtering and missing coordinates, radii or angles.

@@ -1739,12 +1739,39 @@ impl CurveShape {
         self.inflect
     }
 
-    /// Compute the ordered open curve vertices from `start` to `end`.
+    /// Compute the ordered samples (eight steps per quadratic span) from `start` to `end`.
     ///
     /// Rejects non-finite or coincident endpoints (`hypot < 1e-12`).
     /// For `curvature == 0.0`, returns the exact straight chord `[start, end]`.
     /// For `angle == 90°`, `+k` and `-k` mirror strictly across the chord.
     pub fn sample_points(&self, start: (f64, f64), end: (f64, f64)) -> Result<Vec<(f64, f64)>> {
+        let path = self.path(start, end)?;
+        let mut samples = vec![start];
+        let mut a = start;
+        for &cmd in path.commands() {
+            crate::operation::check()?;
+            match cmd {
+                PathCommand::MoveTo(..) => (),
+                PathCommand::LineTo(x, y) => samples.push((x, y)),
+                PathCommand::QuadTo(cx, cy, x, y) => {
+                    for step in 1..=8 {
+                        let t = f64::from(step) / 8.;
+                        let u = 1. - t;
+                        samples.push((
+                            u * u * a.0 + 2. * u * t * cx + t * t * x,
+                            u * u * a.1 + 2. * u * t * cy + t * t * y,
+                        ));
+                    }
+                    a = (x, y);
+                }
+                _ => unreachable!("open quadratic connector"),
+            }
+        }
+        Ok(samples)
+    }
+
+    /// The caller supplies both endpoints in the construction metric.
+    pub(crate) fn path(&self, start: (f64, f64), end: (f64, f64)) -> Result<Path2D> {
         let p0 = check_finite_pair(start, "curve start")?;
         let p1 = check_finite_pair(end, "curve end")?;
         let chord = (p1.0 - p0.0).hypot(p1.1 - p0.1);
@@ -1753,20 +1780,28 @@ impl CurveShape {
                 "curve endpoints are coincident and cannot be oriented".into(),
             ));
         }
+        let mut path = Path2D::new().move_to(p0.0, p0.1)?;
         if self.curvature == 0.0 {
-            return Ok(vec![p0, p1]);
+            return path.line_to(p1.0, p1.1);
         }
         if self.inflect {
-            let mid = (f64::midpoint(p0.0, p1.0), f64::midpoint(p0.1, p1.1));
-            let mut left = self.sample_single_arc(p0, mid, self.curvature);
-            let right = self.sample_single_arc(mid, p1, -self.curvature);
-            left.extend_from_slice(&right[1..]);
-            return Ok(left);
+            let mid = (p0.0.midpoint(p1.0), p0.1.midpoint(p1.1));
+            path = self.append_lobe(path, p0, mid, self.curvature)?;
+            self.append_lobe(path, mid, p1, -self.curvature)
+        } else {
+            self.append_lobe(path, p0, p1, self.curvature)
         }
-        Ok(self.sample_single_arc(p0, p1, self.curvature))
     }
 
-    fn sample_single_arc(&self, p0: (f64, f64), p1: (f64, f64), k: f64) -> Vec<(f64, f64)> {
+    /// Projected endpoints are in CSS. Choose the page top as the origin
+    /// of a y-up mathematical screen, then reflect every control back.
+    pub(crate) fn screen_path(&self, a: (f64, f64), b: (f64, f64)) -> Result<Path2D> {
+        Ok(self
+            .path((a.0, -a.1), (b.0, -b.1))?
+            .map_affine(|(x, y)| (x, -y)))
+    }
+
+    fn append_lobe(&self, path: Path2D, p0: (f64, f64), p1: (f64, f64), k: f64) -> Result<Path2D> {
         let dx = p1.0 - p0.0;
         let dy = p1.1 - p0.1;
         let d = dx.hypot(dy);
@@ -1790,11 +1825,15 @@ impl CurveShape {
             (mid_x + lx * ux + ly * nx, mid_y + lx * uy + ly * ny)
         };
 
-        let mut controls = Vec::with_capacity(self.control_point_count + 2);
+        let mut controls = Vec::new();
+        controls
+            .try_reserve(self.control_point_count.saturating_add(2))
+            .map_err(|_| Error::Data("curve control net is too large".into()))?;
         controls.push(p0);
         if self.square {
             let corner = to_world(skew_x, h);
             for i in 1..=self.control_point_count {
+                crate::operation::check()?;
                 #[expect(clippy::cast_precision_loss, reason = "small control point count")]
                 let t = i as f64 / (self.control_point_count + 1) as f64;
                 if t <= 0.5 {
@@ -1809,9 +1848,8 @@ impl CurveShape {
                 }
             }
         } else {
-            // Exact circular arc passing through (-half, 0), (0, h), (+half, 0), sheared
-            // smoothly by `angle` along the chord (`lx' = lx + (ly / h) * skew_x`), so
-            // `angle == 90°` yields the exact circular arc and non-90° angles remain C∞-continuous.
+            // The control sites lie on a circular arc through (-half,0),
+            // (0,h) and (half,0), sheared along the chord by `angle`.
             let cy = (h * h - half * half) / (2.0 * h);
             let r = (h * h + half * half) / (2.0 * h.abs());
             let a0 = (-cy).atan2(-half);
@@ -1836,6 +1874,7 @@ impl CurveShape {
             }
             let shear = if h.abs() > 1e-12 { skew_x / h } else { 0.0 };
             for i in 1..=self.control_point_count {
+                crate::operation::check()?;
                 #[expect(clippy::cast_precision_loss, reason = "small control point count")]
                 let t = i as f64 / (self.control_point_count + 1) as f64;
                 let a = a0 + t * sweep;
@@ -1845,62 +1884,26 @@ impl CurveShape {
             }
         }
         controls.push(p1);
-        eval_open_quadratic_bspline(&controls, 8)
+        append_spline(path, &controls)
     }
 }
 
-/// Evaluate a smooth open quadratic B-spline (approximating interior control
-/// points while interpolating exact endpoints `controls[0]` and `controls[last]`,
-/// matching R `grid::xspline(..., open=TRUE, shape=1)`).
-fn eval_open_quadratic_bspline(controls: &[(f64, f64)], steps_per_span: usize) -> Vec<(f64, f64)> {
-    if controls.len() <= 2 {
-        return controls.to_vec();
-    }
-    let mut out = Vec::with_capacity(controls.len() * steps_per_span + 1);
-    out.push(controls[0]);
-    if controls.len() == 3 {
-        let (p0, p1, p2) = (controls[0], controls[1], controls[2]);
-        for s in 1..=steps_per_span {
-            #[expect(clippy::cast_precision_loss, reason = "small fixed step count")]
-            let t = s as f64 / steps_per_span as f64;
-            let u = 1.0 - t;
-            out.push((
-                u * u * p0.0 + 2.0 * u * t * p1.0 + t * t * p2.0,
-                u * u * p0.1 + 2.0 * u * t * p1.1 + t * t * p2.1,
-            ));
-        }
-        return out;
-    }
+/// Interpolate the endpoints. Consecutive quadratics meet at their
+/// controls' midpoint, so both spans have the same derivative there.
+fn append_spline(mut path: Path2D, controls: &[(f64, f64)]) -> Result<Path2D> {
     let last = controls.len() - 1;
     for i in 1..last {
-        let a = if i == 1 {
-            controls[0]
+        crate::operation::check()?;
+        let (cx, cy) = controls[i];
+        let (x, y) = controls[i + 1];
+        let end = if i + 1 == last {
+            (x, y)
         } else {
-            (
-                f64::midpoint(controls[i - 1].0, controls[i].0),
-                f64::midpoint(controls[i - 1].1, controls[i].1),
-            )
+            (cx.midpoint(x), cy.midpoint(y))
         };
-        let b = controls[i];
-        let c = if i == last - 1 {
-            controls[last]
-        } else {
-            (
-                f64::midpoint(controls[i].0, controls[i + 1].0),
-                f64::midpoint(controls[i].1, controls[i + 1].1),
-            )
-        };
-        for s in 1..=steps_per_span {
-            #[expect(clippy::cast_precision_loss, reason = "small fixed step count")]
-            let t = s as f64 / steps_per_span as f64;
-            let u = 1.0 - t;
-            out.push((
-                u * u * a.0 + 2.0 * u * t * b.0 + t * t * c.0,
-                u * u * a.1 + 2.0 * u * t * b.1 + t * t * c.1,
-            ));
-        }
+        path = path.quad_to(cx, cy, end.0, end.1)?;
     }
-    out
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -1981,7 +1984,19 @@ mod tests {
             .unwrap()
             .sample_points((0.0, 0.0), (10.0, 0.0))
             .unwrap();
+        assert_eq!(pos.len(), 41);
         assert_eq!(pos.len(), neg.len());
+        let turns = CurveShape::new(1., 90., 1)
+            .unwrap()
+            .square(true)
+            .inflect(true)
+            .sample_points((0., 0.), (16., 0.))
+            .unwrap();
+        assert_eq!(turns.len(), 17);
+        assert_eq!(
+            [turns[4], turns[8], turns[12]],
+            [(4., 2.), (8., 0.), (12., -2.)]
+        );
         assert!(pos[1..pos.len() - 1].iter().all(|p| p.1 > 0.0));
         assert!(neg[1..neg.len() - 1].iter().all(|p| p.1 < 0.0));
         for (a, b) in pos.iter().zip(&neg) {
