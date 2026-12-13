@@ -1,7 +1,7 @@
 //! Native Path ink shares the source partition with rigid labels, but
 //! requires neither a regular tangent nor a measurable advance.
 
-use super::{breaks, projected::Trace, FrameContext, PathCommand, Source, Transform2D};
+use super::{breaks, FrameContext, PathCommand, Transform2D};
 use crate::elements::Path2D;
 use crate::orchestrator::elements_draw::ArrowTips;
 use crate::style::ArrowEnds;
@@ -27,8 +27,7 @@ pub(in crate::orchestrator::elements_draw) fn project(
         let (first, last) = run.connector_ends(path.commands().len());
         let mut terminal = None;
         let mut start = true;
-        run.visit(tf, frame, map, |branch, command, source, cell| {
-            let trace = Trace::new(source, branch, command, cell);
+        run.visit(tf, frame, map, |trace| {
             if start {
                 let p = trace.point(0.)?;
                 ink.push_projected(PathCommand::MoveTo(p.x, p.y))?;
@@ -37,21 +36,7 @@ pub(in crate::orchestrator::elements_draw) fn project(
                 }
                 start = false;
             }
-            // Restrict before mapping controls, on this retained side only.
-            match source {
-                Source::Quad(q) if branch.affine() => {
-                    let (a, b) = branch.point(q.p1.into())?;
-                    let (x, y) = branch.point(q.p2.into())?;
-                    ink.push_projected(PathCommand::QuadTo(a, b, x, y))
-                }
-                Source::Cubic(c) if branch.affine() => {
-                    let (a, b) = branch.point(c.p1.into())?;
-                    let (u, v) = branch.point(c.p2.into())?;
-                    let (x, y) = branch.point(c.p3.into())?;
-                    ink.push_projected(PathCommand::CubicTo(a, b, u, v, x, y))
-                }
-                _ => trace.flatten(|p| ink.push_projected(PathCommand::LineTo(p.x, p.y))),
-            }?;
+            trace.paint(|_, cmd| ink.push_projected(cmd))?;
             if last && end_tip.is_some() {
                 terminal = Some(trace);
             }

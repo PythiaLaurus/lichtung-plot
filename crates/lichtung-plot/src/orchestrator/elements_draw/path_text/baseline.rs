@@ -719,11 +719,7 @@ pub(super) fn project(
     if let Some(run) = breaks::select(resolved, frame, &map)? {
         part.source_contour = resolved.geometry.source_contour(run.contour);
         part.closed = run.closed;
-        run.visit(tf, frame, &map, |branch, command, source, cell| {
-            push_source(&mut part, source, branch, command, cell, &|p| {
-                branch.point(p.into()).map(Point::from)
-            })
-        })?;
+        run.visit(tf, frame, &map, |trace| trace.measure(&mut part))?;
     } else {
         let all = resolved.geometry.path().commands();
         let mut ranges = contours(all);

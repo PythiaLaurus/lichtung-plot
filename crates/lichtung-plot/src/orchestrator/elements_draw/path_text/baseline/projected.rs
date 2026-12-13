@@ -8,7 +8,7 @@ pub(super) use line::axial;
 
 use super::{left, Curve, Part, ACCURACY};
 use crate::coordinates::{space::curve::CurveMap, Affine2D, AxisScale};
-use crate::elements::ArcSegment;
+use crate::elements::{ArcSegment, PathCommand};
 use crate::numeric::interval::Interval as I;
 use crate::{Error, Result};
 use jet::{exact, Jet};
@@ -418,27 +418,59 @@ impl Trace {
             .map_err(|e| e.with_prefix(&format!("command {} at t={t}", self.command)))
     }
 
+    /// A trace has already been restricted to one side of every break.
+    /// Both consumers use this same command, cell and branch transform.
+    pub(super) fn measure(&self, part: &mut Part) -> Result<()> {
+        super::push_source(
+            part,
+            self.source,
+            &self.map,
+            self.command,
+            self.cell,
+            &|p| self.map.point(p.into()).map(Point::from),
+        )
+    }
+
+    /// Emit the native paint commands with their upper parameters on
+    /// this trace. Quadrature panels need not coincide with ink knots.
+    pub(super) fn paint(&self, mut emit: impl FnMut(f64, PathCommand) -> Result<()>) -> Result<()> {
+        match self.source {
+            Source::Quad(q) if self.map.affine() => {
+                let (a, b) = self.map.point(q.p1.into())?;
+                let (x, y) = self.map.point(q.p2.into())?;
+                emit(1., PathCommand::QuadTo(a, b, x, y))
+            }
+            Source::Cubic(c) if self.map.affine() => {
+                let (a, b) = self.map.point(c.p1.into())?;
+                let (u, v) = self.map.point(c.p2.into())?;
+                let (x, y) = self.map.point(c.p3.into())?;
+                emit(1., PathCommand::CubicTo(a, b, u, v, x, y))
+            }
+            _ => self.flatten(|t, p| emit(t, PathCommand::LineTo(p.x, p.y))),
+        }
+    }
+
     /// Linear interpolation on [a,b] has component error at most
     /// (b-a)^2 sup |P''| / 8. The first Taylor coefficient of page
     /// velocity encloses that acceleration even at a stationary point.
-    pub(super) fn flatten(&self, mut emit: impl FnMut(Point) -> Result<()>) -> Result<()> {
+    fn flatten(&self, mut emit: impl FnMut(f64, Point) -> Result<()>) -> Result<()> {
         self.source.check_angle()?;
         if let Source::Line(a, b) = self.source {
             if self.map.affine() || axial(a, b, self.map.before)? {
-                return emit(self.point(1.)?);
+                return emit(1., self.point(1.)?);
             }
         }
         self.chords(I { low: 0., high: 1. }, &mut emit)
     }
 
-    fn chords(&self, t: I, emit: &mut impl FnMut(Point) -> Result<()>) -> Result<()> {
+    fn chords(&self, t: I, emit: &mut impl FnMut(f64, Point) -> Result<()>) -> Result<()> {
         crate::operation::checkpoint()?;
         let h = t.high - t.low;
         if let Some([vx, vy]) = self.page_velocity(&self.inputs(t)) {
             let acceleration = magnitude(vx.0[1]).hypot(magnitude(vy.0[1]));
             // Reserve room within 0.15 CSS px for endpoint and SVG rounding.
             if h * h * acceleration <= 8. * 0.14 {
-                return emit(self.point(t.high)?);
+                return emit(t.high, self.point(t.high)?);
             }
         }
         if h <= MIN_WIDTH {

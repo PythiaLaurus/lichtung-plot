@@ -298,7 +298,7 @@ impl Run {
         tf: &Transform2D,
         frame: &FrameContext<'_>,
         map: &CurveMap,
-        mut visit: impl FnMut(&Rc<CurveMap>, usize, Source, Cell) -> Result<()>,
+        mut visit: impl FnMut(projected::Trace) -> Result<()>,
     ) -> Result<()> {
         self.require_finite(map)?;
         let first = self.pieces.first().ok_or_else(super::direction_error)?;
@@ -310,7 +310,7 @@ impl Run {
             crate::operation::check()?;
             piece
                 .visit(&branch, |source, cell| {
-                    visit(&branch, piece.command, source, cell)
+                    visit(projected::Trace::new(source, &branch, piece.command, cell))
                 })
                 .map_err(|e| {
                     piece
