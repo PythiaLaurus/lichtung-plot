@@ -161,9 +161,21 @@ pub(super) fn paint(
             if width == 0. {
                 // Only a genuine on-zero in the original pattern owns a dot.
                 if cuts.first().is_none_or(|hole| hole.start > start) {
-                    use kurbo::Shape;
-                    let dot = kurbo::Circle::new(pen.sample(start), pen.width / 2.);
-                    pen.out.extend_bez(&dot.to_path(0.0001));
+                    let point = pen.sample(start);
+                    if pen.stroke.cap == super::LineCap::Square {
+                        // The device makes a zero-length segment upright;
+                        // SVG and picking use the traversal tangent.
+                        let tangent = if start.1 == 0. && station > 0. {
+                            let first = travel.stations.partition_point(|&s| s < station);
+                            point - pen.point(first - 1)
+                        } else {
+                            pen.point(start.0 + 1) - point
+                        };
+                        if tangent.x != 0. && tangent.y != 0. {
+                            return Err(Error::Render("scientific pathtext gap cannot preserve an oblique zero-length square dash".into()));
+                        }
+                    }
+                    crate::render::ink::append_dot(&mut pen.out, point, pen.stroke);
                 }
             } else {
                 let stop = travel.site(end.min(travel.length), cuts);
@@ -191,7 +203,10 @@ mod tests {
         let path = Path2D::from_points([(0., 0.), (31250., 0.)], false)?;
         let mut pen = Pen {
             path: &path,
-            width: 1.,
+            stroke: &super::super::super::line_style_to_canonical(
+                &crate::render::backend::LineStyle::solid(crate::Color::rgb(0, 0, 0), 1.),
+                1.,
+            ),
             out: Path2D::new(),
         };
         let cuts = [(0, 0.)..(0, 0.99)];

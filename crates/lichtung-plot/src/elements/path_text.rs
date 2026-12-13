@@ -169,7 +169,7 @@ impl PathText {
     /// by row ID and by slot. Fills and original arrows stay intact.
     ///
     /// Primary and installed scientific Line and LinePath support solid
-    /// and dashed strokes with round caps and joins, one color per
+    /// and dashed strokes with the effective caps and joins, one color per
     /// operation, and no gap paint or path effects. Each operation keeps
     /// its own dash phase. Ends touching a cut are flat. Markers, bands
     /// and observation labels keep their own ink.

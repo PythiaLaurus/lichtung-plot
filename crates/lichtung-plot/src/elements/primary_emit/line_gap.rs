@@ -4,12 +4,11 @@
 mod dash;
 
 use super::{
-    CanonicalSvgPaint, CanonicalSvgStroke, LineCap, LineJoin, LocalEditRecord, Path2D,
-    PrimaryOverrideBackend,
+    CanonicalSvgPaint, CanonicalSvgStroke, LineCap, LocalEditRecord, Path2D, PrimaryOverrideBackend,
 };
 use crate::elements::PathCommand;
 use crate::{Error, Result};
-use kurbo::{BezPath, Cap, Join, Point, Stroke};
+use kurbo::{BezPath, Point};
 use std::{collections::HashMap, ops::Range};
 
 type Site = (usize, f64);
@@ -67,7 +66,7 @@ impl PrimaryOverrideBackend<'_> {
 
 struct Pen<'a> {
     path: &'a Path2D,
-    width: f64,
+    stroke: &'a CanonicalSvgStroke,
     out: Path2D,
 }
 
@@ -81,12 +80,10 @@ impl Gap {
         edit: &LocalEditRecord,
     ) -> Result<Path2D> {
         if stroke.gap_paint.is_some()
-            || stroke.cap != LineCap::Round
-            || stroke.join != LineJoin::Round
             || !matches!(stroke.paint, CanonicalSvgPaint::Solid(_))
             || edit.path_effects.as_ref().is_some_and(|v| !v.is_empty())
         {
-            return Err(Error::Render("scientific pathtext gap requires round solid-color strokes without gap paint or path effects".into()));
+            return Err(Error::Render("scientific pathtext gap requires solid-color strokes without gap paint or path effects".into()));
         }
         let last = (path.commands().len() - 1, 0.);
         if stroke.width == 0.
@@ -98,16 +95,16 @@ impl Gap {
         // A wrapped line uses the SVG vector operand, not the fixed-point
         // polyline. Quantize its edited vertices exactly as to_svg_d does.
         let vector;
-        let path = if stroke.dasharray.is_some() && !edit.is_empty() {
+        let path = if edit.is_empty() {
+            path
+        } else {
             use crate::elements::path::fmt_coord;
             vector = path.map_affine(|(x, y)| (fmt_coord(x), fmt_coord(y)));
             &vector
-        } else {
-            path
         };
         let mut pen = Pen {
             path,
-            width: stroke.width,
+            stroke,
             out: Path2D::new(),
         };
         if let Some(array) = stroke.dasharray.as_deref() {
@@ -139,25 +136,25 @@ impl Pen<'_> {
     // a label ends exactly at an original on transition (or vice versa).
     fn retain(&mut self, on: Range<Site>, cuts: &[Range<Site>]) -> Result<()> {
         let mut from = on.start;
-        let mut start_cap = Cap::Round;
+        let mut start_cap = self.stroke.cap;
         for hole in cuts.iter().take_while(|h| h.start <= on.end) {
             crate::operation::check()?;
             if from < hole.start {
-                self.span(from, hole.start, start_cap, Cap::Butt)?;
+                self.span(from, hole.start, start_cap, LineCap::Butt)?;
             }
             from = hole.end;
-            start_cap = Cap::Butt;
+            start_cap = LineCap::Butt;
             if from >= on.end {
                 return Ok(());
             }
         }
         if from < on.end {
-            self.span(from, on.end, start_cap, Cap::Round)?;
+            self.span(from, on.end, start_cap, self.stroke.cap)?;
         }
         Ok(())
     }
 
-    fn span(&mut self, from: Site, to: Site, start_cap: Cap, end_cap: Cap) -> Result<()> {
+    fn span(&mut self, from: Site, to: Site, start_cap: LineCap, end_cap: LineCap) -> Result<()> {
         let mut center = BezPath::new();
         center.move_to(self.sample(from));
         for i in from.0 + 1..to.0 + usize::from(to.1 > 0.) {
@@ -165,17 +162,6 @@ impl Pen<'_> {
             center.line_to(self.point(i));
         }
         center.line_to(self.sample(to));
-        let pen = Stroke::new(self.width)
-            .with_join(Join::Round)
-            .with_start_cap(start_cap)
-            .with_end_cap(end_cap);
-        let ink = kurbo::stroke(center, &pen, &kurbo::StrokeOpts::default(), 0.0001);
-        if ink.is_empty() || !ink.is_finite() {
-            return Err(Error::Render(
-                "scientific pathtext gap loses retained stroke precision".into(),
-            ));
-        }
-        self.out.extend_bez(&ink);
-        Ok(())
+        crate::render::ink::append_span(&mut self.out, &center, self.stroke, start_cap, end_cap)
     }
 }

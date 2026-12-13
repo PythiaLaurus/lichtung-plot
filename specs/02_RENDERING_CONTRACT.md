@@ -791,23 +791,25 @@ operations. Use vertex occurrence and edge fraction, preserving both
 copies of a shared vertex. A cut exactly at an operation boundary also
 removes the adjoining projecting cap. Use the original `draw_line`
 coordinate and width quantization (including Y inversion order), or
-the effective edited vector path when drawn as a vector. Retain round
-joins and original round ends; use flat ends only at cuts. Emit the
+the effective edited vector path when drawn as a vector. Retain the
+effective cap, join and miter limit; use flat ends at cuts. Emit the
 retained outlines together as one nonzero fill per affected operation,
 including for translucent paint. Keep its original order, group, clip,
 compositing, pick and extraction owners. Omit fully covered operations.
 Do not cut markers, bands or observation labels, or change domains or
-legends. Reject non-round strokes, non-solid paints, gap paint and
+legends. Reject non-solid paints, gap paint and
 carrier path effects on affected operations.
 
 For scientific dashes use the effective theme or edited pattern. Walk
 each original operation from its own first painted coordinate, consuming
 the initial offset once. Continue through vertices, off-panel prefixes,
 spaces and reservations. Intersect each on interval with the retained
-travel. An original round end exactly touching a cut becomes flat;
+travel. An original end exactly touching a cut becomes flat;
 an on interval consumed up to its boundary leaves no dot. Preserve a
-genuine zero-length on entry as a round dot only outside the closed
-reservations and before the end of the operation. A cut inside a space
+genuine zero-length on entry only outside the closed reservations and
+before the end of the operation. Butt dots have no ink. Round dots are
+disks. Reject oblique square dots when the device's upright square and
+the original oriented pick disagree. A cut inside a space
 creates no new ink. Compare contacts along the same traversal at vector
 precision, never by coincident image position.
 

@@ -4,7 +4,7 @@ use lichtung_plot::{
     elements::{ElementEdit, LayerSlot},
     layout::{PanelPath, RectRef},
     output::{Format, PngSizing},
-    style::{LineCap, LinePattern},
+    style::{LineCap, LineJoin, LinePattern},
     text::PathAlign,
     Element, Plot, Result,
 };
@@ -146,12 +146,16 @@ fn installed_path_keeps_its_theme_dots_and_member_dash_across_the_corner() -> Re
                 .gap(6.)?,
         )?;
     let frame = plot.render_for_picking()?;
-    let hit = |r: &lichtung_plot::elements::ElementRef, dx, dy| -> Result<_> {
-        Ok(frame
-            .hit_test((area.left() + dx, area.top() + dy))?
+    let picks = |f: &lichtung_plot::elements::PickFrame,
+                 r: &lichtung_plot::elements::ElementRef,
+                 dx,
+                 dy|
+     -> Result<_> {
+        Ok(f.hit_test((area.left() + dx, area.top() + dy))?
             .iter()
             .any(|h| h.element().and_then(|e| e.reference()) == Some(r)))
     };
+    let hit = |r, dx, dy| picks(&frame, r, dx, dy);
     for (x, expected) in [(12., true), (16., false), (44., false), (60., true)] {
         assert_eq!(hit(&dots, x, 0.8 * area.height())?, expected, "station {x}");
     }
@@ -160,26 +164,48 @@ fn installed_path_keeps_its_theme_dots_and_member_dash_across_the_corner() -> Re
     for (dy, expected) in [(14., true), (16., false), (29., false), (31., true)] {
         assert_eq!(hit(&bend, corner, y - dy)?, expected, "corner + {dy}");
     }
+    for (cap, join, limit, miter) in [
+        (LineCap::Square, LineJoin::Miter, 2., true),
+        (LineCap::Square, LineJoin::Miter, 1.2, false),
+        (LineCap::Butt, LineJoin::Bevel, 4., false),
+    ] {
+        let edited = plot
+            .clone()
+            .edit_elements(
+                [bend.clone()],
+                [
+                    ElementEdit::line_cap(cap),
+                    ElementEdit::line_join(join),
+                    ElementEdit::miter_limit(limit)?,
+                ],
+            )?
+            .render_for_picking()?;
+        let has = |x, y| picks(&edited, &bend, x, y);
+        assert_eq!(has(corner + 3., y + 3.)?, miter);
+        assert_eq!(has(corner + 4., y - 14.)?, cap == LineCap::Square);
+        assert!(has(37.8, y)? && !has(38.2, y)?);
+    }
     for key in [&dots, &root] {
         let replay = Plot::drawing()
             .size(640, 360)
             .add(frame.output().drawn_element(key)?)?
             .render()?;
-        let svg = replay.encode(Format::svg())?;
-        let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
-        let covers = |s| {
-            doc.descendants()
-                .filter(|n| {
-                    n.has_tag_name("path") && n.attribute("fill").is_some_and(|v| v != "none")
-                })
-                .any(|n| {
-                    use kurbo::Shape;
-                    kurbo::BezPath::from_svg(n.attribute("d").unwrap())
-                        .unwrap()
-                        .contains((area.left() + s, area.top() + 0.8 * area.height()).into())
-                })
-        };
-        assert!(covers(12.) && !covers(44.) && covers(60.));
+        let covers = |s| replay_covers(&replay, area.left() + s, area.top() + 0.8 * area.height());
+        assert!(covers(12.)? && !covers(44.)? && covers(60.)?);
     }
     Ok(())
+}
+
+fn replay_covers(replay: &lichtung_plot::Output, x: f64, y: f64) -> Result<bool> {
+    let svg = replay.encode(Format::svg())?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    Ok(doc
+        .descendants()
+        .filter(|n| n.has_tag_name("path") && n.attribute("fill").is_some_and(|v| v != "none"))
+        .any(|n| {
+            use kurbo::Shape;
+            kurbo::BezPath::from_svg(n.attribute("d").unwrap())
+                .unwrap()
+                .contains((x, y).into())
+        }))
 }

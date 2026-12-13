@@ -13,6 +13,7 @@ use svgtypes::{
 use crate::{
     composition::ImageRendering,
     layout::{InkExtent, Rect},
+    style::{LineCap, LineJoin},
     Error, Result,
 };
 
@@ -272,25 +273,78 @@ fn points(node: Node<'_, '_>, frame: Frame) -> Option<Vec<Point>> {
 pub(crate) fn stroke_outline(
     runs: impl Iterator<Item = PathEl>,
     width: f64,
-    cap: crate::style::LineCap,
-    join: crate::style::LineJoin,
+    cap: LineCap,
+    join: LineJoin,
     miter_limit: f64,
 ) -> BezPath {
-    use crate::style::{LineCap, LineJoin};
-    use kurbo::{Cap, Join, Stroke, StrokeOpts};
-    let style = Stroke::new(width)
-        .with_caps(match cap {
-            LineCap::Butt => Cap::Butt,
-            LineCap::Round => Cap::Round,
-            LineCap::Square => Cap::Square,
-        })
+    let style = stroke_style(width, cap, cap, join, miter_limit);
+    kurbo::stroke(runs, &style, &kurbo::StrokeOpts::default(), 1e-3)
+}
+
+fn stroke_style(
+    width: f64,
+    start: LineCap,
+    end: LineCap,
+    join: LineJoin,
+    miter_limit: f64,
+) -> kurbo::Stroke {
+    use kurbo::{Cap, Join, Stroke};
+    let cap = |value| match value {
+        LineCap::Butt => Cap::Butt,
+        LineCap::Round => Cap::Round,
+        LineCap::Square => Cap::Square,
+    };
+    Stroke::new(width)
+        .with_start_cap(cap(start))
+        .with_end_cap(cap(end))
         .with_join(match join {
             LineJoin::Miter => Join::Miter,
             LineJoin::Round => Join::Round,
             LineJoin::Bevel => Join::Bevel,
         })
-        .with_miter_limit(miter_limit.max(1.));
-    kurbo::stroke(runs, &style, &StrokeOpts::default(), 1e-3)
+        .with_miter_limit(miter_limit.max(1.))
+}
+
+/// Expand a single retained traversal. All traversals of a painted
+/// operation share one nonzero fill, including translucent overlaps.
+pub(crate) fn append_span(
+    out: &mut crate::elements::Path2D,
+    center: &BezPath,
+    stroke: &super::vector::CanonicalSvgStroke,
+    start: LineCap,
+    end: LineCap,
+) -> Result<()> {
+    let style = stroke_style(stroke.width, start, end, stroke.join, stroke.miter_limit);
+    let mut ink = kurbo::stroke(center.iter(), &style, &kurbo::StrokeOpts::default(), 0.0001);
+    if ink.is_empty() || !ink.is_finite() {
+        return Err(Error::Render(
+            "pathtext gap loses retained stroke precision".into(),
+        ));
+    }
+    // Kurbo leaves some caps implicitly closed. Frozen clip extents
+    // also need to see the closing edge of the fill.
+    if !matches!(ink.elements().last(), Some(PathEl::ClosePath)) {
+        ink.close_path();
+    }
+    out.extend_bez(&ink);
+    Ok(())
+}
+
+/// Only an original, explicitly zero-length operand owns a cap here.
+pub(crate) fn append_dot(
+    out: &mut crate::elements::Path2D,
+    point: Point,
+    stroke: &super::vector::CanonicalSvgStroke,
+) {
+    use kurbo::Shape;
+    let ink = match stroke.cap {
+        LineCap::Butt => return,
+        LineCap::Round => kurbo::Circle::new(point, stroke.width / 2.).to_path(0.0001),
+        LineCap::Square => {
+            kurbo::Rect::from_center_size(point, (stroke.width, stroke.width)).to_path(0.0001)
+        }
+    };
+    out.extend_bez(&ink);
 }
 
 /// A dashed curve can leave the clip entirely in a blank
@@ -400,7 +454,6 @@ fn stroke_ink(
     stroke: &super::vector::CanonicalSvgStroke,
     clip: Option<Rect>,
 ) -> Result<InkExtent> {
-    use crate::style::{LineCap, LineJoin};
     if stroke.cap != LineCap::Butt || stroke.gap_paint.is_some() {
         return Ok(InkExtent::Unknown);
     }

@@ -1018,7 +1018,8 @@ the projected connectors in their selected order, including custom
 subdivisions and break fragments. Paint changes do not start a new part.
 Keep `source_contour` zero and number full or panel-visible parts as for
 ordinary labels. The same measured interval applies to solid and dashed
-round strokes of a single color per operation. Spaces in a dash pattern
+strokes of a single color per operation with any public cap, join and
+miter limit. Spaces in a dash pattern
 count toward label travel. A change of pen starts a new dash phase, never
 a new label baseline. Pass edge occurrences and fractions to paint so
 each pen can map the cuts onto its own quantized endpoints.

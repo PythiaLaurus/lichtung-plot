@@ -249,7 +249,7 @@ primary scientific layer while enabling direct authored layers and editing.
   Pass the resulting per-operation cuts with the selected panel to
   primary emission; never mutate a shared scientific plan. Resolve dash
   travel there, on the same effective stroke and painted vertices as
-  the uncut operation. Scientific round ends require per-span caps;
+  the uncut operation. Projecting ends require per-span caps;
   the native butt-dash masking sequence cannot represent them.
 - Independent segments, directed arcs and curves keep the original row selector
   on the live leaf. Use its actual kind and birth, never just the public
