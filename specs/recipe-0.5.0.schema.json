@@ -4515,6 +4515,33 @@
         "bottom_right"
       ]
     },
+    "DataClip": {
+      "anyOf": [
+        {
+          "enum": [
+            "panel",
+            "visible"
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "path"
+            },
+            "path": {
+              "$ref": "#/$defs/Path2D"
+            },
+            "transform": {}
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "DataCoordinate": {
       "anyOf": [
         {
@@ -5023,7 +5050,9 @@
             "blend": {
               "type": "string"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "fill": {},
             "fill_rule": {
               "type": "string"
@@ -5123,7 +5152,9 @@
             "blend": {
               "type": "string"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "fill": {},
             "fill_rule": {
               "type": "string"
@@ -5223,7 +5254,9 @@
             "blend": {
               "type": "string"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "fill": {},
             "fill_rule": {
               "type": "string"
@@ -5335,7 +5368,9 @@
             "blend": {
               "type": "string"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "fill": {},
             "fill_rule": {
               "type": "string"
@@ -5361,7 +5396,7 @@
               "$ref": "#/$defs/f64"
             },
             "path": {
-              "type": "object"
+              "$ref": "#/$defs/Path2D"
             },
             "path_effects": {
               "type": "array"
@@ -5427,7 +5462,9 @@
             "blend": {
               "type": "string"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "cx": {
               "items": {
                 "$ref": "#/$defs/f64"
@@ -5557,7 +5594,9 @@
             "blend": {
               "type": "string"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "control_points": {
               "minimum": 0,
               "type": "integer"
@@ -5698,7 +5737,9 @@
             "blend": {
               "type": "string"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "fill": {},
             "fill_rule": {
               "type": "string"
@@ -5801,7 +5842,9 @@
             "blend": {
               "type": "string"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "fill": {},
             "fill_rule": {
               "type": "string"
@@ -5905,7 +5948,9 @@
             "blend": {
               "type": "string"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "fill": {},
             "fill_rule": {
               "type": "string"
@@ -5931,7 +5976,7 @@
               "$ref": "#/$defs/f64"
             },
             "path": {
-              "type": "object"
+              "$ref": "#/$defs/Path2D"
             },
             "path_effects": {
               "type": "array"
@@ -5997,7 +6042,9 @@
             "blend": {
               "type": "string"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "fill": {},
             "fill_rule": {
               "type": "string"
@@ -6103,7 +6150,9 @@
             "blend": {
               "type": "string"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "fill": {},
             "fill_rule": {
               "type": "string"
@@ -6168,6 +6217,74 @@
         {
           "additionalProperties": false,
           "properties": {
+            "arrow": {
+              "type": "object"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "guide": {
+              "$ref": "#/$defs/PathTextGuide"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "path_text"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShape"
+            },
+            "range_effect": {
+              "const": "exclude"
+            },
+            "stroke": {},
+            "text": {
+              "$ref": "#/$defs/TextContent"
+            },
+            "transform": {},
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "text",
+            "guide"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "anchor": {
               "$ref": "#/$defs/Anchor"
             },
@@ -6201,7 +6318,9 @@
               },
               "type": "array"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "fill": {},
             "fill_rule": {
               "type": "string"
@@ -6293,7 +6412,9 @@
             "blend": {
               "type": "string"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "fill": {},
             "fill_rule": {
               "type": "string"
@@ -6441,7 +6562,9 @@
             "blend": {
               "type": "string"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "color_scale": {
               "$ref": "#/$defs/ContinuousColorScale"
             },
@@ -6569,7 +6692,9 @@
             "blend": {
               "type": "string"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "extent": {
               "items": {
                 "$ref": "#/$defs/f64"
@@ -6688,7 +6813,9 @@
             "blend": {
               "type": "string"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "components": {
               "additionalProperties": false,
               "patternProperties": {
@@ -6816,7 +6943,9 @@
             "blend": {
               "type": "string"
             },
-            "clip": {},
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
             "frozen": {
               "$ref": "#/$defs/ContentReference"
             },
@@ -6934,6 +7063,9 @@
               "clip": false,
               "placement_anchor": false,
               "placement_offset": false,
+              "point_shape": {
+                "$ref": "#/$defs/PointShape"
+              },
               "text": {
                 "$ref": "#/$defs/ProseStyle"
               },
@@ -12320,6 +12452,323 @@
           "type": "array"
         }
       ]
+    },
+    "Path2D": {
+      "additionalProperties": false,
+      "properties": {
+        "commands": {
+          "items": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "op": {
+                    "const": "M"
+                  },
+                  "x": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "y": {
+                    "$ref": "#/$defs/f64"
+                  }
+                },
+                "required": [
+                  "op",
+                  "x",
+                  "y"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "op": {
+                    "const": "L"
+                  },
+                  "x": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "y": {
+                    "$ref": "#/$defs/f64"
+                  }
+                },
+                "required": [
+                  "op",
+                  "x",
+                  "y"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "cx": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "cy": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "op": {
+                    "const": "Q"
+                  },
+                  "x": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "y": {
+                    "$ref": "#/$defs/f64"
+                  }
+                },
+                "required": [
+                  "op",
+                  "cx",
+                  "cy",
+                  "x",
+                  "y"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "c1x": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "c1y": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "c2x": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "c2y": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "op": {
+                    "const": "C"
+                  },
+                  "x": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "y": {
+                    "$ref": "#/$defs/f64"
+                  }
+                },
+                "required": [
+                  "op",
+                  "c1x",
+                  "c1y",
+                  "c2x",
+                  "c2y",
+                  "x",
+                  "y"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "required": [
+                          "stop"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "sweep"
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "properties": {
+                  "cx": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "cy": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "op": {
+                    "const": "A"
+                  },
+                  "r": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "start": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "stop": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "sweep": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "unit": {
+                    "enum": [
+                      "degree",
+                      "radian"
+                    ]
+                  }
+                },
+                "required": [
+                  "op",
+                  "cx",
+                  "cy",
+                  "r",
+                  "start"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "op": {
+                    "const": "Z"
+                  }
+                },
+                "required": [
+                  "op"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "fill_rule": {
+          "enum": [
+            "nonzero",
+            "evenodd"
+          ]
+        },
+        "reference_area": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "commands"
+      ],
+      "type": "object"
+    },
+    "PathAlign": {
+      "enum": [
+        "start",
+        "center",
+        "end"
+      ]
+    },
+    "PathStation": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "px": {
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "px"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fraction": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "fraction"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PathTextGuide": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "layer_xy"
+              ]
+            }
+          ]
+        },
+        {
+          "if": {
+            "required": [
+              "line_parts"
+            ]
+          },
+          "then": {
+            "properties": {
+              "continue_parts": {
+                "const": false
+              },
+              "part": {
+                "const": 0
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "align": {
+          "$ref": "#/$defs/PathAlign"
+        },
+        "at": {
+          "$ref": "#/$defs/PathStation"
+        },
+        "continue_parts": {
+          "$ref": "#/$defs/bool"
+        },
+        "layer_xy": {
+          "const": true
+        },
+        "line_parts": {
+          "allOf": [
+            {
+              "minItems": 1
+            }
+          ],
+          "items": {
+            "$ref": "#/$defs/usize"
+          },
+          "type": "array"
+        },
+        "normal_offset": {
+          "$ref": "#/$defs/f64"
+        },
+        "part": {
+          "$ref": "#/$defs/usize"
+        },
+        "path": {
+          "$ref": "#/$defs/Path2D"
+        },
+        "reverse": {
+          "$ref": "#/$defs/bool"
+        },
+        "upright": {
+          "$ref": "#/$defs/bool"
+        },
+        "visible_only": {
+          "$ref": "#/$defs/bool"
+        }
+      },
+      "required": [],
+      "type": "object"
     },
     "PlacePoint": {
       "oneOf": [
@@ -32158,7 +32607,9 @@
                   "binding": {
                     "type": "string"
                   },
-                  "clip": {},
+                  "clip": {
+                    "$ref": "#/$defs/DataClip"
+                  },
                   "color_offset": {
                     "minimum": 0,
                     "type": "integer"
@@ -32298,7 +32749,9 @@
                   "categorical_color_scale": {
                     "$ref": "#/$defs/CategoricalColorScale"
                   },
-                  "clip": {},
+                  "clip": {
+                    "$ref": "#/$defs/DataClip"
+                  },
                   "continuous_color_scale": {
                     "$ref": "#/$defs/ContinuousColorScale"
                   },
@@ -34261,6 +34714,12 @@
               "properties": {
                 "minProperties": 1,
                 "properties": {
+                  "clip": {
+                    "$ref": "#/$defs/DataClip"
+                  },
+                  "point_shape": {
+                    "$ref": "#/$defs/PointShape"
+                  },
                   "text": {
                     "$ref": "#/$defs/TextContent"
                   },
@@ -43420,7 +43879,7 @@
           "additionalProperties": false,
           "properties": {
             "path": {
-              "type": "object"
+              "$ref": "#/$defs/Path2D"
             }
           },
           "required": [

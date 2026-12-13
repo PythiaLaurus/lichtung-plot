@@ -4,7 +4,7 @@
 
 mod jet;
 mod line;
-pub(super) use line::axial;
+pub(super) use line::{axial, same_direction};
 
 use super::{left, Curve, Part, ACCURACY};
 use crate::coordinates::{space::curve::CurveMap, Affine2D, AxisScale};
@@ -802,7 +802,7 @@ pub(super) fn push(
             if start == end {
                 return Err(interval_error(full, "unresolvable projected line"));
             }
-            return part.push(Curve::Line(start, end));
+            return part.push(Curve::Line(start, end, None));
         }
     }
     trace.push_interval(part, full)
@@ -885,6 +885,11 @@ impl Span {
 
     pub(super) fn ends(&self) -> (Vec2, Vec2) {
         (self.first.normalize(), self.last.normalize())
+    }
+
+    pub(super) fn length_error(&self) -> f64 {
+        // Accepted panels share the source interval's quadrature budget.
+        ACCURACY / 4. * (self.t.high - self.t.low) * self.trace.cell.share
     }
 
     pub(super) fn length(&self, u: f64, d: f64) -> Result<f64> {

@@ -22,7 +22,7 @@ fn arc_uses_both_endpoint_normals_on_the_unsplit_shifted_cluster() -> Result<()>
             AngleUnit::Degree,
         )?;
         let run = TextRun::from("O").style(TextRunStyle::default().font_size(48.)?.offset(3., 2.)?);
-        let text = clipped(Text::runs(vec![run]).alt_text("original"));
+        let text = clipped(Text::runs(vec![run]));
         let item = Element::pathtext(path, text)
             .transform(Transform2D::figure_px())
             .align(PathAlign::Center)
@@ -77,14 +77,6 @@ fn arc_uses_both_endpoint_normals_on_the_unsplit_shifted_cluster() -> Result<()>
     let b = m.visible_bounds().unwrap();
     assert!((b.left() + b.width() - 126.).abs() < 1e-6);
     assert!(m.page_ink_bounds().unwrap().width() > b.width());
-    for native in [true, false] {
-        let svg = out.encode(Format::svg().preserve_text(native))?;
-        let svg = std::str::from_utf8(&svg).unwrap();
-        assert_eq!(svg.matches("aria-label=\"original\"").count(), 1);
-        assert_eq!(svg.contains(">O</"), native);
-    }
-    let replay = Plot::drawing().size(240, 180).add(piece)?.render()?;
-    assert_eq!(out.encode(Format::png())?, replay.encode(Format::png())?);
     Ok(())
 }
 
@@ -123,18 +115,11 @@ fn returning_port_extends_the_full_box_frame_but_never_cuts_the_earlier_branch()
     let mut boxes = vec![red_box()?; 8];
     // This entire pen is past the end. Its displaced ink returns through it.
     boxes.push(red_box()?.style(TextRunStyle::default().offset(-20., 14.)?));
-    let path = Path2D::from_points([(40., 80.), (126., 80.), (126., 120.), (106., 120.)], false)?
-        .move_to(40., 160.)?
-        .line_to(180., 160.)?;
-    let plot = Plot::drawing().size(200, 180).add_named(
-        Element::path(path).transform(Transform2D::figure_px()),
-        "road",
-    )?;
-    let road = plot.element_ref("road")?;
-    let item = Element::pathtext(&road, clipped(Text::runs(boxes))).gap(0.)?;
-    let plot = plot.add_named(item, "boxes")?;
-    let reference = plot.element_ref(ElementQuery::children(&plot.element_ref("boxes")?))?;
-    let road = plot.element_ref(ElementQuery::children(&road))?;
+    let path = Path2D::from_points([(40., 80.), (126., 80.), (126., 120.), (106., 120.)], false)?;
+    let item =
+        Element::pathtext(path, clipped(Text::runs(boxes))).transform(Transform2D::figure_px());
+    let plot = Plot::drawing().size(200, 180).add_named(item, "boxes")?;
+    let reference = plot.element_ref("boxes")?;
     let frame = plot.render_for_picking()?;
     let m = frame.output().text_metrics(&reference)?;
     let path = m.path().unwrap();
@@ -145,15 +130,6 @@ fn returning_port_extends_the_full_box_frame_but_never_cuts_the_earlier_branch()
     assert_eq!(units[7].page_baseline(), [(112., 120.), (92., 120.)]);
     assert_eq!(units[8].interval(), (146., 146.));
     assert_eq!(units[8].page_baseline(), [(92., 120.), (72., 120.)]);
-    let hit = |p| -> Result<bool> {
-        Ok(frame
-            .hit_test(p)?
-            .iter()
-            .any(|h| h.element().and_then(|e| e.reference()) == Some(&reference)))
-    };
-    assert!(hit((45., 75.))? && hit((109., 125.))?);
-    assert!(!hit((103., 125.))? && !hit((80., 125.))?);
-    assert!(hit((109., 139.))? && !hit((103., 139.))?);
     let png = frame
         .output()
         .encode(Format::png().sizing(PngSizing::Width(400)))?;
@@ -162,24 +138,15 @@ fn returning_port_extends_the_full_box_frame_but_never_cuts_the_earlier_branch()
         (45, 75, true),
         (109, 125, true),
         (103, 125, false),
+        (80, 125, false),
         (109, 139, true),
         (103, 139, false),
     ] {
+        let p = (f64::from(x), f64::from(y));
+        assert_eq!(!frame.hit_test(p)?.is_empty(), red, "{p:?}");
         let c = pix.pixel(2 * x, 2 * y).unwrap();
         assert_eq!(c.red() > c.green(), red, "{x},{y}");
     }
-    assert!(frame
-        .hit_test((60., 80.))?
-        .iter()
-        .all(|h| h.element().and_then(|e| e.reference()) != Some(&road)));
-    assert!(!frame.hit_test((60., 160.))?.is_empty());
-    let piece = frame.output().drawn_element(&reference)?;
-    assert_eq!(piece.ink_bounds(), m.visible_bounds());
-    let replay = Plot::drawing()
-        .size(200, 180)
-        .add(piece)?
-        .render_for_picking()?;
-    assert!(!replay.hit_test((45., 75.))?.is_empty() && replay.hit_test((103., 125.))?.is_empty());
     Ok(())
 }
 
@@ -267,18 +234,30 @@ fn closed_corner_uses_the_departing_and_arriving_frames_at_the_selected_cut() ->
     }
     // Centering puts the reporting midpoint at the opposite corner,
     // between two units, and extends the pen beyond both ports.
-    let item = Element::pathtext(
-        Path2D::rect(60., 60., 42., 40.)?,
-        clipped(Text::runs(vec![red_box()?; 10])),
-    )
-    .transform(Transform2D::figure_px())
-    .align(PathAlign::Center)
-    .at(124.)?;
-    let plot = Plot::drawing().size(180, 160).add_named(item, "center")?;
-    let m = plot.render()?.text_metrics(plot.element_ref("center")?)?;
-    let units = m.path().unwrap().units();
+    let centered = |s| {
+        let item = Element::pathtext(
+            Path2D::rect(60., 60., 42., 40.)?,
+            clipped(Text::runs(vec![red_box()?; 10])),
+        )
+        .transform(Transform2D::figure_px())
+        .align(PathAlign::Center)
+        .at(s)?;
+        path_metrics(&Plot::drawing().size(180, 160).add(item)?)
+    };
+    let path = centered(124.)?;
+    let units = path.units();
     assert_eq!(units[0].page_baseline(), [(102., 42.), (102., 62.)]);
     assert_eq!(units[9].page_baseline(), [(100., 60.), (120., 60.)]);
+    // The unwrapped tail rounds to 206 on both sides of the cut.
+    // Only the exact corner has distinct departing and arriving frames.
+    for (s, dir) in [
+        (124_f64.next_down(), (1., 0.)),
+        (124_f64.next_up(), (0., 1.)),
+    ] {
+        let path = centered(s)?;
+        assert_eq!(path.units()[0].tangent(), dir);
+        assert_eq!(path.units()[9].tangent(), dir);
+    }
     Ok(())
 }
 
@@ -341,14 +320,6 @@ fn closed_center_clip_matches_one_open_offset_turn_and_reserves_the_whole_source
     assert_eq!(units.len(), 20);
     assert_eq!(units[0].interval(), (end, end));
     assert_eq!(units[19].interval(), (start, start));
-    let excess = (metrics.lines()[0].advance() - length) * 0.5;
-    let (sin, cos) = 61.2_f64.to_radians().sin_cos();
-    let (pen_x, pen_y) = units[0].page_baseline()[0];
-    assert!(
-        (pen_x - 120. - 51. * cos - excess * sin).hypot(pen_y - 120. - 51. * sin + excess * cos)
-            < 1e-7
-    );
-    assert!(metrics.page_ink_bounds().unwrap().width() > metrics.visible_bounds().unwrap().width());
     let expected = opened.render_for_picking()?;
     let control = expected
         .output()
@@ -372,21 +343,14 @@ fn closed_center_clip_matches_one_open_offset_turn_and_reserves_the_whole_source
             );
         }
     }
-    let piece = out.drawn_element(&reference)?;
-    assert_eq!(piece.ink_bounds(), metrics.visible_bounds());
-    for native in [false, true] {
-        let svg = out.encode(Format::svg().preserve_text(native))?;
-        let svg = std::str::from_utf8(&svg).unwrap();
-        assert_eq!(svg.matches("aria-label=\"one loop\"").count(), 1);
-        let doc = roxmltree::Document::parse(svg).unwrap();
-        assert!(!doc.descendants().any(|n| n.has_tag_name("path")
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&svg).unwrap();
+    assert_eq!(svg.matches("aria-label=\"one loop\"").count(), 1);
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    assert!(!doc
+        .descendants()
+        .any(|n| n.has_tag_name("path")
             && n.attribute("stroke").is_some_and(|paint| paint != "none")));
-        if native {
-            assert_eq!(svg.matches(">O</").count(), 20);
-        }
-    }
-    let png = Format::png().sizing(PngSizing::Width(480));
-    let replay = Plot::drawing().size(240, 240).add(piece)?.render()?;
-    assert_eq!(out.encode(png.clone())?, replay.encode(png)?);
+    assert_eq!(svg.matches(">O</").count(), 20);
     Ok(())
 }

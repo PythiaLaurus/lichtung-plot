@@ -626,6 +626,21 @@ fn has_position_edit(desc: &PlotDescription, id: &InstanceId) -> bool {
     })
 }
 
+/// LayerXY admission depends only on declared roles, before reading any rows.
+pub(crate) fn validate_layer_xy(has_xy: bool, grouped: bool) -> Result<()> {
+    if !has_xy {
+        return Err(Error::Data(
+            "pathtext LayerXY requires both x and y on the owning layer".into(),
+        ));
+    }
+    if grouped {
+        return Err(Error::Data(
+            "pathtext LayerXY does not support group or hue bindings".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Check positioning only along branches containing a live guide. Siblings
 /// may use their own coordinate systems and placements.
 fn validate_branch(desc: &PlotDescription, layer: &AuthoredLayer, el: &Element) -> Result<bool> {
@@ -667,16 +682,10 @@ fn validate_branch(desc: &PlotDescription, layer: &AuthoredLayer, el: &Element) 
         return Err(repeat_error());
     } else {
         if el.kind.layer_xy_guide() {
-            if layer.x.is_none() || layer.y.is_none() {
-                return Err(Error::Data(
-                    "pathtext LayerXY requires both x and y on the owning layer".into(),
-                ));
-            }
-            if super::polyline::column(layer).is_some() {
-                return Err(Error::Data(
-                    "pathtext LayerXY does not support group or hue bindings".into(),
-                ));
-            }
+            validate_layer_xy(
+                layer.x.is_some() && layer.y.is_some(),
+                super::polyline::column(layer).is_some(),
+            )?;
         }
         return Ok(false);
     }

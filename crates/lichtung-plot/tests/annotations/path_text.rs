@@ -97,6 +97,38 @@ fn upright_flips_the_box_without_moving_the_reversed_offset() -> Result<()> {
 }
 
 #[test]
+fn centered_unit_distinguishes_both_interiors_from_the_corner() -> Result<()> {
+    let measure = |station, end| {
+        // The 12-16-20 leg is exact. Reversing rounds both adjacent
+        // stations to the same source knot; the remainder selects the edge.
+        let path = Path2D::from_points([end, (132., 46.), (120., 30.)], false)?;
+        let item = Element::pathtext(path, "H")
+            .transform(Transform2D::figure_px())
+            .reverse(true)
+            .align(PathAlign::Center)
+            .at(station)?;
+        path_metrics(&Plot::drawing().size(194, 186).add(item)?)
+    };
+    let turn = (52., 106.);
+    for (s, direction) in [
+        (20_f64.next_down(), (0.6, 0.8)),
+        (20_f64.next_up(), (-0.8, 0.6)),
+    ] {
+        let path = measure(s, turn)?;
+        let (x, y) = path.tangent();
+        assert!((x - direction.0).hypot(y - direction.1) < 1e-15);
+        assert_eq!(path.units()[0].tangent(), path.tangent());
+    }
+    // A single representable change to the collinear endpoint is a turn.
+    measure(20., (192., 126.))?;
+    for end in [turn, (192., 126_f64.next_up())] {
+        let error = measure(20., end).unwrap_err().to_string();
+        assert!(error.contains("no unique pathtext tangent"), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
 fn pathtext_distinguishes_a_stationary_tangent_from_a_reversal() -> Result<()> {
     let label = |path| {
         Element::pathtext(path, "x")

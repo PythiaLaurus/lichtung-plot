@@ -525,6 +525,13 @@ or whitespace-only lines still have logical metrics even without ink.
 
 ### Placed Text Outlines
 
+Python `out.text_outline(target, *, panel=None, space="page", cancel=None)`
+accepts the same `TextTarget` or `ElementRef` and optional `PanelPath` as
+`out.text_metrics`. It returns an independent `elements.Path2D`.
+Use `space="page"` for a clip on the original page or
+`space="local"` to reuse the placed shape, for example
+`PointShape.path(out.text_outline(TextTarget.title(), space="local"))`.
+
 `Output::text_outline(target)` and `Output::text_outline_in(&panel, target)`
 extract the clipped, unioned solid vector outline of one resolved native text
 target as a reusable `Path2D` (`FillRule::NonZero`). `text_outline_with`,
@@ -550,6 +557,10 @@ cancellation:
   leaving the frozen `Output` reusable.
 
 ### Standalone Text Outlines
+
+Python `label.outline(*, style=None, bounds=None, cancel=None)` returns an
+`elements.Path2D` using the same base role and constraints as `label.measure`.
+Both outline methods take a per-call `CancelToken` and can be retried.
 
 `Text::outline()` and `outline_with` prepare and lay out the text once,
 seal the selected fonts and extract a unioned `Path2D` (`FillRule::NonZero`)
@@ -599,6 +610,23 @@ power coefficient does not justify reducing the curve's degree, and
 the projection tolerance above is not a fill tolerance.
 
 ### Rigid Path Labels
+
+Python `plot.pathtext(path, text, *, name=..., ...)` returns the same plot.
+Supply an `elements.Path2D` or live `elements.ElementRef` (including a selected
+group or record), or use an [independent track](09_DATA_ADAPTERS.md#forwarding-errors-and-verification-ownership).
+`Element.pathtext(path, text, ...)` builds the corresponding native element;
+the explicit carrier `"layer_xy"` selects the enclosing layer's X and Y.
+Supply a string or a complete `Text`, including its `TextLayout` for fitting
+and overflow. Use `align="start" | "center" | "end"` and `at` in CSS pixels
+or as `text.PathFraction(value)`. Other guide keywords use the native field
+names below; `transform` sets the element frame.
+
+`name` on the plot method names the added layer. Read its
+`ElementRole.PATH_TEXT` child with `read_element`. The returned `Element`
+retains the native declaration; `get_path_text()` gives a read-only
+`elements.PathText` with the actual carrier, original text, transform and
+guide settings, including the station type and optional tuple of line parts.
+Other elements return `None`.
 
 Rust `Plot::pathtext(carrier, text)?` adds a native `ElementRole::PathText`
 leaf. `Element::pathtext(carrier, text)` builds an `elements::PathText`
@@ -754,7 +782,10 @@ If source selection removes the label, it creates no dependency. If it
 leaves a label without its carrier, or filters away its required rows
 in a destination panel, reject the installation. Actual projected segments
 and continuous parts are checked at measurement.
-Full and style recipe export of a path label is unsupported.
+
+[Full recipes](09_DATA_ADAPTERS.md#rigid-path-labels) retain explicit
+paths and independent layer coordinates. Live element references and
+Style extraction or projection of path labels are unsupported.
 
 Select the zero-based continuous `part` (default 0) in declaration order
 before reversing. Without splitting this is the original contour index.
@@ -978,6 +1009,27 @@ length plus the signed offset times the unwrapped change in tangent angle.
 Invert this length to place each unit; never interpolate the parameter by
 the distance fraction. Numerical length and inversion target 1e-7 CSS px
 per regular piece before canonical placement rounding.
+
+For a required midpoint tangent, the inverse-length target is not a
+neighbourhood of a vertex. A station resolved strictly inside an edge
+uses that edge's direction, however close the join. Account for pen
+arithmetic, reflection, lap reduction and the uncertainty of lengths
+actually used to locate the station relative to the join. When the
+station is at a join or cannot be separated from it, compare the two
+limiting unit directions there. Different directions make the tangent
+unavailable; a smooth join must not fail because the curve has turned
+between an interior sample and the join.
+
+Use the same edge selection for the reading start, midpoint frames and
+Clip ports. A centred pixel anchor gives the pen midpoint directly.
+Retain the sign of any resolvable displacement from a join through
+reflection and lap reduction, even when the rounded distance equals the
+join. A whole-turn allowance applies to travel width, not cut position.
+
+An exactly representable native line length incurs no measurement
+uncertainty, regardless of direction. At a join of native affine lines,
+require collinearity and the same direction before normalization.
+Artificial subdivisions of a smooth curve are not new line commands.
 
 For parametrically projected segments, propagate interval Taylor
 coefficients of page velocity `v` through order four. Require the velocity
@@ -1351,6 +1403,12 @@ actual rigid `page_baseline()` segment. `TextLineMetrics::page_baseline()`
 is absent when the line needs multiple transforms. Local line metrics stay
 in the selected line frame. Page logical bounds enclose the transformed
 unit boxes; pre-clip ink and visible bounds use the actual placed marks.
+
+Python `Output.text_metrics(reference)` exposes the same frozen values as
+read-only properties. `TextMetrics.path` and `TextLineMetrics.path` return
+`text.PathTextMetrics` or `None` under the same single-line and placement
+rules. Its `units` is a tuple of `text.PathTextUnit`; samples, intervals,
+tangents and pen endpoints are tuples too.
 
 ### Path Label Stroke Gaps
 

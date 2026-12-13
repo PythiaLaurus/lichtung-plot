@@ -28,8 +28,10 @@ After `.x_label(...)`, `plot.get_x_label().unwrap()` borrows the native `nd::Tex
 Call `measure()` or `measure_with(&role, bounds)` on it for local `nd::TextMetrics`
 while keeping the view available for later column lookup. Live route references from
 `plot.element_ref(...)` pass directly to `plot.pathtext(&reference, label)?` (or
-`plot.add(nd::Element::pathtext(...))?`) without releasing the exact family or column
-lookup context, and root `nd::TextTarget` queries frozen `Output::text_metrics`.
+`plot.add(nd::Element::pathtext(...))?`), and independent coordinate tracks bind via
+`plot.pathtext_from_data(track, x, y, label)?` without retaining `track`'s borrow or
+releasing the exact family or main-view lookup context; root `nd::TextTarget` queries
+frozen `Output::text_metrics`.
 
 The native Recipe API retains actual ndarray selectors and collection
 relationships. For a source-bound plot named `data`, rebind a captured

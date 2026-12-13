@@ -1161,7 +1161,7 @@ impl LinePlacement<'_> {
             source_contour: station.source_contour,
             length: station.length,
             closed: station.closed,
-            interval: station.interval,
+            interval: station.interval(),
             samples: station.samples.map(|p| (p.x - origin.x, p.y - origin.y)),
             tangent: (station.tangent.x, station.tangent.y),
             start_origin: (
@@ -1192,9 +1192,8 @@ impl LinePlacement<'_> {
                 direction: (tangent.x, tangent.y),
             })
         })?;
-        let straight = rigid
-            && !path.metrics.units.is_empty()
-            && part.straight_span(station.interval, guide.reverse)?;
+        let straight =
+            rigid && !path.metrics.units.is_empty() && station.straight_span(guide.reverse)?;
         path.rigid = rigid;
         path.straight = straight;
         if rigid {

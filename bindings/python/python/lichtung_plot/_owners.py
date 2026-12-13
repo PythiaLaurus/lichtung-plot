@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date as _date, datetime as _datetime, timedelta as _timedelta
+from numbers import Integral
 from os import PathLike
 from typing import (
     TYPE_CHECKING,
@@ -179,6 +180,7 @@ if TYPE_CHECKING:
     _Table: TypeAlias = _pd.DataFrame | _pl.DataFrame
     _Series: TypeAlias = _pd.Series | _pl.Series
     _DataSource: TypeAlias = _Array | _Table
+    _Track: TypeAlias = _DataSource | Mapping[str, object]
     # Bare str/int are shorthand. Complete keys use col[Hashable]; a structural
     # index protocol would also admit tables with dynamic __getattr__.
     _SingleColumn: TypeAlias = str | int | _np.integer[Any] | ColumnSelector
@@ -1108,7 +1110,7 @@ class Plot(_Handle):
     ) -> _H:
         """Append an authored or native scientific Layer, Element, vector geometry, or frozen DrawnElement."""
         self._owner.add_content(
-            content,
+            lambda: content,
             facet=facet,
             target=target,
             split=split,
@@ -1125,6 +1127,62 @@ class Plot(_Handle):
             name=name,
             **_attachment_key(key),
         )
+        return self
+
+    @overload
+    def pathtext(
+        self: _P, path: Path2D | _native.ElementRef, text: TextInput, *,
+        align: Literal["start", "center", "end"] = ..., at: float | _native.PathFraction | None = ...,
+        part: int = ..., continue_parts: bool = ..., line_parts: Sequence[int] | None = ...,
+        visible_only: bool = ..., reverse: bool = ..., normal_offset: float = ...,
+        upright: bool = ..., repeat_groups: bool = ..., gap: float | None = ...,
+        transform: _native._TransformInput | None = ..., name: str | None = ...,
+    ) -> _P: ...
+
+    @overload
+    def pathtext(
+        self: _P, *, text: TextInput, data: _Track, x: _SingleColumn, y: _SingleColumn,
+        align: Literal["start", "center", "end"] = ..., at: float | _native.PathFraction | None = ...,
+        part: int = ..., continue_parts: bool = ..., line_parts: Sequence[int] | None = ...,
+        visible_only: bool = ..., reverse: bool = ..., normal_offset: float = ...,
+        upright: bool = ..., transform: _native._TransformInput | None = ..., name: str | None = ...,
+    ) -> _P: ...
+
+    def pathtext(
+        self: _P, path: Path2D | _native.ElementRef | None = None,
+        text: TextInput = cast(TextInput, _UNSET), *,
+        data: _Track | None = None, x: _SingleColumn | None = None, y: _SingleColumn | None = None,
+        align: Literal["start", "center", "end"] = "start", at: float | _native.PathFraction | None = None,
+        part: int = 0, continue_parts: bool = False, line_parts: Sequence[int] | None = None,
+        visible_only: bool = False, reverse: bool = False, normal_offset: float = 0.0,
+        upright: bool = False, repeat_groups: bool = False, gap: float | None = None,
+        transform: _native._TransformInput | None = None, name: str | None = None,
+    ) -> _P:
+        """Place text along a path, a live reference or an independent data/x/y track.
+
+        Pass a Text with layout instructions for fitting and overflow. Distances
+        are in CSS pixels; use text.PathFraction for a relative anchor.
+        """
+        def prepare() -> Layer | Element:
+            if text is _UNSET:
+                raise TypeError("pathtext requires text")
+            if path is None:
+                if data is None or x is None or y is None:
+                    raise TypeError("pathtext requires a path or all of data, x and y")
+                for field in (x, y):
+                    if type(field) is bool or not issubclass(type(field), (str, Integral, ColumnSelector)):
+                        raise TypeError("pathtext x and y must each select a column of data")
+            elif data is not None or x is not None or y is not None:
+                raise TypeError("pathtext cannot combine a path with data, x or y")
+            label = Element.pathtext(
+                "layer_xy" if path is None else path, text,
+                align=align, at=at, part=part, continue_parts=continue_parts, line_parts=line_parts,
+                visible_only=visible_only, reverse=reverse, normal_offset=normal_offset,
+                upright=upright, repeat_groups=repeat_groups, gap=gap, transform=transform,
+            )
+            return Layer(label, data=data, x=x, y=y) if path is None else label
+
+        self._owner.add_content(prepare, name=name)
         return self
 
     def overlay(

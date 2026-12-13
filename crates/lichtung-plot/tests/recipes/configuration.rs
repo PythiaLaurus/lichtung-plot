@@ -335,6 +335,35 @@ labels={mode="raw",key_aliases=[{key=7,source_label="First source",label="Only f
 }
 
 #[test]
+fn path_text_remeasures_the_selected_part_of_the_rebound_layer() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::Transform2D,
+        elements::{Layer, PathTextCarrier},
+        text::PathStation,
+        Element,
+    };
+    // The original track has no second part. Extraction must not measure it.
+    let label = Element::pathtext(PathTextCarrier::LayerXY, "N")
+        .transform(Transform2D::figure_px())
+        .part(1)
+        .at(PathStation::Fraction(0.25))?;
+    let layer = Layer::new([label.into()])
+        .x(NumericValues::new("east", [0., 10.]))?
+        .y(NumericValues::new("north", [0., 10.]))?;
+    let recipe = Plot::drawing().add_named(layer, "river")?.get_recipe()?;
+    let x = NumericValues::new("east", [0., 40., 80., 100., 300.]);
+    let y = NumericValues::nullable("north", [Some(20.), Some(20.), None, Some(90.), Some(90.)]);
+    let RecipeFigure::Drawing(plot) = recipe.build_with([("layer_0_x", &x), ("layer_0_y", &y)])?
+    else {
+        panic!("expected drawing")
+    };
+    let metrics = plot.render()?.text_metrics(plot.element_ref("river")?)?;
+    // A quarter of the new 200 px part, not 0.25 px or a station on the first part.
+    assert!((metrics.path().unwrap().interval().0 - 50.).abs() < 1e-7);
+    Ok(())
+}
+
+#[test]
 fn full_text_reads_typed_children_and_rejects_competing_sources() -> lichtung_plot::Result<()> {
     use lichtung_plot::TextRun;
     let directory = tempfile::tempdir()?;

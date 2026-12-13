@@ -199,6 +199,11 @@ filled.svg("report")
 恢复完整配方返回实际 `RecipeFigure` 分支。`CompositionPlan` 另外保留自身原生
 或固定底图之上的有序真实放置步骤。
 
+Rust 路径文字的完整配方保留原始 `Path2D`，或独立层的 `x`、`y` 选择
+（`PathTextCarrier::LayerXY`）。用 `recipe.bindings()` 查看路径所需的输入，
+再用 `build_with` 重绑。下次渲染会重新测量路径，按比例声明的站位随新长度变化。
+暂不支持导出以 `ElementRef` 为载体的路径文字，也不支持提取路径文字的样式配方。
+
 若要不写绘图程序而直接运行声明，先创建 `measurements.csv`，含两列
 `day,rain` 及两行 `1,2`、`3,5`；再在同一目录将下列内容保存为 `trend.toml`：
 

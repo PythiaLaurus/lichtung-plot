@@ -2,7 +2,7 @@
 //! then trace both sides at the *same parameters*. The sides need not have
 //! the same length, and neither is a sequence of rigid glyph rectangles.
 
-use super::{left, regular, Curve, Part, Station, ACCURACY};
+use super::{left, regular, Curve, Mileage, Part, Station, ACCURACY};
 use crate::layout::text::{path::Decoration, TextInkBounds, TextLinePlan};
 use crate::{Color, Error, Result};
 use kurbo::{Affine, BezPath, CubicBez, ParamCurve, PathEl, Vec2};
@@ -80,8 +80,8 @@ impl Station<'_> {
             #[expect(clippy::cast_precision_loss, reason = "selected CSS quanta")]
             let px = |v: i64| v as f64 / 1024.;
             let b = span.bounds;
-            let (start, end) = self.stations(px(b.left), px(b.right));
-            let first = if reverse { self.length - end } else { start };
+            let (start, end) = self.occupied(px(b.left), px(b.right));
+            let (first, last) = self.source_interval((start, end), reverse);
             let offsets = [b.top, b.bottom].map(|y| self.part.offset + sign * px(y));
             let mut extensions = None::<kurbo::Rect>;
             if let Some(ports) = self.ports {
@@ -90,8 +90,8 @@ impl Station<'_> {
                 let (lo, hi) = self.pen_stations(px(b.left), px(b.right));
                 let (head, tail) = ports.limits;
                 for ((p, t), (a, z)) in ports.frames.into_iter().zip([
-                    (lo - head, (hi - head).min(0.)),
-                    ((lo - tail).max(0.), hi - tail),
+                    (lo.difference(head), hi.difference(head).min(0.)),
+                    (lo.difference(tail).max(0.), hi.difference(tail)),
                 ]) {
                     if a >= z {
                         continue;
@@ -116,8 +116,10 @@ impl Station<'_> {
                 BezPath::new()
             } else {
                 self.part
-                    .band(first, end - start, offsets, self.ports.is_some())
-                    .map_err(|e| e.with_prefix(&format!("pathtext decoration at {start}..{end}")))?
+                    .band(first, last, offsets, self.ports.is_some())
+                    .map_err(|e| {
+                        e.with_prefix(&format!("pathtext decoration at {}..{}", start.0, end.0))
+                    })?
             };
             path.apply_affine(Affine::translate(-pivot));
             if !path.is_finite() {
@@ -144,25 +146,23 @@ fn curvature_error() -> Error {
 }
 
 impl Part {
-    fn band(&self, first: f64, width: f64, offsets: [f64; 2], clipped: bool) -> Result<BezPath> {
+    fn band(
+        &self,
+        first: Mileage,
+        end: Mileage,
+        offsets: [f64; 2],
+        clipped: bool,
+    ) -> Result<BezPath> {
+        let width = end.difference(first);
         if width <= 0.
             || width > self.length + ACCURACY
-            || (!self.closed && (first < -ACCURACY || first + width > self.length + ACCURACY))
+            || (!self.closed && (first.0 < -ACCURACY || end.0 > self.length + ACCURACY))
         {
             return Err(Error::Render(
                 "displaced decoration exceeds its continuous part".into(),
             ));
         }
-        let ranges = if self.closed && clipped {
-            self.travel_ranges(first, first + width)
-        } else if self.closed {
-            let start = first.rem_euclid(self.length);
-            let end = start + width;
-            [(start, end.min(self.length)), (0., end - self.length)]
-        } else {
-            let start = first.max(0.);
-            [(start, (start + width).min(self.length)), (0., 0.)]
-        };
+        let ranges = self.travel_ranges(first, end);
         let mut sides = [BezPath::new(), BezPath::new()];
         let mut last = None::<Vec2>;
         let mut initial = None;
@@ -248,7 +248,7 @@ impl Curve {
                 cubic, quadratic, ..
             } => {
                 let c = cubic.subsegment(a..b);
-                if quadratic && d == 0. {
+                if quadratic.is_some() && d == 0. {
                     // Undo degree elevation on the restricted polynomial.
                     path.quad_to(c.p0 + (c.p1 - c.p0) * 1.5, c.p3);
                 } else {

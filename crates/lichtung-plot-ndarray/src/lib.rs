@@ -11,7 +11,8 @@
 //! logical coordinates; optional raw identities remain separate from display labels.
 //! Live references from [`PlotAdapter::element_ref`] can be passed directly to
 //! [`PlotAdapter::pathtext`] (or [`Element::pathtext`] via [`PlotAdapter::add`] /
-//! [`PlotAdapter::add_with`]) while retaining the exact family and lookup context.
+//! [`PlotAdapter::add_with`]), and independent coordinate tracks bind through
+//! [`PlotAdapter::pathtext_from_data`], while retaining the exact family and lookup context.
 //!
 //! Strided, transposed, reversed, Fortran and broadcast views follow logical index
 //! order. Nulls and present NaNs stay distinct; numeric primitives round to f64.
