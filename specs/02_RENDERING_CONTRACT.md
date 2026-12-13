@@ -769,8 +769,10 @@ even when the removed length is an exact number of periods.
 The resulting fragments belong to the carrier in
 SVG, raster output, picking and frozen extraction. No background patch or
 new pick owner represents a gap. For frozen extents intersect retained
-linear runs with the clip before taking their union. For open solid
-curves clip the same stroke outline used by picking. A rectangular clip
+linear runs with the clip before taking their union. For open curves
+clip the same stroke outlines used by picking, run by run for butt
+dashes. Zero-width butt runs have no ink; combine adjacent spaces
+before curve inversion to avoid spurious tangents. A rectangular clip
 entirely within the cleared span yields empty stroke ink; a terminal
 off-dash does not extend the visible stroke.
 

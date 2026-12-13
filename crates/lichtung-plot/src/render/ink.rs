@@ -293,14 +293,50 @@ pub(crate) fn stroke_outline(
     kurbo::stroke(runs, &style, &StrokeOpts::default(), 1e-3)
 }
 
+/// A dashed curve can leave the clip entirely in a blank
+/// interval. Stream the same painted runs as picking, keeping only the
+/// outline of one run at a time.
+fn dashed_curve_ink(
+    path: &BezPath,
+    stroke: &super::vector::CanonicalSvgStroke,
+    array: &str,
+    clip: Option<Rect>,
+) -> Result<InkExtent> {
+    use kurbo::ParamCurveArclen;
+    let cycle = super::vector::butt_dashes(array);
+    if cycle.is_empty() {
+        return Ok(InkExtent::Unknown);
+    }
+    // Compact patterns may encode arbitrarily many subpixel dashes.
+    // One-pass sequences are already bounded by the supplied array.
+    let mut length = 0.;
+    for seg in path.segments() {
+        crate::operation::check()?;
+        length += seg.arclen(1e-6);
+    }
+    if length > cycle.iter().sum::<f64>()
+        && super::vector::dash_demand(length, &cycle) > f64::from(super::vector::MAX_RASTER_DASHES)
+    {
+        return Ok(InkExtent::Unknown);
+    }
+    let mut ink = InkExtent::Empty;
+    let mut run = BezPath::new();
+    for el in kurbo::dash(path.iter(), stroke.dashoffset, &cycle) {
+        crate::operation::check()?;
+        if matches!(el, PathEl::MoveTo(_)) && !run.is_empty() {
+            ink = ink.union(open_curve_stroke(&run, stroke, clip)?);
+            run.truncate(0);
+        }
+        run.push(el);
+    }
+    Ok(ink.union(open_curve_stroke(&run, stroke, clip)?))
+}
+
 fn open_curve_stroke(
     path: &BezPath,
     stroke: &super::vector::CanonicalSvgStroke,
     clip: Option<Rect>,
 ) -> Result<InkExtent> {
-    if stroke.dasharray.is_some() {
-        return Ok(InkExtent::Unknown);
-    }
     let outline = stroke_outline(
         path.iter(),
         stroke.width,
@@ -341,7 +377,10 @@ pub(crate) fn open_stroke(
         .iter()
         .any(|e| matches!(e, PathEl::QuadTo(..) | PathEl::CurveTo(..)))
     {
-        return open_curve_stroke(path, stroke, clip);
+        return match stroke.dasharray.as_deref() {
+            Some(array) => dashed_curve_ink(path, stroke, array, clip),
+            None => open_curve_stroke(path, stroke, clip),
+        };
     }
     let pen = Pen {
         radius: stroke.width * 0.5,

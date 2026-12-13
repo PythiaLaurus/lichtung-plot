@@ -574,3 +574,36 @@ fn local_bounds_clip_the_actual_rotated_text_and_survive_frozen_translation() ->
     ratio_svg(&out, "clip")?;
     Ok(())
 }
+
+#[test]
+fn clipped_dashed_cubic_has_no_ink_at_zero_width_butt_runs() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::DataClip,
+        elements::Path2D,
+        style::{LinePattern, Stroke},
+    };
+    // The clip straddles station 37, within the space [7, 47]. A
+    // nominally zero cubic reconstructed there can have nonzero tangents.
+    let path = Path2D::new()
+        .move_to(0., 10.)?
+        .cubic_to(0., 110., 100., 110., 100., 10.)?;
+    let clip =
+        DataClip::path(Path2D::rect(0., 40., 12., 10.)?)?.transform(Transform2D::figure_px())?;
+    let plot = Plot::drawing().size(120, 120).add_named(
+        Element::path(path)
+            .transform(Transform2D::figure_px())
+            .clip(clip)
+            .stroke(
+                Stroke::new(Color::rgb(0, 0, 0), 4.)?
+                    .pattern(LinePattern::dashes([10., 30., 0., 10.], 3.)?),
+            ),
+        "link",
+    )?;
+    let frame = plot.render_for_picking()?;
+    assert!(frame.hit_test((5., 46.))?.is_empty());
+    assert!(frame
+        .output()
+        .drawn_element(&plot.element_ref("link")?)?
+        .is_empty());
+    Ok(())
+}

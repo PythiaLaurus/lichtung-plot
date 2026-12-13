@@ -2155,7 +2155,13 @@ fn push_canonical_stroke(
         let dashes = st
             .dasharray
             .as_deref()
-            .map(parse_svg_dasharray)
+            .map(|array| {
+                if st.cap == LineCap::Butt {
+                    crate::render::vector::butt_dashes(array)
+                } else {
+                    parse_svg_dasharray(array)
+                }
+            })
             .unwrap_or_default();
         out.push(PickLeaf {
             op_order: 0,

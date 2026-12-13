@@ -118,6 +118,38 @@ pub(crate) fn parse_svg_dasharray(arr: &str) -> Vec<f64> {
     }
 }
 
+/// tiny-skia-path 0.12 `dash_impl` limits the estimated number of
+/// dash pairs in one native stroke, not the number of path elements.
+pub(crate) const MAX_RASTER_DASHES: u32 = 1_000_000;
+
+pub(crate) fn dash_demand(length: f64, cycle: &[f64]) -> f64 {
+    let Ok(pairs) = u32::try_from(cycle.len() / 2) else {
+        return f64::INFINITY;
+    };
+    (length * f64::from(pairs) / cycle.iter().sum::<f64>()).ceil()
+}
+
+/// Zero-width butt dashes carry no ink. Combine their adjacent spaces
+/// before curve inversion: a zero-length subsegment reconstructed from
+/// two successive Bézier evaluations can otherwise acquire a spurious
+/// nonzero tangent and a full-width outline. Leave the leading pair in
+/// place to keep the original origin and offset.
+pub(crate) fn butt_dashes(array: &str) -> Vec<f64> {
+    let mut entries = parse_svg_dasharray(array);
+    let mut end = 0;
+    for i in (0..entries.len()).step_by(2) {
+        if end > 0 && entries[i] == 0. {
+            entries[end - 1] += entries[i + 1];
+        } else {
+            entries[end] = entries[i];
+            entries[end + 1] = entries[i + 1];
+            end += 2;
+        }
+    }
+    entries.truncate(end);
+    entries
+}
+
 /// Compute the rotated `(gap_dasharray, gap_dashoffset)` matching `SvgSerializer`
 /// `gap_paint` emission so SVG output and exact picking share the identical dash split.
 pub(crate) fn compute_gap_dash(arr: &str, dashoffset: f64) -> Option<(Vec<f64>, f64)> {
