@@ -1956,6 +1956,8 @@ class PathText:
     @property
     def upright(self) -> bool: ...
     @property
+    def bend(self) -> bool: ...
+    @property
     def repeat_groups(self) -> bool: ...
     @property
     def gap(self) -> float | None: ...
@@ -1989,7 +1991,7 @@ class Element:
         align: Literal["start", "center", "end"] = "start", at: float | PathFraction | None = None,
         part: int = 0, continue_parts: bool = False, line_parts: Sequence[int] | None = None,
         visible_only: bool = False, reverse: bool = False, normal_offset: float = 0.0,
-        upright: bool = False, repeat_groups: bool = False, gap: float | None = None,
+        upright: bool = False, bend: bool = False, repeat_groups: bool = False, gap: float | None = None,
         transform: _TransformInput | None = None,
     ) -> Element: ...
     @staticmethod

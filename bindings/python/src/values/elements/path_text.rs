@@ -180,6 +180,10 @@ impl PyPathText {
         self.guide.upright
     }
     #[getter]
+    fn bend(&self) -> bool {
+        self.guide.bend
+    }
+    #[getter]
     fn repeat_groups(&self) -> bool {
         self.guide.repeat_groups
     }

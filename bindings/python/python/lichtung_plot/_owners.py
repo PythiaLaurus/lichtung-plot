@@ -1135,7 +1135,7 @@ class Plot(_Handle):
         align: Literal["start", "center", "end"] = ..., at: float | _native.PathFraction | None = ...,
         part: int = ..., continue_parts: bool = ..., line_parts: Sequence[int] | None = ...,
         visible_only: bool = ..., reverse: bool = ..., normal_offset: float = ...,
-        upright: bool = ..., repeat_groups: bool = ..., gap: float | None = ...,
+        upright: bool = ..., bend: bool = ..., repeat_groups: bool = ..., gap: float | None = ...,
         transform: _native._TransformInput | None = ..., name: str | None = ...,
     ) -> _P: ...
 
@@ -1145,7 +1145,8 @@ class Plot(_Handle):
         align: Literal["start", "center", "end"] = ..., at: float | _native.PathFraction | None = ...,
         part: int = ..., continue_parts: bool = ..., line_parts: Sequence[int] | None = ...,
         visible_only: bool = ..., reverse: bool = ..., normal_offset: float = ...,
-        upright: bool = ..., transform: _native._TransformInput | None = ..., name: str | None = ...,
+        upright: bool = ..., bend: bool = ...,
+        transform: _native._TransformInput | None = ..., name: str | None = ...,
     ) -> _P: ...
 
     def pathtext(
@@ -1155,13 +1156,14 @@ class Plot(_Handle):
         align: Literal["start", "center", "end"] = "start", at: float | _native.PathFraction | None = None,
         part: int = 0, continue_parts: bool = False, line_parts: Sequence[int] | None = None,
         visible_only: bool = False, reverse: bool = False, normal_offset: float = 0.0,
-        upright: bool = False, repeat_groups: bool = False, gap: float | None = None,
+        upright: bool = False, bend: bool = False, repeat_groups: bool = False, gap: float | None = None,
         transform: _native._TransformInput | None = None, name: str | None = None,
     ) -> _P:
         """Place text along a path, a live reference or an independent data/x/y track.
 
         Pass a Text with layout instructions for fitting and overflow. Distances
         are in CSS pixels; use text.PathFraction for a relative anchor.
+        Set bend=True to curve outlines continuously instead of rotating rigid units.
         """
         def prepare() -> Layer | Element:
             if text is _UNSET:
@@ -1178,7 +1180,7 @@ class Plot(_Handle):
                 "layer_xy" if path is None else path, text,
                 align=align, at=at, part=part, continue_parts=continue_parts, line_parts=line_parts,
                 visible_only=visible_only, reverse=reverse, normal_offset=normal_offset,
-                upright=upright, repeat_groups=repeat_groups, gap=gap, transform=transform,
+                upright=upright, bend=bend, repeat_groups=repeat_groups, gap=gap, transform=transform,
             )
             return Layer(label, data=data, x=x, y=y) if path is None else label
 

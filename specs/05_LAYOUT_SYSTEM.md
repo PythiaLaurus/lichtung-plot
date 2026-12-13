@@ -619,7 +619,9 @@ the explicit carrier `"layer_xy"` selects the enclosing layer's X and Y.
 Supply a string or a complete `Text`, including its `TextLayout` for fitting
 and overflow. Use `align="start" | "center" | "end"` and `at` in CSS pixels
 or as `text.PathFraction(value)`. Other guide keywords use the native field
-names below; `transform` sets the element frame.
+names below; `transform` sets the element frame. Both methods accept
+`bend=True` for continuous bending on any carrier. The default is `False`
+(rigid units). Read the declared value from `get_path_text().bend`.
 
 `name` on the plot method names the added layer. Read its
 `ElementRole.PATH_TEXT` child with `read_element`. The returned `Element`

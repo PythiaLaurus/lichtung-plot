@@ -566,6 +566,45 @@ def test_recipe_output_setter_restores_typed_region_and_encoder_without_changing
         restored.run(bindings=data, cancel=token)
 
 
+def test_bend_survives_late_path_binding_and_recapture_but_not_style_transfer(tmp_path):
+    from lichtung_plot import Drawing, RenderError, Text
+    from lichtung_plot.elements import Path2D
+    from lichtung_plot.text import TextRun
+
+    path = tmp_path / "river.toml"
+    path.write_text("""
+recipe_version="0.5.0"
+[bindings.route]
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+[[plot.added_layers]]
+slot=0
+name="river"
+[[plot.added_layers.elements]]
+kind="path_text"
+text={runs=[{plain="O",style={underline=true}}]}
+transform="figure_px"
+guide={path={binding="route"},bend=true}
+""", encoding="utf-8")
+    full = Recipe.read(path)
+    circle = Path2D.circle(100, 100, 60)
+    local = Drawing().pathtext(circle, "N", transform="figure_px", name="river")
+    local.apply_style(full.style())
+    leaf = local.element_ref(parent=local.element_ref("river"))
+    label = local.read_element(leaf).get_path_text()
+    assert label.text == Text.runs([TextRun.plain("N", underline=True)])
+    assert label.bend is False
+
+    full.build({"route": circle}).get_recipe().write(path)
+    rebuilt = Recipe.read(path).build()
+    leaf = rebuilt.element_ref(parent=rebuilt.element_ref("river"))
+    assert rebuilt.read_element(leaf).get_path_text().bend is True
+    with pytest.raises(RenderError, match="continuously bent"):
+        rebuilt.render().encode("svg", preserve_text=True)
+
+
 def test_output_outline_is_a_fixed_recipe_input(tmp_path):
     from lichtung_plot import Drawing
     from lichtung_plot.text import TextTarget
