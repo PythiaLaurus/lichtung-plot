@@ -1461,8 +1461,27 @@ include the affine extrema of discarded ink only in pre-clip page ink.
 Only the surviving fill uses the continuous map. A straight guide retains
 its ordinary selectable placement and travel clip.
 
-Reject unsupported primitives or projections, interior corners, ink reaching
-the center of curvature and external graphics.
+On a curved guide, walk each selected `FormulaBox`'s prepared vector
+image in the same canonical paint slot as ordinary text. Use the frozen
+SVG geometry and fragment diagnostics in `02_RENDERING_CONTRACT.md`.
+Apply the quantized viewport origin (including the pen and shifts) once.
+Keep each solid fill and expanded stroke separate, in SVG paint order,
+with its own color and opacity. Composite nested opacity groups as groups,
+including where their children overlap. Union clip siblings, intersect
+the active clips and viewport per paint, then apply the line's terminal
+window. Preserve common boundary vertices of contacting paints in pen
+space before bending, including contacts introduced by the window.
+Use the same frozen fills for replay and for the final repaintable outline
+union, which also includes zero-alpha geometry. If preliminary image
+support was unknown, measure the resolved pen before terminal clipping
+for local ink. Never use a viewport as measured ink.
+
+Bitmaps, gradients, patterns, non-normal blending, masks, filters and
+unavailable vector outlines cannot be bent. Diagnose the selected line,
+fragment, asset kind and cause and suggest rigid placement or a solid
+vector source. A genuinely straight guide needs no image deformation.
+Reject unsupported primitives or projections, interior corners and ink
+reaching the center of curvature.
 Ordinary visual clips apply to the frozen fills. Rendering, picking, page
 ink, collision bounds, outline extraction and replay share those fills.
 Selectable SVG rejects continuously bent outlines at publication; the same

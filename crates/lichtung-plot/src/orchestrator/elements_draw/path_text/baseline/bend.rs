@@ -6,7 +6,7 @@ mod variable;
 
 use super::{left, Curve, Edge, Mileage, Station, ACCURACY};
 use crate::font::canonical::PreparedFontEnvironment;
-use crate::layout::text::path::{PathFill, PathPlan};
+use crate::layout::text::path::PathPlan;
 use crate::render::primitives::CanonicalTextLine;
 use crate::{Error, Result};
 use clip::Clip;
@@ -30,11 +30,6 @@ impl Station<'_> {
         pivot: Vec2,
     ) -> Result<bool> {
         let line = &plan.lines[index];
-        if line.objects.iter().any(|o| !o.images.is_empty()) {
-            return Err(unsupported(
-                "external FormulaBox graphics have no bendable outline",
-            ));
-        }
         if self.part.straight()? {
             return Ok(false);
         }
@@ -47,43 +42,60 @@ impl Station<'_> {
             px(line.logical_advance_quanta),
             px(plan.height_quanta - plan.last_baseline_quanta.unwrap_or(0)),
         );
-        let support = line.ink_quanta.map_or(logical, |b| logical.union(b.rect()));
+        path.rigid = false;
+        path.fills = super::decoration::pen_rules(line)?;
+        let mut fills = CanonicalTextLine::pen_fills(index, line, &plan.style, path, fonts)?;
+        let has_images = line.objects.iter().any(|o| !o.images.is_empty());
+        let support = if has_images {
+            // The preparatory ink proof can be inconclusive (for example
+            // nested SVG clips). Use the resolved pen, never its viewport.
+            let mut support = logical;
+            let mut painted = None::<Rect>;
+            for fill in &fills {
+                crate::operation::check()?;
+                let bounds = fill.path.bounding_box();
+                support = support.union(bounds);
+                if fill.paint.get_alpha() > 0. {
+                    painted = Some(painted.map_or(bounds, |r| r.union(bounds)));
+                }
+            }
+            path.bent_pen_ink = painted.map(pen_ink).transpose()?;
+            support
+        } else {
+            line.ink_quanta.map_or(logical, |b| logical.union(b.rect()))
+        };
         if support.width() == 0. {
             // A mandatory blank line only has its anchor frame.
             return Ok(false);
         }
         let map = Bend::new(self, reverse, pivot, support)?;
-        path.rigid = false;
         for unit in &mut path.metrics.units {
             unit.bent_endpoints = Some([map.endpoint(unit.pen.0)?, map.endpoint(unit.pen.1)?]);
         }
-        // Feed the ordinary path paint walk coalesced prose rules in pen
-        // space. It interleaves them with glyphs and math rules exactly once.
-        path.fills = super::decoration::pen_rules(line)?;
-        let mut fills = Vec::new();
-        CanonicalTextLine::visit_pen_fills(line, &plan.style, path, fonts, |ink, paint| {
-            let ink = crate::render::ink::geometry::close_for_fill(ink);
-            if !ink.is_empty() {
-                fills
-                    .try_reserve(1)
-                    .map_err(|_| unsupported("fill allocation failed"))?;
-                let (path, extensions) = map.mapped(ink, true)?;
-                fills.push(PathFill {
-                    after_run: 0,
-                    paint,
-                    extensions,
-                    path,
-                });
+        if let Some(clip) = &map.clip {
+            for fill in &mut fills {
+                crate::operation::check()?;
+                (fill.path, fill.extensions) = clip.split(std::mem::take(&mut fill.path))?;
             }
-            Ok(())
-        })?;
+        }
+        if has_images {
+            // A terminal cut can itself introduce a shared boundary.
+            let mut paths = Vec::new();
+            crate::data::source::reserve_source(&mut paths, fills.len())?;
+            paths.extend(
+                fills
+                    .iter_mut()
+                    .map(|f| &mut f.path)
+                    .filter(|p| !p.is_empty()),
+            );
+            crate::render::region::align_paints(&mut paths)?;
+        }
+        for fill in &mut fills {
+            crate::operation::check()?;
+            fill.path = map.warp(&fill.path, true)?;
+        }
         path.fills = fills;
-        let (inside, extra) = map.mapped(logical.to_path(0.), false)?;
-        path.bent_logical = Some(match extra {
-            Some(bounds) if inside.is_empty() => bounds,
-            Some(bounds) => bounds.union(inside.bounding_box()),
-            None => inside.bounding_box(),
-        });
+        path.bent_logical = Some(map.logical(logical)?);
         Ok(true)
     }
 
@@ -108,6 +120,16 @@ impl Station<'_> {
         let pen = if self.flipped { self.pen.1 } else { self.pen.0 };
         Ok((self.part.source_position(pen, reverse), None))
     }
+}
+
+fn pen_ink(bounds: Rect) -> Result<crate::layout::text::TextInkBounds> {
+    use crate::layout::{kernel::ceil_spatial_quanta as ceil, text::TextInkBounds};
+    Ok(TextInkBounds {
+        left: -ceil(-bounds.x0)?,
+        right: ceil(bounds.x1)?,
+        top: ceil(-bounds.y0)?,
+        bottom: -ceil(bounds.y1)?,
+    })
 }
 
 struct Bend<'a> {
@@ -257,12 +279,18 @@ impl<'a> Bend<'a> {
             .ok_or_else(|| unsupported("unresolved travel interval"))
     }
 
-    fn mapped(&self, path: BezPath, ink: bool) -> Result<(BezPath, Option<Rect>)> {
+    fn logical(&self, logical: Rect) -> Result<Rect> {
+        let path = logical.to_path(0.);
         let (path, extra) = match &self.clip {
             Some(clip) => clip.split(path)?,
             None => (path, None),
         };
-        Ok((self.warp(&path, ink)?, extra))
+        let inside = self.warp(&path, false)?;
+        Ok(match extra {
+            Some(bounds) if inside.is_empty() => bounds,
+            Some(bounds) => bounds.union(inside.bounding_box()),
+            None => inside.bounding_box(),
+        })
     }
 
     fn warp(&self, path: &BezPath, ink: bool) -> Result<BezPath> {

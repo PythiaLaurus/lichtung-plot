@@ -318,6 +318,13 @@ impl TextMetrics {
     /// Both a selected plan and a frozen text command dereference to this
     /// same immutable geometry. No font service is needed for readback.
     pub(crate) fn from_content(content: &ResolvedTextContent) -> Result<Self> {
+        Self::from_lines(content, &[])
+    }
+
+    fn from_lines(
+        content: &ResolvedTextContent,
+        paths: &[crate::layout::text::path::PathPlan],
+    ) -> Result<Self> {
         let mut lines = Vec::new();
         crate::data::source::reserve_source(&mut lines, content.lines.len())?;
         let mut ink = None;
@@ -327,18 +334,26 @@ impl TextMetrics {
             content.height_quanta,
             content.last_baseline_quanta.unwrap_or(0),
         )?;
-        for line in &content.lines {
+        for (index, line) in content.lines.iter().enumerate() {
             operation::check()?;
-            if line
+            let local_ink = if line
                 .objects
                 .iter()
                 .flat_map(|o| &o.images)
                 .any(|image| image.graphic.unknown)
             {
-                return Err(Error::Render(
-                    "cannot establish actual FormulaBox ink for this image".into(),
-                ));
-            }
+                let path = paths
+                    .get(index)
+                    .filter(|p| p.bent_logical.is_some())
+                    .ok_or_else(|| {
+                        Error::Render(
+                            "cannot establish actual FormulaBox ink for this image".into(),
+                        )
+                    })?;
+                path.bent_pen_ink
+            } else {
+                line.ink_quanta
+            };
             let x = line.translation_x_quanta;
             let y = line.translation_y_quanta;
             let line_box = Edges {
@@ -348,7 +363,7 @@ impl TextMetrics {
                 bottom: sum(y, descent)?,
             };
             line_box.include_in(&mut logical);
-            let line_ink = if let Some(edges) = line.ink_quanta {
+            let line_ink = if let Some(edges) = local_ink {
                 let bounds = Edges {
                     left: sum(x, edges.left)?,
                     right: sum(x, edges.right)?,

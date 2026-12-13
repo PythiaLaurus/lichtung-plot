@@ -10,8 +10,9 @@ use resvg::{tiny_skia as skia, usvg};
 use super::{check_finite_point, Regions};
 use crate::data::source::reserve_source;
 use crate::layout::text::inline::boxes::Graphic;
+use crate::layout::text::{path::PathFill, TextLinePlan};
 use crate::operation;
-use crate::render::primitives::CanonicalTextPayload;
+use crate::render::primitives::{CanonicalTextLine, CanonicalTextPayload};
 use crate::style::FillRule;
 use crate::{Error, Result};
 
@@ -30,41 +31,11 @@ pub(super) fn prepare(text: &CanonicalTextPayload) -> Result<Outlines> {
             if paths.contains_key(&key) {
                 continue;
             }
-            let path = outline(&image.graphic).map_err(|error| {
-                let runs = placed
-                    .runs
-                    .iter()
-                    .filter(|run| run.reading_key(line) < image.reading)
-                    .count();
-                let asset = image.graphic.content.asset();
-                let kind = if asset.is_raster() {
-                    "raster PNG"
-                } else {
-                    "SVG"
-                };
-                let mut context = format!(
-                    "cannot extract vector text outline for {kind} FormulaBox at line {}",
-                    i + 1
-                );
-                if let Some(obj) = line
-                    .objects
-                    .iter()
-                    .find(|o| o.span.start_byte == image.reading.0)
-                {
-                    let _ = write!(
-                        context,
-                        ", bytes {}..{}",
-                        obj.span.start_byte, obj.span.end_byte
-                    );
-                }
-                let _ = write!(context, ", fragment {}", runs + ordinal + 1);
-                if let Some(alt) = image.graphic.declaration.get_alt_text() {
-                    let _ = write!(context, " (alt {alt:?})");
-                }
-                if let Some(path) = asset.source_path() {
-                    let _ = write!(context, " (source {:?})", path.display());
-                }
-                error.with_prefix(&context)
+            let path = geometry(&image.graphic, None).map_err(|e| {
+                e.with_prefix(&format!(
+                    "cannot extract vector text outline for {}",
+                    fragment(line, i, placed, ordinal)
+                ))
             })?;
             paths
                 .try_reserve(1)
@@ -75,11 +46,70 @@ pub(super) fn prepare(text: &CanonicalTextPayload) -> Result<Outlines> {
     Ok(paths)
 }
 
-fn outline(graphic: &Graphic) -> Result<BezPath> {
+fn fragment(line: &TextLinePlan, index: usize, pen: &CanonicalTextLine, ordinal: usize) -> String {
+    let image = &pen.images[pen.image_order[ordinal]];
+    let asset = image.graphic.content.asset();
+    let kind = if asset.is_raster() {
+        "raster PNG"
+    } else {
+        "SVG"
+    };
+    let mut context = format!("{kind} FormulaBox at line {}", index + 1);
+    if let Some(obj) = line
+        .objects
+        .iter()
+        .find(|o| o.span.start_byte == image.reading.0)
+    {
+        let _ = write!(
+            context,
+            ", bytes {}..{}",
+            obj.span.start_byte, obj.span.end_byte
+        );
+    }
+    let _ = write!(context, ", fragment {}", pen.image_fragment(line, ordinal));
+    if let Some(alt) = image.graphic.declaration.get_alt_text() {
+        let _ = write!(context, " (alt {alt:?})");
+    }
+    if let Some(path) = asset.source_path() {
+        let _ = write!(context, " (source {:?})", path.display());
+    }
+    context
+}
+
+// Resolve in reading order for diagnostics; return in canonical paint order.
+// Use the quantized viewport origin, not the object's advance or ink bounds.
+pub(crate) fn pen_images(
+    line: &TextLinePlan,
+    index: usize,
+    pen: &CanonicalTextLine,
+) -> Result<Vec<Vec<PathFill>>> {
+    let mut images = Vec::new();
+    reserve_source(&mut images, pen.images.len())?;
+    images.resize_with(pen.images.len(), Vec::new);
+    for (ordinal, &i) in pen.image_order.iter().enumerate() {
+        operation::checkpoint()?;
+        let image = &pen.images[i];
+        let fills = &mut images[i];
+        geometry(&image.graphic, Some(fills)).map_err(|e| {
+            e.with_prefix(&format!(
+                "pathtext bend=true cannot deform {}; use bend(false) or a solid-color vector source",
+                fragment(line, index, pen, ordinal)
+            ))
+        })?;
+        let offset = Affine::translate((image.viewport.x.value(), image.viewport.y.value()));
+        for fill in fills {
+            operation::check()?;
+            fill.path.apply_affine(offset);
+        }
+    }
+    Ok(images)
+}
+
+fn geometry(graphic: &Graphic, paints: Option<&mut Vec<PathFill>>) -> Result<BezPath> {
     let (tree, scale, viewport) = graphic.content.outline_tree()?;
     let mut regions = Regions::default();
     let clips = regions.clipped(0..0, viewport.to_path(0.))?;
-    regions.walk(tree.root(), scale, clips)
+    regions.walk(tree.root(), scale, clips, paints)
 }
 
 fn affine(t: skia::Transform) -> Affine {
@@ -108,6 +138,8 @@ fn bezier(path: &skia::Path, transform: Affine) -> Result<BezPath> {
 }
 
 struct Frame<'a> {
+    group: &'a usvg::Group,
+    first: Option<usize>,
     transform: Affine,
     clips: Range<usize>,
     clip: Option<&'a usvg::ClipPath>,
@@ -123,6 +155,8 @@ impl<'a> Frame<'a> {
             ));
         }
         Ok(Self {
+            group,
+            first: None,
             transform: parent * affine(group.transform()),
             clips,
             clip: group.clip_path(),
@@ -165,23 +199,36 @@ impl Regions {
         Frame::new(tree.root(), transform, clips)
     }
 
-    fn walk(mut self, root: &usvg::Group, scale: Affine, clips: Range<usize>) -> Result<BezPath> {
+    fn walk(
+        mut self,
+        root: &usvg::Group,
+        scale: Affine,
+        clips: Range<usize>,
+        mut paints: Option<&mut Vec<PathFill>>,
+    ) -> Result<BezPath> {
         let mut frame = Frame::new(root, scale, clips)?;
-        let mut parents: Vec<(Frame<'_>, Option<Self>)> = Vec::new();
+        let mut parents: Vec<(Frame<'_>, Option<(Self, _)>)> = Vec::new();
         loop {
             operation::check()?;
+            if let Some(fills) = paints.as_deref() {
+                if frame.group.blend_mode() != usvg::BlendMode::Normal {
+                    return Err(Error::Render(
+                        format!("unsupported SVG blend mode {:?}", frame.group.blend_mode()).into(),
+                    ));
+                }
+                frame.first.get_or_insert(fills.len());
+            }
             let transform = frame.transform;
             let (next, saved) = if let Some(clip) = frame.clip {
-                // A clip's children form their own union. Suspend the current
-                // assembly until that union is ready to intersect it.
+                // Clip siblings always form one solid, independent of paint.
                 frame.clip = clip.clip_path();
                 let child = Frame::new(clip.root(), transform * affine(clip.transform()), 0..0)?;
-                (child, Some(std::mem::take(&mut self)))
+                (child, Some((std::mem::take(&mut self), paints.take())))
             } else if let Some(child) = frame.children.next() {
                 let child = match child {
                     usvg::Node::Group(g) => Frame::new(g, transform, frame.clips.clone())?,
                     usvg::Node::Path(path) if path.is_visible() => {
-                        self.paint(path, transform, frame.clips.clone())?;
+                        self.paint(path, transform, frame.clips.clone(), paints.as_deref_mut())?;
                         continue;
                     }
                     usvg::Node::Image(image) if image.is_visible() => {
@@ -194,12 +241,17 @@ impl Regions {
                 };
                 (child, None)
             } else {
+                if let Some(fills) = paints.as_deref_mut() {
+                    let start = frame.first.expect("entered SVG group");
+                    opacity(&mut fills[start..], frame.group.opacity().get())?;
+                }
                 let Some((mut parent, saved)) = parents.pop() else {
                     return self.union();
                 };
-                if let Some(mut outer) = saved {
+                if let Some((mut outer, suspended)) = saved {
                     parent.clips = outer.clipped(parent.clips, self.union()?)?;
                     self = outer;
+                    paints = suspended;
                 }
                 frame = parent;
                 continue;
@@ -212,41 +264,140 @@ impl Regions {
         }
     }
 
-    fn paint(&mut self, path: &usvg::Path, transform: Affine, clips: Range<usize>) -> Result<()> {
-        if let Some(fill) = path.fill() {
-            let rule = match fill.rule() {
-                usvg::FillRule::EvenOdd => FillRule::EvenOdd,
-                usvg::FillRule::NonZero => FillRule::NonZero,
+    fn paint(
+        &mut self,
+        path: &usvg::Path,
+        transform: Affine,
+        clips: Range<usize>,
+        mut paints: Option<&mut Vec<PathFill>>,
+    ) -> Result<()> {
+        let mut emit =
+            |shape: BezPath, rule: FillRule, paint: &usvg::Paint, alpha: usvg::Opacity| {
+                let Some(fills) = paints.as_deref_mut() else {
+                    return self.target(shape, rule, clips.clone());
+                };
+                let usvg::Paint::Color(rgb) = paint else {
+                    let kind = match paint {
+                        usvg::Paint::LinearGradient(_) => "linear gradient",
+                        usvg::Paint::RadialGradient(_) => "radial gradient",
+                        _ => "pattern",
+                    };
+                    return Err(Error::Render(
+                        format!("cannot bend SVG {kind} paint on path {:?}", path.id()).into(),
+                    ));
+                };
+                let color =
+                    crate::Color::rgba(rgb.red, rgb.green, rgb.blue, f64::from(alpha.get()))?;
+                let solid = self.clipped_shape(&shape, rule, clips.clone())?;
+                if !solid.is_empty() {
+                    reserve_source(fills, 1)?;
+                    fills.push(PathFill::pen(solid, color));
+                }
+                Ok(())
             };
-            self.target(bezier(path.data(), transform)?, rule, clips.clone())?;
-        }
-        if let Some(stroke) = path.stroke() {
-            // Expand in user space, before any nonuniform image or group scale.
-            let style = stroke.to_tiny_skia();
-            let [a, b, c, d, ..] = transform.as_coeffs();
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "the SVG stroker takes an f32 resolution scale"
-            )]
-            let scale = a.hypot(b).max(c.hypot(d)) as f32;
-            if !scale.is_finite() || scale <= 0. {
-                return Err(Error::Render("unrepresentable SVG stroke scale".into()));
+        let stroke_first = path.paint_order() == usvg::PaintOrder::StrokeAndFill;
+        for stroke in [stroke_first, !stroke_first] {
+            if stroke {
+                if let Some(s) = path.stroke() {
+                    emit(
+                        stroke_band(path, s, transform)?,
+                        FillRule::NonZero,
+                        s.paint(),
+                        s.opacity(),
+                    )?;
+                }
+            } else if let Some(fill) = path.fill() {
+                let rule = match fill.rule() {
+                    usvg::FillRule::EvenOdd => FillRule::EvenOdd,
+                    usvg::FillRule::NonZero => FillRule::NonZero,
+                };
+                emit(
+                    bezier(path.data(), transform)?,
+                    rule,
+                    fill.paint(),
+                    fill.opacity(),
+                )?;
             }
-            let dashed;
-            let center = if let Some(dash) = &style.dash {
-                dashed = path
-                    .data()
-                    .dash(dash, scale)
-                    .ok_or_else(|| Error::Render("cannot resolve SVG stroke dashes".into()))?;
-                &dashed
-            } else {
-                path.data()
-            };
-            let band = center
-                .stroke(&style, scale)
-                .ok_or_else(|| Error::Render("cannot expand SVG stroke".into()))?;
-            self.target(bezier(&band, transform)?, FillRule::NonZero, clips)?;
         }
         Ok(())
     }
+
+    // Intersect only this paint with its active clips. Other paints can
+    // overlap it with a different color or alpha.
+    fn clipped_shape(
+        &self,
+        path: &BezPath,
+        fill_rule: FillRule,
+        clips: Range<usize>,
+    ) -> Result<BezPath> {
+        use crate::render::region::{union_clipped_regions, RegionComponent, RegionTarget};
+        let mut components = Vec::new();
+        let mut indices = Vec::new();
+        reserve_source(&mut components, clips.len() + 1)?;
+        reserve_source(&mut indices, clips.len())?;
+        components.push(RegionComponent { path, fill_rule });
+        for &id in &self.clip_pool[clips] {
+            let (path, fill_rule) = &self.owned_paths[id];
+            indices.push(components.len());
+            components.push(RegionComponent {
+                path,
+                fill_rule: *fill_rule,
+            });
+        }
+        union_clipped_regions(
+            &components,
+            &[RegionTarget {
+                shape: 0,
+                clips: &indices,
+            }],
+        )
+    }
+}
+
+// Preserve group compositing across overlapping paints. Distributing
+// opacity over the leaves would double-apply it at intersections.
+fn opacity(fills: &mut [PathFill], alpha: f32) -> Result<()> {
+    if fills.is_empty() || alpha >= 1. {
+        return Ok(());
+    }
+    if alpha == 0. {
+        for fill in fills {
+            operation::check()?;
+            fill.paint = fill.paint.alpha(0.)?;
+        }
+    } else {
+        let open = &mut fills[0].groups.get_or_insert_default().open;
+        reserve_source(open, 1)?;
+        open.push(alpha);
+        fills[fills.len() - 1].groups.get_or_insert_default().close += 1;
+    }
+    Ok(())
+}
+
+fn stroke_band(path: &usvg::Path, stroke: &usvg::Stroke, transform: Affine) -> Result<BezPath> {
+    // Expand in user space, before any nonuniform image or group scale.
+    let style = stroke.to_tiny_skia();
+    let [a, b, c, d, ..] = transform.as_coeffs();
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the SVG stroker takes an f32 resolution scale"
+    )]
+    let scale = a.hypot(b).max(c.hypot(d)) as f32;
+    if !scale.is_finite() || scale <= 0. {
+        return Err(Error::Render("unrepresentable SVG stroke scale".into()));
+    }
+    let dashed;
+    let center = if let Some(dash) = &style.dash {
+        dashed = path
+            .data()
+            .dash(dash, scale)
+            .ok_or_else(|| Error::Render("cannot resolve SVG stroke dashes".into()))?;
+        &dashed
+    } else {
+        path.data()
+    };
+    let band = center
+        .stroke(&style, scale)
+        .ok_or_else(|| Error::Render("cannot expand SVG stroke".into()))?;
+    bezier(&band, transform)
 }
