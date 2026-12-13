@@ -729,7 +729,10 @@ If source selection removes the label, it creates no dependency. If it
 leaves a label without its carrier, or filters away its required rows
 in a destination panel, reject the installation. Actual projected segments
 and continuous parts are checked at measurement.
-Full and style recipe export of a path label is unsupported.
+
+[Full recipes](09_DATA_ADAPTERS.md#rigid-path-labels) retain explicit
+paths and independent layer coordinates. Live element references and
+Style extraction or projection of path labels are unsupported.
 
 Select the zero-based continuous `part` (default 0) in declaration order
 before reversing. Without splitting this is the original contour index.

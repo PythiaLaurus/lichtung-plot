@@ -63,6 +63,8 @@ use crate::text::{FontStack, TextLayout};
 use crate::theme::TextTheme;
 use crate::{Color, Error, Result, Text};
 
+use super::path_text;
+
 fn num(item: &Item, label: &str) -> Result<f64> {
     item.as_float()
         .or_else(|| item.as_integer().map(|i| i as f64))
@@ -1897,13 +1899,16 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
                 t.insert("upper", vec_f64_encode(v));
             }
         }
-        ElementKind::PathText { .. } => {
-            return Err(invalid(format!(
-                "{path}: pathtext is not supported in recipes"
-            )))
-        }
-        ElementKind::Text { text } => {
-            t.insert("kind", Value::from("text"));
+        ElementKind::Text { text } | ElementKind::PathText { text, .. } => {
+            if let ElementKind::PathText { guide, .. } = &el.kind {
+                t.insert("kind", path_text::KIND.into());
+                t.insert(
+                    "guide",
+                    path_text::encode(guide).map_err(|e| e.with_prefix(path))?,
+                );
+            } else {
+                t.insert("kind", "text".into());
+            }
             text.validate_recipe_text(path)?;
             t.insert("text", text.encode());
         }
@@ -2217,8 +2222,11 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
     if let Some(vp) = el.viewport {
         t.insert("viewport", vp.encode());
     }
-    let default_range_effect = matches!(el.kind, ElementKind::ImageAsset { .. })
-        .then_some(crate::elements::GuideRangeEffect::Exclude);
+    let default_range_effect = matches!(
+        el.kind,
+        ElementKind::ImageAsset { .. } | ElementKind::PathText { .. }
+    )
+    .then_some(crate::elements::GuideRangeEffect::Exclude);
     if el.range_effect != default_range_effect {
         if let Some(eff) = el.range_effect {
             let label = match eff {
@@ -2416,7 +2424,7 @@ fn decode_static_element(item: &Item) -> Result<Element> {
         "tile.element",
         None,
         &mut unused,
-        false,
+        ElementOwner::Tile,
     )?)
 }
 
@@ -2468,18 +2476,35 @@ fn unwrap_static_element(pending: PendingElement) -> Result<Element> {
     }
 }
 
+// Groups inherit their owner. Marker prototypes can have their own inputs
+// but cannot use the enclosing layer's columns as a path.
+#[derive(Clone, Copy)]
+enum ElementOwner {
+    Layer { has_xy: bool, grouped: bool },
+    Marker,
+    Tile,
+}
+
 fn read_element(
     item: &Item,
     path: &str,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
-    allow_data_bindings: bool,
+    owner: ElementOwner,
 ) -> Result<PendingElement> {
+    let allow_data_bindings = !matches!(owner, ElementOwner::Tile);
     let raw = item
         .as_table_like()
         .ok_or_else(|| invalid("element must be a TOML table"))?;
     let kind_str = str_field(raw, "kind")?;
-    let t = if kind_str == "markers" {
+    let t = if kind_str == path_text::KIND {
+        if !allow_data_bindings {
+            return Err(invalid(
+                "pathtext cannot appear inside a decorative tile paint",
+            ));
+        }
+        table_checked(item, path_text::admits).map_err(|e| e.with_prefix(path))?
+    } else if kind_str == "markers" {
         if !allow_data_bindings {
             return Err(invalid(
                 "data-bound markers element cannot appear inside a decorative tile paint",
@@ -2760,7 +2785,24 @@ fn read_element(
             };
             e
         }
-        "text" => Element::text(field::<Text>(t, "text", None)?.require_recipe_content(path)?),
+        "text" | path_text::KIND => {
+            let text = field::<Text>(t, "text", None)?.require_recipe_content(path)?;
+            if kind_str == "text" {
+                Element::text(text)
+            } else {
+                let label = path_text::read(t, text).map_err(|e| e.with_prefix(path))?;
+                if label.kind.layer_xy_guide() {
+                    let ElementOwner::Layer { has_xy, grouped } = owner else {
+                        return Err(invalid(format!(
+                            "{path}: LayerXY pathtext cannot be stamped as a marker prototype"
+                        )));
+                    };
+                    crate::elements::ops::path_text::validate_layer_xy(has_xy, grouped)
+                        .map_err(|e| e.with_prefix(path))?;
+                }
+                label
+            }
+        }
         "group" => {
             let kids = array_items(
                 t.get("children")
@@ -2773,7 +2815,7 @@ fn read_element(
                     &format!("{path}.children[{i}]"),
                     fallback,
                     requirements,
-                    allow_data_bindings,
+                    owner,
                 )
             })
             .collect::<Result<Vec<_>>>()?;
@@ -2802,7 +2844,7 @@ fn read_element(
                 &format!("{path}.symbol"),
                 marker_fallback.as_deref().or(fallback),
                 requirements,
-                allow_data_bindings,
+                ElementOwner::Marker,
             )?;
             pending_markers = Some((x, y, sr, Box::new(sym)));
             Element::point()
@@ -3610,6 +3652,9 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
             let mut props = serde_json::Map::new();
             props.insert("kind".to_owned(), serde_json::json!({ "const": kind }));
             for (k, v) in &style_props {
+                if kind == path_text::KIND && !path_text::admits(k) {
+                    continue;
+                }
                 props.insert((*k).to_owned(), v.clone());
             }
             for (k, v) in extra {
@@ -3731,6 +3776,15 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                 "text",
                 vec![("text", Text::recipe_content_schema(ctx))],
                 &["text"],
+            ),
+            variant(
+                path_text::KIND,
+                vec![
+                    ("text", Text::recipe_content_schema(ctx)),
+                    ("guide", path_text::schema(ctx)),
+                    ("range_effect", grammar::literal("exclude")),
+                ],
+                &["text", "guide"],
             ),
             variant(
                 "group",
@@ -4357,6 +4411,16 @@ fn encode_added_layer(
         return Ok(Value::from(t));
     }
     let l = entry.as_authored().expect("authored added layer");
+    // A source_view transfer can leave only a selection on the old rows,
+    // with no split declaration to replay against replacement coordinates.
+    if l.overlay_row_mask.is_some()
+        && crate::elements::ops::authored_declarations(&l.elements)
+            .any(|el| el.kind.layer_xy_guide())
+    {
+        return Err(invalid(format!(
+            "{path}: cannot capture LayerXY after source_view filtering; bind the selected track directly"
+        )));
+    }
     let mut t = InlineTable::new();
     t.insert("slot", entry.slot.encode());
     if let Some(n) = &l.name {
@@ -4742,7 +4806,10 @@ fn decode_added_layer(
             &format!("{path}.elements[{el_idx}]"),
             layer_fallback.as_deref(),
             requirements,
-            true,
+            ElementOwner::Layer {
+                has_xy: x.is_some() && y.is_some(),
+                grouped: group.is_some() || hue.is_some(),
+            },
         )
     })
     .collect::<Result<Vec<_>>>()?;

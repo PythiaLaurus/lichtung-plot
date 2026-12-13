@@ -6168,6 +6168,72 @@
         {
           "additionalProperties": false,
           "properties": {
+            "arrow": {
+              "type": "object"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "clip": {},
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "guide": {
+              "$ref": "#/$defs/PathTextGuide"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "path_text"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShape"
+            },
+            "range_effect": {
+              "const": "exclude"
+            },
+            "stroke": {},
+            "text": {
+              "$ref": "#/$defs/TextContent"
+            },
+            "transform": {},
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "text",
+            "guide"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "anchor": {
               "$ref": "#/$defs/Anchor"
             },
@@ -12320,6 +12386,125 @@
           "type": "array"
         }
       ]
+    },
+    "PathAlign": {
+      "enum": [
+        "start",
+        "center",
+        "end"
+      ]
+    },
+    "PathStation": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "px": {
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "px"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fraction": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "fraction"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PathTextGuide": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "layer_xy"
+              ]
+            }
+          ]
+        },
+        {
+          "if": {
+            "required": [
+              "line_parts"
+            ]
+          },
+          "then": {
+            "properties": {
+              "continue_parts": {
+                "const": false
+              },
+              "part": {
+                "const": 0
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "align": {
+          "$ref": "#/$defs/PathAlign"
+        },
+        "at": {
+          "$ref": "#/$defs/PathStation"
+        },
+        "continue_parts": {
+          "$ref": "#/$defs/bool"
+        },
+        "layer_xy": {
+          "const": true
+        },
+        "line_parts": {
+          "allOf": [
+            {
+              "minItems": 1
+            }
+          ],
+          "items": {
+            "$ref": "#/$defs/usize"
+          },
+          "type": "array"
+        },
+        "normal_offset": {
+          "$ref": "#/$defs/f64"
+        },
+        "part": {
+          "$ref": "#/$defs/usize"
+        },
+        "path": {
+          "type": "object"
+        },
+        "reverse": {
+          "$ref": "#/$defs/bool"
+        },
+        "upright": {
+          "$ref": "#/$defs/bool"
+        },
+        "visible_only": {
+          "$ref": "#/$defs/bool"
+        }
+      },
+      "required": [],
+      "type": "object"
     },
     "PlacePoint": {
       "oneOf": [
