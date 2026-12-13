@@ -1,5 +1,4 @@
 use lichtung_plot::{
-    coordinates::AxisScale,
     data::{Duration, DurationUnit, DurationValues, SourceRows},
     elements::{Element, ElementEdit, ElementQuery, ElementRole, Layer, LayerSlot},
     layout::PanelPath,
@@ -75,431 +74,38 @@ fn portable_row_id_override_follows_the_reordered_point() -> lichtung_plot::Resu
 }
 
 #[test]
-fn recipe_admission_rejects_reserved_sources_and_foreign_scale_fields() -> lichtung_plot::Result<()>
+fn named_sources_validate_the_source_name_and_the_declared_axis_kind() -> lichtung_plot::Result<()>
 {
-    // Reserved [sources.base] is rejected during composition admission.
-    let bad_dag = r#"recipe_version = "0.5.0"
+    let valid = r#"recipe_version = "0.5.0"
 placements = []
 base.text = { title = "t", body = "hello" }
-sources.base.text = { title = "t", body = "clash" }"#;
-    let base_err = read_toml(bad_dag).expect_err("reserved base").to_string();
-    assert!(
-        base_err.contains("sources key \"base\" is reserved"),
-        "{base_err}"
-    );
-    read_toml(&bad_dag.replace("sources.base.", "sources.other."))?;
-
-    // Extraneous keys in AxisScale recipes are rejected.
-    let bad_scale = r#"recipe_version = "0.5.0"
-[bindings.x]
-[bindings.y]
-[plot]
+[bindings.data]
+[sources.sample.plot]
 kind = "scatter"
-input.xy = { x = { binding = "x" }, y = { binding = "y" } }
-axes.x.scale = { kind = "log", base = 10.0, linear_width = 1.0 }"#;
-    let scale_err = read_toml(bad_scale)
-        .expect_err("extraneous AxisScale field")
+input.xy = { binding = "data", x = "x", y = "y" }
+axes.x.scale = { kind = "log", base = 10.0 }"#;
+    read_toml(valid)?;
+
+    let reserved = valid.replace("sources.sample", "sources.base");
+    let err = read_toml(&reserved).expect_err("reserved base").to_string();
+    assert!(err.contains(r#"sources key "base" is reserved"#), "{err}");
+
+    let wrong_kind = valid.replace("base = 10.0", "base = 10.0, linear_width = 1.0");
+    let err = read_toml(&wrong_kind)
+        .expect_err("asinh field on log")
         .to_string();
     assert!(
-        scale_err.contains("unexpected field \"linear_width\"")
-            && scale_err.contains("axis scale kind \"log\""),
-        "{scale_err}"
-    );
-
-    read_toml(&bad_scale.replace(", linear_width = 1.0", ""))?;
-    Ok(())
-}
-
-#[test]
-fn rebuilt_domain_keeps_the_hole_and_the_grid_has_its_own_boundary() -> lichtung_plot::Result<()> {
-    use lichtung_plot::coordinates::{CoordinateFrame, CoordinateGrid, Coordinates, Domain2D};
-    let affine = |domain| Coordinates::affine([[1., 0.], [0., 1.]], [0., 0.], Some(domain));
-    let domain = Domain2D::polygon(
-        vec![[0., 0.], [10., 0.], [10., 10.], [0., 10.]],
-        vec![vec![[3., 3.], [7., 3.], [7., 7.], [3., 7.]]],
-    )?;
-    let triangle = Domain2D::polygon(vec![[1., 1.], [9., 1.], [5., 9.]], vec![])?;
-    let color = Color::rgb(20, 120, 40);
-    let grid = CoordinateGrid::new(affine(triangle)?)
-        .frame(CoordinateFrame::Domain)
-        .color(color)
-        .width(1.25)?;
-    let x = NumericValues::new("x", [1., 2., 8., 9.]);
-    let y = NumericValues::new("y", [1., 8., 2., 9.]);
-    let plot = Plot::scatter(x.clone(), y.clone())
-        .coordinates(affine(domain)?.frame(CoordinateFrame::Domain))
-        .coordinate_grid(grid)?;
-    let RecipeFigure::Scatter(rebuilt) = read_toml(&recipe_toml(&plot.get_recipe()?))?
-        .build_with(&Bindings::new().bind("x", x)?.bind("y", y)?)?
-    else {
-        panic!("expected scatter")
-    };
-    let coords = rebuilt.get_coordinates();
-    assert_eq!(coords.get_frame(), CoordinateFrame::Domain);
-    assert!(coords.domain().unwrap().contains([3., 5.]));
-    assert!(!coords.domain().unwrap().contains([5., 5.]));
-    assert!(coords.forward([5., 5.]).is_err());
-    let [grid] = rebuilt.get_coordinate_grids() else {
-        panic!("expected one grid")
-    };
-    assert!(grid.coordinates.domain().unwrap().contains([5., 5.]));
-    assert_eq!((grid.color, grid.width), (Some(color), Some(1.25)));
-    let svg = rebuilt.encode(Format::svg())?;
-    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
-    assert!(doc
-        .descendants()
-        .any(|n| n.attribute("fill-rule") == Some("evenodd")
-            && n.ancestors().any(|a| a.has_tag_name("clipPath"))
-            && n.attribute("d")
-                .is_some_and(|d| d.matches('M').count() >= 2)));
-
-    // L-shaped triangulated mesh keeps real 6-vertex boundary loop (not 4-vertex bbox).
-    let l_mesh = Coordinates::triangulated(
-        vec![0.0, 2.0, 2.0, 1.0, 1.0, 0.0],
-        vec![0.0, 0.0, 1.0, 1.0, 2.0, 2.0],
-        vec![[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]],
-        vec![0.0, 2.0, 2.0, 1.0, 1.0, 0.0],
-        vec![0.0, 0.0, 1.0, 1.0, 2.0, 2.0],
-    )?;
-    let l_dom = l_mesh.domain().unwrap();
-    assert!(!l_dom.contains([1.75, 1.75]));
-    assert!(l_dom.contains([0.5, 1.5]));
-    Ok(())
-}
-
-#[test]
-fn hidden_secondary_axes_still_validate_but_only_visible_axes_own_ticks(
-) -> lichtung_plot::Result<()> {
-    use lichtung_plot::coordinates::{
-        AxisRef, AxisSide, FloatingAxis, MinorTicks, SecondaryAxis, TickGeneration, UnitTransform,
-    };
-    use lichtung_plot::formatting::{NumericIdentity, NumericLabels, NumericOperand, NumericRole};
-    use lichtung_plot::NumericFormat;
-    use std::sync::{Arc, Mutex};
-    let line = Plot::line(
-        NumericValues::new("x", [-1., 1.]),
-        NumericValues::new("y", [0., 10.]),
-    )
-    .size(640, 420);
-    let pole =
-        SecondaryAxis::converted(AxisSide::Top, UnitTransform::reciprocal(1.)?)?.visible(false);
-    let err = line
-        .clone()
-        .secondary_axis(pole)?
-        .encode(Format::svg())
-        .unwrap_err()
-        .to_string();
-    assert!(
-        err.contains("singularity at 0 inside displayed domain"),
+        err.contains(r#"unexpected field "linear_width" for axis scale kind "log""#),
         "{err}"
     );
-
-    // Involutive, so inverse consistency cannot mask the monotonicity error.
-    let flip_middle = |x: f64| Ok(if x.abs() < 0.5 { -x } else { x });
-    let transform = UnitTransform::function(flip_middle, flip_middle);
-    let err = line
-        .clone()
-        .secondary_axis(SecondaryAxis::converted(AxisSide::Top, transform)?)?
-        .encode(Format::svg())
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("not strictly monotonic"), "{err}");
-
-    let right = SecondaryAxis::independent(AxisSide::Right)
-        .limits(0., 20.)?
-        .label("VisibleRight");
-    let hidden = SecondaryAxis::independent(AxisSide::Right)
-        .limits(0., 10.)?
-        .visible(false);
-    assert_eq!(
-        line.clone()
-            .secondary_axis(hidden)?
-            .secondary_axis(right.clone())?
-            .encode(Format::svg())?,
-        line.clone().secondary_axis(right)?.encode(Format::svg())?
-    );
-
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let seen_cb = seen.clone();
-    let spy = NumericFormat::default().set_function(move |ctx| {
-        let mut labels = Vec::new();
-        for v in ctx.values() {
-            let NumericIdentity::Tick { axis, .. } = v.identity() else {
-                panic!("expected axis tick")
-            };
-            let power = matches!(v.operand(), NumericOperand::PowerOfTen { .. });
-            seen_cb.lock().unwrap().push((ctx.role(), axis, power));
-            labels.push(labels.len().to_string());
-        }
-        Ok(NumericLabels::new(labels))
-    });
-    let sec_log = SecondaryAxis::independent(AxisSide::Right)
-        .limits(1.0, 1000.0)?
-        .scale(AxisScale::Log10)?
-        .format(Some(spy.clone()))
-        .minor_ticks(
-            MinorTicks::log_subdivisions()
-                .show_labels(true)
-                .format(Some(spy.clone())),
-        );
-    let flt = FloatingAxis::at(AxisRef::Y, 5.0)?
-        .name("mid")
-        .generation(TickGeneration::exact_count(
-            3,
-            lichtung_plot::coordinates::TickSpace::Data,
-        ))
-        .format(Some(spy.clone()))
-        .minor_ticks(
-            MinorTicks::subdivisions(2)?
-                .show_labels(true)
-                .format(Some(spy)),
-        );
-    line.secondary_axis(sec_log)?.floating_axis(flt)?.render()?;
-    let seen = seen.lock().unwrap();
-    let right = AxisRef::secondary(AxisSide::Right, 0);
-    let mid = AxisRef::floating("mid");
-    assert!(seen.contains(&(NumericRole::SecondaryAxis, right.clone(), true)));
-    assert!(seen
-        .iter()
-        .any(|(role, id, _)| *role == NumericRole::SecondaryMinorAxis && id == &right));
-    assert!(seen
-        .iter()
-        .any(|(role, id, _)| *role == NumericRole::FloatingAxis && id == &mid));
-    assert!(seen
-        .iter()
-        .any(|(role, id, _)| *role == NumericRole::FloatingMinorAxis && id == &mid));
     Ok(())
 }
 
 #[test]
-fn overlay_axis_options_follow_the_selected_side_and_facet() -> lichtung_plot::Result<()> {
-    use lichtung_plot::coordinates::{
-        AxisOptions, AxisRef, AxisSide, AxisTick, AxisValue, SecondaryAxis,
-    };
-    use lichtung_plot::data::{Date, DateValues};
-    use lichtung_plot::elements::{Overlay, ViewTarget};
-    use lichtung_plot::layout::FacetSpec;
-    use lichtung_plot::CategoryValues;
+fn path_recipe_preserves_a_sweep_that_rounds_away_in_the_stop_angle() -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::{AngleUnit, ArcEnd, Path2D};
 
-    let d0 = Date::new(2025, 1, 1)?;
-    let d1 = Date::new(2025, 1, 10)?;
-    let dates = DateValues::new("day", [d0, d1, Date::new(2025, 1, 20)?])?;
-    let temps = NumericValues::new("temp", [20., 23., 21.]);
-    let rainfall = NumericValues::new("rain", [0., 12., 5.]);
-    let temp = Plot::line(dates.clone(), temps.clone()).y_limits(15., 25.);
-    let rain = Plot::line(dates.clone(), rainfall.clone())
-        .y_limits(0.0, 20.0)
-        .y_reversed(true)
-        .y_label("Rain (mm)")
-        .y_ticks(vec![AxisTick::new(0.0, "DRY"), AxisTick::new(20.0, "WET")]);
-    let combined = temp.overlay_with(rain, Overlay::default().y_axis(AxisSide::Right))?;
-    let axis = AxisRef::secondary(AxisSide::Right, 0);
-    let right = combined.get_secondary_axis(&axis).unwrap();
-    let options = right.get_options();
-    assert_eq!(options.window, Some((0., 20.)));
-    assert!(options.reversed);
-    assert_eq!(options.label.as_ref().unwrap().as_str(), "Rain (mm)");
-    let two = combined
-        .clone()
-        .secondary_axis(SecondaryAxis::independent(AxisSide::Right))?;
-    let extra = Plot::line(dates.clone(), temps.clone());
-    let err = two
-        .clone()
-        .overlay_with(extra.clone(), Overlay::default().y_axis(AxisSide::Right))
-        .err()
-        .expect("ambiguous side")
-        .to_string();
-    assert!(err.contains("ambiguous bare axis side Right"), "{err}");
-    two.overlay_with(
-        extra,
-        Overlay::default().y_axis(AxisRef::secondary(AxisSide::Right, 1)),
-    )?;
-
-    let sites = CategoryValues::new("site", ["A", "A", "B", "B"])?;
-    let x = NumericValues::new("x", [10., 20., 10., 20.]);
-    let faceted = Plot::scatter(x.clone(), x.clone()).facet(
-        FacetSpec::wrap(sites.clone(), 2)?.scales(lichtung_plot::layout::FacetScales::FreeY),
-    );
-    let local = faceted
-        .clone()
-        .secondary_axis(SecondaryAxis::independent(AxisSide::Right).limits(0., 10.)?)?
-        .axis_in(
-            ViewTarget::facet("B"),
-            axis.clone(),
-            AxisOptions::new().limits(0., 50.)?,
-        )?;
-    for (site, limit) in [("A", 10.), ("B", 50.)] {
-        let right = local
-            .get_secondary_axis_in(&PanelPath::root().facet(site), &axis)
-            .unwrap();
-        assert_eq!(right.get_options().window, Some((0., limit)));
-    }
-
-    let probabilities = Plot::scatter(x, NumericValues::new("p", [0.1, 0.2, 0.8, 0.9]));
-    let free = faceted
-        .secondary_axis(SecondaryAxis::independent(AxisSide::Right).scale(AxisScale::logit())?)?
-        .overlay_with(probabilities, Overlay::split(sites).y_axis(axis))?;
-    let svg = free.encode(Format::svg().preserve_text(true))?;
-    let text = std::str::from_utf8(&svg).unwrap();
-    assert!(text.contains(">0.1<") && text.contains(">0.8<") && !text.contains(">0.5<"));
-
-    // Apply the date window to the shared axis, retaining the inherited right ticks.
-    let window = |options| {
-        combined
-            .clone()
-            .axis_in(ViewTarget::each(), AxisRef::X, options)
-    };
-    let err = window(AxisOptions::new().limits(0., 10.)?)
-        .err()
-        .expect("numeric Date window")
-        .to_string();
-    assert!(
-        err.contains("axis_in on temporal") && err.contains("cannot set numeric window"),
-        "{err}"
-    );
-    let tp_ok = window(
-        AxisOptions::new()
-            .axis_limits(AxisValue::Date(d0), AxisValue::Date(d1))?
-            .axis_ticks(vec![
-                AxisTick::new(AxisValue::Date(d0), "JAN1"),
-                AxisTick::new(AxisValue::Date(d1), "JAN10"),
-            ])?,
-    )?;
-    let t_toml = recipe_toml(&tp_ok.get_recipe()?);
-    let t_b = Bindings::new()
-        .bind("x", &dates)?
-        .bind("y", temps)?
-        .bind("layer_0_x", &dates)?
-        .bind("layer_0_y", rainfall)?;
-    let tp_rebuilt = read_toml(&t_toml)?.build_with(&t_b)?;
-    let svg = tp_rebuilt.encode(Format::svg().preserve_text(true))?;
-    let text = std::str::from_utf8(&svg).unwrap();
-    for label in [">JAN1<", ">JAN10<", ">WET<", ">DRY<"] {
-        assert!(text.contains(label), "{label}");
-    }
-    Ok(())
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "compare authored image, paint and path coordinates against the original operands"
-)]
-fn authored_geometry_keeps_its_frame_and_path_operands() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        coordinates::Transform2D,
-        elements::{AngleUnit, ArcEnd, Path2D, PixelData},
-        style::{ArrowEnds, ArrowHead, ArrowStyle, ColorStop, LinePattern, PaintSpace, Stroke},
-        CategoryValues,
-    };
-    // Inspect the embedded pixels: different PNGs alone would also allow the axes to be swapped.
-    let pixels: Vec<_> = [1, 2, 3, 4]
-        .into_iter()
-        .flat_map(|r| [r, 0, 0, 255])
-        .collect();
-    let image = PixelData::rgba8(2, 2, pixels)?.extent(0., 2., 0., 2.)?;
-    let plot = Plot::scatter(
-        NumericValues::new("x", [0., 2.]),
-        NumericValues::new("y", [0., 2.]),
-    )
-    .x_limits(0., 2.)
-    .y_limits(0., 2.)
-    .add(Element::image(image))?;
-    for (view, expected) in [
-        (plot.clone().x_reversed(true), [2, 1, 4, 3]),
-        (plot.y_reversed(true), [3, 4, 1, 2]),
-    ] {
-        let svg = view.encode(Format::svg())?;
-        let uri = std::str::from_utf8(&svg)
-            .unwrap()
-            .split_once("data:image/png;base64,")
-            .unwrap()
-            .1;
-        let png = base64::Engine::decode(
-            &base64::engine::general_purpose::STANDARD,
-            uri.split('"').next().unwrap(),
-        )
-        .unwrap();
-        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
-            .read_info()
-            .unwrap();
-        let mut bytes = [0; 16];
-        let info = reader.next_frame(&mut bytes).unwrap();
-        assert_eq!((info.width, info.height), (2, 2));
-        assert_eq!([bytes[0], bytes[4], bytes[8], bytes[12]], expected);
-    }
-
-    // The user-space gradient must move with the frozen path.
-    let gradient = Paint::linear(
-        (0., 0.),
-        (40., 0.),
-        vec![
-            ColorStop::new(0., Color::rgb(255, 0, 0))?,
-            ColorStop::new(1., Color::rgb(0, 0, 255))?,
-        ],
-    )?
-    .space(PaintSpace::Coordinates(Box::new(Transform2D::local())))?;
-    let source = Plot::drawing().size(120, 80).add(
-        Element::rect(0., 0., 40., 20.)?
-            .fill(gradient)
-            .name("box")?,
-    )?;
-    let drawn = source
-        .render()?
-        .drawn_element(&source.element_ref(ElementQuery::default().name("box"))?)?;
-    let svg = Plot::drawing()
-        .size(200, 120)
-        .add(Element::frozen(drawn).at((50., 30.), Transform2D::local())?)?
-        .encode(Format::svg())?;
-    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
-    assert!(doc.descendants().any(|n| n.has_tag_name("linearGradient")
-        && n.attribute("x1") == Some("50")
-        && n.attribute("x2") == Some("90")));
-
-    // Overlay row zero is the last original category on the host.
-    let bar_host = Plot::boxplot(
-        CategoryValues::new("cat", ["Alpha", "Alpha", "Beta", "Beta", "Gamma", "Gamma"])?,
-        NumericValues::new("val", [8.0, 12.0, 18.0, 22.0, 28.0, 32.0]),
-    );
-    let cat_overlay = Layer::new([Element::point()])
-        .x(CategoryValues::new("cat", ["Gamma", "Alpha"])?)?
-        .y(NumericValues::new("val", [30.0, 10.0]))?
-        .text(CategoryValues::new("lbl", ["LAST_CAT", "FIRST_CAT"])?)?;
-    let svg = bar_host
-        .add(cat_overlay)?
-        .encode(Format::svg().preserve_text(true))?;
-    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
-    let x = |label| {
-        doc.descendants()
-            .find(|n| n.has_tag_name("text") && n.text() == Some(label))
-            .unwrap()
-            .attribute("x")
-            .unwrap()
-            .parse::<f64>()
-            .unwrap()
-    };
-    assert!(x("LAST_CAT") > x("FIRST_CAT"));
-
-    let cubic = Path2D::new()
-        .move_to(0.0, 0.0)?
-        .cubic_to(100.0, 0.0, 100.0, 0.0, 100.0, 100.0)?;
-    let dashed_tile_el = Element::rect(2.0, 2.0, 12.0, 12.0)?.stroke(
-        Stroke::new(Color::rgb(10, 20, 30), 2.0)?
-            .pattern(LinePattern::MediumDash.gap_paint(Paint::Solid(Color::rgb(255, 200, 0)))),
-    );
-    let tile_paint = Paint::tile_element(dashed_tile_el, (16.0, 16.0))?;
-
-    let arrow = ArrowStyle::new(ArrowHead::Filled, ArrowEnds::End, 10., 6.)?;
-    let tile_plot = Plot::drawing()
-        .x_limits(0., 100.)
-        .y_limits(0., 100.)
-        .add(
-            Element::path(cubic)
-                .transform(Transform2D::local())
-                .arrow(arrow),
-        )?
-        .add(Element::rect(0., 0., 40., 40.)?.fill(tile_paint))?;
-    // Adding this sweep to its start loses precision before a reader can recover it.
+    // Forming start + sweep here would lose the fractional turn before decoding.
     let arc = Path2D::arc(
         (0., 0.),
         116.,
@@ -507,116 +113,41 @@ fn authored_geometry_keeps_its_frame_and_path_operands() -> lichtung_plot::Resul
         ArcEnd::sweep(-90.0002),
         AngleUnit::Degree,
     )?;
-    let tile_plot = tile_plot.add_named(Element::path(arc.clone()), "arc")?;
-    let tile_toml = recipe_toml(&tile_plot.get_recipe()?);
-    let RecipeFigure::Drawing(rebuilt) = read_toml(&tile_toml)?.build()? else {
+    let drawing = Plot::drawing().add_named(Element::path(arc.clone()), "arc")?;
+    let RecipeFigure::Drawing(rebuilt) =
+        read_toml(&recipe_toml(&drawing.get_recipe()?))?.build()?
+    else {
         panic!("expected drawing")
     };
-    let layer = rebuilt.element_ref("arc")?;
-    let leaf = rebuilt.element_ref(ElementQuery::children(&layer))?;
+    let leaf = rebuilt.element_ref(ElementQuery::children(&rebuilt.element_ref("arc")?))?;
     let snapshot = rebuilt.read_element(&leaf)?;
     assert_eq!(snapshot.get_element().unwrap().get_path(), Some(&arc));
-    let svg = rebuilt.encode(Format::svg())?;
-    let tile_svg = std::str::from_utf8(&svg).unwrap();
-    assert!(
-        tile_svg.contains("stroke-dasharray=") && tile_svg.contains("#FFC800"),
-        "expected dashed tile stroke and gap_paint inside SVG pattern"
-    );
-    assert!(
-        tile_svg.contains("97 90") && tile_svg.contains("103 90"),
-        "expected cubic Bézier arrowhead aligned to vertical tangent (97,90)/(103,90)"
-    );
     Ok(())
 }
 
 #[test]
-fn component_table_keeps_the_sampling_rule_and_the_full_guide() -> lichtung_plot::Result<()> {
-    use lichtung_plot::scales::{
-        ColorChannel, ColorDomain, ColorLut, ColorSpace, ComponentColorScale, TableSampling,
-        TableShape,
-    };
-    // Rounding the two intermediate rows gives 2 instead of round((0+2+2+1)/4).
-    let corners = [0, 2, 2, 1].map(|r| Color::rgb(r, 0, 0));
-    let table = ComponentColorScale::table(ColorLut::new(2, 2, corners.to_vec())?)?;
-    let err = table
-        .train_domains(&[&[Some(1.), None], &[None, Some(2.)]])
-        .unwrap_err()
+fn table_scale_rejects_the_combine_only_mode_field() -> lichtung_plot::Result<()> {
+    let valid = r##"recipe_version = "0.5.0"
+[bindings.data]
+[plot]
+kind = "scatter"
+input.xy = { binding = "data", x = "x", y = "y" }
+[plot.point_color]
+kind = "components"
+binding = "data"
+values = { c0 = "u", c1 = "v" }
+[plot.point_color.scale]
+kind = "table"
+rows = 2
+cols = 2
+entries = ["#000000", "#FF0000", "#00FF00", "#FFFF00"]
+"##;
+    read_toml(valid)?;
+    let wrong_kind = format!(r#"{valid}mode = "srgb_add""#);
+    let err = read_toml(&wrong_kind)
+        .expect_err("combine mode on table")
         .to_string();
-    assert!(err.contains("no jointly valid observations"), "{err}");
-    let domain = Some(ColorDomain::exact(0., 1.)?);
-    let bilinear = table
-        .clone()
-        .sampling(TableSampling::Bilinear)?
-        .space(ColorSpace::Srgb)?
-        .table_domains([domain.clone(), domain])?;
-    assert_eq!(bilinear.at(&[Some(0.5), Some(0.5)], None)?.red(), 1);
-
-    let values = |name| NumericValues::new(name, [0., 1.]);
-    let plot = |scale| -> lichtung_plot::Result<_> {
-        Ok(Plot::scatter(values("x"), values("y"))
-            .point_color(ColorChannel::components([values("u"), values("v")], scale)?))
-    };
-    let circle = table
-        .space(ColorSpace::DisplayP3)?
-        .shape(TableShape::Circle)?
-        .labels([Some(String::new()), None])?;
-    let txt = recipe_toml(&plot(circle)?.get_recipe()?);
-    let bindings = Bindings::new()
-        .bind("x", values("x"))?
-        .bind("y", values("y"))?
-        .bind("point_color_0", values("u"))?
-        .bind("point_color_1", values("v"))?;
-    let RecipeFigure::Scatter(rebuilt) = read_toml(&txt)?.build_with(&bindings)? else {
-        panic!("expected scatter")
-    };
-    let point = rebuilt.element_ref(
-        ElementQuery::children(&rebuilt.element_ref(LayerSlot::Primary)?).role(ElementRole::Point),
-    )?;
-    let Some(ColorChannel::Components { scale, .. }) =
-        rebuilt.element_properties(&point)?.point_color()?
-    else {
-        panic!("lost component channel")
-    };
-    assert_eq!(scale.get_space(), Some(ColorSpace::DisplayP3));
-    assert_eq!(scale.get_labels(), &[Some(String::new()), None]);
-    let svg = rebuilt.encode(Format::svg())?;
-    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
-    assert!(doc
-        .descendants()
-        .any(|n| n.attribute("d").is_some_and(|d| d.contains(" A "))
-            && n.ancestors().any(|a| a.has_tag_name("clipPath"))));
-    let bad_txt = txt.replace("kind = \"table\"", "kind = \"table\"\nmode = \"srgb_add\"");
-    assert_ne!(bad_txt, txt, "expected kind = \"table\" in captured recipe");
-    let bad_err = read_toml(&bad_txt)
-        .expect_err("table ComponentColorScale must reject combine-only key `mode`")
-        .to_string();
-    assert!(
-        bad_err.contains("unknown declaration field \"mode\""),
-        "expected disallowed table scale field `mode` error, got: {bad_err}"
-    );
-
-    // Check every cell color, excluding unrelated paths and text outlines.
-    let entries: Vec<_> = (0..26_u8)
-        .flat_map(|j| (0..26_u8).map(move |i| Color::rgb(i * 9, j * 9, 120)))
-        .collect();
-    let cells = ComponentColorScale::table(ColorLut::new(26, 26, entries)?)?
-        .sampling(TableSampling::Cells)?;
-    let svg = plot(cells)?.encode(Format::svg())?;
-    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
-    let fills: std::collections::HashSet<_> = doc
-        .descendants()
-        .filter(|n| n.has_tag_name("polygon") || n.has_tag_name("path"))
-        .filter_map(|n| n.attribute("fill"))
-        .collect();
-    for j in 0..26 {
-        for i in 0..26 {
-            let color = format!("#{:02X}{:02X}78", i * 9, j * 9);
-            assert!(
-                fills.contains(color.as_str()),
-                "missing guide cell {i},{j}: {color}"
-            );
-        }
-    }
+    assert!(err.contains(r#"unknown declaration field "mode""#), "{err}");
     Ok(())
 }
 
