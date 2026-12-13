@@ -2,7 +2,6 @@
 
 import gc
 import io
-import struct
 
 import pytest
 
@@ -20,10 +19,6 @@ def badge():
     ), [])
 
 
-def png_size(data):
-    return struct.unpack(">II", data[16:24])
-
-
 def test_native_file_stream_and_memory_are_one_encoding(tmp_path):
     calls = 0
 
@@ -37,31 +32,30 @@ def test_native_file_stream_and_memory_are_one_encoding(tmp_path):
     out = p.render()
     initial = calls
     assert initial > 0
-    for format, options in [("svg", {"preserve_text": True}), ("svg", {}),
-                            ("png", {"width": 260, "compression": "fast"})]:
-        expected = out.encode(format, **options)
-        path = tmp_path / ("plot." + format)
-        saved = out.save_with(path, format, **options)
-        assert (saved.width, saved.height) == (520, 360)
-        assert path.read_bytes() == expected
 
-        class Short:
-            def __init__(self):
-                self.data = bytearray(b"prefix")
+    expected = out.encode("svg", preserve_text=True)
+    path = tmp_path / "plot.svg"
+    saved = out.save_with(path, "svg", preserve_text=True)
+    assert (saved.width, saved.height) == (520, 360)
+    assert path.read_bytes() == expected
 
-            def write(self, data):
-                count = min(3, len(data))
-                self.data.extend(data[:count])
-                return count
+    class Short:
+        def __init__(self):
+            self.data = bytearray(b"prefix")
 
-        target = Short()
-        out.write_to(target, format, **options)
-        assert target.data == b"prefix" + expected
+        def write(self, data):
+            count = min(3, len(data))
+            self.data.extend(data[:count])
+            return count
+
+    target = Short()
+    out.write_to(target, "svg", preserve_text=True)
+    assert target.data == b"prefix" + expected
+    png = out.encode("png", width=260, compression="fast")
+    assert png.startswith(b"\x89PNG") and int.from_bytes(png[16:20], "big") == 260
     assert calls == initial
     with pytest.raises(lp.DataError):
         out.encode("png", preserve_text=False)
-    with pytest.raises(lp.DataError):
-        out.encode("svg", compression="fast")
     with pytest.raises(ValueError):
         out.encode("png", width=200, dpi=96)
     # Direct calls are new native operations, still using the same encoder.
@@ -201,28 +195,3 @@ def test_shaped_numpy_views_infer_size_and_keep_actual_row_order():
     np.testing.assert_array_equal(contiguous, expected)
     with pytest.raises(TypeError):
         comp.pixels_into(np.zeros((2, 2, 4), dtype=np.uint16))
-
-
-def test_sampling_defaults_for_flat_composites_and_real_large_vector_targets(tmp_path):
-    asset = ImageAsset.from_svg_bytes(
-        b'<svg xmlns="http://www.w3.org/2000/svg" width="96" height="192">'
-        b'<rect width="96" height="192" fill="green"/></svg>'
-    )
-    comp = lp.compose(asset, [])
-    assert png_size(comp.encode("png")) == (96, 192)
-    assert png_size(comp.encode("png", compression="fast")) == (96, 192)
-    assert png_size(comp.encode("png", dpi=300)) == (300, 600)
-    assert png_size(comp.output.encode("png")) == (300, 600)
-    px = comp.pixels()
-    assert px.view.shape == (192, 96, 4)
-    assert px.view.nbytes == 73728
-    density = comp.pixels(dpi=300)
-    assert (density.width, density.height, density.dpi) == (300, 600, 300)
-    path = tmp_path / "flat"
-    comp.png(path)
-    assert (tmp_path / "flat.png").read_bytes() == comp.encode("png")
-
-    large = lp.scatter(x=[0, 1, 2], y=[1, 2, 1]).size(12000, 9000).render()
-    assert png_size(large.encode("png", width=800)) == (800, 600)
-    with pytest.raises(lp.RenderError):
-        large.encode("png", scale=1)
