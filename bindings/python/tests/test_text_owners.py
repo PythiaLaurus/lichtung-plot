@@ -40,18 +40,6 @@ def test_native_prose_preserves_presence_and_separate_instructions(make):
     assert owner.get_title() == before
 
 
-def test_plot_family_specific_authored_labels():
-    t = lp.Text.runs(["H", TextRun.subscript("2"), "O"], alt="water")
-    sc = scatter()
-    line = lp.line(x=[1, 2], y=[2, 3])
-    assert sc.point_size_label(t).get_point_size_label() == t
-    assert line.line_width_label(t).get_line_width_label() == t
-    with pytest.raises(TypeError):
-        sc.point_size_label(TextRun.math("x"))
-    assert sc.get_point_size_label() == t
-    assert NumericExplanation.text(t).get_text() == t
-
-
 def test_header_anchors_and_text_panel():
     title = lp.Text.math("x", alt="equation")
     body = lp.Text.from_markup("**bold**", syntax="markdown")

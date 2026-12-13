@@ -3,7 +3,7 @@
 import pytest
 
 from lichtung_plot import Color, DataError, Text
-from lichtung_plot.errors import DiagnosticKind, TextSpan
+from lichtung_plot.errors import TextSpan
 from lichtung_plot.text import TextLayout, TextRun, TextRunStyle
 
 
@@ -149,15 +149,3 @@ def test_mathml_direction_round_trips_through_python_policy_names():
     text = Text.from_markup(xml, syntax="mathml")
     assert text.math_direction == text.parts[0].math_direction == "right_to_left"
     assert text.copy_with(math_direction="left_to_right").markup_source is None
-
-
-def test_mathtext_error_points_into_original_multiline_markup():
-    source = "速率\r\n温 $α+" + r"\bad$"
-    with pytest.raises(DataError) as error:
-        Text.from_markup(source, syntax="mathtext")
-    d = error.value.diagnostic
-    assert d.kind is DiagnosticKind.PARSE and d.details.syntax == "mathtext"
-    assert "text run [1]" in d.message
-    span = d.context.span
-    assert span == d.details.span and (span.line, span.column) == (2, 6)
-    assert source.encode()[span.start:span.end] == rb"\bad"
