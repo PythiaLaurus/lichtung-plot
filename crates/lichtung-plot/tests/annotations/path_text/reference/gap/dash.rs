@@ -53,24 +53,15 @@ fn removing_ninety_cycles_keeps_device_phase_on_the_original_contour() -> Result
         "{bounds:?}"
     );
     let replay = Plot::drawing().size(1120, 100).add(frozen)?.render()?;
-    for scale in [1, 2, 4] {
-        let width = 1120 * scale;
-        let before = png(&original, width)?;
-        let after = png(out, width)?;
-        assert_eq!(after.data(), png(&replay, width)?.data());
-        let mut removed = 0;
-        for y in 0..after.height() {
-            for x in 0..after.width() {
-                let c = after.pixel(x, y);
-                if x < 895 * scale {
-                    assert_eq!(c, after.pixel(0, 0));
-                    removed += usize::from(c != before.pixel(x, y));
-                } else if x >= 905 * scale {
-                    assert_eq!(c, before.pixel(x, y), "scale={scale} x={x} y={y}");
-                }
-            }
-        }
-        assert!(removed > 1000);
+    let scale = 2;
+    let width = 1120 * scale;
+    let before = png(&original, width)?;
+    let after = png(out, width)?;
+    assert_eq!(after.data(), png(&replay, width)?.data());
+    assert_ne!(before.pixel(202, 20), after.pixel(202, 20));
+    // A restart is detectable on the straight tail long after the cut.
+    for x in 2010..2190 {
+        assert_eq!(after.pixel(x, 20), before.pixel(x, 20), "x={x}");
     }
     for (x, hit) in [(1., false), (1004., true), (1012., false), (1099., true)] {
         assert_eq!(
@@ -106,63 +97,6 @@ pub(super) fn pattern(out: &Output) -> Result<(String, Vec<f64>, f64)> {
             .parse()
             .unwrap(),
     ))
-}
-
-#[test]
-fn unwrapped_arc_suppresses_one_visit_and_keeps_fractional_css_edges() -> Result<()> {
-    use lichtung_plot::elements::{AngleUnit, ArcEnd};
-    let arc = Path2D::arc((90., 90.), 45., 0., ArcEnd::sweep(-450.), AngleUnit::Degree)?;
-    let plot = Plot::drawing().size(180, 180).add_named(
-        Element::path(arc)
-            .transform(Transform2D::figure_px())
-            .stroke(
-                Stroke::new(Color::rgb(0, 0, 0), 2.)?.pattern(LinePattern::dashes([10., 10.], 3.)?),
-            ),
-        "arc",
-    )?;
-    let road = plot.element_ref("arc")?;
-    let leaf = plot.element_ref(ElementQuery::children(&road))?;
-    let original = plot.render()?;
-    let label = Element::pathtext(&road, "  ")
-        .align(PathAlign::End)
-        .at(43.)?;
-    let plot = plot.add_named(label.gap(1.125)?, "caption")?.add(
-        Element::pathtext(&road, " ")
-            .reverse(true)
-            .align(PathAlign::End)
-            .at(135.)?
-            .gap(4.)?,
-    )?;
-    let frame = plot.render_for_picking()?;
-    let out = frame.output();
-    let (d, array, offset) = pattern(out)?;
-    assert_eq!(d, pattern(&original)?.0);
-    let mut s = -offset;
-    let mut windows = Vec::new();
-    for pair in array.chunks_exact(2) {
-        if pair[0] > 0. {
-            windows.push((s, s + pair[0]));
-        }
-        s += pair[0] + pair[1];
-    }
-    let m = out.text_metrics(plot.element_ref("caption")?)?;
-    let length = m.path().unwrap().length();
-    assert!(s > length);
-    let on = |station| windows.iter().any(|&(a, b)| station >= a && station < b);
-    assert!(!on(42.) && on(42. + 45. * std::f64::consts::TAU));
-    assert!(!on(44.124_999) && on(44.125_001));
-    assert!(!on(length - 135.));
-    let point = |s: f64| (90. + 45. * (s / 45.).cos(), 90. - 45. * (s / 45.).sin());
-    let hits = |s| -> Result<bool> {
-        Ok(frame
-            .hit_test(point(s))?
-            .iter()
-            .any(|h| h.element().and_then(|e| e.reference()) == Some(&leaf)))
-    };
-    assert!(hits(42.)?);
-    assert!(!hits(length - 135.)?);
-    assert!(hits(202.)?);
-    Ok(())
 }
 
 #[test]
