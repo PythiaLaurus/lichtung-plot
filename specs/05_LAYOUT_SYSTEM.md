@@ -997,9 +997,9 @@ station, alignment, reversal, offset and upright independently. An empty
 line requires a valid part and station, retains its logical height and
 zero-length baseline, and has no units, ink or stroke reservation.
 
-Require complete text. Reject an empty list, a line-count mismatch, a
-missing or invalid assigned part, a nonzero `part`, continuation, ellipsis
-or a terminal action other than Error or Hide. Never spill into another part.
+Reject an empty list, a line-count mismatch, a missing or invalid
+assigned part, a nonzero `part`, continuation
+or a terminal action other than Error, Hide or Clip. Never spill into another part.
 
 Fit all mandatory lines of one member at one block size. Try the preferred
 size clamped to the permitted interval first. At each size require **every**
@@ -1011,13 +1011,33 @@ and the same metric-cell certificate for the whole trial. Reuse the
 ordered assignments across sizes; a cached fit requires the full vector
 of capacities, not just the first or tightest part.
 
-The `TextBounds` line cap applies to the complete block, counting blanks.
-Exceeding it is a spatial miss, not permission to discard lines. Even a
+Intersect the `TextBounds` and explicit `TextEllipsis` line caps for both
+original and shortened text, counting blanks. The ellipsis cap defaults
+to one; `max_lines(None)` removes only that extra cap.
+Exceeding it is a spatial miss for Error or Hide and an error for Clip.
+Never drop a line or combine text across a mandatory break. Even a
 zero cap or an overlong first pen requires validation of the entire source
 and every mapped part, including the stations and required tangents.
-Only a spatial miss may hide a member. Hide all its lines and release
+On a spatial Hide, hide all lines of the member and release
 all its gaps together, retaining the hidden occurrence at the applicable
 floor. Font, shaping, projection and placement errors remain fatal.
+
+Apply the complete and marked size passes below to the whole member.
+At every size measure the original block first. With explicit ellipsis,
+shorten only overlong mandatory lines, independently on each assigned
+`Q`. Use the shared whole-grapheme candidates in the original paragraph's
+base direction, including for physical Left and Right. Use that line's
+measured endpoint weights for Middle. Preserve retained controls, styles
+and inline pieces. Admit the marker only when reached; it cannot introduce
+a mandatory break. Require a nonempty display for **each** overlong line,
+even with an empty marker.
+
+Keep the original break bytes, blank lines and fitting lines. Select each
+replacement without retrying unrelated lines or taking a product of views.
+Certify the original and reached view decisions together. A floor proof
+for one failed line must exclude both its original and its permitted views.
+If any replacement fails, discard all replacements for that trial. After
+exhaustion apply the terminal action to the original block.
 
 With `repeat_groups(true)`, apply the same list independently to every
 eligible original group of the referenced native polyline, Line or LinePath.
@@ -1032,8 +1052,18 @@ unvisited parts and blank-only visits intact.
 Independent members fit locally. For Uniform use the same role, interval
 intersection and common-size program as single pens below. Exclude locally
 hidden members. Each joint trial must satisfy all the line assignments of
-every participant. On exhaustion apply each member's Error or Hide at
-the common floor without regrouping.
+every participant. Reselect views from each edited original at the joint
+size. A locally clipped member constrains the common interval and proves
+that no joint fit exists. At the common floor retain other members'
+complete or permitted abbreviated displays and apply Error, Hide or Clip
+to remaining misses without regrouping.
+
+For terminal Clip use the complete original text at the permitted floor
+(common floor for Uniform). Preserve all mandatory breaks and assignments.
+Do not compress advances or introduce soft breaks. Compare each final
+pen with its own capacity. Apply the travel mask below only to overlong
+lines, leaving overhanging ink on fitting lines intact, even on another
+visit to the same part. Reserve gaps from the final occupied intervals.
 
 `PathText::continue_parts(true)` sets
 `PathTextGuide.continue_parts` (default `false`) for an explicit `Path2D`
@@ -1170,6 +1200,9 @@ As for native rows, check explicit `distinct(true)` against earlier
 surviving displays of the same repeated leaf in actual route order,
 including independently sized members. Compare the final display string
 without bidi controls, regardless of the selected soft breaks.
+For `line_parts` compare the ordered sequence of displayed lines, including
+empty entries. CR, LF, CRLF and the other mandatory separators at the same
+boundary are equivalent; moving the boundary changes the display.
 The later member's failure policy determines error or hiding. Clip retains
 the selected display; a duplicate alone is not a spatial miss. Freeze
 the final view and size before stationing and reserving its gap.

@@ -808,8 +808,10 @@ display's full advance, including spaces and any marker. For continuation
 or explicit `line_parts` on either kind of guide, freeze all selected
 lines at the member's selected size in that same command. Keep the logical
 line order and actual part identities, including empty lines, even when
-the assignments are out of order or repeated. A continued abbreviation
-has one original/synthetic display map across all its lines. Only the
+the assignments are out of order or repeated. An abbreviated label has
+one original/synthetic display map across all its lines. For `line_parts`
+retain each mandatory separator and the original base direction of each
+paragraph, even when the first strong character was omitted. Only the
 final display participates in distinctness and stroke gaps. A terminal
 Hide retains the hidden occurrence but no prefix, placement or gap.
 Per-line stroke gaps belong to the referenced member; they do not split
@@ -828,8 +830,10 @@ stroke reservations. Metrics, bounds, picking,
 extraction and publication consume those frames without reflow.
 
 A terminal travel clip belongs to one line of the command, relative to
-the common rounded pivot. Apply it only to that line, even where different
-lines visit the same page points. Freeze a strip for straight travel or
+the common rounded pivot. For `line_parts` retain the full original pens
+in logical order at the selected floor, including blank assignments.
+Clip only overlong lines, even where a fitting line visits the same part
+or page points. Freeze a strip for straight travel or
 visit-local masks for rigid units on a bend, together with continuous
 bands cut at their displaced stations.
 For a clipped loop freeze the placements and cuts derived from both

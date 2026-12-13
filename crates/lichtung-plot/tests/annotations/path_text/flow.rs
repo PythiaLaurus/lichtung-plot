@@ -755,30 +755,41 @@ fn terminal_clip_keeps_the_first_span_and_the_last_suffix_in_separate_windows() 
         manual = manual.add(Element::pathtext(part, label).transform(Transform2D::figure_px()))?;
     }
     let expected = manual.render_for_picking()?;
-    for capped in [false, true] {
-        let (path, overflow) = if capped {
-            // A reached fourth part would be invalid. The cap ends the route.
-            let policy = TextEllipsis::new(TextElision::End)
-                .marker("WWWWWW")
-                .max_lines(Some(3));
-            (
-                guide.clone().move_to(0., 140.)?.line_to(0., 140.)?,
-                TextOverflow::ellipsis(policy, TextFailure::Clip),
-            )
-        } else {
-            (guide.clone(), TextOverflow::clip())
-        };
-        let label = text("WWWW WW W WWWW")?.layout(TextLayout::default().overflow(overflow));
-        let item = Element::pathtext(path, label)
+    let reading = "WWWW WW W WWWW";
+    let continued = |path, overflow| -> Result<_> {
+        let label = text(reading)?.layout(TextLayout::default().overflow(overflow));
+        Ok(Element::pathtext(path, label)
             .transform(Transform2D::figure_px())
-            .continue_parts(true);
+            .continue_parts(true))
+    };
+    // A reached fourth part would be invalid. The cap ends the route.
+    let policy = TextEllipsis::new(TextElision::End)
+        .marker("WWWWWW")
+        .max_lines(Some(3));
+    let capped = continued(
+        guide.clone().move_to(0., 140.)?.line_to(0., 140.)?,
+        TextOverflow::ellipsis(policy, TextFailure::Clip),
+    )?;
+    let mapped = text("W WWWW\nWW \nWWWW ")?
+        .alt_text(reading)
+        .layout(TextLayout::default().overflow(TextOverflow::clip()));
+    let mapped = Element::pathtext(guide.clone(), mapped)
+        .transform(Transform2D::figure_px())
+        .line_parts([2, 1, 0])?;
+    for (item, order) in [
+        (continued(guide, TextOverflow::clip())?, [0, 1, 2]),
+        (capped, [0, 1, 2]),
+        (mapped, [2, 1, 0]),
+    ] {
         let plot = base.clone().add_named(item, "label")?;
         let reference = plot.element_ref("label")?;
         let frame = plot.render_for_picking()?;
         let out = frame.output();
         let m = out.text_metrics(&reference)?;
         assert_eq!(m.line_count(), 3);
-        for (line, (x, y, width, word)) in m.lines().iter().zip(parts) {
+        for (line, index) in m.lines().iter().zip(order) {
+            let (x, y, width, word) = parts[index];
+            assert_eq!(line.path().unwrap().part(), index);
             let advance = text(word)?.measure()?.lines()[0].advance();
             assert_eq!(line.page_baseline(), Some([(x, y), (x + advance, y)]));
             assert_eq!(line.path().unwrap().interval(), (0., width));
@@ -799,7 +810,7 @@ fn terminal_clip_keeps_the_first_span_and_the_last_suffix_in_separate_windows() 
             let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
             assert_eq!(
                 doc.descendants()
-                    .filter(|n| n.attribute("aria-label") == Some("WWWW WW W WWWW"))
+                    .filter(|n| n.attribute("aria-label") == Some(reading))
                     .count(),
                 1
             );
@@ -913,7 +924,7 @@ fn mandatory_lines_follow_their_parts_in_text_order_including_the_blank() -> Res
 
 #[test]
 fn mandatory_assignments_are_exact_and_never_soft_wrap() -> Result<()> {
-    use lichtung_plot::text::{TextLayout, TextOverflow};
+    use lichtung_plot::text::{TextBounds, TextLayout, TextOverflow};
 
     let guide = Path2D::from_points([(0., 30.), (180., 30.)], false)?
         .move_to(0., 60.)?
@@ -942,8 +953,13 @@ fn mandatory_assignments_are_exact_and_never_soft_wrap() -> Result<()> {
     render(blanks.clone().line_parts([1, 0, 1])?)?;
     let missing = render(blanks.line_parts([1, 0, 2])?).unwrap_err();
     assert!(missing.to_string().contains("part 2"), "{missing}");
-    let clip = TextLayout::default().overflow(TextOverflow::clip());
-    assert!(render(item(Text::new("A\nB").layout(clip)).line_parts([0, 0])?).is_err());
+    let clip = TextLayout::default()
+        .overflow(TextOverflow::clip())
+        .bounds(TextBounds::new(None, None, Some(2))?);
+    let error = render(item(Text::new("\nA\n").layout(clip)).line_parts([1, 0, 1])?)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("line cap"), "{error}");
     Ok(())
 }
 

@@ -76,13 +76,19 @@ impl<T> Joint<'_, '_, T> {
             let text = item.edited.as_ref().unwrap_or(self.original);
             let appearance = text.appearance(&self.request.typography.axes.tick_label);
             let allow = allows_view(&self.group, appearance, size, marked);
-            // A locally clipped pen is a participant, not a successful trial.
             if trace.is_none()
-                && local.fits()
                 && item.size.to_bits() == size.to_bits()
                 && (allow || local.plan.display_map.is_none())
             {
-                continue;
+                if local.fits() {
+                    continue;
+                }
+                // At the same floor a mapped Clip already has its full
+                // original pens. Reuse them without counting a success.
+                if local.mapped() {
+                    miss = true;
+                    continue;
+                }
             }
             let authored = self.request.authored(text, appearance).map_err(locate)?;
             let (bound, display) = authored.bind(self.request);
@@ -103,20 +109,14 @@ impl<T> Joint<'_, '_, T> {
             };
             let mut pens = Pens::new(plan, &local.limits).map_err(locate)?;
             if !pens.fits() {
-                let mut no_views = true;
                 if allow {
-                    let views = paragraph.views(&pens, trace, floor).map_err(locate)?;
-                    no_views = views.exhausted;
-                    if let Some(view) = views.selected {
-                        pens = view;
-                    }
+                    exhausted |= paragraph
+                        .try_views(&mut pens, trace, floor)
+                        .map_err(locate)?;
+                } else if floor && !exhausted {
+                    exhausted = pens.exhausted(&bound).map_err(locate)?;
                 }
-                if !pens.fits() {
-                    miss = true;
-                    if floor && no_views && !exhausted {
-                        exhausted = pens.exhausted(&bound).map_err(locate)?;
-                    }
-                }
+                miss |= !pens.fits();
             }
             changed.push((i, pens));
         }
@@ -128,6 +128,15 @@ impl<T> Joint<'_, '_, T> {
     }
 
     fn choose(&self) -> Result<Vec<(usize, Pens)>> {
+        // A locally clipped mapping already exhausted its entire interval,
+        // including the common subinterval. At the shared floor, other
+        // members can still use their own successful marked displays.
+        if self.group.indices.iter().any(|&i| {
+            let pens = self.members[i].pens.as_ref().expect("eligible");
+            pens.mapped() && !pens.fits()
+        }) {
+            return Ok(self.trial(self.group.minimum, None, true)?.selected);
+        }
         let program = Program::new(&self.group, |i| {
             let item = &self.members[i];
             let text = item.edited.as_ref().unwrap_or(self.original);
@@ -318,10 +327,10 @@ pub(crate) fn select<T>(
                 .as_ref()
                 .and_then(TextLayout::get_overflow)
                 .map(crate::text::TextOverflow::get_failure);
-            item.pens = if pens.fits() || failure == Some(TextFailure::Clip) {
+            item.pens = if pens.fits() || (failure == Some(TextFailure::Clip) && !pens.over_cap()) {
                 Some(pens)
             } else if failure == Some(TextFailure::Hide) {
-                pens.limits.mapped().then_some(pens)
+                pens.mapped().then_some(pens)
             } else {
                 return Err(context(
                     &item.owner,

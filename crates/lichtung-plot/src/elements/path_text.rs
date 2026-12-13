@@ -370,8 +370,8 @@ impl PathText {
     /// paint nothing and reserve no gap. CRLF is one break. Rows inside
     /// a math object do not start new text lines.
     ///
-    /// Place each line intact on its own offset baseline. Apply the same
-    /// station, alignment, reversal and upright policy separately to each line.
+    /// Place each line without soft wrapping on its own offset baseline.
+    /// Apply station, alignment, reversal and upright separately to each line.
     /// Use an explicit guide, a referenced route or record, or
     /// [repeat](Self::repeat_groups) on each original connection group.
     /// A missing part cannot be supplied by another group.
@@ -380,11 +380,32 @@ impl PathText {
     /// [Fitting](crate::text::TextFit) chooses one size for all lines.
     /// At each size, every advance including whitespace must fit its own
     /// available travel. [Uniform](crate::text::TextFitGrouping::Uniform)
-    /// can share that size across repeated members. A line cap counts
-    /// empty lines too. If the complete label cannot fit, report an error
-    /// or use [Hide](crate::text::TextOverflow::hide) to hide the entire
-    /// member and release all its gaps. Invalid assignments, fonts and
-    /// geometry remain errors. Ellipsis and overflow clipping are unsupported.
+    /// can share that size across repeated members. Insufficient travel
+    /// after fitting is an error by default. [Hide](crate::text::TextOverflow::hide)
+    /// hides the entire member and releases all its gaps.
+    ///
+    /// With [ellipsis](crate::text::TextOverflow::ellipsis), try complete
+    /// text at permitted sizes first. [PreferredSizeFirst](crate::text::TextFitPriority::PreferredSizeFirst)
+    /// tries shortening at the preferred permitted size before shrinking.
+    /// At each size only overlong lines may shorten, each in its own
+    /// direction and on its assigned part. Every shortened line must keep
+    /// a nonempty display, even with an empty marker. The marker cannot
+    /// add a break. Keep all mandatory breaks and the original label reading.
+    ///
+    /// Both line caps count empty lines and apply before shortening.
+    /// [Ellipsis](crate::text::TextEllipsis::max_lines) defaults to one
+    /// line; use `max_lines(None)` to remove that extra cap. For repeated
+    /// members, [distinctness](crate::text::TextEllipsis::distinct) compares
+    /// final lines in logical order, regardless of separator spelling.
+    ///
+    /// If no permitted display fits, [Clip](crate::text::TextOverflow::clip)
+    /// keeps every original line on its part at the minimum permitted size.
+    /// A locally clipped
+    /// member still participates in Uniform, which uses the common minimum.
+    /// Only overlong lines are clipped to their own travel windows. Fitting
+    /// lines retain overhanging ink. Exceeding the line cap (including empty
+    /// lines) is an error with Clip. Invalid assignments, fonts and geometry
+    /// remain errors.
     pub fn line_parts(mut self, parts: impl IntoIterator<Item = usize>) -> Result<Self> {
         self.guide.line_parts = Some(crate::data::source::collect_source(
             parts.into_iter().map(Ok),

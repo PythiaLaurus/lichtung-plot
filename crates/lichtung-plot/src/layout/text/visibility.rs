@@ -79,7 +79,7 @@ pub(crate) fn require_distinct(
     for index in 0..plans.len() {
         let (earlier, rest) = plans.split_at_mut(index);
         let plan = &mut rest[0].plan;
-        if !keep_distinct(plan, earlier.iter().map(|p| &p.plan), scope)? {
+        if !keep_distinct(plan, earlier.iter().map(|p| &p.plan), scope, false)? {
             *plan = plan.clone().hide()?;
         }
     }
@@ -92,12 +92,26 @@ pub(crate) fn keep_distinct<'a>(
     plan: &super::ResolvedTextPlan,
     mut earlier: impl Iterator<Item = &'a super::ResolvedTextPlan>,
     scope: &FitScope,
+    mandatory: bool,
 ) -> Result<bool, PlanError> {
-    fn display(plan: &super::ResolvedTextPlan) -> impl Iterator<Item = char> + '_ {
-        plan.source
+    fn display(source: &str) -> impl Iterator<Item = char> + '_ {
+        source
             .chars()
             .filter(|&ch| !super::ellipsis::bidi_control(ch))
     }
+    // Compare actual mandatory lines, not the encoding of their separators.
+    // Soft continuation still compares the unbroken display.
+    let same = |prior: &super::ResolvedTextPlan| {
+        if mandatory {
+            prior.lines.len() == plan.lines.len()
+                && prior.lines.iter().zip(&plan.lines).all(|(a, b)| {
+                    display(&prior.source[a.source_span.range()])
+                        .eq(display(&plan.source[b.source_span.range()]))
+                })
+        } else {
+            display(&prior.source).eq(display(&plan.source))
+        }
+    };
     let Some(overflow) = plan
         .request
         .as_ref()
@@ -110,7 +124,7 @@ pub(crate) fn keep_distinct<'a>(
             .ellipsis
             .as_ref()
             .is_none_or(|e| e.distinct != Some(true))
-        || !earlier.any(|prior| !prior.lines.is_empty() && display(prior).eq(display(plan)))
+        || !earlier.any(|prior| !prior.lines.is_empty() && same(prior))
     {
         return Ok(true);
     }

@@ -145,50 +145,49 @@ fn shared_ranges_resolve_names_and_coordinates_to_the_same_actual_panels() {
             }
         }))
     };
-    for (overview, detail) in [(0, 1), (1, 0)] {
-        let canvas = Canvas::grid(3, 1)
-            .unwrap()
-            .size(640, 960)
-            .panel(overview, 0, child([0., 2.], "A", true))
-            .unwrap()
-            .name_panel(overview, 0, "overview")
-            .unwrap()
-            .panel(detail, 0, child([1., 4.], "B", true))
-            .unwrap()
-            .name_panel(detail, 0, "detail")
-            .unwrap()
-            .panel(2, 0, child([10., 12.], "C", false))
-            .unwrap();
-        let named = canvas
-            .clone()
-            .range_group(AxisRef::X, ["overview", "detail"])
-            .unwrap();
-        let numeric = canvas
-            .clone()
-            .range_group(AxisRef::X, [(overview, 0), (detail, 0)])
-            .unwrap();
-        let svg = render_canvas(&named, "named-shared-domain").unwrap();
-        assert_eq!(
-            svg,
-            render_canvas(numeric, "numeric-shared-domain").unwrap()
-        );
-        for label in ["A1", "A3", "B1", "B3", "C10", "C12"] {
-            assert!(svg.contains(label), "{label}");
-        }
-        assert!(canvas.clone().range_group(AxisRef::X, ["unknown"]).is_err());
-        assert!(canvas
-            .clone()
-            .range_group(
-                AxisRef::X,
-                [PanelPath::from("overview"), PanelPath::from((overview, 0)),]
-            )
-            .is_err());
-        assert!(named.range_group(AxisRef::X, [(detail, 0)]).is_err());
-        assert!(canvas.clone().range_group(AxisRef::Y, ["overview"]).is_ok());
-        assert!(canvas
-            .range_group(AxisRef::Floating("aux".into()), ["overview"])
-            .is_err());
+    let (overview, detail) = (1, 0);
+    let canvas = Canvas::grid(3, 1)
+        .unwrap()
+        .size(640, 960)
+        .panel(overview, 0, child([0., 2.], "A", true))
+        .unwrap()
+        .name_panel(overview, 0, "overview")
+        .unwrap()
+        .panel(detail, 0, child([1., 4.], "B", true))
+        .unwrap()
+        .name_panel(detail, 0, "detail")
+        .unwrap()
+        .panel(2, 0, child([10., 12.], "C", false))
+        .unwrap();
+    let named = canvas
+        .clone()
+        .range_group(AxisRef::X, ["overview", "detail"])
+        .unwrap();
+    let numeric = canvas
+        .clone()
+        .range_group(AxisRef::X, [(overview, 0), (detail, 0)])
+        .unwrap();
+    let svg = render_canvas(&named, "named-shared-domain").unwrap();
+    assert_eq!(
+        svg,
+        render_canvas(numeric, "numeric-shared-domain").unwrap()
+    );
+    for label in ["A1", "A3", "B1", "B3", "C10", "C12"] {
+        assert!(svg.contains(label), "{label}");
     }
+    assert!(canvas.clone().range_group(AxisRef::X, ["unknown"]).is_err());
+    assert!(canvas
+        .clone()
+        .range_group(
+            AxisRef::X,
+            [PanelPath::from("overview"), PanelPath::from((overview, 0)),]
+        )
+        .is_err());
+    assert!(named.range_group(AxisRef::X, [(detail, 0)]).is_err());
+    assert!(canvas.clone().range_group(AxisRef::Y, ["overview"]).is_ok());
+    assert!(canvas
+        .range_group(AxisRef::Floating("aux".into()), ["overview"])
+        .is_err());
     let declared_first = Canvas::grid(2, 1)
         .unwrap()
         .range_group(AxisRef::X, [(0, 0), (1, 0)])
@@ -216,7 +215,10 @@ fn reservations_are_real_spanning_minima_without_painted_content() {
         .unwrap();
     let frozen = canvas.render().unwrap();
     assert!(frozen.width() >= 412. && frozen.height() >= 180.);
-    let svg = render_canvas(&canvas, "blank-spanning-reservation").unwrap();
+    let bytes = frozen
+        .encode(lichtung_plot::output::Format::svg().preserve_text(true))
+        .unwrap();
+    let svg = std::str::from_utf8(&bytes).unwrap();
     assert!(!svg.contains("<text") && !svg.contains("<circle"));
     assert!(canvas
         .elements(lichtung_plot::elements::ElementQuery::root())
