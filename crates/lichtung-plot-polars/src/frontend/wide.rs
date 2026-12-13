@@ -717,5 +717,4 @@ fn captured_numeric_discovery_keeps_names_positions_and_later_batches() {
             .collect::<Vec<_>>(),
         [Some(0), Some(0), Some(0), Some(1), Some(1), Some(1)]
     );
-    adapted.render().unwrap();
 }

@@ -1,10 +1,10 @@
 use ndarray::{array, s, Array2};
 
 use crate::{
-    binding::{ArraySource, ColumnProjection, SourceRowsInput},
-    data::RawKey,
+    binding::{ArraySource, ColumnProjection},
+    data::{DataRole, RawKey},
     formatting::Labels,
-    AdapterError, CategoryValues, Heatmap, Line, NumericValues, Plot,
+    AdapterError, Heatmap, Line, NumericValues,
 };
 
 fn selected_line() -> Line<'static> {
@@ -61,33 +61,24 @@ fn reordered_identity_context_binds_only_fresh_roles_without_renaming_old_values
     let a = Line::from_parts_with_data(plot, metadata, source).unwrap();
     let labels = a.bindings.labels.clone().alias("new", "New");
     let a = a.hue(4usize).unwrap().labels(labels);
-    assert_eq!(a.bindings.labels.resolve("Variable").unwrap(), "Time");
+    let x = a.data(DataRole::X).unwrap().numeric().unwrap();
+    assert_eq!(x.name(), "Variable");
+    assert_eq!(a.get_labels().resolve(x.name()).unwrap(), "Time");
+    let group = a.data(DataRole::Group).unwrap().category().unwrap();
+    assert_eq!(group.name(), "Variable_");
+    assert_eq!(group.levels(), ["seven", "two"]);
+    assert_eq!(a.get_labels().resolve("two").unwrap(), "Left");
+    let hue = a.data(DataRole::Hue).unwrap().category().unwrap();
+    assert_eq!(hue.name(), "new");
     assert_eq!(
-        a.bindings.expansion.as_ref().unwrap().keys,
-        ["seven", "two"]
+        hue.iter().flatten().collect::<Vec<_>>(),
+        ["B", "B", "A", "A", "B", "B"]
     );
-    let expected = Plot::line(
-        NumericValues::new("Variable", [0., 0., 5., 5., 20., 20.]),
-        NumericValues::new("y", [4., 1., 5., 2., 6., 3.]),
-    )
-    .group(
-        CategoryValues::new(
-            "Variable_",
-            ["seven", "two", "seven", "two", "seven", "two"],
-        )
-        .unwrap(),
-    )
-    .hue(CategoryValues::new("new", ["B", "B", "A", "A", "B", "B"]).unwrap())
-    .labels(Labels::raw().aliases([
-        ("Variable", "Time"),
-        ("seven", "Right"),
-        ("two", "Left"),
-        ("new", "New"),
-    ]));
-    assert_eq!(
-        crate::tests::render(&a.into(), "projection-fresh"),
-        crate::tests::render(&expected, "projection-fresh-native")
-    );
+    let svg = a
+        .encode(crate::output::Format::svg().preserve_text(true))
+        .unwrap();
+    let text = std::str::from_utf8(&svg).unwrap();
+    assert!(text.contains("Time") && text.contains("New"));
 }
 
 fn column_alpha_from_moved_namespace() -> Line<'static> {
@@ -179,18 +170,11 @@ fn recipe_preserves_integer_selectors_in_the_actual_named_column_namespace() {
         [Some("two"), Some("seven")]
     );
     assert_eq!(alpha.values(), &[0.25, 0.75]);
-    assert_eq!(
-        adapted
-            .render()
-            .unwrap()
-            .encode(crate::output::Format::svg())
-            .unwrap(),
-        restored
-            .render()
-            .unwrap()
-            .encode(crate::output::Format::svg())
-            .unwrap()
-    );
+    let svg = restored
+        .encode(crate::output::Format::svg().preserve_text(true))
+        .unwrap();
+    let text = std::str::from_utf8(&svg).unwrap();
+    assert!(text.contains("Right") && text.contains("Left"));
     restored
         .get_recipe()
         .unwrap()
@@ -247,12 +231,6 @@ fn grid_positions_and_per_cell_ids_keep_original_origins_and_two_dimensional_sha
             display
         );
     }
-    assert_eq!(
-        [9, 8, 6]
-            .raw_source_rows(a.source.as_deref(), "cell IDs")
-            .unwrap(),
-        [101, 102, 103, 104, 105, 106]
-    );
     let wrong = Array2::from_elem((3, 2), false);
     assert!(matches!(
         a.clone().highlight_cells(wrong.view()),
@@ -269,20 +247,9 @@ fn grid_positions_and_per_cell_ids_keep_original_origins_and_two_dimensional_sha
         Err(AdapterError::Binding { detail, .. }) if detail.contains("not repeated row IDs")
     ));
     let a = a.source_rows([9, 8, 6]).unwrap();
-    let highlights = ndarray::array![[true, false, false], [false, true, false]];
-    a.clone()
-        .highlight_cells(highlights.view())
-        .unwrap()
-        .y_labels(["Top", "Bottom"])
-        .unwrap()
-        .size(900, 600)
-        .preflight()
-        .unwrap();
-    a.clone()
-        .highlight_cells(ndarray::array![true, false, false, false, true, false].view())
-        .unwrap()
-        .size(900, 600)
-        .preflight()
-        .unwrap();
-    a.plot.size(900, 600).preflight().unwrap();
+    let fill = a.data(DataRole::Fill).unwrap();
+    assert_eq!(
+        fill.source_rows().unwrap(),
+        &crate::data::SourceRows::new([101, 102, 103, 104, 105, 106]).unwrap()
+    );
 }

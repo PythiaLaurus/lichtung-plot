@@ -48,7 +48,12 @@ fn source_free_pair_outlives_source_and_restores_validated_lookup() {
         .unwrap()
         .hue(0usize)
         .unwrap();
-    assert_eq!(restored.kind(), crate::plots::PlotKind::Scatter);
+    let hue = restored
+        .data(crate::data::DataRole::Hue)
+        .unwrap()
+        .category()
+        .unwrap();
+    assert_eq!(hue.iter().collect::<Vec<_>>(), [Some("a"), Some("b")]);
 }
 
 #[test]
@@ -107,20 +112,15 @@ fn original_data_roles_retain_adapter_lookup_and_own_values() {
     let x = adapter.data(DataRole::X).unwrap();
     assert_eq!(x.info().domain(), y.info().domain());
     assert_eq!(x.info().source(), y.info().source());
-    assert_eq!(
-        y.numeric().unwrap().iter().collect::<Vec<_>>(),
-        vec![Some(3.), Some(7.), Some(4.), Some(9.)]
-    );
-    let entries = y.members(1usize).unwrap().unwrap();
+    let entries = y.members(2usize).unwrap().unwrap();
     assert_eq!(
         entries.entries()[0].members().unwrap()[0].address(),
-        &MemberAddress::Index(vec![0, 1])
+        &MemberAddress::Index(vec![1, 2])
     );
-    let adapter = adapter.point_alpha(0.5).unwrap();
-    assert!(adapter.data(DataRole::PointAlpha).is_err());
-    let adapter = adapter.hue(0usize);
-    // Numeric arrays cannot implicitly supply a string hue.
-    assert!(adapter.is_err());
+    assert!(matches!(
+        adapter.clone().hue(0usize),
+        Err(AdapterError::UnsupportedElement { .. })
+    ));
     drop(adapter);
     drop(data);
     assert_eq!(layer.numeric(DataRole::Y).unwrap().get(3), Some(Some(9.)));

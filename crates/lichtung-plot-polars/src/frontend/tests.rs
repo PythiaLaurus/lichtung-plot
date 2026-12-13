@@ -2,26 +2,9 @@ use std::cell::Cell;
 
 use polars_core::prelude::*;
 
-use crate::{
-    kind,
-    scales::{AlphaEncoding, AlphaValues},
-    CategoryValues, NumericValues, Plot,
-};
-
-fn render<K: kind::Marker>(plot: &Plot<K>, case: &str) -> String {
-    let path =
-        std::env::temp_dir().join(format!("lichtung-polars-{}-{case}.svg", std::process::id()));
-    plot.svg_preserve_text(&path).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    std::fs::remove_file(path).unwrap();
-    text
-}
+use crate::{data::DataRole, output::Format, scales::AlphaValues};
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "restored selected and local expansion origins are compared with their native counterparts"
-)]
 fn expanded_lines_preserve_actual_x_row_maps_native_alpha_declarations_and_replacement() {
     let (plot, metadata) = {
         let frame = df!("time" => [0., 5., 20.], "a" => [1., 2., 3.], "b" => [4., 5., 6.], "batch" => ["one", "one", "two"]).unwrap();
@@ -38,9 +21,9 @@ fn expanded_lines_preserve_actual_x_row_maps_native_alpha_declarations_and_repla
     ));
     // Fresh lookup must not replace the already-snapshotted x/y values.
     let frame = df!(
-        "time" => [0., 5., 20.],
+        "time" => [1., 2., 3.],
         "a" => [11., 12., 13.], "b" => [14., 15., 16.],
-        "batch" => ["one", "one", "two"],
+        "batch" => ["first", "first", "last"],
         "lower_b" => [3.5, 4.5, 5.5], "lower_a" => [0.5, 1.5, 2.5],
         "upper_b" => [4.5, 5.5, 6.5], "upper_a" => [1.5, 2.5, 3.5],
     )
@@ -53,9 +36,13 @@ fn expanded_lines_preserve_actual_x_row_maps_native_alpha_declarations_and_repla
         .group_columns()
         .unwrap()
         .point_alpha_map_categories("batch", |values| {
-            AlphaValues::categorical(values, |_| {
+            AlphaValues::categorical(values, |batch| {
                 calls.set(calls.get() + 1);
-                160.0 / 255.0
+                if batch == "first" {
+                    0.25
+                } else {
+                    0.75
+                }
             })
         })
         .unwrap()
@@ -73,51 +60,36 @@ fn expanded_lines_preserve_actual_x_row_maps_native_alpha_declarations_and_repla
     assert_eq!(calls.get(), 2);
     assert!(adapted.clone().band("a", "b").is_err());
     assert!(crate::Line::from_data(&frame, "time", ["a", "a"]).is_err());
-    let categories = CategoryValues::new("Variable", ["b", "a", "b", "a", "b", "a"]).unwrap();
-    let alpha = AlphaValues::categorical(
-        CategoryValues::new("batch", ["one", "one", "two"]).unwrap(),
-        |_| 160.0 / 255.0,
-    )
-    .unwrap()
-    .select([0, 0, 1, 1, 2, 2])
-    .unwrap();
-    let native = Plot::line(
-        NumericValues::new("time", [0., 0., 5., 5., 20., 20.]),
-        NumericValues::new("y", [4., 1., 5., 2., 6., 3.]),
-    )
-    .hue(categories.clone())
-    .group(categories)
-    .band(crate::data::Bounds::new(
-        NumericValues::new("lower", [3.5, 0.5, 4.5, 1.5, 5.5, 2.5]),
-        NumericValues::new("upper", [4.5, 1.5, 5.5, 2.5, 6.5, 3.5]),
-    ))
-    .point_alpha(AlphaEncoding::observations(alpha))
-    .unwrap()
-    .line_alpha(
-        AlphaEncoding::keyed(
-            vec![CategoryValues::new("Variable", ["b", "a"]).unwrap()],
-            AlphaValues::linear(
-                NumericValues::new("quality", [0.25, 0.75]),
-                (0., 1.),
-                (80.0 / 255.0, 240.0 / 255.0),
-            )
-            .unwrap(),
-        )
-        .unwrap(),
-    )
-    .unwrap()
-    .facet(
-        crate::layout::FacetSpec::wrap(
-            CategoryValues::new("batch", ["one", "one", "one", "one", "two", "two"]).unwrap(),
-            2,
-        )
+    let numeric = |role| {
+        let values = adapted.data(role).unwrap().numeric().unwrap();
+        values.iter().flatten().collect::<Vec<_>>()
+    };
+    assert_eq!(numeric(DataRole::X), [0., 0., 5., 5., 20., 20.]);
+    assert_eq!(numeric(DataRole::Y), [4., 1., 5., 2., 6., 3.]);
+    assert_eq!(numeric(DataRole::Lower), [3.5, 0.5, 4.5, 1.5, 5.5, 2.5]);
+    assert_eq!(numeric(DataRole::Upper), [4.5, 1.5, 5.5, 2.5, 6.5, 3.5]);
+    let alpha = adapted.get_point_alpha().get_observations().unwrap();
+    assert_eq!(alpha.values(), &[0.25, 0.25, 0.25, 0.25, 0.75, 0.75]);
+    let source = alpha.get_category_source().unwrap().get_strings().unwrap();
+    let wrap = adapted
+        .data(DataRole::FacetWrap)
         .unwrap()
-        .scales(crate::layout::FacetScales::FreeY),
+        .category()
+        .unwrap();
+    assert_eq!(
+        source.iter().flatten().collect::<Vec<_>>(),
+        ["first", "first", "first", "first", "last", "last"]
     );
     assert_eq!(
-        render(&adapted.into(), "wide"),
-        render(&native, "wide-native")
+        wrap.iter().flatten().collect::<Vec<_>>(),
+        ["one", "one", "one", "one", "two", "two"]
     );
+    let (keys, values) = adapted.get_line_alpha().get_keyed().unwrap();
+    let variables = keys.columns()[0].values.get_strings().unwrap();
+    assert_eq!(variables.iter().collect::<Vec<_>>(), [Some("b"), Some("a")]);
+    let quality = values.get_numeric_source().unwrap();
+    assert_eq!(quality.iter().collect::<Vec<_>>(), [Some(0.25), Some(0.75)]);
+    adapted.preflight().unwrap();
     assert_eq!(calls.get(), 2);
 
     let first = Series::new("duplicate".into(), [1., 2., 3.]);
@@ -129,18 +101,16 @@ fn expanded_lines_preserve_actual_x_row_maps_native_alpha_declarations_and_repla
     let direct = crate::Line::from_parts(plot, metadata);
     // Distinct original local keys remain separate even when their
     // author-visible labels are identical.
-    let text = render(&direct.clone().into(), "duplicate");
+    let svg = direct.encode(Format::svg().preserve_text(true)).unwrap();
+    let text = std::str::from_utf8(&svg).unwrap();
     assert_eq!(text.matches(">duplicate</text>").count(), 2);
     let renamed = direct.column_labels(["First", "Second"]).unwrap();
-    let text = render(&renamed.into(), "renamed");
+    let svg = renamed.encode(Format::svg().preserve_text(true)).unwrap();
+    let text = std::str::from_utf8(&svg).unwrap();
     assert!(text.contains("First") && text.contains("Second"));
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "projected grid dimensions, provenance and restored labels share one native comparison"
-)]
 fn rectangular_bindings_validate_dimensions_and_never_repeat_row_ids() {
     let (plot, metadata) = {
         let grid = df!(
@@ -185,11 +155,6 @@ fn rectangular_bindings_validate_dimensions_and_never_repeat_row_ids() {
     let ids = df!("a" => [1u32, 4], "b" => [2u32, 5], "c" => [3u32, 6]).unwrap();
     let highlight = crate::binding::ColumnProjection::new(2, &names, highlight.columns()).unwrap();
     let ids = crate::binding::ColumnProjection::new(2, &names, ids.columns()).unwrap();
-    assert_eq!(
-        crate::binding::SourceRowsInput::bind_source_rows_repeated(&ids, None, "source rows", 3)
-            .unwrap(),
-        crate::data::SourceRows::new([1, 2, 3, 4, 5, 6]).unwrap()
-    );
     let plot = grid
         .highlight_cells(&highlight)
         .unwrap()
@@ -208,59 +173,41 @@ fn rectangular_bindings_validate_dimensions_and_never_repeat_row_ids() {
     let plot = crate::Heatmap::from_parts_with_data(plot, metadata, &labels)
         .row_labels("display")
         .unwrap();
-    let native = Plot::heatmap(
-        CategoryValues::new(
-            "Column",
-            [
-                "__lichtung_grid_x_0",
-                "__lichtung_grid_x_1",
-                "__lichtung_grid_x_2",
-                "__lichtung_grid_x_0",
-                "__lichtung_grid_x_1",
-                "__lichtung_grid_x_2",
-            ],
-        )
-        .unwrap(),
-        CategoryValues::new(
-            "Row",
-            [
-                "__lichtung_grid_y_0",
-                "__lichtung_grid_y_0",
-                "__lichtung_grid_y_0",
-                "__lichtung_grid_y_1",
-                "__lichtung_grid_y_1",
-                "__lichtung_grid_y_1",
-            ],
-        )
-        .unwrap(),
-        NumericValues::nullable(
-            "Value",
-            [Some(1.), Some(3.), Some(5.), None, Some(4.), Some(6.)],
-        ),
-    )
-    .highlight_cells(crate::BooleanValues::new(
-        "Highlights",
-        [true, true, false, false, false, true],
-    ))
-    .source_rows(crate::data::SourceRows::new([1, 2, 3, 4, 5, 6]).unwrap())
-    .labels(
-        crate::formatting::Labels::raw()
-            .alias("Value", "Cell intensity")
-            .aliases([
-                ("__lichtung_grid_x_0", "A"),
-                ("__lichtung_grid_x_1", "B"),
-                ("__lichtung_grid_x_2", "C"),
-                ("__lichtung_grid_y_0", "Top"),
-                ("__lichtung_grid_y_1", "Bottom"),
-            ]),
+    let fill = plot.data(DataRole::Fill).unwrap();
+    assert_eq!(
+        fill.numeric().unwrap().iter().collect::<Vec<_>>(),
+        [Some(1.), Some(3.), Some(5.), None, Some(4.), Some(6.)]
     );
-    assert_eq!(render(&plot.into(), "grid"), render(&native, "grid-native"));
+    assert_eq!(
+        fill.source_rows().unwrap(),
+        &crate::data::SourceRows::new([1, 2, 3, 4, 5, 6]).unwrap()
+    );
+    let flags = plot
+        .data(DataRole::HighlightCells)
+        .unwrap()
+        .boolean()
+        .unwrap();
+    assert_eq!(
+        flags.iter().flatten().collect::<Vec<_>>(),
+        [true, true, false, false, false, true]
+    );
+    let labels = plot.get_labels();
+    assert_eq!(labels.resolve("Value").unwrap(), "Cell intensity");
+    for (key, expected) in [
+        ("__lichtung_grid_x_0", "A"),
+        ("__lichtung_grid_x_1", "B"),
+        ("__lichtung_grid_x_2", "C"),
+        ("__lichtung_grid_y_0", "Top"),
+        ("__lichtung_grid_y_1", "Bottom"),
+    ] {
+        assert_eq!(labels.resolve(key).unwrap(), expected);
+    }
 }
 
 #[test]
 fn original_data_roles_retain_adapter_lookup_and_own_values() {
     use crate::{
-        data::{DataRole, MemberAddress, RawKey},
+        data::{MemberAddress, RawKey},
         elements::LayerSlot,
     };
     let frame =

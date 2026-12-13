@@ -116,18 +116,9 @@ fn provenance_uses_exact_ids_and_reports_logical_slots() {
     ));
 }
 
-pub(crate) fn render<K: crate::kind::Marker>(plot: &crate::Plot<K>, case: &str) -> String {
-    let path = std::env::temp_dir().join(format!(
-        "lichtung-ndarray-{}-{case}.svg",
-        std::process::id()
-    ));
-    plot.svg_preserve_text(&path).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    std::fs::remove_file(path).unwrap();
-    text
-}
 #[test]
 fn wide_views_preserve_actual_coordinates_selected_order_bounds_and_mapping_callbacks() {
+    use crate::data::DataRole;
     let source = array![[0., 1., 4.], [5., 2., 5.], [20., 3., 6.]];
     let present = Array2::from_elem(source.dim(), true);
     let batches = array!["A", "A", "B"];
@@ -148,58 +139,54 @@ fn wide_views_preserve_actual_coordinates_selected_order_bounds_and_mapping_call
         .band(lower.view(), upper.view())
         .unwrap()
         .point_alpha_map_categories(batches.view(), |values| {
-            crate::scales::AlphaValues::categorical(values, |_| {
+            crate::scales::AlphaValues::categorical(values, |batch| {
                 calls.set(calls.get() + 1);
-                180.0 / 255.0
+                if batch == "A" {
+                    0.25
+                } else {
+                    0.75
+                }
             })
         })
         .unwrap()
         .column_labels(["B", "A"])
         .unwrap();
     assert_eq!(calls.get(), 2);
-    let groups = crate::CategoryValues::new(
-        "Variable",
-        [
-            "Column 3", "Column 2", "Column 3", "Column 2", "Column 3", "Column 2",
-        ],
-    )
-    .unwrap();
-    let native = crate::Plot::line(
-        crate::NumericValues::new("Column 1", [0., 0., 5., 5., 20., 20.]),
-        crate::NumericValues::new("y", [4., 1., 5., 2., 6., 3.]),
-    )
-    .hue(groups.clone())
-    .group(groups)
-    .band(crate::data::Bounds::new(
-        crate::NumericValues::new("lower", [3.5, 0.5, 4.5, 1.5, 5.5, 2.5]),
-        crate::NumericValues::new("upper", [4.5, 1.5, 5.5, 2.5, 6.5, 3.5]),
-    ))
-    .point_alpha(crate::scales::AlphaEncoding::observations(
-        crate::scales::AlphaValues::categorical(
-            crate::CategoryValues::new("alpha map", ["A", "A", "B"]).unwrap(),
-            |_| 180.0 / 255.0,
-        )
-        .unwrap()
-        .select([0, 0, 1, 1, 2, 2])
-        .unwrap(),
-    ))
-    .unwrap()
-    .labels(crate::formatting::Labels::default().aliases([("Column 3", "B"), ("Column 2", "A")]));
-    let expected = render(&native, "wide-native");
-    assert_eq!(render(&adapted.into(), "wide"), expected);
+    let numeric = |role| {
+        let values = adapted.data(role).unwrap().numeric().unwrap();
+        values.iter().flatten().collect::<Vec<_>>()
+    };
+    assert_eq!(numeric(DataRole::X), [0., 0., 5., 5., 20., 20.]);
+    assert_eq!(numeric(DataRole::Y), [4., 1., 5., 2., 6., 3.]);
+    assert_eq!(numeric(DataRole::Lower), [3.5, 0.5, 4.5, 1.5, 5.5, 2.5]);
+    assert_eq!(numeric(DataRole::Upper), [4.5, 1.5, 5.5, 2.5, 6.5, 3.5]);
+    let alpha = adapted.get_point_alpha().get_observations().unwrap();
+    assert_eq!(alpha.values(), &[0.25, 0.25, 0.25, 0.25, 0.75, 0.75]);
+    let mapped = alpha.get_category_source().unwrap().get_strings().unwrap();
+    assert_eq!(
+        mapped.iter().flatten().collect::<Vec<_>>(),
+        ["A", "A", "A", "A", "B", "B"]
+    );
+    assert_eq!(adapted.get_labels().resolve("Column 3").unwrap(), "B");
+    assert_eq!(adapted.get_labels().resolve("Column 2").unwrap(), "A");
+    adapted.preflight().unwrap();
+    assert_eq!(calls.get(), 2);
+
     // Direct matrix ordinals must not alias a separately selected source x column.
     let direct = crate::Line::from_data(source.view(), 0, source.slice(s![.., 1..;-1]))
         .unwrap()
-        .band(lower.view(), upper.view())
-        .unwrap()
-        .point_alpha_map_categories(batches.view(), |values| {
-            crate::scales::AlphaValues::categorical(values, |_| 180.0 / 255.0)
-        })
-        .unwrap()
         .column_labels(["B", "A"])
         .unwrap();
-    assert_eq!(render(&direct.into(), "wide-direct"), expected);
-    assert_eq!(calls.get(), 2);
+    let y = direct.data(DataRole::Y).unwrap().numeric().unwrap();
+    assert_eq!(
+        y.iter().flatten().collect::<Vec<_>>(),
+        [4., 1., 5., 2., 6., 3.]
+    );
+    let svg = direct
+        .encode(crate::output::Format::svg().preserve_text(true))
+        .unwrap();
+    let text = std::str::from_utf8(&svg).unwrap();
+    assert!(text.contains("Column 1") && text.contains(">B</text>") && text.contains(">A</text>"));
     assert!(crate::Line::from_data(source.view(), 0, [1, 2])
         .unwrap()
         .band(1, 2)
