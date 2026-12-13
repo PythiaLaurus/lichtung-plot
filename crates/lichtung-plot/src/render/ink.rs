@@ -267,10 +267,80 @@ fn points(node: Node<'_, '_>, frame: Frame) -> Option<Vec<Point>> {
     Some(points)
 }
 
-fn linear_path_stroke(path: &BezPath, pen: &Pen, frame: Frame) -> Result<InkExtent> {
+/// Measure the *painted* subpaths in a frozen open stroke. Intersecting
+/// the bounding box of all fragments with the clip would fill in a gap.
+/// Stream dash runs with the same phase convention as picking.
+pub(crate) fn open_stroke(
+    path: &BezPath,
+    stroke: &super::vector::CanonicalSvgStroke,
+    clip: Option<Rect>,
+) -> Result<InkExtent> {
+    use crate::style::{LineCap, LineJoin};
+    if stroke.cap != LineCap::Butt
+        || stroke.gap_paint.is_some()
+        || !path
+            .elements()
+            .iter()
+            .all(|e| matches!(e, PathEl::MoveTo(_) | PathEl::LineTo(_)))
+    {
+        return Ok(InkExtent::Unknown);
+    }
+    let pen = Pen {
+        radius: stroke.width * 0.5,
+        cap: Cap::Butt,
+        join: match stroke.join {
+            LineJoin::Round => Join::Round,
+            LineJoin::Bevel => Join::Bevel,
+            LineJoin::Miter => Join::Miter(stroke.miter_limit),
+        },
+        dash: Vec::new(),
+    };
+    let clip = if let Some(c) = clip {
+        c
+    } else {
+        use kurbo::Shape;
+        let b = path.bounding_box();
+        let pad = pen.radius * stroke.miter_limit.max(1.);
+        Rect::new(
+            b.x0 - pad,
+            b.y0 - pad,
+            b.width() + 2. * pad,
+            b.height() + 2. * pad,
+        )?
+    };
+    let frame = Frame {
+        transform: Affine::IDENTITY,
+        clip,
+        viewport: (clip.width(), clip.height()),
+    };
+    let dashes = stroke
+        .dasharray
+        .as_deref()
+        .map(super::vector::parse_svg_dasharray)
+        .unwrap_or_default();
+    if dashes.is_empty() {
+        linear_path_stroke(path.iter(), &pen, frame)
+    } else {
+        // Do not expand arbitrarily many subpixel dashes for an extent.
+        // An unresolved extent falls back to the conservative stroke box.
+        let mut runs = kurbo::dash(path.iter(), stroke.dashoffset, &dashes);
+        let extent = linear_path_stroke(runs.by_ref().take(1_000_000), &pen, frame)?;
+        Ok(if runs.next().is_none() {
+            extent
+        } else {
+            InkExtent::Unknown
+        })
+    }
+}
+
+fn linear_path_stroke(
+    path: impl Iterator<Item = PathEl>,
+    pen: &Pen,
+    frame: Frame,
+) -> Result<InkExtent> {
     let mut points = Vec::new();
     let mut ink = InkExtent::Empty;
-    for element in path.elements() {
+    for element in path {
         match element {
             PathEl::MoveTo(point) => {
                 ink = ink.union(geometry::linear_stroke(
@@ -281,9 +351,9 @@ fn linear_path_stroke(path: &BezPath, pen: &Pen, frame: Frame) -> Result<InkExte
                     frame.clip,
                 )?);
                 points.clear();
-                points.push(*point);
+                points.push(point);
             }
-            PathEl::LineTo(point) => points.push(*point),
+            PathEl::LineTo(point) => points.push(point),
             PathEl::ClosePath => {
                 ink = ink.union(geometry::linear_stroke(
                     &points,
@@ -859,7 +929,7 @@ impl<'a, 'input> Drawing<'a, 'input> {
             }
         }
         if let Some(pen) = pen {
-            ink.add(linear_path_stroke(path, pen, frame)?, frame.clip);
+            ink.add(linear_path_stroke(path.iter(), pen, frame)?, frame.clip);
         }
         Ok(ink.finish())
     }

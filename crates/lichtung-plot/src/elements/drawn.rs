@@ -1272,6 +1272,25 @@ pub(crate) fn compute_clipped_ink_bounds(
                 let Some(path) = Path2D::from_svg_d(&vp.svg_d, vp.fill_rule) else {
                     continue;
                 };
+                if let Some(stroke) = vp.stroke.as_ref().filter(|_| !has_fill) {
+                    let Some(clip) = current_clip(&clip_stack) else {
+                        continue;
+                    };
+                    match crate::render::ink::open_stroke(&path.to_kurbo(), stroke, clip) {
+                        Ok(crate::layout::InkExtent::Empty) => continue,
+                        Ok(crate::layout::InkExtent::Bounds(b)) => {
+                            include_box(
+                                b.left(),
+                                b.top(),
+                                b.left() + b.width(),
+                                b.top() + b.height(),
+                                &clip_stack,
+                            );
+                            continue;
+                        }
+                        _ => (),
+                    }
+                }
                 let Some((x0, y0, x1, y1)) = path.bounds() else {
                     continue;
                 };
