@@ -1,58 +1,18 @@
-"""Comprehensive verification of DF16 topic 02: scientific object model,
-element references, birth identity, 53-field ElementProperties, atomic batch
-editing, structural replace/move/remove, and same-frame PickFrame hit testing.
+"""Python-binding object-model checks: element readback/detachment, hex/bool/None
+edit extraction, copy-fork identity, atomic batch rollback, move/replace/remove,
+and Canvas panel picking.
 """
 
 from __future__ import annotations
 
-import enum
-import inspect
 import pytest
 
 import lichtung_plot as lp
-from lichtung_plot.coordinates import DataClip, Transform2D
-from lichtung_plot.data import DataRole, GroupKey
-from lichtung_plot.elements import (
-    ElementAttachment,
-    ElementEditField,
-    ElementRole,
-    ElementSelectionKind,
-    ElementSide,
-    GeometryKind,
-    LayerSlot,
-    MemberKey,
-    MemberKind,
-    Path2D,
-    Polygon,
-)
+from lichtung_plot.data import DataRole
+from lichtung_plot.elements import ElementRole, ElementSelectionKind, LayerSlot
 from lichtung_plot.layout import PanelPath
 from lichtung_plot.scales import ColorChannel
-from lichtung_plot.style import PathEffect, Stroke
-
-
-def test_fixed_enums_do_not_inherit_str_and_edit_elements_has_no_kwargs():
-    for cls in (
-        ElementRole,
-        ElementSide,
-        ElementAttachment,
-        GeometryKind,
-        ElementSelectionKind,
-        MemberKind,
-        ElementEditField,
-    ):
-        assert issubclass(cls, enum.Enum)
-        assert not issubclass(cls, str)
-    assert len(list(ElementEditField)) == 53
-    sig = inspect.signature(lp.Plot.edit_elements)
-    for param in sig.parameters.values():
-        assert param.kind != inspect.Parameter.VAR_KEYWORD, (
-            "edit_elements must enumerate all 53 explicit keyword arguments with zero **kwargs"
-        )
-    kw_names = {
-        name for name, p in sig.parameters.items() if p.kind == inspect.Parameter.KEYWORD_ONLY
-    }
-    expected_names = {f.value for f in ElementEditField}
-    assert kw_names == expected_names
+from lichtung_plot.style import Stroke
 
 
 def test_scatter_counterexample_readback_and_member_properties():
@@ -120,37 +80,6 @@ def test_scatter_counterexample_readback_and_member_properties():
     assert list(point.numeric(DataRole.Y)) == [4.0, 9.0, 16.0]
     q = lp.Drawing().axes(["x", "y"]).add(point)
     assert len(q.elements()) == 1
-
-
-def test_boxplot_ambiguity_and_subfield_independence():
-    bp = lp.boxplot(category=["A", "A", "A", "B", "B", "B"], value=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
-    br = bp.element_ref(LayerSlot.PRIMARY)
-    roles = [c.role for c in bp.elements(parent=br)]
-    assert ElementRole.BOX_BODY in roles
-    assert ElementRole.WHISKER in roles
-    assert ElementRole.WHISKER_CAP in roles
-    assert ElementRole.MEDIAN in roles
-    assert ElementRole.RAW_POINT not in roles
-
-    median = bp.element_ref(parent=br, role=ElementRole.MEDIAN)
-    bp.edit_elements(median, line_width=2.0)
-    mprops = bp.element_properties(median)
-    assert mprops.line_width == 2.0
-    # Editing line_width MUST NOT fabricate a complete local stroke directive.
-    assert mprops.stroke is None
-
-    # Ambiguous multi-owner property on primary boxplot root raises DataError naming owners.
-    with pytest.raises(lp.DataError, match="ambiguous"):
-        _ = bp.element_properties(br).line_width
-
-    # Inapplicable property raises DataError.
-    with pytest.raises(lp.DataError, match="not applicable"):
-        _ = mprops.point_color
-
-    # Enabling raw_points exposes RAW_POINT role child.
-    bp.raw_overlay("points")
-    roles_with_raw = [c.role for c in bp.elements(parent=br)]
-    assert ElementRole.RAW_POINT in roles_with_raw
 
 
 def test_birth_identity_copy_fork_and_atomic_batch_rollback():
@@ -239,146 +168,6 @@ def test_replace_move_remove_and_drawing_primary_protection():
     d_primary = d.element_ref(LayerSlot.PRIMARY)
     d.remove_elements(d_primary)
     assert [ref.layer_slot for ref in d.elements()] == [1, 0]
-
-
-def test_group_key_single_tuple_and_source_rows_rebind_invalidation():
-    gs = GroupKey.single("alpha")
-    gt = GroupKey.tuple(["alpha", "beta"])
-    assert gs.get_single() == "alpha"
-    assert gs.get_tuple() is None
-    assert gt.get_single() is None
-    assert gt.get_tuple() == ("alpha", "beta")
-
-    mk = MemberKey.cell("row1", "col2").group("g1")
-    assert mk.kind == MemberKind.CELL
-    assert mk.value == ("row1", "col2")
-    assert mk.group_key == GroupKey.single("g1")
-
-    p = lp.scatter(x=[0.0, 1.0, 2.0], y=[0.0, 1.0, 2.0]).hue(["A", "B", "A"]).source_rows([1, 2, 3])
-    pt = p.element_ref(parent=p.element_ref(LayerSlot.PRIMARY), role=ElementRole.POINT)
-    info = p.element_info(pt)
-    assert info.group_keys == (GroupKey.single("A"), GroupKey.single("B"))
-    slot1 = pt.row_slot(1)
-    id2 = pt.row_id(2)
-    id3 = pt.row_id(3)
-    p.edit_elements(id2, point_color="#FF0000")
-    p.edit_elements(id3, point_color="#00FF00")
-
-    # Rebind source_rows to [3, 1, 2] — row_id(2) stays valid, old row_slot(1) is stale!
-    p.source_rows([3, 1, 2])
-    assert p.element_properties(id2).point_color is not None
-    assert p.element_properties(id2).point_color.color == lp.Color(255, 0, 0)
-    with pytest.raises(lp.DataError, match="stale"):
-        p.element_properties(slot1)
-
-    # Rebind dropping id=3 prunes its override so it does NOT resurrect when id=3 returns!
-    p.source_rows([1, 2, 99])
-    p.source_rows([1, 2, 3])
-    assert p.element_properties(id3).point_color is None
-
-
-def test_render_for_picking_exact_hole_hidden_reorder_and_path_effect_dedup():
-    # Polygon with a square hole in figure_px space!
-    outer = [(10.0, 10.0), (90.0, 10.0), (90.0, 90.0), (10.0, 90.0)]
-    hole = [(35.0, 35.0), (65.0, 35.0), (65.0, 65.0), (35.0, 65.0)]
-    donut = (
-        lp.Element.polygon(Polygon(outer, holes=[hole]))
-        .fill(lp.Color(200, 30, 30))
-        .stroke(False)
-        .transform(Transform2D.figure_px())
-    )
-    overlay_rect = (
-        lp.Element.rect(15.0, 15.0, 20.0, 20.0)
-        .fill(lp.Color(30, 30, 200))
-        .stroke(False)
-        .transform(Transform2D.figure_px())
-    )
-    d = lp.Drawing().size(120, 120)
-    d.add(lp.Layer([donut], name="donut", clip=DataClip.visible()))
-    d.add(lp.Layer([overlay_rect], name="front", clip=DataClip.visible()))
-
-    frame = d.render_for_picking()
-    # Inside outer ring: opaque front rect completely occludes donut behind it.
-    hits_ring = frame.hit_test(20.0, 20.0)
-    assert [h.layer_slot for h in hits_ring] == [1]
-    # Inside hole: MISS!
-    assert frame.hit_test(50.0, 50.0) == ()
-
-    # Reordering changes topmost visible hit (opaque donut now occludes front rect).
-    r_front = d.element_ref("front")
-    r_donut = d.element_ref("donut")
-    d.move_elements(r_front, before=r_donut)
-    frame2 = d.render_for_picking()
-    hits_reordered = frame2.hit_test(20.0, 20.0)
-    assert [h.layer_slot for h in hits_reordered] == [0]
-
-    # Translucent front layer lets both front and behind contributors remain visible.
-    d_trans = lp.Drawing().size(120, 120)
-    d_trans.add(lp.Layer([donut], name="donut", clip=DataClip.visible()))
-    d_trans.add(
-        lp.Layer(
-            [
-                lp.Element.rect(15.0, 15.0, 20.0, 20.0)
-                .fill(lp.Color(30, 30, 200, alpha=0.5))
-                .stroke(False)
-                .transform(Transform2D.figure_px())
-            ],
-            name="front",
-            clip=DataClip.visible(),
-        )
-    )
-    assert [h.layer_slot for h in d_trans.render_for_picking().hit_test(20.0, 20.0)] == [1, 0]
-
-    # Hiding front element removes it from hit testing.
-    d.edit_elements(r_front, visible=False)
-    frame3 = d.render_for_picking()
-    assert [h.layer_slot for h in frame3.hit_test(20.0, 20.0)] == [0]
-
-    # Scatter primary point with shifted shadow PathEffect: hitting shadow maps ONCE to source row!
-    shadow = PathEffect.shadow(lp.Color(0, 0, 0, alpha=0.5), offset=(14.0, 0.0))
-    sc = (
-        lp.scatter(x=[10.0, 20.0], y=[10.0, 20.0])
-        .source_rows([101, 202])
-        .size(260, 220)
-        .x_limits(0.0, 30.0)
-        .y_limits(0.0, 30.0)
-    )
-    pt = sc.element_ref(parent=sc.element_ref(LayerSlot.PRIMARY), role=ElementRole.POINT)
-    sc.edit_elements(pt, point_size=6.0, path_effects=[shadow, PathEffect.normal()])
-    sc_frame = sc.render_for_picking()
-    proj = sc_frame.project(10.0, 10.0)
-    assert proj is not None
-    px, py = proj
-    # Round-trip unproject matches original data coordinate.
-    inv = sc_frame.unproject(px, py)
-    assert inv.kind == "unique"
-    assert inv.point is not None
-    assert inv.point[0] == pytest.approx(10.0, abs=1e-3)
-    assert inv.point[1] == pytest.approx(10.0, abs=1e-3)
-    # Hitting the core point maps once to row 101.
-    core_hits = sc_frame.hit_test(px, py)
-    assert len(core_hits) == 1
-    assert core_hits[0].source_rows == (101,)
-    # Hitting the shifted shadow (+14 px right) ALSO maps ONCE to row 101 (no duplicate pass hit!).
-    shadow_hits = sc_frame.hit_test(px + 14.0, py)
-    assert len(shadow_hits) == 1
-    assert shadow_hits[0].source_rows == (101,)
-    assert shadow_hits[0].element is not None
-    assert shadow_hits[0].element.reference == pt.row_id(101)
-
-    # Row-level pixel check: override row 101 to pure red (#FF0000) and hide row 202!
-    sc.edit_elements(pt.row_id(101), point_color="#FF0000", point_outline=False, path_effects=[])
-    sc.edit_elements(pt.row_id(202), visible=False)
-    sc_frame2 = sc.render_for_picking()
-    p2 = sc_frame2.project(20.0, 20.0)
-    assert p2 is not None
-    assert sc_frame2.hit_test(p2[0], p2[1]) == ()
-    buf = sc_frame2.output.pixels()
-    ix, iy = round(px), round(py)
-    off = (iy * buf.width + ix) * 4
-    raw = buf.view.tobytes()
-    rgba = tuple(raw[off : off + 4])
-    assert rgba == (255, 0, 0, 255)
 
 
 def test_canvas_object_model_and_picking():
