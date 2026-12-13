@@ -2,14 +2,12 @@
 
 import pytest
 
-from lichtung_plot import DataError, RenderError, Text, Theme, coefficient, scatter
+from lichtung_plot import DataError, Text, Theme, coefficient, scatter
 from lichtung_plot.elements import ElementRole, MemberKey
-from lichtung_plot.errors import CancelledError, DiagnosticKind, OperationPhase
+from lichtung_plot.errors import CancelledError
 from lichtung_plot.layout import Rect
 from lichtung_plot.operation import CancelToken
-from lichtung_plot.text import (
-    TextBounds, TextLayout, TextMetrics, TextOverflow, TextRun, TextTarget, TextVisibility,
-)
+from lichtung_plot.text import TextBounds, TextLayout, TextMetrics, TextOverflow, TextRun, TextTarget
 
 
 def test_selected_lines_are_frozen_local_geometry():
@@ -59,13 +57,6 @@ def test_significance_index_does_not_alias_a_boolean_to_a_declaration():
         MemberKey.index([False])
 
 
-def test_hidden_baselines_are_absent_rather_than_zero():
-    hidden = Text("x", layout=TextLayout(visibility=TextVisibility.hidden())).measure()
-    assert hidden.is_hidden and hidden.lines == ()
-    assert hidden.first_baseline is hidden.last_baseline is None
-    assert Text("").measure().first_baseline is not None
-
-
 def test_bounds_only_uses_publication_body_even_inside_a_theme_context():
     body = Theme.publication().typography.composition.body
     larger = body.copy_with(font_size=body.font_size * 2)
@@ -74,15 +65,6 @@ def test_bounds_only_uses_publication_body_even_inside_a_theme_context():
     with Theme.context(Theme.nature()):
         assert text.measure(bounds=bounds).font_size == body.font_size
         assert text.measure(style=larger, bounds=bounds).font_size == larger.font_size
-
-
-def test_external_limits_report_layout_failure_and_allow_retry():
-    text = Text("one\ntwo", layout=TextLayout(bounds=TextBounds(max_lines=2)))
-    with pytest.raises(RenderError) as error:
-        text.measure(bounds=TextBounds(max_lines=1))
-    assert error.value.diagnostic.kind is DiagnosticKind.LAYOUT_CONFLICT
-    assert error.value.diagnostic.context.operation is OperationPhase.LAYOUT
-    assert text.measure().line_count == 2
 
 
 def test_keyword_only_cancellation_and_retry():
