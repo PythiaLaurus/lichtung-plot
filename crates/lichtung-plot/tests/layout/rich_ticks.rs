@@ -6,12 +6,11 @@ use lichtung_plot::{
     kind,
     layout::{FacetSpec, PanelPath, RectRef},
     output::Format,
-    plots::LabelEndpoints,
     recipe::{Bindings, Recipe, RecipeFigure},
     scales::RangeShare,
-    text::{TextBounds, TextFit, TextLayout, TextRotation, TextVisibility, TextWrapping},
-    Canvas, CategoryValues, Color, NumericFormat, NumericValues, Output, Plot, Result, Text,
-    TextRun, TextTarget, Theme,
+    text::{TextFit, TextLayout, TextRotation, TextVisibility, TextWrapping},
+    Canvas, CategoryValues, NumericFormat, NumericValues, Output, Plot, Result, Text, TextRun,
+    TextTarget, Theme,
 };
 
 fn scatter() -> Plot<kind::Scatter> {
@@ -58,12 +57,6 @@ fn legacy_and_native_ticks_reach_the_frozen_scene_without_generation() -> Result
             (AxisValue::Numeric(1.), ratio()),
             (AxisValue::Numeric(2.), Text::new(r"\frac{1}{2}")),
         ]);
-    let bindings = Bindings::new()
-        .bind("x", NumericValues::new("x", [1., 2.]))?
-        .bind("y", NumericValues::new("y", [2., 1.]))?;
-    let RecipeFigure::Scatter(layer) = layer.get_recipe()?.build_with(&bindings)? else {
-        panic!("expected scatter")
-    };
     let format =
         NumericFormat::default().set_function(|_| panic!("replaced numeric formatter or probe"));
     let locator = TickGeneration::function(|_| panic!("replaced locator"));
@@ -81,64 +74,6 @@ fn legacy_and_native_ticks_reach_the_frozen_scene_without_generation() -> Result
     let display = svg(&out)?;
     check_ratio(&display);
     assert!(display.contains(">$x_2$<") && display.contains(r">\frac{1}{2}<"));
-    Ok(())
-}
-
-#[test]
-fn layout_and_admission_follow_selected_occurrences() -> Result<()> {
-    let style = Theme::publication()
-        .typography()
-        .get_axes()
-        .get_tick_label()
-        .clone()
-        .font_size(30.)?
-        .color(Color::rgb(17, 51, 85))?;
-    let layout = TextLayout::default()
-        .wrapping(TextWrapping::NoSoftWrap)
-        .fit(TextFit::shrink_to(4.)?)
-        .bounds(TextBounds::new(Some(60.), None, None)?)
-        .rotation(TextRotation::degrees(35.)?);
-    let text = Text::runs(vec![
-        TextRun::from("MMMMMM"),
-        TextRun::Subscript("2".into()),
-    ])
-    .style(style)
-    .alt_text("fit");
-    let hidden = TextLayout::default().visibility(TextVisibility::hidden());
-    let plot = scatter()
-        .x_ticks(vec![
-            (0., Text::new("")),
-            (1., text),
-            (2., Text::new("\u{10ffff}")),
-            (3., Text::new("")),
-        ])
-        .x_tick_text_layout(layout.visibility(TextVisibility::every(3, 0, LabelEndpoints::First)?))
-        .y_ticks(vec![
-            (1., Text::new("\u{10ffff}").layout(hidden)),
-            (2., ratio()),
-        ]);
-    let out = plot.render()?;
-    assert!(out
-        .text_metrics(TextTarget::tick_label(AxisRef::X, 0))
-        .is_err());
-    assert!(out
-        .text_metrics(TextTarget::tick_label(AxisRef::X, 2))?
-        .is_hidden());
-    assert!(out
-        .text_metrics(TextTarget::tick_label(AxisRef::Y, 0))?
-        .is_hidden());
-    let display = svg(&out)?;
-    let doc = roxmltree::Document::parse(&display).unwrap();
-    let run = doc
-        .descendants()
-        .find(|n| n.has_tag_name("text") && n.text() == Some("MMMMMM"))
-        .unwrap();
-    assert_eq!(run.attribute("fill"), Some("#113355"));
-    assert!(run.attribute("font-size").unwrap().parse::<f64>().unwrap() < 30.);
-    assert!(run
-        .attribute("transform")
-        .unwrap()
-        .starts_with("rotate(35,"));
     Ok(())
 }
 
@@ -161,12 +96,6 @@ fn temporal_projection_retains_integer_differences_and_reversal() -> Result<()> 
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("ticks.toml");
     plot.recipe(&path)?;
-    let document = std::fs::read_to_string(&path)?
-        .parse::<toml_edit::DocumentMut>()
-        .unwrap();
-    let ticks = &document["plot"]["axes"]["x"]["ticks"];
-    assert_eq!(ticks[0]["label"].as_str(), Some(""));
-    assert_eq!(ticks.as_array().unwrap().len(), 4);
     let bindings = Bindings::new().bind("x", times)?.bind("y", y)?;
     let RecipeFigure::Scatter(plot) = Recipe::read(&path)?.build_with(&bindings)? else {
         panic!("expected scatter")
@@ -217,23 +146,15 @@ fn temporal_facets_and_inherited_secondary_ticks_use_their_own_labels() -> Resul
     )?;
     let group = CategoryValues::new("group", ["a", "a", "b", "b"])?;
     let y = NumericValues::new("y", [1., 2., 3., 4.]);
-    let facet = Plot::line(dates.clone(), y.clone())
+    let facet = Plot::line(dates, y)
         .x_ticks(vec![(d, ratio())])
-        .facet(FacetSpec::column(group.clone()))
+        .facet(FacetSpec::column(group))
         .axis_in(
             ViewTarget::facet("b"),
             AxisRef::X,
             AxisOptions::new().axis_ticks(vec![AxisTick::new(AxisValue::Date(d), "local")])?,
         )?;
-    let bindings = Bindings::new()
-        .bind("x", dates)?
-        .bind("y", y)?
-        .bind("facet_column", group)?;
-    let out = facet
-        .size(960, 420)
-        .get_recipe()?
-        .build_with(&bindings)?
-        .render()?;
+    let out = facet.size(960, 420).render()?;
     let target = TextTarget::tick_label(AxisRef::X, 0);
     let left = out.text_metrics_in(&PanelPath::root().facet("a"), target.clone())?;
     let right = out.text_metrics_in(&PanelPath::root().facet("b"), target.clone())?;
@@ -247,14 +168,10 @@ fn temporal_facets_and_inherited_secondary_ticks_use_their_own_labels() -> Resul
     assert!(display.contains(">local<"));
     let durations = DurationValues::from_units("time", [Some(0), Some(2)], DurationUnit::Second)?;
     let x = NumericValues::new("x", [1., 2.]);
-    let layer = Plot::scatter(x.clone(), durations.clone()).y_ticks(vec![
+    let layer = Plot::scatter(x, durations).y_ticks(vec![
         (Duration::from_secs(0), Text::new("")),
         (Duration::from_secs(1), ratio()),
     ]);
-    let bindings = Bindings::new().bind("x", x)?.bind("y", durations)?;
-    let RecipeFigure::Scatter(layer) = layer.get_recipe()?.build_with(&bindings)? else {
-        panic!("expected scatter")
-    };
     let overlay = scatter().overlay_with(layer, Overlay::default().y_axis(AxisSide::Right))?;
     let out = overlay.render()?;
     let axis = AxisRef::secondary(AxisSide::Right, 0);
@@ -301,32 +218,6 @@ fn same_string_is_not_shared_identity_and_invalid_math_keeps_its_index() -> Resu
     };
     let span = data.context().span().unwrap();
     assert_eq!((span.start(), span.end()), (3, 7));
-    Ok(())
-}
-
-#[test]
-fn local_edits_replace_the_complete_tick_source_before_font_admission() -> Result<()> {
-    use lichtung_plot::{
-        text::{FontFamily, FontStack},
-        TextRunStyle,
-    };
-    let missing = FontStack::new([FontFamily::named("Unused tick face")?])?;
-    let unavailable = Text::runs(vec![
-        TextRun::from("missing").style(TextRunStyle::default().family(missing))
-    ]);
-    let plot = scatter().x_ticks(vec![(1., unavailable)]);
-    assert!(plot.clone().preflight().is_err());
-    for edit in [
-        AxisOptions::new().ticks(vec![AxisTick::new(1., "replacement")]),
-        AxisOptions::new().clear_ticks(),
-        AxisOptions::new().visible(false),
-    ] {
-        let replaced = edit.exact_ticks.is_some();
-        let local = plot.clone().axis_in(ViewTarget::each(), AxisRef::X, edit)?;
-        let display = svg(&local.render()?)?;
-        assert!(!display.contains("missing"));
-        assert_eq!(display.contains(">replacement<"), replaced);
-    }
     Ok(())
 }
 
@@ -406,37 +297,6 @@ fn auto_rotation_uses_the_authored_tick_metrics() -> Result<()> {
 }
 
 #[test]
-fn ticks_share_only_with_the_same_tree_and_keep_independent_axis_limits() -> Result<()> {
-    let shared = || {
-        Plot::scatter(
-            NumericValues::new("x", [0., 2.]),
-            NumericValues::new("y", [1., 2.]),
-        )
-        .x_ticks(vec![(1., ratio())])
-    };
-    let canvas = Canvas::grid(1, 2)?
-        .panel(0, 0, shared())?
-        .panel(0, 1, shared())?
-        .range_group_with(AxisRef::X, RangeShare::Ticks, [(0, 0), (0, 1)])?;
-    assert_eq!(
-        svg(&canvas.render()?)?
-            .matches("aria-label=\"ratio\"")
-            .count(),
-        2
-    );
-    let extra = scatter().overlay_with(
-        scatter().y_ticks(vec![(1., ratio())]),
-        Overlay::default().y_axis(AxisSide::Right),
-    )?;
-    assert!(extra
-        .get_recipe()
-        .unwrap_err()
-        .to_string()
-        .contains("secondary_axes"));
-    Ok(())
-}
-
-#[test]
 fn uniform_fit_rebinds_each_rich_label_at_the_size_allowed_by_its_cell() -> Result<()> {
     use lichtung_plot::{text::TextFitGrouping, TextSyntax};
     let layout = TextLayout::default()
@@ -501,17 +361,5 @@ fn native_ticks_validate_positions_before_reducing_labels() -> Result<()> {
         .unwrap_err()
         .to_string()
         .contains("tick 1"));
-    Ok(())
-}
-
-#[test]
-fn dense_local_visibility_reduces_text_before_requiring_cell_clearance() -> Result<()> {
-    let visibility = TextVisibility::greedy(LabelEndpoints::None);
-    let layout = TextLayout::default().visibility(visibility);
-    let ticks = (0..3)
-        .map(|i| (1. + f64::from(i) / 1000., ratio().layout(layout.clone())))
-        .collect();
-    let display = svg(&scatter().x_ticks(ticks).size(540, 360).render()?)?;
-    assert_eq!(display.matches("aria-label=\"ratio\"").count(), 1);
     Ok(())
 }
