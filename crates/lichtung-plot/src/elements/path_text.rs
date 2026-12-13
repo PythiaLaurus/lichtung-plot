@@ -163,7 +163,7 @@ impl PathText {
     /// clears exactly the advance. The default leaves the stroke intact.
     ///
     /// For native ink, reference a path, polyline, segment, arc or curve
-    /// with a solid-color stroke. Keep original caps, joins and miter
+    /// with a stroke. Keep original caps, joins and miter
     /// limit, with flat ends at cuts. Translucent dashes apply stroke
     /// alpha once across all contours. With round or square dash caps,
     /// a partially cut contour must use only straight drawing commands
@@ -178,10 +178,19 @@ impl PathText {
     /// keeps its own dash phase. Ends touching a cut are flat. Markers, bands
     /// and observation labels keep their own ink.
     ///
-    /// Both native and scientific dashes support a solid-color
-    /// [gap paint](crate::style::LinePattern::gap_paint). Paint the original
-    /// spaces with flat caps before the main dashes. Each color keeps its
-    /// own alpha and both omit the same label interval.
+    /// Native and scientific strokes and [dash gap paints](crate::style::LinePattern::gap_paint)
+    /// support solid colors, linear and radial gradients, hatches and tiles.
+    /// Paint the original spaces with flat caps before the main dashes.
+    /// Both passes omit the same label interval and keep their own opacity.
+    /// For scientific lines use a vector stroke or pattern edit for a spatial
+    /// gap paint; a simple theme connector does not draw that pass.
+    ///
+    /// Object gradients use the tight box of the original unstroked path,
+    /// before clipping. A flat box contributes no gradient ink. A single
+    /// stop on a flat box is rejected because raster and picking disagree.
+    /// Coordinate gradients and patterns retain their resolved positions.
+    /// If curved dashes require several drawing operations for one paint,
+    /// that paint must be a solid color or a gradient with constant alpha.
     ///
     /// For scientific lines, [`Element::line_xy`] and bound [`Element::line`], select a
     /// single route or use [`Self::repeat_groups`] to reserve each keyed

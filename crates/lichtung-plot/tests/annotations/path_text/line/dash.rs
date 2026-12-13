@@ -255,6 +255,12 @@ fn check_gap_only(
     x: f64,
     y: f64,
 ) -> Result<()> {
+    // The unwrapped theme connector has no spatial gap pass to preserve.
+    let hatch = lichtung_plot::style::Paint::hatch(0., 8., 2., Color::rgb(0, 0, 0))?;
+    let theme = dot_theme(LinePattern::Dashed.gap_paint(hatch))?;
+    assert!(plot.clone().theme(theme).render().is_err_and(|e| e
+        .to_string()
+        .contains("absent from the uncut simple connector")));
     // Transparent main dots leave only the theme pattern's spaces.
     // The installed member and layer must capture the same cut.
     let pattern = LinePattern::dashes([0., 16.], 4.)?.gap_paint(Color::rgb(40, 100, 200));
@@ -300,4 +306,121 @@ fn replay_covers(replay: &lichtung_plot::Output, x: f64, y: f64) -> Result<bool>
                 .unwrap()
                 .contains((x, y).into())
         }))
+}
+
+#[test]
+fn spatial_pens_use_each_unclipped_scientific_operation_before_the_bend_is_cut() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{DataClip, Transform2D},
+        elements::Path2D,
+    };
+    let route = |y| {
+        Plot::line_path(numbers("x", [0., 0., 1.]), numbers("y", [y + 0.3, y, y]))
+            .show_markers(false)
+    };
+    let mut plot = route(0.65)
+        .overlay(route(0.2))?
+        .size(640, 360)
+        .x_limits(0., 1.)
+        .y_limits(0., 1.);
+    let area = plot
+        .render()?
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let mut roads = Vec::new();
+    for (slot, y) in [(LayerSlot::Primary, 0.65), (LayerSlot::Added(0), 0.2)] {
+        let root = plot.element_ref(slot)?;
+        let road = plot.element_ref(line(&root))?;
+        let clip = DataClip::path(Path2D::rect(
+            area.left() + 10.,
+            0.,
+            area.width() - 40.,
+            360.,
+        )?)?
+        .transform(Transform2D::figure_px())?;
+        plot = plot.edit_elements(
+            [road.clone()],
+            [
+                ElementEdit::stroke(spatial_pen()?),
+                ElementEdit::clip(clip),
+                ElementEdit::opacity(0.75)?,
+            ],
+        )?;
+        roads.push((road, area.top() + (1. - y) * area.height()));
+    }
+    let original = plot.render_for_picking()?;
+    let bend = area.height() * 0.3;
+    for (road, _) in &roads {
+        plot = plot.add(Element::pathtext(road, " ").at(bend)?.gap(bend + 3.)?)?;
+    }
+    let frame = plot.render_for_picking()?;
+    let pixels = |out: &lichtung_plot::Output| -> Result<_> {
+        Ok(resvg::tiny_skia::Pixmap::decode_png(
+            &out.encode(Format::png().sizing(PngSizing::Width(640)))?,
+        )
+        .unwrap())
+    };
+    let before = pixels(original.output())?;
+    let after = pixels(frame.output())?;
+    for (road, y) in roads {
+        let replay = Plot::drawing()
+            .size(640, 360)
+            .add(frame.output().drawn_element(&road)?)?
+            .render()?;
+        let image = pixels(&replay)?;
+        let row = (0..360).find(|&i| f64::from(i) >= y).unwrap();
+        for col in 0..640 {
+            let x = f64::from(col) + 0.5;
+            let dx = x - area.left();
+            if !(15. ..area.width() - 2.).contains(&dx) || (dx - bend).abs() < 12. {
+                continue;
+            }
+            let phase = (dx + bend + 3.).rem_euclid(32.);
+            if !(9. ..10.).contains(&phase) && !(25. ..26.).contains(&phase) {
+                continue;
+            }
+            let has = |f: &PickFrame| -> Result<_> {
+                Ok(f.hit_test((x, y))?
+                    .iter()
+                    .any(|h| h.element().and_then(|e| e.reference()) == Some(&road)))
+            };
+            let visible = dx < area.width() - 30. && (phase > 20. || dx > area.width() * 0.375);
+            assert_eq!(has(&original)?, visible, "uncut x={x}");
+            let cut = dx < bend;
+            assert_eq!(has(&frame)?, visible && !cut, "x={x}");
+            if !cut {
+                assert_eq!(before.pixel(col, row), after.pixel(col, row), "x={x}");
+            }
+            if !visible || cut {
+                assert_eq!(image.pixel(col, row), image.pixel(0, 0), "frozen x={x}");
+            } else if dx > area.width() * 0.5 || phase > 20. {
+                assert_ne!(image.pixel(col, row), image.pixel(0, 0), "frozen x={x}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn spatial_pen() -> Result<Stroke> {
+    use lichtung_plot::{
+        coordinates::Affine2D,
+        style::{ColorStop, Paint},
+    };
+    // The first 3/8 of the original path box is transparent.
+    let clear = Color::rgba(0, 0, 0, 0.)?;
+    let main = Paint::linear(
+        (0., 0.),
+        (1., 0.),
+        [
+            ColorStop::new(0., clear)?,
+            ColorStop::new(0.25, clear)?,
+            ColorStop::new(0.5, Color::rgba(230, 0, 0, 0.75)?)?,
+            ColorStop::new(1., Color::rgba(0, 0, 210, 0.5)?)?,
+        ],
+    )?
+    .transform(Affine2D::translate(0.125, 0.)?)?;
+    let space = Paint::hatch(0., 8., 4., Color::rgb(0, 160, 30))?
+        .background(Color::rgba(0, 35, 80, 0.5)?)?
+        .origin((2., 3.))?;
+    Ok(Stroke::new(main, 8.)?.pattern(LinePattern::dashes([20., 12.], 3.)?.gap_paint(space)))
 }

@@ -2114,9 +2114,14 @@ impl Backend for PrimaryOverrideBackend<'_> {
                             st.dashoffset = 0.0;
                         }
                     }
-                    st.gap_paint = pat
-                        .get_gap_paint()
-                        .map(|p| paint_to_canonical(p, &self.ctx.projection, self.ctx.root_size));
+                    // A complete stroke already resolved its material,
+                    // including any tile contents. Only its clock depends
+                    // on the final mapped width.
+                    if r.line_pattern.is_some() || matches!(r.stroke, StyleOverride::Inherited) {
+                        st.gap_paint = pat.get_gap_paint().map(|p| {
+                            paint_to_canonical(p, &self.ctx.projection, self.ctx.root_size)
+                        });
+                    }
                 }
                 if let Some(a) = r
                     .line_alpha
@@ -2211,7 +2216,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 // the simple line style conversion cannot represent.
                 if style.pattern.get_gap_paint().is_some() && stroke.gap_paint.is_none() {
                     return Err(crate::Error::Render(
-                        "scientific pathtext gap requires a solid color for dash gap paint".into(),
+                        "scientific pathtext gap cannot add a spatial theme gap paint absent from the uncut simple connector; use a vector stroke edit".into(),
                     ));
                 }
                 return self.emit_vector_with_wrappers(

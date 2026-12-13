@@ -1023,10 +1023,12 @@ count toward label travel. A change of pen starts a new dash phase, never
 a new label baseline. Pass edge occurrences and fractions to paint so
 each pen can map the cuts onto its own quantized endpoints.
 
-For both native and scientific dashes a solid-color gap paint occupies
+For both native and scientific dashes the effective gap paint occupies
 the original spaces. It uses the same merged label reservations as
 the main color. Neither the extra paint nor changes in its alpha
-introduce another placement or reset label travel.
+introduce another placement or reset label travel. Resolve gradient
+frames and pattern phase on the original drawing operation, independently
+of the selected part, offset baseline and visible window.
 
 Require the same certified continuous projection of the centreline as
 ordinary placement. This includes logarithmic, Logit, SymLog and Asinh
@@ -1096,7 +1098,9 @@ unwrapped parameter through the effective projection, with the 4096 radian
 angle bound above. Never measure the ink approximation or search
 for a spatially nearest cut. Coincident endpoints do not imply `Close`.
 
-For native carriers support solid-color strokes with any cap and join.
+For native carriers support solid and spatial paints with any cap and join,
+subject to the [rendering contract](02_RENDERING_CONTRACT.md) for
+degenerate object boxes and compound curved dashes.
 For projecting dash caps, require linear paint commands on each
 partially reserved contour. For outlined dashes map each reservation
 by occurrence and parameter to the owning painted edge, including

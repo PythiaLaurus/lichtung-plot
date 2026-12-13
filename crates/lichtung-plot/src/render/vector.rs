@@ -66,65 +66,7 @@ pub(crate) struct CanonicalSvgStroke {
     pub(crate) miter_limit: f64,
 }
 
-impl CanonicalSvgStroke {
-    /// Expand the uncut operation in device paint order. Both passes must
-    /// be standalone: rotating a *cut* dash array would repaint the label.
-    pub(crate) fn visit_gap_pens(
-        &self,
-        mut visit: impl FnMut(&Self, Color) -> crate::Result<()>,
-    ) -> crate::Result<()> {
-        let unsupported = || {
-            crate::Error::Render(
-                "pathtext gap requires solid colors for both stroke and dash gap paint".into(),
-            )
-        };
-        let CanonicalSvgPaint::Solid(main) = self.paint else {
-            return Err(unsupported());
-        };
-        let Some(gap) = &self.gap_paint else {
-            if self.width > 0. && main.get_alpha() > 0. {
-                visit(self, main)?;
-            }
-            return Ok(());
-        };
-        let CanonicalSvgPaint::Solid(color) = *gap else {
-            return Err(unsupported());
-        };
-        if self.width == 0. {
-            return Ok(());
-        }
-        if color.get_alpha() > 0. {
-            let (array, phase) = self
-                .dasharray
-                .as_deref()
-                .and_then(|a| gap_dash_svg(a, self.dashoffset))
-                .ok_or_else(|| {
-                    crate::Error::Render(
-                        "pathtext gap cannot preserve the complementary dash cycle".into(),
-                    )
-                })?;
-            let space = Self {
-                paint: CanonicalSvgPaint::Solid(color),
-                width: self.width,
-                dasharray: Some(array),
-                dashoffset: phase,
-                gap_paint: None,
-                cap: LineCap::Butt,
-                join: self.join,
-                miter_limit: self.miter_limit,
-            };
-            visit(&space, color)?;
-        }
-        if main.get_alpha() > 0. {
-            let dash = Self {
-                gap_paint: None,
-                ..self.clone()
-            };
-            visit(&dash, main)?;
-        }
-        Ok(())
-    }
-}
+mod gap;
 
 /// One resolved top-down CSS-pixel vector path with optional fill and stroke.
 #[derive(Debug, Clone)]

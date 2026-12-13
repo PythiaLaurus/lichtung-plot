@@ -774,11 +774,11 @@ impl<'a> Route<'a> {
     // device operand even when the stroke has projecting caps.
     fn outlined_dashes(
         &self,
+        printed: &Path2D,
         stroke: &CanonicalSvgStroke,
         member: Option<&ScatterPointMeta>,
         shapes: &mut Vec<PreparedShape>,
     ) -> Result<()> {
-        use crate::elements::path::fmt_coord;
         use crate::render::ink::polyline;
         let mut cuts = Vec::new();
         let mut untouched = Path2D::new();
@@ -816,11 +816,7 @@ impl<'a> Route<'a> {
         if !untouched.is_empty() {
             shapes.push(stroked(stroke, untouched, stroke.dashoffset, None, member));
         }
-        let path = self.path.try_map_affine(
-            |(x, y)| Ok((fmt_coord(x), fmt_coord(y))),
-            |_| crate::operation::check(),
-        )?;
-        let outline = polyline::outline(&path, stroke, &cuts)?;
+        let outline = polyline::outline(printed, stroke, &cuts)?;
         if !outline.is_empty() {
             shapes.push(PreparedShape {
                 path_css: outline,
@@ -847,21 +843,37 @@ impl<'a> Route<'a> {
         }
         let stroke =
             stroke.ok_or_else(|| Error::Render("pathtext gap requires a carrier stroke".into()))?;
-        let two_color = stroke.gap_paint.is_some();
-        stroke.visit_gap_pens(|pen, color| {
+        // A spatial paint, like a translucent one, must cover all
+        // retained spans of a linear operation in the same fill.
+        let whole = stroke.gap_paint.is_some()
+            || !matches!(stroke.paint, CanonicalSvgPaint::Solid(c) if c.get_alpha() >= 1.);
+        let linear = stroke.dasharray.is_some() && whole && !curved(self.path.commands());
+        let printed;
+        let device = if stroke.needs_object_box()
+            || linear
+            || (stroke.dasharray.is_some() && stroke.cap != LineCap::Butt)
+        {
+            use crate::elements::path::fmt_coord;
+            printed = self.path.try_map_affine(
+                |(x, y)| Ok((fmt_coord(x), fmt_coord(y))),
+                |_| crate::operation::check(),
+            )?;
+            &printed
+        } else {
+            &self.path
+        };
+        stroke.visit_gap_pens(device, |pen| {
             let Some(array) = pen.dasharray.as_deref() else {
                 shapes.paths.extend(self.solid(pen, member)?);
                 return Ok(());
             };
-            let whole = two_color || color.get_alpha() < 1.;
             let start = shapes.paths.len();
-            if pen.cap != LineCap::Butt || (whole && !curved(self.path.commands())) {
-                self.outlined_dashes(pen, member, &mut shapes.paths)?;
+            if pen.cap != LineCap::Butt || linear {
+                self.outlined_dashes(device, pen, member, &mut shapes.paths)?;
             } else {
                 self.butt_dashes(pen, array, whole, member, &mut shapes.paths)?;
             }
-            shapes.isolate_stroke(start, color);
-            Ok(())
+            shapes.isolate_stroke(start, &pen.paint)
         })
     }
 
@@ -882,9 +894,11 @@ impl<'a> Route<'a> {
             shapes.push(stroked(stroke, path_css, phase, array, member));
         };
         let mut runs = kurbo::BezPath::new();
-        for travel in &self.pens {
-            if travel.covered() {
-                continue;
+        let retained = self.pens.iter().filter(|p| p.ink.len() > 1 && !p.covered());
+        for (index, travel) in retained.enumerate() {
+            // Reject before cloning a tile or a gradient into every move.
+            if whole && index == 1 {
+                stroke.paint.stroke_opacity()?;
             }
             let commands = &self.path.commands()[travel.ink.clone()];
             let reservation = (!travel.holes.is_empty())
@@ -894,7 +908,7 @@ impl<'a> Route<'a> {
                 Source::Run(run) => Some(run),
             };
             let window = run.filter(|run| run.reserved());
-            // A translucent or two-color stroke keeps one operand per
+            // A translucent, spatial or two-color stroke keeps one operand per
             // move, including straight siblings of a curved contour.
             if whole || reservation.is_none() || needs_dash_plan(run, commands) {
                 let mut path = Path2D::new();

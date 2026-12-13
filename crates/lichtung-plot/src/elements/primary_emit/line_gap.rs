@@ -88,7 +88,7 @@ impl Gap {
             &vector
         };
         let mut paths = Vec::new();
-        stroke.visit_gap_pens(|pen, _| {
+        stroke.visit_gap_pens(path, |pen| {
             if !covered {
                 let outline = polyline::outline(path, pen, &self.0)?;
                 if !outline.is_empty() {

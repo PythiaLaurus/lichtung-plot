@@ -3243,10 +3243,14 @@ struct PreparedShapes {
 }
 
 impl PreparedShapes {
-    fn isolate_stroke(&mut self, start: usize, color: Color) {
+    fn isolate_stroke(&mut self, start: usize, material: &CanonicalSvgPaint) -> Result<()> {
         let range = start..self.paths.len();
-        if range.len() < 2 || color.get_alpha() >= 1. {
-            return;
+        if range.len() < 2 {
+            return Ok(());
+        }
+        let alpha = material.stroke_opacity()?;
+        if alpha >= 1. {
+            return Ok(());
         }
         for path in &mut self.paths[range.clone()] {
             // Each fragment is either a native stroke or its expanded
@@ -3256,9 +3260,10 @@ impl PreparedShapes {
                 (None, Some(fill)) => fill,
                 _ => unreachable!("stroke fragments only"),
             };
-            *paint = CanonicalSvgPaint::Solid(color.with_alpha(1.));
+            paint.make_opaque()?;
         }
-        self.isolated.push((range, color.get_alpha()));
+        self.isolated.push((range, alpha));
+        Ok(())
     }
 }
 

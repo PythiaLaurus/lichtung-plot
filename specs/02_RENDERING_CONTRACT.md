@@ -812,21 +812,44 @@ retained outlines together as one nonzero fill per paint per operation,
 including for translucent paint. Keep its original order, group, clip,
 compositing, pick and extraction owners. Omit fully covered operations.
 Do not cut markers, bands or observation labels, or change domains or
-legends. Reject non-solid paints and carrier path effects on affected
-operations.
+legends. Reject carrier path effects on affected operations.
+
+For native and scientific strokes, use the effective resolved paint of
+the original operation for each pass. A solid color, a linear or radial
+gradient, a hatch, or a tile may paint either pass. Preserve the resolved
+coordinates, stops, spread, pattern origin, transform and prepared tile
+contents. Do not repeat material preparation per label or dash. An
+unwrapped scientific theme connector has no spatial gap-paint pass;
+diagnose that combination rather than adding ink absent without a label.
+An effective vector stroke or pattern edit can supply that pass.
+
+For an object gradient use the tight unstroked bounds of **all** contours
+in the original serialized operation, including removed legs, Bézier
+extrema and fully reserved contours. Exclude caps, joins, stroke width,
+arrowheads and clips. Map the original gradient through its own matrix,
+then scale by this box's width and height and translate by its top left.
+Use that user-space matrix even for an expanded fill or a single surviving
+dash. Do not change the radial circle or focal coordinates. Frozen placement
+translates the resulting paint along with the geometry.
+
+A zero width or height suppresses just that object-gradient pass, even
+if the retained outline has area. Diagnose a single stop on such a box:
+the rasterizer resolves it to a color before the box check, unlike picking.
+Reject a noninvertible or unrepresentable frame and device collapse of a
+positive box. Coordinate gradients, hatches and tiles need no object box.
 
 For native and scientific strokes with `LinePattern::gap_paint`, resolve
 the original dash cycle and phase at the final effective width. Rotate
 that cycle left by one entry and subtract the first entry from the phase
 modulo the period, exactly as for uncut output. Paint this complementary
 pass with butt caps, the original join and miter limit, then paint the
-main pass with its own caps. Both paints must be solid colors. Intersect
+main pass with its own caps. Intersect
 each pass separately with the same retained travel. Never derive a
 complement from a modified sequence or let the device add a second
 gap paint to the result.
 
-Apply each color's alpha once across all contours of its original pass;
-the colors may overlap under projecting caps or at crossings. Preserve
+Apply each paint's alpha once across all contours of its original pass;
+the paints may overlap under projecting caps or at crossings. Preserve
 the surrounding clip, opacity and blend around both passes. Keep the
 original fill before them and arrows after them, under the same member
 identity. Skip invisible passes. Apply device phase and capacity checks
@@ -883,9 +906,10 @@ the old seam nor a source subdivision resets the pattern. When emitting
 separate open dashed polyline spans, use the original CSS dash offset
 plus each span's start station `s` from that origin modulo the cycle.
 
-For native polylines with projecting dash caps, two colors or translucent
-paint, expand all surviving contours together, including untouched siblings,
-into one nonzero fill per paint. Start each clock at its own original move. Count
+For native polylines with projecting dash caps, spatial paint, two colors
+or translucent paint, expand all surviving contours together, including
+untouched siblings, into one nonzero fill per paint. Start each clock
+at its own original move. Count
 dash pairs across those contours before expansion, rounding the aggregate
 up once. Zero-travel contours consume no dashes and paint no dots.
 When the initial and terminal on spans meet through a real closing edge,
@@ -903,13 +927,17 @@ the same cap at every dash end, and geometric splitting changes device
 flattening. Drop fully covered contours and keep unselected curved
 siblings as native strokes at their original phase.
 
-For a translucent or two-color butt-dashed stroke containing actual curves,
+For spatial, translucent or two-color butt dashes containing actual curves,
 keep each move's complete operand and apply the one-pass sequence below to each
 partially reserved run. Untouched runs retain their original dash pattern.
 If only one operand survives, use its original stroke alpha directly.
 When multiple operands represent one translucent stroke (including a
 native curve alongside an outlined polyline), paint them in the original
-opaque RGB inside one isolated normal group with the stroke alpha.
+opaque colors inside one isolated normal group with the stroke alpha.
+For a gradient with uniform stop alpha, make only the stops opaque and
+keep their common alpha on that group. Reject varying stop alpha, hatches
+and tiles when one pass needs multiple operands: group opacity cannot
+express spatial coverage and repeated paints would compound at crossings.
 Do not include fill, arrowheads or another member in this group. Preserve
 outer opacity, blend and clipping independently. Record both group
 boundaries with the same pick and extraction owner as its paths.

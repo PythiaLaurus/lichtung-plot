@@ -253,16 +253,21 @@ primary scientific layer while enabling direct authored layers and editing.
   the native butt-dash masking sequence cannot represent them.
   Share the polyline dash walk and outline builder with native polylines
   that need projecting caps, two colors or translucent paint. Pass cuts as
-  occurrences and fractions on the original paint commands. Restart the clock at each
-  move, but account for capacity and composite at the operation level.
+  occurrences and fractions on the original paint commands. Restart the
+  clock at each move, but account for capacity and composite at the operation level.
   Split a resolved two-color stroke into the original complementary
   butt pass and the main pass before applying reservations. Share the
   device's dash rotation with SVG and picking. Reuse the same recorded
-  occurrences for both colors, under one owner and outer scope.
+  occurrences for both paints, under one owner and outer scope.
+  At this boundary, anchor resolved object gradients to the same
+  tight box of the uncut device path. Keep the resulting user-space
+  matrices and already prepared coordinate paints and pattern contents
+  on the retained operands, including strokes expanded into fills.
   Native curved butt dashes keep the original device operand even for
   translucent paint. When one stroke requires several operands, capture
   the isolated stroke group as a single member span, inside the existing
   clip and compositing scopes and separate from fill and arrowheads.
+  This isolation requires uniform material alpha across the operands.
   For solid native strokes track original ends by traversal, including
   contours with no label ordinal. Use the shared stroke outline geometry
   when the retained operation needs different caps.

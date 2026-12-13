@@ -3,6 +3,7 @@ mod breaks;
 mod closed;
 mod curves;
 mod dash;
+mod material;
 mod nonlinear;
 mod offset;
 mod records;
@@ -283,17 +284,6 @@ fn reject_unsupported_carriers(path: Path2D) -> Result<()> {
     for (bad, reason) in [
         (Element::path(path.close()).no_stroke(), "gap"),
         (line(90.)?.path_effects([PathEffect::Normal]), "gap"),
-        (
-            line(90.)?.stroke(Stroke::new(Color::rgb(0, 0, 0), 2.)?.pattern(
-                LinePattern::Dashed.gap_paint(lichtung_plot::style::Paint::hatch(
-                    0.,
-                    4.,
-                    1.,
-                    Color::rgb(120, 0, 0),
-                )?),
-            )),
-            "solid colors",
-        ),
         (
             curve.clone().stroke(
                 Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 2.)?
