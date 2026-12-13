@@ -209,6 +209,8 @@ primary scientific layer while enabling direct authored layers and editing.
   preserving exact clipped ink bounds, zero-size known-empty fragments (which
   never enlarge `expand_canvas`), and rejecting single-child extraction when
   an overlapping sibling blends inside an isolated ancestor group.
+  Layer-member shorthand may aggregate only children of that layer's birth
+  identity. A replacement in the same slot cannot satisfy an old selection.
 - Composition recipes admit acyclic `[sources.<name>]` dependency graphs,
   `drawn = { source, selector }` extractions, and direct `frozen = { binding }`
   references to `DrawnElement` values, rejecting cycles before evaluating inputs

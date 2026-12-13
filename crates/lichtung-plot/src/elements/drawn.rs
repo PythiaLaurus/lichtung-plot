@@ -498,6 +498,21 @@ pub(crate) struct DrawnEntry {
 }
 
 impl DrawnEntry {
+    /// A replacement can reuse a slot and its group keys. Scientific children
+    /// name their owning layer directly; nested authored leaves carry the
+    /// layer's birth as their domain revision, even below a group ancestor.
+    fn child_of_layer(&self, layer: &ElementRef) -> bool {
+        let child = &self.reference;
+        child.role() != ElementRole::Layer
+            && child.root_id() == layer.root_id()
+            && child.placement_id() == layer.placement_id()
+            && child.declaring_panel() == layer.declaring_panel()
+            && child.layer_slot() == layer.layer_slot()
+            && (child.parent_id() == Some(layer.instance())
+                || (self.element_path.len() > 1
+                    && child.domain_revision() == Some(layer.instance())))
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "constructs an owned DrawnEntry directly from captured declaration fields"
@@ -905,10 +920,7 @@ impl DrawnRegistry {
         self.entries.iter().any(|entry| {
             target_panel.is_none_or(|tp| &entry.panel == tp)
                 && (entry.reference.same_declaration(reference)
-                    || (reference.role() == ElementRole::Layer
-                        && entry.reference.root_id() == reference.root_id()
-                        && entry.reference.placement_id() == reference.placement_id()
-                        && entry.reference.layer_slot() == reference.layer_slot()))
+                    || (reference.role() == ElementRole::Layer && entry.child_of_layer(reference)))
                 && reference.matches_group_domain(&entry.reference)
                 && entry.is_member_hidden(sel)
         })
@@ -922,11 +934,7 @@ impl DrawnRegistry {
     ) -> Option<Result<DrawnElement>> {
         let mut by_panel: Vec<(&PanelPath, Vec<&DrawnEntry>)> = Vec::new();
         for entry in &self.entries {
-            if entry.reference.root_id() != layer_ref.root_id()
-                || entry.reference.placement_id() != layer_ref.placement_id()
-                || entry.reference.layer_slot() != layer_ref.layer_slot()
-                || !layer_ref.matches_group_domain(&entry.reference)
-                || entry.reference.role() == ElementRole::Layer
+            if !entry.child_of_layer(layer_ref) || !layer_ref.matches_group_domain(&entry.reference)
             {
                 continue;
             }

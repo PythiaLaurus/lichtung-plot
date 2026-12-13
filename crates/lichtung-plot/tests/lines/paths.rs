@@ -225,3 +225,29 @@ fn line_group_tags_match_the_declared_original_dimensions() -> lichtung_plot::Re
     }
     Ok(())
 }
+
+#[test]
+fn frozen_line_group_shorthand_requires_the_actual_installation() -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::{ElementQuery, ElementRole, LayerSlot};
+    let source = Plot::line(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [1., 2.]),
+    )
+    .group(CategoryValues::new("route", ["a", "a"])?);
+    let host = source.clone().overlay(source)?;
+    let slot = LayerSlot::Added(0);
+    let retired = host.element_ref(slot)?;
+    let replacement = host.read_element(&retired)?;
+    let host = host.replace_element(&retired, replacement)?;
+    let current = host.element_ref(slot)?;
+    let leaf = host.element_ref(ElementQuery::children(&current).role(ElementRole::Line))?;
+    let frame = host.render_for_picking()?;
+    let out = frame.output();
+    assert!(frame
+        .elements()
+        .iter()
+        .any(|item| item.reference() == Some(&leaf.group("a"))));
+    assert!(!out.drawn_element(&current.group("a"))?.is_empty());
+    assert!(out.drawn_element(&retired.group("a")).is_err());
+    Ok(())
+}
