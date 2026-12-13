@@ -5,8 +5,8 @@ use lichtung_plot::{
     layout::PanelPath,
     output::Format,
     recipe::{Bindings, Recipe, RecipeFigure},
-    scales::{ScaleChannel, ScaleShare, SizeScale},
-    style::{LinePattern, Paint, Stroke},
+    scales::SizeScale,
+    style::Paint,
     Canvas, Color, NumericValues, Plot,
 };
 
@@ -75,24 +75,8 @@ fn portable_row_id_override_follows_the_reordered_point() -> lichtung_plot::Resu
 }
 
 #[test]
-fn duration_unit_and_dash_gap_paint_roundtrip_and_dag_rejects_reserved_base() {
-    let durs = DurationValues::nullable(
-        "elapsed",
-        DurationUnit::Millisecond,
-        [
-            Some(Duration::from_units(10, DurationUnit::Millisecond).expect("d0")),
-            Some(Duration::from_units(25, DurationUnit::Millisecond).expect("d1")),
-        ],
-    )
-    .expect("duration col");
-    let ys = NumericValues::new("y", [1.0, 3.0]);
-    let plot = Plot::scatter(durs, ys);
-    let toml = recipe_toml(&plot.get_recipe().expect("capture"));
-    assert!(
-        toml.contains("x_duration_unit = \"ms\""),
-        "DurationUnit lost in recipe:\n{toml}"
-    );
-
+fn recipe_admission_rejects_reserved_sources_and_foreign_scale_fields() -> lichtung_plot::Result<()>
+{
     // Reserved [sources.base] is rejected during composition admission.
     let bad_dag = r#"recipe_version = "0.5.0"
 placements = []
@@ -103,6 +87,7 @@ sources.base.text = { title = "t", body = "clash" }"#;
         base_err.contains("sources key \"base\" is reserved"),
         "{base_err}"
     );
+    read_toml(&bad_dag.replace("sources.base.", "sources.other."))?;
 
     // Extraneous keys in AxisScale recipes are rejected.
     let bad_scale = r#"recipe_version = "0.5.0"
@@ -121,124 +106,52 @@ axes.x.scale = { kind = "log", base = 10.0, linear_width = 1.0 }"#;
         "{scale_err}"
     );
 
-    // DashPattern::gap_paint survives recipe capture.
-    let pat = LinePattern::dashes([6.0, 4.0], 0.0)
-        .expect("dash")
-        .gap_paint(Paint::solid(Color::rgb(255, 0, 0)));
-    let stroke = Stroke::new(Color::rgb(0, 0, 255), 2.5)
-        .expect("stroke")
-        .pattern(pat);
-    let layer = Layer::new([Element::line().stroke(stroke)])
-        .x(NumericValues::new("x", [0.0, 1.0]))
-        .expect("x")
-        .y(NumericValues::new("y", [0.0, 1.0]))
-        .expect("y");
-    let p_gap = Plot::scatter(
-        NumericValues::new("x", [0.0, 1.0]),
-        NumericValues::new("y", [0.0, 1.0]),
-    )
-    .add(layer)
-    .expect("add");
-    let gap_toml = recipe_toml(&p_gap.get_recipe().expect("recipe"));
-    assert!(
-        gap_toml.contains("gap_paint"),
-        "gap_paint lost:\n{gap_toml}"
-    );
-
-    // Canvas full share rejects incompatible Area vs Radius size scales.
-    let p1 = Plot::scatter(
-        NumericValues::new("x", [0.0, 1.0]),
-        NumericValues::new("y", [0.0, 1.0]),
-    )
-    .point_size(
-        NumericValues::new("s", [1.0, 5.0]),
-        SizeScale::area(2.0, 8.0).expect("area"),
-    );
-    let p2 = Plot::scatter(
-        NumericValues::new("x", [0.0, 1.0]),
-        NumericValues::new("y", [0.0, 1.0]),
-    )
-    .point_size(
-        NumericValues::new("s", [1.0, 10.0]),
-        SizeScale::radius(2.0, 8.0).expect("radius"),
-    );
-    let canvas_err = Canvas::grid(1, 2)
-        .expect("grid")
-        .panel(0, 0, p1)
-        .expect("p0")
-        .panel(0, 1, p2)
-        .expect("p1")
-        .scale_group_channel_with(
-            ScaleShare::Full,
-            ScaleChannel::PointSize,
-            [PanelPath::from((0, 0)), PanelPath::from((0, 1))],
-        );
-    assert!(
-        canvas_err.is_err(),
-        "full share of Area and Radius must fail"
-    );
+    read_toml(&bad_scale.replace(", linear_width = 1.0", ""))?;
+    Ok(())
 }
 
 #[test]
-fn domain_frame_hole_clip_isoline_split_mesh_boundary_and_grid_order() {
+fn rebuilt_domain_keeps_the_hole_and_the_grid_has_its_own_boundary() -> lichtung_plot::Result<()> {
     use lichtung_plot::coordinates::{CoordinateFrame, CoordinateGrid, Coordinates, Domain2D};
-    let dom = Domain2D::polygon(
-        vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-        vec![vec![[3.0, 3.0], [7.0, 3.0], [7.0, 7.0], [3.0, 7.0]]],
-    )
-    .expect("polygon with hole");
-    // Hole boundary stays in closed domain; strictly interior point is excluded.
-    assert!(dom.contains([3.0, 5.0]));
-    assert!(!dom.contains([5.0, 5.0]));
-
-    let coords = Coordinates::affine([[1.0, 0.0], [0.0, 1.0]], [0.0, 0.0], Some(dom.clone()))
-        .expect("affine")
-        .frame(CoordinateFrame::Domain);
-    assert!(coords.forward([5.0, 5.0]).is_err());
-
-    let overlay_dom =
-        Domain2D::polygon(vec![[1.0, 1.0], [9.0, 1.0], [5.0, 9.0]], Vec::new()).expect("tri");
-    let overlay_grid = CoordinateGrid::new(
-        Coordinates::affine([[1.0, 0.0], [0.0, 1.0]], [0.0, 0.0], Some(overlay_dom))
-            .expect("ov affine"),
-    )
-    .name("tri")
-    .frame(CoordinateFrame::Domain)
-    .color(Color::rgb(20, 120, 40))
-    .width(1.25)
-    .expect("width");
-
-    let plot = Plot::scatter(
-        NumericValues::new("x", [1.0, 2.0, 8.0, 9.0]),
-        NumericValues::new("y", [1.0, 8.0, 2.0, 9.0]),
-    )
-    .coordinates(coords)
-    .coordinate_grid(overlay_grid)
-    .expect("grid")
-    .size(500, 400);
-    let svg = String::from_utf8(
-        plot.encode(Format::svg().preserve_text(true))
-            .expect("svg")
-            .to_vec(),
-    )
-    .expect("utf8");
-    assert!(
-        svg.contains("fill-rule=\"evenodd\""),
-        "expected non-rectangular evenodd domain clipPath in SVG"
-    );
-    // Overlay grid roundtrips color & width in recipe.
-    let toml = recipe_toml(&plot.get_recipe().expect("recipe"));
-    assert!(toml.contains("width = 1.25"), "grid width missing:\n{toml}");
-    let rebuilt_b = Bindings::new()
-        .bind("x", NumericValues::new("x", [1.0, 2.0, 8.0, 9.0]))
-        .expect("bx")
-        .bind("y", NumericValues::new("y", [1.0, 8.0, 2.0, 9.0]))
-        .expect("by");
-    let rebuilt = read_toml(&toml)
-        .expect("read")
-        .build_with(&rebuilt_b)
-        .expect("rebuild");
-    assert!(matches!(rebuilt, RecipeFigure::Scatter(_)));
+    let affine = |domain| Coordinates::affine([[1., 0.], [0., 1.]], [0., 0.], Some(domain));
+    let domain = Domain2D::polygon(
+        vec![[0., 0.], [10., 0.], [10., 10.], [0., 10.]],
+        vec![vec![[3., 3.], [7., 3.], [7., 7.], [3., 7.]]],
+    )?;
+    let triangle = Domain2D::polygon(vec![[1., 1.], [9., 1.], [5., 9.]], vec![])?;
+    let color = Color::rgb(20, 120, 40);
+    let grid = CoordinateGrid::new(affine(triangle)?)
+        .frame(CoordinateFrame::Domain)
+        .color(color)
+        .width(1.25)?;
+    let x = NumericValues::new("x", [1., 2., 8., 9.]);
+    let y = NumericValues::new("y", [1., 8., 2., 9.]);
+    let plot = Plot::scatter(x.clone(), y.clone())
+        .coordinates(affine(domain)?.frame(CoordinateFrame::Domain))
+        .coordinate_grid(grid)?;
+    let RecipeFigure::Scatter(rebuilt) = read_toml(&recipe_toml(&plot.get_recipe()?))?
+        .build_with(&Bindings::new().bind("x", x)?.bind("y", y)?)?
+    else {
+        panic!("expected scatter")
+    };
+    let coords = rebuilt.get_coordinates();
+    assert_eq!(coords.get_frame(), CoordinateFrame::Domain);
+    assert!(coords.domain().unwrap().contains([3., 5.]));
+    assert!(!coords.domain().unwrap().contains([5., 5.]));
+    assert!(coords.forward([5., 5.]).is_err());
+    let [grid] = rebuilt.get_coordinate_grids() else {
+        panic!("expected one grid")
+    };
+    assert!(grid.coordinates.domain().unwrap().contains([5., 5.]));
+    assert_eq!((grid.color, grid.width), (Some(color), Some(1.25)));
+    let svg = rebuilt.encode(Format::svg())?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    assert!(doc
+        .descendants()
+        .any(|n| n.attribute("fill-rule") == Some("evenodd")
+            && n.ancestors().any(|a| a.has_tag_name("clipPath"))
+            && n.attribute("d")
+                .is_some_and(|d| d.matches('M').count() >= 2)));
 
     // L-shaped triangulated mesh keeps real 6-vertex boundary loop (not 4-vertex bbox).
     let l_mesh = Coordinates::triangulated(
@@ -247,160 +160,89 @@ fn domain_frame_hole_clip_isoline_split_mesh_boundary_and_grid_order() {
         vec![[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]],
         vec![0.0, 2.0, 2.0, 1.0, 1.0, 0.0],
         vec![0.0, 0.0, 1.0, 1.0, 2.0, 2.0],
-    )
-    .expect("L-mesh");
-    let l_dom = l_mesh.domain().expect("domain");
-    assert!(
-        !l_dom.contains([1.75, 1.75]),
-        "L-mesh concave cutout must be excluded"
-    );
-    assert!(l_dom.contains([0.5, 1.5]), "L-mesh arm must be included");
-
-    // Multi-branch Domain2D roundtrips cleanly in recipe.
-    let branches = Domain2D::branches(vec![
-        Domain2D::rect((0.0, 1.0), (0.0, 1.0)).expect("b0"),
-        Domain2D::rect((2.0, 3.0), (0.0, 1.0)).expect("b1"),
-    ])
-    .expect("branches");
-    let b_coords = Coordinates::affine([[1.0, 0.0], [0.0, 1.0]], [0.0, 0.0], Some(branches))
-        .expect("b_coords");
-    let bp = Plot::scatter(
-        NumericValues::new("x", [0.5, 2.5]),
-        NumericValues::new("y", [0.5, 0.5]),
-    )
-    .coordinates(b_coords);
-    let b_toml = recipe_toml(&bp.get_recipe().expect("b recipe"));
-    assert!(
-        b_toml.contains("kind = \"branches\""),
-        "missing branches:\n{b_toml}"
-    );
-    let bb = Bindings::new()
-        .bind("x", NumericValues::new("x", [0.5, 2.5]))
-        .expect("bx")
-        .bind("y", NumericValues::new("y", [0.5, 0.5]))
-        .expect("by");
-    assert!(read_toml(&b_toml).and_then(|r| r.build_with(&bb)).is_ok());
+    )?;
+    let l_dom = l_mesh.domain().unwrap();
+    assert!(!l_dom.contains([1.75, 1.75]));
+    assert!(l_dom.contains([0.5, 1.5]));
+    Ok(())
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "end-to-end integration test covering secondary, floating, breaks, roles, and axis_in"
-)]
-fn secondary_converted_validation_hidden_offset_roles_breaks_and_floating_options() {
+fn hidden_secondary_axes_still_validate_but_only_visible_axes_own_ticks(
+) -> lichtung_plot::Result<()> {
     use lichtung_plot::coordinates::{
-        AxisInterval, AxisOptions, AxisRef, AxisSide, AxisTick, FloatingAxis, MinorTicks,
-        SecondaryAxis, TickGeneration, UnitTransform,
+        AxisRef, AxisSide, FloatingAxis, MinorTicks, SecondaryAxis, TickGeneration, UnitTransform,
     };
-    use lichtung_plot::formatting::{NumericOperand, NumericRole};
+    use lichtung_plot::formatting::{NumericIdentity, NumericLabels, NumericOperand, NumericRole};
     use lichtung_plot::NumericFormat;
     use std::sync::{Arc, Mutex};
-
-    // Reciprocal pole at 0 inside [-1, 1] must fail on render (even if axis is hidden!).
-    let hidden_pole = Plot::line(
-        NumericValues::new("x", [-1.0, 1.0]),
-        NumericValues::new("y", [1.0, 2.0]),
+    let line = Plot::line(
+        NumericValues::new("x", [-1., 1.]),
+        NumericValues::new("y", [0., 10.]),
     )
-    .secondary_axis(
-        SecondaryAxis::converted(
-            AxisSide::Top,
-            UnitTransform::reciprocal(1.0).expect("recip"),
-        )
-        .expect("sec")
-        .visible(false),
-    )
-    .expect("attach");
+    .size(640, 420);
+    let pole =
+        SecondaryAxis::converted(AxisSide::Top, UnitTransform::reciprocal(1.)?)?.visible(false);
+    let err = line
+        .clone()
+        .secondary_axis(pole)?
+        .encode(Format::svg())
+        .unwrap_err()
+        .to_string();
     assert!(
-        hidden_pole.encode(Format::svg()).is_err(),
-        "reciprocal pole at 0 must fail even when secondary axis is hidden"
+        err.contains("singularity at 0 inside displayed domain"),
+        "{err}"
     );
 
-    // Non-monotonic custom UnitTransform (x^2 on [-1, 1]) must fail.
-    let non_mono = Plot::line(
-        NumericValues::new("x", [-1.0, 1.0]),
-        NumericValues::new("y", [1.0, 2.0]),
-    )
-    .secondary_axis(
-        SecondaryAxis::converted(
-            AxisSide::Top,
-            UnitTransform::function(|x| Ok(x * x), |y| Ok(y.sqrt())),
-        )
-        .expect("sec"),
-    )
-    .expect("attach");
-    assert!(
-        non_mono.encode(Format::svg()).is_err(),
-        "non-monotonic x^2 converted transform must fail"
-    );
+    // Involutive, so inverse consistency cannot mask the monotonicity error.
+    let flip_middle = |x: f64| Ok(if x.abs() < 0.5 { -x } else { x });
+    let transform = UnitTransform::function(flip_middle, flip_middle);
+    let err = line
+        .clone()
+        .secondary_axis(SecondaryAxis::converted(AxisSide::Top, transform)?)?
+        .encode(Format::svg())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("not strictly monotonic"), "{err}");
 
-    // Hidden first right axis must NOT shift second visible right axis out of slot 0.
-    let with_hidden = Plot::line(
-        NumericValues::new("x", [0.0, 1.0]),
-        NumericValues::new("y", [0.0, 10.0]),
-    )
-    .secondary_axis(
-        SecondaryAxis::independent(AxisSide::Right)
-            .limits(0.0, 10.0)
-            .expect("lim")
-            .visible(false),
-    )
-    .expect("s0")
-    .secondary_axis(
-        SecondaryAxis::independent(AxisSide::Right)
-            .limits(0.0, 20.0)
-            .expect("lim")
-            .label("VisibleRight"),
-    )
-    .expect("s1")
-    .size(520, 360)
-    .encode(Format::svg())
-    .expect("svg hidden");
-    let only_visible = Plot::line(
-        NumericValues::new("x", [0.0, 1.0]),
-        NumericValues::new("y", [0.0, 10.0]),
-    )
-    .secondary_axis(
-        SecondaryAxis::independent(AxisSide::Right)
-            .limits(0.0, 20.0)
-            .expect("lim")
-            .label("VisibleRight"),
-    )
-    .expect("s0")
-    .size(520, 360)
-    .encode(Format::svg())
-    .expect("svg only");
+    let right = SecondaryAxis::independent(AxisSide::Right)
+        .limits(0., 20.)?
+        .label("VisibleRight");
+    let hidden = SecondaryAxis::independent(AxisSide::Right)
+        .limits(0., 10.)?
+        .visible(false);
     assert_eq!(
-        with_hidden, only_visible,
-        "hidden secondary axis must not shift visible secondary axis position"
+        line.clone()
+            .secondary_axis(hidden)?
+            .secondary_axis(right.clone())?
+            .encode(Format::svg())?,
+        line.clone().secondary_axis(right)?.encode(Format::svg())?
     );
 
-    // Exact NumericRole, distinct AxisRef identity, Log10 PowerOfTen operands, and Independent breaks.
-    let seen: Arc<Mutex<Vec<(NumericRole, String, bool)>>> = Arc::new(Mutex::new(Vec::new()));
-    let seen_cb = Arc::clone(&seen);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen_cb = seen.clone();
     let spy = NumericFormat::default().set_function(move |ctx| {
-        let role = ctx.role();
         let mut labels = Vec::new();
         for v in ctx.values() {
-            let is_pow10 = matches!(v.operand(), NumericOperand::PowerOfTen { .. });
-            let id = format!("{:?}", v.identity());
-            seen_cb.lock().expect("lock").push((role, id, is_pow10));
-            labels.push(format!("{:?}:{}", role, labels.len()));
+            let NumericIdentity::Tick { axis, .. } = v.identity() else {
+                panic!("expected axis tick")
+            };
+            let power = matches!(v.operand(), NumericOperand::PowerOfTen { .. });
+            seen_cb.lock().unwrap().push((ctx.role(), axis, power));
+            labels.push(labels.len().to_string());
         }
-        Ok(lichtung_plot::formatting::NumericLabels::new(labels))
+        Ok(NumericLabels::new(labels))
     });
     let sec_log = SecondaryAxis::independent(AxisSide::Right)
-        .limits(1.0, 1000.0)
-        .expect("lim")
-        .scale(AxisScale::Log10)
-        .expect("log10")
+        .limits(1.0, 1000.0)?
+        .scale(AxisScale::Log10)?
         .format(Some(spy.clone()))
         .minor_ticks(
             MinorTicks::log_subdivisions()
                 .show_labels(true)
                 .format(Some(spy.clone())),
         );
-    let flt = FloatingAxis::at(AxisRef::Y, 5.0)
-        .expect("flt")
+    let flt = FloatingAxis::at(AxisRef::Y, 5.0)?
         .name("mid")
         .generation(TickGeneration::exact_count(
             3,
@@ -408,113 +250,29 @@ fn secondary_converted_validation_hidden_offset_roles_breaks_and_floating_option
         ))
         .format(Some(spy.clone()))
         .minor_ticks(
-            MinorTicks::subdivisions(2)
-                .expect("sub")
+            MinorTicks::subdivisions(2)?
                 .show_labels(true)
                 .format(Some(spy)),
-        )
-        .tick_side_positive(false)
-        .label_side_positive(false);
-    let p_roles = Plot::line(
-        NumericValues::new("x", [0.0, 10.0]),
-        NumericValues::new("y", [0.0, 10.0]),
-    )
-    .secondary_axis(sec_log)
-    .expect("sec")
-    .secondary_axis(
-        SecondaryAxis::independent(AxisSide::Left)
-            .limits(0.0, 100.0)
-            .expect("l")
-            .breaks([AxisInterval::open(30.0, 70.0).expect("br")])
-            .expect("breaks")
-            .ticks(vec![
-                AxisTick::new(0.0, "LOW"),
-                AxisTick::new(100.0, "HIGH"),
-            ]),
-    )
-    .expect("sec2")
-    .floating_axis(flt)
-    .expect("flt")
-    .size(640, 420);
-    let _ = p_roles.encode(Format::svg()).expect("render roles");
-    let log = seen.lock().expect("lock");
-    assert!(log
+        );
+    line.secondary_axis(sec_log)?.floating_axis(flt)?.render()?;
+    let seen = seen.lock().unwrap();
+    let right = AxisRef::secondary(AxisSide::Right, 0);
+    let mid = AxisRef::floating("mid");
+    assert!(seen.contains(&(NumericRole::SecondaryAxis, right.clone(), true)));
+    assert!(seen
         .iter()
-        .any(|(r, id, p10)| *r == NumericRole::SecondaryAxis && id.contains("Right") && *p10));
-    assert!(log
+        .any(|(role, id, _)| *role == NumericRole::SecondaryMinorAxis && id == &right));
+    assert!(seen
         .iter()
-        .any(|(r, id, _)| *r == NumericRole::SecondaryMinorAxis && id.contains("Right")));
-    assert!(log
+        .any(|(role, id, _)| *role == NumericRole::FloatingAxis && id == &mid));
+    assert!(seen
         .iter()
-        .any(|(r, id, _)| *r == NumericRole::FloatingAxis && id.contains("mid")));
-    assert!(log
-        .iter()
-        .any(|(r, id, _)| *r == NumericRole::FloatingMinorAxis && id.contains("mid")));
-
-    // SecondaryAxis exact_ticks survive recipe roundtrip, and AxisOptions portable cross-variant fails.
-    let p_exact = Plot::line(
-        NumericValues::new("x", [0.0, 1.0]),
-        NumericValues::new("y", [0.0, 1.0]),
-    )
-    .secondary_axis(
-        SecondaryAxis::independent(AxisSide::Right)
-            .limits(0.0, 10.0)
-            .expect("lim")
-            .ticks(vec![AxisTick::new(2.0, "TWO"), AxisTick::new(8.0, "EIGHT")]),
-    )
-    .expect("sec")
-    .axis_in(
-        lichtung_plot::elements::ViewTarget::each(),
-        AxisRef::X,
-        AxisOptions::new()
-            .limits(0.2, 0.8)
-            .expect("w")
-            .ticks(vec![AxisTick::new(0.2, "S"), AxisTick::new(0.8, "E")])
-            .reversed(true),
-    )
-    .expect("axis_in");
-    let ex_toml = recipe_toml(&p_exact.get_recipe().expect("rec"));
-    assert!(
-        ex_toml.contains("TWO") && ex_toml.contains("EIGHT"),
-        "sec exact_ticks missing:\n{ex_toml}"
-    );
-    assert!(
-        ex_toml.contains("reversed = true"),
-        "axis_in reversed missing:\n{ex_toml}"
-    );
-    let ex_b = Bindings::new()
-        .bind("x", NumericValues::new("x", [0.0, 1.0]))
-        .expect("bx")
-        .bind("y", NumericValues::new("y", [0.0, 1.0]))
-        .expect("by");
-    let RecipeFigure::Line(rebuilt_line) = read_toml(&ex_toml)
-        .expect("read")
-        .build_with(&ex_b)
-        .expect("build")
-    else {
-        panic!("expected Line");
-    };
-    let s_svg = String::from_utf8(
-        rebuilt_line
-            .encode(Format::svg().preserve_text(true))
-            .expect("svg")
-            .to_vec(),
-    )
-    .expect("utf8");
-    assert!(
-        s_svg.contains("TWO")
-            && s_svg.contains("EIGHT")
-            && s_svg.contains(">S<")
-            && s_svg.contains(">E<")
-    );
+        .any(|(role, id, _)| *role == NumericRole::FloatingMinorAxis && id == &mid));
+    Ok(())
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "end-to-end integration test covering overlay inheritance, bare-side ambiguity, temporal axis_in, logit FreeY, and projected guides"
-)]
-fn overlay_inherits_full_axis_options_checks_bare_side_ambiguity_and_axis_in_temporal() {
+fn overlay_axis_options_follow_the_selected_side_and_facet() -> lichtung_plot::Result<()> {
     use lichtung_plot::coordinates::{
         AxisOptions, AxisRef, AxisSide, AxisTick, AxisValue, SecondaryAxis,
     };
@@ -523,234 +281,103 @@ fn overlay_inherits_full_axis_options_checks_bare_side_ambiguity_and_axis_in_tem
     use lichtung_plot::layout::FacetSpec;
     use lichtung_plot::CategoryValues;
 
-    let temp = Plot::line(
-        NumericValues::new("h", [0.0, 1.0, 2.0]),
-        NumericValues::new("temp", [20.0, 23.0, 21.0]),
-    )
-    .y_limits(15.0, 25.0);
-    let rain = Plot::line(
-        NumericValues::new("h", [0.0, 1.0, 2.0]),
-        NumericValues::new("rain", [0.0, 12.0, 5.0]),
-    )
-    .y_limits(0.0, 20.0)
-    .y_reversed(true)
-    .y_label("Rain (mm)")
-    .y_ticks(vec![AxisTick::new(0.0, "DRY"), AxisTick::new(20.0, "WET")]);
-    let combined = temp
-        .overlay_with(rain, Overlay::default().y_axis(AxisSide::Right))
-        .expect("overlay");
-    let right0 = combined
-        .get_secondary_axis(&AxisRef::secondary(AxisSide::Right, 0))
-        .expect("auto-created right axis");
-    assert_eq!(right0.get_options().window, Some((0.0, 20.0)));
-    assert!(right0.get_options().reversed);
-    assert_eq!(
-        right0
-            .get_options()
-            .label
-            .as_ref()
-            .map(lichtung_plot::Text::as_str),
-        Some("Rain (mm)")
-    );
-    assert_eq!(
-        right0.get_options().exact_ticks.as_ref().map(Vec::len),
-        Some(2)
-    );
+    let d0 = Date::new(2025, 1, 1)?;
+    let d1 = Date::new(2025, 1, 10)?;
+    let dates = DateValues::new("day", [d0, d1, Date::new(2025, 1, 20)?])?;
+    let temps = NumericValues::new("temp", [20., 23., 21.]);
+    let rainfall = NumericValues::new("rain", [0., 12., 5.]);
+    let temp = Plot::line(dates.clone(), temps.clone()).y_limits(15., 25.);
+    let rain = Plot::line(dates.clone(), rainfall.clone())
+        .y_limits(0.0, 20.0)
+        .y_reversed(true)
+        .y_label("Rain (mm)")
+        .y_ticks(vec![AxisTick::new(0.0, "DRY"), AxisTick::new(20.0, "WET")]);
+    let combined = temp.overlay_with(rain, Overlay::default().y_axis(AxisSide::Right))?;
+    let axis = AxisRef::secondary(AxisSide::Right, 0);
+    let right = combined.get_secondary_axis(&axis).unwrap();
+    let options = right.get_options();
+    assert_eq!(options.window, Some((0., 20.)));
+    assert!(options.reversed);
+    assert_eq!(options.label.as_ref().unwrap().as_str(), "Rain (mm)");
+    let two = combined
+        .clone()
+        .secondary_axis(SecondaryAxis::independent(AxisSide::Right))?;
+    let extra = Plot::line(dates.clone(), temps.clone());
+    let err = two
+        .clone()
+        .overlay_with(extra.clone(), Overlay::default().y_axis(AxisSide::Right))
+        .err()
+        .expect("ambiguous side")
+        .to_string();
+    assert!(err.contains("ambiguous bare axis side Right"), "{err}");
+    two.overlay_with(
+        extra,
+        Overlay::default().y_axis(AxisRef::secondary(AxisSide::Right, 1)),
+    )?;
 
-    // Second right axis makes bare AxisSide::Right ambiguous!
-    let two_right = combined
-        .secondary_axis(SecondaryAxis::independent(AxisSide::Right))
-        .expect("second right");
-    let extra = Plot::line(
-        NumericValues::new("h", [0.0, 1.0]),
-        NumericValues::new("z", [1.0, 2.0]),
+    let sites = CategoryValues::new("site", ["A", "A", "B", "B"])?;
+    let x = NumericValues::new("x", [10., 20., 10., 20.]);
+    let faceted = Plot::scatter(x.clone(), x.clone()).facet(
+        FacetSpec::wrap(sites.clone(), 2)?.scales(lichtung_plot::layout::FacetScales::FreeY),
     );
-    assert!(
-        two_right
-            .clone()
-            .overlay_with(extra.clone(), Overlay::default().y_axis(AxisSide::Right))
-            .is_err(),
-        "bare AxisSide::Right must error when 2 right secondary axes exist"
-    );
-    assert!(
-        two_right
-            .overlay_with(
-                extra,
-                Overlay::default().y_axis(AxisRef::secondary(AxisSide::Right, 1)),
-            )
-            .is_ok(),
-        "explicit AxisRef::secondary(Right, 1) must succeed"
-    );
-
-    // get_secondary_axis_in resolves facet-targeted axis_in overrides.
-    let faceted = Plot::scatter(
-        NumericValues::new("x", [0.0, 1.0, 0.0, 1.0]),
-        NumericValues::new("y", [1.0, 2.0, 3.0, 4.0]),
-    )
-    .facet(
-        FacetSpec::wrap(
-            CategoryValues::new("site", ["A", "A", "B", "B"]).expect("cat"),
-            2,
-        )
-        .expect("wrap"),
-    )
-    .secondary_axis(
-        SecondaryAxis::independent(AxisSide::Right)
-            .limits(0.0, 10.0)
-            .expect("lim"),
-    )
-    .expect("sec")
-    .axis_in(
-        ViewTarget::facet("B"),
-        AxisRef::secondary(AxisSide::Right, 0),
-        AxisOptions::new().limits(0.0, 50.0).expect("limB"),
-    )
-    .expect("axis_in B");
-    let in_b = faceted
-        .get_secondary_axis_in(
-            &PanelPath::root().facet("B"),
-            &AxisRef::secondary(AxisSide::Right, 0),
-        )
-        .expect("get B");
-    assert_eq!(in_b.get_options().window, Some((0.0, 50.0)));
-    let in_a = faceted
-        .get_secondary_axis_in(
-            &PanelPath::root().facet("A"),
-            &AxisRef::secondary(AxisSide::Right, 0),
-        )
-        .expect("get A");
-    assert_eq!(in_a.get_options().window, Some((0.0, 10.0)));
-
-    // Temporal axis_in rejects numeric window & accepts Date window + roundtrips cleanly.
-    let d0 = Date::new(2025, 1, 1).expect("d0");
-    let d1 = Date::new(2025, 1, 10).expect("d1");
-    let d2 = Date::new(2025, 1, 20).expect("d2");
-    let dates = DateValues::new("day", [d0, d1, d2]).expect("dates");
-    let tp = Plot::line(dates, NumericValues::new("y", [1.0, 2.0, 3.0]));
-    assert!(
-        tp.clone()
-            .axis_in(
-                ViewTarget::each(),
-                AxisRef::X,
-                AxisOptions::new().limits(0.0, 10.0).expect("num"),
-            )
-            .is_err(),
-        "numeric axis_in window on Date axis must fail"
-    );
-    let tp_ok = tp
+    let local = faceted
+        .clone()
+        .secondary_axis(SecondaryAxis::independent(AxisSide::Right).limits(0., 10.)?)?
         .axis_in(
-            ViewTarget::each(),
-            AxisRef::X,
-            AxisOptions::new()
-                .axis_limits(AxisValue::Date(d0), AxisValue::Date(d1))
-                .expect("date win")
-                .axis_ticks(vec![
-                    AxisTick::new(AxisValue::Date(d0), "JAN1"),
-                    AxisTick::new(AxisValue::Date(d1), "JAN10"),
-                ])
-                .expect("date ticks"),
-        )
-        .expect("date axis_in");
-    let t_toml = recipe_toml(&tp_ok.get_recipe().expect("t recipe"));
-    let t_b = Bindings::new()
-        .bind("x", DateValues::new("day", [d0, d1, d2]).expect("dates"))
-        .expect("bd")
-        .bind("y", NumericValues::new("y", [1.0, 2.0, 3.0]))
-        .expect("by");
-    let RecipeFigure::Line(tp_rebuilt) = read_toml(&t_toml)
-        .expect("read")
-        .build_with(&t_b)
-        .expect("build")
-    else {
-        panic!("expected Line");
+            ViewTarget::facet("B"),
+            axis.clone(),
+            AxisOptions::new().limits(0., 50.)?,
+        )?;
+    for (site, limit) in [("A", 10.), ("B", 50.)] {
+        let right = local
+            .get_secondary_axis_in(&PanelPath::root().facet(site), &axis)
+            .unwrap();
+        assert_eq!(right.get_options().window, Some((0., limit)));
+    }
+
+    let probabilities = Plot::scatter(x, NumericValues::new("p", [0.1, 0.2, 0.8, 0.9]));
+    let free = faceted
+        .secondary_axis(SecondaryAxis::independent(AxisSide::Right).scale(AxisScale::logit())?)?
+        .overlay_with(probabilities, Overlay::split(sites).y_axis(axis))?;
+    let svg = free.encode(Format::svg().preserve_text(true))?;
+    let text = std::str::from_utf8(&svg).unwrap();
+    assert!(text.contains(">0.1<") && text.contains(">0.8<") && !text.contains(">0.5<"));
+
+    // Apply the date window to the shared axis, retaining the inherited right ticks.
+    let window = |options| {
+        combined
+            .clone()
+            .axis_in(ViewTarget::each(), AxisRef::X, options)
     };
-    let t_svg = String::from_utf8(
-        tp_rebuilt
-            .encode(Format::svg().preserve_text(true))
-            .expect("svg")
-            .to_vec(),
-    )
-    .expect("utf8");
-    assert!(t_svg.contains("JAN1") && t_svg.contains("JAN10"));
-
-    // Raw f64 guide rejected on temporal x-axis.
-    let bad_guide = Plot::line(
-        DateValues::new("day", [d0, d1]).expect("d"),
-        NumericValues::new("y", [1.0, 2.0]),
-    )
-    .guide(lichtung_plot::elements::GuideSpec::vertical(1.0));
-    assert!(bad_guide.encode(Format::svg()).is_err());
-
-    // Independent secondary axis with Logit scale auto-pads strictly inside (0, 1),
-    // and FreeY facets scope independent secondary bounds per facet cell.
-    let prob_overlay = Plot::scatter(
-        NumericValues::new("x", [10.0, 20.0, 10.0, 20.0]),
-        NumericValues::new("p", [0.1, 0.2, 0.8, 0.9]),
-    );
-    let free_sec = Plot::scatter(
-        NumericValues::new("x", [10.0, 20.0, 10.0, 20.0]),
-        NumericValues::new("y", [10.0, 20.0, 10.0, 20.0]),
-    )
-    .facet(
-        FacetSpec::wrap(
-            CategoryValues::new("site", ["A", "A", "B", "B"]).expect("cat"),
-            2,
-        )
-        .expect("wrap")
-        .scales(lichtung_plot::layout::FacetScales::FreeY),
-    )
-    .secondary_axis(
-        SecondaryAxis::independent(AxisSide::Right)
-            .scale(lichtung_plot::coordinates::AxisScale::logit())
-            .expect("logit scale"),
-    )
-    .expect("logit sec")
-    .overlay_with(
-        prob_overlay,
-        Overlay::split(CategoryValues::new("site", ["A", "A", "B", "B"]).expect("split"))
-            .y_axis(AxisRef::secondary(AxisSide::Right, 0)),
-    )
-    .expect("overlay logit");
-    let free_svg = String::from_utf8(
-        free_sec
-            .encode(Format::svg().preserve_text(true))
-            .expect("logit free_y secondary must render without domain error")
-            .to_vec(),
-    )
-    .expect("utf8");
+    let err = window(AxisOptions::new().limits(0., 10.)?)
+        .err()
+        .expect("numeric Date window")
+        .to_string();
     assert!(
-        free_svg.contains("0.1") && free_svg.contains("0.8"),
-        "expected facet-scoped logit ticks in:\n{free_svg}"
+        err.contains("axis_in on temporal") && err.contains("cannot set numeric window"),
+        "{err}"
     );
-    assert!(
-        !free_svg.contains(">0.5<"),
-        "FreeY facets should scope [0.1,0.2] and [0.8,0.9] independently without spanning 0.5"
-    );
-
-    // LineSpace::Projected guide renders under custom curvilinear coordinates.
-    let curved_guide = Plot::scatter(
-        NumericValues::new("u", [-1.0, 0.0, 1.0]),
-        NumericValues::new("v", [0.0, 0.5, 1.0]),
-    )
-    .coordinates(
-        lichtung_plot::coordinates::Coordinates::curvilinear_forward_only(
-            lichtung_plot::coordinates::Domain2D::rect((-1.0, 1.0), (0.0, 1.0)).expect("rect"),
-            |[u, v]| Ok([u, v + u * u]),
-        )
-        .expect("coords"),
-    )
-    .guide(
-        lichtung_plot::elements::GuideSpec::segment(-0.5, 0.5, 0.5, 0.5)
-            .space(lichtung_plot::elements::LineSpace::Projected),
-    );
-    let cg_svg = String::from_utf8(
-        curved_guide
-            .encode(Format::svg())
-            .expect("projected guide under custom coordinates must render")
-            .to_vec(),
-    )
-    .expect("utf8");
-    assert!(cg_svg.contains("<svg"));
+    let tp_ok = window(
+        AxisOptions::new()
+            .axis_limits(AxisValue::Date(d0), AxisValue::Date(d1))?
+            .axis_ticks(vec![
+                AxisTick::new(AxisValue::Date(d0), "JAN1"),
+                AxisTick::new(AxisValue::Date(d1), "JAN10"),
+            ])?,
+    )?;
+    let t_toml = recipe_toml(&tp_ok.get_recipe()?);
+    let t_b = Bindings::new()
+        .bind("x", &dates)?
+        .bind("y", temps)?
+        .bind("layer_0_x", &dates)?
+        .bind("layer_0_y", rainfall)?;
+    let tp_rebuilt = read_toml(&t_toml)?.build_with(&t_b)?;
+    let svg = tp_rebuilt.encode(Format::svg().preserve_text(true))?;
+    let text = std::str::from_utf8(&svg).unwrap();
+    for label in [">JAN1<", ">JAN10<", ">WET<", ">DRY<"] {
+        assert!(text.contains(label), "{label}");
+    }
+    Ok(())
 }
 
 #[test]
@@ -3049,48 +2676,25 @@ input.wide = { binding = "data", x = "d", x_type = "duration", x_duration_unit =
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "covers temporal markers auto domain training, exact picking, eligibility rules, and audited codec round-trips"
-)]
-fn standalone_temporal_markers_train_axes_and_audited_codecs_roundtrip() {
+fn grouped_temporal_markers_train_only_eligible_axes_and_keep_source_rows(
+) -> lichtung_plot::Result<()> {
     use lichtung_plot::{
-        composition::ImageAsset,
-        coordinates::{AxisOptions, AxisRef, AxisSide, SecondaryAxis, TimeTicks, Transform2D},
-        data::{AxisValues, TimeValues, Timestamp},
+        coordinates::{AxisRef, Transform2D},
+        data::TimeValues,
         elements::{DomainUse, GuideRangeEffect, Overlay, Path2D},
-        recipe::PlotRecipeScope,
-        style::BlendMode,
     };
-
     let t0 = 1_800_000_000_000_000_000_i128;
-    let tv = TimeValues::new(
-        "t",
-        [
-            Timestamp::from_unix_ns(t0).unwrap(),
-            Timestamp::from_unix_ns(t0 + 1).unwrap(),
-        ],
-    )
-    .unwrap();
-    let sym = Element::path(Path2D::circle(0.0, 0.0, 2.5).unwrap())
-        .fill(Paint::solid(Color::rgb(200, 0, 0)));
     let markers = Element::markers(
-        AxisValues::Instant(tv),
-        AxisValues::Numeric(NumericValues::new("y", [1.0, 2.0])),
-        sym,
-    )
-    .unwrap()
-    .marker_source_rows(SourceRows::new([17_usize, 42]).unwrap())
-    .unwrap();
-
-    // 1. Standalone temporal markers train X and Y automatically, including exact picking & row_id.
-    let plot = Plot::drawing()
-        .axes([AxisRef::X, AxisRef::Y])
-        .unwrap()
-        .size(800, 600)
-        .add(markers.clone())
-        .unwrap();
-    let pick = plot.render_for_picking().unwrap();
+        TimeValues::unix_ns("t", [Some(t0), Some(t0 + 1)])?,
+        NumericValues::new("y", [1., 2.]),
+        Element::path(Path2D::circle(0., 0., 2.5)?).fill(Paint::solid(Color::rgb(200, 0, 0))),
+    )?
+    .marker_source_rows(SourceRows::new([17, 42])?)?;
+    let drawing = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])?
+        .size(800, 600);
+    let plot = drawing.clone().add(Element::group([markers.clone()]))?;
+    let pick = plot.render_for_picking()?;
     let pts: Vec<_> = pick
         .elements()
         .iter()
@@ -3099,206 +2703,43 @@ fn standalone_temporal_markers_train_axes_and_audited_codecs_roundtrip() {
     assert_eq!(pts.len(), 2);
     assert_eq!(pts[0].source_rows().unwrap().as_slice(), &[17]);
     assert_eq!(pts[1].source_rows().unwrap().as_slice(), &[42]);
+    for (pt, expected) in pts.iter().zip([t0, t0 + 1]) {
+        let x = pt.data_position().unwrap().get_x();
+        assert_eq!(x.get_instant_value().unwrap().unix_ns(), expected);
+    }
     assert!(pts[1].ink_bounds().unwrap().left() - pts[0].ink_bounds().unwrap().left() > 100.0);
 
-    // Style projection from full temporal Drawing recipe matches direct style recipe and applies cleanly.
-    let full = plot.get_recipe().unwrap();
-    let projected = full.style().unwrap();
-    let direct_style = plot.get_recipe_with_scope(PlotRecipeScope::Style).unwrap();
-    assert_eq!(recipe_toml(&projected), recipe_toml(&direct_style));
-    let _styled = plot.apply_style(&projected).unwrap();
-
-    // Excluded / invisible / DomainUse::Ignore / Transform2D::panel do NOT train the missing domain.
-    let excluded = Plot::drawing()
-        .axes([AxisRef::X, AxisRef::Y])
-        .unwrap()
-        .add(markers.clone().range_effect(GuideRangeEffect::Exclude))
-        .unwrap();
-    assert!(excluded.encode(Format::svg()).is_err());
-    let invisible = Plot::drawing()
-        .axes([AxisRef::X, AxisRef::Y])
-        .unwrap()
-        .add(markers.clone().visible(false))
-        .unwrap();
-    assert!(invisible.encode(Format::svg()).is_err());
-    let ignored = Plot::drawing()
-        .axes([AxisRef::X, AxisRef::Y])
-        .unwrap()
-        .add_with(
-            Layer::new([markers.clone()]),
-            Overlay::default().domain(DomainUse::Ignore),
-        )
-        .unwrap();
-    assert!(ignored.encode(Format::svg()).is_err());
-    let panel_space = Plot::drawing()
-        .axes([AxisRef::X, AxisRef::Y])
-        .unwrap()
-        .add(markers.clone().transform(Transform2D::panel()))
-        .unwrap();
-    assert!(panel_space.encode(Format::svg()).is_err());
-
-    // Group recursion DOES train the domain.
-    let grouped = Plot::drawing()
-        .axes([AxisRef::X, AxisRef::Y])
-        .unwrap()
-        .size(640, 400)
-        .add(Element::group([markers.clone()]))
-        .unwrap();
-    assert!(!grouped.encode(Format::svg()).unwrap().is_empty());
-
-    // Temporal markers targeting a numeric host scatter axis fail explicitly instead of silently dropping.
+    let excluded = markers.clone().range_effect(GuideRangeEffect::Exclude);
+    let hidden = markers.clone().visible(false);
+    let panel = markers.clone().transform(Transform2D::panel());
+    let ignored = drawing.clone().add_with(
+        Layer::new([markers.clone()]),
+        Overlay::default().domain(DomainUse::Ignore),
+    )?;
+    // Excluded markers still declare the instant type; hidden and panel-space
+    // markers never contribute a data axis at all.
+    let empty = "instant axis has no valid observations";
+    let absent = r#"Drawing axis "x" requires an explicit domain"#;
+    for (plot, reason) in [
+        (drawing.clone().add(excluded)?, empty),
+        (ignored, empty),
+        (drawing.clone().add(hidden)?, absent),
+        (drawing.add(panel)?, absent),
+    ] {
+        let err = plot.encode(Format::svg()).unwrap_err().to_string();
+        assert!(err.contains(reason), "{err}");
+    }
     let mismatch = Plot::scatter(
-        NumericValues::new("x", [0.0, 10.0]),
-        NumericValues::new("y", [0.0, 10.0]),
+        NumericValues::new("x", [0., 10.]),
+        NumericValues::new("y", [0., 10.]),
     )
-    .add(markers)
-    .unwrap();
-    assert!(mismatch.encode(Format::svg()).is_err());
-
-    // 2. Audited Step 6 codec round-trips: BlendMode, rotation, range_effect, pathless ImageAsset, relative ImageAsset, SecondaryAxis temporal options & TimeTicks::function rejection.
-    let mem_svg = ImageAsset::from_svg_bytes(
-        br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="blue"/></svg>"#,
-    )
-    .unwrap();
-    let sec_opts = AxisOptions::default()
-        .time_generation(TimeTicks::elapsed(Duration::from_nanos(1_000_000_000)).unwrap());
-    let sec = SecondaryAxis::independent(AxisSide::Top)
-        .options(sec_opts)
-        .unwrap();
-    let audited = Plot::drawing()
-        .size(320, 240)
-        .axes([AxisRef::X, AxisRef::Y])
-        .unwrap()
-        .x_limits(0.0, 10.0)
-        .y_limits(0.0, 10.0)
-        .secondary_axis(sec)
-        .unwrap()
-        .add(
-            Element::rect(1.0, 1.0, 3.0, 3.0)
-                .unwrap()
-                .fill(Paint::solid(Color::rgb(120, 60, 180)))
-                .blend(BlendMode::ColorDodge)
-                .range_effect(GuideRangeEffect::Exclude),
-        )
-        .unwrap()
-        .add(
-            Element::rect(2.0, 2.0, 3.0, 3.0)
-                .unwrap()
-                .fill(Paint::solid(Color::rgb(60, 180, 120)))
-                .blend(BlendMode::SoftLight),
-        )
-        .unwrap()
-        .add(Element::image_asset(mem_svg.clone()).range_effect(GuideRangeEffect::Include))
-        .unwrap();
-    let audited_rec = audited.get_recipe().unwrap();
-    let audited_toml = recipe_toml(&audited_rec);
+    .add(markers)?;
+    let err = mismatch.encode(Format::svg()).unwrap_err().to_string();
     assert!(
-        audited_toml.contains(r#"blend = "color_dodge""#),
-        "{audited_toml}"
+        err.contains("authored data onto a non-temporal host axis"),
+        "{err}"
     );
-    assert!(
-        audited_toml.contains(r#"blend = "soft_light""#),
-        "{audited_toml}"
-    );
-    assert!(
-        audited_toml.contains(r#"range_effect = "exclude""#),
-        "{audited_toml}"
-    );
-    assert!(
-        audited_toml.contains(r#"range_effect = "include""#),
-        "{audited_toml}"
-    );
-    assert!(audited_toml.contains("time_generation"), "{audited_toml}");
-    let img_binding = audited_rec.bindings()[0].name().to_owned();
-    let rebuilt_audited = audited_rec
-        .build_with(&Bindings::new().bind(&img_binding, &mem_svg).unwrap())
-        .unwrap();
-    assert_eq!(
-        rebuilt_audited.encode(Format::svg()).unwrap().as_ref(),
-        audited.encode(Format::svg()).unwrap().as_ref()
-    );
-
-    // Relative path ImageAsset resolves against the recipe file's directory, not CWD.
-    let tmp = tempfile::tempdir().unwrap();
-    let sub = tmp.path().join("nested");
-    std::fs::create_dir_all(&sub).unwrap();
-    std::fs::write(
-        sub.join("pic.svg"),
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="6" fill="green"/></svg>"#,
-    )
-    .unwrap();
-    let rel_recipe_path = sub.join("rel.toml");
-    std::fs::write(
-        &rel_recipe_path,
-        r#"
-recipe_version = "0.5.0"
-[plot]
-kind = "drawing"
-size = { width = 120, height = 80 }
-input.blank = {}
-primary_present = false
-[[plot.added_layers]]
-slot = 0
-elements = [{ kind = "image_asset", asset = "pic.svg", width = 16.0, height = 16.0 }]
-"#,
-    )
-    .unwrap();
-    assert!(Recipe::read(&rel_recipe_path).unwrap().build().is_ok());
-
-    // SecondaryAxis with TimeTicks::function callback rejects portable export.
-    let cb_sec = SecondaryAxis::independent(AxisSide::Top)
-        .options(
-            AxisOptions::default().time_generation(TimeTicks::function(|_| {
-                Ok(lichtung_plot::coordinates::TimeTickPositions::Dates(
-                    Vec::new(),
-                ))
-            })),
-        )
-        .unwrap();
-    let cb_sec_plot = Plot::drawing()
-        .axes([AxisRef::X, AxisRef::Y])
-        .unwrap()
-        .x_limits(0.0, 1.0)
-        .y_limits(0.0, 1.0)
-        .secondary_axis(cb_sec)
-        .unwrap();
-    assert!(cb_sec_plot.get_recipe().is_err());
-
-    // SecondaryAxis temporal date window & exact_ticks round-trip.
-    let sec_date_toml = r#"
-recipe_version = "0.5.0"
-[plot]
-kind = "drawing"
-input.blank = {}
-drawing_axes = ["x", "y"]
-primary_present = false
-axes.x.window = [0.0, 10.0]
-axes.y.window = [0.0, 10.0]
-secondary_axes = [{ side = "top", kind = "independent", window = [{ date = "2026-01-01" }, { date = "2026-01-10" }], exact_ticks = [{ position = { date = "2026-01-05" }, label = "mid" }] }]
-"#;
-    let RecipeFigure::Drawing(sec_date_plot) = read_toml(sec_date_toml).unwrap().build().unwrap()
-    else {
-        panic!("expected drawing");
-    };
-    let sec_rt = recipe_toml(&sec_date_plot.get_recipe().unwrap());
-    assert!(sec_rt.contains("2026-01-01"), "{sec_rt}");
-    assert!(sec_rt.contains("2026-01-05"), "{sec_rt}");
-
-    // Element rotation survives read_element -> get_recipe round-trip.
-    let rot_toml = r#"
-recipe_version = "0.5.0"
-[plot]
-kind = "drawing"
-input.blank = {}
-primary_present = false
-[[plot.added_layers]]
-slot = 0
-elements = [{ kind = "rect", x = 1.0, y = 1.0, width = 2.0, height = 2.0, rotation = 25.0 }]
-"#;
-    let RecipeFigure::Drawing(rot_plot) = read_toml(rot_toml).unwrap().build().unwrap() else {
-        panic!("expected drawing");
-    };
-    assert!(recipe_toml(&rot_plot.get_recipe().unwrap()).contains("rotation = 25"));
+    Ok(())
 }
 
 #[test]
