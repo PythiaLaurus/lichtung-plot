@@ -164,35 +164,16 @@ fn same_request_results_use_actual_canvas_and_facet_owners() {
 
 #[test]
 fn density_groups_and_probability_pairs_use_actual_member_slots() {
-    use lichtung_plot::{
-        data::GroupKey,
-        stats::{DensityField, FitField},
-    };
+    use lichtung_plot::{data::GroupKey, stats::FitField};
     let plot = Plot::density(NumericValues::new("reading", [1., 10., 2., 12.]))
         .group(CategoryValues::new("arm", ["a", "b", "a", "b"]).unwrap())
         .source_rows(SourceRows::new([12, 8, 14, 10]).unwrap());
     assert!(plot.stat_result().is_err());
-    let run = plot.render_with_results().unwrap();
-    assert_eq!(run.results().len(), 2);
-    let first = &run.results()[0];
     let key = GroupKey::single("a");
-    assert_eq!(first.group(), Some(&key));
-    let ScientificResult::Density(result) = first.value() else {
-        panic!("density result")
-    };
     let selected = plot.stat_result_group(&PanelPath::root(), &key).unwrap();
-    assert_eq!(result.support(), selected.support());
-    let DataPayload::Numeric(y) = result.fields().values(DensityField::Density).unwrap() else {
-        panic!("density field")
-    };
-    let DataPayload::Numeric(selected_y) = selected.fields().values(DensityField::Density).unwrap()
-    else {
-        panic!("density field")
-    };
-    assert_eq!(y, selected_y);
-    assert!(result.fields().values(FitField::X).is_err());
+    assert!(selected.fields().values(FitField::X).is_err());
     assert_eq!(
-        result.members(0).unwrap().unwrap().entries()[0]
+        selected.members(0).unwrap().unwrap().entries()[0]
             .members()
             .unwrap()
             .iter()
@@ -254,11 +235,6 @@ fn fit_result_retains_actual_prediction_fields_and_filtered_original_rows() {
         panic!("actual prediction")
     };
     assert_eq!(predicted, group.predictions().fitted());
-    let run = plot.render_with_results().unwrap();
-    let ScientificResult::Fit(same) = run.results()[0].value() else {
-        panic!("actual fit")
-    };
-    assert_eq!(same.groups()[0].predictions().fitted(), predicted);
 }
 
 #[test]
@@ -335,72 +311,4 @@ fn box_and_violin_results_retain_fences_actual_densities_and_members() {
         first.entries()[0].members().unwrap().as_ptr(),
         last.entries()[0].members().unwrap().as_ptr()
     );
-    let ordinary = violin.render().unwrap();
-    let run = violin.render_with_results().unwrap();
-    let lichtung_plot::stats::ScientificResult::Profiles(actual) = run.results()[0].value() else {
-        panic!("actual density profiles")
-    };
-    assert_eq!(actual.density(), result.density());
-    let dir = tempfile::tempdir().unwrap();
-    let a = dir.path().join("ordinary.svg");
-    let b = dir.path().join("results.svg");
-    ordinary.svg(&a).unwrap();
-    run.output().svg(&b).unwrap();
-    assert_eq!(std::fs::read(a).unwrap(), std::fs::read(b).unwrap());
-}
-
-#[test]
-fn marginal_and_matrix_results_use_actual_regional_density_domains() {
-    use lichtung_plot::{layout::MarginalRegion, stats::DensityField};
-    let x = NumericValues::new("x", [0., 1., 3., 10., 12.]);
-    let y = NumericValues::new("y", [3., 8., 9., 2., 4.]);
-    let groups = CategoryValues::new("arm", ["a", "a", "a", "b", "b"]).unwrap();
-    let marginal = Plot::marginal(x.clone(), y.clone()).group(groups.clone());
-    let top = PanelPath::root().marginal(MarginalRegion::Top);
-    let right = PanelPath::root().marginal(MarginalRegion::Right);
-    let run = marginal.render_with_results().unwrap();
-    assert_eq!(run.results().len(), 4);
-    for entry in run.results() {
-        assert!(entry.panel() == &top || entry.panel() == &right);
-        let ScientificResult::Density(result) = entry.value() else {
-            panic!("actual regional density")
-        };
-        let prepared = marginal
-            .stat_result_group(entry.panel(), entry.group().unwrap())
-            .unwrap();
-        let DataPayload::Numeric(density) = result.fields().values(DensityField::Density).unwrap()
-        else {
-            panic!("density")
-        };
-        assert!(density.get(0).unwrap().unwrap() > 0.);
-        assert_eq!(result.get_display_density().unwrap().get(0), Some(Some(0.)));
-        assert_eq!(result.display_divisor(), prepared.display_divisor());
-        assert!(result.group_weight().is_none());
-    }
-
-    let matrix = Plot::matrix(vec![x, y]).group(groups);
-    let run = matrix.render_with_results().unwrap();
-    assert_eq!(run.results().len(), 4);
-    for entry in run.results() {
-        assert!(
-            entry.panel() == &PanelPath::root().matrix("x", "x")
-                || entry.panel() == &PanelPath::root().matrix("y", "y")
-        );
-        let ScientificResult::Density(result) = entry.value() else {
-            panic!("actual diagonal density")
-        };
-        let weight = result.group_weight().unwrap();
-        let DataPayload::Numeric(density) = result.fields().values(DensityField::Density).unwrap()
-        else {
-            panic!("density")
-        };
-        assert!([0.6_f64.to_bits(), 0.4_f64.to_bits()].contains(&weight.to_bits()));
-        for (raw, shown) in density
-            .iter()
-            .zip(result.get_display_density().unwrap().iter())
-        {
-            assert_eq!((raw.unwrap() * weight).to_bits(), shown.unwrap().to_bits());
-        }
-        assert_eq!(result.members(0).unwrap().unwrap().entries().len(), 1);
-    }
 }

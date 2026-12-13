@@ -123,7 +123,10 @@ fn natural_wide_facet_headers_have_complete_content() {
     let out = plot.render().unwrap();
     assert!(out.width().is_finite() && out.height().is_finite());
     assert!(out.width() > 0.0 && out.height() > 0.0);
-    let svg = render_svg(plot, "natural-wide-facet-headers").unwrap();
-    assert_eq!(clip_rects(&svg).len(), 2);
+    let bytes = out
+        .encode(lichtung_plot::output::Format::svg().preserve_text(true))
+        .unwrap();
+    let svg = std::str::from_utf8(&bytes).unwrap();
+    assert_eq!(clip_rects(svg).len(), 2);
     assert!(svg.contains("1208925819614629174706177"));
 }
