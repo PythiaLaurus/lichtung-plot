@@ -1,7 +1,7 @@
 //! Equal ordering parameters are not evidence of a common crossing.
 //! Reconstruct the two exact equations only when the removed strips meet.
 
-use super::{power, repeated, unresolved, Axis, Cut, Equation, Source};
+use super::{contact, power, repeated, unresolved, Axis, Cut, Equation, Source};
 use crate::numeric::binary::units;
 use crate::Result;
 use num_bigint::{BigInt, Sign};
@@ -12,24 +12,27 @@ impl Cut {
         self,
         other: Self,
         source: Source,
-        axes: &[Axis; 2],
+        axes: &[Axis],
     ) -> Result<Ordering> {
         let (Some((i, x)), Some((j, y))) = (self.edge, other.edge) else {
             return Ok(self.t.total_cmp(&other.t));
         };
         // Distinct nearest-even polynomial results have a strict order,
         // even when there is no representable parameter between them.
-        if (self.t - other.t).abs() > self.radius + other.radius {
+        if (self.t - other.t).abs() > self.radius + other.radius
+            || self.t <= 0. && other.t <= 0.
+            || self.t >= 1. && other.t >= 1.
+        {
             return Ok(self.t.total_cmp(&other.t));
         }
         let first = axes[i].equation(source, x)?;
         let last = axes[j].equation(source, y)?;
         let shared = match (first, last) {
             (Equation::Line(a, b), Equation::Line(c, d)) => a * d == b * c,
-            (Equation::Bezier(a), Equation::Bezier(b)) => common_root(&a, &b, self.t)?,
-            (Equation::Arc(a), Equation::Arc(b)) => {
-                common_ray(&a, &b, self.positive_ray, other.positive_ray)
+            (Equation::Bezier(a), Equation::Bezier(b)) => {
+                common_root(factor(&a, self.contact), factor(&b, other.contact), self.t)?
             }
+            (Equation::Arc(a), Equation::Arc(b)) => common_ray(&a, &b, self, other),
             _ => unreachable!("one source primitive"),
         };
         if !shared {
@@ -39,12 +42,16 @@ impl Cut {
     }
 }
 
-// Low to high powers. Reduce a multiple root to just its odd crossing,
-// so a common contact elsewhere cannot stand in for this crossing.
+// Reduce to the requested multiplicity so a contact elsewhere cannot
+// stand in for this crossing (or vice versa).
 type Polynomial = [BigInt; 4];
 
-fn odd(controls: &Polynomial) -> Polynomial {
-    match repeated(controls) {
+fn factor(controls: &Polynomial, even: bool) -> Polynomial {
+    match if even {
+        contact(controls)
+    } else {
+        repeated(controls)
+    } {
         Some((n, d)) => [-n, d, BigInt::default(), BigInt::default()],
         None => power(controls),
     }
@@ -72,8 +79,8 @@ fn gcd(mut a: Polynomial, mut b: Polynomial) -> Polynomial {
     a
 }
 
-fn common_root(a: &Polynomial, b: &Polynomial, t: f64) -> Result<bool> {
-    let factor = gcd(odd(a), odd(b));
+fn common_root(a: Polynomial, b: Polynomial, t: f64) -> Result<bool> {
+    let factor = gcd(a, b);
     let Some(n) = degree(&factor).filter(|n| *n > 0) else {
         return Ok(false);
     };
@@ -100,16 +107,25 @@ fn common_root(a: &Polynomial, b: &Polynomial, t: f64) -> Result<bool> {
 
 // Intersect both edge equations in (cos θ, sin θ). The oriented
 // determinants select which of the two crossing rays each cut represents.
-fn common_ray([a, b, c]: &[BigInt; 3], [d, e, f]: &[BigInt; 3], first: bool, last: bool) -> bool {
+fn common_ray([a, b, c]: &[BigInt; 3], [d, e, f]: &[BigInt; 3], first: Cut, last: Cut) -> bool {
     let det = a * e - b * d;
     let x = b * f - c * e;
     let y = c * d - a * f;
     if det.sign() == Sign::NoSign {
         return x.sign() == Sign::NoSign
             && y.sign() == Sign::NoSign
-            && ((a * d + b * e).sign() == Sign::Plus) == (first == last);
+            && (first.contact
+                || ((a * d + b * e).sign() == Sign::Plus)
+                    == (first.positive_ray == last.positive_ray));
     }
+    let matches = |v: BigInt, cut: Cut| {
+        if cut.contact {
+            v.sign() == Sign::NoSign
+        } else {
+            (v.sign() == det.sign()) == cut.positive_ray
+        }
+    };
     &x * &x + &y * &y == &det * &det
-        && ((a * &y - b * &x).sign() == det.sign()) == first
-        && ((d * &y - e * &x).sign() == det.sign()) == last
+        && matches(a * &y - b * &x, first)
+        && matches(d * &y - e * &x, last)
 }

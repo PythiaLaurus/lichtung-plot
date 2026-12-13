@@ -1,6 +1,5 @@
-//! Crossings of a raw open break boundary after source affines. Only odd
-//! roots change membership. The sign immediately after t=0 plus the ordered
-//! crossings determines every open cell, including tangencies from inside.
+//! Intersections after source affines. Only odd roots change sides;
+//! strict domains additionally exclude contacts and boundary endpoints.
 
 mod common;
 
@@ -16,6 +15,8 @@ pub(super) struct Cut {
     pub t: f64,
     pub radius: f64,
     pub(super) edge: Option<(usize, f64)>,
+    pub(super) singular: bool,
+    contact: bool,
     positive_ray: bool,
     // A rounded parameter can lose most of the significant digits of a
     // descending line's small endpoint. Round its coordinates just once.
@@ -28,6 +29,8 @@ impl Cut {
             t,
             radius: 0.,
             edge: None,
+            singular: false,
+            contact: false,
             positive_ray: false,
             point: None,
         }
@@ -116,30 +119,68 @@ impl Axis {
         level: f64,
         cuts: &mut Vec<Cut>,
     ) -> Result<Sign> {
+        self.intersections(index, source, level, false, cuts)
+    }
+
+    fn intersections(
+        &self,
+        index: usize,
+        source: Source,
+        level: f64,
+        strict: bool,
+        cuts: &mut Vec<Cut>,
+    ) -> Result<Sign> {
         let begin = cuts.len();
-        let sign = match self.equation(source, level)? {
-            Equation::Line(first, last) => {
-                if first.sign() == Sign::NoSign {
-                    return Ok(last.sign());
+        let equation = self.equation(source, level)?;
+        if strict {
+            let ends = match &equation {
+                Equation::Line(a, b) => Some([a, b]),
+                Equation::Bezier(p) => Some([&p[0], &p[3]]),
+                Equation::Arc(_) => None,
+            };
+            if let Some(ends) = ends {
+                for (t, v) in [0., 1.].into_iter().zip(ends) {
+                    if v.sign() == Sign::NoSign {
+                        push(
+                            cuts,
+                            Cut {
+                                contact: true,
+                                ..Cut::at(t)
+                            },
+                        )?;
+                    }
                 }
-                if last.sign() != Sign::NoSign && first.sign() != last.sign() {
+            }
+        }
+        let sign = match equation {
+            Equation::Line(first, last) => {
+                if first.sign() != Sign::NoSign
+                    && last.sign() != Sign::NoSign
+                    && first.sign() != last.sign()
+                {
                     let Source::Line(a, b) = source else {
                         unreachable!()
                     };
                     push(cuts, Cut::line(a, b, &first, &last)?)?;
                 }
-                first.sign()
+                side([&first, &last].into_iter())
             }
             Equation::Bezier(controls) => {
                 let first = side(controls.iter());
                 let count = variations(&controls);
-                if count == 0 {
-                    return Ok(first);
-                }
-                let reduction = if count > 1 { repeated(&controls) } else { None };
-                match reduction {
-                    Some((n, d)) => ratio(&n, &d, cuts)?,
-                    None => isolate(controls, cuts)?,
+                if count > 0 {
+                    let reduction = if count > 1 { repeated(&controls) } else { None };
+                    match reduction {
+                        Some((n, d)) => {
+                            ratio(&n, &d, false, cuts)?;
+                            if strict {
+                                if let Some((n, d)) = contact(&controls) {
+                                    ratio(&n, &d, true, cuts)?;
+                                }
+                            }
+                        }
+                        None => isolate(controls, cuts)?,
+                    }
                 }
                 first
             }
@@ -147,13 +188,69 @@ impl Axis {
                 let Source::Arc(s) = source else {
                     unreachable!()
                 };
-                arc(&a, &b, &c, s.start_radians(), s.sweep_radians(), cuts)?
+                arc(
+                    &a,
+                    &b,
+                    &c,
+                    s.start_radians(),
+                    s.sweep_radians(),
+                    strict,
+                    cuts,
+                )?
             }
         };
         for cut in &mut cuts[begin..] {
             cut.edge = Some((index, level));
+            cut.singular = strict;
         }
         Ok(sign)
+    }
+
+    /// Remove the complement of one half-space. A strict boundary
+    /// removes even an isolated point without flipping either neighbor.
+    pub(super) fn exclude(
+        &self,
+        index: usize,
+        source: Source,
+        level: f64,
+        keep: Sign,
+        strict: bool,
+        hidden: &mut Vec<std::ops::Range<Cut>>,
+    ) -> Result<()> {
+        let mut cuts = Vec::new();
+        let sign = self.intersections(index, source, level, strict, &mut cuts)?;
+        if sign == Sign::NoSign {
+            if strict {
+                push(hidden, Cut::at(0.)..Cut::at(1.))?;
+            }
+            return Ok(());
+        }
+        cuts.sort_unstable_by(|a, b| a.t.total_cmp(&b.t));
+        let mut outside = sign != keep;
+        let mut start = Cut::at(0.);
+        let mut previous: Option<Cut> = None;
+        for end in cuts {
+            crate::operation::check()?;
+            if previous.is_some_and(|c| end.t - c.t <= end.radius + c.radius) {
+                return Err(unresolved());
+            }
+            previous = Some(end);
+            if end.contact {
+                if !outside {
+                    push(hidden, end..end)?;
+                }
+            } else {
+                if outside {
+                    push(hidden, start..end)?;
+                }
+                start = end;
+                outside = !outside;
+            }
+        }
+        if outside {
+            push(hidden, start..Cut::at(1.))?;
+        }
+        Ok(())
     }
 }
 
@@ -163,10 +260,16 @@ enum Equation {
     Arc([BigInt; 3]),
 }
 
-fn ratio(n: &BigInt, d: &BigInt, cuts: &mut Vec<Cut>) -> Result<()> {
+fn ratio(n: &BigInt, d: &BigInt, contact: bool, cuts: &mut Vec<Cut>) -> Result<()> {
     if n.sign() == d.sign() && n.magnitude() < d.magnitude() {
         let t = signed_ratio(n.magnitude().clone().into(), d.magnitude().clone())?;
-        push(cuts, Cut::interior(t)?)?;
+        push(
+            cuts,
+            Cut {
+                contact,
+                ..Cut::interior(t)?
+            },
+        )?;
     }
     Ok(())
 }
@@ -198,6 +301,17 @@ fn power([p, q, r, s]: &[BigInt; 4]) -> [BigInt; 4] {
     let b: BigInt = (p - q * 2 + r) * 3;
     let c: BigInt = (q - p) * 3;
     [p.clone(), c, b, a]
+}
+
+// Called only for a vanishing discriminant. The double root is rational;
+// a triple root was already counted as an odd crossing.
+fn contact(controls: &[BigInt; 4]) -> Option<(BigInt, BigInt)> {
+    let [d, c, b, a] = power(controls);
+    if a.sign() == Sign::NoSign {
+        return (b.sign() != Sign::NoSign).then(|| (-c, b * 2));
+    }
+    let delta: BigInt = &b * &b - &a * &c * 3;
+    (delta.sign() != Sign::NoSign).then(|| (a * d * 9 - b * c, delta * 2))
 }
 
 // Remove even roots exactly, including non-dyadic contacts. For a cubic
@@ -273,11 +387,13 @@ fn arc(
     c: &BigInt,
     start: f64,
     sweep: f64,
+    strict: bool,
     cuts: &mut Vec<Cut>,
 ) -> Result<Sign> {
     let square = a * a + b * b;
     let disc = &square - c * c;
-    if disc.sign() != Sign::Plus {
+    let tangent = disc.sign() == Sign::NoSign;
+    if disc.sign() == Sign::Minus || tangent && (!strict || square.sign() == Sign::NoSign) {
         return Ok(c.sign());
     }
     if start.abs() + sweep.abs() > 4096. {
@@ -303,7 +419,7 @@ fn arc(
     // Each term is bounded by the unwrapped angular extent plus one turn.
     let error = em.max(ep) + 8. * f64::EPSILON * (TAU + start.abs() + sweep.abs());
     let separation = (plus - minus).abs();
-    if separation.min(TAU - separation) <= 2. * error {
+    if !tangent && separation.min(TAU - separation) <= 2. * error {
         return Err(unresolved());
     }
     let mut first = f64::INFINITY;
@@ -311,6 +427,15 @@ fn arc(
     for (dir, angle) in [(-1., minus), (1., plus)] {
         let mut travel = ((angle - start) * sweep.signum()).rem_euclid(TAU);
         if travel == 0. {
+            if strict {
+                push(
+                    cuts,
+                    Cut {
+                        contact: true,
+                        ..Cut::at(0.)
+                    },
+                )?;
+            }
             travel = TAU;
         }
         if travel < first {
@@ -325,17 +450,35 @@ fn arc(
         let initial = travel;
         while travel < sweep.abs() {
             crate::operation::check()?;
+            if strict && (travel <= error || sweep.abs() - travel <= error) {
+                return Err(unresolved());
+            }
             let t = travel / sweep.abs();
             push(
                 cuts,
                 Cut {
                     radius: error / sweep.abs(),
+                    contact: tangent,
                     positive_ray: dir > 0.,
                     ..Cut::interior(t)?
                 },
             )?;
             turn += 1;
             travel = initial + f64::from(turn) * TAU;
+        }
+        if strict && travel <= sweep.abs() {
+            push(
+                cuts,
+                Cut {
+                    contact: true,
+                    ..Cut::at(1.)
+                },
+            )?;
+        } else if strict && travel - sweep.abs() <= error {
+            return Err(unresolved());
+        }
+        if tangent {
+            return Ok(c.sign());
         }
     }
     Ok(sign)

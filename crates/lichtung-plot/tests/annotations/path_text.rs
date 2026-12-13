@@ -1498,3 +1498,94 @@ fn symlog_smooth_arc_freezes_decoration_through_a_threshold() -> Result<()> {
     assert_eq!(out.encode(png.clone())?, replay.encode(png)?);
     Ok(())
 }
+
+#[test]
+fn log_domain_contacts_split_runs_without_truncating_them() -> Result<()> {
+    use lichtung_plot::coordinates::{AxisInterval, AxisScale};
+    // After the source affine, x=(1-3t)^2 touches zero at t=1/3.
+    // The next two edges share an invalid endpoint. The final crossing
+    // has a finite arm beyond a break, extending past the panel.
+    let path = Path2D::new()
+        .move_to(0., 0.)?
+        .quad_to(0.5, -3., 1., 3.)?
+        .move_to(0., 0.)?
+        .line_to(0.5, -1.)?
+        .line_to(1., 0.)?
+        .move_to(0., -2.)?
+        .line_to(0., -1.)?
+        .move_to(0.5, -2.)?
+        .line_to(0.5, 15.)?;
+    let tf = Transform2D::data().before(Affine2D::matrix(0., 1., 1., 0., 1., 0.)?);
+    let label = Element::pathtext(path, "X")
+        .transform(tf)
+        .align(PathAlign::Center)
+        .reverse(true);
+    for scale in [AxisScale::Log10, AxisScale::log(2.)?] {
+        let plot = Plot::drawing()
+            .size(400, 200)
+            .x_limits(1., 12.)
+            .y_limits(0., 1.)
+            .x_scale(scale)
+            .x_breaks([AxisInterval::open(4., 8.)?])?;
+        let measure = |i| path_metrics(&plot.clone().add(label.clone().part(i))?);
+        for (part, contour) in [0, 0, 1, 1, 3].into_iter().enumerate() {
+            let err = measure(part).unwrap_err().to_string();
+            assert!(
+                err.contains(&format!("part {part}"))
+                    && err.contains(&format!("source contour {contour}"))
+                    && err.contains("command")
+                    && err.contains("unbounded")
+                    && err.contains("x=0 at t="),
+                "{err}"
+            );
+        }
+        let p = measure(5)?;
+        assert_eq!((p.part(), p.source_contour()), (5, 3));
+        assert!((p.length() - 384. * 2_f64.ln() / 6_f64.ln()).abs() < 1e-7);
+        assert!(p.tangent().0 < 0.);
+    }
+    Ok(())
+}
+
+#[test]
+fn logit_open_ends_include_repeated_contacts_and_arc_turns() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisScale,
+        elements::{AngleUnit, ArcEnd},
+    };
+    let plot = Plot::drawing()
+        .size(400, 200)
+        .x_limits(0.2, 0.8)
+        .y_limits(-1., 1.)
+        .x_scale(AxisScale::Logit);
+    // Two complete turns, starting and ending at 1, contact 0,1,0
+    // in the interior. A boundary-coincident segment contributes no part.
+    let path = Path2D::arc((0.5, 0.), 0.5, 0., ArcEnd::Sweep(-720.), AngleUnit::Degree)?
+        .move_to(1., 0.)?
+        .line_to(1., 1.)?
+        .move_to(0.75, 0.)?
+        .quad_to(1.25, 0., 0.75, 0.)?
+        .move_to(-1., 0.)?
+        .line_to(2., 0.)?
+        .line_to(-1., 0.)?
+        .move_to(0.2, 0.)?
+        .line_to(0.8, 0.)?;
+    let measure = |i| {
+        path_metrics(
+            &plot
+                .clone()
+                .add(Element::pathtext(path.clone(), "X").part(i))?,
+        )
+    };
+    for i in 0..8 {
+        let err = measure(i).unwrap_err().to_string();
+        assert!(
+            err.contains("unbounded logit domain") && err.contains("t="),
+            "{i}: {err}"
+        );
+    }
+    let p = measure(8)?;
+    assert_eq!((p.part(), p.source_contour()), (8, 4));
+    assert!((p.length() - 400.).abs() < 1e-7);
+    Ok(())
+}

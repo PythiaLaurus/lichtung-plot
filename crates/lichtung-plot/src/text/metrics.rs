@@ -134,7 +134,7 @@ impl PathTextMetrics {
         self.part
     }
 
-    /// Original zero-based contour, before splitting at axis breaks.
+    /// Original zero-based contour, before projection and splitting.
     pub const fn source_contour(&self) -> usize {
         self.source_contour
     }

@@ -523,7 +523,7 @@ specifies top-down page pixels. Full and style recipe export of a path
 label is unsupported.
 
 Select the zero-based continuous `part` (default 0) in declaration order
-before reversing. Without axis breaks this is the original contour index.
+before reversing. Without splitting this is the original contour index.
 `MoveTo` starts a new contour; a label never bridges parts. Project the
 source line, quadratic/cubic Bézier or directed circular arc, including
 arc connectors and closing lines. An affine line or Bézier keeps its
@@ -558,6 +558,18 @@ intervals across both used axes. Contacts on the retained side do not
 split a part; isolated boundary points do not create one. A boundary
 segment itself is retained. Apply this also to connectors and `Close`.
 
+On used Log10 and general log inputs retain only `x > 0`; on logit
+retain only `0 < x < 1`. Intersect these strict domains after source
+affines, together with both axes' open strips. Unlike a break edge, a
+pole excludes even a single parameter: remove double roots, arc contacts
+on every turn and invalid command endpoints, including the closing seam.
+An even contact does not toggle the incident side. Discard wholly invalid
+travel and boundary-coincident commands. A positive parameter interval
+ending at a pole still counts as a part. Selecting it for full measurement
+fails with the original contour, command, parameter and unbounded domain
+endpoint. Never truncate it at an epsilon or the ordinary clip. Finite
+parts elsewhere (including beyond a break) remain independently usable.
+
 Round line crossing coordinates from the exact barycentric ratio, not
 from the rounded ordering parameter. For polynomial crossings use the
 same nearest-even binary64 ordering parameter for exact ratios and
@@ -568,7 +580,7 @@ scale branches even when no interior parameter is representable.
 
 When unioning open strips, equal rounded parameters alone do not prove
 contact. Compare line ratios exactly. For Béziers require a common
-factor of the two odd-crossing polynomials with a root in this rounding
+factor of the two relevant crossing or contact polynomials in this rounding
 cell. For overlapping arc enclosures require the same directed solution
 on the unit circle. Diagnose distinct crossings that cannot be separated
 at this resolution rather than bridging or deleting a short run.

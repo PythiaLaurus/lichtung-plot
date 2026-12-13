@@ -26,6 +26,14 @@ fn push<T>(target: &mut Vec<T>, value: T) -> Result<()> {
 struct Boundaries<'a> {
     axes: [Axis; 2],
     gaps: [&'a [AxisInterval]; 2],
+    scales: &'a [AxisScale; 2],
+}
+
+fn open_domain(s: &AxisScale) -> bool {
+    matches!(
+        s,
+        AxisScale::Log10 | AxisScale::Log { .. } | AxisScale::Logit
+    )
 }
 
 fn axes(map: &CurveMap) -> Result<[Axis; 2]> {
@@ -40,6 +48,12 @@ impl Boundaries<'_> {
         let mut hidden = Vec::new();
         let mut cuts = Vec::new();
         for (i, (axis, gaps)) in self.axes.iter().zip(self.gaps).enumerate() {
+            if open_domain(&self.scales[i]) {
+                axis.exclude(i, source, 0., Sign::Plus, true, &mut hidden)?;
+                if matches!(self.scales[i], AxisScale::Logit) {
+                    axis.exclude(i, source, 1., Sign::Minus, true, &mut hidden)?;
+                }
+            }
             for gap in gaps {
                 crate::operation::checkpoint()?;
                 cuts.clear();
@@ -65,9 +79,42 @@ impl Boundaries<'_> {
                 }
             }
         }
-        hidden.sort_unstable_by(|a, b| a.start.t.total_cmp(&b.start.t));
         Ok(hidden)
     }
+}
+
+// Union first. If an open break and a pole share a limit the pole
+// wins, including when the excluded set consists of that one point.
+fn retained(source: Source, axes: &[Axis], mut hidden: Vec<Range<Cut>>) -> Result<Vec<Range<Cut>>> {
+    hidden.sort_unstable_by(|a, b| a.start.t.total_cmp(&b.start.t));
+    let mut kept = Vec::new();
+    let mut start = Cut::at(0.);
+    let mut ranges = hidden.into_iter().peekable();
+    while let Some(mut gap) = ranges.next() {
+        crate::operation::check()?;
+        while let Some(next) = ranges.peek() {
+            crate::operation::check()?;
+            if gap.end.compare(next.start, source, axes)?.is_lt() {
+                break;
+            }
+            if next.start.singular && gap.start.compare(next.start, source, axes)?.is_eq() {
+                gap.start = next.start;
+            }
+            let order = gap.end.compare(next.end, source, axes)?;
+            if order.is_lt() || order.is_eq() && next.end.singular {
+                gap.end = next.end;
+            }
+            ranges.next();
+        }
+        if start.t < gap.start.t {
+            push(&mut kept, start..gap.start)?;
+        }
+        start = gap.end;
+    }
+    if start.t < 1. {
+        push(&mut kept, start..Cut::at(1.))?;
+    }
+    Ok(kept)
 }
 
 pub(super) struct Piece {
@@ -180,6 +227,25 @@ pub(super) struct Run {
 }
 
 impl Run {
+    fn require_finite(&self, map: &CurveMap) -> Result<()> {
+        for piece in &self.pieces {
+            crate::operation::check()?;
+            for cut in [piece.span.start, piece.span.end] {
+                if cut.singular {
+                    let (i, level) = cut.edge.expect("domain edge");
+                    let why = format!(
+                        "unbounded {} domain endpoint on {}={level} at t={}; cannot measure full pathtext part",
+                        map.scales[i].kind_name(), ["x", "y"][i], cut.t
+                    );
+                    return Err(piece
+                        .locate(Error::Render(why.into()))
+                        .with_prefix(&format!("source contour {}", self.contour)));
+                }
+            }
+        }
+        Ok(())
+    }
+
     // Topology was established by crossings. Any interior point now
     // identifies the unique affine branch of each broken scale.
     pub(super) fn branch(&self, map: &CurveMap) -> Result<[f64; 2]> {
@@ -233,28 +299,22 @@ impl Runs {
         if source.empty() {
             return Ok(());
         }
-        let mut start = Cut::at(0.);
-        for gap in bounds.hidden(source)? {
-            crate::operation::check()?;
-            if start.compare(gap.start, source, &bounds.axes)?.is_lt() {
-                self.append(Piece {
-                    command,
-                    source,
-                    span: start..gap.start,
-                })?;
+        let mut reaches_end = false;
+        for span in retained(source, &bounds.axes, bounds.hidden(source)?)? {
+            if span.start.t > 0. || span.start.singular {
+                self.connected = false;
+                self.cut = true;
             }
-            self.connected = false;
-            self.cut = true;
-            if start.t < gap.end.t {
-                start = gap.end;
-            }
-        }
-        if start.t < 1. {
+            reaches_end = span.end.t >= 1. && !span.end.singular;
             self.append(Piece {
                 command,
                 source,
-                span: start..Cut::at(1.),
+                span,
             })?;
+        }
+        if !reaches_end {
+            self.connected = false;
+            self.cut = true;
         }
         Ok(())
     }
@@ -292,12 +352,13 @@ pub(super) fn select(
         if tf.uses_data_x() { p.x_breaks() } else { &[] },
         if tf.uses_data_y() { p.y_breaks() } else { &[] },
     ];
-    if gaps.iter().all(|g| g.is_empty()) {
+    if gaps.iter().all(|g| g.is_empty()) && !map.scales.iter().any(open_domain) {
         return Ok(None);
     }
     let bounds = Boundaries {
         axes: axes(map)?,
         gaps,
+        scales: &map.scales,
     };
     let commands = guide.path.commands();
     let mut ordinal = 0;
@@ -311,12 +372,14 @@ pub(super) fn select(
         for mut run in runs.finish(closed)? {
             if ordinal == guide.part {
                 run.contour = contour;
+                run.require_finite(map)?;
                 return Ok(Some(run));
             }
             ordinal += 1;
         }
     }
     Err(Error::Render(
-        format!("missing pathtext part; {ordinal} continuous parts after axis breaks").into(),
+        format!("missing pathtext part; {ordinal} continuous parts after domain and axis breaks")
+            .into(),
     ))
 }

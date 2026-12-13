@@ -14,7 +14,7 @@ pub struct PathTextGuide {
     pub align: PathAlign,
     /// Explicit anchor station, if supplied.
     pub at: Option<PathStation>,
-    /// Original zero-based contour.
+    /// Zero-based continuous part in source order.
     pub part: usize,
     /// Travel from the original end.
     pub reverse: bool,
@@ -37,8 +37,9 @@ pub struct PathText {
 impl Element {
     /// Place a single shaped line of clusters and inline boxes on a projected path.
     /// The guide is measured in page CSS pixels, including on smooth portions
-    /// of built-in primary scales. A break or unbounded projection fails placement.
-    /// The default is start alignment on the first contour.
+    /// of built-in primary scales. Axis breaks and invalid scale inputs
+    /// split the guide. Selecting an unbounded part fails placement.
+    /// The default is start alignment on the first continuous part.
     pub fn pathtext(path: Path2D, text: impl Into<Text>) -> PathText {
         PathText {
             guide: PathTextGuide {
@@ -80,7 +81,8 @@ impl PathText {
         Ok(self)
     }
 
-    /// Select the zero-based continuous part after axis breaks, before reversing.
+    /// Select a continuous part after domain and axis breaks, before reversing.
+    /// Counting starts at zero and includes parts with unbounded ends.
     pub fn part(mut self, part: usize) -> Self {
         self.guide.part = part;
         self
