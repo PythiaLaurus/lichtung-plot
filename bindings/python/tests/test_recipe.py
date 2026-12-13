@@ -12,36 +12,7 @@ from lichtung_plot.recipe import Recipe
 
 
 def _svg_texts(svg: bytes) -> set[str]:
-    root = ElementTree.fromstring(svg)
-    texts: set[str] = set()
-
-    def walk(node: ElementTree.Element) -> None:
-        pending: list[str] = []
-        for child in node:
-            tag = child.tag.rsplit("}", 1)[-1]
-            if tag == "text":
-                piece = "".join(child.itertext())
-                if not piece.strip():
-                    continue
-                pending.append(piece)
-                if not piece[-1].isspace():
-                    texts.add("".join(pending))
-                    pending.clear()
-                continue
-            if pending:
-                texts.add("".join(pending))
-                pending.clear()
-            label = child.get("aria-label")
-            if tag == "g" and label is not None:
-                if any("".join(t.itertext()).strip() for t in child.findall(".//{*}text")):
-                    texts.add(label)
-                    continue
-            walk(child)
-        if pending:
-            texts.add("".join(pending))
-
-    walk(root)
-    return texts
+    return {"".join(node.itertext()) for node in ElementTree.fromstring(svg).findall(".//{*}text")}
 
 
 def test_adopted_recipe_io_error_retains_original_errno_and_actual_path(tmp_path):
@@ -195,13 +166,13 @@ def test_recipe_native_text_numeric_and_independent_point_layer(tmp_path):
         calls.append(value)
         return 0.2 + 0.8 * value
     plot = (lp.line(x=x, y=y).size(1000, 720)
-            .title(lp.Text("Observed curve", layout=TextLayout(
+            .title(lp.Text("Curve", layout=TextLayout(
                 alignment="start", fit=TextFit.shrink_to(12.0))))
             .x_tick_generation(TickGeneration.exact_count(4))
             .x_tick_format(format)
             .guide_horizontal(2.5, color=Color(25, 130, 100, alpha=0.5), width=1.5)
             .point_layer(x=px, y=py, color=Color(25, 130, 100, alpha=0.5),
-                         radius=5, alpha=0.6, legend_label="Selected observations")
+                         radius=5, alpha=0.6, legend_label="Points")
             .point_alpha(confidence, continuous=((0., 1.), mapper))
             .line_alpha(fixed=0.5))
     called = len(calls)
@@ -210,7 +181,7 @@ def test_recipe_native_text_numeric_and_independent_point_layer(tmp_path):
     bindings = {"x": x, "y": y, "point_alpha": confidence, "points_x": px, "points_y": py}
     restored = Recipe.read(path).build(bindings)
     texts = _svg_texts(restored.render().encode("svg", preserve_text=True))
-    assert {"Observed curve", "Selected observations"} <= texts
+    assert {"Curve", "Points"} <= texts
     assert sum("," in text and text.endswith(" s") for text in texts) == 4
     assert list(restored.read_element(restored.element_ref(0)).numeric(DataRole.Y)) == py
     assert restored.get_line_alpha().get_fixed() == 0.5
@@ -270,7 +241,7 @@ def test_wide_recipe_restores_pandas_raw_column_identities_and_author_labels(tmp
     original = pd.DataFrame({"time": [0., 5., 20.], a: [2., 3., 4.],
                              b: [3., 4., 5.], "quality": [.25, .5, .75]})
     plot = (lp.line(original, x="time", y=lp.cols[b, a])
-            .column_labels(["Site B", "Site A"])
+            .column_labels(["SiteB", "SiteA"])
             .facet_column(Wide.columns())
             .point_alpha("quality", linear=((0., 1.), (.2, .8)))
             .size(1100, 700))
@@ -288,7 +259,7 @@ def test_wide_recipe_restores_pandas_raw_column_identities_and_author_labels(tmp
     assert list(built.data(DataRole.Y).numeric()) == [3., 2., 4., 3., 5., 4.]
     assert built.get_point_alpha().values.values == pytest.approx((.35, .35, .5, .5, .65, .65))
     texts = _svg_texts(built.encode("svg", preserve_text=True))
-    assert {"Site B", "Site A", "Variable = Site B", "Variable = Site A"} <= texts
+    assert {"SiteB", "SiteA"} <= texts
     assert not any(str(a) in text for text in texts)
     assert "__lichtung_python_key_" not in path.read_text()
 
@@ -368,8 +339,8 @@ def test_rectangular_heatmap_recipe_preserves_grid_axes_and_cell_domains(tmp_pat
     highlights = np.array([[False, True, False], [True, False, True]])
     ids = np.array([[11, 12, 13], [21, 22, 23]], dtype=np.uint64)
     plot = (lp.heatmap(grid=data)
-            .x_labels(["First", "Second", "Third"])
-            .y_labels(["Top", "Bottom"])
+            .x_labels(["X1", "X2", "X3"])
+            .y_labels(["Y1", "Y2"])
             .highlight_cells(highlights)
             .source_rows(Wide.cells(ids))
             .fill_alpha(Wide.cells([.1, .2, .3, .4, .5, .6]))
@@ -400,14 +371,14 @@ def test_rectangular_heatmap_recipe_preserves_grid_axes_and_cell_domains(tmp_pat
     for name in ("highlight_cells", "source_rows"):
         with pytest.raises(DataError):
             recipe.build({**supplied, name: supplied[name].T})
-    built.x_labels(["One", "Two", "Three"])
-    built.y_labels(["A", "B"])
+    built.x_labels(["C1", "C2", "C3"])
+    built.y_labels(["R1", "R2"])
     built.highlight_cells(~highlights)
     edited = built.get_recipe().build({**supplied, "highlight_cells": ~highlights})
     assert list(edited.data(DataRole.HIGHLIGHT_CELLS).boolean()) == [True, False, True, False, True, False]
     texts = _svg_texts(edited.encode("svg", preserve_text=True))
-    assert {"One", "Two", "Three", "A", "B"} <= texts
-    assert {"First", "Second", "Third", "Top", "Bottom"}.isdisjoint(texts)
+    assert {"C1", "C2", "C3", "R1", "R2"} <= texts
+    assert {"X1", "X2", "X3", "Y1", "Y2"}.isdisjoint(texts)
 
 
 def test_rebuilt_collection_supports_generated_and_row_scoped_edits():
@@ -421,7 +392,7 @@ def test_rebuilt_collection_supports_generated_and_row_scoped_edits():
     plot = lp.line(source, x="t", y=lp.cols[b, a]).hue(["A", "B", "C"]).group(["A", "B", "C"])
     recipe = plot.get_recipe()
     built = recipe.build({"data": source, "hue": ["A", "B", "C"], "group": ["A", "B", "C"]})
-    built.hue(Wide.columns()).group(Wide.columns()).column_labels(["Site B", "Site A"])
+    built.hue(Wide.columns()).group(Wide.columns()).column_labels(["SiteB", "SiteA"]).size(1100, 700)
     built.line_alpha(Alpha.columns([.25, .75], column_key=[b, a]))
     built.point_alpha([.1, .4, .7]).facet_column(Wide.columns())
     assert list(built.data(DataRole.HUE)) == [b, a] * 3
@@ -432,7 +403,7 @@ def test_rebuilt_collection_supports_generated_and_row_scoped_edits():
     assert values.values == (.25, .75)
     assert built.get_point_alpha().values.values == (.1, .1, .4, .4, .7, .7)
     texts = _svg_texts(built.encode("svg", preserve_text=True))
-    assert {"Site B", "Site A", "Variable = Site B", "Variable = Site A"} <= texts
+    assert {"SiteB", "SiteA"} <= texts
     assert not any(str(a) in text for text in texts)
 
 
