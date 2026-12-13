@@ -5736,7 +5736,9 @@ fn decode_local_record(
                 fields.push(F::PointLayerColor);
             }
             "point_layer_radius" => {
-                rec.point_layer_radius = Some(u32::decode(v, None)?);
+                let radius =
+                    u32::decode(v, None).map_err(|e| e.with_prefix("point_layer_radius"))?;
+                rec.apply(&ElementEdit::point_layer_radius(radius)?);
                 fields.push(F::PointLayerRadius);
             }
             "point_layer_alpha" => {
@@ -5752,19 +5754,11 @@ fn decode_local_record(
                 fields.push(F::SignificanceMarkStyle);
             }
             "bar_width" => {
-                let bw = num(v, "bar_width")?;
-                if !(0.0..=1.0).contains(&bw) || bw == 0.0 {
-                    return Err(invalid("bar_width must be in (0, 1]"));
-                }
-                rec.bar_width = Some(bw);
+                rec.apply(&ElementEdit::bar_width(num(v, "bar_width")?)?);
                 fields.push(F::BarWidth);
             }
             "body_width" => {
-                let bw = num(v, "body_width")?;
-                if !(0.0..=1.0).contains(&bw) || bw == 0.0 {
-                    return Err(invalid("body_width must be in (0, 1]"));
-                }
-                rec.body_width = Some(bw);
+                rec.apply(&ElementEdit::body_width(num(v, "body_width")?)?);
                 fields.push(F::BodyWidth);
             }
             "arrow" => {
@@ -5772,11 +5766,7 @@ fn decode_local_record(
                 fields.push(F::Arrow);
             }
             "bracket_depth_px" => {
-                let bd = num(v, "bracket_depth_px")?;
-                if bd < 0.0 {
-                    return Err(invalid("bracket_depth_px must be >= 0"));
-                }
-                rec.bracket_depth_px = Some(bd);
+                rec.apply(&ElementEdit::bracket_depth_px(num(v, "bracket_depth_px")?)?);
                 fields.push(F::BracketDepthPx);
             }
             "bracket_offset_px" => {
@@ -8025,4 +8015,30 @@ pub(crate) fn read_plot_v04(
         apply_element_overrides(desc, overrides)?;
         Ok(())
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_local_record;
+
+    fn decode(properties: &str) -> crate::Result<crate::elements::model::LocalEditRecord> {
+        let doc: toml_edit::DocumentMut = format!("properties = {{ {properties} }}")
+            .parse()
+            .expect("valid TOML properties table");
+        decode_local_record(&doc["properties"], false).map(|(rec, _, _)| rec)
+    }
+
+    #[test]
+    fn decode_local_record_matches_element_edit_admission() {
+        let rec = decode("bar_width = 1.125, body_width = 1.25").expect("positive widths > 1");
+        assert_eq!(rec.bar_width, Some(1.125));
+        assert_eq!(rec.body_width, Some(1.25));
+
+        for field in ["bracket_depth_px", "point_layer_radius"] {
+            let err = decode(&format!("{field} = 0"))
+                .expect_err("zero must be rejected")
+                .to_string();
+            assert!(err.contains(field), "{err}");
+        }
+    }
 }
