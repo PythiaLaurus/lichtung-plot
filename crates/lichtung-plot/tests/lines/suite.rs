@@ -1,4 +1,4 @@
-use lichtung_plot::{data::AxisValues, CategoryValues, NumericValues, Plot};
+use lichtung_plot::{CategoryValues, NumericValues, Plot};
 
 #[path = "../support/composition.rs"]
 mod support;
