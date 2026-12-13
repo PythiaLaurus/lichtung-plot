@@ -10,13 +10,14 @@ use crate::{Error, Result};
 pub(crate) fn leaf(el: &Element) -> bool {
     matches!(
         el.kind,
-        ElementKind::Segment { .. } | ElementKind::Arc { .. }
+        ElementKind::Segment { .. } | ElementKind::Arc { .. } | ElementKind::Curve { .. }
     )
 }
 
 pub(crate) fn name(el: &Element) -> &'static str {
     match el.kind {
         ElementKind::Arc { .. } => "arc",
+        ElementKind::Curve { .. } => "curve",
         ElementKind::Segment { .. } => "segment",
         _ => unreachable!("independent record"),
     }
@@ -63,8 +64,7 @@ pub(crate) enum Domain<T = InstanceId> {
 // edit and be merged into the same frozen selection. Require leaf addresses.
 fn other_rows(el: &Element) -> bool {
     match &el.kind {
-        ElementKind::Curve { .. }
-        | ElementKind::Markers { .. }
+        ElementKind::Markers { .. }
         | ElementKind::Point { .. }
         | ElementKind::Custom {
             scope: crate::elements::CustomElementScope::Row,
@@ -136,7 +136,7 @@ pub(super) fn selected(
             ElementKind::Arc { .. } => {
                 "Element::arc requires layer arc_stop or arc_sweep bindings".into()
             }
-            _ => "segment_template requires layer endpoints (x0, y0, x1, y1)".into(),
+            _ => format!("{kind}_template requires layer endpoints (x0, y0, x1, y1)").into(),
         })
     })?;
     let Some(selection) = reference.selection() else {
@@ -175,7 +175,7 @@ pub(super) fn selected(
     Ok(Some(slot))
 }
 
-pub(super) fn carrier_slot(
+pub(crate) fn carrier_slot(
     layer: &AuthoredLayer,
     el: &Element,
     reference: &ElementRef,

@@ -5,7 +5,7 @@ use crate::coordinates::{AxisRef, SecondaryAxis, SecondaryAxisKind, Transform2D}
 use crate::data::InstanceId;
 use crate::elements::{
     model::{LocalEditRecord, OverrideKey},
-    ops::{authored_declarations, path_text},
+    ops::{authored_declarations, path_text, record},
     ElementKind, ElementRef, ElementSelection, PathTextCarrier,
 };
 use crate::{Error, Result};
@@ -85,12 +85,7 @@ impl OverlayBatch {
                     if let Some(cell) = &options.source_view {
                         if layer.split.is_some()
                             && authored_declarations(&layer.elements).any(|el| {
-                                matches!(
-                                    el.kind,
-                                    ElementKind::Line { .. }
-                                        | ElementKind::Segment { .. }
-                                        | ElementKind::Arc { .. }
-                                )
+                                record::leaf(el) || matches!(el.kind, ElementKind::Line { .. })
                             })
                         {
                             let mask = layer.row_mask(Some(cell)).ok_or_else(|| Error::Data(
@@ -388,7 +383,7 @@ fn collect_axes(
                 let inherited = transform.map_or(bindings, |tf| {
                     std::array::from_fn(|i| native_axis(tf, i, bindings[i]))
                 });
-                if crate::elements::ops::record::leaf(path.leaf) {
+                if record::leaf(path.leaf) {
                     record_axes(source, &path, options, panel, inherited, &mut inherit)?;
                 } else {
                     inherit(inherited)?;
@@ -409,7 +404,7 @@ fn record_axes(
     inherited: [Option<&AxisRef>; 2],
     inherit: &mut impl FnMut([Option<&AxisRef>; 2]) -> Result<()>,
 ) -> Result<()> {
-    use crate::elements::ops::{authored_row_override, record};
+    use crate::elements::ops::authored_row_override;
     let edits = &source.payload.element_overrides;
     if !edits.iter().any(|(k, edit)| {
         k.selection.is_some()

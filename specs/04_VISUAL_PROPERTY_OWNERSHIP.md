@@ -201,8 +201,10 @@ leaf, shared before panel-local at each address. Transform, effects,
 clipping and compositing belong to the declaration. A row is not an
 independently editable piece of a collective stroke.
 
-Independent segment and arc records accept fixed stroke, arrow, visibility
-and transform edits. Arc records also accept fixed fill and fill-rule edits.
+Independent segment, arc and curve records accept fixed stroke, arrow,
+visibility and transform edits. Arc records also accept fixed fill and
+fill-rule edits. A curve's effective transform acts on just the endpoints
+in Projected space and on the complete spline in Data space.
 Apply layer then leaf directives, shared then local,
 group before slot before ID at each address. Effects, compositing and
 clip scopes belong to the declaration. Require explicit leaf row addresses

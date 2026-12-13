@@ -1,17 +1,19 @@
-//! One source-space centreline per independent segment or directed arc record.
+//! One centreline per independent segment, arc or curvature connector.
 use super::{
     append_arrowheads, apply_stroke_fields, authored_row_meta, axis_coord,
-    frame_with_secondary_temporal, project_native_path, resolve_style_stroke, AuthoredLayer,
-    AuthoredLayerScaleContext, Element, ElementKind, FrameContext, Path2D, PreparedShape,
-    ResolvedTheme, Transform2D,
+    frame_with_secondary_temporal, project_native_path, resolve_style_stroke, ArrowEnds, ArrowTips,
+    AuthoredLayer, AuthoredLayerScaleContext, Element, ElementKind, FrameContext, NativeInk,
+    Path2D, PreparedShape, ResolvedTheme, Transform2D,
 };
-use crate::elements::{model::LocalEditRecord, ArcEnd};
+use crate::data::InstanceId;
+use crate::elements::{model::LocalEditRecord, ops::record, ArcEnd, ElementRef, LineSpace};
 use crate::style::{Stroke, StyleOverride};
 use crate::{Color, Result};
+use std::{borrow::Cow, cell::OnceCell, collections::HashMap};
 
 pub(super) use crate::elements::ops::record::{count, name};
 
-pub(super) fn endpoints(
+fn endpoints(
     el: &Element,
     layer: Option<&AuthoredLayer>,
     frame: &FrameContext<'_>,
@@ -105,19 +107,120 @@ fn arc_at(
     Some(Path2D::arc(center, radius, start, end, unit))
 }
 
-pub(super) fn source(
+/// Only records with a live dependency need storage. Resolve aliases to
+/// one original slot per leaf and panel, independent of painting order.
+#[derive(Default)]
+pub(super) struct Sources(HashMap<(InstanceId, usize), OnceCell<Option<Path2D>>>);
+
+impl Sources {
+    pub(super) fn new(layer: &AuthoredLayer, refs: &[&ElementRef]) -> Result<Self> {
+        let leaves: HashMap<_, _> = super::authored_declarations(&layer.elements)
+            .filter(|el| record::leaf(el))
+            .map(|el| (&el.id, el))
+            .collect();
+        let mut paths = Self::default();
+        for reference in refs {
+            crate::operation::check()?;
+            if let Some(el) = leaves.get(reference.instance()) {
+                let slot = record::carrier_slot(layer, el, reference)?;
+                paths.0.entry((el.id.clone(), slot)).or_default();
+            }
+        }
+        Ok(paths)
+    }
+}
+
+pub(super) fn in_css(el: &Element) -> bool {
+    matches!(&el.kind, ElementKind::Curve { shape, .. } if shape.get_space() == LineSpace::Projected)
+}
+
+fn build(
     el: &Element,
     layer: Option<&AuthoredLayer>,
     frame: &FrameContext<'_>,
+    tf: &Transform2D,
     slot: usize,
-) -> Result<Option<Path2D>> {
-    let path = if matches!(el.kind, ElementKind::Arc { .. }) {
-        arc_at(el, layer, frame, slot)
-    } else {
-        endpoints(el, layer, frame, slot).map(|points| Path2D::from_points(points, false))
+) -> Option<Result<Path2D>> {
+    if matches!(el.kind, ElementKind::Arc { .. }) {
+        return arc_at(el, layer, frame, slot);
+    }
+    let [a, b] = endpoints(el, layer, frame, slot)?;
+    Some(match &el.kind {
+        ElementKind::Curve { shape, .. } => match shape.get_space() {
+            LineSpace::Projected => {
+                shape.screen_path(tf.resolve_css(a, frame)?, tf.resolve_css(b, frame)?)
+            }
+            LineSpace::Data => shape.path(a, b),
+        },
+        _ => Path2D::from_points([a, b], false),
+    })
+}
+
+pub(super) fn source<'a>(
+    el: &Element,
+    layer: Option<&AuthoredLayer>,
+    frame: &FrameContext<'_>,
+    tf: &Transform2D,
+    slot: usize,
+    carriers: Option<&'a super::path_text::NativeLayers<'_>>,
+) -> Result<Option<Cow<'a, Path2D>>> {
+    let build = || {
+        build(el, layer, frame, tf, slot)
+            .transpose()
+            .map_err(|e| e.with_prefix(&format!("native {} row_slot({slot})", name(el))))
     };
-    path.transpose()
-        .map_err(|e| e.with_prefix(&format!("native {} row_slot({slot})", name(el))))
+    let cached = carriers
+        .zip(layer)
+        .and_then(|(views, l)| views.get(l))
+        .and_then(|view| view.records.0.get(&(el.id.clone(), slot)));
+    let Some(cell) = cached else {
+        return Ok(build()?.map(Cow::Owned));
+    };
+    if cell.get().is_none() {
+        cell.set(build()?)
+            .expect("single panel record construction");
+    }
+    Ok(cell
+        .get()
+        .expect("prepared record")
+        .as_ref()
+        .map(Cow::Borrowed))
+}
+
+/// Ordinary Data ink on point-only maps. A linear primary axis says
+/// nothing about the inverse of a user-defined secondary conversion.
+/// Share the adaptive sampler's repeated probes within this record.
+pub(super) fn point_projection(
+    source: &Path2D,
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    arrows: Option<(ArrowEnds, &mut ArrowTips)>,
+) -> Path2D {
+    let points = std::cell::RefCell::new(HashMap::new());
+    let project = |p: (f64, f64)| {
+        *points
+            .borrow_mut()
+            .entry((p.0.to_bits(), p.1.to_bits()))
+            .or_insert_with(|| tf.resolve_css(p, frame))
+    };
+    let mapped = source.project_nonlinear(&project, 0.15, 8);
+    if let Some((ends, tips)) = arrows {
+        // A callback has no derivative contract. Approximate its directional
+        // derivative from the inside at the actual tip, never at a cut.
+        let direction = |(p, v): (kurbo::Point, kurbo::Vec2)| {
+            let tip = kurbo::Point::from(project(p.into())?);
+            let near = kurbo::Point::from(project((p - v * f64::EPSILON.sqrt()).into())?);
+            Some((tip, tip - near))
+        };
+        let raw = super::arrow_tips(source);
+        if ends != ArrowEnds::End {
+            tips.start = raw.start.and_then(direction);
+        }
+        if ends != ArrowEnds::Start {
+            tips.end = raw.end.and_then(direction);
+        }
+    }
+    mapped
 }
 
 fn arc_fill(
@@ -182,7 +285,15 @@ pub(super) fn prepare(
         }
         let tf = transform(el, tf.clone(), edit.as_ref())?;
         let frame = frame_with_secondary_temporal(frame, &tf);
-        let Some(raw) = source(el, layer, &frame, slot)? else {
+        let Some(raw) = source(
+            el,
+            layer,
+            &frame,
+            &tf,
+            slot,
+            scales.map(|ctx| ctx.lines.carriers),
+        )?
+        else {
             continue;
         };
         // A lone move has no painted record, even with arrows or a fill.
@@ -190,8 +301,24 @@ pub(super) fn prepare(
         {
             continue;
         }
-        let path_css = project_native_path(&raw, &tf, &frame)
-            .map_err(|e| e.with_prefix(&format!("native {} row_slot({slot})", name(el))))?;
+        let arrow = edit
+            .as_ref()
+            .and_then(|e| e.arrow)
+            .or(el.arrow)
+            .filter(|a| a.get_head() != super::ArrowHead::None);
+        let mut tips = ArrowTips::default();
+        let data_curve = matches!(el.kind, ElementKind::Curve { .. }) && !in_css(el);
+        let path_css = if in_css(el) {
+            raw.into_owned()
+        } else {
+            let ink = if data_curve {
+                NativeInk::DataCurve(arrow.map(|a| (a.get_ends(), &mut tips)))
+            } else {
+                NativeInk::Path
+            };
+            project_native_path(&raw, &tf, &frame, ink)
+                .map_err(|e| e.with_prefix(&format!("native {} row_slot({slot})", name(el))))?
+        };
         if path_css.is_empty() {
             continue;
         }
@@ -213,8 +340,9 @@ pub(super) fn prepare(
             .and_then(|e| e.fill_rule)
             .or(el.fill_rule)
             .unwrap_or_default();
-        let arrow = edit.and_then(|e| e.arrow).or(el.arrow);
-        let ends = arrow.and_then(|_| super::extract_polyline_endpoints(&path_css));
+        if arrow.is_some() && !data_curve {
+            tips = super::arrow_tips(&path_css);
+        }
         shapes.push(PreparedShape {
             path_css,
             base_fill,
@@ -222,8 +350,8 @@ pub(super) fn prepare(
             fill_rule,
             member: member.clone(),
         });
-        if let (Some(arrow), Some((a, b, c, d))) = (arrow, ends) {
-            append_arrowheads(arrow, a, b, c, d, stroke.as_ref(), member.as_ref(), shapes)?;
+        if let Some(arrow) = arrow {
+            append_arrowheads(arrow, tips, stroke.as_ref(), member.as_ref(), shapes)?;
         }
     }
     Ok(())

@@ -513,7 +513,7 @@ or whitespace-only lines still have logical metrics even without ink.
 
 ### Native Path Ink
 
-For `Element::path`, native segments, arcs and polylines (`Element::line_xy`, `Element::line`),
+For `Element::path`, native segments, arcs, Data curves and polylines (`Element::line_xy`, `Element::line`),
 the source commands and effective transform determine the stroke whether
 or not a label references it. On the bounded separable
 maps below, use the same source-parameter intersections, one-sided axis
@@ -547,7 +547,7 @@ retains the supplied `Text` and `elements::PathTextGuide` with one `carrier`:
   axes. The default frame is inherited; `transform(Transform2D::figure_px())`
   specifies top-down page pixels.
 - `Element(ElementRef)` accepts an owned or borrowed declaration reference
-  on the same Plot. Resolve a native path, segment, arc or polyline leaf, directly or
+  on the same Plot. Resolve a native path, segment, arc, curve or polyline leaf, directly or
   through native Group ancestors, or its unambiguous layer. A group reference
   itself is not a leaf. For scientific paths use the `ElementRole::Line`
   of ordinary Line or LinePath on the primary layer or an already
@@ -584,7 +584,7 @@ of source contour zero. Ordinary clipping preserves full travel;
 false). Accept an unselected native polyline or primary or installed Line
 or LinePath with an original connection group domain. A point-paint hue
 alone on Neutral LinePath is insufficient. Reject explicit paths,
-`Element::path`, independent segments and arcs, and single-key selection.
+`Element::path`, independent segments, arcs and curves, and single-key selection.
 Keep one declaration and one dependency. In each targeted panel, walk
 the actual route ranges in paint order, sharing the shaped line across
 unchanged members. Never prepare or project the science again. Apply line
@@ -609,9 +609,8 @@ Domain and break cuts can produce several parts of one contour. Measure
 on the projected source segments, never on the flattened ink or chords
 between projected vertices.
 
-For `Element::segment`, `Element::segments`, `Element::segment_template()`
-with `Layer::endpoints`, and `Element::arc()` with `Layer::arc_stop` or
-`Layer::arc_sweep`, an unqualified leaf must supply exactly one record.
+For independent segments, directed arcs and curvature connectors an
+unqualified leaf must supply exactly one [source record](02_RENDERING_CONTRACT.md#paths-layers-and-specialized-inputs).
 Select a record on the leaf or its unambiguous layer using `row_slot` or
 a bound `row_id`. Missing values, visibility and splits never renumber
 records or turn a collection into a singleton. Require all coordinates
@@ -624,6 +623,16 @@ contour zero. Measure the unwrapped arc itself under the effective map,
 including non-circular affine images and repeated crossings on later
 turns. A zero-radius or zero-sweep arc has no usable tangent. Exclude
 implicit fill closure, arrowheads and effects from travel.
+
+For `Element::curve`, `Element::curves` and `Element::curve_template`
+measure the same open quadratic spans as the stroke. Neither control sites
+nor public sample steps introduce parts or corners. A Projected connector
+needs two valid projected endpoints, even for callback maps. Its interior
+already lies in CSS; do not project it again or apply source-axis cuts to
+it. A Data connector uses the native path domain, break and derivative
+rules. On a point-only map, ordinary Data ink projects samples of the
+spline, even when the primary axes are linear. Only this fallback estimates
+tip directions with one-sided probes. It cannot certify a Data label.
 
 For every native carrier use the referenced declaration's source commands,
 effective layer and element transforms, axis bindings and local edits in
@@ -656,7 +665,7 @@ installed leaves. Readback, edits, measurement and picking use the same
 panel owner. Rebinding by replacement requires a live carrier in that
 placement.
 
-Whole-Plot overlay migrates native path, segment, arc, polyline, primary line and installed line
+Whole-Plot overlay migrates native path, segment, arc, curve, polyline, primary line and installed line
 dependencies, including labels ordered before their carriers. The overlay
 assigns axes to the carrier; the label follows it without a second axis
 assignment. For a retained carrier's own independent secondary axis, reuse

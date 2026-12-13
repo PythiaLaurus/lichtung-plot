@@ -63,7 +63,13 @@ fn stop_keeps_negative_turns_through_an_elliptical_map() -> Result<()> {
 #[test]
 fn mixed_records_require_the_actual_leaf_even_with_matching_slots_and_roles() -> Result<()> {
     use super::{carrier, child};
-    for sibling in [Element::arc(), Element::segment(20., 30., 140., 30.)?] {
+    let flat = lichtung_plot::elements::CurveShape::new(0., 60., 3)?;
+    let pair = Element::curves([20., 40.], [40., 70.], [60., 80.], [40., 70.], flat)?;
+    for sibling in [Element::arc(), pair, Element::segment(20., 30., 140., 30.)?] {
+        let curves = matches!(
+            sibling.kind(),
+            lichtung_plot::elements::ElementKind::Curve { .. }
+        );
         let layer = Layer::new([Element::group([
             Element::arc().name("live")?,
             sibling.name("other")?,
@@ -103,6 +109,21 @@ fn mixed_records_require_the_actual_leaf_even_with_matching_slots_and_roles() ->
                     ),
                 ],
             )?;
+        if curves {
+            // Only the curve leaf owns slot 1; the arc columns have length 1.
+            assert!(plot.clone().pathtext(&other, "ambiguous").is_err());
+            assert!(plot.element_info(&live.row_slot(1)).is_err());
+            let labelled = plot.clone().add_named(
+                Element::pathtext(other.row_slot(1), "I").align(PathAlign::Center),
+                "chord",
+            )?;
+            let m = labelled
+                .render()?
+                .text_metrics(labelled.element_ref("chord")?)?;
+            let p = m.path().unwrap();
+            assert_eq!(p.page_samples()[1], (60., 70.));
+            assert!((p.length() - 40.).abs() < 1e-7);
+        }
         let frame = plot.render_for_picking()?;
         let out = frame.output();
         assert!(out.drawn_element(&marks.row_id(42)).is_err());

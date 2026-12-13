@@ -250,6 +250,19 @@ pub(super) struct Run {
 }
 
 impl Run {
+    // A connector starts with one MoveTo. A break edge or viewport cut
+    // is never a replacement for either declared endpoint.
+    pub(super) fn connector_ends(&self, commands: usize) -> (bool, bool) {
+        (
+            self.pieces
+                .first()
+                .is_some_and(|p| p.command == 1 && p.span.start.t == 0.),
+            self.pieces
+                .last()
+                .is_some_and(|p| p.command + 1 == commands && p.span.end.t >= 1.),
+        )
+    }
+
     fn require_finite(&self, map: &CurveMap) -> Result<()> {
         for piece in &self.pieces {
             crate::operation::check()?;

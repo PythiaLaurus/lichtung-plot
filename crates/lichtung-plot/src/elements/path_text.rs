@@ -10,7 +10,7 @@ use crate::{Error, Result, Text};
 pub enum PathTextCarrier {
     /// Explicit guide. The label neither paints it nor trains axes from it.
     Path(Path2D),
-    /// A native path, segment, directed arc or polyline, or a primary or installed
+    /// A native path, segment, directed arc, curve or polyline, or a primary or installed
     /// scientific line on this plot. Native [inline](Element::line_xy) and
     /// [layer-bound](Element::line) polylines connect in source coordinates.
     /// Query added layers on the host plot. Layer shorthand binds to the
@@ -21,12 +21,15 @@ pub enum PathTextCarrier {
     /// unless [`PathText::repeat_groups`] is enabled.
     ///
     /// For [independent segments](Element::segments),
-    /// [bound endpoints](Element::segment_template) and
-    /// [directed arcs](Element::arc), select a record with
+    /// [bound endpoints](Element::segment_template),
+    /// [directed arcs](Element::arc) and [curves](Element::curves), select a record with
     /// [`ElementRef::row_slot`] (original zero-based position) or
     /// [`ElementRef::row_id`] (bound source identity). A single record
     /// needs no selection. Parts are internal to that record. An arc
     /// follows its signed, unwrapped sweep, including every full turn.
+    /// A [curve](Element::curve) follows its open quadratic spline,
+    /// constructed after projecting the endpoints by default. This also
+    /// applies to [bound curves](Element::curve_template).
     Element(ElementRef),
 }
 

@@ -1,6 +1,7 @@
 //! A live guide depends on a declaration, never on painted or cached ink.
 
 mod arc;
+mod curve;
 mod group;
 mod nested;
 mod polyline;

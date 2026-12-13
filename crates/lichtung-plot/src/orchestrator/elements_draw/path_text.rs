@@ -15,7 +15,7 @@ use crate::{Error, Result};
 
 enum GuidePath<'a> {
     Source(&'a Path2D),
-    Record(Path2D, &'static str),
+    Record(std::borrow::Cow<'a, Path2D>, &'static str),
     ProjectedLine(Path2D),
 }
 
@@ -23,7 +23,8 @@ impl GuidePath<'_> {
     fn path(&self) -> &Path2D {
         match self {
             Self::Source(path) => path,
-            Self::Record(path, _) | Self::ProjectedLine(path) => path,
+            Self::Record(path, _) => path,
+            Self::ProjectedLine(path) => path,
         }
     }
 
@@ -184,6 +185,9 @@ pub(super) struct NativeView<'a> {
     pub(super) layer: std::borrow::Cow<'a, AuthoredLayer>,
     pub(super) group: Option<(f64, super::BlendMode, super::Isolation)>,
     mask: Option<Vec<bool>>,
+    pub(super) records: super::record::Sources,
+    pub(super) anchors:
+        std::collections::HashMap<crate::data::InstanceId, std::cell::OnceCell<(f64, f64)>>,
 }
 
 impl<'a> NativeLayers<'a> {
@@ -195,19 +199,24 @@ impl<'a> NativeLayers<'a> {
     ) -> Result<Self> {
         use std::borrow::Cow;
         let entries = source.added_layers_spec();
-        let slots: std::collections::HashSet<_> = entries
+        let mut slots = std::collections::HashMap::new();
+        for reference in entries
             .iter()
             .filter_map(|e| e.as_authored())
             .flat_map(|l| super::authored_declarations(&l.elements))
             .filter_map(path_text::dependency)
-            .map(crate::elements::ElementRef::layer_slot)
-            .collect();
+        {
+            slots
+                .entry(reference.layer_slot())
+                .or_insert_with(Vec::new)
+                .push(reference);
+        }
         let mut layers = std::collections::HashMap::new();
         for entry in entries {
             crate::operation::check()?;
-            if !slots.contains(&LayerSlot::Added(entry.slot)) {
+            let Some(refs) = slots.get(&LayerSlot::Added(entry.slot)) else {
                 continue;
-            }
+            };
             let Some(raw) = entry.as_authored() else {
                 continue;
             };
@@ -229,6 +238,15 @@ impl<'a> NativeLayers<'a> {
                     layer,
                     group,
                     mask: raw.row_mask(cell),
+                    records: super::record::Sources::new(raw, refs)?,
+                    // Only declaration groups have a unique frame. Repeated
+                    // marker prototypes must resolve at each occurrence.
+                    anchors: super::authored_declarations(&raw.elements)
+                        .filter(|el| {
+                            el.at.is_some() && matches!(el.kind, super::ElementKind::Group { .. })
+                        })
+                        .map(|el| (el.id.clone(), std::cell::OnceCell::new()))
+                        .collect(),
                 },
             );
         }
@@ -272,8 +290,11 @@ fn native_transform(
     for el in native.chain(layer) {
         tf = super::effective_element_transform(el, &tf, local)?;
         if matches!(el.kind, crate::elements::ElementKind::Group { .. }) {
-            *frame =
-                super::group_child_frame(el, &super::frame_with_secondary_temporal(frame, &tf));
+            *frame = super::group_child_frame(
+                el,
+                &super::frame_with_secondary_temporal(frame, &tf),
+                Some(view),
+            );
             local |= el.at.is_some();
         } else if let Some(slot) = native.row {
             if view
@@ -334,14 +355,20 @@ fn resolve<'a>(
             let tf = native_transform(&native, context, frame)?;
             if let Some(slot) = native.row {
                 let frame = super::frame_with_secondary_temporal(frame, &tf);
-                let Some(path) =
-                    super::record::source(native.leaf, Some(native.layer), &frame, slot)?
+                let Some(path) = super::record::source(
+                    native.leaf,
+                    Some(native.layer),
+                    &frame,
+                    &tf,
+                    slot,
+                    Some(context.lines.carriers),
+                )?
                 else {
                     let reason =
                         if matches!(native.leaf.kind, crate::elements::ElementKind::Arc { .. }) {
                             "missing arc coordinates, radius or angles"
                         } else {
-                            "missing endpoints"
+                            "missing endpoints or unavailable endpoint projection"
                         };
                     return Err(Error::Render(
                         format!(
@@ -356,7 +383,11 @@ fn resolve<'a>(
                     guide,
                     geometry: GuidePath::Record(path, super::record::name(native.leaf)),
                     group: None,
-                    transform: tf,
+                    transform: if super::record::in_css(native.leaf) {
+                        Transform2D::figure_px()
+                    } else {
+                        tf
+                    },
                 });
             }
             let path = if let Some(path) = native.leaf.get_path() {

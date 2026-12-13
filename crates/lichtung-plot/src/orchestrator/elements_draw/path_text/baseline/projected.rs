@@ -573,7 +573,7 @@ impl Trace {
         error.with_prefix(&format!("command {}", self.command))
     }
 
-    fn velocity(&self, t: f64) -> Result<Vec2> {
+    pub(super) fn velocity(&self, t: f64) -> Result<Vec2> {
         self.derivatives(t, 0.)
             .map(|(v, _)| v)
             .map_err(|e| self.locate(e))

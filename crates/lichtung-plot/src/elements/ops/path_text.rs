@@ -279,7 +279,8 @@ impl<'a> NativePath<'a> {
     fn new(layer: &'a AuthoredLayer, indices: Vec<usize>) -> Result<Self> {
         let leaf = element_at_path(layer, &indices).expect("resolved leaf");
         match &leaf.kind {
-            ElementKind::Path { .. } | ElementKind::Segment { .. } | ElementKind::Arc { .. } => {}
+            ElementKind::Path { .. } => {}
+            _ if super::record::leaf(leaf) => {}
             ElementKind::Line { x, y } => {
                 if (x.is_none() || y.is_none()) && (layer.x.is_none() || layer.y.is_none()) {
                     return Err(Error::Data(
@@ -289,7 +290,8 @@ impl<'a> NativePath<'a> {
             }
             _ => {
                 return Err(Error::Data(
-                    "pathtext carrier must be a native path, segment, arc or polyline leaf".into(),
+                    "pathtext carrier must be a native path, segment, arc, curve or polyline leaf"
+                        .into(),
                 ))
             }
         }
@@ -342,14 +344,8 @@ impl<'a> NativePath<'a> {
 /// not single declarations. Other line-like candidates still make it ambiguous.
 fn unique_candidate(elements: &[Element]) -> Result<&Element> {
     let mut candidates = authored_declarations(elements).filter(|el| {
-        matches!(
-            el.kind,
-            ElementKind::Path { .. }
-                | ElementKind::Line { .. }
-                | ElementKind::Segment { .. }
-                | ElementKind::Arc { .. }
-                | ElementKind::Curve { .. }
-        )
+        super::record::leaf(el)
+            || matches!(el.kind, ElementKind::Path { .. } | ElementKind::Line { .. })
     });
     let leaf = candidates
         .next()
@@ -420,7 +416,7 @@ pub(crate) fn resolve<'a>(
             vec_index, path, ..
         } => (vec_index, Some(path)),
         _ => return Err(Error::Data(format!(
-            "pathtext cannot use {:?} {:?} on {:?}; expected a native path, segment, arc or polyline, or a scientific Line or LinePath",
+            "pathtext cannot use {:?} {:?} on {:?}; expected a native path, segment, arc, curve or polyline, or a scientific Line or LinePath",
             reference.layer_slot(), reference.role(), desc.kind()
         ).into())),
     };

@@ -216,11 +216,20 @@ angle, interior control count and square option determine the control
 net. Interpolate the endpoints and join adjacent quadratic spans at the
 midpoint of their controls. Inflection joins two lobes of opposite
 curvature at the chord midpoint. Zero curvature gives just the directed
-chord. `sample_points` samples each non-flat span in eight equal parameter
+chord. `sample_points` samples each quadratic span in eight equal parameter
 steps, sharing join vertices; these samples do not define the spline.
 
-Project each segment or arc in source space as a native path. Never
-connect records across rows. Keep the original zero-based slot through
+Each `Element::curve` or `Element::curves` pair, or `curve_template` row
+from `Layer::endpoints`, defines one connector. In `LineSpace::Projected`
+(default), project the effective endpoints first, construct in a y-up
+mathematical screen and reflect the whole spline back to page CSS. In
+`LineSpace::Data`, construct in the input metric and project the actual
+line or quadratic spans. Diagnose coincident endpoints in the construction
+metric by original pair. Orient arrows by the outward tangent at each
+retained original end. A cut edge does not create a tip.
+
+Project each segment, arc or Data curve in source space as a native path.
+Never connect records across rows. Keep the original zero-based slot through
 filtering and missing coordinates, radii or angles.
 Only explicit `SourceRows` give a row ID; hits prefer that exact ID and
 otherwise use the slot. Arrowheads and effect passes share the row owner.

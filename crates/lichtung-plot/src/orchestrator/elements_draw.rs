@@ -874,14 +874,26 @@ fn fit_layer_viewport(
     Ok(Some((fitted, clip)))
 }
 
-fn group_child_frame<'a>(group: &Element, frame: &FrameContext<'a>) -> FrameContext<'a> {
-    if let Some((pt, at_tf)) = &group.at {
-        if let Some((ax, ay)) = at_tf.resolve_css(*pt, frame) {
-            let (ox, oy) = group.offset.unwrap_or_default();
-            return frame.with_local_origin((ax + ox, ay + oy));
-        }
-    }
-    *frame
+fn group_child_frame<'a>(
+    group: &Element,
+    frame: &FrameContext<'a>,
+    view: Option<&path_text::NativeView<'_>>,
+) -> FrameContext<'a> {
+    let Some((pt, at_tf)) = &group.at else {
+        return *frame;
+    };
+    let origin = || {
+        let Some((ax, ay)) = at_tf.resolve_css(*pt, frame) else {
+            return frame.local_origin;
+        };
+        let (ox, oy) = group.offset.unwrap_or_default();
+        (ax + ox, ay + oy)
+    };
+    let point = match view.and_then(|v| v.anchors.get(&group.id)) {
+        Some(cell) => *cell.get_or_init(origin),
+        None => origin(),
+    };
+    frame.with_local_origin(point)
 }
 
 fn layer_base_transform(layer: &AuthoredLayer, has_projection: bool) -> Transform2D {
@@ -1444,7 +1456,7 @@ fn collect_element_text_requirements(
             }
         }
         ElementKind::Group { children } => {
-            let child_frame = active_frame.map(|f| group_child_frame(el, f));
+            let child_frame = active_frame.map(|f| group_child_frame(el, f, None));
             let child_in_local = in_local_symbol || el.at.is_some();
             for child in children {
                 collect_element_text_requirements(
@@ -2381,7 +2393,11 @@ fn emit_element_captured(
             });
         }
         let eff_tf = effective_element_transform(el, inherited_tf, in_local_symbol)?;
-        let child_frame = group_child_frame(el, &frame_with_secondary_temporal(frame, &eff_tf));
+        let child_frame = group_child_frame(
+            el,
+            &frame_with_secondary_temporal(frame, &eff_tf),
+            layer_scales.lines.carriers.get(layer),
+        );
         let mut next_scopes = ancestor_scopes.to_vec();
         let mut next_clip_rects = ancestor_clip_rects.to_vec();
         let local_clipped = match &el.clip {
@@ -2675,6 +2691,7 @@ fn emit_element_captured(
                     ElementKind::Point { x: None, y: None }
                         | ElementKind::Segment { .. }
                         | ElementKind::Arc { .. }
+                        | ElementKind::Curve { .. }
                         | ElementKind::Markers { .. }
                         | ElementKind::Text { .. }
                         | ElementKind::Custom {
@@ -2760,7 +2777,8 @@ fn emit_element_captured(
                                         };
                                         let (x_src, y_src) = match &el.kind {
                                             ElementKind::Markers { x, y, .. } => (Some(x), Some(y)),
-                                            ElementKind::Segment { .. } => (None, None),
+                                            ElementKind::Segment { .. }
+                                            | ElementKind::Curve { .. } => (None, None),
                                             _ => (layer.x.as_ref(), layer.y.as_ref()),
                                         };
                                         let data_pos = x_src
@@ -3523,7 +3541,7 @@ fn emit_element(
                             st
                         })
                     };
-                    let mapped = project_native_path(raw, &eff_tf, frame)
+                    let mapped = project_native_path(raw, &eff_tf, frame, NativeInk::Path)
                         .map_err(|e| e.with_prefix("native polyline"))?;
                     if !mapped.is_empty() {
                         let group_meta =
@@ -3540,7 +3558,7 @@ fn emit_element(
                 },
             )?;
         }
-        ElementKind::Segment { .. } | ElementKind::Arc { .. } => {
+        ElementKind::Segment { .. } | ElementKind::Arc { .. } | ElementKind::Curve { .. } => {
             record::prepare(
                 el,
                 layer,
@@ -3554,7 +3572,7 @@ fn emit_element(
             )?;
         }
         ElementKind::Path { path } => {
-            let mapped = project_native_path(path, &eff_tf, frame)
+            let mapped = project_native_path(path, &eff_tf, frame, NativeInk::Path)
                 .map_err(|e| e.with_prefix("native path"))?;
             if !mapped.is_empty() {
                 let fill_rule = el.fill_rule.unwrap_or_else(|| path.get_fill_rule());
@@ -3571,9 +3589,10 @@ fn emit_element(
                     .transpose()?;
                 let base_stroke =
                     resolve_style_stroke(&el.stroke, default_st.as_ref(), &eff_tf, frame, theme)?;
-                let end_pts = (!closed)
-                    .then(|| extract_polyline_endpoints(&mapped))
-                    .flatten();
+                let arrow = el
+                    .arrow
+                    .filter(|_| !closed)
+                    .map(|arrow| (arrow, arrow_tips(&mapped)));
                 shapes.push(PreparedShape {
                     path_css: mapped,
                     base_fill,
@@ -3581,87 +3600,8 @@ fn emit_element(
                     fill_rule,
                     member: None,
                 });
-                if let (Some(arrow), Some((p_start, p_next, p_prev, p_end))) = (el.arrow, end_pts) {
-                    append_arrowheads(
-                        arrow,
-                        p_start,
-                        p_next,
-                        p_prev,
-                        p_end,
-                        base_stroke.as_ref(),
-                        None,
-                        &mut shapes,
-                    )?;
-                }
-            }
-        }
-        ElementKind::Curve { shape, .. } => {
-            let default_st = Stroke::new(default_stroke_color, 1.5)?;
-            let base_stroke =
-                resolve_style_stroke(&el.stroke, Some(&default_st), &eff_tf, frame, theme)?;
-            for idx in 0..record::count(el, layer).unwrap_or(0) {
-                if !row_allowed(idx) {
-                    continue;
-                }
-                let Some([(ax, ay), (bx, by)]) = record::endpoints(el, layer, frame, idx) else {
-                    continue;
-                };
-                let path_opt: Option<Path2D> = match shape.get_space() {
-                    crate::layers::LineSpace::Projected => {
-                        let Some(p0) = eff_tf.resolve_css((ax, ay), frame) else {
-                            continue;
-                        };
-                        let Some(p1) = eff_tf.resolve_css((bx, by), frame) else {
-                            continue;
-                        };
-                        // Construct in y-up math screen space so `+curvature` bends
-                        // to the left (CCW) matching R `grid::curveGrob`, then flip y back to CSS.
-                        let m0 = (p0.0, frame.figure_height - p0.1);
-                        let m1 = (p1.0, frame.figure_height - p1.1);
-                        let sampled = shape
-                            .sample_points(m0, m1)
-                            .map_err(|e| e.with_prefix(&format!("curve row {idx}")))?;
-                        let pts: Vec<(f64, f64)> = sampled
-                            .into_iter()
-                            .map(|(x, y)| (x, frame.figure_height - y))
-                            .collect();
-                        (pts.len() >= 2)
-                            .then(|| Path2D::from_points(pts, false))
-                            .transpose()?
-                    }
-                    crate::layers::LineSpace::Data => {
-                        let sampled = shape
-                            .sample_points((ax, ay), (bx, by))
-                            .map_err(|e| e.with_prefix(&format!("curve row {idx}")))?;
-                        let raw = Path2D::from_points(sampled, false)?;
-                        let mapped = project_path(&raw, &eff_tf, frame);
-                        (!mapped.is_empty()).then_some(mapped)
-                    }
-                };
-                if let Some(path_css) = path_opt {
-                    let end_pts = extract_polyline_endpoints(&path_css);
-                    let row_meta = authored_row_meta(layer, idx);
-                    shapes.push(PreparedShape {
-                        path_css,
-                        base_fill: None,
-                        base_stroke: base_stroke.clone(),
-                        fill_rule: FillRule::NonZero,
-                        member: row_meta.clone(),
-                    });
-                    if let (Some(arrow), Some((p_start, p_next, p_prev, p_end))) =
-                        (el.arrow, end_pts)
-                    {
-                        append_arrowheads(
-                            arrow,
-                            p_start,
-                            p_next,
-                            p_prev,
-                            p_end,
-                            base_stroke.as_ref(),
-                            row_meta.as_ref(),
-                            &mut shapes,
-                        )?;
-                    }
+                if let Some((style, tips)) = arrow {
+                    append_arrowheads(style, tips, base_stroke.as_ref(), None, &mut shapes)?;
                 }
             }
         }
@@ -3818,7 +3758,13 @@ fn emit_element(
             }
         }
         ElementKind::Group { children } => {
-            let child_frame = group_child_frame(el, frame);
+            let child_frame = group_child_frame(
+                el,
+                frame,
+                layer_scales
+                    .zip(layer)
+                    .and_then(|(ctx, l)| ctx.lines.carriers.get(l)),
+            );
             let child_in_local = in_local_symbol || el.at.is_some();
             for child in children {
                 emit_element(
@@ -4552,28 +4498,44 @@ fn emit_shapes_pass_major(
     Ok(())
 }
 
+enum NativeInk<'a> {
+    Path,
+    DataCurve(Option<(ArrowEnds, &'a mut ArrowTips)>),
+}
+
 fn project_native_path(
     path: &Path2D,
     tf: &Transform2D,
     frame: &FrameContext<'_>,
+    ink: NativeInk<'_>,
 ) -> Result<Path2D> {
     let Some(map) = tf.ink_map(frame)? else {
-        // Joint projections and arbitrary callbacks have no interval contract.
-        return Ok(project_path(path, tf, frame));
-    };
-    if map.affine() && map.gaps(frame).iter().all(|g| g.is_empty()) {
-        // Match the guide's continuous component mapping on secondary axes:
-        // point projection can also consult an unused primary component.
-        return path.try_map_affine(|p| {
-            if map.uses_secondary() {
-                map.point(p)
-            } else {
-                tf.resolve_css(p, frame)
-                    .ok_or_else(|| Error::Render("cannot project native path coordinate".into()))
-            }
+        return Ok(match ink {
+            NativeInk::Path => project_path(path, tf, frame),
+            NativeInk::DataCurve(tips) => record::point_projection(path, tf, frame, tips),
         });
+    };
+    let connector = match ink {
+        NativeInk::Path => None,
+        NativeInk::DataCurve(tips) => tips,
+    };
+    if !map.affine() || map.gaps(frame).iter().any(|g| !g.is_empty()) {
+        return path_text::project_ink(path, tf, frame, &map, connector);
     }
-    path_text::project_ink(path, tf, frame, &map)
+    // Match the guide's continuous component mapping on secondary axes:
+    // point projection can also consult an unused primary component.
+    let mapped = path.try_map_affine(|p| {
+        if map.uses_secondary() {
+            map.point(p)
+        } else {
+            tf.resolve_css(p, frame)
+                .ok_or_else(|| Error::Render("cannot project native path coordinate".into()))
+        }
+    })?;
+    if let Some((_, tips)) = connector {
+        *tips = arrow_tips(&mapped);
+    }
+    Ok(mapped)
 }
 
 fn project_path(path: &Path2D, tf: &Transform2D, frame: &FrameContext<'_>) -> Path2D {
@@ -4867,13 +4829,12 @@ fn collect_tile_paths(
             }
         }
     };
-    let push_path = |raw: &Path2D,
-                     default_fill: bool,
-                     default_stroke: bool,
-                     fill_rule: FillRule,
-                     out: &mut Vec<CanonicalVectorPath>|
+    let push_mapped = |mapped: Path2D,
+                       default_fill: bool,
+                       default_stroke: bool,
+                       fill_rule: FillRule,
+                       out: &mut Vec<CanonicalVectorPath>|
      -> Result<()> {
-        let mapped = project_path(raw, &eff_tf, tile_frame);
         if mapped.is_empty() {
             return Ok(());
         }
@@ -4904,6 +4865,15 @@ fn collect_tile_paths(
             stroke: st,
         });
         Ok(())
+    };
+    let push_path = |raw: &Path2D, fill, stroke, rule, out: &mut Vec<CanonicalVectorPath>| {
+        push_mapped(
+            project_path(raw, &eff_tf, tile_frame),
+            fill,
+            stroke,
+            rule,
+            out,
+        )
     };
     match &el.kind {
         ElementKind::Path { path } => {
@@ -5021,18 +4991,16 @@ fn collect_tile_paths(
                 push_path(&path, false, true, FillRule::NonZero, out)?;
             }
         }
-        ElementKind::Curve {
-            x0: Some(a),
-            y0: Some(b),
-            x1: Some(c),
-            y1: Some(d),
-            shape,
-        } => {
-            for (((&x0, &y0), &x1), &y1) in a.iter().zip(b).zip(c).zip(d) {
-                let pts = shape.sample_points((x0, y0), (x1, y1))?;
-                if pts.len() >= 2 {
-                    let path = Path2D::from_points(pts, false)?;
-                    push_path(&path, false, true, FillRule::NonZero, out)?;
+        ElementKind::Curve { .. } => {
+            for slot in 0..record::count(el, None).unwrap_or(0) {
+                crate::operation::check()?;
+                if let Some(path) = record::source(el, None, tile_frame, &eff_tf, slot, None)? {
+                    let mapped = if record::in_css(el) {
+                        path.into_owned()
+                    } else {
+                        project_path(&path, &eff_tf, tile_frame)
+                    };
+                    push_mapped(mapped, false, true, FillRule::NonZero, out)?;
                 }
             }
         }
@@ -5190,13 +5158,14 @@ fn emit_default_layer_text(
     Ok(())
 }
 
-#[allow(
-    clippy::type_complexity,
-    reason = "explicit start/next/prev/end tangent point quadruple"
-)]
-fn extract_polyline_endpoints(
-    path: &Path2D,
-) -> Option<((f64, f64), (f64, f64), (f64, f64), (f64, f64))> {
+/// Each end is independent: a domain cut can remove one original tip.
+#[derive(Clone, Copy, Default)]
+struct ArrowTips {
+    start: Option<(kurbo::Point, kurbo::Vec2)>,
+    end: Option<(kurbo::Point, kurbo::Vec2)>,
+}
+
+fn arrow_tips(path: &Path2D) -> ArrowTips {
     let distinct = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) > 1e-12;
     let mut cur: Option<(f64, f64)> = None;
     let mut first_seg: Option<((f64, f64), (f64, f64))> = None;
@@ -5280,20 +5249,21 @@ fn extract_polyline_endpoints(
             }
         }
     }
-    let ((p_start, p_next), (p_prev, p_end)) = (first_seg?, last_seg?);
-    Some((p_start, p_next, p_prev, p_end))
+    let tip = |(p, q)| {
+        (
+            kurbo::Point::from(p),
+            kurbo::Point::from(p) - kurbo::Point::from(q),
+        )
+    };
+    ArrowTips {
+        start: first_seg.map(tip),
+        end: last_seg.map(|(q, p)| tip((p, q))),
+    }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "emits start/end arrowheads tagged with the owning segment/arc/curve member identity"
-)]
 fn append_arrowheads(
     arrow: ArrowStyle,
-    p_start: (f64, f64),
-    p_next: (f64, f64),
-    p_prev: (f64, f64),
-    p_end: (f64, f64),
+    tips: ArrowTips,
     stroke: Option<&CanonicalSvgStroke>,
     member: Option<&crate::elements::drawn_store::ScatterPointMeta>,
     shapes: &mut Vec<PreparedShape>,
@@ -5308,9 +5278,9 @@ fn append_arrowheads(
     let sw = stroke.map_or(1.5, |s| s.width);
     let len = arrow.get_length_px();
     let half_w = arrow.get_width_px() * 0.5;
-    let mut emit_tip = |from: (f64, f64), tip: (f64, f64)| -> Result<()> {
-        let dx = tip.0 - from.0;
-        let dy = tip.1 - from.1;
+    let mut emit_tip = |(tip, v): (kurbo::Point, kurbo::Vec2)| -> Result<()> {
+        let tip: (f64, f64) = tip.into();
+        let (dx, dy) = (v.x, v.y);
         let d = dx.hypot(dy);
         if d <= 1e-12 {
             return Ok(());
@@ -5362,10 +5332,14 @@ fn append_arrowheads(
         Ok(())
     };
     if matches!(arrow.get_ends(), ArrowEnds::End | ArrowEnds::Both) {
-        emit_tip(p_prev, p_end)?;
+        if let Some(end) = tips.end {
+            emit_tip(end)?;
+        }
     }
     if matches!(arrow.get_ends(), ArrowEnds::Start | ArrowEnds::Both) {
-        emit_tip(p_next, p_start)?;
+        if let Some(start) = tips.start {
+            emit_tip(start)?;
+        }
     }
     Ok(())
 }
