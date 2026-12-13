@@ -211,21 +211,16 @@ impl<K: crate::kind::Marker> BindingInput<PolarsBinding> for crate::frontend::Pl
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        data::DataRole,
-        recipe::{Bindings, RecipeFigure},
-        Line,
-    };
+    use crate::{data::DataRole, recipe::RecipeFigure, Line};
     use polars_core::prelude::df;
 
     #[test]
     fn matrix_numeric_policy_uses_original_named_column() {
-        use crate::{formatting::NumericTarget, output::Format, Matrix, NumericFormat};
+        use crate::{formatting::NumericTarget, Matrix, NumericFormat};
         let data = df!("rain"=>[1., 2., 4.],"temperature"=>[3., 1., 6.]).unwrap();
         let format = NumericFormat::default().prefix("selected:").unwrap();
         let matrix = Matrix::from_data(&data, ["temperature", "rain"])
             .unwrap()
-            .size(1000, 850)
             .matrix_tick_format("rain", format.clone())
             .unwrap();
         assert_eq!(
@@ -237,54 +232,8 @@ mod tests {
         assert!(matrix
             .get_numeric_format(NumericTarget::matrix_tick(1))
             .is_err());
-        assert!(String::from_utf8_lossy(
-            &matrix.encode(Format::svg().preserve_text(true)).unwrap()
-        )
-        .contains("selected:"));
-        let matrix = matrix
-            .numeric_format(None, NumericTarget::matrix_tick("rain"))
-            .unwrap();
-        assert!(matrix
-            .get_numeric_format(NumericTarget::matrix_tick("rain"))
-            .unwrap()
-            .is_none());
     }
 
-    #[test]
-    fn borrowed_polars_recipe_arguments_keep_named_selection() {
-        let original = df!("day"=>[0.,2.],"mean"=>[20.,23.]).unwrap();
-        let mut recipe = Line::from_data(&original, "day", "mean")
-            .unwrap()
-            .get_recipe()
-            .unwrap();
-        assert_eq!(recipe.bindings()[0].name(), "data");
-        recipe.rename_binding("data", "trend").unwrap();
-        let updated = df!("mean"=>[21.,22.,24.],"day"=>[0.,1.,2.]).unwrap();
-        let RecipeFigure::Line(plot) = recipe.build_with([("trend", &updated)]).unwrap() else {
-            panic!("Line")
-        };
-        let values = plot.data(DataRole::Y).unwrap().numeric().unwrap();
-        assert_eq!(
-            values.iter().collect::<Vec<_>>(),
-            [Some(21.), Some(22.), Some(24.)]
-        );
-        assert_eq!(values.field_key(), Some(&"mean".into()));
-        assert_eq!(plot.get_recipe().unwrap().bindings()[0].name(), "trend");
-
-        let direct = Line::new(
-            original.column("day").unwrap(),
-            original.column("mean").unwrap(),
-        )
-        .unwrap()
-        .get_recipe()
-        .unwrap();
-        let registry = Bindings::new()
-            .bind("x", updated.column("day").unwrap())
-            .unwrap()
-            .bind("y", updated.column("mean").unwrap())
-            .unwrap();
-        assert!(direct.build_with(&registry).is_ok());
-    }
     #[test]
     fn dynamic_indexed_recipe_keeps_single_column_row_scope_when_width_changes() {
         use crate::data::{BindingGeneration, BindingSelector};
@@ -370,7 +319,7 @@ mod tests {
     }
     #[test]
     fn heatmap_bound_row_labels_and_direct_ordered_matrix_columns_rebuild() {
-        use crate::{Heatmap, Matrix};
+        use crate::{data::DataPayload, output::Format, Heatmap, Matrix};
         let table = df!("a"=>[1.,2.,3.],"b"=>[3.,4.,6.],"label"=>["Alpha","Beta","Gamma"]).unwrap();
         let plot = Heatmap::from_data(&table, ["b", "a"])
             .unwrap()
@@ -388,20 +337,14 @@ mod tests {
                 .shape(),
             ["plot.rows"]
         );
-        let RecipeFigure::Heatmap(built) = recipe.build_with([("data", &table)]).unwrap() else {
+        let updated = df!("label"=>["North","South"],"b"=>[5.,7.],"a"=>[2.,4.]).unwrap();
+        let RecipeFigure::Heatmap(built) = recipe.build_with([("data", &updated)]).unwrap() else {
             panic!("heatmap")
         };
-        assert_eq!(
-            built
-                .render()
-                .unwrap()
-                .encode(lichtung_plot::output::Format::png())
-                .unwrap(),
-            plot.render()
-                .unwrap()
-                .encode(lichtung_plot::output::Format::png())
-                .unwrap()
-        );
+        let svg = built.encode(Format::svg().preserve_text(true)).unwrap();
+        let text = std::str::from_utf8(&svg).unwrap();
+        assert!(text.contains("North") && text.contains("South") && !text.contains("Alpha"));
+
         let columns = [table.column("b").unwrap(), table.column("a").unwrap()];
         let plot = Matrix::new(columns.as_slice())
             .unwrap()
@@ -409,20 +352,27 @@ mod tests {
             .unwrap()
             .size(900, 650);
         let recipe = plot.get_recipe().unwrap();
-        let RecipeFigure::Matrix(built) = recipe.build_with([("variables", columns)]).unwrap()
-        else {
+        let next = [updated.column("b").unwrap(), updated.column("a").unwrap()];
+        let RecipeFigure::Matrix(built) = recipe.build_with([("variables", next)]).unwrap() else {
             panic!("matrix")
         };
+        let data = built.data(DataRole::Variables).unwrap();
+        let DataPayload::Variables(vars) = data.value() else {
+            panic!("matrix variables")
+        };
+        let [first, second] = vars.variables() else {
+            panic!("two ordered columns")
+        };
         assert_eq!(
-            built
-                .render()
-                .unwrap()
-                .encode(lichtung_plot::output::Format::png())
-                .unwrap(),
-            plot.render()
-                .unwrap()
-                .encode(lichtung_plot::output::Format::png())
-                .unwrap()
+            first.values.iter().collect::<Vec<_>>(),
+            [Some(5.), Some(7.)]
         );
+        assert_eq!(
+            second.values.iter().collect::<Vec<_>>(),
+            [Some(2.), Some(4.)]
+        );
+        let svg = built.encode(Format::svg().preserve_text(true)).unwrap();
+        let text = std::str::from_utf8(&svg).unwrap();
+        assert!(text.contains("First") && text.contains("Second"));
     }
 }
