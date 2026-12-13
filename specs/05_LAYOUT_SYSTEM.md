@@ -928,6 +928,16 @@ Invert this length to place each unit; never interpolate the parameter by
 the distance fraction. Numerical length and inversion target 1e-7 CSS px
 per regular piece before canonical placement rounding.
 
+For a required midpoint tangent, the inverse-length target is not a
+neighbourhood of a vertex. A station resolved strictly inside an edge
+uses that edge's direction, however close the join. Account for pen
+arithmetic, reflection, lap reduction and the uncertainty of lengths
+actually used to locate the station relative to the join. When the
+station is at a join or cannot be separated from it, compare the two
+limiting unit directions there. Different directions make the tangent
+unavailable; a smooth join must not fail because the curve has turned
+between an interior sample and the join.
+
 For parametrically projected segments, propagate interval Taylor
 coefficients of page velocity `v` through order four. Require the velocity
 box to exclude zero and `|v|³ + d cross(v,v') > 0` throughout a panel,

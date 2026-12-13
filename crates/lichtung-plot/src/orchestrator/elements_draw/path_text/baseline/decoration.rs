@@ -248,7 +248,7 @@ impl Curve {
                 cubic, quadratic, ..
             } => {
                 let c = cubic.subsegment(a..b);
-                if quadratic && d == 0. {
+                if quadratic.is_some() && d == 0. {
                     // Undo degree elevation on the restricted polynomial.
                     path.quad_to(c.p0 + (c.p1 - c.p0) * 1.5, c.p3);
                 } else {

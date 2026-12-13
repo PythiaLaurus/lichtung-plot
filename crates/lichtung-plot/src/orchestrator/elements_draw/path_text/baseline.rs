@@ -31,11 +31,11 @@ fn direction_error() -> Error {
 enum Curve {
     Projected(projected::Span),
     Line(Point, Point),
-    // Length and regularity use the raised cubic. Retain the source
-    // degree across subdivisions for the native stroke.
+    // Length and regularity use the raised cubic. Retain the original
+    // quadratic control for endpoint directions and the stroke degree.
     Bezier {
         cubic: CubicBez,
-        quadratic: bool,
+        quadratic: Option<Point>,
         // The original parameter interval survives regularity splits.
         domain: Range<f64>,
     },
@@ -94,6 +94,25 @@ impl Curve {
     fn ends(&self) -> Result<(Vec2, Vec2)> {
         match self {
             Self::Projected(span) => Ok(span.ends()),
+            Self::Bezier {
+                cubic,
+                quadratic: Some(control),
+                domain,
+            } => {
+                // Raising the degree rounds a short handle at the scale
+                // of the page coordinates. Do not turn that into a corner.
+                let first = if domain.start == 0. && *control != cubic.p0 {
+                    (*control - cubic.p0).normalize()
+                } else {
+                    cubic_direction(*cubic, 0.)
+                };
+                let last = if domain.end >= 1. && *control != cubic.p3 {
+                    (cubic.p3 - *control).normalize()
+                } else {
+                    cubic_direction(*cubic, 1.)
+                };
+                Ok((first, last))
+            }
             _ => Ok((self.sample(0.)?.1, self.sample(1.)?.1)),
         }
     }
@@ -199,10 +218,20 @@ fn linear_velocity(c: CubicBez) -> Option<[f64; 3]> {
         .then(|| edges.map(|v| axis.dot(v) / scale))
 }
 
+// A pen midpoint is a CSS distance plus a fraction of the measured
+// length. Keep the latter separate: a knot shares part of that length.
+#[derive(Clone, Copy)]
+struct StationError {
+    roundoff: f64,
+    fraction: f64,
+}
+
 struct Edge {
     curve: Curve,
     start: f64,
     end: f64,
+    // Cumulative length uncertainty at this knot, excluding inverse lookup.
+    end_error: f64,
 }
 
 impl Edge {
@@ -330,7 +359,21 @@ impl Part {
         self.edges
             .try_reserve(1)
             .map_err(|_| Error::Render("pathtext edge allocation failed".into()))?;
+        // Analytical distances only incur arithmetic roundoff. Track the
+        // discarded low part of each addition rather than charging the
+        // entire accumulated length for every edge.
+        let lost = (self.length.max(step) - end) + self.length.min(step);
+        let integration = match &curve {
+            Curve::Line(..) | Curve::Circle { .. } => 0.,
+            Curve::Bezier { .. } => ACCURACY,
+            Curve::Projected(span) => span.length_error(),
+        };
+        let end_error = self.edges.last().map_or(0., |e| e.end_error)
+            + lost.abs()
+            + 4. * f64::EPSILON * step
+            + integration;
         self.edges.push(Edge {
+            end_error,
             curve,
             start: self.length,
             end,
@@ -354,37 +397,81 @@ impl Part {
             .min(self.edges.len() - 1)
     }
 
-    fn sample(&self, station: f64, reverse: bool, need_tangent: bool) -> Result<(Point, Vec2)> {
+    // The station may have been reconstructed from a pen interval, wrapped
+    // or reflected. Only compare incident limits at knots still reachable
+    // within those errors. An interior derivative is not a one-sided limit.
+    fn check_tangent(
+        &self,
+        station: f64,
+        s: f64,
+        reverse: bool,
+        mut error: StationError,
+    ) -> Result<()> {
+        let last = self.edges.last().expect("measured part");
+        // A valid pen frame lies at most one turn outside the base lap.
+        if self.closed && !(0. ..self.length).contains(&station) {
+            error.fraction -= station.signum();
+            error.roundoff += f64::EPSILON * self.length;
+        }
+        if reverse {
+            error.fraction = 1. - error.fraction;
+            error.roundoff += f64::EPSILON * self.length;
+        }
+        // For L = prefix + suffix, the displacement from the knot has
+        // coefficients (f - 1) and f. In particular a reversed pixel
+        // station only depends on the suffix, not on earlier quadrature.
+        let radius = |prefix: f64| {
+            error.roundoff
+                + (1. - error.fraction).abs() * prefix
+                + error.fraction.abs() * (last.end_error - prefix)
+        };
+        let check = |before: &Edge, after: &Edge| -> Result<()> {
+            let incoming = before.curve.ends()?.1;
+            let outgoing = after.curve.ends()?.0;
+            // Compare normalized directions at floating-point precision,
+            // not with a tolerance measured in CSS pixels.
+            if (incoming - outgoing).hypot() > 32. * f64::EPSILON {
+                return Err(direction_error().with_prefix(&format!("station {station}")));
+            }
+            Ok(())
+        };
+        if self.closed && (s <= radius(0.) || self.length - s <= radius(last.end_error)) {
+            check(last, &self.edges[0])?;
+        }
+        // Include both ends of a short edge, even when one join is smooth.
+        let reach = radius(0.).max(radius(last.end_error));
+        let first = self.edges.partition_point(|e| e.end < s - reach);
+        for pair in self.edges[first..].windows(2) {
+            let knot = &pair[0];
+            if knot.end > s + reach {
+                break;
+            }
+            crate::operation::check()?;
+            if (s - knot.end).abs() <= radius(knot.end_error) {
+                check(knot, &pair[1])?;
+            }
+        }
+        Ok(())
+    }
+
+    fn sample(
+        &self,
+        station: f64,
+        reverse: bool,
+        uncertainty: Option<StationError>,
+    ) -> Result<(Point, Vec2)> {
         let s = if self.closed {
             station.rem_euclid(self.length)
         } else {
             station
         };
         let s = if reverse { self.length - s } else { s };
-        let index = self.edge_at(s);
-        let edge = &self.edges[index];
+        if let Some(error) = uncertainty {
+            self.check_tangent(station, s, reverse, error)?;
+        }
+        let edge = &self.edges[self.edge_at(s)];
         let t = edge.parameter(s, self.offset)?;
         let (point, tangent) = edge.curve.sample(t)?;
-        if need_tangent {
-            let neighbor = if (s - edge.end).abs() <= ACCURACY {
-                self.edges
-                    .get(index + 1)
-                    .or_else(|| self.closed.then(|| &self.edges[0]))
-                    .map(|e| e.curve.ends().map(|v| v.0))
-                    .transpose()?
-            } else if (s - edge.start).abs() <= ACCURACY {
-                index
-                    .checked_sub(1)
-                    .or_else(|| self.closed.then(|| self.edges.len() - 1))
-                    .map(|i| self.edges[i].curve.ends().map(|v| v.1))
-                    .transpose()?
-            } else {
-                None
-            };
-            if neighbor.is_some_and(|v| (v - tangent).hypot() > 1e-7) {
-                return Err(direction_error().with_prefix(&format!("station {station}")));
-            }
-        }
         self.frame(point, tangent, reverse)
     }
 
@@ -665,14 +752,17 @@ fn push_source(
     match source {
         s if s.empty() => Ok(()),
         Source::Line(a, b) if map.affine() => part.push(Curve::Line(native(a)?, native(b)?)),
-        Source::Quad(q) if map.affine() => part.push(Curve::Bezier {
-            cubic: kurbo::QuadBez::new(native(q.p0)?, native(q.p1)?, native(q.p2)?).raise(),
-            quadratic: true,
-            domain: 0. ..1.,
-        }),
+        Source::Quad(q) if map.affine() => {
+            let q = kurbo::QuadBez::new(native(q.p0)?, native(q.p1)?, native(q.p2)?);
+            part.push(Curve::Bezier {
+                cubic: q.raise(),
+                quadratic: Some(q.p1),
+                domain: 0. ..1.,
+            })
+        }
         Source::Cubic(c) if map.affine() => part.push(Curve::Bezier {
             cubic: CubicBez::new(native(c.p0)?, native(c.p1)?, native(c.p2)?, native(c.p3)?),
-            quadratic: false,
+            quadratic: None,
             domain: 0. ..1.,
         }),
         Source::Arc(s) if map.affine() => {
@@ -857,6 +947,7 @@ pub(super) struct Station<'a> {
     // Full station arithmetic belongs to the pen. Only its intersection
     // with the carrier can supply samples or reserve the stroke.
     pen: (f64, f64),
+    uncertainty: StationError,
     pub(super) interval: (f64, f64),
     pub(super) pen_middle: Point,
     ports: Option<Ports>,
@@ -888,9 +979,12 @@ impl Station<'_> {
 
     pub(super) fn unit(&self, reverse: bool, a: f64, b: f64) -> Result<(Point, Vec2)> {
         let (start, end) = self.pen_stations(a, b);
-        let (point, tangent) =
-            self.part
-                .pen_frame(start.midpoint(end), reverse, self.ports, true)?;
+        let (point, tangent) = self.part.pen_frame(
+            start.midpoint(end),
+            reverse,
+            self.ports,
+            Some(self.uncertainty),
+        )?;
         Ok((point, if self.flipped { -tangent } else { tangent }))
     }
 }
@@ -903,7 +997,7 @@ impl Part {
         s: f64,
         reverse: bool,
         ports: Option<Ports>,
-        need_tangent: bool,
+        uncertainty: Option<StationError>,
     ) -> Result<(Point, Vec2)> {
         if let Some(ports) = ports {
             let (lo, hi) = ports.limits;
@@ -918,13 +1012,14 @@ impl Part {
         }
         // Without an upright decision the common pivot is only a
         // coordinate origin. A corner between units is admissible.
-        self.sample(s, reverse, need_tangent)
+        self.sample(s, reverse, uncertainty)
     }
 }
 
 /// The assignment and final interval belong to the same measured Q.
 pub(super) struct Window {
     anchor: f64,
+    fraction: f64,
     factor: f64,
     pub(super) available: f64,
 }
@@ -940,9 +1035,9 @@ impl Window {
             PathAlign::Center => 0.5,
             PathAlign::End => 1.,
         };
-        let anchor = match guide.at.unwrap_or(PathStation::Fraction(factor)) {
-            PathStation::Px(s) => s,
-            PathStation::Fraction(f) => f * length,
+        let (anchor, fraction) = match guide.at.unwrap_or(PathStation::Fraction(factor)) {
+            PathStation::Px(s) => (s, 0.),
+            PathStation::Fraction(f) => (f * length, f),
         };
         if anchor > length {
             return Err(Error::Render(
@@ -966,6 +1061,7 @@ impl Window {
         };
         Ok(Self {
             anchor,
+            fraction,
             factor,
             available,
         })
@@ -1001,8 +1097,8 @@ impl Window {
                 part.cut_frames(limits.0, guide.reverse)?
             } else {
                 [
-                    part.sample(0., guide.reverse, false)?,
-                    part.sample(length, guide.reverse, false)?,
+                    part.sample(0., guide.reverse, None)?,
+                    part.sample(length, guide.reverse, None)?,
                 ]
             };
             Some(Ports { limits, frames })
@@ -1014,20 +1110,34 @@ impl Window {
             Some(p) => (start.max(p.limits.0), end.min(p.limits.1)),
             None => pen,
         };
+        // Allow for the anchor, pen endpoint and unit midpoint arithmetic,
+        // including cancellation when subtracting from the flipped pen end.
+        let uncertainty = StationError {
+            roundoff: 4. * f64::EPSILON * (anchor + advance),
+            fraction: self.fraction,
+        };
         let mid = start.midpoint(end);
         // A reporting sample at the opposite vertex is not a rigid frame.
         // The actual units still require unique interior tangents.
         let (middle, tangent) = if clip && part.closed {
             part.cut_frames(mid, guide.reverse)?[0]
         } else {
-            part.sample(mid, guide.reverse, true)?
+            let mut occupied = uncertainty;
+            if clip {
+                // A clamped endpoint is fixed at 0 or L, independently
+                // of the pen anchor. Only the reporting midpoint changes.
+                let a = if pen.0 < 0. { 0. } else { self.fraction };
+                let b = if pen.1 > length { 1. } else { self.fraction };
+                occupied.fraction = a.midpoint(b);
+            }
+            part.sample(mid, guide.reverse, Some(occupied))?
         };
         let straight_clip = clip && !part.closed && part.straight()?;
         let (pen_middle, pen_tangent) = if straight_clip {
             // Extend only the rigid pen frame, never the route. In particular
             // an off-centre anchor does not recenter the surviving ink.
             (
-                part.sample(anchor, guide.reverse, false)?.0 + tangent * ((0.5 - factor) * advance),
+                part.sample(anchor, guide.reverse, None)?.0 + tangent * ((0.5 - factor) * advance),
                 tangent,
             )
         } else if clip {
@@ -1035,7 +1145,7 @@ impl Window {
                 pen.0.midpoint(pen.1),
                 guide.reverse,
                 ports,
-                !part.closed || guide.upright,
+                (!part.closed || guide.upright).then_some(uncertainty),
             )?
         } else {
             (middle, tangent)
@@ -1045,8 +1155,8 @@ impl Window {
             p.frames.map(|f| f.0)
         } else {
             [
-                part.sample(start, guide.reverse, false)?.0,
-                part.sample(end, guide.reverse, false)?.0,
+                part.sample(start, guide.reverse, None)?.0,
+                part.sample(end, guide.reverse, None)?.0,
             ]
         };
         Ok(Station {
@@ -1054,6 +1164,7 @@ impl Window {
             length,
             closed: part.closed,
             pen,
+            uncertainty,
             pen_middle,
             pen_tangent,
             straight_clip,

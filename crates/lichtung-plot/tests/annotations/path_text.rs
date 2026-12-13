@@ -97,6 +97,30 @@ fn upright_flips_the_box_without_moving_the_reversed_offset() -> Result<()> {
 }
 
 #[test]
+fn centered_unit_distinguishes_both_interiors_from_the_corner() -> Result<()> {
+    let measure = |station, end| {
+        let path = Path2D::from_points([(40., 50.), (60., 50.), end], false)?;
+        let item = Element::pathtext(path, "H")
+            .transform(Transform2D::figure_px())
+            .align(PathAlign::Center)
+            .at(station)?;
+        path_metrics(&Plot::drawing().size(194, 186).add(item)?)
+    };
+    let down = (60., 150.);
+    for (s, direction) in [(20. - 1e-8, (1., 0.)), (20. + 1e-8, (0., 1.))] {
+        let path = measure(s, down)?;
+        assert_eq!(path.tangent(), direction);
+        assert_eq!(path.units()[0].tangent(), direction);
+    }
+    // A shallow turn still has two distinct one-sided directions.
+    for end in [down, (160., 50.000_001)] {
+        let error = measure(20., end).unwrap_err().to_string();
+        assert!(error.contains("no unique pathtext tangent"), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
 fn pathtext_distinguishes_a_stationary_tangent_from_a_reversal() -> Result<()> {
     let label = |path| {
         Element::pathtext(path, "x")

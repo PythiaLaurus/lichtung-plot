@@ -54,7 +54,7 @@ impl Run {
     ) -> Result<Site> {
         let first = self.pieces.partition_point(|p| p.parent < parent);
         let last = self.pieces.partition_point(|p| p.parent <= parent);
-        let point = part.sample(s, false, false)?.0;
+        let point = part.sample(s, false, None)?.0;
         if first == last {
             return Err(precision());
         }
@@ -157,7 +157,7 @@ impl Run {
         } else {
             part.trace_parameter(s)?
         };
-        Self::mark(i, t, part.sample(s, false, false)?.0)
+        Self::mark(i, t, part.sample(s, false, None)?.0)
     }
 
     // The line mesh is indexed by trace parameter, not by label

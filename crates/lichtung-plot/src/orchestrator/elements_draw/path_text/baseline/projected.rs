@@ -887,6 +887,11 @@ impl Span {
         (self.first.normalize(), self.last.normalize())
     }
 
+    pub(super) fn length_error(&self) -> f64 {
+        // Accepted panels share the source interval's quadrature budget.
+        ACCURACY / 4. * (self.t.high - self.t.low) * self.trace.cell.share
+    }
+
     pub(super) fn length(&self, u: f64, d: f64) -> Result<f64> {
         let t = self.parameter(u);
         let a = self.first;
