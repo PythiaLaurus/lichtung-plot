@@ -220,10 +220,27 @@ impl PreparedImage {
         masks: &[crate::render::ink::geometry::ClipPath],
     ) -> Result<crate::layout::InkExtent> {
         let (w, h) = self.source_size;
-        let placement = transform
-            * kurbo::Affine::scale_non_uniform(self.frame.width() / w, self.frame.height() / h);
+        let placement = transform * self.frame_scale();
         self.asset
             .projected_ink(Rect::new(0., 0., w, h)?, placement, clip, &self.view, masks)
+    }
+
+    fn frame_scale(&self) -> kurbo::Affine {
+        let (w, h) = self.source_size;
+        kurbo::Affine::scale_non_uniform(self.frame.width() / w, self.frame.height() / h)
+    }
+
+    /// The frozen SVG has its own root viewBox. The outer image then fills
+    /// the entire quantized formula frame with preserveAspectRatio="none".
+    pub(crate) fn outline_tree(&self) -> Result<(resvg::usvg::Tree, kurbo::Affine, kurbo::Rect)> {
+        if self.asset.is_raster() {
+            return Err(Error::Render(
+                "raster image has no vector geometry; replace with a vector source".into(),
+            ));
+        }
+        // Keep the actual clip, not a round trip through the SVG device's f32 size.
+        let clip = kurbo::Rect::new(0., 0., self.frame.width(), self.frame.height());
+        Ok((self.view.outline_tree()?, self.frame_scale(), clip))
     }
 
     pub(crate) fn href(&self, outline: bool) -> Result<&str> {
