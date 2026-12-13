@@ -240,4 +240,8 @@ impl PreparedImage {
     pub(crate) fn font_substitutions(&self, output: &mut Vec<super::ImageFontSubstitution>) {
         output.extend_from_slice(&self.view.substitutions);
     }
+
+    pub(crate) fn asset(&self) -> &ImageAsset {
+        &self.asset
+    }
 }

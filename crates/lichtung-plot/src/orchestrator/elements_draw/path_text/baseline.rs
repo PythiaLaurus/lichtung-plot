@@ -864,6 +864,8 @@ pub(super) struct Station<'a> {
     pub(super) pen_tangent: Vec2,
     pub(super) samples: [Point; 3],
     pub(super) tangent: Vec2,
+    pub(super) start_origin: Point,
+    pub(super) start_tangent: Vec2,
     pub(super) flipped: bool,
 }
 
@@ -919,6 +921,32 @@ impl Part {
         // Without an upright decision the common pivot is only a
         // coordinate origin. A corner between units is admissible.
         self.sample(s, reverse, need_tangent)
+    }
+
+    fn start_frame(
+        &self,
+        pen: (f64, f64),
+        reverse: bool,
+        ports: Option<Ports>,
+        flipped: bool,
+    ) -> Result<(Point, Vec2)> {
+        let s = if flipped { pen.1 } else { pen.0 };
+        let (point, tangent) = if let Some(ports) = ports {
+            let (lo, hi) = ports.limits;
+            if s <= lo || s >= hi {
+                let (p, t) = ports.frames[usize::from(s >= hi)];
+                let point = p + t * (s - s.clamp(lo, hi));
+                if !point.is_finite() {
+                    return Err(direction_error());
+                }
+                (point, t)
+            } else {
+                self.side_frame(s, reverse, !flipped)?
+            }
+        } else {
+            self.side_frame(s, reverse, !flipped)?
+        };
+        Ok((point, if flipped { -tangent } else { tangent }))
     }
 }
 
@@ -1041,6 +1069,7 @@ impl Window {
             (middle, tangent)
         };
         let flipped = guide.upright && pen_tangent.x < -1e-12;
+        let (start_origin, start_tangent) = part.start_frame(pen, guide.reverse, ports, flipped)?;
         let [first, last] = if let Some(p) = ports.filter(|_| part.closed) {
             p.frames.map(|f| f.0)
         } else {
@@ -1061,6 +1090,8 @@ impl Window {
             interval: (start, end),
             samples: [first, middle, last],
             tangent,
+            start_origin,
+            start_tangent,
             flipped,
             part,
         })

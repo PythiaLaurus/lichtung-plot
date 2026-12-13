@@ -112,6 +112,8 @@ pub struct PathTextMetrics {
     pub(crate) interval: (f64, f64),
     pub(crate) samples: [(f64, f64); 3],
     pub(crate) tangent: (f64, f64),
+    pub(crate) start_origin: (f64, f64),
+    pub(crate) start_tangent: (f64, f64),
     pub(crate) flipped: bool,
 }
 
@@ -142,6 +144,8 @@ impl PathTextMetrics {
             *x += dx;
             *y += dy;
         }
+        self.start_origin.0 += dx;
+        self.start_origin.1 += dy;
         self
     }
 
