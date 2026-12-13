@@ -19,6 +19,56 @@ use lichtung_plot::{
 };
 
 #[test]
+fn layer_xy_preserves_source_rows_without_training_the_host() -> Result<()> {
+    use lichtung_plot::{
+        data::DataRole,
+        elements::{Layer, PathTextCarrier},
+        NumericValues,
+    };
+    let host = Plot::line(
+        NumericValues::new("time", [0., 10.]),
+        NumericValues::new("signal", [0., 10.]),
+    );
+    let label = |source| {
+        Element::pathtext(source, "North")
+            .part(1)
+            .align(PathAlign::Center)
+    };
+    // A distant first contour must not rescale the descending vertical one.
+    let track = Layer::new([label(PathTextCarrier::LayerXY).into()])
+        .x(NumericValues::new("east", [100., 200., 40., 7., 7.]))?
+        .y(NumericValues::nullable(
+            "north",
+            [Some(50.), Some(50.), None, Some(9.), Some(1.)],
+        ))?;
+    let plot = host.clone().add_named(track, "name")?;
+    let layer = plot.element_ref("name")?;
+    let leaf = plot.element_ref(ElementQuery::children(&layer))?;
+    let snapshot = plot.read_element(&leaf)?;
+    let y = snapshot.values(DataRole::Y)?;
+    assert_eq!(
+        plot.data(y.info().reference())?.numeric()?.get(2),
+        Some(None)
+    );
+    assert_eq!(snapshot.numeric(DataRole::X)?.name(), "east");
+    assert_eq!(plot.data(DataRole::X)?.numeric()?.name(), "time");
+
+    let path = Path2D::new()
+        .move_to(100., 50.)?
+        .line_to(200., 50.)?
+        .move_to(7., 9.)?
+        .line_to(7., 1.)?;
+    let control = host.add_named(label(path.into()), "name")?;
+    assert_eq!(
+        plot.render()?.text_metrics(&leaf)?,
+        control
+            .render()?
+            .text_metrics(control.element_ref("name")?)?
+    );
+    Ok(())
+}
+
+#[test]
 fn upright_flips_the_box_without_moving_the_reversed_offset() -> Result<()> {
     let asset = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="8"><rect width="10" height="8" fill="red"/></svg>"#)?;
     // Asymmetric ink and 30 px advance distinguish the two reading directions.

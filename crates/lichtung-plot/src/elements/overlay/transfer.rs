@@ -85,7 +85,9 @@ impl OverlayBatch {
                     if let Some(cell) = &options.source_view {
                         if layer.split.is_some()
                             && authored_declarations(&layer.elements).any(|el| {
-                                record::leaf(el) || matches!(el.kind, ElementKind::Line { .. })
+                                record::leaf(el)
+                                    || matches!(el.kind, ElementKind::Line { .. })
+                                    || el.kind.layer_xy_guide()
                             })
                         {
                             let mask = layer.row_mask(Some(cell)).ok_or_else(|| Error::Data(

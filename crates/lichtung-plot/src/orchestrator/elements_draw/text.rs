@@ -218,7 +218,7 @@ pub(super) fn emit(
             append(ops, recorder.as_deref_mut(), meta, placed, size)
         };
         return super::path_text::emit(
-            el, guide, layer, scales, transform, frame, request, scope, record,
+            el, guide, layer, mask, scales, transform, frame, request, scope, record,
         )
         .map_err(|e| {
             e.with_prefix(&format!(

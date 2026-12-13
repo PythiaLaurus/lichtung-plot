@@ -8,6 +8,9 @@
 //! source-bound chaining. Single-image output needs no explicit conversion.
 //! [`PlotAdapter::into_parts`] instead preserves source-free [`binding::BindingMetadata`]
 //! for restoring the paired configuration with or without a fresh lookup source.
+//! Live references from [`PlotAdapter::element_ref`] can be passed directly to
+//! [`PlotAdapter::pathtext`] (or [`Element::pathtext`] via [`PlotAdapter::add`] /
+//! [`PlotAdapter::add_with`]) while retaining the exact family and DataFrame lookup.
 //!
 //! Null, present NaN, logical slot order, chunks and scalar-column lengths remain
 //! distinct. There are no implicit joins, query execution or new estimators.
@@ -48,7 +51,7 @@ pub use lichtung_plot::{
     plots, recipe, scales, stats, style, text, theme, BooleanValues, Canvas, CategoryValues, Color,
     Drawing, Element, Error, FormulaBox, Layer, MathBreaks, MathDirection, MathStyle,
     NumericFormat, NumericValues, Output, Plot, Result, Text, TextLineMetrics, TextMetrics,
-    TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, Theme,
+    TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, TextTarget, Theme,
 };
 
 #[cfg(test)]

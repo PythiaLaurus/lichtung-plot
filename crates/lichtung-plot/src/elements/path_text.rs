@@ -10,6 +10,27 @@ use crate::{Error, Result, Text};
 pub enum PathTextCarrier {
     /// Explicit guide. The label neither paints it nor trains axes from it.
     Path(Path2D),
+    /// Follow the owning native [layer](super::Layer)'s own
+    /// [x](super::Layer::x) and [y](super::Layer::y) columns, in retained
+    /// row order. A missing or non-finite pair breaks the source polyline.
+    /// Both columns are required at attachment. This guide paints no line,
+    /// contributes no axis bounds or legend, and does not accept group or
+    /// hue bindings, [repetition](PathText::repeat_groups) or [gaps](PathText::gap).
+    /// Read the original columns with [`super::ElementSnapshot::values`]
+    /// on the layer or label returned by [`crate::Plot::read_element`].
+    ///
+    /// ```
+    /// use lichtung_plot::{Element, NumericValues, Plot, elements::{Layer, PathTextCarrier}};
+    ///
+    /// let label = Element::pathtext(PathTextCarrier::LayerXY, "North");
+    /// let track = Layer::new([label.into()])
+    ///     .x(NumericValues::new("east", [1., 9.]))?
+    ///     .y(NumericValues::new("north", [4., 6.]))?;
+    /// let plot = Plot::drawing().x_limits(0., 10.).y_limits(0., 10.)
+    ///     .add_named(track, "river_name")?;
+    /// # Ok::<(), lichtung_plot::Error>(())
+    /// ```
+    LayerXY,
     /// A native path, segment, directed arc, curve or polyline, or a primary or installed
     /// scientific line on this plot. Native [inline](Element::line_xy) and
     /// [layer-bound](Element::line) polylines connect in source coordinates.
@@ -208,7 +229,8 @@ impl Element {
 }
 
 impl PathText {
-    /// Set the frame for an explicit path. A reference owns its own transform.
+    /// Set the frame for an explicit path or layer coordinates.
+    /// A reference owns its own transform.
     pub fn transform(mut self, transform: Transform2D) -> Self {
         self.transform = Some(transform);
         self
@@ -372,7 +394,7 @@ impl PathText {
     ///
     /// Place each line without soft wrapping on its own offset baseline.
     /// Apply station, alignment, reversal and upright separately to each line.
-    /// Use an explicit guide, a referenced route or record, or
+    /// Use an explicit guide, layer coordinates, a referenced route or record, or
     /// [repeat](Self::repeat_groups) on each original connection group.
     /// A missing part cannot be supplied by another group.
     /// Leave [`Self::part`] at zero and [`Self::continue_parts`] disabled.
@@ -415,7 +437,8 @@ impl PathText {
     }
 
     /// Continue one paragraph across successive continuous parts, starting
-    /// at [`Self::part`]. Disabled by default. Use an explicit [`Path2D`] or
+    /// at [`Self::part`]. Disabled by default. Use an explicit [`Path2D`],
+    /// [layer coordinates](PathTextCarrier::LayerXY) or
     /// a referenced carrier. Stay within the selected connection group or
     /// original record. With [`Self::repeat_groups`], continue independently
     /// for each group, including when reserving a [stroke gap](Self::gap).

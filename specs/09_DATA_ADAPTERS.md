@@ -703,6 +703,11 @@ same native capabilities through the unrestricted re-exports.
 The local forwarding inventories include native Text-slot clearing with the same
 family bounds, and PointLayerAdapter forwards legend-label style/layout clearing.
 They do not reconstruct owners or store an adapter-specific appearance override.
+Both adapters also forward `Plot::pathtext(carrier, text)` (alongside existing
+`add`, `add_named` and `add_with` acceptance of `Element::pathtext(...)`) with
+original native `Result<Self>` error preservation, exact-family retention and
+preserved source lookup, and symmetrically re-export root `TextTarget`; see
+[the rigid path label contract](05_LAYOUT_SYSTEM.md#rigid-path-labels).
 
 Binding returns standard `Result<_, AdapterError>`, without a public result alias.
 AdapterError retains structural/lookup/dtype/shape/slot context and original native

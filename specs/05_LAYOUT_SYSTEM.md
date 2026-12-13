@@ -584,6 +584,18 @@ retains the supplied `Text` and `elements::PathTextGuide` with one `carrier`:
 - `Path(Path2D)` guides placement only: it neither paints nor trains the
   axes. The default frame is inherited; `transform(Transform2D::figure_px())`
   specifies top-down page pixels.
+- `LayerXY` reads the owning native layer's independent coordinates. Attach
+  `Layer::new([Element::pathtext(PathTextCarrier::LayerXY, text).into()]).x(x)?.y(y)?`
+  with `add` or `add_with`. Require both bindings at installation, including
+  after structural replacement. A bare label cannot borrow the primary
+  data. Reject group and hue bindings, `repeat_groups(true)` and `gap`.
+  Use the label's effective transform, including layer axes, ancestor
+  frames and edits, as for an explicit path. Follow the
+  [retained source rows](02_RENDERING_CONTRACT.md#paths-layers-and-specialized-inputs)
+  as one native polyline. Apply projection cuts, `visible_only`, part
+  selection, continuation, `line_parts` and fitting to that geometry.
+  Diagnose missing travel, undefined tangents and insufficient capacity
+  at projection or layout, not by guessing from the input row count.
 - `Element(ElementRef)` accepts an owned or borrowed declaration reference
   on the same Plot. Resolve a native path, segment, arc, curve or polyline leaf, directly or
   through native Group ancestors, or its unambiguous layer. A group reference
@@ -675,7 +687,7 @@ rules. On a point-only map, ordinary Data ink projects samples of the
 spline, even when the primary axes are linear. Only this fallback estimates
 tip directions with one-sided probes. It cannot certify a Data label.
 
-For every native carrier use the referenced declaration's source commands,
+For every referenced native carrier use the declaration's source commands,
 effective layer and element transforms, axis bindings and local edits in
 that panel.
 Layer shorthand searches through groups, never into marker prototypes.

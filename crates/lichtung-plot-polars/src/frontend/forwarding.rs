@@ -1408,6 +1408,22 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         Ok(self)
     }
 
+    /// Place one shaped line along a native [`crate::elements::Path2D`], a live native
+    /// path, or a primary or installed Line or LinePath route, preserving this adapter's
+    /// exact family and source-binding context.
+    ///
+    /// Pass a live [`crate::elements::ElementRef`] from [`Self::element_ref`] (with
+    /// [`crate::elements::ElementRef::group`] to disambiguate routes), or attach a
+    /// configured [`crate::Element::pathtext`] via [`Self::add`] or [`Self::add_with`].
+    pub fn pathtext(
+        mut self,
+        carrier: impl Into<crate::elements::PathTextCarrier>,
+        text: impl Into<Text>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.pathtext(carrier, text)?;
+        Ok(self)
+    }
+
     /// Override primary marker shape (including `PointShape::path`).
     #[must_use]
     pub fn point_shape(mut self, shape: crate::style::PointShape) -> Self {
