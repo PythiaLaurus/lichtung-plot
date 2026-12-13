@@ -29,6 +29,8 @@ fn supplied_histogram_components_have_independent_lookup_and_dimensions() {
         .unwrap();
     drop(curve);
     drop(obs);
+    let (plot, _) = plot.into_parts();
+    drop(bins);
     let geometry = plot.get_geometry().unwrap();
     let bin_values = geometry.get_bins();
     let bin_source = bin_values.bin_lower().get_source().reference();
@@ -49,7 +51,8 @@ fn supplied_histogram_components_have_independent_lookup_and_dimensions() {
     );
     assert!(!curve_source.same_source(rug.rug_x().get_source().reference()));
     assert_eq!(geometry.get_value_dimension(), "Column 1");
-    assert_eq!(curve_x.len(), 5);
+    assert_eq!(curve_x.get(2), Some(Some(2.)));
+    assert_eq!(curve_density.get(2), Some(Some(0.4)));
     assert_eq!(geometry.get_rug().unwrap().rug_x().get(1), Some(Some(3.5)));
 }
 
@@ -83,6 +86,8 @@ fn raincloud_geometry_uses_point_rows_for_alpha_but_only_summary_for_lookup() {
     drop(density);
     drop(points);
     let geometry = adapted.get_geometry().unwrap();
+    assert_eq!(geometry.point_y().get(2), Some(Some(1.)));
+    assert_eq!(geometry.normalized_strip().get(2), Some(Some(0.75)));
     let density = geometry.density_category();
     let points = geometry.point_category();
     assert_eq!(
@@ -117,7 +122,11 @@ fn raincloud_geometry_uses_point_rows_for_alpha_but_only_summary_for_lookup() {
             |values| AlphaValues::linear(values, (0., 1.), (80.0 / 255.0, 240.0 / 255.0)),
         )
         .unwrap();
-    let (keys, _) = adapted.get_line_alpha().get_keyed().unwrap();
+    let (plot, _) = adapted.into_parts();
+    drop(summary);
+    let (keys, _) = plot.get_line_alpha().get_keyed().unwrap();
+    assert_eq!(keys.columns()[0].key, "category".into());
+    assert_eq!(keys.columns()[1].key, "cohort".into());
     let groups = keys.columns()[0].values.get_strings().unwrap();
     assert_eq!(groups.iter().collect::<Vec<_>>(), [Some("a"), Some("b")]);
 }
