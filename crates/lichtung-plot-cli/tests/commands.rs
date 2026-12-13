@@ -570,10 +570,6 @@ fn write_npy(path: &Path, descr: &str, fortran: bool, shape: &str, payload: &[u8
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "covers RGBA8 file readers (.npy C/Fortran, .json, .png, 3-channel rejection) and frozen file-binding diagnosis"
-)]
 fn cli_pixel_data_formats_and_frozen_binding_diagnosis() {
     use lichtung_plot::{
         elements::{Element, PixelData},
@@ -581,14 +577,14 @@ fn cli_pixel_data_formats_and_frozen_binding_diagnosis() {
     };
 
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+    let root = dir.path().join("pixel case");
+    std::fs::create_dir(&root).unwrap();
 
     // 1. RGBA8 pixel_image from C-order .npy, Fortran-order .npy, .json, and .png.
     let c_bytes: Vec<u8> = vec![
         255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
     ];
-    let npy_c = root.join("rgba_c.npy");
-    write_npy(&npy_c, "|u1", false, "2, 2, 4", &c_bytes);
+    write_npy(&root.join("rgba_c.npy"), "|u1", false, "2, 2, 4", &c_bytes);
     let mut f_bytes = Vec::with_capacity(16);
     for ch in 0..4 {
         for col in 0..2 {
@@ -597,10 +593,9 @@ fn cli_pixel_data_formats_and_frozen_binding_diagnosis() {
             }
         }
     }
-    let npy_f = root.join("rgba_f.npy");
-    write_npy(&npy_f, "|u1", true, "2, 2, 4", &f_bytes);
-    let json_rgba = fixture(
-        root,
+    write_npy(&root.join("rgba_f.npy"), "|u1", true, "2, 2, 4", &f_bytes);
+    fixture(
+        &root,
         "rgba.json",
         "[[[255,0,0,255],[0,255,0,255]],[[0,0,255,255],[255,255,0,255]]]",
     );
@@ -617,15 +612,15 @@ fn cli_pixel_data_formats_and_frozen_binding_diagnosis() {
         .unwrap()
         .encode(Format::png())
         .unwrap();
-    for (label, src) in [("c", &npy_c), ("f", &npy_f), ("json", &json_rgba)] {
-        let toml = fixture(
-            root,
-            &format!("rgba_{label}.toml"),
+    let rgba_recipe = |name: &str, source: &str| {
+        fixture(
+            &root,
+            name,
             format!(
                 r#"
 recipe_version = "0.5.0"
 [bindings.pixels]
-path = "{}"
+path = "{source}"
 [plot]
 kind = "drawing"
 size = {{ width = 80, height = 60 }}
@@ -636,10 +631,16 @@ axes.y.window = [0.0, 2.0]
 [[plot.added_layers]]
 slot = 0
 elements = [{{ kind = "pixel_image", mode = "rgba8", pixels = {{ binding = "pixels" }}, extent = [0.0, 2.0, 0.0, 2.0] }}]
-"#,
-                src.display()
+"#
             ),
-        );
+        )
+    };
+    for (label, source) in [
+        ("c", "rgba_c.npy"),
+        ("f", "rgba_f.npy"),
+        ("json", "rgba.json"),
+    ] {
+        let toml = rgba_recipe(&format!("rgba_{label}.toml"), source);
         let out = root.join(format!("rgba_{label}.png"));
         assert!(success(&["run", path(&toml), "--action", "image", "-o", path(&out)]).is_empty());
         assert_eq!(
@@ -648,75 +649,33 @@ elements = [{{ kind = "pixel_image", mode = "rgba8", pixels = {{ binding = "pixe
             "{label}"
         );
     }
+
     // Raster PNG file as rgba8 binding source.
-    let src_png = fixture(root, "src.png", expected_rgba.as_ref());
-    let png_toml = fixture(
-        root,
-        "rgba_png.toml",
-        format!(
-            r#"
-recipe_version = "0.5.0"
-[bindings.pixels]
-path = "{}"
-[plot]
-kind = "drawing"
-size = {{ width = 80, height = 60 }}
-input.blank = {{}}
-primary_present = false
-axes.x.window = [0.0, 2.0]
-axes.y.window = [0.0, 2.0]
-[[plot.added_layers]]
-slot = 0
-elements = [{{ kind = "pixel_image", mode = "rgba8", pixels = {{ binding = "pixels" }}, extent = [0.0, 2.0, 0.0, 2.0] }}]
-"#,
-            src_png.display()
-        ),
-    );
+    fixture(&root, "src.png", expected_rgba.as_ref());
+    let png_toml = rgba_recipe("rgba_png.toml", "src.png");
     assert!(success(&["check", path(&png_toml)]).is_empty());
 
     // Wrong channel count (RGB 3-channel raw .npy) fails cleanly.
-    let bad_npy = root.join("rgb3.npy");
-    write_npy(&bad_npy, "|u1", false, "2, 2, 3", &[0_u8; 12]);
-    let bad_toml = fixture(
-        root,
-        "bad_rgba.toml",
-        format!(
-            r#"
-recipe_version = "0.5.0"
-[bindings.pixels]
-path = "{}"
-[plot]
-kind = "drawing"
-input.blank = {{}}
-primary_present = false
-[[plot.added_layers]]
-slot = 0
-elements = [{{ kind = "pixel_image", mode = "rgba8", pixels = {{ binding = "pixels" }} }}]
-"#,
-            bad_npy.display()
-        ),
-    );
-    failure(&["check", path(&bad_toml)], "4");
+    write_npy(&root.join("rgb3.npy"), "|u1", false, "2, 2, 3", &[0_u8; 12]);
+    let bad_toml = rgba_recipe("bad_rgba.toml", "rgb3.npy");
+    failure(&["check", path(&bad_toml)], "4 channels; got 3");
 
     // 2. Frozen element binding (`frozen = { binding = "kept" }`) rejects file sources in CLI.
     let frozen_file_toml = fixture(
-        root,
+        &root,
         "frozen_file.toml",
-        format!(
-            r#"
+        r#"
 recipe_version = "0.5.0"
 [bindings.kept]
-path = "{}"
+path = "src.png"
 [plot]
 kind = "drawing"
-input.blank = {{}}
+input.blank = {}
 primary_present = false
 [[plot.added_layers]]
 slot = 0
-elements = [{{ kind = "frozen", frozen = {{ binding = "kept" }} }}]
+elements = [{ kind = "frozen", frozen = { binding = "kept" } }]
 "#,
-            src_png.display()
-        ),
     );
-    failure(&["check", path(&frozen_file_toml)], "in-memory");
+    failure(&["check", path(&frozen_file_toml)], "in-memory snapshot");
 }
