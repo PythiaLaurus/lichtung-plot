@@ -1018,11 +1018,15 @@ the projected connectors in their selected order, including custom
 subdivisions and break fragments. Paint changes do not start a new part.
 Keep `source_contour` zero and number full or panel-visible parts as for
 ordinary labels. The same measured interval applies to solid and dashed
-strokes of a single color per operation with any public cap, join and
-miter limit. Spaces in a dash pattern
+strokes with any public cap, join and miter limit. Spaces in a dash pattern
 count toward label travel. A change of pen starts a new dash phase, never
 a new label baseline. Pass edge occurrences and fractions to paint so
 each pen can map the cuts onto its own quantized endpoints.
+
+For both native and scientific dashes a solid-color gap paint occupies
+the original spaces. It uses the same merged label reservations as
+the main color. Neither the extra paint nor changes in its alpha
+introduce another placement or reset label travel.
 
 Require the same certified continuous projection of the centreline as
 ordinary placement. This includes logarithmic, Logit, SymLog and Asinh
@@ -1109,8 +1113,7 @@ station differently on the curve; it cannot
 change the placement, metrics or reservation. Reject explicit guides,
 other carrier kinds, unbounded centreline callbacks, repetition outside
 grouped polylines and scientific lines, custom path clips on the label
-branch, carrier path effects, missing strokes, unsupported paints and
-separately painted dash gaps.
+branch, carrier path effects, missing strokes and unsupported paints.
 
 ### Inline Mathematics And Paired Scripts
 

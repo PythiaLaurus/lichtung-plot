@@ -253,6 +253,10 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
             "{p:?}"
         );
     }
+    reject_unsupported_carriers(path)
+}
+
+fn reject_unsupported_carriers(path: Path2D) -> Result<()> {
     let science = Plot::line(
         lichtung_plot::NumericValues::new("x", [0., 1.]),
         lichtung_plot::NumericValues::new("y", [0., 1.]),
@@ -280,10 +284,21 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
         (Element::path(path.close()).no_stroke(), "gap"),
         (line(90.)?.path_effects([PathEffect::Normal]), "gap"),
         (
+            line(90.)?.stroke(Stroke::new(Color::rgb(0, 0, 0), 2.)?.pattern(
+                LinePattern::Dashed.gap_paint(lichtung_plot::style::Paint::hatch(
+                    0.,
+                    4.,
+                    1.,
+                    Color::rgb(120, 0, 0),
+                )?),
+            )),
+            "solid colors",
+        ),
+        (
             curve.clone().stroke(
                 Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 2.)?
                     .cap(LineCap::Square)
-                    .pattern(LinePattern::Dashed),
+                    .pattern(LinePattern::Dashed.gap_paint(Color::rgb(100, 0, 0))),
             ),
             "device dash phase",
         ),
@@ -409,6 +424,81 @@ fn padding_crosses_a_corner_without_reprojecting_its_group_anchor() -> Result<()
     out.drawn_element(&bend)?;
     out.encode(Format::png())?;
     assert_eq!(calls.load(Ordering::Relaxed), plain);
+    Ok(())
+}
+
+#[test]
+fn mapped_width_sets_both_dash_clocks_before_cutting_one_visit() -> Result<()> {
+    use lichtung_plot::{scales::WidthScale, style::DashUnit, NumericValues};
+    let pattern = LinePattern::dashes([2., 3.], 2.5)?
+        .dash_unit(DashUnit::LineWidth)
+        .gap_paint(Color::rgba(0, 0, 210, 0.75)?);
+    let path = Element::line_xy([20., 260., 260., 140., 140.], [90., 90., 140., 140., 58.])?
+        .stroke(Stroke::new(Color::rgba(210, 0, 0, 0.5)?, 1.)?.pattern(pattern));
+    let layer = Layer::new([path])
+        .clip(DataClip::Visible)?
+        .line_width(
+            NumericValues::new("w", [4.; 5]),
+            WidthScale::linear(2., 6.)?.domain(2., 6.)?,
+        )?
+        .transform(Transform2D::figure_px())?;
+    let plot = Plot::drawing().size(320, 180).add_named(layer, "lines")?;
+    let root = plot.element_ref("lines")?;
+    let road = plot.element_ref(ElementQuery::children(&root))?;
+    let before = dash::png(&plot.render()?, 320)?;
+    // A zero main alpha must not make an uncut operand with visible
+    // spaces empty during extraction.
+    let spaces = plot
+        .clone()
+        .edit_elements(
+            [road.clone()],
+            [ElementEdit::line_alpha(Some(
+                lichtung_plot::scales::AlphaEncoding::fixed(0.)?,
+            ))],
+        )?
+        .render_for_picking()?;
+    assert!(spaces.output().drawn_element(&road)?.ink_bounds().is_some());
+    for (x, hit) in [(24., true), (34., false)] {
+        assert_eq!(
+            spaces
+                .hit_test((x, 90.))?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(&road)),
+            hit
+        );
+    }
+    let frame = plot
+        .add(Element::pathtext(&road, " ").at(120.)?.gap(16.)?)?
+        .render_for_picking()?;
+    let after = dash::png(frame.output(), 320)?;
+    let replay = Plot::drawing()
+        .size(320, 180)
+        .add(frame.output().drawn_element(&road)?)?
+        .render()?;
+    let frozen = dash::png(&replay, 320)?;
+    // The width-4 clock is [8,12] at phase 10. Station 460
+    // returns vertically through the gap in the complementary color.
+    for x in (24..120).chain(130..150).chain(170..250) {
+        let cut = (130..150).contains(&x) && !(138..142).contains(&x);
+        let p = after.pixel(x, 90).unwrap();
+        assert_eq!(p, frozen.pixel(x, 90).unwrap(), "replay at x={x}");
+        if cut {
+            assert_eq!(p, after.pixel(0, 0).unwrap(), "x={x}");
+        } else {
+            assert!(p.red() != p.blue(), "x={x}");
+            assert_eq!(p.red() > p.blue(), (x - 10) % 20 < 8, "x={x}");
+            if !(138..142).contains(&x) {
+                assert_eq!(p, before.pixel(x, 90).unwrap());
+            }
+        }
+        assert_eq!(
+            frame
+                .hit_test((f64::from(x) + 0.5, 90.))?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(&road)),
+            !cut
+        );
+    }
     Ok(())
 }
 

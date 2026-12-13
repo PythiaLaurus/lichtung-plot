@@ -808,12 +808,29 @@ removes the adjoining projecting cap. Use the original `draw_line`
 coordinate and width quantization (including Y inversion order), or
 the effective edited vector path when drawn as a vector. Retain the
 effective cap, join and miter limit; use flat ends at cuts. Emit the
-retained outlines together as one nonzero fill per affected operation,
+retained outlines together as one nonzero fill per paint per operation,
 including for translucent paint. Keep its original order, group, clip,
 compositing, pick and extraction owners. Omit fully covered operations.
 Do not cut markers, bands or observation labels, or change domains or
-legends. Reject non-solid paints, gap paint and
-carrier path effects on affected operations.
+legends. Reject non-solid paints and carrier path effects on affected
+operations.
+
+For native and scientific strokes with `LinePattern::gap_paint`, resolve
+the original dash cycle and phase at the final effective width. Rotate
+that cycle left by one entry and subtract the first entry from the phase
+modulo the period, exactly as for uncut output. Paint this complementary
+pass with butt caps, the original join and miter limit, then paint the
+main pass with its own caps. Both paints must be solid colors. Intersect
+each pass separately with the same retained travel. Never derive a
+complement from a modified sequence or let the device add a second
+gap paint to the result.
+
+Apply each color's alpha once across all contours of its original pass;
+the colors may overlap under projecting caps or at crossings. Preserve
+the surrounding clip, opacity and blend around both passes. Keep the
+original fill before them and arrows after them, under the same member
+identity. Skip invisible passes. Apply device phase and capacity checks
+independently to each emitted dash plan.
 
 For scientific dashes and outlined native dashes use the effective
 pattern, width, units and initial phase of the uncut stroke. Walk
@@ -866,9 +883,9 @@ the old seam nor a source subdivision resets the pattern. When emitting
 separate open dashed polyline spans, use the original CSS dash offset
 plus each span's start station `s` from that origin modulo the cycle.
 
-For native polylines with projecting dash caps or translucent paint,
-expand all surviving contours together, including untouched siblings,
-into one nonzero fill. Start each clock at its own original move. Count
+For native polylines with projecting dash caps, two colors or translucent
+paint, expand all surviving contours together, including untouched siblings,
+into one nonzero fill per paint. Start each clock at its own original move. Count
 dash pairs across those contours before expansion, rounding the aggregate
 up once. Zero-travel contours consume no dashes and paint no dots.
 When the initial and terminal on spans meet through a real closing edge,
@@ -886,8 +903,8 @@ the same cap at every dash end, and geometric splitting changes device
 flattening. Drop fully covered contours and keep unselected curved
 siblings as native strokes at their original phase.
 
-For a translucent butt-dashed stroke containing actual curves, keep each
-move's complete operand and apply the one-pass sequence below to each
+For a translucent or two-color butt-dashed stroke containing actual curves,
+keep each move's complete operand and apply the one-pass sequence below to each
 partially reserved run. Untouched runs retain their original dash pattern.
 If only one operand survives, use its original stroke alpha directly.
 When multiple operands represent one translucent stroke (including a

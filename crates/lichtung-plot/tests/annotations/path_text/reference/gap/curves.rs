@@ -244,6 +244,8 @@ fn dash_reservations_are_local_to_the_cut_contour() -> Result<()> {
         .quad_to(80., 20., 140., 90.)?
         .move_to(20., 120.)?
         .line_to(280., 120.)?
+        .move_to(52., 28.)?
+        .line_to(52., 165.)?
         .move_to(44., 18.)?
         .line_to(44., 165.)?;
     let plot = Plot::drawing().size(320, 180).add_named(
@@ -257,10 +259,9 @@ fn dash_reservations_are_local_to_the_cut_contour() -> Result<()> {
                 12.,
                 10.,
             )?)
-            .stroke(
-                Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 6.)?
-                    .pattern(LinePattern::dashes([10., 10.], 3.)?),
-            ),
+            .stroke(Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 6.)?.pattern(
+                LinePattern::dashes([10., 10.], 3.)?.gap_paint(Color::rgba(200, 0, 0, 0.25)?),
+            )),
         "road",
     )?;
     let road = plot.element_ref("road")?;
@@ -279,6 +280,7 @@ fn dash_reservations_are_local_to_the_cut_contour() -> Result<()> {
         .render_for_picking()?;
     assert!(both.hit_test(on_quad)?.is_empty());
     assert!(both.hit_test((144., 120.))?.is_empty());
+    assert!(both.hit_test((151., 120.))?.is_empty());
     assert!(!both.hit_test((44., 120.))?.is_empty());
     let out = both.output();
     let replay = Plot::drawing()
@@ -291,7 +293,18 @@ fn dash_reservations_are_local_to_the_cut_contour() -> Result<()> {
     // Stroke alpha applies once at the crossing, independently of
     // the fill and arrows. Element opacity encloses all three.
     assert_eq!(after.pixel(88, 240), after.pixel(128, 240));
-    for (x, y) in [(44, 120), (64, 120), (80, 80), (44, 161)] {
+    // Both passes also have an uncut crossing within the *same* paint.
+    assert_eq!(after.pixel(104, 240), after.pixel(144, 240));
+    assert_ne!(after.pixel(104, 240), after.pixel(88, 240));
+    assert_eq!(after.pixel(302, 240), after.pixel(0, 0));
+    for (x, y) in [
+        (44, 120),
+        (52, 120),
+        (64, 120),
+        (72, 120),
+        (80, 80),
+        (44, 161),
+    ] {
         assert_eq!(
             after.pixel(2 * x, 2 * y),
             before.pixel(2 * x, 2 * y),

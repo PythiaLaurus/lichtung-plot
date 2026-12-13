@@ -2029,14 +2029,9 @@ impl<S: SvgSink> SvgSerializer<S> {
                 if path.fill.is_some() {
                     let _ = writeln!(out, "<path d=\"{d}\" {fill_attr} fill-rule=\"{rule}\"/>");
                 }
-                let gap_extra = if let Some((rotated, gap_off)) =
-                    super::vector::compute_gap_dash(arr, st.dashoffset)
+                let gap_extra = if let Some((gap_arr, gap_off)) =
+                    super::vector::gap_dash_svg(arr, st.dashoffset)
                 {
-                    let gap_arr = rotated
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join(" ");
                     if gap_off == 0.0 {
                         format!(" stroke-dasharray=\"{gap_arr}\"")
                     } else {

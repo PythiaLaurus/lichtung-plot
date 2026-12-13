@@ -174,10 +174,14 @@ impl PathText {
     /// by row ID and by slot. Fills and original arrows stay intact.
     ///
     /// Primary and installed scientific Line and LinePath support solid
-    /// and dashed strokes with the effective caps and joins, one color per
-    /// operation, and no gap paint or path effects. Each operation keeps
-    /// its own dash phase. Ends touching a cut are flat. Markers, bands
+    /// and dashed strokes with the effective caps and joins. Each operation
+    /// keeps its own dash phase. Ends touching a cut are flat. Markers, bands
     /// and observation labels keep their own ink.
+    ///
+    /// Both native and scientific dashes support a solid-color
+    /// [gap paint](crate::style::LinePattern::gap_paint). Paint the original
+    /// spaces with flat caps before the main dashes. Each color keeps its
+    /// own alpha and both omit the same label interval.
     ///
     /// For scientific lines, [`Element::line_xy`] and bound [`Element::line`], select a
     /// single route or use [`Self::repeat_groups`] to reserve each keyed

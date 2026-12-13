@@ -252,9 +252,13 @@ primary scientific layer while enabling direct authored layers and editing.
   the uncut operation. Projecting ends require per-span caps;
   the native butt-dash masking sequence cannot represent them.
   Share the polyline dash walk and outline builder with native polylines
-  that need projecting caps or translucent paint. Pass cuts as occurrences
-  and fractions on the original paint commands. Restart the clock at each
+  that need projecting caps, two colors or translucent paint. Pass cuts as
+  occurrences and fractions on the original paint commands. Restart the clock at each
   move, but account for capacity and composite at the operation level.
+  Split a resolved two-color stroke into the original complementary
+  butt pass and the main pass before applying reservations. Share the
+  device's dash rotation with SVG and picking. Reuse the same recorded
+  occurrences for both colors, under one owner and outer scope.
   Native curved butt dashes keep the original device operand even for
   translucent paint. When one stroke requires several operands, capture
   the isolated stroke group as a single member span, inside the existing

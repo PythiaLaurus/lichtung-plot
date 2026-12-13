@@ -1254,16 +1254,13 @@ pub(crate) fn compute_clipped_ink_bounds(
                 let _ = clip_stack.pop();
             }
             DrawOp::Path(vp) => {
-                let has_fill = match &vp.fill {
-                    None => false,
-                    Some(CanonicalSvgPaint::Solid(c)) => c.get_alpha() > 0.0,
-                    Some(_) => true,
+                let visible = |paint: &CanonicalSvgPaint| match paint {
+                    CanonicalSvgPaint::Solid(c) => c.get_alpha() > 0.0,
+                    _ => true,
                 };
+                let has_fill = vp.fill.as_ref().is_some_and(visible);
                 let stroke_pad = vp.stroke.as_ref().and_then(|s| {
-                    let vis = match &s.paint {
-                        CanonicalSvgPaint::Solid(c) => c.get_alpha() > 0.0,
-                        _ => true,
-                    };
+                    let vis = visible(&s.paint) || s.gap_paint.as_ref().is_some_and(visible);
                     (vis && s.width > 0.0).then_some(s.width * 0.5)
                 });
                 if !has_fill && stroke_pad.is_none() {

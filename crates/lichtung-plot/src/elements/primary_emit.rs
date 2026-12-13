@@ -1351,15 +1351,18 @@ impl<'a> PrimaryOverrideBackend<'a> {
         geom_kind: GeometryKind,
     ) -> Result<()> {
         let path_css = apply_path_transform(path_css, rec);
-        let (path_css, fill, stroke) = if let Some(gap) = self.connector_gap() {
-            let stroke = stroke.expect("line connector stroke");
-            let outline = gap.outline(&path_css, &stroke, rec)?;
-            if outline.is_empty() {
+        let gap_paths = if let Some(gap) = self.connector_gap() {
+            let paths = gap.outlines(
+                &path_css,
+                stroke.as_ref().expect("line connector stroke"),
+                rec,
+            )?;
+            if paths.is_empty() {
                 return Ok(());
             }
-            (outline, Some(stroke.paint), None)
+            Some(paths)
         } else {
-            (path_css, fill, stroke)
+            None
         };
         let clip_svg = rec.clip.as_ref().and_then(|c| self.clip_to_svg_path(c));
         if let Some((ref d, rule)) = clip_svg {
@@ -1384,7 +1387,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
             self.inner.begin_pick_owner(id);
         }
         let emit_res: Result<()> = (|| {
-            if effects.is_empty() {
+            if let Some(paths) = gap_paths {
+                for vp in paths {
+                    self.inner.draw_vector_path(&vp)?;
+                    self.record_drawn_op(DrawOp::Path(vp));
+                }
+            } else if effects.is_empty() {
                 let vp = CanonicalVectorPath {
                     svg_d: path_css.to_svg_d(),
                     fill: fill.clone(),
@@ -2201,9 +2209,9 @@ impl Backend for PrimaryOverrideBackend<'_> {
             if gap {
                 // A theme may supply even a non-solid gap paint, which
                 // the simple line style conversion cannot represent.
-                if style.pattern.get_gap_paint().is_some() {
+                if style.pattern.get_gap_paint().is_some() && stroke.gap_paint.is_none() {
                     return Err(crate::Error::Render(
-                        "scientific pathtext gap does not support gap paint".into(),
+                        "scientific pathtext gap requires a solid color for dash gap paint".into(),
                     ));
                 }
                 return self.emit_vector_with_wrappers(

@@ -3585,6 +3585,15 @@ fn emit_element(
                             }
                             if let Some(w) = width {
                                 st.width = w;
+                                // Mapping replaces the resolved CSS width. Scale
+                                // both the period and phase before splitting paints.
+                                if let StyleOverride::Set(source) = &el.stroke {
+                                    if let Some(pattern) = source.get_pattern().dash_pattern() {
+                                        let (array, phase) = pattern.svg_for_width(w);
+                                        st.dasharray = Some(array);
+                                        st.dashoffset = phase;
+                                    }
+                                }
                             }
                             st
                         })

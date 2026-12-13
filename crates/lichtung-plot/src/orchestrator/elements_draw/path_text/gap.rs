@@ -840,27 +840,36 @@ impl<'a> Route<'a> {
         member: Option<&ScatterPointMeta>,
         shapes: &mut PreparedShapes,
     ) -> Result<()> {
-        let (stroke, color) = carrier_stroke(el, stroke)?;
-        let Some(array) = stroke.dasharray.as_deref() else {
-            shapes.paths.extend(self.solid(stroke, member)?);
-            return Ok(());
-        };
-        let translucent = color.get_alpha() < 1.;
-        let start = shapes.paths.len();
-        if stroke.cap != LineCap::Butt || (translucent && !curved(self.path.commands())) {
-            self.outlined_dashes(stroke, member, &mut shapes.paths)?;
-        } else {
-            self.butt_dashes(stroke, array, translucent, member, &mut shapes.paths)?;
+        if !el.path_effects.is_empty() {
+            return Err(Error::Render(
+                "pathtext gap does not support carrier path effects".into(),
+            ));
         }
-        shapes.isolate_stroke(start, color);
-        Ok(())
+        let stroke =
+            stroke.ok_or_else(|| Error::Render("pathtext gap requires a carrier stroke".into()))?;
+        let two_color = stroke.gap_paint.is_some();
+        stroke.visit_gap_pens(|pen, color| {
+            let Some(array) = pen.dasharray.as_deref() else {
+                shapes.paths.extend(self.solid(pen, member)?);
+                return Ok(());
+            };
+            let whole = two_color || color.get_alpha() < 1.;
+            let start = shapes.paths.len();
+            if pen.cap != LineCap::Butt || (whole && !curved(self.path.commands())) {
+                self.outlined_dashes(pen, member, &mut shapes.paths)?;
+            } else {
+                self.butt_dashes(pen, array, whole, member, &mut shapes.paths)?;
+            }
+            shapes.isolate_stroke(start, color);
+            Ok(())
+        })
     }
 
     fn butt_dashes(
         &self,
         stroke: &CanonicalSvgStroke,
         array: &str,
-        translucent: bool,
+        whole: bool,
         member: Option<&ScatterPointMeta>,
         shapes: &mut Vec<PreparedShape>,
     ) -> Result<()> {
@@ -885,9 +894,9 @@ impl<'a> Route<'a> {
                 Source::Run(run) => Some(run),
             };
             let window = run.filter(|run| run.reserved());
-            // A translucent compound stroke keeps one device operand per
+            // A translucent or two-color stroke keeps one operand per
             // move, including straight siblings of a curved contour.
-            if translucent || reservation.is_none() || needs_dash_plan(run, commands) {
+            if whole || reservation.is_none() || needs_dash_plan(run, commands) {
                 let mut path = Path2D::new();
                 for &command in commands {
                     crate::operation::check()?;
@@ -978,23 +987,4 @@ fn stroked(
         fill_rule: FillRule::NonZero,
         member: member.cloned(),
     }
-}
-
-fn carrier_stroke<'a>(
-    el: &Element,
-    stroke: Option<&'a CanonicalSvgStroke>,
-) -> Result<(&'a CanonicalSvgStroke, crate::Color)> {
-    if !el.path_effects.is_empty() {
-        return Err(Error::Render(
-            "pathtext gap does not support carrier path effects".into(),
-        ));
-    }
-    let stroke =
-        stroke.ok_or_else(|| Error::Render("pathtext gap requires a carrier stroke".into()))?;
-    let (CanonicalSvgPaint::Solid(color), None) = (&stroke.paint, &stroke.gap_paint) else {
-        return Err(Error::Render(
-            "pathtext gap requires a solid-color stroke without dash gap paint".into(),
-        ));
-    };
-    Ok((stroke, *color))
 }

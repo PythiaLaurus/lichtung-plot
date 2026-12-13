@@ -2,7 +2,8 @@
 //! Vertex identity survives changes of paint, coincident visits and
 //! quantization. Only the fractional position is interpolated at paint.
 use super::{
-    CanonicalSvgPaint, CanonicalSvgStroke, LocalEditRecord, Path2D, PrimaryOverrideBackend,
+    CanonicalSvgStroke, CanonicalVectorPath, FillRule, LocalEditRecord, Path2D,
+    PrimaryOverrideBackend,
 };
 use crate::render::ink::polyline::{self, Site};
 use crate::{Error, Result};
@@ -60,26 +61,21 @@ impl PrimaryOverrideBackend<'_> {
 }
 
 impl Gap {
-    /// A single nonzero fill per original operation keeps translucent
+    /// A single nonzero fill per original paint keeps translucent
     /// self-crossings single-painted, with independently capped ends.
-    pub(super) fn outline(
+    pub(super) fn outlines(
         &self,
         path: &Path2D,
         stroke: &CanonicalSvgStroke,
         edit: &LocalEditRecord,
-    ) -> Result<Path2D> {
-        if stroke.gap_paint.is_some()
-            || !matches!(stroke.paint, CanonicalSvgPaint::Solid(_))
-            || edit.path_effects.as_ref().is_some_and(|v| !v.is_empty())
-        {
-            return Err(Error::Render("scientific pathtext gap requires solid-color strokes without gap paint or path effects".into()));
+    ) -> Result<Vec<CanonicalVectorPath>> {
+        if edit.path_effects.as_ref().is_some_and(|v| !v.is_empty()) {
+            return Err(Error::Render(
+                "scientific pathtext gap does not support carrier path effects".into(),
+            ));
         }
         let last = (path.commands().len() - 1, 0.);
-        if stroke.width == 0.
-            || matches!(&self.0[..],[hole] if hole.start==(0,0.) && hole.end==last)
-        {
-            return Ok(Path2D::new());
-        }
+        let covered = matches!(&self.0[..],[hole] if hole.start==(0,0.) && hole.end==last);
 
         // A wrapped line uses the SVG vector operand, not the fixed-point
         // polyline. Quantize its edited vertices exactly as to_svg_d does.
@@ -91,6 +87,21 @@ impl Gap {
             vector = path.map_affine(|(x, y)| (fmt_coord(x), fmt_coord(y)));
             &vector
         };
-        polyline::outline(path, stroke, &self.0)
+        let mut paths = Vec::new();
+        stroke.visit_gap_pens(|pen, _| {
+            if !covered {
+                let outline = polyline::outline(path, pen, &self.0)?;
+                if !outline.is_empty() {
+                    paths.push(CanonicalVectorPath {
+                        svg_d: outline.to_svg_d(),
+                        fill: Some(pen.paint.clone()),
+                        fill_rule: FillRule::NonZero,
+                        stroke: None,
+                    });
+                }
+            }
+            Ok(())
+        })?;
+        Ok(paths)
     }
 }
