@@ -1565,7 +1565,9 @@ configuration or frozen scene.
   artifact remains successful. Failed operations leave prior outputs usable.
 - Each call has its own cancellation and operation phase scope. Direct figure
   publication carries the same scope through preparation, freezing, conversion
-  and installation. Independently invoked operations start independent scopes,
+  and installation. Recipe source preparation, composition, drawn selection
+  and text outline extraction share the requesting operation's scope.
+  Independently invoked operations start independent scopes,
   including nested operations from an authored callback.
   A recursive render/preflight of the same mutable Python owner on its
   operation thread is a structured ReentrantOperation. Querying or editing

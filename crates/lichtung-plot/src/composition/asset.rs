@@ -174,7 +174,7 @@ impl ImageAsset {
         crate::operation::run(options, || Self::read_path(path.as_ref()))
     }
 
-    pub(super) fn read_path(path: &Path) -> Result<Self> {
+    pub(crate) fn read_path(path: &Path) -> Result<Self> {
         let path = std::path::absolute(path)?;
         let bytes = crate::operation::external(|| std::fs::read(&path))?;
         crate::operation::checkpoint()?;

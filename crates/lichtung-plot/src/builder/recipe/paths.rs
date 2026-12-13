@@ -160,7 +160,7 @@ impl<T> Pending<T> {
                 space,
             } => resolver
                 .output(source)?
-                .text_outline_with(target.clone(), *space),
+                .read_text_outline(target, None, *space),
         };
         path.and_then(self.install)
             .map_err(|e| self.source.context(e))

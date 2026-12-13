@@ -408,6 +408,52 @@ elements=[{kind="rect",x=20,y=30,width=50,height=40,transform="figure_px",fill="
 }
 
 #[test]
+fn cancellation_reaches_composite_sources_and_their_outlines() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        errors::OperationPhase,
+        operation::{CancelToken, OperationOptions},
+        Error, Text, TextTarget,
+    };
+
+    let directory = tempfile::tempdir()?;
+    let file = directory.path().join("outline.toml");
+    std::fs::write(
+        &file,
+        r#"recipe_version="0.5.0"
+bindings.page={}
+sources.formula.base.frozen={binding="page"}
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+[[plot.added_layers]]
+slot=0
+elements=[{kind="path",path={text_outline={source="formula",target="title"}}}]
+"#,
+    )?;
+    let recipe = Recipe::read(&file)?;
+    let page = Plot::drawing().title(Text::math(r"\frac{a}{b}")).render()?;
+    let inputs = Bindings::new().bind("page", &page)?;
+    for at in [OperationPhase::Freeze, OperationPhase::Write] {
+        let token = CancelToken::new();
+        let options = OperationOptions::default()
+            .cancellation(token.clone())
+            .with_interrupt_check(move |phase| {
+                if phase == at {
+                    token.cancel();
+                }
+                Ok(())
+            });
+        let result = recipe.build_with_operation(&inputs, &options);
+        assert!(matches!(result, Err(Error::Cancelled)), "{at:?}");
+    }
+    let rebuilt = recipe.build_with(&inputs)?;
+    assert!(rebuilt.get_recipe()?.bindings().is_empty());
+    assert!(!page.text_outline(TextTarget::title())?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn nested_outline_links_are_checked_before_opening_inputs() -> lichtung_plot::Result<()> {
     let directory = tempfile::tempdir()?;
     let file = directory.path().join("nested.toml");

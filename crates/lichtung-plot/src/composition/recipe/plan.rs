@@ -244,10 +244,11 @@ impl SourceNodeBlueprint {
                     .into_iter()
                     .map(|p| p.build(resolver))
                     .collect::<Result<Vec<_>>>()?;
-                Ok(crate::composition::Composite::with_options(
+                Ok(crate::composition::Composite::prepare(
                     base,
                     items,
                     ComposeOptions { expand_canvas },
+                    None,
                 )?
                 .into())
             }
