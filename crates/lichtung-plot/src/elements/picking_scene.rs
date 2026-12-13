@@ -11,8 +11,8 @@ use std::sync::{Arc, OnceLock};
 
 use base64::Engine as _;
 use kurbo::{
-    BezPath, Cap, Join, ParamCurve, ParamCurveArclen, ParamCurveDeriv, ParamCurveNearest, PathEl,
-    Point, Rect as KRect, Shape, Stroke as KStroke, StrokeOpts,
+    BezPath, ParamCurve, ParamCurveArclen, ParamCurveDeriv, ParamCurveNearest, PathEl, Point,
+    Rect as KRect, Shape,
 };
 
 use crate::composition::{PlacedContent, PngSamples};
@@ -26,6 +26,7 @@ use crate::render::backend::{
 };
 use crate::render::coordinates::{CanonicalBox, CanonicalPoint, CanonicalRoundedBox};
 use crate::render::ink::geometry::{close_for_fill, covers_rect, FillRule as InkFillRule};
+use crate::render::ink::stroke_outline;
 use crate::render::pixel_field::FrozenPixelImage;
 use crate::render::primitives::{
     CanonicalFillStyle, CanonicalGradientFill, CanonicalLineStyle, CanonicalMarkers,
@@ -40,7 +41,7 @@ use crate::style::{BlendMode, ColorStop, FillRule, Isolation, LineCap, LineJoin,
 use crate::{Color, Result};
 
 const ALPHA_EPS: f64 = 1e-12;
-const STROKE_TOL: f64 = 1e-3;
+const ROUNDED_RECT_TOL: f64 = 1e-3;
 
 #[derive(Debug, Clone)]
 pub(crate) struct PickScene {
@@ -376,23 +377,8 @@ impl ExpandedStroke {
                 bounds: None,
             };
         }
-        let kcap = match st.cap {
-            LineCap::Butt => Cap::Butt,
-            LineCap::Round => Cap::Round,
-            LineCap::Square => Cap::Square,
-        };
-        let kjoin = match st.join {
-            LineJoin::Miter => Join::Miter,
-            LineJoin::Round => Join::Round,
-            LineJoin::Bevel => Join::Bevel,
-        };
-        let kstyle = KStroke::new(st.width)
-            .with_caps(kcap)
-            .with_join(kjoin)
-            .with_miter_limit(st.miter_limit.max(1.0));
-        let opts = StrokeOpts::default();
         let outline = if st.dashes.is_empty() {
-            kurbo::stroke(bez.iter(), &kstyle, &opts, STROKE_TOL)
+            stroke_outline(bez.iter(), st.width, st.cap, st.join, st.miter_limit)
         } else {
             let period: f64 = st.dashes.iter().sum();
             let offset = if period > 0.0 {
@@ -401,7 +387,7 @@ impl ExpandedStroke {
                 0.0
             };
             let dashed = kurbo::dash(bez.iter(), offset, &st.dashes);
-            kurbo::stroke(dashed, &kstyle, &opts, STROKE_TOL)
+            stroke_outline(dashed, st.width, st.cap, st.join, st.miter_limit)
         };
         let zero_caps =
             collect_zero_length_caps(bez, &st.dashes, st.dashoffset, st.cap, st.width * 0.5);
@@ -2580,7 +2566,7 @@ impl Backend for PickSceneBuilder {
         let fa = rounded.color.get_alpha().clamp(0.0, 1.0);
         let sa = rounded.stroke.get_alpha().clamp(0.0, 1.0);
         let sw = rounded.stroke_width.value();
-        let bez = Arc::new(kurbo::RoundedRect::from_rect(rect, r).to_path(STROKE_TOL));
+        let bez = Arc::new(kurbo::RoundedRect::from_rect(rect, r).to_path(ROUNDED_RECT_TOL));
         if fa > ALPHA_EPS {
             if r <= 0.0 {
                 self.push_leaf(PickLeaf {

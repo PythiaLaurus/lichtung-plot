@@ -174,3 +174,26 @@ fn native_quadratic_is_exact_on_linear_axes_and_splits_at_a_log_pole() -> Result
     assert!(distance(&log, (0., 150.)) > 40.);
     Ok(())
 }
+
+#[test]
+fn a_clip_between_open_beziers_has_no_frozen_or_pickable_stroke() -> Result<()> {
+    use lichtung_plot::coordinates::DataClip;
+    let path = Path2D::new()
+        .move_to(20., 100.)?
+        .quad_to(50., 20., 100., 60.)?
+        .move_to(200., 60.)?
+        .cubic_to(230., 45., 260., 45., 280., 100.)?;
+    let clip =
+        DataClip::path(Path2D::rect(120., 30., 60., 80.)?)?.transform(Transform2D::figure_px())?;
+    let plot = Plot::drawing().size(320, 180).add_named(
+        Element::path(path)
+            .transform(Transform2D::figure_px())
+            .clip(clip),
+        "road",
+    )?;
+    let road = plot.element_ref("road")?;
+    let frame = plot.render_for_picking()?;
+    assert!(frame.hit_test((150., 60.))?.is_empty());
+    assert!(frame.output().drawn_element(&road)?.is_empty());
+    Ok(())
+}

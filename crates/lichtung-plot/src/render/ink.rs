@@ -267,6 +267,61 @@ fn points(node: Node<'_, '_>, frame: Frame) -> Option<Vec<Point>> {
     Some(points)
 }
 
+/// Use one cap, join and curve tolerance for picking and frozen extents.
+/// The caller supplies the painted runs (already dashed, when applicable).
+pub(crate) fn stroke_outline(
+    runs: impl Iterator<Item = PathEl>,
+    width: f64,
+    cap: crate::style::LineCap,
+    join: crate::style::LineJoin,
+    miter_limit: f64,
+) -> BezPath {
+    use crate::style::{LineCap, LineJoin};
+    use kurbo::{Cap, Join, Stroke, StrokeOpts};
+    let style = Stroke::new(width)
+        .with_caps(match cap {
+            LineCap::Butt => Cap::Butt,
+            LineCap::Round => Cap::Round,
+            LineCap::Square => Cap::Square,
+        })
+        .with_join(match join {
+            LineJoin::Miter => Join::Miter,
+            LineJoin::Round => Join::Round,
+            LineJoin::Bevel => Join::Bevel,
+        })
+        .with_miter_limit(miter_limit.max(1.));
+    kurbo::stroke(runs, &style, &StrokeOpts::default(), 1e-3)
+}
+
+fn open_curve_stroke(
+    path: &BezPath,
+    stroke: &super::vector::CanonicalSvgStroke,
+    clip: Option<Rect>,
+) -> Result<InkExtent> {
+    if stroke.dasharray.is_some() {
+        return Ok(InkExtent::Unknown);
+    }
+    let outline = stroke_outline(
+        path.iter(),
+        stroke.width,
+        stroke.cap,
+        stroke.join,
+        stroke.miter_limit,
+    );
+    if outline.is_empty() {
+        return Ok(InkExtent::Empty);
+    }
+    let Some(bounds) = geometry::path_bounds(&outline)? else {
+        return Ok(InkExtent::Unknown);
+    };
+    match clip {
+        Some(c) if !c.contains(bounds) => {
+            geometry::filled_path(&outline, FillRule::NonZero, c, Precision::Continuous)
+        }
+        _ => Ok(InkExtent::Bounds(bounds)),
+    }
+}
+
 /// Measure the *painted* subpaths in a frozen open stroke. Intersecting
 /// the bounding box of all fragments with the clip would fill in a gap.
 /// Stream dash runs with the same phase convention as picking.
@@ -278,12 +333,15 @@ pub(crate) fn open_stroke(
     use crate::style::{LineCap, LineJoin};
     if stroke.cap != LineCap::Butt
         || stroke.gap_paint.is_some()
-        || !path
-            .elements()
-            .iter()
-            .all(|e| matches!(e, PathEl::MoveTo(_) | PathEl::LineTo(_)))
+        || path.elements().contains(&PathEl::ClosePath)
     {
         return Ok(InkExtent::Unknown);
+    }
+    if path
+        .iter()
+        .any(|e| matches!(e, PathEl::QuadTo(..) | PathEl::CurveTo(..)))
+    {
+        return open_curve_stroke(path, stroke, clip);
     }
     let pen = Pen {
         radius: stroke.width * 0.5,
