@@ -140,37 +140,89 @@ impl Part {
         Ok(frames)
     }
 
-    /// One-sided frame in directed travel order. At a corner vertex, selects
-    /// the departing (`s + eps`) or arriving (`s - eps`) travel side; open
-    /// endpoints clamp to their unique incident edge.
+    /// Exact source-direction coordinate in `(0, self.length)` for a closed
+    /// contour, or `None` when `station` lands strictly on the seam (`0 == length`).
+    fn closed_source(&self, station: f64, reverse: bool) -> Option<(f64, f64)> {
+        let rem = station % self.length;
+        if rem > 0. {
+            Some(if reverse {
+                exact_sub(self.length, rem)
+            } else {
+                (rem, 0.)
+            })
+        } else if rem < 0. {
+            Some(if reverse {
+                (-rem, 0.)
+            } else {
+                exact_sub(self.length, -rem)
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Exact one-sided frame in directed travel order without corner snapping.
+    ///
+    /// Only when the directed station lands strictly on an edge boundary (or the
+    /// closed seam `0 == length`) does this choose the departing (`s + 0`) or
+    /// arriving (`s - 0`) incident edge; any strictly interior station uses its
+    /// actual edge's tangent. Open endpoints clamp to their unique incident edge.
     pub(super) fn side_frame(
         &self,
         station: f64,
         reverse: bool,
         departing: bool,
     ) -> Result<(Point, Vec2)> {
-        if self.closed {
-            let frames = self.cut_frames(station, reverse)?;
-            return Ok(frames[usize::from(!departing)]);
-        }
-        let s = if reverse {
-            self.length - station
-        } else {
-            station
-        };
         let source_departing = departing ^ reverse;
-        let tolerance = self.station_roundoff();
-        if s <= tolerance {
-            let (p, t) = self.edges[0].curve.sample(0.)?;
+        if self.closed {
+            let Some((s, err)) = self.closed_source(station, reverse) else {
+                let (p, t) = if source_departing {
+                    self.edges[0].curve.sample(0.)?
+                } else {
+                    self.edges[self.edges.len() - 1].curve.sample(1.)?
+                };
+                return self.frame(p, t, reverse);
+            };
+            return self.interior_side_frame(s, err, reverse, source_departing);
+        }
+
+        if station <= 0. {
+            let (p, t) = if reverse {
+                self.edges[self.edges.len() - 1].curve.sample(1.)?
+            } else {
+                self.edges[0].curve.sample(0.)?
+            };
             return self.frame(p, t, reverse);
         }
-        if s >= self.length - tolerance {
-            let (p, t) = self.edges[self.edges.len() - 1].curve.sample(1.)?;
+        if station >= self.length {
+            let (p, t) = if reverse {
+                self.edges[0].curve.sample(0.)?
+            } else {
+                self.edges[self.edges.len() - 1].curve.sample(1.)?
+            };
             return self.frame(p, t, reverse);
         }
-        let index = self.edge_at(s);
+        let (s, err) = if reverse {
+            exact_sub(self.length, station)
+        } else {
+            (station, 0.)
+        };
+        self.interior_side_frame(s, err, reverse, source_departing)
+    }
+
+    fn interior_side_frame(
+        &self,
+        s: f64,
+        err: f64,
+        reverse: bool,
+        source_departing: bool,
+    ) -> Result<(Point, Vec2)> {
+        let index = self
+            .edges
+            .partition_point(|edge| cmp_exact(s, err, edge.end).is_gt())
+            .min(self.edges.len() - 1);
         let edge = &self.edges[index];
-        if (s - edge.start).abs() <= tolerance && index > 0 {
+        if cmp_exact(s, err, edge.start).is_eq() && index > 0 {
             let (p, t) = if source_departing {
                 edge.curve.sample(0.)?
             } else {
@@ -178,7 +230,7 @@ impl Part {
             };
             return self.frame(p, t, reverse);
         }
-        if (s - edge.end).abs() <= tolerance && index + 1 < self.edges.len() {
+        if cmp_exact(s, err, edge.end).is_eq() && index + 1 < self.edges.len() {
             let (p, t) = if source_departing {
                 self.edges[index + 1].curve.sample(0.)?
             } else {
@@ -192,7 +244,8 @@ impl Part {
     }
 
     /// Whether the occupied travel interval lies solely along collinear `Curve::Line`
-    /// edge(s) with no curve primitive and zero turn.
+    /// edge(s) with no curve primitive and zero turn, using exact station bounds
+    /// without corner snapping.
     pub(in super::super) fn straight_span(
         &self,
         interval: (f64, f64),
@@ -202,37 +255,68 @@ impl Part {
         if start >= end {
             return Ok(false);
         }
-        let (lo, hi) = if reverse {
-            (self.length - end, self.length - start)
-        } else {
-            (start, end)
-        };
         let mut expected: Option<(Point, Vec2)> = None;
-        let mut straight = true;
-        for (a, b) in self.travel_ranges(lo, hi) {
-            if !straight || a >= b {
-                continue;
+        if !self.closed {
+            let lo = start.max(0.);
+            let hi = end.min(self.length);
+            if lo >= hi {
+                return Ok(false);
             }
-            self.visit_interval(a, b, |curve, _, _| {
-                if !straight {
-                    return Ok(());
-                }
-                let Curve::Line(p, q) = *curve else {
-                    straight = false;
-                    return Ok(());
-                };
-                let dir = (q - p).normalize();
-                if let Some((origin, first)) = expected {
-                    if dir != first || (q - origin).cross(first) != 0. {
-                        straight = false;
-                    }
-                } else {
-                    expected = Some((p, dir));
-                }
-                Ok(())
-            })?;
+            let (src_lo, src_hi) = if reverse {
+                (exact_sub(self.length, hi), exact_sub(self.length, lo))
+            } else {
+                ((lo, 0.), (hi, 0.))
+            };
+            return Ok(
+                self.check_straight_source(src_lo, src_hi, &mut expected)? && expected.is_some()
+            );
         }
-        Ok(straight && expected.is_some())
+        if end - start >= self.length {
+            // A full closed turn cannot stay collinear in a single direction.
+            return Ok(false);
+        }
+        let (src_lo, src_hi) = if reverse {
+            (
+                self.closed_source(end, true).unwrap_or((0., 0.)),
+                self.closed_source(start, true).unwrap_or((self.length, 0.)),
+            )
+        } else {
+            (
+                self.closed_source(start, false).unwrap_or((0., 0.)),
+                self.closed_source(end, false).unwrap_or((self.length, 0.)),
+            )
+        };
+        let ok = if cmp_exp(src_lo, src_hi).is_lt() {
+            self.check_straight_source(src_lo, src_hi, &mut expected)?
+        } else {
+            self.check_straight_source(src_lo, (self.length, 0.), &mut expected)?
+                && self.check_straight_source((0., 0.), src_hi, &mut expected)?
+        };
+        Ok(ok && expected.is_some())
+    }
+
+    fn check_straight_source(
+        &self,
+        lo: (f64, f64),
+        hi: (f64, f64),
+        expected: &mut Option<(Point, Vec2)>,
+    ) -> Result<bool> {
+        if !cmp_exp(lo, hi).is_lt() {
+            return Ok(true);
+        }
+        let index = self
+            .edges
+            .partition_point(|e| !cmp_exact(lo.0, lo.1, e.end).is_lt());
+        for edge in self.edges[index..]
+            .iter()
+            .take_while(|e| cmp_exact(hi.0, hi.1, e.start).is_gt())
+        {
+            crate::operation::check()?;
+            if !check_straight_edge(edge, expected) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     pub(super) fn covers_turn(&self, width: f64) -> bool {
@@ -254,6 +338,48 @@ impl Part {
         } else {
             [(a, b), (0., 0.)]
         }
+    }
+}
+
+/// Error-free subtraction `a - b = s + err` for finite `0.0 <= b <= a`.
+fn exact_sub(a: f64, b: f64) -> (f64, f64) {
+    let s = a - b;
+    let err = (a - s) - b;
+    (s, err)
+}
+
+/// Exact ordering of an error-free expansion `(s, err)` (`s = rn(s + err)`)
+/// against a finite `f64` value `x`.
+fn cmp_exact(s: f64, err: f64, x: f64) -> std::cmp::Ordering {
+    cmp_exp((s, err), (x, 0.))
+}
+
+/// Exact ordering of two round-to-nearest-even expansions `(s, err)`.
+fn cmp_exp(lhs: (f64, f64), rhs: (f64, f64)) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    if lhs.0 < rhs.0 {
+        Ordering::Less
+    } else if lhs.0 > rhs.0 {
+        Ordering::Greater
+    } else if lhs.1 < rhs.1 {
+        Ordering::Less
+    } else if lhs.1 > rhs.1 {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
+}
+
+fn check_straight_edge(edge: &super::Edge, expected: &mut Option<(Point, Vec2)>) -> bool {
+    let Curve::Line(p, q) = edge.curve else {
+        return false;
+    };
+    let dir = (q - p).normalize();
+    if let Some((origin, first)) = *expected {
+        dir == first && (q - origin).cross(first) == 0.
+    } else {
+        *expected = Some((p, dir));
+        true
     }
 }
 

@@ -56,51 +56,70 @@ fn shallow_curve_single_cluster_keeps_exact_frozen_start_frame() -> Result<()> {
 }
 
 #[test]
-fn leading_empty_line_and_flipped_corner_use_frozen_reading_start() -> Result<()> {
+fn near_corner_and_leading_empty_line_use_exact_frozen_edge() -> Result<()> {
     let tf = Transform2D::figure_px();
-    let s24 = TextRunStyle::default().font_size(24.)?;
+    let delta = 2_f64.powi(-44);
+    let corner_cases = [
+        ("before", 20. - delta, 1., 0.),
+        ("corner", 20., 0., 1.),
+        ("after", 20. + delta, 0., 1.),
+    ];
+    for closed in [false, true] {
+        let road = Path2D::from_points([(40., 50.), (60., 50.), (60., 150.), (40., 150.)], closed)?;
+        let mut plot = Plot::drawing().size(194, 186);
+        for (name, station, _, _) in corner_cases {
+            plot = plot.add_named(
+                Element::pathtext(road.clone(), "H")
+                    .at(PathStation::Px(station))?
+                    .transform(tf.clone()),
+                name,
+            )?;
+        }
+        let out = plot.render()?;
+        let mut expected_page = None;
+        for (name, _, cos, sin) in corner_cases {
+            let id = plot.element_ref(name)?;
+            let (ox, oy) = out.text_metrics(&id)?.path().unwrap().page_samples()[0];
+            let page = out.text_outline(&id)?;
+            if let Some(first) = &expected_page {
+                assert_eq!(first, &page);
+            }
+            let back = out
+                .text_outline_with(&id, OutlineSpace::Local)?
+                .map_affine(|(x, y)| (ox + x * cos - y * sin, oy + x * sin + y * cos));
+            assert_same_bounds(&page, &back);
+            expected_page = Some(page);
+        }
+    }
+
     let parts = Path2D::new()
         .move_to(160., 40.)?
         .line_to(80., 100.)?
         .move_to(40., 115.)?
         .quad_to(90., 75., 140., 115.)?;
-    let corner = Path2D::from_points([(220., 80.), (120., 80.), (120., 160.)], false)?;
-    let lead = Element::pathtext(
-        parts,
-        Text::runs(vec![TextRun::from("\nH").style(s24.clone())]),
-    )
-    .line_parts([0, 1])?
-    .align(PathAlign::Center)
-    .upright(true)
-    .transform(tf.clone());
-    let turn = Element::pathtext(corner, Text::runs(vec![TextRun::from("HI").style(s24)]))
-        .at(PathStation::Px(100.))?
-        .align(PathAlign::End)
-        .upright(true)
-        .transform(tf);
-    let plot = Plot::drawing()
-        .size(240, 180)
-        .add_named(lead, "lead")?
-        .add_named(turn, "corner")?;
-    let out = plot.render()?;
-
-    let (lead_id, corner_id) = (plot.element_ref("lead")?, plot.element_ref("corner")?);
-    let blank = out.text_metrics(&lead_id)?.lines()[0]
+    let label = Text::runs(vec![
+        TextRun::from("\nH").style(TextRunStyle::default().font_size(24.)?)
+    ]);
+    let lead_plot = Plot::drawing().size(240, 180).add_named(
+        Element::pathtext(parts, label)
+            .line_parts([0, 1])?
+            .align(PathAlign::Center)
+            .upright(true)
+            .transform(tf),
+        "lead",
+    )?;
+    let lead_out = lead_plot.render()?;
+    let lead_id = lead_plot.element_ref("lead")?;
+    let blank = lead_out.text_metrics(&lead_id)?.lines()[0]
         .path()
         .unwrap()
         .clone();
     assert!(blank.units().is_empty() && blank.is_flipped());
     let (ox, oy) = blank.page_samples()[0];
-    let lead_back = out
+    let lead_back = lead_out
         .text_outline_with(&lead_id, OutlineSpace::Local)?
         .map_affine(|(x, y)| (ox + 0.8 * x + 0.6 * y, oy - 0.6 * x + 0.8 * y));
-    assert_same_bounds(&out.text_outline(&lead_id)?, &lead_back);
-
-    assert!(out.text_metrics(&corner_id)?.path().unwrap().is_flipped());
-    let corner_back = out
-        .text_outline_with(&corner_id, OutlineSpace::Local)?
-        .map_affine(|(x, y)| (120. + x, 80. + y));
-    assert_same_bounds(&out.text_outline(&corner_id)?, &corner_back);
+    assert_same_bounds(&lead_out.text_outline(&lead_id)?, &lead_back);
     Ok(())
 }
 
