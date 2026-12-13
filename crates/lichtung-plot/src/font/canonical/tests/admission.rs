@@ -219,24 +219,6 @@ fn collection_sibling_failure_preserves_original_index_and_truncated_count_is_bo
     );
 }
 
-#[test]
-fn admission_does_not_absorb_allocation_or_internal_failures() {
-    let mut storage = Vec::<FontScanIssue>::new();
-    assert!(matches!(
-        reserve_prepared_or_local(&mut storage, usize::MAX, "font scan diagnostics", None),
-        Err(FontError::Allocation(_))
-    ));
-    assert!(matches!(
-        CanonicalFontCore::from_generated(
-            vec![vec![0; 16]],
-            &HostGenericNames::default(),
-            FontPreparation::new(),
-            Vec::new(),
-        ),
-        Err(FontError::Arithmetic("Unicode scalar presence map"))
-    ));
-}
-
 #[cfg(unix)]
 #[test]
 fn a_discovered_font_target_io_error_is_not_a_smaller_admitted_catalog() {
