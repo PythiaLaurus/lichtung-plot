@@ -1197,6 +1197,52 @@ fn project(
                 .any(|b| b.contains_open(point.y))
     };
     let custom_coords = layout.projection.has_custom_coordinates();
+    if let Some((vals, _)) = chart.line_width_spec() {
+        let row_count = chart.row_count();
+        if vals.len() != row_count {
+            return Err(crate::layout::fit::PlanError::Fatal(Error::Data(
+                format!(
+                    "line line_width length {} does not match observation row count {row_count}",
+                    vals.len()
+                )
+                .into(),
+            )));
+        }
+    }
+    let line_width_spec = chart.line_width_spec().map(|(vals, scale)| {
+        let dom = context
+            .registered
+            .scope
+            .scales
+            .numeric_domain(
+                crate::elements::LayerSlot::Primary,
+                crate::scales::ScaleChannel::LineWidth,
+                None,
+            )
+            .or_else(|| chart.shared_channel_domain(crate::scales::ScaleChannel::LineWidth))
+            .or_else(|| scale.get_domain())
+            .or_else(|| crate::orchestrator::coordinates_extras::finite_numeric_domain(vals))
+            .unwrap_or((0.0, 1.0));
+        (vals, scale, dom)
+    });
+    // Every painted piece of a connector inherits the outgoing vertex's
+    // aligned value. Its source row is an identity, not a column index.
+    let segment_style = |base: &LineStyle, start: &LinePoint| {
+        let mut style = base.clone();
+        if let Some((values, scale, domain)) = line_width_spec {
+            if let Some(width) = values
+                .get(start.alpha.slot)
+                .flatten()
+                .filter(|v| v.is_finite())
+            {
+                #[expect(clippy::cast_possible_truncation, reason = "CSS pixel stroke width")]
+                {
+                    style.width = scale.map(width, domain) as f32;
+                }
+            }
+        }
+        style
+    };
     crate::data::source::reserve_source(&mut payload.routes, order.len())?;
     for &index in &order {
         let group = &prepared.groups[index];
@@ -1285,18 +1331,6 @@ fn project(
                     line.width = w_fixed as f32;
                 }
             }
-            if let Some((vals, _)) = chart.line_width_spec() {
-                let row_count = chart.row_count();
-                if vals.len() != row_count {
-                    return Err(crate::layout::fit::PlanError::Fatal(Error::Data(
-                        format!(
-                            "line line_width length {} does not match observation row count {row_count}",
-                            vals.len()
-                        )
-                        .into(),
-                    )));
-                }
-            }
             let point_style = chart.point_style(
                 theme,
                 color,
@@ -1306,40 +1340,9 @@ fn project(
                     theme.marks.get_points().get_radii().get_trajectory()
                 },
             );
-            let line_width_spec = chart.line_width_spec().map(|(vals, scale)| {
-                let dom = context
-                    .registered
-                    .scope
-                    .scales
-                    .numeric_domain(
-                        crate::elements::LayerSlot::Primary,
-                        crate::scales::ScaleChannel::LineWidth,
-                        None,
-                    )
-                    .or_else(|| chart.shared_channel_domain(crate::scales::ScaleChannel::LineWidth))
-                    .or_else(|| scale.get_domain())
-                    .or_else(|| {
-                        crate::orchestrator::coordinates_extras::finite_numeric_domain(vals)
-                    })
-                    .unwrap_or((0.0, 1.0));
-                (vals, scale, dom)
-            });
             let mut connected = false;
             for pair in group.points.windows(2) {
-                let mut seg_style = line.clone();
-                if let Some((vals, scale, dom)) = line_width_spec {
-                    if let Some(Some(wv)) = vals.get(pair[0].alpha.source_row) {
-                        if wv.is_finite() {
-                            #[expect(
-                                clippy::cast_possible_truncation,
-                                reason = "CSS pixel stroke width"
-                            )]
-                            {
-                                seg_style.width = scale.map(wv, dom) as f32;
-                            }
-                        }
-                    }
-                }
+                let seg_style = segment_style(&line, &pair[0]);
                 let pieces = crate::coordinates::scale::split_segment_by_breaks(
                     (pair[0].x, pair[0].y),
                     (pair[1].x, pair[1].y),
@@ -1462,18 +1465,6 @@ fn project(
                 line.width = w_fixed as f32;
             }
         }
-        if let Some((vals, _)) = chart.line_width_spec() {
-            let row_count = chart.row_count();
-            if vals.len() != row_count {
-                return Err(crate::layout::fit::PlanError::Fatal(Error::Data(
-                    format!(
-                        "line line_width length {} does not match observation row count {row_count}",
-                        vals.len()
-                    )
-                    .into(),
-                )));
-            }
-        }
         let point_style = chart.point_style(
             theme,
             color,
@@ -1483,22 +1474,6 @@ fn project(
                 theme.marks.get_points().get_radii().get_trajectory()
             },
         );
-        let line_width_spec = chart.line_width_spec().map(|(vals, scale)| {
-            let dom = context
-                .registered
-                .scope
-                .scales
-                .numeric_domain(
-                    crate::elements::LayerSlot::Primary,
-                    crate::scales::ScaleChannel::LineWidth,
-                    None,
-                )
-                .or_else(|| chart.shared_channel_domain(crate::scales::ScaleChannel::LineWidth))
-                .or_else(|| scale.get_domain())
-                .or_else(|| crate::orchestrator::coordinates_extras::finite_numeric_domain(vals))
-                .unwrap_or((0.0, 1.0));
-            (vals, scale, dom)
-        });
         let push_line_marks = |marks: &mut Vec<LineMark>,
                                pts: Vec<Point2D>,
                                base: &LineStyle|
@@ -1506,20 +1481,7 @@ fn project(
             if custom_coords && group.points.len() >= 2 {
                 let mut connected = false;
                 for src_pair in group.points.windows(2) {
-                    let mut seg_style = base.clone();
-                    if let Some((vals, scale, dom)) = line_width_spec {
-                        if let Some(Some(wv)) = vals.get(src_pair[0].alpha.source_row) {
-                            if wv.is_finite() {
-                                #[expect(
-                                    clippy::cast_possible_truncation,
-                                    reason = "CSS pixel stroke width"
-                                )]
-                                {
-                                    seg_style.width = scale.map(wv, dom) as f32;
-                                }
-                            }
-                        }
-                    }
+                    let seg_style = segment_style(base, &src_pair[0]);
                     let runs = subdivide_custom_segment(
                         (src_pair[0].x, src_pair[0].y),
                         (src_pair[1].x, src_pair[1].y),
@@ -1530,33 +1492,20 @@ fn project(
                 }
                 return Ok(());
             }
-            if let Some((vals, scale, dom)) = line_width_spec {
-                if pts.len() >= 2 {
-                    crate::data::source::reserve_source(marks, pts.len() - 1)?;
-                    for (index, (seg_pts, src_pair)) in
-                        pts.windows(2).zip(group.points.windows(2)).enumerate()
-                    {
-                        let mut seg_style = base.clone();
-                        if let Some(Some(wv)) = vals.get(src_pair[0].alpha.source_row) {
-                            if wv.is_finite() {
-                                #[expect(
-                                    clippy::cast_possible_truncation,
-                                    reason = "CSS pixel stroke width"
-                                )]
-                                {
-                                    seg_style.width = scale.map(wv, dom) as f32;
-                                }
-                            }
-                        }
-                        marks.push(LineMark::Line {
-                            points: seg_pts.to_vec(),
-                            style: seg_style,
-                            group_key: group_key.clone(),
-                            continues: index != 0,
-                        });
-                    }
-                    return Ok(());
+            if line_width_spec.is_some() && pts.len() >= 2 {
+                crate::data::source::reserve_source(marks, pts.len() - 1)?;
+                for (index, (seg_pts, src_pair)) in
+                    pts.windows(2).zip(group.points.windows(2)).enumerate()
+                {
+                    let seg_style = segment_style(base, &src_pair[0]);
+                    marks.push(LineMark::Line {
+                        points: seg_pts.to_vec(),
+                        style: seg_style,
+                        group_key: group_key.clone(),
+                        continues: index != 0,
+                    });
                 }
+                return Ok(());
             }
             crate::data::source::reserve_source(marks, 1)?;
             marks.push(LineMark::Line {

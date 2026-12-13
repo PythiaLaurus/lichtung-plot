@@ -165,6 +165,11 @@ returns to the same display point. [Path labels](05_LAYOUT_SYSTEM.md#rigid-path-
 consume these same operands and connectivity, without another scientific
 preparation or projection callback.
 
+For mapped Line widths, read the outgoing vertex's original observation
+slot after grouping and sorting. Keep that width on every break fragment
+and subdivision of the same connector. Source row IDs identify observations
+but never index the aligned width column.
+
 For a scientific overlay use the host panel's actual `MeasuredScientificDraw`
 and its `SelectedMarkPlan`. The overlay registration supplies that panel's
 filtered groups for font admission; the selected marks supply the retained

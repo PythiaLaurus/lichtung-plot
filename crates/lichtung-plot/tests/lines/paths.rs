@@ -251,3 +251,56 @@ fn frozen_line_group_shorthand_requires_the_actual_installation() -> lichtung_pl
     assert!(out.drawn_element(&retired.group("a")).is_err());
     Ok(())
 }
+
+#[test]
+fn outgoing_width_uses_the_original_slot_after_facet_and_sort() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisInterval, Coordinates, Domain2D},
+        data::SourceRows,
+        layout::FacetSpec,
+        output::Format,
+        scales::WidthScale,
+    };
+    // Outgoing slots are 4,0 in a and 3,5 in b. Their IDs either alias
+    // another observation or fall outside the six-element width column.
+    let plot = Plot::line(
+        NumericValues::new("x", [2., 3., 3., 1., 1., 2.]),
+        NumericValues::new("y", [1.; 6]),
+    )
+    .size(800, 300)
+    .x_limits(1., 3.)
+    .y_limits(0., 2.)
+    .source_rows(SourceRows::new([56, 1, 8, 2, 0, 99])?)
+    .line_width(
+        NumericValues::new("width", [8., 7., 6., 10., 4., 12.]),
+        WidthScale::linear(4., 12.)?.domain(4., 12.)?,
+    )
+    .line_width_legend(false)
+    .facet(FacetSpec::column(CategoryValues::new(
+        "site",
+        ["a", "b", "a", "b", "a", "b"],
+    )?));
+    let coords = Coordinates::curvilinear_forward_only(Domain2D::rect((1., 3.), (0., 2.))?, Ok)?;
+    for (case, expected) in [
+        (plot.clone(), vec![4, 8, 10, 12]),
+        (
+            plot.clone().x_breaks([AxisInterval::open(1.25, 1.75)?])?,
+            vec![4, 4, 8, 10, 10, 12],
+        ),
+        (plot.coordinates(coords), vec![4, 8, 10, 12]),
+    ] {
+        let bytes = case.render()?.encode(Format::svg())?;
+        let doc = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+        let widths = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("polyline"))
+            .filter_map(|n| n.attribute("stroke-width")?.parse::<f64>().ok())
+            .filter(|w| *w >= 4.)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            widths,
+            expected.into_iter().map(f64::from).collect::<Vec<_>>()
+        );
+    }
+    Ok(())
+}
