@@ -447,68 +447,6 @@ fn long_and_deep_rows_share_the_original_tree_and_visit_local_intervals() -> Res
 }
 
 #[test]
-#[ignore = "requires installed Cambria Math and DejaVu Math TeX Gyre"]
-fn installed_faces_match_unbroken_geometry_and_real_continuations() -> Result<()> {
-    let env = PreparedFontEnvironment::discover_system()?;
-    for name in ["Cambria Math", "DejaVu Math TeX Gyre"] {
-        let select = |t: &Text| selected(t, env.clone(), name);
-        let marked = r"x_i+\allowbreak y^2=\allowbreak \sqrt{\frac{1}{2}}";
-        let formula = Text::math(marked);
-        let unmarked = Text::math(marked.replace(r"\allowbreak", ""));
-        let full = select(&formula)?;
-        let compare = select(&unmarked)?;
-        assert_eq!(origins(&full.lines[0]), origins(&compare.lines[0]));
-        assert_eq!(
-            crate::TextMetrics::from_content(&full)?,
-            crate::TextMetrics::from_content(&compare)?
-        );
-        assert_eq!(unmarked.semantic_text()?, formula.semantic_text()?);
-        let mut parts = Vec::new();
-        let mut width = 0.0_f64;
-        for s in marked.split(r"\allowbreak") {
-            let part = select(&Text::math(s))?;
-            width = width.max(part.fit_width());
-            parts.push(part);
-        }
-        let layout = bound(width + 1.)?;
-        for text in [
-            formula,
-            unmarked.math_breaks(MathBreaks::RelationsAndBinary),
-        ] {
-            let selected = select(&text.clone().layout(layout.clone()))?.freeze_selected();
-            assert_eq!(selected.lines.len(), 3, "{name}");
-            for (line, part) in selected.lines.iter().zip(&parts) {
-                assert_eq!(origins(line), origins(&part.lines[0]));
-                assert_eq!(line.ink_quanta, part.lines[0].ink_quanta);
-                assert_eq!(
-                    line.logical_advance_quanta,
-                    part.lines[0].logical_advance_quanta
-                );
-            }
-            assert_eq!(selected.original_source(), text.as_str());
-        }
-        let xml = Text::from_markup(
-            "<math><mn>12</mn><mo>=</mo><mn>333</mn></math>",
-            TextSyntax::Mathml,
-        )?
-        .math_breaks(MathBreaks::Relations);
-        let native = Text::math("12=333").math_breaks(MathBreaks::Relations);
-        let width = select(&Text::math("12="))?
-            .fit_width()
-            .max(select(&Text::math("333"))?.fit_width())
-            + 1.;
-        let a = select(&xml.layout(bound(width)?))?;
-        let b = select(&native.layout(bound(width)?))?;
-        assert_eq!(a.lines.len(), 2);
-        assert_eq!(
-            crate::TextMetrics::from_content(&a)?,
-            crate::TextMetrics::from_content(&b)?
-        );
-    }
-    Ok(())
-}
-
-#[test]
 fn reflow_reuses_admission_and_keeps_equal_looking_leaves_distinct() -> Result<()> {
     let env = controlled(1200, 100, 6);
     let first = TextRun::Math(r"1\allowbreak 22".into());

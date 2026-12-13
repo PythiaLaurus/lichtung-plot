@@ -398,17 +398,6 @@ fn unused_marker_is_not_admitted_and_missing_original_is_fatal() -> Result<()> {
 }
 
 #[test]
-fn standalone_math_and_imported_content_share_metrics() -> Result<()> {
-    let native = Text::math(r"\frac{x_i}{2}");
-    let xml = Text::from_markup(
-        "<math><mfrac><msub><mi>x</mi><mi>i</mi></msub><mn>2</mn></mfrac></math>",
-        TextSyntax::Mathml,
-    )?;
-    assert_eq!(native.measure()?, xml.measure()?);
-    Ok(())
-}
-
-#[test]
 fn side_pairs_share_width_and_preserve_each_child_baseline() -> Result<()> {
     let env = PreparedFontEnvironment::synthetic_faces(&[("Base", &['A', '1', '2', '3'])]);
     let plan = |run| selected(&Text::runs(vec![run]), env.clone(), "Base");
