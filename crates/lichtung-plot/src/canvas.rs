@@ -198,13 +198,46 @@ struct TextPanelPlan {
     anchor: usize,
     layer: String,
     cell: PixelRect,
-    title: crate::layout::TextBlock,
-    body: crate::layout::TextBlock,
-    title_placement: crate::render::backend::PlannedTextPlacement,
-    body_placement: crate::render::backend::PlannedTextPlacement,
+    title: Option<PlacedRow>,
+    body: PlacedRow,
 }
 
-/// Validated prose content for one composed-canvas grid cell.
+type PlacedRow = (
+    crate::layout::TextBlock,
+    crate::render::backend::PlannedTextPlacement,
+);
+
+/// Authored Canvas roles. Even an explicitly empty title owns its own row.
+#[derive(Clone)]
+pub(crate) struct PanelProse {
+    title: Option<crate::Text>,
+    body: crate::Text,
+}
+
+impl From<TextPanel> for PanelProse {
+    fn from(panel: TextPanel) -> Self {
+        Self {
+            title: Some(panel.title),
+            body: panel.body,
+        }
+    }
+}
+
+impl PanelProse {
+    fn body_only(body: crate::Text) -> crate::Result<Self> {
+        body.validate_content("text panel body")?;
+        Ok(Self { title: None, body })
+    }
+
+    pub(crate) fn validate_recipe_text(&self) -> crate::Result<()> {
+        if let Some(title) = &self.title {
+            title.validate_recipe_text("text panel title")?;
+        }
+        self.body.validate_recipe_text("text panel body")
+    }
+}
+
+/// Validated two-part prose content for one composed-canvas grid cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextPanel {
     title: crate::Text,
@@ -212,11 +245,6 @@ pub struct TextPanel {
 }
 
 impl TextPanel {
-    pub(crate) fn validate_recipe_text(&self) -> crate::Result<()> {
-        self.title.validate_recipe_text("text panel title")?;
-        self.body.validate_recipe_text("text panel body")
-    }
-
     /// Construct a text panel, retaining verbatim title/body and mandatory breaks.
     pub fn new(title: impl Into<crate::Text>, body: impl Into<crate::Text>) -> Result<Self, Error> {
         let title = title.into();
@@ -389,6 +417,10 @@ impl Canvas {
     }
 
     /// Place native content at a zero-based grid anchor.
+    ///
+    /// Pass a [`crate::Text`] or `&Text` for a single body with no heading or
+    /// title gap. Use [`TextPanel::new`] for a title and body. Bare strings
+    /// are local image paths.
     ///
     /// An already erased plot cannot be inserted:
     ///
@@ -3002,16 +3034,17 @@ impl Canvas {
                 (
                     crate::layout::AddressRole::TextPanelTitle,
                     crate::layout::PreparedTextRole::Header,
-                    panel.get_title(),
+                    panel.title.as_ref(),
                     typography.get_text_panel_title(),
                 ),
                 (
                     crate::layout::AddressRole::TextPanelBody,
                     crate::layout::PreparedTextRole::Body,
-                    panel.get_body(),
+                    Some(&panel.body),
                     typography.get_body(),
                 ),
             ] {
+                let Some(source) = source else { continue };
                 crate::layout::PreparedTextRequirement::push_authored(
                     &mut requirements,
                     address.child(slot, 0)?,
@@ -4043,11 +4076,15 @@ impl Canvas {
                 .placements
                 .text(text_panel.anchor)
                 .expect("measured TextPanel");
-            round.observe_authored_text(source.get_title())?;
-            round.observe_authored_text(source.get_body())?;
+            if let Some(title) = &source.title {
+                round.observe_authored_text(title)?;
+            }
+            round.observe_authored_text(&source.body)?;
             round.observe_box(text_panel.cell)?;
-            round.observe_text_block(&text_panel.title)?;
-            round.observe_text_block(&text_panel.body)?;
+            if let Some((title, _)) = &text_panel.title {
+                round.observe_text_block(title)?;
+            }
+            round.observe_text_block(&text_panel.body.0)?;
         }
         for header in headers.iter().chain(row_titles) {
             round.observe_authored_text(&header.request)?;
@@ -4128,8 +4165,9 @@ impl Canvas {
     ) -> Result<(), Error> {
         let mut geometry = crate::render::geometry::GeometrySnapshot::new();
         for panel in &content.text_panels {
-            geometry.text(panel.title_placement, panel.title.plan(), None)?;
-            geometry.text(panel.body_placement, panel.body.plan(), None)?;
+            for (block, placement) in panel.title.iter().chain([&panel.body]) {
+                geometry.text(*placement, block.plan(), None)?;
+            }
         }
         for header in content.grid.row_titles.iter().chain(&content.grid.headers) {
             geometry.text(header.text.placement, &header.text.plan, None)?;
@@ -4445,15 +4483,10 @@ fn draw_canvas_headers(
 
 fn draw_text_panel(panel: &TextPanelPlan, backend: &mut dyn Backend) -> Result<(), Error> {
     with_layer(backend, &panel.layer, |backend| {
-        backend.draw_layout_text(
-            LayoutTextSlot::TextPanelTitle,
-            panel.title_placement,
-            panel.title.plan(),
-        )?;
-        backend.draw_layout_text(
-            LayoutTextSlot::TextPanelBody,
-            panel.body_placement,
-            panel.body.plan(),
-        )
+        if let Some((title, placement)) = &panel.title {
+            backend.draw_layout_text(LayoutTextSlot::TextPanelTitle, *placement, title.plan())?;
+        }
+        let (body, placement) = &panel.body;
+        backend.draw_layout_text(LayoutTextSlot::TextPanelBody, *placement, body.plan())
     })
 }

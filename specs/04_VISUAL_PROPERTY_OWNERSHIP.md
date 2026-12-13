@@ -117,10 +117,11 @@ checks its actual axis. Selection does not become a Theme visibility field or a
 display alias, and cannot waive full-domain alias collisions. Whole-axis Canvas
 sharing remains a separate instruction and requires equal complete label policies.
 
-TextPanel retains independent Text values for title/body. Each local complete
+A text panel retains a body and an optional independent title. Each local complete
 TextTheme replaces that slot's Canvas role, and TextLayout alignment defaults to
-Start independently. TextPanel inset uses the selected body size; title/body gap
-uses the maximum selected size. Root padding remains owned by the root body role.
+Start independently. TextPanel inset uses the selected body size. Only an authored
+title introduces a title/body gap, using the maximum selected size. Root
+padding remains owned by the root body role.
 Text/TextPanel equality includes complete exact appearance and layout presence,
 including an explicit default reset.
 

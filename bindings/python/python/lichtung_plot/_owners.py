@@ -107,7 +107,7 @@ from ._native import (
 )
 
 _NativePanelInput: TypeAlias = (
-    Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement | _native.TextPanel
+    Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement | Text | _native.TextPanel
 )
 _ImageInput: TypeAlias = ImageAsset | Output | Composite | str | PathLike[str] | PathLike[bytes]
 _TargetRefs: TypeAlias = _native.ElementRef | Sequence[_native.ElementRef]
@@ -3841,16 +3841,26 @@ class Canvas:
         *,
         title: TextInput = cast(TextInput, _UNSET),
         body: TextInput = cast(TextInput, _UNSET),
-        width: float | None = None,
-        height: float | None = None,
-        fit: ObjectFit = "contain",
-        position: PositionInput = "center",
-        image_rendering: ImageRendering = "auto",
+        width: float | None = cast(float | None, _UNSET),
+        height: float | None = cast(float | None, _UNSET),
+        fit: ObjectFit = cast(ObjectFit, _UNSET),
+        position: PositionInput = cast(PositionInput, _UNSET),
+        image_rendering: ImageRendering = cast(ImageRendering, _UNSET),
         row_span: int = 1,
         column_span: int = 1,
         overwrite: bool = False,
     ) -> Canvas:
-        """Place native content, a local image or a frozen output at an anchor."""
+        """Place native content, a local image or a frozen output at an anchor.
+
+        Pass Text for a body alone, or TextPanel or both title= and body=
+        for two roles. A bare string names a local image.
+        """
+        image_options = any(value is not _UNSET for value in (width, height, fit, position, image_rendering))
+        width = None if width is _UNSET else width
+        height = None if height is _UNSET else height
+        fit = "contain" if fit is _UNSET else fit
+        position = "center" if position is _UNSET else position
+        image_rendering = "auto" if image_rendering is _UNSET else image_rendering
         if isinstance(row, Placement):
             if (column is not None or plot is not None or title is not _UNSET
                     or body is not _UNSET or width is not None or height is not None
@@ -3871,8 +3881,6 @@ class Canvas:
             if column is None or isinstance(column, Plot):
                 raise TypeError("a grid panel requires row and column")
             target = (row, cast(int, column))
-        image_options = (width is not None or height is not None or fit != "contain"
-                         or position != "center" or image_rendering != "auto")
         if title is not _UNSET or body is not _UNSET:
             if plot is not None or title is _UNSET or body is _UNSET:
                 raise TypeError("panel requires either content or both title and body")
@@ -3889,7 +3897,7 @@ class Canvas:
                 target, plot._owner,
                 row_span=row_span, column_span=column_span, overwrite=overwrite,
             )
-        elif isinstance(plot, (Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, DrawnElement, _native.TextPanel)):
+        elif isinstance(plot, _NativePanelInput):
             if image_options:
                 raise TypeError("fixed-image options require image or frozen output content")
             self._owner.panel_native_content(

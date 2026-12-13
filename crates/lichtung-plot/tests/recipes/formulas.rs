@@ -136,6 +136,76 @@ fn binding_owns_the_whole_box_and_uses_the_actual_nested_selector() -> Result<()
 }
 
 #[test]
+fn canvas_body_rebinds_its_nested_box_and_styles_the_receiving_role() -> Result<()> {
+    use lichtung_plot::{
+        layout::{PanelPath, TextPanel},
+        recipe::CanvasRecipeScope,
+        Canvas, TextTarget,
+    };
+    let body = |leaf| Text::runs(vec![TextRun::span(vec![leaf])]);
+    let accent = TextRunStyle::default().offset(3., -2.)?;
+    let source = Canvas::grid(1, 2)?
+        .panel(
+            0,
+            1,
+            body(TextRun::formula(measured(12.)?).style(accent.clone())),
+        )?
+        .name_panel(0, 1, "note")?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("note.toml");
+    source.recipe(&path)?;
+    let full = Recipe::read(path)?;
+    let binding = &full.bindings()[0];
+    assert_eq!(
+        binding.requirements()[0].role(),
+        "canvas.panels[0].text.body.runs[0][0].formula"
+    );
+    let RecipeFigure::Canvas(rebound) = full.build_with([(binding.name(), measured(47.)?)])? else {
+        panic!("expected canvas")
+    };
+    let note = PanelPath::root().panel_named("note");
+    let out = rebound.render()?;
+    assert!(out
+        .text_metrics_in(&note, TextTarget::text_panel_title())
+        .is_err());
+    let rebuilt = out.text_metrics_in(&note, TextTarget::text_panel_body())?;
+    assert!((rebuilt.lines()[0].advance() - 47.).abs() < 1e-9);
+
+    let layout = source.get_recipe_with_scope(CanvasRecipeScope::Layout)?;
+    assert!(layout.bindings().is_empty());
+    let RecipeFigure::Canvas(template) = layout.build()? else {
+        panic!("expected template")
+    };
+    let local = TextRun::formula(measured(31.)?);
+    let title = Text::new("Local").style(
+        lichtung_plot::Theme::publication()
+            .typography()
+            .get_composition()
+            .get_text_panel_title()
+            .clone()
+            .font_size(23.)?,
+    );
+    let target = template.panel_named("note", TextPanel::new(title, body(local.clone()))?)?;
+    let style = full.style()?;
+    assert!(style.bindings().is_empty());
+    let applied = target.clone().apply_style(&style)?.render()?;
+    let actual = applied.text_metrics_in(&note, TextTarget::text_panel_body())?;
+    let expected = body(local.style(accent)).measure()?;
+    assert_eq!(actual.ink_bounds(), expected.ink_bounds());
+    assert_eq!(actual.logical_bounds(), expected.logical_bounds());
+    let heading = applied.text_metrics_in(&note, TextTarget::text_panel_title())?;
+    assert!((heading.font_size() - 23.).abs() < 1e-9);
+    let two_rows = target.get_recipe_with_scope(CanvasRecipeScope::Style)?;
+    assert!(rebound
+        .apply_style(&two_rows)
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("title"));
+    Ok(())
+}
+
+#[test]
 fn style_matches_only_the_formula_role_without_loading_its_input() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("style.toml");
