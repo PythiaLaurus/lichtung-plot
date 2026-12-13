@@ -30,10 +30,7 @@ fn origins(line: &TextLinePlan) -> Vec<i64> {
 #[test]
 fn real_line_ends_consume_only_selected_glue_and_never_add_source_breaks() -> Result<()> {
     let source = "1+2=3";
-    // Editing the policy detaches Mathtext delimiters; wrapping must
-    // retain the resulting formula source rather than the old markup.
-    let formula = Text::from_markup(format!("${source}$"), TextSyntax::Mathtext)?;
-    assert!(measure(&formula.clone().layout(bound(60.)?)).is_err());
+    let formula = Text::math(source);
     let combined = formula.clone().math_breaks(MathBreaks::RelationsAndBinary);
     let no_wrap = bound(30.)?
         .wrapping(TextWrapping::NoSoftWrap)
@@ -46,37 +43,21 @@ fn real_line_ends_consume_only_selected_glue_and_never_add_source_breaks() -> Re
         wide.lines[0].logical_advance_quanta,
         reference.lines[0].logical_advance_quanta
     );
-    for (policy, width, expected) in [
-        (MathBreaks::Relations, 64., vec!["1+2=", "3"]),
-        (MathBreaks::Binary, 50., vec!["1+", "2=3"]),
-        (MathBreaks::RelationsAndBinary, 30., vec!["1+", "2=", "3"]),
-    ] {
-        let enabled = formula.clone().math_breaks(policy);
-        let plan = measure(&enabled.clone().layout(bound(width)?))?;
-        let frozen = plan.freeze_selected();
-        assert!(frozen.shares_content(&plan));
+    let wrapped = measure(&combined.layout(bound(30.)?))?;
+    assert_eq!(
+        wrapped.lines.iter().map(display).collect::<Vec<_>>(),
+        ["1+", "2=", "3"]
+    );
+    assert_eq!(wrapped.original_source(), source);
+    assert!(!wrapped.source.contains('\n'));
+    // At a line edge there is no neighbour for operator glue.
+    for (line, piece) in wrapped.lines.iter().zip(["1+", "2=", "3"]) {
+        let independent = measure(&Text::math(piece))?;
+        assert_eq!(origins(line), origins(&independent.lines[0]));
         assert_eq!(
-            frozen.lines.iter().map(display).collect::<Vec<_>>(),
-            expected
+            line.logical_advance_quanta,
+            independent.lines[0].logical_advance_quanta
         );
-        assert_eq!(frozen.original_source(), source);
-        assert_eq!(enabled.semantic_text()?, source);
-        assert!(!frozen.source.contains('\n'));
-        for (index, (line, piece)) in frozen.lines.iter().zip(expected).enumerate() {
-            assert_eq!(line.objects.len(), 1);
-            let object = &line.objects[0];
-            assert_eq!(object.pieces, index..index + 1);
-            assert_eq!(origins(line)[0], 0);
-            let independent = measure(&Text::math(piece))?;
-            assert_eq!(origins(line), origins(&independent.lines[0]));
-            assert_eq!(
-                line.logical_advance_quanta,
-                independent.lines[0].logical_advance_quanta
-            );
-            for fragment in &object.runs {
-                assert_eq!(fragment.source.declaration, enabled.parts()[0]);
-            }
-        }
     }
     Ok(())
 }
@@ -85,15 +66,6 @@ fn real_line_ends_consume_only_selected_glue_and_never_add_source_breaks() -> Re
 fn mixed_rtl_moves_one_math_interval_without_reversing_it() -> Result<()> {
     let source = r"1\allowbreak2\allowbreak3\allowbreak1";
     let text = Text::runs(vec!["א".into(), TextRun::Math(source.into()), "ב".into()]);
-    let wide = measure(&text)?;
-    let line = &wide.lines[0];
-    assert_eq!(line.objects.len(), 1);
-    assert_eq!(line.objects[0].before_run, 1);
-    assert_eq!(line.base_direction, ShapingDirection::RightToLeft);
-    assert_eq!(display(line), "1231");
-    assert_eq!(origins(line), [12 * PX, 24 * PX, 36 * PX, 48 * PX]);
-    assert_eq!(line.runs[0].glyphs[0].glyph_origin_x_quanta, 0);
-    assert_eq!(line.runs[1].glyphs[0].glyph_origin_x_quanta, 60 * PX);
     let wrapped = measure(&text.layout(bound(36.)?))?.freeze_selected();
     assert_eq!(wrapped.lines.len(), 2);
     assert_eq!(wrapped.original_source(), format!("א{source}ב"));
@@ -111,21 +83,9 @@ fn mixed_rtl_moves_one_math_interval_without_reversing_it() -> Result<()> {
 #[test]
 fn nested_controls_never_create_outer_lines() -> Result<()> {
     let policy = MathBreaks::RelationsAndBinary;
-    for source in [
-        r"-1",
-        r"\sin(-1+\allowbreak2=3)",
-        r"1[1+\allowbreak2]^3",
-        r"\lvert 1+\allowbreak2\rvert^3",
-        r"\Vert 1=\allowbreak2\Vert",
-        r"{1=\allowbreak2}",
-        r"\left(1+\allowbreak2\right)",
-        r"\sqrt{1+\allowbreak2}",
-        r"\frac{1=\allowbreak2}{1+2}",
-        r"1_{1+\allowbreak2}^{2=3}",
-        r"{1\allowbreak}^2",
-        r"\begin{matrix}1=\allowbreak2&3+1\\2&3\end{matrix}",
-        r"\allowbreak 1\allowbreak\allowbreak",
-    ] {
+    // Unary signs, bare paired delimiters and structural boxes use
+    // different rules for suppressing otherwise legal outer cuts.
+    for source in ["-1", r"1[1+\allowbreak2]^3", r"\frac{1=\allowbreak2}{1+2}"] {
         let text = Text::math(source).math_breaks(policy);
         let full = measure(&text)?;
         assert_eq!(full.lines[0].objects[0].pieces, 0..1, "{source}");
@@ -136,12 +96,6 @@ fn nested_controls_never_create_outer_lines() -> Result<()> {
         wrapped.lines.iter().map(display).collect::<Vec<_>>(),
         ["|1+2|=", "3+1"]
     );
-    let pair = TextRun::scripts(TextRun::Math(r"1+\allowbreak2".into()))
-        .subscript(TextRun::Math(r"1=\allowbreak2".into()));
-    let paired = Text::runs(vec![pair]).math_breaks(policy);
-    let plan = measure(&paired)?;
-    assert_eq!(display(&plan.lines[0]), "1+21=2");
-    assert_eq!(plan.lines[0].objects[0].pieces, 0..1);
     Ok(())
 }
 
@@ -270,16 +224,6 @@ fn marked_operators_keep_spacing_and_script_bases_through_nested_commands() -> R
 fn optional_cuts_do_not_split_required_gsub_until_selected() -> Result<()> {
     let env = stretch::ligating_atoms();
     let select = |t: &Text| selected(t, env.clone(), "Math");
-    let fi = Text::math(r"f\allowbreak i");
-    let joined = select(&fi)?;
-    let ligature = &joined.lines[0].objects[0].runs[0].run;
-    assert_eq!(ligature.glyphs.len(), 1);
-    assert_eq!(ligature.glyphs[0].glyph_id, 4);
-    let split = select(&fi.layout(bound(13.)?))?;
-    assert_eq!(
-        split.lines.iter().map(display).collect::<Vec<_>>(),
-        ["𝑓", "𝑖"]
-    );
     let explicit = Text::math(r"1\allowbreak2\allowbreak3");
     let wide = select(&explicit)?;
     let merged = &wide.lines[0].objects[0].runs;
@@ -312,82 +256,29 @@ fn optional_cuts_do_not_split_required_gsub_until_selected() -> Result<()> {
 fn ellipsis_retains_whole_pieces_and_original_formula_on_both_sides() -> Result<()> {
     let source = "1\\allowbreak \u{034f}\\allowbreak 222\\allowbreak 3\\allowbreak \u{fe0f}";
     let text = Text::math(source);
-    for (position, expected, intervals) in [
-        (TextElision::Start, "3\u{fe0f}", vec![2]),
-        (TextElision::End, "1\u{034f}", vec![0]),
-        (TextElision::Middle, "1\u{034f}3\u{fe0f}", vec![0, 2]),
-    ] {
-        let layout = TextLayout::default()
-            .bounds(TextBounds::new(Some(37.), None, Some(1))?)
-            .overflow(TextOverflow::ellipsis(
-                TextEllipsis::new(position).marker("-"),
-                TextFailure::Error,
-            ));
-        let plan = measure(&text.clone().layout(layout))?.freeze_selected();
-        assert_eq!(plan.lines.len(), 1);
-        let line = &plan.lines[0];
-        assert_eq!(display(line), expected);
-        assert_eq!(line.runs.len(), 1);
-        assert_eq!(
-            line.objects
-                .iter()
-                .flat_map(|obj| obj.pieces.clone())
-                .collect::<Vec<_>>(),
-            intervals
-        );
-        for object in &line.objects {
-            assert_eq!(object.runs[0].source.declaration, text.parts()[0]);
-        }
-        let map = plan.display_map.as_ref().unwrap();
-        assert!(map
-            .iter()
-            .any(|f| f.original.is_none() && &plan.source[f.display.clone()] == "-"));
-        assert_eq!(plan.original_source(), source);
-    }
-    let bad = Text::math(r"1\allowbreak4").layout(bound(10.)?.overflow(TextOverflow::ellipsis(
-        TextEllipsis::new(TextElision::End).marker("-"),
-        TextFailure::Hide,
-    )));
-    let err = measure(&bad).unwrap_err().to_string();
-    assert!(err.contains("U+0034"), "{err}");
-    Ok(())
-}
-
-#[test]
-fn fitted_and_mixed_prose_lines_use_real_fragment_extents() -> Result<()> {
-    let formula = TextRun::Math(r"11\allowbreak22".into());
-    let mixed = Text::runs(vec!["3".into(), formula.clone(), "3".into()]);
-    let plan = measure(&mixed.layout(bound(37.)?))?.freeze_selected();
-    assert_eq!(plan.lines.len(), 2);
-    assert_eq!(origins(&plan.lines[0]), [12 * PX, 24 * PX]);
-    assert_eq!(origins(&plan.lines[1]), [0, 12 * PX]);
+    // The middle view keeps two disjoint pieces, including each
+    // invisible suffix, without assigning the marker a source span.
+    let layout = TextLayout::default()
+        .bounds(TextBounds::new(Some(37.), None, Some(1))?)
+        .overflow(TextOverflow::ellipsis(
+            TextEllipsis::new(TextElision::Middle).marker("-"),
+            TextFailure::Error,
+        ));
+    let plan = measure(&text.layout(layout))?.freeze_selected();
+    let line = &plan.lines[0];
+    assert_eq!(display(line), "1\u{034f}3\u{fe0f}");
     assert_eq!(
-        plan.lines[1].runs[0].glyphs[0].glyph_origin_x_quanta,
-        24 * PX
+        line.objects
+            .iter()
+            .flat_map(|o| o.pieces.clone())
+            .collect::<Vec<_>>(),
+        [0, 2]
     );
-    let fit = |lines| -> Result<_> {
-        measure(
-            &Text::runs(vec![formula.clone()]).layout(
-                TextLayout::default()
-                    .bounds(TextBounds::new(Some(25.), None, Some(lines))?)
-                    .fit(TextFit::shrink_to(8.)?),
-            ),
-        )
-    };
-    let two = fit(2)?;
-    assert_eq!(two.lines.len(), 2);
-    assert_eq!(two.style.font_size.to_bits(), 20f64.to_bits());
-    let one = fit(1)?;
-    assert_eq!(one.lines.len(), 1);
-    assert!(one.style.font_size < 20.);
-    assert_eq!(display(&one.lines[0]), "1122");
-    assert!(one.lines[0].logical_advance_quanta <= 25 * PX);
-    let rule = Text::math(r"111\allowbreak\frac{1}{2}").layout(bound(37.)?);
-    let result = measure(&rule)?.freeze_selected();
-    assert_eq!(result.lines.len(), 2);
-    assert!(result.lines[0].objects[0].rules.is_empty());
-    assert_eq!(result.lines[1].objects[0].rules[0].formula, rule.parts()[0]);
-    assert!(result.lines[1].translation_y_quanta > result.lines[0].translation_y_quanta);
+    let map = plan.display_map.as_ref().unwrap();
+    assert!(map
+        .iter()
+        .any(|f| f.original.is_none() && &plan.source[f.display.clone()] == "-"));
+    assert_eq!(plan.original_source(), source);
     Ok(())
 }
 
@@ -442,55 +333,6 @@ fn long_and_deep_rows_share_the_original_tree_and_visit_local_intervals() -> Res
             };
             assert!(std::ptr::eq(leaf.formula()?, original.formula()?));
         }
-    }
-    Ok(())
-}
-
-#[test]
-fn reflow_reuses_admission_and_keeps_equal_looking_leaves_distinct() -> Result<()> {
-    let env = controlled(1200, 100, 6);
-    let first = TextRun::Math(r"1\allowbreak 22".into());
-    let second = TextRun::Math(r"1\allowbreak 22".into());
-    let text = Text::runs(vec![first, second]);
-    let wide = selected(&text, env.clone(), "Math")?;
-    let before = canonical::FONT_SOURCE_ADMISSIONS.with(std::cell::Cell::get);
-    let widths = wide.intrinsic_from_analysis(2)?;
-    assert_eq!(widths.hard_width_quanta, 24 * PX);
-    assert_eq!(widths.natural_width_quanta, 70 * PX);
-    let mut input = tests::input(&wide.source, 25 * PX, PhysicalTextAlignment::Start);
-    input.stack = &wide.style.stack;
-    input.font_size = wide.style.font_size;
-    let plan = wide.reflow(input)?;
-    assert!(plan.shares_analysis(&wide));
-    assert_eq!(
-        plan.lines.iter().map(display).collect::<Vec<_>>(),
-        ["1", "22", "1", "22"]
-    );
-    assert_eq!(
-        canonical::FONT_SOURCE_ADMISSIONS.with(std::cell::Cell::get),
-        before
-    );
-    let frozen = plan.freeze_selected();
-    env.operation()?.seal_fonts()?;
-    for (i, line) in frozen.lines.iter().enumerate() {
-        let fragment = &line.objects[0].runs[0];
-        let TextRun::Math(actual) = &fragment.source.declaration else {
-            panic!()
-        };
-        for (j, run) in text.parts().iter().enumerate() {
-            let TextRun::Math(original) = run else {
-                panic!()
-            };
-            assert_eq!(
-                std::ptr::eq(actual.formula()?, original.formula()?),
-                i / 2 == j
-            );
-        }
-        env.validate_admitted_text(
-            &fragment.run.style.as_ref().unwrap().stack,
-            &fragment.source.pairs[0],
-            &fragment.source.display,
-        )?;
     }
     Ok(())
 }

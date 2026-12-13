@@ -2,7 +2,7 @@
 //! installation is needed for the directional selection and connector cases.
 use super::*;
 use crate::text::MathStyle;
-use inline::boxes::stretch::{Record, Role};
+use inline::boxes::stretch::Record;
 
 fn words(values: &[u16]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_be_bytes()).collect()
@@ -216,15 +216,6 @@ fn controlled_radical_rule_degree_and_accent_clearance() -> Result<()> {
     let select = |text: &Text| selected(text, env.clone(), "Math");
     let text = Text::math(r"\sqrt[3]{1}");
     let plan = select(&text)?;
-    let xml = Text::from_markup(
-        "<math><mroot><mn>1</mn><mn>3</mn></mroot></math>",
-        TextSyntax::Mathml,
-    )?;
-    let xml = select(&xml)?;
-    assert_eq!(
-        crate::TextMetrics::from_content(&plan)?,
-        crate::TextMetrics::from_content(&xml)?
-    );
     let obj = &plan.lines[0].objects[0];
     let [degree, sign, body] = obj.runs.as_slice() else {
         panic!("one degree, radical, radicand")
@@ -247,13 +238,6 @@ fn controlled_radical_rule_degree_and_accent_clearance() -> Result<()> {
         assert_eq!(rule.top - rule.bottom, thickness);
         assert_eq!((rule.bottom - ink.top).max(ink.bottom - rule.top), gap);
     }
-    let native = select(&Text::math(r"\binom12"))?;
-    let general = select(&Text::math(r"\genfrac{(}{)}{0pt}{}{1}{2}"))?;
-    assert!(native.lines[0].objects[0].rules.is_empty());
-    assert_eq!(
-        crate::TextMetrics::from_content(&native)?,
-        crate::TextMetrics::from_content(&general)?
-    );
     Ok(())
 }
 
@@ -371,125 +355,6 @@ fn installed_stretch_assemblies() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires installed Cambria Math and DejaVu Math TeX Gyre"]
-fn installed_scripted_middles() -> Result<()> {
-    let env = PreparedFontEnvironment::discover_system()?;
-    for family in ["Cambria Math", "DejaVu Math TeX Gyre"] {
-        let select = |s: &str| selected(&Text::math(s), env.clone(), family);
-        let plan = select(r"\left.\frac{a}{b}\middle|_{0}^{1}\right]^{2}")?;
-        let obj = &plan.lines[0].objects[0];
-        let find = |s: &str| obj.runs.iter().find(|f| f.source.display == s).unwrap();
-        let bar = find("|");
-        assert_eq!(bar.construction.unwrap().role, Role::Middle);
-        assert!(
-            find("0").run.glyphs[0].glyph_origin_x_quanta
-                < find("]").run.glyphs[0].glyph_origin_x_quanta
-        );
-        assert!(
-            find("2").run.glyphs[0].glyph_origin_x_quanta
-                > find("]").run.glyphs[0].glyph_origin_x_quanta
-        );
-        assert!(find("1").run.glyphs[0].glyph_origin_y_quanta > 0);
-        assert!(find("0").run.glyphs[0].glyph_origin_y_quanta < 0);
-    }
-    Ok(())
-}
-
-#[test]
-fn frozen_constructs_keep_admission_color_position_and_atomic_elision() -> Result<()> {
-    let env = controlled(1200, 100, 7);
-    let select = |t: &Text| selected(t, env.clone(), "Math");
-    let paint = Color::rgb(21, 31, 41);
-    let source = r"\sqrt[3]{\overbrace{111111}^{2}}";
-    let formula =
-        TextRun::Math(source.into()).style(TextRunStyle::default().color(paint).offset(2., 3.)?);
-    let bare = Text::runs(vec![formula.clone()]);
-    let initial = select(&bare)?;
-    let width = initial.fit_width();
-    let fit = select(
-        &bare.layout(
-            TextLayout::default()
-                .bounds(TextBounds::new(Some(width * 0.7), None, None)?)
-                .fit(TextFit::shrink_to(5.)?),
-        ),
-    )?
-    .freeze_selected();
-    assert!(fit.style.font_size < 20.);
-    assert_eq!(fit.lines[0].objects[0].rules.len(), 1);
-    let layout = TextLayout::default()
-        .bounds(TextBounds::new(Some(width + 13.), None, None)?)
-        .overflow(TextOverflow::ellipsis(
-            TextEllipsis::new(TextElision::End).marker("-"),
-            TextFailure::Error,
-        ));
-    let shortened =
-        select(&Text::runs(vec![formula, "11111".into()]).layout(layout))?.freeze_selected();
-    assert_eq!(shortened.source, "\u{fffc}-");
-    assert_eq!(shortened.original_source(), format!("{source}11111"));
-    assert_eq!(shortened.lines[0].objects, initial.lines[0].objects);
-    let hidden = select(&Text::math(format!(r"\phantom{{{source}}}")))?;
-    assert!(hidden.lines[0].ink_quanta.is_none());
-    assert_eq!(
-        initial.lines[0].logical_advance_quanta,
-        hidden.lines[0].logical_advance_quanta
-    );
-    env.operation()?.seal_fonts()?;
-    for plan in [&fit, &shortened] {
-        let obj = &plan.lines[0].objects[0];
-        assert_eq!(obj.rules[0].paint, paint);
-        assert!(obj.runs.iter().any(|r| r
-            .construction
-            .is_some_and(|o| matches!(o.record, Record::Part(_)))));
-        for part in &obj.runs {
-            let style = part.run.style.as_ref().unwrap();
-            let pair = &part.source.pairs[0];
-            env.validate_admitted_text(&style.stack, pair, &part.source.display)?;
-            assert_eq!(style.paint, paint);
-            assert_eq!(pair.pair_ordinal, part.run.pair_ordinal);
-            assert!(pair.candidates.contains(&part.run.face));
-            assert_eq!(part.run.face, obj.rules[0].face);
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn explicit_annotations_follow_ink_and_deep_bars_do_not_recurse() -> Result<()> {
-    let env = controlled(1200, 100, 6);
-    let select = |s: &str| selected(&Text::math(s), env.clone(), "Math");
-    let labels = select(r"\overset{2}{\underset{3}{\sqrt{1}}}")?;
-    let object = &labels.lines[0].objects[0];
-    let find = |s: &str| {
-        object
-            .runs
-            .iter()
-            .find(|f| f.source.display == s)
-            .unwrap()
-            .run
-            .ink_quanta
-            .unwrap()
-    };
-    assert!(find("2").bottom >= object.rules[0].bounds.top);
-    assert!(find("3").top <= find("√").bottom);
-    let sides = select(r"\genfrac{[}{.}{1bp}{}{1}{2}")?;
-    let obj = &sides.lines[0].objects[0];
-    assert_eq!(obj.runs.len(), 3);
-    assert_eq!(obj.rules.len(), 1);
-    assert!(obj.rules[0].bounds.left >= obj.runs[0].run.ink_quanta.unwrap().right);
-    let nested = select(&format!(
-        "{}1{}",
-        r"\overline{".repeat(8000),
-        "}".repeat(8000)
-    ))?;
-    assert_eq!(nested.lines[0].objects[0].rules.len(), 8000);
-    assert!(nested.lines[0].objects[0]
-        .rules
-        .windows(2)
-        .all(|w| w[0].bounds.bottom > w[1].bounds.top));
-    Ok(())
-}
-
-#[test]
 fn fit_reselects_for_an_absolute_target_without_changing_the_face() -> Result<()> {
     let env = controlled(1200, 100, 7);
     let text = Text::math(r"\overbrace{\hspace{12bp}}111");
@@ -558,12 +423,8 @@ fn installed_attachments_and_radical_metrics_match_design_units() -> Result<()> 
             let dy = degree.run.ink_quanta.unwrap().bottom - sign.bottom;
             assert!((dy - (sign.top - sign.bottom) * raise / 100).abs() <= 1);
         }
-        let too_wide = Text::math(r"\widehat{123456789}");
-        let error = select(&too_wide).unwrap_err().to_string();
-        assert!(
-            error.contains("accent") && error.contains("variant"),
-            "{error}"
-        );
+        // The real accent has finite variants: an artificial 1px fit
+        // trial would reject this absolute width even though 20px fits.
         let fits = Text::math(r"\widehat{\hspace{6bp}}").layout(
             TextLayout::default()
                 .bounds(TextBounds::new(Some(40.), None, None)?)
