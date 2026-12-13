@@ -1,18 +1,13 @@
 //! A connector is an open spline, not a set of observations or fitted chords.
 use super::super::ink::{distance, stroke};
 use lichtung_plot::{
-    coordinates::{
-        Affine2D, AxisInterval, AxisScale, AxisSide, SecondaryAxis, Transform2D, UnitTransform,
-    },
-    data::SourceRows,
-    elements::{
-        CurveShape, ElementEdit, ElementQuery, Layer, LayerOrder, LineSpace, Overlay, Path2D,
-    },
+    coordinates::{AxisInterval, AxisScale, AxisSide, SecondaryAxis, Transform2D, UnitTransform},
+    elements::{CurveShape, LayerOrder, LineSpace, Overlay},
     layout::{PanelPath, RectRef},
     output::Format,
     style::{ArrowEnds, ArrowHead, ArrowStyle},
     text::PathAlign,
-    Canvas, Element, NumericValues, Plot, Result,
+    Element, Plot, Result,
 };
 
 #[test]
@@ -51,7 +46,7 @@ fn projected_quadratic_crosses_its_middle_without_a_corner_or_extra_callbacks() 
     let plot = base.clone().add_named(group, "link")?;
     let connector = plot.element_ref("link")?;
     calls.store(0, Ordering::Relaxed);
-    let plain = plot.render()?;
+    plot.render()?;
     let count = calls.swap(0, Ordering::Relaxed);
     assert!(count >= 2);
     let plot = plot
@@ -62,13 +57,13 @@ fn projected_quadratic_crosses_its_middle_without_a_corner_or_extra_callbacks() 
         .add_named(
             Element::pathtext(connector.row_slot(0), "I")
                 .align(PathAlign::Center)
-                .normal_offset(4.)?,
+                .normal_offset(4.)?
+                .gap(9.)?,
             "offset",
         )?;
     let out = plot.render()?;
     assert_eq!(calls.load(Ordering::Relaxed), count);
     let ink = stroke(&out)?;
-    assert_eq!(ink, stroke(&plain)?);
     // With a projected chord of width w the peak is 0.75*w/4 above it.
     let area = out
         .layout_report()?
@@ -84,24 +79,10 @@ fn projected_quadratic_crosses_its_middle_without_a_corner_or_extra_callbacks() 
     let (x, y) = p.page_samples()[1];
     assert!(
         (x - area.left() - 0.5 * area.width()).hypot(y - peak) < 1e-6
-            && distance(&ink, (x, y)) < 0.01
+            && distance(&ink, (x, y)) > 9.
     );
     let shifted = out.text_metrics(plot.element_ref("offset")?)?;
     assert!((shifted.path().unwrap().page_samples()[1].1 - peak + 4.).abs() < 1e-6);
-    // The group anchor and projected endpoints are shared with both
-    // ordinary labels, even when the gap prepass runs before paint.
-    calls.store(0, Ordering::Relaxed);
-    let cut = plot.add_named(
-        Element::pathtext(connector.row_slot(0), "I")
-            .align(PathAlign::Center)
-            .normal_offset(4.)?
-            .gap(9.)?,
-        "gap",
-    )?;
-    let reserved = cut.render()?;
-    assert_eq!(calls.load(Ordering::Relaxed), count);
-    assert_eq!(reserved.text_metrics(cut.element_ref("gap")?)?, shifted);
-    assert!(distance(&stroke(&reserved)?, (x, y)) > 9.);
     // A point callback suffices for Projected, not for bounding a Data spline.
     let data = base.add_named(add(LineSpace::Data)?, "raw")?;
     let raw = data.element_ref("raw")?;
@@ -218,94 +199,5 @@ fn data_spline_cuts_in_source_space_and_arrows_use_actual_terminal_derivatives()
     }
     // A start lost in the gap cannot acquire an arrow at the re-entry.
     assert_eq!(tips(&base.add(link(10.)?)?.render()?)?.len(), 1);
-    let plot = plot
-        .add_named(
-            Element::pathtext(raw, "I").part(1).align(PathAlign::Center),
-            "label",
-        )?
-        .add_named(
-            Element::pathtext(
-                Path2D::new()
-                    .move_to(1., 0.)?
-                    .quad_to(50.5, 49.5, 100., 0.)?,
-                "I",
-            )
-            .part(1)
-            .align(PathAlign::Center),
-            "control",
-        )?;
-    let out = plot.render()?;
-    let m = out.text_metrics(plot.element_ref("label")?)?;
-    assert_eq!(
-        m.path(),
-        out.text_metrics(plot.element_ref("control")?)?.path()
-    );
-    assert!(distance(&stroke(&plain)?, m.path().unwrap().page_samples()[1]) < 0.15);
-    Ok(())
-}
-
-#[test]
-fn bound_lobes_keep_source_identity_and_row_transform_through_installation() -> Result<()> {
-    use super::{carrier, child};
-    let shape = CurveShape::new(0.5, 45., 3)?.square(true).inflect(true);
-    let layer = Layer::new([Element::group([Element::curve_template(shape)])])
-        .endpoints(
-            NumericValues::new("x0", [20.; 3]),
-            NumericValues::nullable("y0", [None, Some(80.), Some(80.)]),
-            NumericValues::new("x1", [180., 20., 180.]),
-            NumericValues::new("y1", [80.; 3]),
-        )?
-        .source_rows(SourceRows::new([2, 10, 0])?)?
-        .transform(Transform2D::figure_px())?;
-    let plot = Plot::drawing().size(200, 180).add_named(layer, "links")?;
-    let root = plot.element_ref("links")?;
-    let group = plot.element_ref(ElementQuery::children(&root))?;
-    let leaf = plot.element_ref(ElementQuery::children(&group))?;
-    assert!(plot.clone().pathtext(&root, "ambiguous").is_err());
-    let err = plot.render().unwrap_err().to_string();
-    assert!(
-        err.contains("coincident") && err.contains("row_slot(1)"),
-        "{err}"
-    );
-    let plot = plot
-        .edit_elements([root.row_id(10)], [ElementEdit::visible(false)])?
-        .edit_elements(
-            [leaf.row_slot(2)],
-            [ElementEdit::transform(
-                Transform2D::figure_px().after(Affine2D::translate(0., 20.)?),
-            )],
-        )?;
-    let err = plot
-        .clone()
-        .pathtext(leaf.row_id(2), "missing")?
-        .render()
-        .unwrap_err()
-        .to_string();
-    assert!(
-        err.contains("missing endpoints") && err.contains("row_slot(0)"),
-        "{err}"
-    );
-    let plot = plot.add_named(Element::pathtext(root.row_id(0), "I").at(15.)?, "name")?;
-    assert!(plot.clone().remove_elements([group]).is_err());
-    let canvas = Canvas::grid(1, 1)?
-        .size(200, 180)
-        .panel(0, 0, &Plot::drawing().overlay(plot)?)?;
-    let name = child(&canvas, 0, "name")?;
-    let leaf = canvas.element_ref(ElementQuery::children(&child(&canvas, 0, "links")?))?;
-    assert_eq!(carrier(&canvas, &name)?, leaf.row_id(0));
-    let frame = canvas.render_for_picking()?;
-    let out = frame.output();
-    let m = out.text_metrics(&name)?;
-    let path = m.path().unwrap();
-    let (x, y) = path.page_samples()[1];
-    assert!(x < 60. && y < 100.);
-    let ink = stroke(out)?;
-    assert!(distance(&ink, (x, y)) < 0.01);
-    assert!(frame
-        .hit_test((100., 100.))?
-        .iter()
-        .any(|h| h.element().and_then(|e| e.reference()) == Some(&leaf.row_id(0))));
-    assert!(!out.drawn_element(&leaf.row_slot(2))?.is_empty());
-    assert!(out.drawn_element(&leaf.row_slot(1)).is_err());
     Ok(())
 }

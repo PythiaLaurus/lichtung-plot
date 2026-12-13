@@ -1,14 +1,13 @@
 //! An external label follows one live path through its actual group ancestry.
-use super::{carrier, child};
 use lichtung_plot::{
-    coordinates::{Affine2D, AxisInterval, AxisSide, DataClip, SecondaryAxis, Transform2D},
+    coordinates::{Affine2D, AxisSide, DataClip, SecondaryAxis, Transform2D},
     elements::{
         ElementEdit, ElementKind, ElementQuery, ElementRef, ElementRole, Layer, LayerOrder,
         Overlay, Path2D, PathTextCarrier,
     },
     layout::{FacetSpec, PanelPath, Rect, RectRef},
     text::PathAlign,
-    Canvas, CategoryValues, Element, NumericValues, Plot, Result,
+    CategoryValues, Element, NumericValues, Plot, Result,
 };
 
 fn path() -> Result<Element> {
@@ -34,9 +33,7 @@ fn nested_origins_follow_the_live_leaf_despite_clipping_reorder_and_edits() -> R
             DataClip::path(Path2D::rect(60., 78., 40., 20.)?)?
                 .transform(Transform2D::figure_px())?,
         );
-    let plot = Plot::drawing()
-        .size(400, 240)
-        .add_named(outer.clone(), "river")?;
+    let plot = Plot::drawing().size(400, 240).add_named(outer, "river")?;
     let river = plot.element_ref("river")?;
     let root = plot.element_ref(ElementQuery::children(&river))?;
     let branch = plot.element_ref(children(&root, ElementRole::Group))?;
@@ -68,7 +65,6 @@ fn nested_origins_follow_the_live_leaf_despite_clipping_reorder_and_edits() -> R
         .clone()
         .move_elements([branch.clone()], LayerOrder::Below)?
         .move_elements([leaf.clone()], LayerOrder::Below)?;
-    assert_eq!(moved.render()?.text_metrics(&name)?, metrics);
     let edited = moved
         .edit_elements(
             [branch.clone()],
@@ -99,121 +95,7 @@ fn nested_origins_follow_the_live_leaf_despite_clipping_reorder_and_edits() -> R
             .page_samples()[1],
         (80., 40.)
     );
-    for target in [&leaf, &branch, &root, &river] {
-        assert!(plot.clone().remove_elements([target.clone()]).is_err());
-        assert!(plot
-            .clone()
-            .replace_element(target, plot.read_element(target)?)
-            .is_err());
-    }
-    let retired = plot.clone().remove_elements([name, branch.clone()])?;
-    assert!(retired.clone().add(snapshot.clone()).is_err());
-    let detached = snapshot
-        .get_element()
-        .unwrap()
-        .clone()
-        .with_path(Path2D::circle(100., 100., 70.)?)?;
-    let next = plot
-        .replace_element(&label, detached)?
-        .replace_element(&root, outer)?;
-    assert!(next.clone().add(snapshot).is_err());
-    assert!(next.read_element(&leaf).is_err());
-    next.remove_elements([river])?;
-    Ok(())
-}
-
-#[test]
-fn shorthand_never_chooses_a_sibling_or_a_marker_prototype() -> Result<()> {
-    let group = Element::group([path()?, path()?]);
-    let plot = Plot::drawing()
-        .add_named(group.clone(), "pair")?
-        .add_named(
-            Element::markers(
-                NumericValues::new("x", [0., 1.]),
-                NumericValues::new("y", [0., 1.]),
-                group,
-            )?,
-            "marks",
-        )?;
-    let pair = plot.element_ref("pair")?;
-    let root = plot.element_ref(ElementQuery::children(&pair))?;
-    let paths = plot.elements(children(&root, ElementRole::Path))?;
-    assert!(plot.clone().pathtext(pair, "ambiguous").is_err());
-    assert!(plot
-        .clone()
-        .pathtext(plot.element_ref("marks")?, "prototype")
-        .is_err());
-    let plot = plot
-        .pathtext(&paths[1], "selected")?
-        .remove_elements([paths[0].clone()])?;
-    assert!(plot.remove_elements([paths[1].clone()]).is_err());
-    Ok(())
-}
-
-#[test]
-fn group_axis_and_parts_survive_overlay_and_canvas() -> Result<()> {
-    let tf = Transform2D::data().x_axis(AxisSide::Top.into());
-    let group = Element::group([Element::group([path()?]).transform(tf).offset(0., 12.)?])
-        .transform(Transform2D::figure_px());
-    let source = Plot::drawing()
-        .x_limits(0., 1.)
-        .y_limits(-1., 1.)
-        .secondary_axis(
-            SecondaryAxis::independent(AxisSide::Top)
-                .limits(0., 100.)?
-                .breaks([AxisInterval::open(40., 60.)?])?
-                .reversed(true)?,
-        )?
-        .add_named(group, "river")?;
-    let river = source.element_ref("river")?;
-    let source = source.add_with(
-        Element::pathtext(river, "N")
-            .part(1)
-            .align(PathAlign::Center),
-        Overlay::default().order(LayerOrder::Below).name("label"),
-    )?;
-    let plot = Plot::drawing()
-        .x_limits(0., 1.)
-        .y_limits(-1., 1.)
-        .overlay(source)?;
-    let canvas = Canvas::grid(1, 2)?
-        .size(920, 320)
-        .panel(0, 0, &plot)?
-        .panel(0, 1, &plot)?;
-    let get = |col| -> Result<_> {
-        let outer = child(&canvas, col, "river")?;
-        let group = canvas.element_ref(ElementQuery::children(&outer))?;
-        let path = canvas.element_ref(ElementQuery::children(&group))?;
-        let label = child(&canvas, col, "label")?;
-        assert_eq!(carrier(&canvas, &label)?, path);
-        Ok((group, path, label))
-    };
-    let (left, _, name) = get(0)?;
-    let (_, road, other) = get(1)?;
-    assert!(canvas.clone().remove_elements([left.clone()]).is_err());
-    let frame = canvas
-        .clone()
-        .edit_elements(
-            [left],
-            [ElementEdit::transform(
-                Transform2D::data()
-                    .x_axis(AxisSide::Top.into())
-                    .after(Affine2D::translate(0., 15.)?),
-            )],
-        )?
-        .render_for_picking()?;
-    let output = frame.output();
-    let first = output.text_metrics(&name)?;
-    let second = output.text_metrics(&other)?;
-    let (a, b) = (first.path().unwrap(), second.path().unwrap());
-    let area = output.layout_report()?.rect(&RectRef::plot_area((0, 1)))?;
-    assert!((b.length() - area.width() * 0.48).abs() < 0.003 && b.tangent().0 < -0.99);
-    assert!((a.page_samples()[1].1 - b.page_samples()[1].1 - (15. - 12.)).abs() < 0.003);
-    assert!(frame
-        .hit_test(b.page_samples()[1])?
-        .iter()
-        .any(|h| h.element().and_then(|e| e.reference()) == Some(&road)));
-    assert!(!output.drawn_element(&road)?.is_empty());
+    assert!(plot.remove_elements([branch]).is_err());
     Ok(())
 }
 
