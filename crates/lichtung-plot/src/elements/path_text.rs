@@ -532,7 +532,10 @@ impl PathText {
     /// nonlinear scales and nonuniform affine transforms. Ink overhanging
     /// an open end continues along its tangent. Terminal overflow clipping
     /// keeps the complete pen and cuts each fill to the line's travel
-    /// window before bending. External graphics and undefined or folded
+    /// window before bending. Vector FormulaBox graphics support solid
+    /// SVG fills and strokes, clips and opacity groups. For bitmaps,
+    /// gradients or other unsupported effects, use rigid placement.
+    /// A straight guide retains the original image. Undefined or folded
     /// normals are unsupported.
     /// For curved outlines use outlined SVG or PNG rather than selectable SVG.
     pub fn bend(mut self, bend: bool) -> Self {

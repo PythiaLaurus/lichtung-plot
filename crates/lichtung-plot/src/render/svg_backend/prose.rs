@@ -141,8 +141,19 @@ pub(super) fn rule<S: SvgSink>(
     let fill = SvgPaint::from(rule.paint).attributes("fill");
     let super::primitives::RuleGeometry::Rectangle { bounds, unit } = rule.geometry else {
         let path = rule.path(text);
+        let groups = rule.groups(text);
+        if let Some(groups) = groups {
+            for alpha in groups.open.iter().rev() {
+                let _ = writeln!(out, r#"<g opacity="{alpha}">"#);
+            }
+        }
         if !path.is_empty() {
             let _ = writeln!(out, r#"<path d="{}" {fill}/>"#, path.to_svg());
+        }
+        if let Some(groups) = groups {
+            for _ in 0..groups.close {
+                let _ = writeln!(out, "</g>");
+            }
         }
         return out.check();
     };

@@ -25,6 +25,8 @@ pub(crate) struct PathPlan {
     // its entire visual stream here and the mapped logical box alongside.
     pub(crate) fills: Vec<PathFill>,
     pub(crate) bent_logical: Option<kurbo::Rect>,
+    // Actual pre-cut pen ink when a prepared image had only a layout envelope.
+    pub(crate) bent_pen_ink: Option<super::TextInkBounds>,
     pub(crate) metrics: PathTextMetrics,
     pub(crate) runs: Vec<Vec<Piece>>,
     pub(crate) objects: Vec<usize>,
@@ -124,16 +126,37 @@ fn logical_spans(run: &ShapedTextRun, pieces: &mut [Piece], rtl: bool) {
     }
 }
 
-/// A finite, closed nonzero fill in top-down CSS px, relative to the
-/// canonical command pivot. Replay only translates the retained curves.
+/// Boundaries of isolated SVG opacity groups, attached only to the
+/// first and last paints they enclose. Inner groups finish first.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct OpacityGroups {
+    pub(crate) open: Vec<f32>,
+    pub(crate) close: usize,
+}
+
+/// A closed nonzero fill in top-down CSS px. At freeze time pen fills
+/// become relative to the canonical pivot. Replay only translates them.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PathFill {
     pub(crate) after_run: usize,
     pub(crate) paint: crate::Color,
+    pub(crate) groups: Option<Box<OpacityGroups>>,
     pub(crate) path: kurbo::BezPath,
     pub(crate) extensions: Option<kurbo::Rect>,
 }
 impl Eq for PathFill {}
+
+impl PathFill {
+    pub(crate) fn pen(path: kurbo::BezPath, paint: crate::Color) -> Self {
+        Self {
+            after_run: 0,
+            paint,
+            groups: None,
+            path,
+            extensions: None,
+        }
+    }
+}
 
 /// Complete visual pen, validated independently of available travel.
 #[derive(Default)]
@@ -242,6 +265,7 @@ impl PathUnits {
             metrics,
             fills: Vec::new(),
             bent_logical: None,
+            bent_pen_ink: None,
             runs: self.runs,
             objects: self.objects,
             rigid: true,

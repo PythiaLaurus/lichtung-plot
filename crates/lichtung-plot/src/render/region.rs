@@ -196,7 +196,43 @@ pub(crate) fn union_clipped_regions(
 
     let arrangement = build_arrangement(&comp_paths)?;
     let boundary_loops = extract_region_boundary(&arrangement, &fill_rules, &target_pairs)?;
-    reconstruct_verified_bez_path(&arrangement, &boundary_loops)
+    reconstruct_verified_bez_path(&arrangement, &boundary_loops, false)
+}
+
+/// Retain separate nonzero paints, but split them at the same exact
+/// intersections before a nonlinear map. Otherwise independent Hermite
+/// subdivisions can turn a shared edge into a sequence of narrow lenses.
+pub(crate) fn align_paints(paths: &mut [&mut BezPath]) -> Result<()> {
+    if paths.len() < 2 {
+        return Ok(());
+    }
+    let mut inputs = try_vec_with_capacity(paths.len())?;
+    for (i, path) in paths.iter().enumerate() {
+        operation::check()?;
+        let id = u32::try_from(i).map_err(|_| Error::Render("too many SVG paints".into()))?;
+        inputs.push((ComponentId(id), i, &**path));
+    }
+    let arr = build_arrangement(&inputs)?;
+    let mut touched = try_vec_fill(false, paths.len())?;
+    for vertex in &arr.vertices {
+        operation::check()?;
+        if vertex.outgoing_ccw.len() > 2 {
+            for id in &vertex.outgoing_ccw {
+                for edge in &arr.edges[id.edge().0 as usize].contributions {
+                    touched[edge.component.0 as usize] = true;
+                }
+            }
+        }
+    }
+    let rules = try_vec_fill(FillRule::NonZero, paths.len())?;
+    for (i, path) in paths.iter_mut().enumerate() {
+        if !touched[i] {
+            continue;
+        }
+        let loops = extract_region_boundary(&arr, &rules, &[(i, &[])])?;
+        **path = reconstruct_verified_bez_path(&arr, &loops, true)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

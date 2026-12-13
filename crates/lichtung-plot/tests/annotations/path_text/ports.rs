@@ -166,6 +166,70 @@ fn red_box() -> Result<TextRun> {
 }
 
 #[test]
+fn bent_formula_port_splits_the_stroke_and_ring_at_shared_vertices() -> Result<()> {
+    use lichtung_plot::output::PixelOptions;
+    let asset = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="24">
+      <defs><clipPath id="window"><rect x="2" width="23" height="24"/></clipPath>
+      <clipPath id="inner"><rect width="40" height="24"/></clipPath></defs>
+      <g opacity=".5" clip-path="url(#window)">
+       <g clip-path="url(#inner)">
+        <path fill="red" fill-rule="evenodd" d="M0 1H40V23H0Z M9 6H31V18H9Z"/>
+        <path stroke="blue" stroke-width="2" d="M20 1V23" fill="none"/>
+       </g>
+      </g></svg>"#,
+    )?;
+    let formula = FormulaBox::with_metrics(asset, 86., 37., 11., Rect::new(-3., -37., 80., 48.)?)?;
+    // Pen window 37..49 cuts through both paints. The SVG clip ends at 47.
+    let guide = Path2D::arc(
+        (150., 145.),
+        64.,
+        -90. - (6_f64 / 64.).to_degrees(),
+        ArcEnd::sweep((12_f64 / 64.).to_degrees()),
+        AngleUnit::Degree,
+    )?;
+    let item = Element::pathtext(guide, clipped(Text::runs(vec![TextRun::formula(formula)])))
+        .transform(Transform2D::figure_px())
+        .align(PathAlign::Center)
+        .bend(true);
+    let plot = Plot::drawing().size(300, 260).add_named(item, "symbol")?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let id = plot.element_ref("symbol")?;
+    let metrics = out.text_metrics(&id)?;
+    assert!((metrics.lines()[0].ink_bounds().unwrap().width() - 46.).abs() < 1e-7);
+    assert!(metrics.page_ink_bounds().unwrap().width() > metrics.visible_bounds().unwrap().width());
+    let outline = out.text_outline(&id)?;
+    // The two horizontal strips and the exposed bar have centroid y=-13.
+    assert!((outline.filled_area() - (10. * 20. + 2. * 24.) * (1. + 13. / 64.)).abs() < 1e-5);
+    let pixels = out.pixels_with_options(
+        PixelOptions::default()
+            .transparent(true)
+            .sizing(PngSizing::Width(1200)),
+    )?;
+    for (x, y, expected) in [
+        (36., -30., [0; 4]),
+        (38., -30., [0, 0, 255, 128]),
+        (38., -10., [0, 0, 255, 128]),
+        (43., -10., [0; 4]),
+        (43., -30., [255, 0, 0, 128]),
+        (48., -30., [0; 4]),
+    ] {
+        let (sin, cos) = ((x - 43.) / 64_f64).sin_cos();
+        let point = (150. + (64. - y) * sin, 145. - (64. - y) * cos);
+        assert_eq!(!frame.hit_test(point)?.is_empty(), expected[3] != 0);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "interior of the test canvas"
+        )]
+        let at = (4. * point.1) as usize * pixels.stride() + 4 * (4. * point.0) as usize;
+        assert_eq!(&pixels.as_bytes()[at..at + 4], &expected, "{x},{y}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_coincident_pass_between_open_turns_escapes_both_port_cuts() -> Result<()> {
     let path = Path2D::arc(
         (100., 100.),

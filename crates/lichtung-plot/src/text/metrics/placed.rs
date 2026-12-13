@@ -22,7 +22,7 @@ impl TextMetrics {
         scopes: &[&ScopeKind],
     ) -> Result<Self> {
         let text = &command.0;
-        let mut metrics = Self::from_content(&text.text)?;
+        let mut metrics = Self::from_lines(&text.text, &text.text.paths)?;
         let viewport = scene.viewport()?;
         let mut clip = Some(viewport);
         let mut rect_clip = Some(viewport);

@@ -502,6 +502,7 @@ fn reverse_curve_verbatim(seg: PathSeg) -> PathSeg {
 fn coalesce_boundary_loops(
     arr: &Arrangement,
     boundary_loops: &[Vec<HalfEdgeId>],
+    keep_contacts: bool,
 ) -> Result<Vec<Vec<SelectedRun>>> {
     let mut b_out_deg = try_vec_fill(0usize, arr.vertices.len())?;
     let mut b_in_deg = try_vec_fill(0usize, arr.vertices.len())?;
@@ -514,8 +515,12 @@ fn coalesce_boundary_loops(
             b_in_deg[he.dest.0 as usize] += 1;
         }
     }
-    let can_coalesce_at =
-        |vid: VertexId| b_out_deg[vid.0 as usize] == 1 && b_in_deg[vid.0 as usize] == 1;
+    let can_coalesce_at = |vid: VertexId| {
+        let i = vid.0 as usize;
+        b_out_deg[i] == 1
+            && b_in_deg[i] == 1
+            && (!keep_contacts || arr.vertices[i].outgoing_ccw.len() == 2)
+    };
 
     let mut loop_runs = try_vec_with_capacity(boundary_loops.len())?;
     for loop_hes in boundary_loops {
@@ -749,13 +754,14 @@ fn build_reconstructed_seg(
 pub(super) fn reconstruct_verified_bez_path(
     arr: &Arrangement,
     boundary_loops: &[Vec<HalfEdgeId>],
+    keep_contacts: bool,
 ) -> Result<BezPath> {
     operation::checkpoint()?;
     if boundary_loops.is_empty() {
         return Ok(BezPath::new());
     }
 
-    let loop_runs = coalesce_boundary_loops(arr, boundary_loops)?;
+    let loop_runs = coalesce_boundary_loops(arr, boundary_loops, keep_contacts)?;
     let mut exact_curves: BTreeMap<SegId, ExactCurve> = BTreeMap::new();
     let rounded_vertices = round_active_vertices(arr, &loop_runs, &mut exact_curves)?;
 

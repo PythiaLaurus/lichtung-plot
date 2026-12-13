@@ -4,7 +4,8 @@ use super::{
     storage, CanonicalBox, CanonicalCoordinate as Coord, CanonicalPoint, Color, Error, FinalStage,
 };
 use crate::layout::text::{
-    inline::boxes::Fragment, ResolvedTextStyle, ShapedTextRun, TextInkBounds, TextLinePlan,
+    inline::boxes::Fragment, path::PathFill, ResolvedTextStyle, ShapedTextRun, TextInkBounds,
+    TextLinePlan,
 };
 use kurbo::{Affine, BezPath, Point, Shape};
 
@@ -90,6 +91,17 @@ impl CanonicalRule {
         }
     }
 
+    pub(crate) fn groups<'a>(
+        &self,
+        text: &'a super::CanonicalTextPayload,
+    ) -> Option<&'a crate::layout::text::path::OpacityGroups> {
+        if let RuleGeometry::PathFill { line, index } = self.geometry {
+            text.text.paths[line].fills[index].groups.as_deref()
+        } else {
+            None
+        }
+    }
+
     /// Actual page-space fill, also for consumers of native text outlines.
     pub(crate) fn path(&self, text: &super::CanonicalTextPayload) -> BezPath {
         match self.geometry {
@@ -134,7 +146,30 @@ fn overflow() -> Error {
     Error::Render("planned text absolute placement overflowed".into())
 }
 
+fn push_pen(fills: &mut Vec<PathFill>, path: &BezPath, paint: Color) -> crate::Result<()> {
+    let ink = crate::render::ink::geometry::close_for_fill(path);
+    if !ink.is_empty() {
+        fills
+            .try_reserve(1)
+            .map_err(|_| Error::Render("pen fill allocation failed".into()))?;
+        fills.push(PathFill::pen(ink, paint));
+    }
+    Ok(())
+}
+
 impl CanonicalTextLine {
+    /// Path placement may split one prose run into many visual clusters.
+    /// Count the original logical fragment only once in image diagnostics.
+    pub(crate) fn image_fragment(&self, line: &TextLinePlan, ordinal: usize) -> usize {
+        let key = self.images[self.image_order[ordinal]].reading;
+        self.runs
+            .iter()
+            .filter(|run| run.first == 0 && run.reading_key(line) < key)
+            .count()
+            + ordinal
+            + 1
+    }
+
     pub(super) fn new(
         line: &TextLinePlan,
         style: &ResolvedTextStyle,
@@ -155,13 +190,13 @@ impl CanonicalTextLine {
     /// Walk the selected pen once in visual paint order, before placement.
     /// Use the same quantized glyph origins, sizes and rule rectangles as
     /// an ordinary line. The caller retains the resulting fills, not fonts.
-    pub(crate) fn visit_pen_fills(
+    pub(crate) fn pen_fills(
+        index: usize,
         line: &TextLinePlan,
         style: &ResolvedTextStyle,
         path: &crate::layout::text::path::PathPlan,
         fonts: &crate::font::canonical::PreparedFontEnvironment,
-        mut visit: impl FnMut(&BezPath, Color) -> crate::Result<()>,
-    ) -> crate::Result<()> {
+    ) -> crate::Result<Vec<PathFill>> {
         let zero = Coord::from_quanta(0);
         let pen = Self::at(
             line,
@@ -170,8 +205,15 @@ impl CanonicalTextLine {
             CanonicalPoint { x: zero, y: zero },
             None,
         )?;
+        let mut images = crate::text::outline::formula::pen_images(line, index, &pen)?;
+        let mut images = pen.images.iter().zip(&mut images).peekable();
+        let mut fills = Vec::new();
         let mut rules = pen.rules.iter().peekable();
         for i in 0..=pen.runs.len() {
+            while let Some((_, parts)) = images.next_if(|(image, _)| image.before_run == i) {
+                crate::data::source::reserve_source(&mut fills, parts.len())?;
+                fills.append(parts);
+            }
             while let Some(rule) = rules.next_if(|r| r.before_run == i) {
                 let ink = match rule.geometry {
                     RuleGeometry::Rectangle { bounds, .. } => &kurbo::Rect::from_origin_size(
@@ -181,7 +223,7 @@ impl CanonicalTextLine {
                     .to_path(0.),
                     RuleGeometry::PathFill { index, .. } => &path.fills[index].path,
                 };
-                visit(ink, rule.paint)?;
+                push_pen(&mut fills, ink, rule.paint)?;
             }
             let Some(geometry) = pen.runs.get(i) else {
                 break;
@@ -198,11 +240,11 @@ impl CanonicalTextLine {
                     let pos = origin.value();
                     let tf = Affine::translate((pos.x, pos.y))
                         * Affine::scale_non_uniform(scale, -scale);
-                    visit(&(tf * design.path), paint)?;
+                    push_pen(&mut fills, &(tf * design.path), paint)?;
                 }
             }
         }
-        Ok(())
+        Ok(fills)
     }
 
     fn at(

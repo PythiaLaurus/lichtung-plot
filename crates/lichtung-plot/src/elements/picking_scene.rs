@@ -2076,10 +2076,25 @@ impl PickSceneBuilder {
                 }
                 while let Some(rule) = rules.next_if(|r| r.before_run == index) {
                     crate::operation::check()?;
+                    let groups = rule.groups(payload);
+                    if let Some(groups) = groups {
+                        for &alpha in groups.open.iter().rev() {
+                            self.begin_composite_group(
+                                f64::from(alpha),
+                                BlendMode::Normal,
+                                Isolation::Auto,
+                            )?;
+                        }
+                    }
                     self.text_unit(payload.unit_clip(rule.unit()), |scene| {
                         scene.text_fill(rule.path(payload), rule.paint.get_alpha());
                         Ok(())
                     })?;
+                    if let Some(groups) = groups {
+                        for _ in 0..groups.close {
+                            self.end_composite_group()?;
+                        }
+                    }
                 }
                 let Some(geom_run) = geometry.runs.get(index) else {
                     break;
