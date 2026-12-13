@@ -39,7 +39,7 @@ use crate::elements::path::{AngleUnit, ArcEnd, CurveShape, Geometry2D, Path2D, P
 use crate::elements::scene::{
     AuthoredLayer, Element, ElementKind, ImageOrigin, ImageSampling, InterpolationStage, PixelData,
 };
-use crate::elements::{LayerKey, LayerSlot, SignificanceMarkStyle};
+use crate::elements::{ops, ElementQuery, ElementRef, LayerKey, LayerSlot, SignificanceMarkStyle};
 use crate::layout::{Anchor, FacetCell, PanelPath};
 use crate::numeric::format::NumericFormat;
 use crate::recipe::capture::{portable_key, Capture};
@@ -585,7 +585,7 @@ pub(crate) fn encode_paint(paint: &Paint) -> Result<Value> {
             }
             match &tile.source {
                 crate::style::TileSource::Element(el) => {
-                    t.insert("element", capture_element(el, None, "tile.element")?);
+                    t.insert("element", capture_element(el, None, None, "tile.element")?);
                 }
                 crate::style::TileSource::Image(asset) => {
                     let Some(path) = asset.source_path() else {
@@ -1849,7 +1849,12 @@ impl PendingElement {
     }
 }
 
-fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) -> Result<Value> {
+fn capture_element(
+    el: &Element,
+    plot: Option<&PlotDescription>,
+    mut capture: Option<&mut Capture>,
+    path: &str,
+) -> Result<Value> {
     let mut t = InlineTable::new();
     match &el.kind {
         ElementKind::Point { x, y } => {
@@ -1983,7 +1988,8 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
                 t.insert("kind", path_text::KIND.into());
                 t.insert(
                     "guide",
-                    path_text::encode(guide).map_err(|e| e.with_prefix(path))?,
+                    path_text::encode(guide, plot)
+                        .map_err(|e| e.with_prefix(&format!("{path}.guide")))?,
                 );
             } else {
                 t.insert("kind", "text".into());
@@ -1997,6 +2003,7 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
             for (i, ch) in children.iter().enumerate() {
                 arr.push(capture_element(
                     ch,
+                    plot,
                     capture.as_deref_mut(),
                     &format!("{path}.children[{i}]"),
                 )?);
@@ -2039,7 +2046,7 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
             }
             t.insert(
                 "symbol",
-                capture_element(symbol, Some(cap), &format!("{path}.symbol"))?,
+                capture_element(symbol, None, Some(cap), &format!("{path}.symbol"))?,
             );
         }
         ElementKind::Custom { .. } => {
@@ -2503,7 +2510,7 @@ fn decode_static_element(item: &Item) -> Result<Element> {
         "tile.element",
         None,
         &mut unused,
-        ElementOwner::Tile,
+        &mut ElementOwner::Tile,
     )?)
 }
 
@@ -2558,9 +2565,12 @@ fn unwrap_static_element(pending: PendingElement) -> Result<Element> {
 
 // Groups inherit their owner. Marker prototypes can have their own inputs
 // but cannot use the enclosing layer's columns as a path.
-#[derive(Clone, Copy)]
-enum ElementOwner {
-    Layer { has_xy: bool, grouped: bool },
+enum ElementOwner<'a> {
+    Layer {
+        has_xy: bool,
+        grouped: bool,
+        links: &'a mut path_text::Links,
+    },
     Marker,
     Tile,
 }
@@ -2570,7 +2580,7 @@ fn read_element(
     path: &str,
     fallback: Option<&str>,
     requirements: &mut Inputs,
-    owner: ElementOwner,
+    owner: &mut ElementOwner<'_>,
 ) -> Result<PendingElement> {
     let mut paths = paths::ElementPaths::default();
     let element = read_element_template(item, path, fallback, requirements, owner, &mut paths)?;
@@ -2586,7 +2596,7 @@ fn read_element_template(
     path: &str,
     fallback: Option<&str>,
     requirements: &mut Inputs,
-    owner: ElementOwner,
+    owner: &mut ElementOwner<'_>,
     pending: &mut paths::ElementPaths,
 ) -> Result<PendingElement> {
     let allow_data_bindings = !matches!(owner, ElementOwner::Tile);
@@ -2893,17 +2903,24 @@ fn read_element_template(
             if kind_str == "text" {
                 Element::text(text)
             } else {
-                let label = path_text::read(t, text, path, requirements)
-                    .map_err(|e| e.with_prefix(path))?
+                let links = match owner {
+                    ElementOwner::Layer { links, .. } => Some(&mut **links),
+                    _ => None,
+                };
+                let label = path_text::read(t, text, path, links, requirements)
+                    .map_err(|e| e.with_prefix(&format!("{path}.guide")))?
                     .stage(&mut pending.geometry)
                     .unwrap_or_else(Element::point);
                 if label.kind.layer_xy_guide() {
-                    let ElementOwner::Layer { has_xy, grouped } = owner else {
+                    let ElementOwner::Layer {
+                        has_xy, grouped, ..
+                    } = owner
+                    else {
                         return Err(invalid(format!(
                             "{path}: LayerXY pathtext cannot be stamped as a marker prototype"
                         )));
                     };
-                    crate::elements::ops::path_text::validate_layer_xy(has_xy, grouped)
+                    crate::elements::ops::path_text::validate_layer_xy(*has_xy, *grouped)
                         .map_err(|e| e.with_prefix(path))?;
                 }
                 label
@@ -2950,7 +2967,7 @@ fn read_element_template(
                 &format!("{path}.symbol"),
                 marker_fallback.as_deref().or(fallback),
                 requirements,
-                ElementOwner::Marker,
+                &mut ElementOwner::Marker,
             )?;
             pending_markers = Some((x, y, sr, Box::new(sym)));
             Element::point()
@@ -3876,14 +3893,20 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                 vec![("text", Text::recipe_content_schema(ctx))],
                 &["text"],
             ),
-            variant(
-                path_text::KIND,
-                vec![
-                    ("text", Text::recipe_content_schema(ctx)),
-                    ("guide", path_text::schema(ctx)),
-                    ("range_effect", grammar::literal("exclude")),
-                ],
-                &["text", "guide"],
+            grammar::with(
+                variant(
+                    path_text::KIND,
+                    vec![
+                        ("text", Text::recipe_content_schema(ctx)),
+                        ("guide", path_text::schema(ctx)),
+                        ("range_effect", grammar::literal("exclude")),
+                    ],
+                    &["text", "guide"],
+                ),
+                serde_json::json!({
+                    "if":{"properties":{"guide":grammar::required(&["element"])}},
+                    "then":grammar::forbidden(path_text::FRAME_FIELDS)
+                }),
             ),
             variant(
                 "group",
@@ -4436,6 +4459,7 @@ impl PendingAddedLayer {
 }
 
 fn encode_added_layer(
+    plot: &PlotDescription,
     entry: &AddedLayerEntry,
     idx: usize,
     capture: &mut Capture,
@@ -4531,6 +4555,7 @@ fn encode_added_layer(
             for (el_idx, e) in l.elements.iter().enumerate() {
                 els.push(capture_element(
                     e,
+                    Some(plot),
                     Some(cap),
                     &format!("{path}.elements[{el_idx}]"),
                 )?);
@@ -4713,6 +4738,7 @@ fn encode_added_layer(
 }
 
 fn decode_added_layer(
+    links: &mut path_text::Links,
     item: &Item,
     path: &str,
     fallback: Option<&str>,
@@ -4908,7 +4934,8 @@ fn decode_added_layer(
             &format!("{path}.elements[{el_idx}]"),
             layer_fallback.as_deref(),
             requirements,
-            ElementOwner::Layer {
+            &mut ElementOwner::Layer {
+                links,
                 has_xy: x.is_some() && y.is_some(),
                 grouped: group.is_some() || hue.is_some(),
             },
@@ -5049,7 +5076,13 @@ fn decode_added_layer(
 }
 
 fn validate_rebuilt_added_layers(desc: &PlotDescription) -> Result<()> {
-    let mut seen_slots = std::collections::HashSet::new();
+    let mut seen_slots: std::collections::HashSet<_> = desc
+        .payload
+        .point_layer_slots
+        .iter()
+        .chain(&desc.payload.bar_point_layer_slots)
+        .copied()
+        .collect();
     let mut seen_names = std::collections::HashSet::new();
     for (idx, entry) in desc.added_layers_spec().iter().enumerate() {
         let ctx = format!("added_layers[{idx}]");
@@ -6024,38 +6057,7 @@ impl OverrideRows {
         {
             return Ok(());
         }
-        let mut sel = InlineTable::new();
-        let layer = match &selector.layer {
-            LayerAddress::Primary => Value::from("primary"),
-            LayerAddress::AddedSlot(slot) => slot.encode(),
-            LayerAddress::AddedName(name) => {
-                let mut named = InlineTable::new();
-                named.insert("name", name.encode());
-                named.into()
-            }
-        };
-        sel.insert("layer", layer);
-        if let Some(role) = selector.role {
-            sel.insert("role", role.as_str().into());
-        }
-        if let Some(side) = selector.side {
-            sel.insert("side", side.as_str().into());
-        }
-        if !selector.element_path.is_empty() {
-            sel.insert("element_path", selector.element_path.encode());
-        }
-        if let Some(panel) = &selector.panel {
-            sel.insert("panel", panel.encode());
-        }
-        if let Some(selection) = &selector.selection {
-            let (key, value) = match selection {
-                ElementSelection::RowId(id) => ("row_id", id.encode()),
-                ElementSelection::RowSlot(slot) => ("row_slot", slot.encode()),
-                ElementSelection::Group(gk) => ("group", encode_group_key(gk)?),
-                ElementSelection::Member(mk) => ("member", encode_member_key(mk)?),
-            };
-            sel.insert(key, value);
-        }
+        let sel = selector.encode()?;
         let key = sel.to_string();
         let props = encode_local_record(rec, style_only)
             .map_err(|e| e.with_prefix(&format!("element_overrides[{key}].properties")))?;
@@ -6158,19 +6160,7 @@ fn read_overrides(
     Ok(out)
 }
 
-fn decode_override(
-    it: &Item,
-    style_only: bool,
-    owner: &str,
-    requirements: &mut Inputs,
-) -> Result<PortableOverrideEntry> {
-    let entry = table(it, &["selector", "properties"])?;
-    let sel_item = entry
-        .get("selector")
-        .ok_or_else(|| invalid("element_overrides entry missing 'selector'"))?;
-    let props_item = entry
-        .get("properties")
-        .ok_or_else(|| invalid("element_overrides entry missing 'properties'"))?;
+fn decode_selector(sel_item: &Item, require_nonempty_path: bool) -> Result<PortableSelector> {
     let st = table(
         sel_item,
         &[
@@ -6195,8 +6185,8 @@ fn decode_override(
         }
         Some(_) => {
             return Err(invalid(
-                    "element_overrides selector 'layer' must be 'primary', an integer slot, or { name = '...' }",
-                ));
+                "selector 'layer' must be 'primary', an integer slot, or { name = '...' }",
+            ));
         }
     };
     let role = st
@@ -6227,7 +6217,7 @@ fn decode_override(
         })
         .transpose()?
         .unwrap_or_default();
-    if style_only && st.contains_key("element_path") && element_path.is_empty() {
+    if require_nonempty_path && st.contains_key("element_path") && element_path.is_empty() {
         return Err(invalid("selector.element_path cannot be empty"));
     }
     let panel = st
@@ -6255,9 +6245,41 @@ fn decode_override(
     }
     if sel_count > 1 {
         return Err(invalid(
-                "element_overrides selector may specify at most one of row_id, row_slot, group, or member",
-            ));
+            "selector may specify at most one of row_id, row_slot, group, or member",
+        ));
     }
+    Ok(PortableSelector {
+        layer,
+        role,
+        side,
+        element_path,
+        panel,
+        selection,
+    })
+}
+
+fn decode_override(
+    it: &Item,
+    style_only: bool,
+    owner: &str,
+    requirements: &mut Inputs,
+) -> Result<PortableOverrideEntry> {
+    let entry = table(it, &["selector", "properties"])?;
+    let sel_item = entry
+        .get("selector")
+        .ok_or_else(|| invalid("element_overrides entry missing 'selector'"))?;
+    let props_item = entry
+        .get("properties")
+        .ok_or_else(|| invalid("element_overrides entry missing 'properties'"))?;
+    let selector = decode_selector(sel_item, style_only)?;
+    let PortableSelector {
+        layer,
+        role,
+        side,
+        element_path,
+        panel,
+        selection,
+    } = &selector;
     if style_only && (selection.is_some() || panel.is_some()) {
         return Err(invalid(
                 "style recipe element_overrides may not target row_id, row_slot, group, member, or panel occurrences",
@@ -6269,7 +6291,7 @@ fn decode_override(
             .map_err(|e| e.with_prefix("properties"))?;
     if text_appearance.is_some()
         && (!matches!(
-            (&layer, role),
+            (layer, *role),
             (LayerAddress::Primary, Some(ElementRole::DataLabel))
                 | (LayerAddress::AddedSlot(_), None)
         ) || side.is_some()
@@ -6283,14 +6305,7 @@ fn decode_override(
         paths,
         style_only,
         text_appearance,
-        selector: PortableSelector {
-            layer,
-            role,
-            side,
-            element_path,
-            panel,
-            selection,
-        },
+        selector,
         record,
         set_fields,
     })
@@ -6469,6 +6484,197 @@ impl OverrideTargetKind {
 }
 
 impl PortableSelector {
+    pub(super) fn encode(&self) -> Result<InlineTable> {
+        let mut sel = InlineTable::new();
+        let layer = match &self.layer {
+            LayerAddress::Primary => Value::from("primary"),
+            LayerAddress::AddedSlot(slot) => slot.encode(),
+            LayerAddress::AddedName(name) => {
+                let mut named = InlineTable::new();
+                named.insert("name", name.encode());
+                named.into()
+            }
+        };
+        sel.insert("layer", layer);
+        if let Some(role) = self.role {
+            sel.insert("role", role.as_str().into());
+        }
+        if let Some(side) = self.side {
+            sel.insert("side", side.as_str().into());
+        }
+        if !self.element_path.is_empty() {
+            sel.insert("element_path", self.element_path.encode());
+        }
+        if let Some(panel) = &self.panel {
+            sel.insert("panel", panel.encode());
+        }
+        if let Some(selection) = &self.selection {
+            let (key, value) = match selection {
+                ElementSelection::RowId(id) => ("row_id", id.encode()),
+                ElementSelection::RowSlot(slot) => ("row_slot", slot.encode()),
+                ElementSelection::Group(gk) => ("group", encode_group_key(gk)?),
+                ElementSelection::Member(mk) => ("member", encode_member_key(mk)?),
+            };
+            sel.insert(key, value);
+        }
+        Ok(sel)
+    }
+
+    pub(super) fn carrier(plot: &PlotDescription, reference: &ElementRef) -> Result<Self> {
+        // A complete Plot may already be installed in a Canvas. Check the
+        // actual placement and leaf, but only export its plot-local address.
+        let (target, _) = ops::resolve_ref(
+            plot,
+            reference.root_id(),
+            reference.placement_id(),
+            reference.declaring_panel(),
+            reference,
+        )?;
+        if reference.is_occurrence_restricted() {
+            return Err(invalid(
+                "a carrier must be a declaration, not a panel occurrence",
+            ));
+        }
+        let (element_path, masked) = match target {
+            ops::ResolvedTarget::AuthoredElement {
+                vec_index, path, ..
+            } => {
+                let layer = plot.added_layers_spec()[vec_index]
+                    .as_authored()
+                    .expect("resolved native layer");
+                (path, layer.overlay_row_mask.is_some())
+            }
+            ops::ResolvedTarget::ScientificChild { vec_index, .. } => {
+                let source = &plot.added_layers_spec()[vec_index]
+                    .as_scientific()
+                    .expect("resolved scientific layer")
+                    .source;
+                (Vec::new(), source.payload.overlay_row_mask.is_some())
+            }
+            ops::ResolvedTarget::PrimaryChild { .. } => {
+                (Vec::new(), plot.payload.overlay_row_mask.is_some())
+            }
+            _ => return Err(invalid("pathtext carrier must be a terminal leaf")),
+        };
+        if masked {
+            return Err(invalid(
+                "cannot replay a carrier filtered by a source_view row mask",
+            ));
+        }
+        Ok(Self {
+            layer: match reference.layer_slot() {
+                LayerSlot::Primary => LayerAddress::Primary,
+                LayerSlot::Added(s) => LayerAddress::AddedSlot(s),
+            },
+            role: Some(reference.role()),
+            side: None,
+            element_path,
+            panel: None,
+            selection: reference.selection().cloned(),
+        })
+    }
+
+    pub(super) fn read_carrier(item: &Item, repeat: bool) -> Result<Self> {
+        let selector = decode_selector(item, true)?;
+        if item.get("layer").is_none()
+            || matches!(selector.layer, LayerAddress::AddedName(_))
+            || selector.side.is_some()
+            || selector.panel.is_some()
+        {
+            return Err(invalid(
+                "carrier requires a plot-local layer slot, without a name, panel or side",
+            ));
+        }
+        if !matches!(
+            selector.role,
+            Some(ElementRole::Line | ElementRole::Path | ElementRole::Segment)
+        ) {
+            return Err(invalid("carrier role must be line, path or segment"));
+        }
+        let line = selector.role == Some(ElementRole::Line);
+        if (selector.element_path.is_empty() && !line)
+            || (!selector.element_path.is_empty() && selector.layer == LayerAddress::Primary)
+        {
+            return Err(invalid("native carriers require an added layer and element_path; scientific carriers require role=line alone"));
+        }
+        if repeat && (!line || selector.selection.is_some()) {
+            return Err(invalid("repeat_groups requires an unselected line"));
+        }
+        match (&selector.selection, line) {
+            (None, _)
+            | (Some(ElementSelection::Group(_)), true)
+            | (Some(ElementSelection::RowSlot(_) | ElementSelection::RowId(_)), false) => {
+                Ok(selector)
+            }
+            _ => Err(invalid(
+                "carrier selection must be a line group or a record row_id or row_slot",
+            )),
+        }
+    }
+
+    // Query the installed declarations to acquire the new owner, parent,
+    // and observation/group domain. A native path is never a child ordinal
+    // on a scientific layer, even when both leaves have the Line role.
+    fn query(&self, plot: &PlotDescription, slot: LayerSlot) -> Result<ElementRef> {
+        let root = PanelPath::root();
+        let panel = self.panel.as_ref().unwrap_or(&root);
+        let query = |q: ElementQuery| {
+            ops::query_elements(plot, &plot.identity, &plot.identity, &root, panel, &q)
+        };
+        let [mut leaf]: [_; 1] = query(slot.into())?
+            .try_into()
+            .map_err(|_| invalid(format!("missing or ambiguous layer {slot:?}")))?;
+        let authored = matches!(
+            ops::resolve_ref(plot, &plot.identity, &plot.identity, &root, &leaf)?.0,
+            ops::ResolvedTarget::AuthoredRoot { .. }
+        );
+        if authored {
+            for &i in &self.element_path {
+                leaf = query(ElementQuery::children(&leaf))?
+                    .into_iter()
+                    .nth(i)
+                    .ok_or_else(|| {
+                        invalid(format!(
+                            "missing element_path {:?} in {slot:?}",
+                            self.element_path
+                        ))
+                    })?;
+            }
+            if let Some(role) = self.role.filter(|r| *r != leaf.role()) {
+                return Err(invalid(format!(
+                    "expected {} at {slot:?} element_path {:?}, found {}",
+                    role.as_str(),
+                    self.element_path,
+                    leaf.role().as_str()
+                )));
+            }
+        } else {
+            if !self.element_path.is_empty() || self.role != Some(ElementRole::Line) {
+                return Err(invalid(format!("expected a native layer at {slot:?}")));
+            }
+            let [line]: [_; 1] = query(ElementQuery::children(&leaf).role(ElementRole::Line))?
+                .try_into()
+                .map_err(|_| invalid(format!("missing or ambiguous Line on {slot:?}")))?;
+            leaf = line;
+        }
+        Ok(match &self.selection {
+            None => leaf,
+            Some(ElementSelection::Group(key)) => leaf.group(key.clone()),
+            Some(ElementSelection::RowSlot(index)) => leaf.row_slot(*index),
+            Some(ElementSelection::RowId(id)) => leaf.row_id(*id),
+            Some(ElementSelection::Member(key)) => leaf.member(key.clone()),
+        })
+    }
+
+    pub(super) fn resolve_carrier(&self, plot: &PlotDescription) -> Result<ElementRef> {
+        let slot = match self.layer {
+            LayerAddress::Primary => LayerSlot::Primary,
+            LayerAddress::AddedSlot(s) => LayerSlot::Added(s),
+            LayerAddress::AddedName(_) => unreachable!("validated carrier slot"),
+        };
+        self.query(plot, slot)
+    }
+
     fn check_style_target(&self, plot: &PlotDescription) -> Result<()> {
         match &self.layer {
             LayerAddress::Primary => {
@@ -6606,7 +6812,7 @@ impl PortableOverrideEntry {
         let (
             target_kind,
             instance,
-            allowed_fields,
+            mut allowed_fields,
             row_count,
             source_rows,
             group_keys,
@@ -6947,7 +7153,35 @@ impl PortableOverrideEntry {
             }
         };
 
-        if let Some(selection) = &sel.selection {
+        // Scoped authored records can delegate to a different domain:
+        // repeated labels follow the carrier, and record batches can be inline.
+        let authored = match &target_kind {
+            TargetKind::AuthoredRoot { vec_idx } | TargetKind::AuthoredElement { vec_idx, .. } => {
+                Some(&staged_desc.added_layers_spec()[*vec_idx])
+            }
+            _ => None,
+        };
+        if let Some(owner) = authored
+            .filter(|e| is_scoped || e.as_authored().is_some_and(ops::path_text::has_reference))
+        {
+            if sel.role.is_some() || sel.side.is_some() {
+                return Err(invalid(
+                    "authored overrides use element_path, not a scientific role or side",
+                ));
+            }
+            let reference = sel.query(staged_desc, LayerSlot::Added(owner.slot))?;
+            let props = ops::element_properties(
+                staged_desc,
+                &staged_desc.identity,
+                &staged_desc.identity,
+                &PanelPath::root(),
+                &reference,
+            )?;
+            for &field in &entry.set_fields {
+                props.check(field)?;
+            }
+            allowed_fields = props.supported;
+        } else if let Some(selection) = &sel.selection {
             match selection {
                 ElementSelection::RowId(id) => {
                     let Some(sr) = source_rows.as_ref() else {
@@ -7743,7 +7977,7 @@ pub(crate) fn capture_plot_v04(
         for (idx, entry) in p.added_layers.iter().enumerate() {
             let layer_path = format!("{path}.added_layers[{idx}]");
             arr.push(
-                encode_added_layer(entry, idx, capture, &layer_path)
+                encode_added_layer(desc, entry, idx, capture, &layer_path)
                     .map_err(|e| e.with_prefix(&format!("added_layers[{idx}]")))?,
             );
         }
@@ -7986,6 +8220,7 @@ pub(crate) fn read_plot_v04(
         .get("line_width_label_format")
         .map(|it| NumericFormat::from_recipe_value(it).map(Arc::new))
         .transpose()?;
+    let mut links = path_text::Links::default();
     let added_layers = fields
         .get("added_layers")
         .map(|it| {
@@ -7993,7 +8228,7 @@ pub(crate) fn read_plot_v04(
                 .enumerate()
                 .map(|(idx, item)| {
                     let layer_path = format!("{path}.added_layers[{idx}]");
-                    decode_added_layer(item, &layer_path, root_fallback, requirements)
+                    decode_added_layer(&mut links, item, &layer_path, root_fallback, requirements)
                 })
                 .collect::<Result<Vec<_>>>()
         })
@@ -8136,7 +8371,11 @@ pub(crate) fn read_plot_v04(
             p.drawing_editable = drawing_editable;
             let mut max_slot = p.next_added_slot;
             for ae in built_added_layers {
-                max_slot = max_slot.max(ae.slot + 1);
+                max_slot = max_slot.max(
+                    ae.slot
+                        .checked_add(1)
+                        .ok_or_else(|| invalid("added layer slot overflow"))?,
+                );
                 if !p.layer_draw_order.contains(&LayerSlot::Added(ae.slot)) {
                     p.layer_draw_order.push(LayerSlot::Added(ae.slot));
                 }
@@ -8218,6 +8457,7 @@ pub(crate) fn read_plot_v04(
         }
         desc.payload_mut().local_axis_overrides = local_axis_overrides;
         validate_rebuilt_added_layers(desc)?;
+        path_text::install(desc, links)?;
         crate::scales::resolve::refresh_plot_scale_groups(desc)?;
         for entry in &mut overrides {
             std::mem::take(&mut entry.paths).apply(

@@ -1,0 +1,414 @@
+//! Freeze the selected visual pen on the measured offset guide.
+//! All positions below are top-down CSS pixels relative to the command pivot.
+mod bezier;
+
+use super::{left, Curve, LineSource, Mileage, Station, ACCURACY};
+use crate::font::canonical::PreparedFontEnvironment;
+use crate::layout::text::path::{PathFill, PathPlan};
+use crate::render::primitives::CanonicalTextLine;
+use crate::{Error, Result};
+use bezier::Bezier;
+use kurbo::{BezPath, CubicBez, ParamCurve, PathSeg, Point, Rect, Shape, Vec2};
+
+fn unsupported(reason: &str) -> Error {
+    Error::Render(format!("pathtext bend=true: {reason}").into())
+}
+
+impl Station<'_> {
+    // A genuinely straight pen already has the exact affine map. Keep
+    // ordinary placement rounding and selectable replay in that case.
+    pub(in super::super) fn bend(
+        &self,
+        path: &mut PathPlan,
+        plan: &crate::layout::ResolvedTextPlan,
+        index: usize,
+        fonts: &PreparedFontEnvironment,
+        reverse: bool,
+        pivot: Vec2,
+    ) -> Result<bool> {
+        let line = &plan.lines[index];
+        if self.ports.is_some() {
+            return Err(unsupported("terminal overflow Clip is unsupported"));
+        }
+        if line.objects.iter().any(|o| !o.images.is_empty()) {
+            return Err(unsupported(
+                "external FormulaBox graphics have no bendable outline",
+            ));
+        }
+        for edge in &self.part.edges {
+            crate::operation::check()?;
+            if matches!(
+                edge.curve,
+                Curve::Line(_, _, LineSource::Projected) | Curve::Projected(_)
+            ) {
+                return Err(unsupported(
+                    "requires native affine lines, Béziers or circle-preserving arcs",
+                ));
+            }
+        }
+        if self.part.straight()? {
+            return Ok(false);
+        }
+
+        #[expect(clippy::cast_precision_loss, reason = "selected line in CSS quanta")]
+        let px = |v: i64| v as f64 / 1024.;
+        let logical = Rect::new(
+            0.,
+            -px(plan.first_baseline_quanta.unwrap_or(0)),
+            px(line.logical_advance_quanta),
+            px(plan.height_quanta - plan.last_baseline_quanta.unwrap_or(0)),
+        );
+        let support = line.ink_quanta.map_or(logical, |b| logical.union(b.rect()));
+        if support.width() == 0. {
+            // A mandatory blank line only has its anchor frame.
+            return Ok(false);
+        }
+        let map = Bend::new(self, reverse, pivot, support)?;
+        path.rigid = false;
+        for unit in &mut path.metrics.units {
+            let endpoint = |x| -> Result<_> {
+                let p = map.at(x).point(Point::new(x, 0.))?.0;
+                Ok((p.x, p.y))
+            };
+            unit.bent_endpoints = Some([endpoint(unit.pen.0)?, endpoint(unit.pen.1)?]);
+        }
+        // Feed the ordinary path paint walk coalesced prose rules in pen
+        // space. It interleaves them with glyphs and math rules exactly once.
+        path.fills = super::decoration::pen_rules(line)?;
+        let mut fills = Vec::new();
+        CanonicalTextLine::visit_pen_fills(line, &plan.style, path, fonts, |ink, paint| {
+            let ink = crate::render::ink::geometry::close_for_fill(ink);
+            if !ink.is_empty() {
+                fills
+                    .try_reserve(1)
+                    .map_err(|_| unsupported("fill allocation failed"))?;
+                fills.push(PathFill {
+                    after_run: 0,
+                    paint,
+                    extensions: None,
+                    path: map.warp(&ink, true)?,
+                });
+            }
+            Ok(())
+        })?;
+        path.fills = fills;
+        path.bent_logical = Some(map.warp(&logical.to_path(0.), false)?.bounding_box());
+        Ok(true)
+    }
+}
+
+struct Bend(Vec<Span>);
+
+#[derive(Clone, Copy)]
+struct Span {
+    start: f64,
+    origin: Point,
+    tangent: Vec2,
+    // Signed curvature of Q in reading order, not of the source P.
+    curvature: Curvature,
+}
+
+#[derive(Clone, Copy)]
+enum Curvature {
+    Constant(f64),
+    Bezier(Bezier),
+}
+
+impl Bend {
+    fn new(station: &Station<'_>, reverse: bool, pivot: Vec2, support: Rect) -> Result<Self> {
+        let part = station.part;
+        let back = reverse ^ station.flipped;
+        let sign = if back { -1. } else { 1. };
+        let pen = if station.flipped {
+            station.pen.1
+        } else {
+            station.pen.0
+        };
+        let zero = part.source_position(pen, reverse);
+
+        let mut spans = Vec::new();
+        // Include overhang across either side of the original MoveTo.
+        let laps = if part.closed { -1..=2 } else { 0..=0 };
+        if part.closed && (support.x0 < -part.length || support.x1 > 2. * part.length) {
+            return Err(unsupported("ink extends beyond the neighbouring turns"));
+        }
+        let mut previous = None;
+        for lap in laps {
+            let shift = sign * f64::from(lap) * part.length;
+            let origin = zero.shift(-shift);
+            let x = |s| sign * Mileage::from(s).difference(origin);
+            let (lo, hi) = if back {
+                (origin.shift(-support.x1), origin.shift(-support.x0))
+            } else {
+                (origin.shift(support.x0), origin.shift(support.x1))
+            };
+            for i in 0..part.edges.len() {
+                crate::operation::check()?;
+                let edge = &part.edges[if back { part.edges.len() - 1 - i } else { i }];
+                // Take only the incident side at a terminal knot. Compare
+                // the full station before rounding to pen coordinates.
+                if Mileage::from(edge.end) <= lo || Mileage::from(edge.start) >= hi {
+                    continue;
+                }
+                let (start, end) = if back {
+                    (x(edge.end), x(edge.start))
+                } else {
+                    (x(edge.start), x(edge.end))
+                };
+                if let Some(before) = previous {
+                    let (a, b): (&Curve, &Curve) = if back {
+                        (&edge.curve, before)
+                    } else {
+                        (before, &edge.curve)
+                    };
+                    if !a.smooth_join(b, 32. * f64::EPSILON)? {
+                        return Err(unsupported(&format!(
+                            "no unique normal at a corner crossed at pen x={start}"
+                        )));
+                    }
+                }
+                previous = Some(&edge.curve);
+                let (p, t) = edge.curve.sample(if back { 1. } else { 0. })?;
+                let (origin, tangent) = part.frame(p, t, back)?;
+                let curvature = match edge.curve {
+                    Curve::Circle { radial, sweep, .. } => Curvature::Constant(
+                        sign * sweep.signum() / (radial.hypot() + part.offset * sweep.signum()),
+                    ),
+                    Curve::Bezier { cubic, .. } => Curvature::Bezier(Bezier {
+                        cubic,
+                        length: edge.end - edge.start,
+                        offset: part.offset,
+                        sign,
+                        pivot,
+                    }),
+                    Curve::Line(..) => Curvature::Constant(0.),
+                    Curve::Projected(_) => unreachable!("checked native bend guide"),
+                };
+                let span = Span {
+                    start,
+                    origin: origin - pivot,
+                    tangent,
+                    curvature,
+                };
+                spans
+                    .try_reserve(3)
+                    .map_err(|_| unsupported("span allocation failed"))?;
+                if !part.closed && i == 0 && support.x0 < start {
+                    spans.push(Span {
+                        start: support.x0,
+                        origin: span.origin + tangent * (support.x0 - start),
+                        curvature: Curvature::Constant(0.),
+                        tangent,
+                    });
+                }
+                spans.push(span);
+                if !part.closed && i + 1 == part.edges.len() && support.x1 > end {
+                    let (origin, tangent, _) = span.point(Point::new(end, 0.))?;
+                    spans.push(Span {
+                        start: end,
+                        origin,
+                        tangent,
+                        curvature: Curvature::Constant(0.),
+                    });
+                }
+            }
+        }
+        if spans.is_empty() {
+            return Err(unsupported("unresolved travel interval"));
+        }
+        Ok(Self(spans))
+    }
+
+    fn at(&self, x: f64) -> &Span {
+        &self.0[self.0.partition_point(|s| s.start <= x).saturating_sub(1)]
+    }
+
+    fn warp(&self, path: &BezPath, ink: bool) -> Result<BezPath> {
+        let mut out = BezPath::new();
+        for contour in path.subpaths() {
+            let mut first = true;
+            // Include the closing edge: a horizontal closing chord in
+            // pen space generally maps to an arc, not a straight chord.
+            for seg in kurbo::segments(contour.iter().copied()) {
+                crate::operation::check()?;
+                if first {
+                    out.move_to(self.at(seg.start().x).point(seg.start())?.0);
+                    first = false;
+                }
+                self.append(seg, ink, &mut out)?;
+            }
+            if !first {
+                out.close_path();
+            }
+        }
+        if !out.is_finite() {
+            return Err(unsupported("non-finite bent geometry"));
+        }
+        Ok(out)
+    }
+
+    fn append(&self, seg: PathSeg, ink: bool, out: &mut BezPath) -> Result<()> {
+        let bounds = seg.bounding_box();
+        let mut cuts = Vec::new();
+        let first = self.0.partition_point(|s| s.start <= bounds.x0);
+        for span in self.0[first..].iter().take_while(|s| s.start < bounds.x1) {
+            crate::operation::check()?;
+            let x = span.start;
+            cuts.try_reserve(3)
+                .map_err(|_| unsupported("segment cut allocation failed"))?;
+            match seg {
+                PathSeg::Line(l) => cuts.push((x - l.p0.x) / (l.p1.x - l.p0.x)),
+                PathSeg::Quad(q) => cuts.extend(kurbo::common::solve_quadratic(
+                    q.p0.x - x,
+                    2. * (q.p1.x - q.p0.x),
+                    q.p0.x - 2. * q.p1.x + q.p2.x,
+                )),
+                PathSeg::Cubic(c) => {
+                    let [a, b, d] = [c.p1.x - c.p0.x, c.p2.x - c.p1.x, c.p3.x - c.p2.x];
+                    cuts.extend(kurbo::common::solve_cubic(
+                        c.p0.x - x,
+                        3. * a,
+                        3. * (b - a),
+                        d - 2. * b + a,
+                    ));
+                }
+            }
+        }
+        cuts.sort_unstable_by(f64::total_cmp);
+        let mut a = 0.;
+        for b in cuts.into_iter().filter(|&t| t > 0. && t < 1.).chain([1.]) {
+            if b <= a {
+                continue;
+            }
+            let piece = seg.subsegment(a..b);
+            let span = self.at(piece.eval(0.5).x);
+            span.append(piece, ink, out, a..b, None)?;
+            a = b;
+        }
+        Ok(())
+    }
+}
+
+impl Span {
+    fn point(&self, p: Point) -> Result<(Point, Vec2, f64)> {
+        let u = p.x - self.start;
+        let k = match self.curvature {
+            Curvature::Constant(k) => k,
+            Curvature::Bezier(curve) => return curve.point(u, p.y),
+        };
+        let t = self.tangent;
+        if k == 0. {
+            return Ok((self.origin + t * u - left(t) * p.y, t, k));
+        }
+        let angle = u * k;
+        let (s, c) = angle.sin_cos();
+        let tangent = t * c - left(t) * s;
+        // 1 - cos(angle) would lose the sag of a shallow arc.
+        let q = self.origin + (t * s - left(t) * (2. * (angle * 0.5).sin().powi(2))) / k;
+        Ok((q - left(tangent) * p.y, tangent, k))
+    }
+
+    fn append(
+        &self,
+        seg: PathSeg,
+        ink: bool,
+        out: &mut BezPath,
+        interval: std::ops::Range<f64>,
+        parent: Option<[f64; 4]>,
+    ) -> Result<()> {
+        crate::operation::check()?;
+        let bounds = match self.curvature {
+            Curvature::Constant(0.) => {
+                let map = |p: Point| {
+                    self.origin + self.tangent * (p.x - self.start) - left(self.tangent) * p.y
+                };
+                match seg {
+                    PathSeg::Line(l) => out.line_to(map(l.p1)),
+                    PathSeg::Quad(q) => out.quad_to(map(q.p1), map(q.p2)),
+                    PathSeg::Cubic(c) => out.curve_to(map(c.p1), map(c.p2), map(c.p3)),
+                }
+                return Ok(());
+            }
+            Curvature::Constant(k) => {
+                let rect = seg.bounding_box();
+                if ink && (k * rect.y0).max(k * rect.y1) >= 1_f64.next_down() {
+                    return Err(unsupported(
+                        "ink reaches the centre of curvature; the normal map folds",
+                    ));
+                }
+                Some([k.abs(), 0., 0., 0.])
+            }
+            // A parent's regularity and derivative bounds also hold on
+            // both halves. Re-invert only if a tighter bound can help.
+            Curvature::Bezier(curve) => match parent {
+                Some(k) if fourth_bound(seg.to_cubic(), k) <= 384. * ACCURACY => parent,
+                _ => curve.bounds(self.start, seg, ink)?,
+            },
+        };
+        let c = match seg {
+            PathSeg::Line(l) => CubicBez::new(
+                l.p0,
+                l.p0.lerp(l.p1, 1. / 3.),
+                l.p0.lerp(l.p1, 2. / 3.),
+                l.p1,
+            ),
+            _ => seg.to_cubic(),
+        };
+        if bounds.is_some_and(|k| fourth_bound(c, k) <= 384. * ACCURACY) {
+            // dF = (1 - k y) T dx + N dy. Controls use one third of
+            // the true derivative at each end, including glyph slope.
+            let end = |p: Point, v: Vec2| -> Result<_> {
+                let (q, t, k) = self.point(p)?;
+                Ok((q, q + t * ((1. - k * p.y) * v.x) - left(t) * v.y))
+            };
+            let (_, a) = end(c.p0, c.p1 - c.p0)?;
+            let (q, b) = end(c.p3, c.p2 - c.p3)?;
+            out.curve_to(a, b, q);
+            return Ok(());
+        }
+        // Require a distinguishable midpoint in either traversal of the
+        // original pen segment, and actual progress in the rounded controls.
+        let (lo, hi) = (interval.start, interval.end);
+        let mid = lo.midpoint(hi);
+        let (a, b) = c.subdivide();
+        if !(lo < mid && mid < hi && 1. - hi < 1. - mid && 1. - mid < 1. - lo) || a == c || b == c {
+            let rect = seg.bounding_box();
+            return Err(unsupported(&format!(
+                "cannot certify curvature regularity or outline precision at pen x={}..{}",
+                rect.x0, rect.x1
+            )));
+        }
+        self.append(PathSeg::Cubic(a), ink, out, lo..mid, bounds)?;
+        self.append(PathSeg::Cubic(b), ink, out, mid..hi, bounds)
+    }
+}
+
+// Cubic Hermite error <= sup |F''''| / 384 on the current unit interval.
+// For F=Q(x)+yN(x), bound the pen derivatives by Bernstein differences.
+fn fourth_bound(c: CubicBez, [k, dk, ddk, dddk]: [f64; 4]) -> f64 {
+    let [a, b, d] = [c.p1 - c.p0, c.p2 - c.p1, c.p3 - c.p2];
+    let bounds = |a: f64, b: f64, d: f64| {
+        [
+            3. * a.abs().max(b.abs()).max(d.abs()),
+            6. * (b - a).abs().max((d - b).abs()),
+            6. * (d - 2. * b + a).abs(),
+        ]
+    };
+    let [x, xx, xxx] = bounds(a.x, b.x, d.x);
+    let [y, yy, yyy] = bounds(a.y, b.y, d.y);
+    let height = [c.p0, c.p1, c.p2, c.p3]
+        .into_iter()
+        .map(|p| p.y.abs())
+        .fold(0., f64::max);
+    // Magnitudes of the first four mileage derivatives of T (or N)
+    // from T'=kN, N'=-kT. Only k is constant on a circular arc.
+    let d2 = k * k + dk;
+    let d3 = k.powi(3) + 3. * k * dk + ddk;
+    let d4 = k.powi(4) + 6. * k * k * dk + 3. * dk * dk + 4. * k * ddk + dddk;
+    let fourth = |a, b, c| a * x.powi(4) + 6. * b * x * x * xx + c * (3. * xx * xx + 4. * x * xxx);
+    fourth(d3, d2, k)
+        + height * fourth(d4, d3, d2)
+        + 4. * y * (d3 * x.powi(3) + 3. * d2 * x * xx + k * xxx)
+        + 6. * yy * (d2 * x * x + k * xx)
+        + 4. * yyy * k * x
+}

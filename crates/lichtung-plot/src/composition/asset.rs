@@ -1,6 +1,7 @@
 //! The resource-owning side of fixed images.
 
 mod css;
+mod outline;
 mod png;
 mod raster_image;
 mod resources;

@@ -220,7 +220,7 @@ impl Transfer {
             path_text::bind_layer(host, &mut layer)?;
             for el in authored_declarations(&layer.elements) {
                 if let Some((slot, sci)) = path_text::installed(host, el) {
-                    validate_filtered_route(host, slot, sci, el)?;
+                    validate_filtered_route(host, slot, sci, el, layer.facet_target.as_ref())?;
                 }
             }
             rebound.insert(layer.id.clone(), layer);
@@ -488,11 +488,12 @@ fn cell_at(
 
 /// Check only concrete filtering decisions here. Usable projected segments,
 /// ambiguity and part numbers remain properties of the measured panel plan.
-fn validate_filtered_route(
+pub(crate) fn validate_filtered_route(
     host: &PlotDescription,
     slot: usize,
     sci: &super::ScientificLayer,
     el: &crate::Element,
+    target: Option<&super::ViewTarget>,
 ) -> Result<()> {
     let source = &sci.source;
     let retained = source.payload.overlay_row_mask.as_deref();
@@ -515,7 +516,15 @@ fn validate_filtered_route(
         let mut fields = spec.values();
         let first = fields.next().expect("facet field");
         let second = fields.next();
-        required.extend((0..first.len()).filter_map(|i| cell_at(first, second, i)));
+        required.extend(
+            (0..first.len())
+                .filter_map(|i| cell_at(first, second, i))
+                .filter(|cell| {
+                    target.is_none_or(|t| {
+                        t.matches_panel(Some(cell), &PanelPath::root().facet(cell.clone()))
+                    })
+                }),
+        );
     }
     let view = source
         .facet_spec()

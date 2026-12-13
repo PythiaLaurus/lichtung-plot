@@ -372,6 +372,14 @@ metrics query that cannot establish ink must diagnose uncertainty. Preserve,
 outline and raster capability failures belong to the requesting device.
 Publication and metric readback never reopen the asset or re-enter text layout.
 
+Both standalone and placed outline queries use the selected image viewport
+and pen transform, independently of the ink proof. A vector outline can
+therefore be available even when the metrics query reports unknown ink.
+Apply the asset's own `viewBox` mapping within its frozen source size, then
+scale each axis to fill the quantized formula viewport. The viewport clips
+the image even for standalone outlines. See `02_RENDERING_CONTRACT.md` for
+the supported geometry and fragment diagnostics.
+
 #### Local LaTeX Producer
 
 `lichtung_plot_cli::LocalLatex::default().preamble(preamble).math(source, size_px)`
@@ -776,8 +784,9 @@ in a destination panel, reject the installation. Actual projected segments
 and continuous parts are checked at measurement.
 
 [Full recipes](09_DATA_ADAPTERS.md#rigid-path-labels) retain explicit
-paths and independent layer coordinates. Live element references and
-Style extraction or projection of path labels are unsupported.
+paths, independent layer coordinates and same-Plot dependencies. Resolve
+references to the actual leaves of the rebuilt Plot before restoring
+member edits. Style extraction and projection reject path labels.
 
 Select the zero-based continuous `part` (default 0) in declaration order
 before reversing. Without splitting this is the original contour index.
@@ -1001,6 +1010,14 @@ length plus the signed offset times the unwrapped change in tangent angle.
 Invert this length to place each unit; never interpolate the parameter by
 the distance fraction. Numerical length and inversion target 1e-7 CSS px
 per regular piece before canonical placement rounding.
+
+For native cubic velocity with Bernstein controls `A,B,C`, bound
+`cross(P',P'')` using its quadratic controls `2 A×B, A×C, 2 B×C`.
+At a simple endpoint stop factor `P'=h V`, with `h=t` or `1-t`.
+Use `V/|V|` for the one-sided tangent and `w=cross(V,V')/|V|²` for
+the angular rate. The parallel speed is `h|V|+d*w`: it can be strictly
+positive where the source stops. Use the same factorization for interval
+derivatives. A reversed or singular parallel is not a regular offset.
 
 For a required midpoint tangent, the inverse-length target is not a
 neighbourhood of a vertex. A station resolved strictly inside an edge
@@ -1347,7 +1364,8 @@ ink, including overhang, shifts, rules and inline graphics, even for a
 unit whose occupied interval has collapsed. Cuts can pass through a
 single glyph. Never bridge a break or move overflow to another pass.
 
-Choose the interval `[s0,s1]` and upright direction once. For pen interval
+Choose the interval `[s0,s1]` and upright direction once. In the default
+rigid mode, for pen interval
 `[a,b]` use stations `[s0+a,s0+b]`, or `[s1-b,s1-a]` when flipped. Place
 the pen midpoint on `Q` at that interval's middle and rotate all associated
 glyphs, box rules, shifts and image viewports together by the local reading
@@ -1383,6 +1401,41 @@ the entire piece. On parametric projections, use cubic Hermite edges of
 component's error by `h⁴ sup |E''''| / 384`, testing the combined norm.
 Fail after 24 subdivision levels if the bound cannot be established.
 
+Rust `PathText::bend(true)` sets `PathTextGuide.bend` (default `false`).
+Use the selected line's actual quantized pen, including shifts and bearings.
+For top-down pen coordinates `(x,y)`, take `s=s0+x` or, when flipped,
+`s=s1-x`. Map every glyph contour, counter and rule once to
+`Q(s) + y*(-ty,tx)`, where `(tx,ty)` is the **reading** tangent. Retain
+the original shaped units, visual paint order, colors and logical reading.
+This applies even to a single cluster. A straight guide keeps its exact
+affine placement, including a collinear Bézier which stops without
+reversing. On native affine quadratic and cubic Béziers and circle-preserving
+arcs use the signed curvature of the offset guide. Continue across smooth
+seams and extend overhanging ink along the tangent at an open end. Split
+contours at curvature discontinuities, including the closing edge.
+Use cubic Hermite interpolation with actual
+endpoint derivatives and a fourth-derivative error bound of 1e-7 CSS px.
+
+For Béziers keep the measured edge lengths and invert the same offset
+travel inside each edge by bracketed Newton iteration. For velocity
+`v=P'`, angular rate `w=cross(v,v')/|v|²` and signed source offset `d`,
+the speed on Q is `u=|v|+d*w`. Enclose `k=w/u` and its first three
+mileage derivatives by interval Taylor arithmetic, applying `(1/u)d/dt`
+over the inverse of the entire pen x range. Reverse the curvature sign
+for backward reading. With `N=(-ty,tx)`, use `T'=kN` and `N'=-kT`
+to bound the fourth derivative of `Q(x)+yN(x)` along each contour segment.
+This includes true inflections. Require `1-k*y>0` throughout the ink.
+Refine uncertain bounds locally while the pen segment can still be
+bisected in binary64 in both directions and its controls make progress.
+Report any unresolved interval.
+
+Reject unsupported primitives or projections, interior corners, ink reaching
+the center of curvature, external graphics and terminal overflow cuts.
+Ordinary visual clips apply to the frozen fills. Rendering, picking, page
+ink, collision bounds, outline extraction and replay share those fills.
+Selectable SVG rejects continuously bent outlines at publication; the same
+output supports outlined SVG and PNG. Recipe capture rejects `bend=true`.
+
 `TextLineMetrics::path()` returns `text::PathTextMetrics` for a placed path
 line. `TextMetrics::path()` is a shorthand only for exactly one line;
 otherwise it returns `None`. Lines follow logical text order regardless
@@ -1391,10 +1444,12 @@ length, closure, unwrapped interval, actual page samples of `Q` (start,
 middle, end), middle travel tangent and reading flip. Samples do not
 define a polyline. `units()` gives `text::PathTextUnit` values in
 visual pen order: advance, increasing travel interval, reading tangent and
-actual rigid `page_baseline()` segment. `TextLineMetrics::page_baseline()`
-is absent when the line needs multiple transforms. Local line metrics stay
-in the selected line frame. Page logical bounds enclose the transformed
-unit boxes; pre-clip ink and visible bounds use the actual placed marks.
+`page_baseline()` endpoints. For continuously bent text these endpoints
+lie on Q, and page logical bounds enclose the mapped line box. Otherwise
+each unit has a rigid baseline segment and a transformed logical box.
+`TextLineMetrics::page_baseline()` is absent when the line cannot use a
+single rigid frame. Local line metrics stay in the selected line frame.
+Pre-clip ink and visible bounds use the actual placed marks.
 
 Python `Output.text_metrics(reference)` exposes the same frozen values as
 read-only properties. `TextMetrics.path` and `TextLineMetrics.path` return

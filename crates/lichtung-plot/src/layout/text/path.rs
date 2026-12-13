@@ -17,11 +17,14 @@ pub(crate) struct Piece {
     pub(crate) unit: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PathPlan {
     pub(crate) clip: Option<TravelClip>,
     pub(crate) unit_clips: Vec<Option<UnitClip>>,
-    pub(crate) decorations: Vec<Decoration>,
+    // Rigid lines store only continuous decorations. A bent line stores
+    // its entire visual stream here and the mapped logical box alongside.
+    pub(crate) fills: Vec<PathFill>,
+    pub(crate) bent_logical: Option<kurbo::Rect>,
     pub(crate) metrics: PathTextMetrics,
     pub(crate) runs: Vec<Vec<Piece>>,
     pub(crate) objects: Vec<usize>,
@@ -29,6 +32,8 @@ pub(crate) struct PathPlan {
     pub(crate) straight: bool,
     pub(crate) split_join: bool,
 }
+
+impl Eq for PathPlan {}
 
 /// One finite convex mask in pivot coordinates. An empty mask keeps
 /// source and placement but contributes no paint.
@@ -122,13 +127,13 @@ fn logical_spans(run: &ShapedTextRun, pieces: &mut [Piece], rtl: bool) {
 /// A finite, closed nonzero fill in top-down CSS px, relative to the
 /// canonical command pivot. Replay only translates the retained curves.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Decoration {
+pub(crate) struct PathFill {
     pub(crate) after_run: usize,
     pub(crate) paint: crate::Color,
     pub(crate) path: kurbo::BezPath,
     pub(crate) extensions: Option<kurbo::Rect>,
 }
-impl Eq for Decoration {}
+impl Eq for PathFill {}
 
 /// Complete visual pen, validated independently of available travel.
 #[derive(Default)]
@@ -235,7 +240,8 @@ impl PathUnits {
             clip: None,
             unit_clips: Vec::new(),
             metrics,
-            decorations: Vec::new(),
+            fills: Vec::new(),
+            bent_logical: None,
             runs: self.runs,
             objects: self.objects,
             rigid: true,
@@ -248,7 +254,7 @@ impl PathUnits {
 impl PathPlan {
     // Even a single rigid cluster may have a curved decoration.
     pub(crate) fn individual(&self) -> bool {
-        !self.rigid || !self.decorations.is_empty() || !self.unit_clips.is_empty()
+        !self.rigid || !self.fills.is_empty() || !self.unit_clips.is_empty()
     }
 }
 
@@ -285,7 +291,7 @@ impl PathPlan {
         use crate::layout::InkExtent;
         use crate::render::ink::{geometry, Precision};
         use kurbo::Shape;
-        for band in &self.decorations {
+        for band in &self.fills {
             if band.path.is_empty() || band.paint.get_alpha() == 0. {
                 continue;
             }
@@ -311,12 +317,15 @@ impl PathPlan {
                     }
                     InkExtent::Unknown => {
                         return Err(Error::Render(
-                            "cannot establish clipped decoration ink".into(),
+                            "cannot establish clipped pathtext fill".into(),
                         ))
                     }
                 }
             }
             visit(bounds)?;
+        }
+        if self.bent_logical.is_some() {
+            return Ok(());
         }
         let travel = self
             .clip

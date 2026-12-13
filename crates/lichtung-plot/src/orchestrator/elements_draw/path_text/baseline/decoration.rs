@@ -3,7 +3,7 @@
 //! the same length, and neither is a sequence of rigid glyph rectangles.
 
 use super::{left, regular, Curve, Mileage, Part, Station, ACCURACY};
-use crate::layout::text::{path::Decoration, TextInkBounds, TextLinePlan};
+use crate::layout::text::{path::PathFill, TextInkBounds, TextLinePlan};
 use crate::{Color, Error, Result};
 use kurbo::{Affine, BezPath, CubicBez, ParamCurve, PathEl, Vec2};
 
@@ -14,6 +14,18 @@ struct Span {
     after_run: usize,
     bounds: TextInkBounds,
     paint: Color,
+}
+
+pub(super) fn pen_rules(line: &TextLinePlan) -> Result<Vec<PathFill>> {
+    use kurbo::Shape;
+    crate::data::source::collect_source(spans(line)?.into_iter().map(|span| {
+        Ok(PathFill {
+            after_run: span.after_run,
+            paint: span.paint,
+            extensions: None,
+            path: span.bounds.rect().to_path(0.),
+        })
+    }))
 }
 
 fn spans(line: &TextLinePlan) -> Result<Vec<Span>> {
@@ -64,7 +76,7 @@ impl Station<'_> {
         reverse: bool,
         rigid: bool,
         pivot: Vec2,
-    ) -> Result<Vec<Decoration>> {
+    ) -> Result<Vec<PathFill>> {
         if !line
             .runs
             .iter()
@@ -125,7 +137,7 @@ impl Station<'_> {
             if !path.is_finite() {
                 return Err(Error::Render("non-finite pathtext decoration".into()));
             }
-            Ok(Decoration {
+            Ok(PathFill {
                 after_run: span.after_run,
                 paint: span.paint,
                 path,

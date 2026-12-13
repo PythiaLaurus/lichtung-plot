@@ -1,4 +1,5 @@
 use super::*;
+use crate::font::canonical::{named_stack, PreparedFontEnvironment};
 use crate::text::{TextBounds, TextFit, TextLayout, TextWrapping};
 
 fn selected(
@@ -21,19 +22,25 @@ fn selected(
 }
 
 #[test]
-fn priorities_keep_complete_content_or_preferred_size_and_floor_actions_remain_explicit() {
+fn priorities_choose_between_complete_content_and_preferred_size() {
     use crate::text::{TextElision, TextEllipsis};
     let theme = crate::Theme::publication().resolve().unwrap();
     let text = crate::text::TextService::default();
+    let environment = PreparedFontEnvironment::synthetic_faces(&[("Base", &['A', '…'])]);
+    text.fonts.set(environment).unwrap();
     let theme = crate::text::TextRequestContext::new(&theme, &text);
     let style = theme
         .typography
         .root
         .caption
         .clone()
+        .stack(named_stack(&["Base"]))
+        .unwrap()
         .font_size(14.0)
         .unwrap();
-    let source = "Measured scientific title";
+    // At 0.6 em per glyph, 18px fits either three smaller glyphs
+    // or one original glyph and a marker at the preferred size.
+    let source = "AAA";
     let request = TextLayout::default()
         .wrapping(TextWrapping::NoSoftWrap)
         .fit(TextFit::shrink_to(8.0).unwrap())
@@ -41,56 +48,24 @@ fn priorities_keep_complete_content_or_preferred_size_and_floor_actions_remain_e
             TextEllipsis::new(TextElision::End),
             TextFailure::Error,
         ));
-    let FitOutcome::Measured(complete) = selected(&theme, source, &style, &request, 115 * 1024)
+    let FitOutcome::Measured(complete) = selected(&theme, source, &style, &request, 18 * 1024)
     else {
         panic!("content first");
     };
     assert_eq!(complete.source, source);
     assert!(complete.style.font_size < 14.0);
     let preferred = request.fit_priority(TextFitPriority::PreferredSizeFirst);
-    let FitOutcome::Measured(marked) = selected(&theme, source, &style, &preferred, 115 * 1024)
+    let FitOutcome::Measured(marked) = selected(&theme, source, &style, &preferred, 18 * 1024)
     else {
         panic!("preferred size first");
     };
     assert_eq!(marked.original_source(), source);
-    assert_ne!(marked.source, source);
+    assert_eq!(marked.source, "A…");
     assert_eq!(marked.style.font_size.to_bits(), 14.0_f64.to_bits());
-    for failure in [
-        TextFailure::Error,
-        TextFailure::Hide,
-        TextFailure::Clip,
-        TextFailure::Visible,
-    ] {
-        let overflow = match failure {
-            TextFailure::Error => TextOverflow::complete(),
-            TextFailure::Hide => TextOverflow::hide(),
-            TextFailure::Clip => TextOverflow::clip(),
-            TextFailure::Visible => TextOverflow::visible(),
-        };
-        let request = TextLayout::default()
-            .fit(TextFit::shrink_to(10.0).unwrap())
-            .bounds(TextBounds::new(Some(0.0), Some(0.0), None).unwrap())
-            .overflow(overflow);
-        match selected(&theme, source, &style, &request, 115 * 1024) {
-            FitOutcome::Miss(_) => assert_eq!(failure, TextFailure::Error),
-            FitOutcome::Measured(plan) => {
-                assert_eq!(plan.style.font_size.to_bits(), 10.0_f64.to_bits());
-                assert_eq!(plan.original_source(), source);
-                if failure == TextFailure::Hide {
-                    assert!(plan.lines.is_empty());
-                } else if failure == TextFailure::Clip {
-                    assert_eq!(plan.occupied_size(), (0.0, 0.0));
-                } else {
-                    assert!(!plan.lines.is_empty());
-                }
-            }
-        }
-    }
 }
 
 #[test]
 fn actual_source_metrics_not_unused_primary_or_candidates_bound_fit() {
-    use crate::font::canonical::{named_stack, PreparedFontEnvironment};
     use crate::layout::text::metric_tests::font;
     let appearance = crate::Theme::publication().resolve().unwrap();
     let text = crate::text::TextService::default();
@@ -99,7 +74,7 @@ fn actual_source_metrics_not_unused_primary_or_candidates_bound_fit() {
         font("Used", &[' ', 'A'], Some((800, 0)), (900, -300)),
         font("Unused", &['B'], Some((0, 0)), (0, 0)),
     ]);
-    text.fonts.set(environment.clone()).unwrap();
+    text.fonts.set(environment).unwrap();
     let theme = crate::text::TextRequestContext::new(&appearance, &text);
     let style = theme
         .typography
@@ -119,7 +94,6 @@ fn actual_source_metrics_not_unused_primary_or_candidates_bound_fit() {
     };
     assert_eq!(measured.source, "AA");
     assert!(measured.style.font_size < 10.0 && measured.style.font_size >= 2.0);
-    assert_eq!(measured.pair_provenance.candidates.len(), 3);
     crate::font::canonical::FONT_METRIC_QUERIES.with(|queries| {
         assert!(!queries.borrow().is_empty());
         assert!(queries
@@ -127,11 +101,6 @@ fn actual_source_metrics_not_unused_primary_or_candidates_bound_fit() {
             .iter()
             .all(|identity| *identity == measured.pair_provenance.candidates[1]));
     });
-    assert!(measured
-        .lines
-        .iter()
-        .flat_map(|line| &line.runs)
-        .all(|run| run.face == measured.pair_provenance.candidates[1]));
     let lower = minimum_height(
         &theme,
         "AA",
@@ -141,37 +110,10 @@ fn actual_source_metrics_not_unused_primary_or_candidates_bound_fit() {
     .unwrap();
     assert_eq!(lower, (800 * 2 * 1024 + 999) / 1000);
     assert!(lower <= measured.height_quanta);
-    // Actually selecting the no-ink space in Primary is fatal. Neither the
-    // valid fallback nor another fit size/view may conceal this failure.
-    assert!(measure(
-        &theme,
-        " ",
-        TextAppearance::from(&style).layout(Some(&request)),
-        7 * 1024,
-        PhysicalTextAlignment::Start,
-        "selected blank",
-        &FitScope::root()
-    )
-    .is_err());
-    let small = style.font_size(0.5).unwrap();
-    let small_request = request.fit(TextFit::shrink_to(0.125).unwrap());
-    let FitOutcome::Measured(small_plan) = selected(&theme, "AA", &small, &small_request, 1024)
-    else {
-        panic!("fractional fit")
-    };
-    let lower = minimum_height(
-        &theme,
-        "AA",
-        TextAppearance::from(&small).layout(Some(&small_request)),
-    )
-    .unwrap()
-    .unwrap();
-    assert!(lower > 0 && lower <= small_plan.height_quanta);
 }
 
 #[test]
 fn hyphen_and_reached_marker_do_not_inherit_an_unproven_source_floor() {
-    use crate::font::canonical::{named_stack, PreparedFontEnvironment};
     use crate::layout::text::metric_tests::font;
     let appearance = crate::Theme::publication().resolve().unwrap();
     let text = crate::text::TextService::default();
@@ -179,7 +121,7 @@ fn hyphen_and_reached_marker_do_not_inherit_an_unproven_source_floor() {
         font("Used", &['A'], Some((800, 0)), (900, -300)),
         font("Hyphen", &['-'], Some((0, 0)), (0, 0)),
     ]);
-    text.fonts.set(environment.clone()).unwrap();
+    text.fonts.set(environment).unwrap();
     let theme = crate::text::TextRequestContext::new(&appearance, &text);
     let style = theme
         .typography

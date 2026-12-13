@@ -1,6 +1,7 @@
 //! One selected contour in page CSS coordinates. Keep exact curve primitives:
 //! distance is never a fraction of the Bézier parameter or a screen chord.
 
+mod bend;
 mod breaks;
 mod decoration;
 pub(super) mod ink;
@@ -27,12 +28,19 @@ fn direction_error() -> Error {
     Error::Render("no unique pathtext tangent; choose a regular part or move the station".into())
 }
 
+#[derive(Clone, Copy)]
+enum LineSource {
+    Native([Point; 2]),
+    ReducedBezier,
+    Projected,
+}
+
 #[derive(Clone)]
 enum Curve {
     Projected(projected::Span),
     // Native affine lines retain source directions for exact joins.
     // Lines produced by curve reduction have no such endpoint evidence.
-    Line(Point, Point, Option<[Point; 2]>),
+    Line(Point, Point, LineSource),
     // Length and regularity use the raised cubic. Retain the original
     // quadratic control for endpoint directions and the stroke degree.
     Bezier {
@@ -46,6 +54,31 @@ enum Curve {
         radial: Vec2,
         sweep: f64,
     },
+}
+
+#[derive(Clone, Copy)]
+enum Factor {
+    T,
+    OneMinusT,
+}
+
+// For a repeated endpoint P'=h U with linear U. Use the same Bernstein
+// controls for point evaluation and directed interval arithmetic. Higher
+// order stops are collinear and handled by the straight-line reduction.
+fn endpoint_velocity<T>(
+    c: CubicBez,
+    delta: impl Fn(Point, Point, f64) -> T,
+) -> Option<(Factor, [T; 2])> {
+    if c.p0 == c.p1 {
+        Some((Factor::T, [delta(c.p1, c.p2, 6.), delta(c.p2, c.p3, 3.)]))
+    } else if c.p2 == c.p3 {
+        Some((
+            Factor::OneMinusT,
+            [delta(c.p0, c.p1, 3.), delta(c.p1, c.p2, 6.)],
+        ))
+    } else {
+        None
+    }
 }
 
 fn cubic_direction(c: CubicBez, t: f64) -> Vec2 {
@@ -64,6 +97,16 @@ fn cubic_direction(c: CubicBez, t: f64) -> Vec2 {
         c.deriv().eval(t).to_vec2()
     };
     v.normalize()
+}
+
+fn bezier_length(c: CubicBez, t: f64, d: f64, accuracy: f64) -> f64 {
+    let length = c.subsegment(0. ..t).arclen(accuracy);
+    if d == 0. {
+        return length;
+    }
+    let a = cubic_direction(c, 0.);
+    let b = cubic_direction(c, t);
+    length + d * a.cross(b).atan2(a.dot(b))
 }
 
 impl Curve {
@@ -94,7 +137,9 @@ impl Curve {
     }
 
     fn smooth_join(&self, next: &Self, tolerance: f64) -> Result<bool> {
-        if let (Self::Line(_, _, Some(a)), Self::Line(_, _, Some(b))) = (self, next) {
+        if let (Self::Line(_, _, LineSource::Native(a)), Self::Line(_, _, LineSource::Native(b))) =
+            (self, next)
+        {
             return projected::same_direction(*a, *b);
         }
         // Numerical curve limits include artificial subdivision points.
@@ -137,15 +182,7 @@ impl Curve {
             Self::Circle { radial, sweep, .. } => {
                 t * (radial.hypot() + d * sweep.signum()) * sweep.abs()
             }
-            Self::Bezier { cubic: c, .. } => {
-                let length = c.subsegment(0. ..t).arclen(ACCURACY);
-                if d == 0. {
-                    return Ok(length);
-                }
-                let a = self.sample(0.)?.1;
-                let b = self.sample(t)?.1;
-                length + d * a.cross(b).atan2(a.dot(b))
-            }
+            Self::Bezier { cubic: c, .. } => bezier_length(c, t, d, ACCURACY),
         })
     }
 
@@ -182,8 +219,10 @@ impl Curve {
     }
 }
 
-// Bound P' and P'' using the convex hulls of their Bernstein controls.
-// Split instead of trusting just a few curvature samples near a cusp.
+// Bound forward speed by projection onto the chord. For quadratic velocity
+// with controls A,B,C, cross(P',P'') is itself quadratic. Its Bernstein
+// controls pair derivatives at the same parameter, unlike independent hulls
+// which can invent negative turn all the way down to a stationary endpoint.
 fn regular(c: CubicBez, d: f64) -> bool {
     let axis = (c.p3 - c.p0).normalize();
     let velocity = [c.p1 - c.p0, c.p2 - c.p1, c.p3 - c.p2].map(|v| v * 3.);
@@ -198,13 +237,13 @@ fn regular(c: CubicBez, d: f64) -> bool {
     if d == 0. {
         return true;
     }
-    velocity.windows(2).all(|pair| {
-        let acceleration = (pair[1] - pair[0]) * 2.;
-        velocity.iter().all(|v| {
-            let turn = d * v.cross(acceleration);
+    let [a, b, c] = velocity;
+    [2. * a.cross(b), a.cross(c), 2. * b.cross(c)]
+        .into_iter()
+        .all(|cross| {
+            let turn = d * cross;
             turn >= 0. || lower.powi(3) + turn > 0.
         })
-    })
 }
 
 // A cubic can stop without reversing only when its vector derivative has
@@ -385,12 +424,12 @@ impl Part {
             for t in kurbo::common::solve_quadratic(a, 2. * (b - a), a - 2. * b + c) {
                 if t > 0. && t < 1. {
                     let turn = curve.eval(t);
-                    self.push(Curve::Line(start, turn, None))?;
+                    self.push(Curve::Line(start, turn, LineSource::ReducedBezier))?;
                     start = turn;
                 }
             }
         }
-        self.push(Curve::Line(start, curve.p3, None))
+        self.push(Curve::Line(start, curve.p3, LineSource::ReducedBezier))
     }
 
     fn push(&mut self, curve: Curve) -> Result<()> {
@@ -414,11 +453,24 @@ impl Part {
                     }
                 }
                 if !regular(c, self.offset) {
+                    // Q speed at a simple stop is d times the angular
+                    // rate. A reversed parallel cannot be fixed by splitting.
+                    if let Some((factor, [a, b])) = endpoint_velocity(c, |p, q, k| (q - p) * k) {
+                        if self.offset * a.cross(b) < 0. {
+                            let t = match factor {
+                                Factor::T => domain.start,
+                                Factor::OneMinusT => domain.end,
+                            };
+                            return Err(Error::Render(
+                                format!("pathtext offset reverses at stationary endpoint t={t}")
+                                    .into(),
+                            ));
+                        }
+                    }
                     // At most 32 dyadic subdivisions of the original command.
                     if domain.end - domain.start <= 2_f64.powi(-32) {
                         return Err(Error::Render(
-                            "cannot establish a regular pathtext tangent or offset near a cusp"
-                                .into(),
+                            format!("cannot establish a regular pathtext tangent or offset near a cusp at t={}..{}", domain.start, domain.end).into(),
                         ));
                     }
                     let (a, b) = c.subdivide();
@@ -467,7 +519,10 @@ impl Part {
                 let Mileage(dy, ey) = Mileage::sum(b.y, -a.y);
                 if dx == 0. || dy == 0. {
                     ex.abs() + ey.abs()
-                } else if source.is_some() && ex == 0. && ey == 0. && exact_hypotenuse(dx, dy, step)
+                } else if matches!(source, LineSource::Native(_))
+                    && ex == 0.
+                    && ey == 0.
+                    && exact_hypotenuse(dx, dy, step)
                 {
                     0.
                 } else {
@@ -854,9 +909,11 @@ fn push_source(
 ) -> Result<()> {
     match source {
         s if s.empty() => Ok(()),
-        Source::Line(a, b) if map.affine() => {
-            part.push(Curve::Line(native(a)?, native(b)?, Some([a, b])))
-        }
+        Source::Line(a, b) if map.affine() => part.push(Curve::Line(
+            native(a)?,
+            native(b)?,
+            LineSource::Native([a, b]),
+        )),
         Source::Quad(q) if map.affine() => {
             let q = kurbo::QuadBez::new(native(q.p0)?, native(q.p1)?, native(q.p2)?);
             part.push(Curve::Bezier {

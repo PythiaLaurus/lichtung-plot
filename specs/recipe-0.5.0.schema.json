@@ -6216,6 +6216,30 @@
         },
         {
           "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "guide": {
+                    "required": [
+                      "element"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "propertyNames": {
+                  "not": {
+                    "enum": [
+                      "transform",
+                      "offset",
+                      "viewport"
+                    ]
+                  }
+                }
+              }
+            }
+          ],
           "properties": {
             "arrow": {
               "type": "object"
@@ -12789,6 +12813,153 @@
         }
       ]
     },
+    "PathTextElement": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "row_id"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "row_slot"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "group"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "row_id"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "row_slot"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "group"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "else": {
+                "properties": {
+                  "role": {
+                    "const": "line"
+                  }
+                }
+              },
+              "if": {
+                "required": [
+                  "element_path"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "layer": {
+                    "type": "integer"
+                  }
+                }
+              }
+            },
+            {
+              "else": {
+                "propertyNames": {
+                  "not": {
+                    "enum": [
+                      "group"
+                    ]
+                  }
+                }
+              },
+              "if": {
+                "properties": {
+                  "role": {
+                    "const": "line"
+                  }
+                }
+              },
+              "then": {
+                "propertyNames": {
+                  "not": {
+                    "enum": [
+                      "row_id",
+                      "row_slot"
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "properties": {
+        "element_path": {
+          "allOf": [
+            {
+              "minItems": 1
+            }
+          ],
+          "items": {
+            "$ref": "#/$defs/usize"
+          },
+          "type": "array"
+        },
+        "group": {
+          "allOf": [
+            {
+              "minItems": 1
+            }
+          ],
+          "items": {
+            "$ref": "#/$defs/RawKey"
+          },
+          "type": "array"
+        },
+        "layer": {
+          "$ref": "#/$defs/LayerSlot"
+        },
+        "role": {
+          "enum": [
+            "line",
+            "segment",
+            "path"
+          ]
+        },
+        "row_id": {
+          "$ref": "#/$defs/usize"
+        },
+        "row_slot": {
+          "$ref": "#/$defs/usize"
+        }
+      },
+      "required": [
+        "layer",
+        "role"
+      ],
+      "type": "object"
+    },
     "PathTextGuide": {
       "additionalProperties": false,
       "allOf": [
@@ -12803,10 +12974,49 @@
               "required": [
                 "layer_xy"
               ]
+            },
+            {
+              "required": [
+                "element"
+              ]
             }
           ]
         },
         {
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "repeat_groups": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "repeat_groups"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "element": {
+                    "properties": {
+                      "group": false,
+                      "role": {
+                        "const": "line"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "dependentRequired": {
+            "gap": [
+              "element"
+            ],
+            "repeat_groups": [
+              "element"
+            ]
+          },
           "if": {
             "required": [
               "line_parts"
@@ -12834,6 +13044,13 @@
         "continue_parts": {
           "$ref": "#/$defs/bool"
         },
+        "element": {
+          "$ref": "#/$defs/PathTextElement"
+        },
+        "gap": {
+          "minimum": 0,
+          "type": "number"
+        },
         "layer_xy": {
           "const": true
         },
@@ -12856,6 +13073,9 @@
         },
         "path": {
           "$ref": "#/$defs/PathInput"
+        },
+        "repeat_groups": {
+          "$ref": "#/$defs/bool"
         },
         "reverse": {
           "$ref": "#/$defs/bool"

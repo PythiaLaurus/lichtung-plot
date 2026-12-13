@@ -1,4 +1,4 @@
-//! Source declarations for rigid path labels.
+//! Source declarations for path labels.
 
 use super::{Element, ElementKind, ElementRef, ElementSnapshot, GuideRangeEffect, Path2D};
 use crate::coordinates::Transform2D;
@@ -131,6 +131,8 @@ pub struct PathTextGuide {
     pub normal_offset: f64,
     /// Read rightwards when the middle tangent points left.
     pub upright: bool,
+    /// Continuously bend outlines and rules instead of rotating rigid units.
+    pub bend: bool,
 }
 
 impl PathTextGuide {
@@ -521,6 +523,17 @@ impl PathText {
     /// Flip reading direction for a leftward tangent without changing sides.
     pub fn upright(mut self, upright: bool) -> Self {
         self.guide.upright = upright;
+        self
+    }
+
+    /// Continuously map the selected glyph outlines and rules along the
+    /// offset baseline. Disabled by default. Supports affine lines,
+    /// quadratic and cubic Béziers, and circle-preserving arcs. Ink overhanging
+    /// an open end continues along its tangent. Terminal overflow clipping,
+    /// external graphics and undefined or folded normals are unsupported.
+    /// For curved outlines use outlined SVG or PNG rather than selectable SVG.
+    pub fn bend(mut self, bend: bool) -> Self {
+        self.guide.bend = bend;
         self
     }
 }
