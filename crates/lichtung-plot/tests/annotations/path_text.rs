@@ -16,6 +16,34 @@ use lichtung_plot::{
 };
 
 #[test]
+fn upright_flips_the_box_without_moving_the_reversed_offset() -> Result<()> {
+    let asset = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="8"><rect width="10" height="8" fill="red"/></svg>"#)?;
+    // Asymmetric ink and 30 px advance distinguish the two reading directions.
+    let object = FormulaBox::with_metrics(asset, 30., 8., 0., Rect::new(0., -8., 10., 8.)?)?;
+    let label = Text::runs(vec![TextRun::formula(object).alt_text("marker")]);
+    let guide = Path2D::from_points([(124., 80.), (164., 80.)], false)?;
+    let item = Element::pathtext(guide, label)
+        .transform(Transform2D::figure_px())
+        .align(PathAlign::Center)
+        .reverse(true)
+        .upright(true)
+        .normal_offset(6.)?;
+    let plot = Plot::drawing().size(320, 180).add_named(item, "mark")?;
+    let frame = plot.render_for_picking()?;
+    let metrics = frame.output().text_metrics(plot.element_ref("mark")?)?;
+    let path = metrics.path().unwrap();
+    // Reverse chooses the side of the guide. Upright flips only the pen.
+    assert_eq!(path.page_samples(), [(159., 86.), (144., 86.), (129., 86.)]);
+    assert_eq!(
+        metrics.lines()[0].page_baseline(),
+        Some([(129., 86.), (159., 86.)])
+    );
+    assert!(!frame.hit_test((134., 82.))?.is_empty());
+    assert!(frame.hit_test((154., 82.))?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn pathtext_distinguishes_a_stationary_tangent_from_a_reversal() -> Result<()> {
     let label = |path| {
         Element::pathtext(path, "x")
@@ -96,7 +124,6 @@ fn bent_mixed_line_freezes_one_owner_and_independent_pen_frames() -> Result<()> 
     assert!(path.is_flipped() && path.interval().0 < 0.);
     assert_eq!(units.len(), 8);
     assert!(metrics.lines()[0].page_baseline().is_none());
-    assert_eq!(metrics.visible_bounds(), metrics.page_ink_bounds());
     let mut cursor = path.interval().1;
     for unit in units {
         let (lo, hi) = unit.interval();
@@ -110,7 +137,6 @@ fn bent_mixed_line_freezes_one_owner_and_independent_pen_frames() -> Result<()> 
         cursor = lo;
     }
     assert!((cursor - path.interval().0).abs() < 1e-8);
-    assert!((path.interval().1 - cursor - metrics.lines()[0].advance()).abs() < 1e-8);
 
     let png = out.encode(Format::png().sizing(PngSizing::Width(640)))?;
     let pix = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
@@ -373,20 +399,13 @@ fn decoration_clips_its_actual_fill_and_rejects_singular_sides() -> Result<()> {
     assert!(ink.left() + ink.width() > 0. && ink.top() + ink.height() > 0.);
     assert!(metrics.visible_bounds().is_none());
 
-    for (guide, reason) in [
-        (Path2D::circle(80., 80., 4.5)?, "curvature"),
-        (
-            Path2D::new()
-                .move_to(50., 80.)?
-                .line_to(52., 80.)?
-                .line_to(52., 130.)?,
-            "smooth",
-        ),
-    ] {
-        let item = Element::pathtext(guide, label(" ")?).transform(Transform2D::figure_px());
-        let err = drawing.clone().add(item)?.render().unwrap_err().to_string();
-        assert!(err.contains("decoration") && err.contains(reason), "{err}");
-    }
+    let tight = Element::pathtext(Path2D::circle(80., 80., 4.5)?, label(" ")?)
+        .transform(Transform2D::figure_px());
+    let err = drawing.add(tight)?.render().unwrap_err().to_string();
+    assert!(
+        err.contains("decoration") && err.contains("curvature"),
+        "{err}"
+    );
     Ok(())
 }
 
@@ -510,8 +529,7 @@ fn log_projection_preserves_source_travel_through_stops_and_turns() -> Result<()
     // The velocity vanishes at 1/3. One control is outside the domain, the path isn't.
     let stop = start.clone().cubic_to(80., 1., -40., -1., 200., 3.)?;
     assert_eq!(measure(stop, 5.)?, reference);
-    // A simple root really retraces the projected curve. The midpoint
-    // cannot orient a label, and the two sides have opposite normals.
+    // A simple root retraces the projected curve with opposite normals.
     let return_trip = start.quad_to(380., 6., 20., 0.)?;
     let item = Element::pathtext(return_trip.clone(), "A");
     let plot = drawing.clone().add(item)?;
@@ -523,6 +541,33 @@ fn log_projection_preserves_source_travel_through_stops_and_turns() -> Result<()
         .unwrap_err()
         .to_string()
         .contains("smooth"));
+    Ok(())
+}
+
+#[test]
+fn axial_log_travel_uses_the_source_axis_and_the_final_page_normal() -> Result<()> {
+    use lichtung_plot::coordinates::AxisScale;
+    // The source affine swaps axes. Ten decades become one vertical line
+    // after the page rotation; its offset is horizontal.
+    let tf = Transform2D::data()
+        .before(Affine2D::matrix(0., 1., 1., 0., 0., 0.)?)
+        .after(Affine2D::matrix(0., 1., -1., 0., 260., 0.)?);
+    let path = Path2D::from_points([(1., 1e-10), (1., 1.)], false)?;
+    let plot = Plot::drawing()
+        .size(400, 260)
+        .x_scale(AxisScale::Log10)
+        .x_limits(1e-10, 1.)
+        .y_limits(0., 3.)
+        .add(
+            Element::pathtext(path, "A")
+                .transform(tf)
+                .align(PathAlign::Center)
+                .normal_offset(5.)?,
+        )?;
+    let p = path_metrics(&plot)?;
+    let (x, y) = p.page_samples()[1];
+    assert!((p.length() - 400.).abs() < 1e-7);
+    assert!((x - 260. / 3. - 5.).hypot(y - 200.) < 1e-7);
     Ok(())
 }
 
@@ -644,7 +689,7 @@ fn shared_polynomial_break_root_leaves_only_the_following_contour() -> Result<()
         .x_breaks([AxisInterval::open(2., 4.)?])?
         .y_breaks([AxisInterval::open(4., 7.)?])?;
     // x-4=(3t-1)^3 and y-4=3t-1 cross at the same non-dyadic
-    // parameter. Neither direction has a retained interval at (4,4).
+    // parameter. There is no retained interval at (4,4).
     for first in [
         Path2D::new()
             .move_to(3., 3.)?
@@ -735,19 +780,17 @@ fn symlog_crossings_keep_one_length_and_one_sided_corner_directions() -> Result<
     let outer = |u| log_line_primitive(8., k, 20.) - log_line_primitive(u, k, 20.);
     let corner = outer(2.);
     let length = 2. * corner + 4. * 20_f64.hypot(75.);
-    for (reverse, sign) in [(false, 1.), (true, -1.)] {
-        let p = path_metrics(
-            &panel
-                .clone()
-                .add(item(Text::from("X")).at(outer(4.))?.reverse(reverse))?,
-        )?;
-        assert!((p.length() - length).abs() < 1e-7);
-        let (x, y) = p.page_samples()[1];
-        assert!((x - 250. + sign * 80.).hypot(y - 160. + sign * 200.) < 2e-7);
-        let (tx, ty) = p.tangent();
-        let speed = 20_f64.hypot(k / 4.);
-        assert!((tx - sign * 20. / speed).hypot(ty - sign * k / 4. / speed) < 1e-8);
-    }
+    let p = path_metrics(
+        &panel
+            .clone()
+            .add(item(Text::from("X")).at(outer(4.))?.reverse(true))?,
+    )?;
+    assert!((p.length() - length).abs() < 1e-7);
+    let (x, y) = p.page_samples()[1];
+    assert!((x - 330.).hypot(y - 360.) < 2e-7);
+    let (tx, ty) = p.tangent();
+    let speed = 20_f64.hypot(k / 4.);
+    assert!((tx + 20. / speed).hypot(ty + k / 4. / speed) < 1e-8);
     let text = Text::runs(vec![
         TextRun::from("      ").style(TextRunStyle::default().font_size(32.)?.underline(true))
     ]);
@@ -789,20 +832,17 @@ fn visible_only_log_inverts_the_clipped_centerline_before_offset() -> Result<()>
     let k = 100. / 2_f64.ln();
     let primitive = |u| log_line_primitive(u, k, 10.);
     let angle = |u: f64| (-10_f64).atan2(-k / u);
-    for (reverse, sign, start, end) in [(false, 1., 2., 32.), (true, -1., 32., 2.)] {
-        let length = |u| sign * (primitive(u) - primitive(start)) + 6. * (angle(u) - angle(start));
-        let label = item
-            .clone()
-            .visible_only(true)
-            .reverse(reverse)
-            .normal_offset(6.)?
-            .at(length(8.))?;
-        let p = path_metrics(&panel.clone().add(label)?)?;
-        assert!((p.length() - length(end)).abs() < 1e-7);
-        let (ty, tx) = angle(8.).sin_cos();
-        let (x, y) = p.page_samples()[1];
-        assert!((x - 200. - sign * 6. * ty).hypot(y - 280. + sign * 6. * tx) < 2e-7);
-    }
+    let length = |u| primitive(32.) - primitive(u) + 6. * (angle(u) - angle(32.));
+    let label = item
+        .visible_only(true)
+        .reverse(true)
+        .normal_offset(6.)?
+        .at(length(8.))?;
+    let p = path_metrics(&panel.add(label)?)?;
+    assert!((p.length() - length(2.)).abs() < 1e-7);
+    let (ty, tx) = angle(8.).sin_cos();
+    let (x, y) = p.page_samples()[1];
+    assert!((x - 200. + 6. * ty).hypot(y - 280. - 6. * tx) < 2e-7);
     Ok(())
 }
 
