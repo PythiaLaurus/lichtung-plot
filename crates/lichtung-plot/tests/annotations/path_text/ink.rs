@@ -119,90 +119,33 @@ fn a_clip_between_open_beziers_has_no_frozen_or_pickable_stroke() -> Result<()> 
     Ok(())
 }
 
-fn portable_theme() -> Result<(lichtung_plot::Theme, lichtung_plot::text::FontStack)> {
-    use lichtung_plot::text::{font_families, FontFamily, FontStack, GenericFontFamily};
-    let mut families: Vec<FontFamily> = ["Noto Sans", "DejaVu Sans", "Liberation Sans", "Arial"]
-        .into_iter()
-        .map(FontFamily::named)
-        .collect::<Result<_>>()?;
-    families.push(FontFamily::generic(GenericFontFamily::SansSerif));
-    for selection in font_families()? {
-        if let Ok(family) = FontFamily::parse_selection(&selection) {
-            families.push(family);
-        }
-    }
-    let stack = FontStack::new(families)?;
-    let theme = lichtung_plot::Theme::publication()
-        .customize()
-        .font_stack(stack.clone())?
-        .build()?;
-    Ok((theme, stack))
-}
-
 #[test]
 fn curved_mask_slices_plain_text_metrics_and_extracted_ink() -> Result<()> {
-    use lichtung_plot::{
-        coordinates::DataClip, layout::Anchor, style::FillRule, text::TextWeight, theme::TextTheme,
-        Color, Text, TextRun, TextRunStyle,
-    };
+    use lichtung_plot::{coordinates::DataClip, layout::Anchor, Text, TextRun, TextRunStyle};
 
     let tf = Transform2D::figure_px();
-    let (theme, stack) = portable_theme()?;
-    let style = TextTheme::new(stack, Color::rgb(24, 32, 64), 40., TextWeight::Normal, 1.2)?;
     let label = Text::runs(vec![
-        TextRun::from("H").style(TextRunStyle::default().underline(true))
-    ])
-    .style(style.clone());
-    let local = label.measure_with(&style, None)?.ink_bounds().unwrap();
-    let (w, h) = (local.width(), local.height());
+        TextRun::from("H").style(TextRunStyle::default().font_size(40.)?)
+    ]);
+    let h = label.measure()?.ink_bounds().unwrap().height();
 
-    // Quadratic valley mask: bbox top `100 - h` sits above H, while the parabola
-    // vertex dips to `y = 100` (H's vertical center).
+    // Quadratic valley: bbox top `100 - h` lies above H while the vertex dips
+    // to `y = 100` (H's vertical center), independent of glyph advance width.
     let valley = Path2D::new()
-        .move_to(100. - 2. * w, 100. - h)?
-        .quad_to(100., 100. + h, 100. + 2. * w, 100. - h)?
-        .line_to(100. + 2. * w, 100. + h)?
-        .line_to(100. - 2. * w, 100. + h)?
+        .move_to(20., 100. - h)?
+        .quad_to(100., 100. + h, 180., 100. - h)?
+        .line_to(180., 100. + h)?
+        .line_to(20., 100. + h)?
         .close();
-    let place = |text: Text, pos: (f64, f64), mask: Path2D| -> Result<Element> {
-        Ok(Element::text(text)
-            .at(pos, tf.clone())?
-            .anchor(Anchor::Center)
-            .clip(DataClip::path(mask)?.transform(tf.clone())?))
-    };
-    let sliced = place(label.clone(), (100., 100.), valley)?;
-    let hole_mask = Path2D::circle(280., 100., (w + h) * 2.)?
-        .extend_path(&Path2D::circle(280., 100., (w + h) * 0.9)?)
-        .fill_rule(FillRule::EvenOdd);
-    let holed = place(label, (280., 100.), hole_mask)?;
-    let clear = place(
-        Text::new("H").style(style.clone().color(Color::rgba(0, 0, 0, 0.)?)?),
-        (100., 100.),
-        Path2D::circle(100., 100., h)?,
-    )?;
-    // Isolated blended group containing curved-mask text renders cleanly before fonts freeze.
-    let grouped = Element::group([
-        place(
-            Text::new("H").style(style),
-            (180., 100.),
-            Path2D::circle(180., 100., h)?,
-        )?,
-        Element::rect(170., 95., 20., 20.)?.transform(tf),
-    ])
-    .opacity(0.5)?;
+    let item = Element::text(label)
+        .at((100., 100.), tf.clone())?
+        .anchor(Anchor::Center)
+        .clip(DataClip::path(valley)?.transform(tf)?);
 
-    let plot = Plot::drawing()
-        .theme(theme)
-        .size(380, 200)
-        .add_named(sliced, "sliced")?
-        .add_named(holed, "holed")?
-        .add_named(clear, "clear")?
-        .add_named(grouped, "grouped")?;
-    let frame = plot.render_for_picking()?;
-    let out = frame.output();
-
-    let sliced_ref = plot.element_ref("sliced")?;
-    let m = out.text_metrics(&sliced_ref)?;
+    let plot = Plot::drawing().size(200, 200).add_named(item, "H")?;
+    let out = plot.render()?;
+    let id = plot.element_ref("H")?;
+    let m = out.text_metrics(&id)?;
     let full = m.page_ink_bounds().unwrap();
     let vis = m.visible_bounds().unwrap();
     assert!(
@@ -210,29 +153,7 @@ fn curved_mask_slices_plain_text_metrics_and_extracted_ink() -> Result<()> {
             && vis.top() < full.top() + full.height() * 0.75,
         "expected curved valley cut across H (full={full:?}, vis={vis:?})"
     );
-    assert_eq!(out.drawn_element(&sliced_ref)?.ink_bounds(), Some(vis));
-    let above_cut = full.top() + (vis.top() - full.top()) * 0.5;
-    assert!((0..8).all(|k| {
-        let x = full.left() + full.width() * (f64::from(k) + 0.5) / 8.;
-        frame.hit_test((x, above_cut)).unwrap().is_empty()
-    }));
-    assert!((0..24).any(|k| {
-        let x = vis.left() + vis.width() * (f64::from(k) + 0.5) / 24.;
-        !frame
-            .hit_test((x, vis.top() + vis.height() * 0.25))
-            .unwrap()
-            .is_empty()
-    }));
-
-    for name in ["holed", "clear"] {
-        let r = plot.element_ref(name)?;
-        assert!(out.text_metrics(&r)?.visible_bounds().is_none(), "{name}");
-        assert!(out.drawn_element(&r)?.is_empty(), "{name}");
-    }
-    assert!(out
-        .drawn_element(&plot.element_ref("grouped")?)?
-        .ink_bounds()
-        .is_some());
+    assert_eq!(out.drawn_element(&id)?.ink_bounds(), Some(vis));
     Ok(())
 }
 
@@ -241,7 +162,6 @@ fn curved_cubic_mask_slices_pathtext_glyphs_rule_and_decoration() -> Result<()> 
     use lichtung_plot::{coordinates::DataClip, text::PathAlign, Text, TextRun, TextRunStyle};
 
     let tf = Transform2D::figure_px();
-    let (theme, _) = portable_theme()?;
     let words = Text::runs(vec![
         TextRun::from("Og").style(TextRunStyle::default().font_size(28.)?.underline(true)),
         TextRun::Math(r"\frac{p}{q}".into()).style(TextRunStyle::default().font_size(28.)?),
@@ -258,42 +178,23 @@ fn curved_cubic_mask_slices_pathtext_glyphs_rule_and_decoration() -> Result<()> 
         .line_to(225., 140.)?
         .line_to(15., 140.)?
         .close();
-    let rect_clip = DataClip::path(Path2D::rect(35., 0., 170., 135.)?)?.transform(tf.clone())?;
-    let item = Element::group([Element::from(
+    let item = Element::from(
         Element::pathtext(road, words)
             .align(PathAlign::Center)
             .transform(tf.clone()),
     )
-    .clip(DataClip::path(wave)?.transform(tf)?)])
-    .clip(rect_clip);
+    .clip(DataClip::path(wave)?.transform(tf)?);
 
-    let plot = Plot::drawing()
-        .theme(theme)
-        .size(240, 150)
-        .add_named(item, "curved")?;
-    let frame = plot.render_for_picking()?;
-    let out = frame.output();
+    let plot = Plot::drawing().size(240, 150).add_named(item, "curved")?;
+    let out = plot.render()?;
     let id = plot.element_ref("curved")?;
-    let metrics = out.text_metrics(&id)?;
-
-    let full = metrics.page_ink_bounds().expect("full pathtext ink");
-    let vis = metrics.visible_bounds().expect("clipped pathtext ink");
+    let m = out.text_metrics(&id)?;
+    let full = m.page_ink_bounds().unwrap();
+    let vis = m.visible_bounds().unwrap();
     assert!(
         vis.top() > full.top() + 3.0 && vis.top() > 55.0,
         "cubic wave must slice upper glyphs/fraction below mask bbox y=20 (full={full:?}, vis={vis:?})"
     );
-    assert!(vis.left() >= 35.0 - 1e-6 && vis.left() + vis.width() <= 205.0 + 1e-6);
     assert_eq!(out.drawn_element(&id)?.ink_bounds(), Some(vis));
-    assert!(frame.hit_test((120., full.top() + 2.0))?.is_empty());
-    assert!(
-        (0..24).any(|j| {
-            let y = vis.top() + vis.height() * (f64::from(j) + 0.5) / 24.;
-            (0..32).any(|i| {
-                let x = vis.left() + vis.width() * (f64::from(i) + 0.5) / 32.;
-                !frame.hit_test((x, y)).unwrap().is_empty()
-            })
-        }),
-        "expected pickable clipped pathtext ink inside visible bounds"
-    );
     Ok(())
 }

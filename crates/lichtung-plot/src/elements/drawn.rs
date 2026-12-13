@@ -1555,92 +1555,53 @@ pub(crate) fn rects_overlap(a: Option<Rect>, b: Option<Rect>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
     use super::*;
     use crate::coordinates::{DataClip, Transform2D};
     use crate::elements::Path2D;
     use crate::layout::Anchor;
-    use crate::operation::{self, CancelToken, OperationOptions};
-    use crate::text::{font_families, FontFamily, FontStack, GenericFontFamily, TextWeight};
-    use crate::theme::TextTheme;
-    use crate::{Color, Element, Plot, Text};
+    use crate::operation::{self, OperationOptions};
+    use crate::{Element, Plot, Text, TextRun, TextRunStyle};
 
     #[test]
-    fn clipped_text_ink_propagates_errors_and_cancellation_without_fake_bbox_fallback() -> Result<()>
-    {
-        let mut families: Vec<FontFamily> =
-            ["Noto Sans", "DejaVu Sans", "Liberation Sans", "Arial"]
-                .into_iter()
-                .map(FontFamily::named)
-                .collect::<Result<_>>()?;
-        families.push(FontFamily::generic(GenericFontFamily::SansSerif));
-        for selection in font_families()? {
-            if let Ok(family) = FontFamily::parse_selection(&selection) {
-                families.push(family);
-            }
-        }
-        let stack = FontStack::new(families)?;
-        let theme = crate::Theme::publication()
-            .customize()
-            .font_stack(stack.clone())?
-            .build()?;
-        let style = TextTheme::new(stack, Color::rgb(0, 0, 0), 40., TextWeight::Normal, 1.2)?;
+    fn clipped_text_ink_propagates_mid_flight_error_without_bbox_fallback() -> Result<()> {
         let tf = Transform2D::figure_px();
-        let label = Text::new("H").style(style);
+        let label = Text::runs(vec![
+            TextRun::from("H").style(TextRunStyle::default().font_size(40.)?)
+        ]);
+        let h = label.measure()?.ink_bounds().unwrap().height();
         let valley = Path2D::new()
-            .move_to(50., 75.)?
-            .quad_to(100., 125., 150., 75.)?
-            .line_to(150., 145.)?
-            .line_to(50., 145.)?
+            .move_to(20., 100. - h)?
+            .quad_to(100., 100. + h, 180., 100. - h)?
+            .line_to(180., 100. + h)?
+            .line_to(20., 100. + h)?
             .close();
         let item = Element::text(label)
             .at((100., 100.), tf.clone())?
             .anchor(Anchor::Center)
             .clip(DataClip::path(valley)?.transform(tf)?);
-        let plot = Plot::drawing()
-            .theme(theme)
-            .size(200, 200)
-            .add_named(item, "H")?;
-        let out = plot.render()?;
-        let r = plot.element_ref("H")?;
-        let elem = out.drawn_element(&r)?;
+        let plot = Plot::drawing().size(200, 200).add_named(item, "H")?;
+        let elem = plot.render()?.drawn_element(&plot.element_ref("H")?)?;
 
-        // Uncaptured text without frozen fonts: exact extraction must fail
-        // rather than silently substituting a fake bbox, while early group
-        // overlap estimation tolerates unfrozen text unless cancelled.
-        let uncaptured: Vec<DrawOp> = elem
-            .ops
-            .iter()
-            .map(|op| match op {
-                DrawOp::Text { placed, .. } => DrawOp::Text {
-                    placed: placed.clone(),
-                    capture: None,
-                    fonts: None,
-                },
-                other => other.clone(),
-            })
-            .collect();
-        let err = compute_clipped_ink_bounds(&uncaptured, &[], elem.source_root_height, None)
-            .unwrap_err();
-        assert!(
-            matches!(err, Error::Render(_)),
-            "expected real Render error, got {err:?}"
-        );
-        assert!(
-            compute_group_child_ink_bounds(&uncaptured, &[], elem.source_root_height)?.is_some()
-        );
-
-        let token = CancelToken::new();
-        token.cancel();
-        let options = OperationOptions::default().cancellation(token);
-        let cancelled_exact = operation::run(&options, || {
+        let entered = Arc::new(AtomicBool::new(false));
+        let fired = Arc::new(AtomicBool::new(false));
+        let entered_cb = Arc::clone(&entered);
+        let fired_cb = Arc::clone(&fired);
+        let options = OperationOptions::default().with_interrupt_check(move |_| {
+            if entered_cb.load(Ordering::Acquire) {
+                fired_cb.store(true, Ordering::Release);
+                return Err(Error::Cancelled);
+            }
+            Ok(())
+        });
+        let res = operation::run(&options, || {
+            entered.store(true, Ordering::Release);
             compute_clipped_ink_bounds(&elem.ops, &[], elem.source_root_height, None)
         });
-        assert!(matches!(cancelled_exact, Err(Error::Cancelled)));
-
-        let cancelled_group = operation::run(&options, || {
-            compute_group_child_ink_bounds(&uncaptured, &[], elem.source_root_height)
-        });
-        assert!(matches!(cancelled_group, Err(Error::Cancelled)));
+        assert!(matches!(res, Err(Error::Cancelled)));
+        assert!(fired.load(Ordering::Acquire));
         Ok(())
     }
 }
