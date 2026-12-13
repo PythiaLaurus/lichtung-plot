@@ -96,6 +96,10 @@ impl Leaves {
 
     fn project(&mut self, step: Step, element: &Item) -> Result<()> {
         self.path.push(step);
+        super::super::paths::check_marker(element.get("point_shape"), "point_shape")?;
+        if self.path.contains(&Step::Symbol) {
+            super::super::paths::check_marker(Some(element), "symbol")?;
+        }
         let required = |key: &str| {
             element
                 .get(key)

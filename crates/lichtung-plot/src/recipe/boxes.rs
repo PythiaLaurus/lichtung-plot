@@ -15,7 +15,6 @@ use crate::{
 use super::{
     capture::Capture,
     codec::{array_items, field, invalid, Codec},
-    keys::{selector_shape, SELECTOR_FIELDS},
     resolve::Resolver,
     schema::{self as grammar, Schema},
     BindingRequirement, BindingValueType,
@@ -52,18 +51,13 @@ fn positive(_: &mut Schema) -> serde_json::Value {
 
 pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("FormulaBox", |ctx| {
-        let selectors = SELECTOR_FIELDS
-            .iter()
-            .copied()
-            .filter(|f| matches!(f.name, "key" | "index"))
-            .collect::<Vec<_>>();
         grammar::one_of([
             grammar::with(
                 grammar::record(ctx, BASELINE),
                 grammar::at_most_one(&["width", "height"]),
             ),
             grammar::record(ctx, METRICS),
-            selector_shape(ctx, &[grammar::mandatory::<String>("binding")], &selectors),
+            super::keys::object_reference_schema(ctx),
         ])
     })
 }

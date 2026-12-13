@@ -450,3 +450,110 @@ fn check_prepares_science_without_fonts_or_publication() {
     figure.recipe(&path).unwrap();
     assert!(path.is_file());
 }
+
+#[test]
+fn fixed_paths_share_one_indexed_source_then_belong_to_the_native_drawing(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::DataClip,
+        elements::{ElementQuery, Path2D},
+        recipe::BindingValueType,
+        style::FillRule,
+    };
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("forms.toml");
+    std::fs::write(
+        &file,
+        r#"recipe_version="0.5.0"
+[bindings.forms]
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+[[plot.added_layers]]
+slot=0
+name="ink"
+elements=[{kind="path", path={binding="forms",index=-1}, clip={kind="path",path={binding="forms",index=0}}}]
+"#,
+    )?;
+    let mut recipe = Recipe::read(&file)?;
+    let roles = recipe.bindings()[0].requirements();
+    assert_eq!(roles.len(), 2);
+    assert!(roles
+        .iter()
+        .all(|r| r.value_type() == BindingValueType::Path2D && r.shape().is_empty()));
+    assert_eq!(roles[0].role(), "plot.added_layers[0].elements[0].path");
+    assert_eq!(
+        roles[1].role(),
+        "plot.added_layers[0].elements[0].clip.path"
+    );
+    recipe.rename_binding("forms", "art")?;
+    let clip = Path2D::rect(-2., 3., 20., 19.)?;
+    let ink = Path2D::new()
+        .move_to(-1., 5.)?
+        .cubic_to(2., -7., 8., 9., 11., 5.)?
+        .close()
+        .extend_path(&Path2D::rect(2., 4., 1., 1.)?)
+        .fill_rule(FillRule::EvenOdd)
+        .reference_area(97.)?;
+    let paths = [clip.clone(), ink.clone()];
+    let RecipeFigure::Drawing(drawing) = recipe.build_with([("art", &paths)])? else {
+        panic!()
+    };
+    let fixed = drawing.get_recipe()?;
+    assert!(fixed.bindings().is_empty());
+    let RecipeFigure::Drawing(rebuilt) = fixed.build()? else {
+        panic!()
+    };
+    let leaf = rebuilt.element_ref(ElementQuery::children(&rebuilt.element_ref("ink")?))?;
+    let snapshot = rebuilt.read_element(&leaf)?;
+    let element = snapshot.get_element().unwrap();
+    assert_eq!(element.get_path(), Some(&ink));
+    assert_eq!(element.get_clip(), Some(&DataClip::path(clip)?));
+    Ok(())
+}
+
+#[test]
+fn a_marker_binding_needs_a_real_shape_before_style_projection() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{elements::Path2D, style::PointShape};
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("marker.toml");
+    std::fs::write(
+        &file,
+        r#"recipe_version="0.5.0"
+[bindings.symbol]
+[bindings.xy]
+[plot]
+kind="scatter"
+input.xy={x={binding="xy"},y={binding="xy"}}
+point_shape_override={path={binding="symbol"}}
+"#,
+    )?;
+    let mut recipe = Recipe::read(file)?;
+    let role = "plot.point_shape_override.path";
+    assert!(recipe.style().unwrap_err().to_string().contains(role));
+    let xy = NumericValues::new("position", [1., 2.]);
+    let inputs = Bindings::new()
+        .bind("xy", &xy)?
+        .bind("symbol", Path2D::new())?;
+    let err = recipe.check_with(&inputs).unwrap_err().to_string();
+    assert!(
+        err.contains(role) && err.contains("symbol") && err.contains("non-empty"),
+        "{err}"
+    );
+
+    recipe.set_selector(role, BindingSelector::key("Q"))?;
+    let path = Path2D::circle(1., -2., 7.)?.reference_area(99.)?;
+    let symbols = Bindings::new().bind("Q", &path)?;
+    let inputs = Bindings::new().bind("xy", &xy)?.bind("symbol", &symbols)?;
+    let RecipeFigure::Scatter(plot) = recipe.build_with(&inputs)? else {
+        panic!()
+    };
+    assert_eq!(
+        plot.get_point_shape(),
+        Some(&PointShape::path(path.clone())?)
+    );
+    assert!(plot.get_recipe()?.style()?.bindings().is_empty());
+    assert!(plot.clear_point_shape().get_point_shape().is_none());
+    Ok(())
+}

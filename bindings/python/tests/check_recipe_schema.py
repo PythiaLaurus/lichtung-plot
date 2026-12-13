@@ -40,7 +40,17 @@ unit = "day"
 
 def cases():
     """(name, declaration, schema accepts, read accepts, check succeeds)."""
+    symbol = (
+        '[bindings.symbol]\n[bindings.xy]\n[plot]\nkind="scatter"\n'
+        'input.xy={x={binding="xy"},y={binding="xy"}}\n'
+    )
     return [
+        ("path-binding", symbol + 'point_shape_override={path={binding="symbol",key="Q"}}\n',
+         True, True, False),
+        ("mixed-path", symbol + 'point_shape_override={path={binding="symbol",commands=[]}}\n',
+         False, False, False),
+        ("style-path-binding", '[plot]\nscope="style"\nkind="scatter"\ntheme={preset="chi"}\n'
+         'point_shape_override={path={binding="symbol"}}\n', False, False, False),
         ("theme-preset", '[theme]\npreset="nature"\n[theme.axes]\ngrid=false\n', True, True, True),
         ("theme-override", '[theme.typography.root.title]\nfont_size=19.5\n', True, True, True),
         ("typed-prose", NAMED + LINE.replace('y="rain"', 'y="rain_mm"') + r'''

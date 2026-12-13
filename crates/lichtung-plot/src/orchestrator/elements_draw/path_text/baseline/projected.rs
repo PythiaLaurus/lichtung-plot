@@ -6,7 +6,7 @@ mod jet;
 mod line;
 pub(super) use line::{axial, same_direction};
 
-use super::{left, Curve, Part, ACCURACY};
+use super::{endpoint_velocity, left, Curve, Factor, Part, ACCURACY};
 use crate::coordinates::{space::curve::CurveMap, Affine2D, AxisScale};
 use crate::elements::{ArcSegment, PathCommand};
 use crate::numeric::interval::Interval as I;
@@ -46,6 +46,42 @@ impl Source {
                 Point::from(s.center()) + Vec2::new(cos, sin) * s.radius()
             }
         }
+    }
+
+    // Signed curvature of the parallel and its first three derivatives
+    // by Q mileage. With v=P', angle rate w=cross(v,v')/|v|², Q speed
+    // is |v|+d*w. No division by curvature, even at an inflection.
+    pub(super) fn curvature_bounds(self, t: I, d: f64) -> Option<[I; 4]> {
+        let ([x, y], factor) = match self {
+            Self::Cubic(c) if c.p0 == c.p1 || c.p2 == c.p3 => {
+                let (factor, [a, b]) = endpoint_velocity(c, |p, q, k| {
+                    let delta = |p, q| exact(q).add(exact(p).neg()).mul(exact(k));
+                    [delta(p.x, q.x), delta(p.y, q.y)]
+                })?;
+                let velocity = std::array::from_fn(|i| {
+                    let slope = b[i].add(a[i].neg());
+                    Jet([a[i].add(t.mul(slope)), slope, I::ZERO, I::ZERO, I::ZERO])
+                });
+                let u = Jet([t, I::ONE, I::ZERO, I::ZERO, I::ZERO]);
+                let h = match factor {
+                    Factor::T => u,
+                    Factor::OneMinusT => Jet::constant(1.).add(u.scale(-1.)),
+                };
+                (velocity, h)
+            }
+            _ => (self.jets(t).map(|(_, v)| v), Jet::constant(1.)),
+        };
+        let squared = x.mul(x).add(y.mul(y));
+        let cross = x.mul(y.derivative()).add(y.mul(x.derivative()).scale(-1.));
+        let rate = cross.divide(squared)?;
+        let speed = squared.sqrt()?.mul(factor).add(rate.scale(d));
+        let mut k = rate.divide(speed)?;
+        let mut bounds = [k.0[0]; 4];
+        for value in &mut bounds[1..] {
+            k = k.derivative().divide(speed)?;
+            *value = k.0[0];
+        }
+        Some(bounds)
     }
 
     // (coordinate, derivative), through fourth order. In particular a cubic
@@ -802,7 +838,7 @@ pub(super) fn push(
             if start == end {
                 return Err(interval_error(full, "unresolvable projected line"));
             }
-            return part.push(Curve::Line(start, end, None));
+            return part.push(Curve::Line(start, end, super::LineSource::Projected));
         }
     }
     trace.push_interval(part, full)

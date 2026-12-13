@@ -583,6 +583,8 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
             .map(|&field| {
                 let shape = match field {
                     "scope" => grammar::literal("style"),
+                    "point_shape_override" => ctx.reference::<crate::style::PointShape>(),
+                    "interaction_styles" => ctx.reference::<Option<Vec<crate::plots::InteractionStyle>>>(),
                     "title"
                     | "subtitle"
                     | "caption"
@@ -814,6 +816,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
     let source = item
         .as_table_like()
         .ok_or_else(|| invalid("expected a Plot declaration"))?;
+    super::paths::check_plot_markers(item)?;
     let kind = plot_kind(&field::<String>(source, "kind", None)?)?;
     let mut style = InlineTable::new();
     style.insert("scope", "style".into());

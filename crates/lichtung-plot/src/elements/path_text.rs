@@ -136,14 +136,35 @@ pub struct PathTextGuide {
 }
 
 impl PathTextGuide {
+    pub(crate) fn validate_station(station: PathStation) -> Result<()> {
+        match station {
+            PathStation::Px(s) if s.is_finite() && s >= 0. => (),
+            PathStation::Fraction(f) if (0. ..=1.).contains(&f) => (),
+            _ => {
+                return Err(Error::Data(
+                    "pathtext at requires finite nonnegative pixels or a fraction in [0, 1]".into(),
+                ))
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate_parts(&self) -> Result<()> {
-        if let Some(parts) = &self.line_parts {
+        Self::validate_line_parts(self.part, self.continue_parts, self.line_parts.as_deref())
+    }
+
+    pub(crate) fn validate_line_parts(
+        part: usize,
+        continue_parts: bool,
+        lines: Option<&[usize]>,
+    ) -> Result<()> {
+        if let Some(parts) = lines {
             if parts.is_empty() {
                 return Err(Error::Data(
                     "pathtext line_parts requires at least one part".into(),
                 ));
             }
-            if self.part != 0 || self.continue_parts {
+            if part != 0 || continue_parts {
                 return Err(Error::Data(
                     "pathtext line_parts conflicts with a nonzero part or continue_parts(true)"
                         .into(),
@@ -366,15 +387,7 @@ impl PathText {
     /// Anchor at a CSS pixel distance or [`PathStation::Fraction`].
     pub fn at(mut self, station: impl Into<PathStation>) -> Result<Self> {
         let station = station.into();
-        match station {
-            PathStation::Px(s) if s.is_finite() && s >= 0. => (),
-            PathStation::Fraction(f) if (0. ..=1.).contains(&f) => (),
-            _ => {
-                return Err(Error::Data(
-                    "pathtext at requires finite nonnegative pixels or a fraction in [0, 1]".into(),
-                ))
-            }
-        }
+        PathTextGuide::validate_station(station)?;
         self.guide.at = Some(station);
         Ok(self)
     }
@@ -514,8 +527,8 @@ impl PathText {
     }
 
     /// Continuously map the selected glyph outlines and rules along the
-    /// offset baseline. Disabled by default. Supports straight lines and
-    /// circular arcs under circle-preserving projection. Ink overhanging
+    /// offset baseline. Disabled by default. Supports affine lines,
+    /// quadratic and cubic Béziers, and circle-preserving arcs. Ink overhanging
     /// an open end continues along its tangent. Terminal overflow clipping,
     /// external graphics and undefined or folded normals are unsupported.
     /// For curved outlines use outlined SVG or PNG rather than selectable SVG.

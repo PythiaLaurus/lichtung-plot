@@ -39,7 +39,7 @@ use crate::elements::path::{AngleUnit, ArcEnd, CurveShape, Geometry2D, Path2D, P
 use crate::elements::scene::{
     AuthoredLayer, Element, ElementKind, ImageOrigin, ImageSampling, InterpolationStage, PixelData,
 };
-use crate::elements::{LayerKey, LayerSlot, SignificanceMarkStyle};
+use crate::elements::{ops, ElementQuery, ElementRef, LayerKey, LayerSlot, SignificanceMarkStyle};
 use crate::layout::{Anchor, FacetCell, PanelPath};
 use crate::numeric::format::NumericFormat;
 use crate::recipe::capture::{portable_key, Capture};
@@ -63,7 +63,7 @@ use crate::text::{FontStack, TextLayout};
 use crate::theme::TextTheme;
 use crate::{Color, Error, Result, Text};
 
-use super::path_text;
+use super::{path_text, paths};
 
 fn num(item: &Item, label: &str) -> Result<f64> {
     item.as_float()
@@ -405,7 +405,7 @@ fn clip_schema(ctx: &mut Schema) -> serde_json::Value {
             grammar::object(
                 [
                     ("kind", grammar::literal("path")),
-                    ("path", path2d_schema(ctx)),
+                    ("path", paths::schema(ctx)),
                     ("transform", serde_json::json!({})),
                 ],
                 &["kind", "path"],
@@ -430,11 +430,15 @@ pub(crate) fn encode_clip(clip: &DataClip) -> Value {
     }
 }
 
-pub(crate) fn decode_clip(item: &Item) -> Result<DataClip> {
+fn read_clip(
+    item: &Item,
+    owner: &str,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<paths::Input<DataClip>> {
     if let Some(s) = item.as_str() {
         return match s {
-            "panel" => Ok(DataClip::Panel),
-            "visible" => Ok(DataClip::Visible),
+            "panel" => Ok(paths::Input::Fixed(DataClip::Panel)),
+            "visible" => Ok(paths::Input::Fixed(DataClip::Visible)),
             other => Err(invalid(format!(
                 "unknown clip mode {other:?}; expected 'panel' or 'visible'"
             ))),
@@ -444,15 +448,20 @@ pub(crate) fn decode_clip(item: &Item) -> Result<DataClip> {
     if str_field(t, "kind")? != "path" {
         return Err(invalid("clip table kind must be 'path'"));
     }
-    let p = decode_path2d(
+    let transform = t.get("transform").map(decode_transform).transpose()?;
+    paths::Input::read(
         t.get("path")
             .ok_or_else(|| invalid("clip requires 'path'"))?,
-    )?;
-    let mut clip = DataClip::path(p)?;
-    if let Some(tf) = t.get("transform") {
-        clip = clip.transform(decode_transform(tf)?)?;
-    }
-    Ok(clip)
+        format!("{owner}.clip.path"),
+        requirements,
+        move |path| {
+            let clip = DataClip::path(path)?;
+            match transform {
+                Some(tf) => clip.transform(tf),
+                None => Ok(clip),
+            }
+        },
+    )
 }
 
 // ── Paint / Stroke / PathEffect / ArrowStyle ─────────────────────────────────
@@ -576,7 +585,7 @@ pub(crate) fn encode_paint(paint: &Paint) -> Result<Value> {
             }
             match &tile.source {
                 crate::style::TileSource::Element(el) => {
-                    t.insert("element", capture_element(el, None, "tile.element")?);
+                    t.insert("element", capture_element(el, None, None, "tile.element")?);
                 }
                 crate::style::TileSource::Image(asset) => {
                     let Some(path) = asset.source_path() else {
@@ -1656,6 +1665,7 @@ enum PendingAssetSource {
 }
 
 enum PendingElement {
+    Paths(Box<PendingElement>, paths::ElementPaths),
     Static(Box<Element>),
     Group {
         template: Box<Element>,
@@ -1680,6 +1690,11 @@ impl PendingElement {
     fn build(self, resolver: &mut Resolver<'_>) -> Result<Element> {
         match self {
             Self::Static(el) => Ok(*el),
+            Self::Paths(base, paths) => {
+                let mut element = base.build(resolver)?;
+                paths.apply(resolver, &mut element)?;
+                Ok(element)
+            }
             Self::Group {
                 mut template,
                 children,
@@ -1834,7 +1849,12 @@ impl PendingElement {
     }
 }
 
-fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) -> Result<Value> {
+fn capture_element(
+    el: &Element,
+    plot: Option<&PlotDescription>,
+    mut capture: Option<&mut Capture>,
+    path: &str,
+) -> Result<Value> {
     let mut t = InlineTable::new();
     match &el.kind {
         ElementKind::Point { x, y } => {
@@ -1968,7 +1988,8 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
                 t.insert("kind", path_text::KIND.into());
                 t.insert(
                     "guide",
-                    path_text::encode(guide).map_err(|e| e.with_prefix(path))?,
+                    path_text::encode(guide, plot)
+                        .map_err(|e| e.with_prefix(&format!("{path}.guide")))?,
                 );
             } else {
                 t.insert("kind", "text".into());
@@ -1982,6 +2003,7 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
             for (i, ch) in children.iter().enumerate() {
                 arr.push(capture_element(
                     ch,
+                    plot,
                     capture.as_deref_mut(),
                     &format!("{path}.children[{i}]"),
                 )?);
@@ -2024,7 +2046,7 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
             }
             t.insert(
                 "symbol",
-                capture_element(symbol, Some(cap), &format!("{path}.symbol"))?,
+                capture_element(symbol, None, Some(cap), &format!("{path}.symbol"))?,
             );
         }
         ElementKind::Custom { .. } => {
@@ -2488,13 +2510,14 @@ fn decode_static_element(item: &Item) -> Result<Element> {
         "tile.element",
         None,
         &mut unused,
-        ElementOwner::Tile,
+        &mut ElementOwner::Tile,
     )?)
 }
 
 fn unwrap_static_element(pending: PendingElement) -> Result<Element> {
     match pending {
         PendingElement::Static(el) => Ok(*el),
+        PendingElement::Paths(..) => Err(invalid("a decorative tile requires static paths")),
         PendingElement::Group {
             mut template,
             children,
@@ -2542,9 +2565,12 @@ fn unwrap_static_element(pending: PendingElement) -> Result<Element> {
 
 // Groups inherit their owner. Marker prototypes can have their own inputs
 // but cannot use the enclosing layer's columns as a path.
-#[derive(Clone, Copy)]
-enum ElementOwner {
-    Layer { has_xy: bool, grouped: bool },
+enum ElementOwner<'a> {
+    Layer {
+        has_xy: bool,
+        grouped: bool,
+        links: &'a mut path_text::Links,
+    },
     Marker,
     Tile,
 }
@@ -2554,7 +2580,24 @@ fn read_element(
     path: &str,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
-    owner: ElementOwner,
+    owner: &mut ElementOwner<'_>,
+) -> Result<PendingElement> {
+    let mut paths = paths::ElementPaths::default();
+    let element = read_element_template(item, path, fallback, requirements, owner, &mut paths)?;
+    Ok(if paths.is_empty() {
+        element
+    } else {
+        PendingElement::Paths(Box::new(element), paths)
+    })
+}
+
+fn read_element_template(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+    owner: &mut ElementOwner<'_>,
+    pending: &mut paths::ElementPaths,
 ) -> Result<PendingElement> {
     let allow_data_bindings = !matches!(owner, ElementOwner::Tile);
     let raw = item
@@ -2702,10 +2745,27 @@ fn read_element(
             };
             e
         }
-        "path" => Element::path(decode_path2d(
-            t.get("path")
-                .ok_or_else(|| invalid("path element missing path"))?,
-        )?),
+        "path" | "polygon" => {
+            let polygon = kind_str == "polygon";
+            paths::Input::read(
+                t.get("path")
+                    .ok_or_else(|| invalid("path element missing path"))?,
+                format!("{path}.path"),
+                requirements,
+                move |p| {
+                    if !polygon {
+                        return Ok(Element::path(p));
+                    }
+                    let mut element = Element::path(p.clone());
+                    element.kind = ElementKind::Polygon {
+                        geometry: Geometry2D::from(p),
+                    };
+                    Ok(element)
+                },
+            )?
+            .stage(&mut pending.geometry)
+            .unwrap_or_else(Element::point)
+        }
         "arc" => {
             let unit = t
                 .get("unit")
@@ -2823,17 +2883,6 @@ fn read_element(
                 "height",
             )?,
         )?,
-        "polygon" => {
-            let p = decode_path2d(
-                t.get("path")
-                    .ok_or_else(|| invalid("polygon element missing path"))?,
-            )?;
-            let mut e = Element::path(p.clone());
-            e.kind = ElementKind::Polygon {
-                geometry: Geometry2D::from(p),
-            };
-            e
-        }
         "ribbon" => {
             let mut e = Element::ribbon_template();
             e.kind = ElementKind::Ribbon {
@@ -2854,14 +2903,24 @@ fn read_element(
             if kind_str == "text" {
                 Element::text(text)
             } else {
-                let label = path_text::read(t, text).map_err(|e| e.with_prefix(path))?;
+                let links = match owner {
+                    ElementOwner::Layer { links, .. } => Some(&mut **links),
+                    _ => None,
+                };
+                let label = path_text::read(t, text, path, links, requirements)
+                    .map_err(|e| e.with_prefix(&format!("{path}.guide")))?
+                    .stage(&mut pending.geometry)
+                    .unwrap_or_else(Element::point);
                 if label.kind.layer_xy_guide() {
-                    let ElementOwner::Layer { has_xy, grouped } = owner else {
+                    let ElementOwner::Layer {
+                        has_xy, grouped, ..
+                    } = owner
+                    else {
                         return Err(invalid(format!(
                             "{path}: LayerXY pathtext cannot be stamped as a marker prototype"
                         )));
                     };
-                    crate::elements::ops::path_text::validate_layer_xy(has_xy, grouped)
+                    crate::elements::ops::path_text::validate_layer_xy(*has_xy, *grouped)
                         .map_err(|e| e.with_prefix(path))?;
                 }
                 label
@@ -2908,7 +2967,7 @@ fn read_element(
                 &format!("{path}.symbol"),
                 marker_fallback.as_deref().or(fallback),
                 requirements,
-                ElementOwner::Marker,
+                &mut ElementOwner::Marker,
             )?;
             pending_markers = Some((x, y, sr, Box::new(sym)));
             Element::point()
@@ -3050,7 +3109,8 @@ fn read_element(
         el.fill_rule = Some(parse_str_item(fr, "fill_rule", FillRule::parse_str)?);
     }
     if let Some(ps) = t.get("point_shape") {
-        el.point_shape = Some(PointShape::decode(ps, None)?);
+        el.point_shape = paths::shape(ps, &format!("{path}.point_shape"), requirements)?
+            .stage(&mut pending.fields.shape);
     }
     if let Some(pr) = t.get("point_radius") {
         el.point_radius = Some(num(pr, "point_radius")?);
@@ -3081,7 +3141,7 @@ fn read_element(
         el.transform = Some(decode_transform(tf)?);
     }
     if let Some(cl) = t.get("clip") {
-        el.clip = Some(decode_clip(cl)?);
+        el.clip = read_clip(cl, path, requirements)?.stage(&mut pending.fields.clip);
     }
     if let Some(at) = t.get("at") {
         let at_t = table(at, &["point", "transform"])?;
@@ -3681,7 +3741,7 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
             ("fill", serde_json::json!({})),
             ("stroke", serde_json::json!({})),
             ("fill_rule", serde_json::json!({ "type": "string" })),
-            ("point_shape", ctx.reference::<PointShape>()),
+            ("point_shape", paths::shape_schema(ctx)),
             ("point_radius", num_val.clone()),
             ("point_outline", serde_json::json!({})),
             ("path_effects", serde_json::json!({ "type": "array" })),
@@ -3756,7 +3816,7 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                 ],
                 &[],
             ),
-            variant("path", vec![("path", path2d_schema(ctx))], &["path"]),
+            variant("path", vec![("path", paths::schema(ctx))], &["path"]),
             variant(
                 "arc",
                 vec![
@@ -3818,7 +3878,7 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                 ],
                 &["x", "y", "width", "height"],
             ),
-            variant("polygon", vec![("path", path2d_schema(ctx))], &["path"]),
+            variant("polygon", vec![("path", paths::schema(ctx))], &["path"]),
             variant(
                 "ribbon",
                 vec![
@@ -3833,14 +3893,20 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                 vec![("text", Text::recipe_content_schema(ctx))],
                 &["text"],
             ),
-            variant(
-                path_text::KIND,
-                vec![
-                    ("text", Text::recipe_content_schema(ctx)),
-                    ("guide", path_text::schema(ctx)),
-                    ("range_effect", grammar::literal("exclude")),
-                ],
-                &["text", "guide"],
+            grammar::with(
+                variant(
+                    path_text::KIND,
+                    vec![
+                        ("text", Text::recipe_content_schema(ctx)),
+                        ("guide", path_text::schema(ctx)),
+                        ("range_effect", grammar::literal("exclude")),
+                    ],
+                    &["text", "guide"],
+                ),
+                serde_json::json!({
+                    "if":{"properties":{"guide":grammar::required(&["element"])}},
+                    "then":grammar::forbidden(path_text::FRAME_FIELDS)
+                }),
             ),
             variant(
                 "group",
@@ -4193,7 +4259,7 @@ struct PendingScientificLayer {
     source_region: Option<PanelPath>,
     x_axis: Option<AxisRef>,
     y_axis: Option<AxisRef>,
-    clip: Option<DataClip>,
+    clip: Option<paths::Input<DataClip>>,
     domain_use: DomainUse,
     layer_key: Option<LayerKey>,
     color_offset: usize,
@@ -4226,7 +4292,7 @@ struct PendingAuthoredLayer {
     categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
     point_size: Option<(BindingRequirement, SizeScale)>,
     line_width: Option<(BindingRequirement, WidthScale)>,
-    clip: DataClip,
+    clip: paths::Input<DataClip>,
     x_axis: Option<AxisRef>,
     y_axis: Option<AxisRef>,
     transform: Option<Transform2D>,
@@ -4319,7 +4385,7 @@ impl PendingAddedLayer {
                     layer.line_width = line_width
                         .map(|(req, sc)| Ok::<_, Error>((req.numeric(res)?, sc)))
                         .transpose()?;
-                    layer.clip = clip;
+                    layer.clip = clip.build(res)?;
                     layer.x_axis = x_axis;
                     layer.y_axis = y_axis;
                     layer.transform = transform;
@@ -4374,7 +4440,7 @@ impl PendingAddedLayer {
                     source_region,
                     x_axis,
                     y_axis,
-                    clip,
+                    clip: clip.map(|value| value.build(resolver)).transpose()?,
                     domain_use,
                     key_from_overlay: false,
                     color_offset,
@@ -4393,6 +4459,7 @@ impl PendingAddedLayer {
 }
 
 fn encode_added_layer(
+    plot: &PlotDescription,
     entry: &AddedLayerEntry,
     idx: usize,
     capture: &mut Capture,
@@ -4488,6 +4555,7 @@ fn encode_added_layer(
             for (el_idx, e) in l.elements.iter().enumerate() {
                 els.push(capture_element(
                     e,
+                    Some(plot),
                     Some(cap),
                     &format!("{path}.elements[{el_idx}]"),
                 )?);
@@ -4670,6 +4738,7 @@ fn encode_added_layer(
 }
 
 fn decode_added_layer(
+    links: &mut path_text::Links,
     item: &Item,
     path: &str,
     fallback: Option<&str>,
@@ -4749,7 +4818,10 @@ fn decode_added_layer(
                 .get("y_axis")
                 .map(|v| AxisRef::decode(v, None))
                 .transpose()?;
-            let clip = t.get("clip").map(decode_clip).transpose()?;
+            let clip = t
+                .get("clip")
+                .map(|item| read_clip(item, path, requirements))
+                .transpose()?;
             let domain_use = match t.get("domain_use") {
                 Some(v) => parse_str_item(v, "domain_use", DomainUse::parse_str)?,
                 None => DomainUse::Include,
@@ -4862,7 +4934,8 @@ fn decode_added_layer(
             &format!("{path}.elements[{el_idx}]"),
             layer_fallback.as_deref(),
             requirements,
-            ElementOwner::Layer {
+            &mut ElementOwner::Layer {
+                links,
                 has_xy: x.is_some() && y.is_some(),
                 grouped: group.is_some() || hue.is_some(),
             },
@@ -4935,9 +5008,9 @@ fn decode_added_layer(
         .transpose()?;
     let clip = t
         .get("clip")
-        .map(decode_clip)
+        .map(|item| read_clip(item, path, requirements))
         .transpose()?
-        .unwrap_or(DataClip::Panel);
+        .unwrap_or(paths::Input::Fixed(DataClip::Panel));
     let x_axis = t
         .get("x_axis")
         .map(|v| AxisRef::decode(v, None))
@@ -5003,7 +5076,13 @@ fn decode_added_layer(
 }
 
 fn validate_rebuilt_added_layers(desc: &PlotDescription) -> Result<()> {
-    let mut seen_slots = std::collections::HashSet::new();
+    let mut seen_slots: std::collections::HashSet<_> = desc
+        .payload
+        .point_layer_slots
+        .iter()
+        .chain(&desc.payload.bar_point_layer_slots)
+        .copied()
+        .collect();
     let mut seen_names = std::collections::HashSet::new();
     for (idx, entry) in desc.added_layers_spec().iter().enumerate() {
         let ctx = format!("added_layers[{idx}]");
@@ -5157,6 +5236,7 @@ pub(crate) struct PortableSelector {
 }
 
 pub(crate) struct PortableOverrideEntry {
+    paths: paths::Fields,
     style_only: bool,
     text_appearance: Option<ProseStyle>,
     selector: PortableSelector,
@@ -5636,6 +5716,9 @@ fn decode_color_or_channel(item: &Item, style_only: bool) -> Result<ColorChannel
 fn decode_local_record(
     item: &Item,
     style_only: bool,
+    owner: &str,
+    requirements: &mut Vec<BindingRequirement>,
+    pending: &mut paths::Fields,
 ) -> Result<(LocalEditRecord, Vec<ElementEditField>, Option<ProseStyle>)> {
     use ElementEditField as F;
     let mut text_appearance = None;
@@ -5659,7 +5742,12 @@ fn decode_local_record(
                 fields.push(F::PointSize);
             }
             "point_shape" => {
-                rec.point_shape = Some(PointShape::decode(v, None)?);
+                rec.point_shape = if style_only {
+                    Some(PointShape::decode(v, None)?)
+                } else {
+                    paths::shape(v, &format!("{owner}.point_shape"), requirements)?
+                        .stage(&mut pending.shape)
+                };
                 fields.push(F::PointShape);
             }
             "point_alpha" => {
@@ -5927,7 +6015,7 @@ fn decode_local_record(
                 fields.push(F::PlacementOffset);
             }
             "clip" if !style_only => {
-                rec.clip = Some(decode_clip(v)?);
+                rec.clip = read_clip(v, owner, requirements)?.stage(&mut pending.clip);
                 fields.push(F::Clip);
             }
             other => {
@@ -5969,38 +6057,7 @@ impl OverrideRows {
         {
             return Ok(());
         }
-        let mut sel = InlineTable::new();
-        let layer = match &selector.layer {
-            LayerAddress::Primary => Value::from("primary"),
-            LayerAddress::AddedSlot(slot) => slot.encode(),
-            LayerAddress::AddedName(name) => {
-                let mut named = InlineTable::new();
-                named.insert("name", name.encode());
-                named.into()
-            }
-        };
-        sel.insert("layer", layer);
-        if let Some(role) = selector.role {
-            sel.insert("role", role.as_str().into());
-        }
-        if let Some(side) = selector.side {
-            sel.insert("side", side.as_str().into());
-        }
-        if !selector.element_path.is_empty() {
-            sel.insert("element_path", selector.element_path.encode());
-        }
-        if let Some(panel) = &selector.panel {
-            sel.insert("panel", panel.encode());
-        }
-        if let Some(selection) = &selector.selection {
-            let (key, value) = match selection {
-                ElementSelection::RowId(id) => ("row_id", id.encode()),
-                ElementSelection::RowSlot(slot) => ("row_slot", slot.encode()),
-                ElementSelection::Group(gk) => ("group", encode_group_key(gk)?),
-                ElementSelection::Member(mk) => ("member", encode_member_key(mk)?),
-            };
-            sel.insert(key, value);
-        }
+        let sel = selector.encode()?;
         let key = sel.to_string();
         let props = encode_local_record(rec, style_only)
             .map_err(|e| e.with_prefix(&format!("element_overrides[{key}].properties")))?;
@@ -6070,10 +6127,27 @@ pub(crate) fn decode_element_overrides(
     item: &Item,
     style_only: bool,
 ) -> Result<Vec<PortableOverrideEntry>> {
+    // Style projection discards clip geometry but must not drop a dependent marker.
+    let entries = read_overrides(item, style_only, "plot", &mut Vec::new())?;
+    for entry in &entries {
+        if let Some(shape) = &entry.paths.shape {
+            return Err(shape.style_error());
+        }
+    }
+    Ok(entries)
+}
+
+fn read_overrides(
+    item: &Item,
+    style_only: bool,
+    path: &str,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<Vec<PortableOverrideEntry>> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for (i, it) in array_items(item)?.enumerate() {
-        let entry = decode_override(it, style_only)
+        let owner = format!("{path}.element_overrides[{i}].properties");
+        let entry = decode_override(it, style_only, &owner, requirements)
             .map_err(|e| e.with_prefix(&format!("element_overrides[{i}]")))?;
         if style_only && !seen.insert(entry.selector.clone()) {
             return Err(invalid(format!(
@@ -6086,14 +6160,7 @@ pub(crate) fn decode_element_overrides(
     Ok(out)
 }
 
-fn decode_override(it: &Item, style_only: bool) -> Result<PortableOverrideEntry> {
-    let entry = table(it, &["selector", "properties"])?;
-    let sel_item = entry
-        .get("selector")
-        .ok_or_else(|| invalid("element_overrides entry missing 'selector'"))?;
-    let props_item = entry
-        .get("properties")
-        .ok_or_else(|| invalid("element_overrides entry missing 'properties'"))?;
+fn decode_selector(sel_item: &Item, require_nonempty_path: bool) -> Result<PortableSelector> {
     let st = table(
         sel_item,
         &[
@@ -6118,8 +6185,8 @@ fn decode_override(it: &Item, style_only: bool) -> Result<PortableOverrideEntry>
         }
         Some(_) => {
             return Err(invalid(
-                    "element_overrides selector 'layer' must be 'primary', an integer slot, or { name = '...' }",
-                ));
+                "selector 'layer' must be 'primary', an integer slot, or { name = '...' }",
+            ));
         }
     };
     let role = st
@@ -6150,7 +6217,7 @@ fn decode_override(it: &Item, style_only: bool) -> Result<PortableOverrideEntry>
         })
         .transpose()?
         .unwrap_or_default();
-    if style_only && st.contains_key("element_path") && element_path.is_empty() {
+    if require_nonempty_path && st.contains_key("element_path") && element_path.is_empty() {
         return Err(invalid("selector.element_path cannot be empty"));
     }
     let panel = st
@@ -6178,19 +6245,53 @@ fn decode_override(it: &Item, style_only: bool) -> Result<PortableOverrideEntry>
     }
     if sel_count > 1 {
         return Err(invalid(
-                "element_overrides selector may specify at most one of row_id, row_slot, group, or member",
-            ));
+            "selector may specify at most one of row_id, row_slot, group, or member",
+        ));
     }
+    Ok(PortableSelector {
+        layer,
+        role,
+        side,
+        element_path,
+        panel,
+        selection,
+    })
+}
+
+fn decode_override(
+    it: &Item,
+    style_only: bool,
+    owner: &str,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<PortableOverrideEntry> {
+    let entry = table(it, &["selector", "properties"])?;
+    let sel_item = entry
+        .get("selector")
+        .ok_or_else(|| invalid("element_overrides entry missing 'selector'"))?;
+    let props_item = entry
+        .get("properties")
+        .ok_or_else(|| invalid("element_overrides entry missing 'properties'"))?;
+    let selector = decode_selector(sel_item, style_only)?;
+    let PortableSelector {
+        layer,
+        role,
+        side,
+        element_path,
+        panel,
+        selection,
+    } = &selector;
     if style_only && (selection.is_some() || panel.is_some()) {
         return Err(invalid(
                 "style recipe element_overrides may not target row_id, row_slot, group, member, or panel occurrences",
             ));
     }
+    let mut paths = paths::Fields::default();
     let (record, set_fields, text_appearance) =
-        decode_local_record(props_item, style_only).map_err(|e| e.with_prefix("properties"))?;
+        decode_local_record(props_item, style_only, owner, requirements, &mut paths)
+            .map_err(|e| e.with_prefix("properties"))?;
     if text_appearance.is_some()
         && (!matches!(
-            (&layer, role),
+            (layer, *role),
             (LayerAddress::Primary, Some(ElementRole::DataLabel))
                 | (LayerAddress::AddedSlot(_), None)
         ) || side.is_some()
@@ -6201,16 +6302,10 @@ fn decode_override(it: &Item, style_only: bool) -> Result<PortableOverrideEntry>
         ));
     }
     Ok(PortableOverrideEntry {
+        paths,
         style_only,
         text_appearance,
-        selector: PortableSelector {
-            layer,
-            role,
-            side,
-            element_path,
-            panel,
-            selection,
-        },
+        selector,
         record,
         set_fields,
     })
@@ -6389,6 +6484,197 @@ impl OverrideTargetKind {
 }
 
 impl PortableSelector {
+    pub(super) fn encode(&self) -> Result<InlineTable> {
+        let mut sel = InlineTable::new();
+        let layer = match &self.layer {
+            LayerAddress::Primary => Value::from("primary"),
+            LayerAddress::AddedSlot(slot) => slot.encode(),
+            LayerAddress::AddedName(name) => {
+                let mut named = InlineTable::new();
+                named.insert("name", name.encode());
+                named.into()
+            }
+        };
+        sel.insert("layer", layer);
+        if let Some(role) = self.role {
+            sel.insert("role", role.as_str().into());
+        }
+        if let Some(side) = self.side {
+            sel.insert("side", side.as_str().into());
+        }
+        if !self.element_path.is_empty() {
+            sel.insert("element_path", self.element_path.encode());
+        }
+        if let Some(panel) = &self.panel {
+            sel.insert("panel", panel.encode());
+        }
+        if let Some(selection) = &self.selection {
+            let (key, value) = match selection {
+                ElementSelection::RowId(id) => ("row_id", id.encode()),
+                ElementSelection::RowSlot(slot) => ("row_slot", slot.encode()),
+                ElementSelection::Group(gk) => ("group", encode_group_key(gk)?),
+                ElementSelection::Member(mk) => ("member", encode_member_key(mk)?),
+            };
+            sel.insert(key, value);
+        }
+        Ok(sel)
+    }
+
+    pub(super) fn carrier(plot: &PlotDescription, reference: &ElementRef) -> Result<Self> {
+        // A complete Plot may already be installed in a Canvas. Check the
+        // actual placement and leaf, but only export its plot-local address.
+        let (target, _) = ops::resolve_ref(
+            plot,
+            reference.root_id(),
+            reference.placement_id(),
+            reference.declaring_panel(),
+            reference,
+        )?;
+        if reference.is_occurrence_restricted() {
+            return Err(invalid(
+                "a carrier must be a declaration, not a panel occurrence",
+            ));
+        }
+        let (element_path, masked) = match target {
+            ops::ResolvedTarget::AuthoredElement {
+                vec_index, path, ..
+            } => {
+                let layer = plot.added_layers_spec()[vec_index]
+                    .as_authored()
+                    .expect("resolved native layer");
+                (path, layer.overlay_row_mask.is_some())
+            }
+            ops::ResolvedTarget::ScientificChild { vec_index, .. } => {
+                let source = &plot.added_layers_spec()[vec_index]
+                    .as_scientific()
+                    .expect("resolved scientific layer")
+                    .source;
+                (Vec::new(), source.payload.overlay_row_mask.is_some())
+            }
+            ops::ResolvedTarget::PrimaryChild { .. } => {
+                (Vec::new(), plot.payload.overlay_row_mask.is_some())
+            }
+            _ => return Err(invalid("pathtext carrier must be a terminal leaf")),
+        };
+        if masked {
+            return Err(invalid(
+                "cannot replay a carrier filtered by a source_view row mask",
+            ));
+        }
+        Ok(Self {
+            layer: match reference.layer_slot() {
+                LayerSlot::Primary => LayerAddress::Primary,
+                LayerSlot::Added(s) => LayerAddress::AddedSlot(s),
+            },
+            role: Some(reference.role()),
+            side: None,
+            element_path,
+            panel: None,
+            selection: reference.selection().cloned(),
+        })
+    }
+
+    pub(super) fn read_carrier(item: &Item, repeat: bool) -> Result<Self> {
+        let selector = decode_selector(item, true)?;
+        if item.get("layer").is_none()
+            || matches!(selector.layer, LayerAddress::AddedName(_))
+            || selector.side.is_some()
+            || selector.panel.is_some()
+        {
+            return Err(invalid(
+                "carrier requires a plot-local layer slot, without a name, panel or side",
+            ));
+        }
+        if !matches!(
+            selector.role,
+            Some(ElementRole::Line | ElementRole::Path | ElementRole::Segment)
+        ) {
+            return Err(invalid("carrier role must be line, path or segment"));
+        }
+        let line = selector.role == Some(ElementRole::Line);
+        if (selector.element_path.is_empty() && !line)
+            || (!selector.element_path.is_empty() && selector.layer == LayerAddress::Primary)
+        {
+            return Err(invalid("native carriers require an added layer and element_path; scientific carriers require role=line alone"));
+        }
+        if repeat && (!line || selector.selection.is_some()) {
+            return Err(invalid("repeat_groups requires an unselected line"));
+        }
+        match (&selector.selection, line) {
+            (None, _)
+            | (Some(ElementSelection::Group(_)), true)
+            | (Some(ElementSelection::RowSlot(_) | ElementSelection::RowId(_)), false) => {
+                Ok(selector)
+            }
+            _ => Err(invalid(
+                "carrier selection must be a line group or a record row_id or row_slot",
+            )),
+        }
+    }
+
+    // Query the installed declarations to acquire the new owner, parent,
+    // and observation/group domain. A native path is never a child ordinal
+    // on a scientific layer, even when both leaves have the Line role.
+    fn query(&self, plot: &PlotDescription, slot: LayerSlot) -> Result<ElementRef> {
+        let root = PanelPath::root();
+        let panel = self.panel.as_ref().unwrap_or(&root);
+        let query = |q: ElementQuery| {
+            ops::query_elements(plot, &plot.identity, &plot.identity, &root, panel, &q)
+        };
+        let [mut leaf]: [_; 1] = query(slot.into())?
+            .try_into()
+            .map_err(|_| invalid(format!("missing or ambiguous layer {slot:?}")))?;
+        let authored = matches!(
+            ops::resolve_ref(plot, &plot.identity, &plot.identity, &root, &leaf)?.0,
+            ops::ResolvedTarget::AuthoredRoot { .. }
+        );
+        if authored {
+            for &i in &self.element_path {
+                leaf = query(ElementQuery::children(&leaf))?
+                    .into_iter()
+                    .nth(i)
+                    .ok_or_else(|| {
+                        invalid(format!(
+                            "missing element_path {:?} in {slot:?}",
+                            self.element_path
+                        ))
+                    })?;
+            }
+            if let Some(role) = self.role.filter(|r| *r != leaf.role()) {
+                return Err(invalid(format!(
+                    "expected {} at {slot:?} element_path {:?}, found {}",
+                    role.as_str(),
+                    self.element_path,
+                    leaf.role().as_str()
+                )));
+            }
+        } else {
+            if !self.element_path.is_empty() || self.role != Some(ElementRole::Line) {
+                return Err(invalid(format!("expected a native layer at {slot:?}")));
+            }
+            let [line]: [_; 1] = query(ElementQuery::children(&leaf).role(ElementRole::Line))?
+                .try_into()
+                .map_err(|_| invalid(format!("missing or ambiguous Line on {slot:?}")))?;
+            leaf = line;
+        }
+        Ok(match &self.selection {
+            None => leaf,
+            Some(ElementSelection::Group(key)) => leaf.group(key.clone()),
+            Some(ElementSelection::RowSlot(index)) => leaf.row_slot(*index),
+            Some(ElementSelection::RowId(id)) => leaf.row_id(*id),
+            Some(ElementSelection::Member(key)) => leaf.member(key.clone()),
+        })
+    }
+
+    pub(super) fn resolve_carrier(&self, plot: &PlotDescription) -> Result<ElementRef> {
+        let slot = match self.layer {
+            LayerAddress::Primary => LayerSlot::Primary,
+            LayerAddress::AddedSlot(s) => LayerSlot::Added(s),
+            LayerAddress::AddedName(_) => unreachable!("validated carrier slot"),
+        };
+        self.query(plot, slot)
+    }
+
     fn check_style_target(&self, plot: &PlotDescription) -> Result<()> {
         match &self.layer {
             LayerAddress::Primary => {
@@ -6526,7 +6812,7 @@ impl PortableOverrideEntry {
         let (
             target_kind,
             instance,
-            allowed_fields,
+            mut allowed_fields,
             row_count,
             source_rows,
             group_keys,
@@ -6867,7 +7153,35 @@ impl PortableOverrideEntry {
             }
         };
 
-        if let Some(selection) = &sel.selection {
+        // Scoped authored records can delegate to a different domain:
+        // repeated labels follow the carrier, and record batches can be inline.
+        let authored = match &target_kind {
+            TargetKind::AuthoredRoot { vec_idx } | TargetKind::AuthoredElement { vec_idx, .. } => {
+                Some(&staged_desc.added_layers_spec()[*vec_idx])
+            }
+            _ => None,
+        };
+        if let Some(owner) = authored
+            .filter(|e| is_scoped || e.as_authored().is_some_and(ops::path_text::has_reference))
+        {
+            if sel.role.is_some() || sel.side.is_some() {
+                return Err(invalid(
+                    "authored overrides use element_path, not a scientific role or side",
+                ));
+            }
+            let reference = sel.query(staged_desc, LayerSlot::Added(owner.slot))?;
+            let props = ops::element_properties(
+                staged_desc,
+                &staged_desc.identity,
+                &staged_desc.identity,
+                &PanelPath::root(),
+                &reference,
+            )?;
+            for &field in &entry.set_fields {
+                props.check(field)?;
+            }
+            allowed_fields = props.supported;
+        } else if let Some(selection) = &sel.selection {
             match selection {
                 ElementSelection::RowId(id) => {
                     let Some(sr) = source_rows.as_ref() else {
@@ -7236,7 +7550,7 @@ fn override_rows_schema(ctx: &mut Schema, style_only: bool) -> serde_json::Value
                     "text": text,
                     "text_style": ctx.reference::<TextTheme>(),
                     "clip": clip_schema(ctx),
-                    "point_shape": ctx.reference::<PointShape>(),
+                    "point_shape": if style_only { ctx.reference::<PointShape>() } else { paths::shape_schema(ctx) },
                     "text_layout": ctx.reference::<TextLayout>()
                 }
             }
@@ -7663,7 +7977,7 @@ pub(crate) fn capture_plot_v04(
         for (idx, entry) in p.added_layers.iter().enumerate() {
             let layer_path = format!("{path}.added_layers[{idx}]");
             arr.push(
-                encode_added_layer(entry, idx, capture, &layer_path)
+                encode_added_layer(desc, entry, idx, capture, &layer_path)
                     .map_err(|e| e.with_prefix(&format!("added_layers[{idx}]")))?,
             );
         }
@@ -7906,6 +8220,7 @@ pub(crate) fn read_plot_v04(
         .get("line_width_label_format")
         .map(|it| NumericFormat::from_recipe_value(it).map(Arc::new))
         .transpose()?;
+    let mut links = path_text::Links::default();
     let added_layers = fields
         .get("added_layers")
         .map(|it| {
@@ -7913,7 +8228,7 @@ pub(crate) fn read_plot_v04(
                 .enumerate()
                 .map(|(idx, item)| {
                     let layer_path = format!("{path}.added_layers[{idx}]");
-                    decode_added_layer(item, &layer_path, root_fallback, requirements)
+                    decode_added_layer(&mut links, item, &layer_path, root_fallback, requirements)
                 })
                 .collect::<Result<Vec<_>>>()
         })
@@ -7925,7 +8240,7 @@ pub(crate) fn read_plot_v04(
         .transpose()?;
     let point_shape_override = fields
         .get("point_shape_override")
-        .map(|it| PointShape::decode(it, None))
+        .map(|it| paths::shape(it, &format!("{path}.point_shape_override"), requirements))
         .transpose()?;
     let point_outline_stroke = match fields.get("point_outline_stroke") {
         None => StyleOverride::Inherited,
@@ -8021,9 +8336,9 @@ pub(crate) fn read_plot_v04(
         .map(decode_scale_groups)
         .transpose()?
         .unwrap_or_default();
-    let overrides = fields
+    let mut overrides = fields
         .get("element_overrides")
-        .map(|it| decode_element_overrides(it, false))
+        .map(|it| read_overrides(it, false, path, requirements))
         .transpose()?
         .unwrap_or_default();
 
@@ -8056,7 +8371,11 @@ pub(crate) fn read_plot_v04(
             p.drawing_editable = drawing_editable;
             let mut max_slot = p.next_added_slot;
             for ae in built_added_layers {
-                max_slot = max_slot.max(ae.slot + 1);
+                max_slot = max_slot.max(
+                    ae.slot
+                        .checked_add(1)
+                        .ok_or_else(|| invalid("added layer slot overflow"))?,
+                );
                 if !p.layer_draw_order.contains(&LayerSlot::Added(ae.slot)) {
                     p.layer_draw_order.push(LayerSlot::Added(ae.slot));
                 }
@@ -8075,7 +8394,9 @@ pub(crate) fn read_plot_v04(
             p.line_width_legend = line_width_legend;
             p.line_width_label = line_width_label;
             p.line_width_label_format = line_width_label_format;
-            p.point_shape_override = point_shape_override;
+            p.point_shape_override = point_shape_override
+                .map(|shape| shape.build(resolver))
+                .transpose()?;
             match &point_outline_stroke {
                 StyleOverride::Disabled => {
                     p.point_outline_visible = false;
@@ -8136,7 +8457,15 @@ pub(crate) fn read_plot_v04(
         }
         desc.payload_mut().local_axis_overrides = local_axis_overrides;
         validate_rebuilt_added_layers(desc)?;
+        path_text::install(desc, links)?;
         crate::scales::resolve::refresh_plot_scale_groups(desc)?;
+        for entry in &mut overrides {
+            std::mem::take(&mut entry.paths).apply(
+                resolver,
+                &mut entry.record.point_shape,
+                &mut entry.record.clip,
+            )?;
+        }
         apply_element_overrides(desc, overrides)?;
         Ok(())
     }))
@@ -8150,7 +8479,14 @@ mod tests {
         let doc: toml_edit::DocumentMut = format!("properties = {{ {properties} }}")
             .parse()
             .expect("valid TOML properties table");
-        decode_local_record(&doc["properties"], false).map(|(rec, _, _)| rec)
+        decode_local_record(
+            &doc["properties"],
+            false,
+            "properties",
+            &mut Vec::new(),
+            &mut super::paths::Fields::default(),
+        )
+        .map(|(rec, _, _)| rec)
     }
 
     #[test]

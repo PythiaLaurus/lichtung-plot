@@ -241,8 +241,12 @@ For a Rust path label, a full recipe keeps the original `Path2D` or
 the independent layer's `x` and `y` selections (`PathTextCarrier::LayerXY`).
 Use `recipe.bindings()` to find the track inputs for `build_with`.
 The next render measures the new path, so a fractional station follows
-the new length. Full recipes reject live `ElementRef` guides. Style
-recipes do not support path labels.
+the new length. For a line already on the plot, use
+`Element::pathtext(plot.element_ref("river")?, "North").gap(4.)?`.
+A full recipe reconnects the label to the rebuilt line, even if the
+label draws first. Query the rebuilt plot for fresh references. Use
+`repeat_groups(true)` to label each original connection group and
+`group(key)` to edit one label. Style recipes do not support path labels.
 
 To make a declaration usable without a plotting program, create
 `measurements.csv` containing two columns `day,rain` with rows `1,2`

@@ -564,3 +564,29 @@ def test_recipe_output_setter_restores_typed_region_and_encoder_without_changing
     token.cancel()
     with pytest.raises(CancelledError):
         restored.run(bindings=data, cancel=token)
+
+
+def test_output_outline_is_a_fixed_recipe_input(tmp_path):
+    from lichtung_plot import Drawing
+    from lichtung_plot.text import TextTarget
+
+    path = tmp_path / "ink.toml"
+    path.write_text(
+        'recipe_version="0.5.0"\n[bindings.ink]\n'
+        '[plot]\nkind="drawing"\ninput.blank={}\nprimary_present=false\n'
+        '[[plot.added_layers]]\nslot=0\nname="copy"\n'
+        'elements=[{kind="path",path={binding="ink"}}]\n',
+        encoding="utf-8",
+    )
+    recipe = Recipe.read(path)
+    requirement, = recipe.bindings()[0].requirements
+    assert requirement.value_type == "path2d"
+    outline = Drawing().title("O").render().text_outline(TextTarget.title(), space="local")
+    recipe.check({"ink": outline})
+    with pytest.raises(DataError, match=r"elements\[0\]\.path.*Path2D"):
+        recipe.build({"ink": [0, 1, 2]})
+    recipe.set_selector(requirement.role, index=-1)
+    drawing = recipe.build({"ink": [None, outline]})
+    leaf = drawing.element_ref(parent=drawing.element_ref(name="copy"))
+    assert drawing.read_element(leaf).get_path() == outline
+    assert not drawing.get_recipe().bindings()

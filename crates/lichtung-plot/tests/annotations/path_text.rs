@@ -173,6 +173,27 @@ fn pathtext_distinguishes_a_stationary_tangent_from_a_reversal() -> Result<()> {
 }
 
 #[test]
+fn a_stopped_cubic_can_have_a_regular_offset_at_the_endpoint() -> Result<()> {
+    // P' = t (240, 120t). Turning contributes 16 px per unit t at
+    // the start of Q, where the source velocity itself vanishes.
+    let guide = Path2D::new()
+        .move_to(54., 118.)?
+        .cubic_to(54., 118., 94., 118., 174., 158.)?;
+    let text = Text::runs(vec![
+        TextRun::from("O").style(lichtung_plot::TextRunStyle::default().underline(true))
+    ]);
+    let item = Element::pathtext(guide, text).transform(Transform2D::figure_px());
+    for bend in [false, true] {
+        let label = item.clone().bend(bend).normal_offset(32.)?;
+        let path = path_metrics(&Plot::drawing().size(270, 270).add(label)?)?;
+        assert_eq!(path.page_samples()[0], (54., 86.));
+        let length = 320. * (1.25_f64.powf(1.5) - 1.) + 32. * 0.5_f64.atan();
+        assert!((path.length() - length).abs() < 1e-7);
+    }
+    Ok(())
+}
+
+#[test]
 fn bend_maps_a_single_glyph_and_its_counter_across_the_reverse_seam() -> Result<()> {
     use kurbo::ParamCurve;
     let label = Text::runs(vec![
@@ -199,6 +220,37 @@ fn bend_maps_a_single_glyph_and_its_counter_across_the_reverse_seam() -> Result<
         let p = edge.eval(0.5);
         let (s, c) = ((half - p.x) / 36.).sin_cos();
         let target = (80. + (36. + p.y) * c, 80. + (36. + p.y) * s);
+        assert!(ink::distance(&bent, target) < 1e-5);
+    }
+    Ok(())
+}
+
+#[test]
+fn bend_tracks_a_single_glyph_across_a_cubic_inflection() -> Result<()> {
+    use kurbo::{ParamCurve, ParamCurveArclen, ParamCurveDeriv};
+    let label = Text::runs(vec![
+        TextRun::from("O").style(lichtung_plot::TextRunStyle::default().font_size(32.)?)
+    ]);
+    let pen = label.outline()?.to_kurbo();
+    // At the centre the curvature vanishes, but neither half is straight.
+    let guide = Path2D::new()
+        .move_to(20., 40.)?
+        .cubic_to(60., 120., 100., 40., 140., 120.)?;
+    let curve = guide.to_kurbo().segments().next().unwrap().to_cubic();
+    let item = Element::pathtext(guide, label)
+        .transform(Transform2D::figure_px())
+        .align(PathAlign::Center)
+        .bend(true);
+    let plot = Plot::drawing().size(160, 160).add_named(item, "s")?;
+    let id = plot.element_ref("s")?;
+    let out = plot.render()?;
+    let start = (curve.arclen(1e-10) - out.text_metrics(&id)?.lines()[0].advance()) / 2.;
+    let bent = out.text_outline(&id)?.to_kurbo();
+    for edge in pen.segments() {
+        let p = edge.eval(0.5);
+        let t = curve.inv_arclen(start + p.x, 1e-10);
+        let v = curve.deriv().eval(t).to_vec2().normalize();
+        let target = curve.eval(t) + kurbo::Vec2::new(-v.y, v.x) * p.y;
         assert!(ink::distance(&bent, target) < 1e-5);
     }
     Ok(())
