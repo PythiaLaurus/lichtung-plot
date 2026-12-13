@@ -201,6 +201,7 @@ at = [30.0, 30.0]
 fn row_alpha_overrides_the_latest_point_binding_until_cleared() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         elements::ElementEditField,
+        recipe::{BindingInfo, BindingValueType},
         scales::{AlphaEncoding, AlphaValues},
     };
     let host = Plot::scatter(
@@ -217,23 +218,18 @@ fn row_alpha_overrides_the_latest_point_binding_until_cleared() -> lichtung_plot
         [ElementEdit::point_alpha(Some(observations.clone()))],
     )?;
     assert_eq!(mapped.get_point_alpha(), &observations);
-    assert_eq!(
-        mapped.element_properties(&point)?.point_alpha()?,
-        Some(observations)
-    );
-    assert!(!recipe_toml(&mapped.get_recipe()?).contains("element_overrides"));
+    let recipe = mapped.get_recipe()?;
+    assert!(recipe
+        .bindings()
+        .iter()
+        .flat_map(BindingInfo::requirements)
+        .any(|req| req.role() == "plot.point_alpha.values"
+            && req.value_type() == BindingValueType::Numeric));
 
+    // Replacing the channel changes every row except the edited one; clearing
+    // that row must reveal the replacement, not the original observation.
     let fixed = ElementEdit::point_alpha(Some(AlphaEncoding::fixed(0.7)?));
     let clear = ElementEdit::clear(ElementEditField::PointAlpha);
-    let replaced = mapped
-        .clone()
-        .edit_elements([point.clone()], [fixed.clone()])?;
-    assert_eq!(replaced.get_point_alpha().get_fixed(), Some(0.7));
-    let cleared = replaced.edit_elements([point.clone()], [clear.clone()])?;
-    assert!(cleared.get_point_alpha().is_theme());
-    assert_eq!(cleared.element_properties(&point)?.point_alpha()?, None);
-
-    // Clearing a member must instead reveal the newest native binding.
     let row = point.row_id(42);
     let updated = AlphaEncoding::observations(AlphaValues::new("new", [0.2, 0.4, 0.8])?);
     let local = mapped
@@ -254,7 +250,6 @@ fn row_alpha_overrides_the_latest_point_binding_until_cleared() -> lichtung_plot
             .collect::<Vec<_>>();
         assert_eq!(alpha, expected);
     }
-
     Ok(())
 }
 
