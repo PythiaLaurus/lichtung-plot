@@ -241,6 +241,39 @@ CSV、TSV、JSON、NPY、NPZ 和 Parquet 均由原生核心从本地读取。
 明给内存绑定会跳过该绑定的默认文件及读取选项。`check` 验证实际科学输入，
 不出图。完整语法参见共用[配方合同](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/09_DATA_ADAPTERS.md)。
 
+### 把面板文字用作路径
+
+下面的完整配方在源页面的原位置绘制字母 B 的轮廓。修改 `notes` 面板的正文，
+重新构建即可更新路径。
+
+```toml
+recipe_version = "0.5.0"
+[sources.sheet.canvas]
+rows = 1
+columns = 1
+panels = [{row=0, column=0, name="notes", text={title="Key", body="B"}}]
+
+[plot]
+kind = "drawing"
+input.blank = {}
+primary_present = false
+[[plot.added_layers]]
+slot = 0
+elements = [{kind="path", transform="figure_px", path={text_outline={source="sheet", panel="notes", target="text_panel_body"}}}]
+```
+
+`panel` 选择源页面上实际拥有文字的面板。这里 `[0,0]` 与 `"notes"` 指向同一格。
+图标题用 `target="title"`，文字面板的标题用 `target="text_panel_title"`。
+带参数的目标写成表。例如，省略 `panel`，用 `target={kind="row_title",row=1}`
+选取 Canvas 自身的第二行行标题。在科学图面板中，
+`target={kind="tick_label",axis="x",index=1}` 选取原始的第二个刻度槽，
+即使横轴反向也不重新编号。
+
+路径与 `text_metrics` 取自同一份冻结文字，保留实际裁剪。在 `text_outline`
+内写 `space="local"`，即可把首个落笔点放在原点。
+[目标表](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/09_DATA_ADAPTERS.md#path-commands)
+还列出了分面条、注释、图例和通道标尺的写法。
+
 ### 复用公式片段的外观
 
 要让第二个标题中的指数沿用第一个标题的颜色，可以只给上标公式设色。

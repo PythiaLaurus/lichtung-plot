@@ -1043,10 +1043,16 @@ require collinearity and the same direction before normalization.
 Artificial subdivisions of a smooth curve are not new line commands.
 
 For parametrically projected segments, propagate interval Taylor
-coefficients of page velocity `v` through order four. Require the velocity
-box to exclude zero and `|v|³ + d cross(v,v') > 0` throughout a panel,
-where `d` is the signed source-direction offset. This keeps turning
-unambiguous. For parameter width `h`, bound the Simpson truncation error
+coefficients through order four. Write page velocity as `P'=f V`, with
+`f=1` except at a source cubic with the endpoint factor `t` or `1-t`
+above. Apply the projection Jacobian to the reduced direction field
+while evaluating scale factors at the true source coordinates. Clipping
+and chord error still use the actual position and velocity derivatives.
+Require the box of `V` to exclude zero and, for nonzero signed source
+offset `d`, require `f |V|³ + d cross(V,V') > 0` throughout a panel.
+Use `V` for turning and normals, but `speed=f |V|` for all source
+travel and `f V` for the position term of decoration derivatives.
+For parameter width `h`, bound the Simpson truncation error
 by `h⁵ sup |speed''''| / 2880`. Allocate `2.5e-8 * h` CSS px per panel
 on the unit source interval. When SymLog cuts reparameterize a retained
 piece, multiply this allowance by the cell's share of the original
@@ -1411,15 +1417,16 @@ For top-down pen coordinates `(x,y)`, take `s=s0+x` or, when flipped,
 the original shaped units, visual paint order, colors and logical reading.
 This applies even to a single cluster. A straight guide keeps its exact
 affine placement, including a collinear Bézier which stops without
-reversing. On native affine quadratic and cubic Béziers and circle-preserving
-arcs use the signed curvature of the offset guide. Continue across smooth
+reversing, or a proven axial line under nonlinear projection. On curved
+guides use the signed curvature of the offset guide. Continue across smooth
 seams and extend overhanging ink along the tangent at an open end. Split
 contours at curvature discontinuities, including the closing edge.
 Use cubic Hermite interpolation with actual
 endpoint derivatives and a fourth-derivative error bound of 1e-7 CSS px.
 
-For Béziers keep the measured edge lengths and invert the same offset
-travel inside each edge by bracketed Newton iteration. For velocity
+For Béziers and parametric projections keep the measured edge lengths.
+Invert offset travel inside each edge by bracketed Newton iteration.
+For velocity
 `v=P'`, angular rate `w=cross(v,v')/|v|²` and signed source offset `d`,
 the speed on Q is `u=|v|+d*w`. Enclose `k=w/u` and its first three
 mileage derivatives by interval Taylor arithmetic, applying `(1/u)d/dt`
@@ -1430,6 +1437,16 @@ This includes true inflections. Require `1-k*y>0` throughout the ink.
 Refine uncertain bounds locally while the pen segment can still be
 bisected in binary64 in both directions and its controls make progress.
 Report any unresolved interval.
+
+For nonlinear projections and arcs that do not preserve circles, use the
+selected trace after domain, break, branch and optional `visible_only`
+cuts. Contiguous quadrature panels on that trace share one smooth map.
+Locate a station by their cumulative Q lengths and invert the partial
+Simpson length plus signed turning correction within the incident panel.
+Use the trace's final CSS velocity and acceleration for the normal and
+curvature. Bound their derivatives through the same projection chain over
+the panels covering the pen interval, tightening to the inverse endpoints
+when necessary. Quadrature boundaries alone do not split the frozen ink.
 
 Reject unsupported primitives or projections, interior corners, ink reaching
 the center of curvature, external graphics and terminal overflow cuts.

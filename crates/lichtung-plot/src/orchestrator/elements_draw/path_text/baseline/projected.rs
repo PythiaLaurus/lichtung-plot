@@ -48,40 +48,26 @@ impl Source {
         }
     }
 
-    // Signed curvature of the parallel and its first three derivatives
-    // by Q mileage. With v=P', angle rate w=cross(v,v')/|v|², Q speed
-    // is |v|+d*w. No division by curvature, even at an inflection.
+    // Only a repeated cubic endpoint needs a removable factor here.
+    // Collinear stops have already been reduced to source lines.
+    fn endpoint_field(self, t: I) -> Option<(Factor, [Jet; 2])> {
+        let Self::Cubic(c) = self else { return None };
+        let (factor, [a, b]) = endpoint_velocity(c, |p, q, k| {
+            let delta = |p, q| exact(q).add(exact(p).neg()).mul(exact(k));
+            [delta(p.x, q.x), delta(p.y, q.y)]
+        })?;
+        let velocity = std::array::from_fn(|i| {
+            let slope = b[i].add(a[i].neg());
+            Jet([a[i].add(t.mul(slope)), slope, I::ZERO, I::ZERO, I::ZERO])
+        });
+        Some((factor, velocity))
+    }
+
     pub(super) fn curvature_bounds(self, t: I, d: f64) -> Option<[I; 4]> {
-        let ([x, y], factor) = match self {
-            Self::Cubic(c) if c.p0 == c.p1 || c.p2 == c.p3 => {
-                let (factor, [a, b]) = endpoint_velocity(c, |p, q, k| {
-                    let delta = |p, q| exact(q).add(exact(p).neg()).mul(exact(k));
-                    [delta(p.x, q.x), delta(p.y, q.y)]
-                })?;
-                let velocity = std::array::from_fn(|i| {
-                    let slope = b[i].add(a[i].neg());
-                    Jet([a[i].add(t.mul(slope)), slope, I::ZERO, I::ZERO, I::ZERO])
-                });
-                let u = Jet([t, I::ONE, I::ZERO, I::ZERO, I::ZERO]);
-                let h = match factor {
-                    Factor::T => u,
-                    Factor::OneMinusT => Jet::constant(1.).add(u.scale(-1.)),
-                };
-                (velocity, h)
-            }
-            _ => (self.jets(t).map(|(_, v)| v), Jet::constant(1.)),
-        };
-        let squared = x.mul(x).add(y.mul(y));
-        let cross = x.mul(y.derivative()).add(y.mul(x.derivative()).scale(-1.));
-        let rate = cross.divide(squared)?;
-        let speed = squared.sqrt()?.mul(factor).add(rate.scale(d));
-        let mut k = rate.divide(speed)?;
-        let mut bounds = [k.0[0]; 4];
-        for value in &mut bounds[1..] {
-            k = k.derivative().divide(speed)?;
-            *value = k.0[0];
+        match self.endpoint_field(t) {
+            Some((factor, v)) => curvature_bounds(v, factor.jet(t), d),
+            None => curvature_bounds(self.jets(t).map(|(_, v)| v), Jet::constant(1.), d),
         }
-        Some(bounds)
     }
 
     // (coordinate, derivative), through fourth order. In particular a cubic
@@ -162,6 +148,22 @@ impl Source {
             }
         }
     }
+}
+
+// The fourth velocity coefficient supplies the third derivative of
+// the turning rate, including on a nonlinear scale branch.
+fn curvature_bounds([x, y]: [Jet; 2], factor: Jet, d: f64) -> Option<[I; 4]> {
+    let squared = x.mul(x).add(y.mul(y));
+    let cross = x.mul(y.derivative()).add(y.mul(x.derivative()).scale(-1.));
+    let rate = cross.divide(squared)?;
+    let speed = squared.sqrt()?.mul(factor).add(rate.scale(d));
+    let mut k = rate.divide(speed)?;
+    let mut bounds = [k.0[0]; 4];
+    for value in &mut bounds[1..] {
+        k = k.derivative().divide(speed)?;
+        *value = k.0[0];
+    }
+    Some(bounds)
 }
 
 fn angle(s: ArcSegment, t: f64) -> f64 {
@@ -254,9 +256,29 @@ pub(super) struct Trace {
     pub(super) command: usize,
 }
 
+// P' = h V. The direction field V and its norm are regular even at
+// a simple endpoint stop. Restore h for all derivatives of P and |P'|.
 struct Motion {
     v: [Jet; 2],
-    speed: Jet,
+    norm: Jet,
+    factor: Option<Factor>,
+    t: I,
+}
+
+#[derive(Clone, Copy)]
+struct Velocity {
+    direction: Vec2,
+    speed: f64,
+}
+
+impl Factor {
+    fn jet(self, t: I) -> Jet {
+        let u = Jet([t, I::ONE, I::ZERO, I::ZERO, I::ZERO]);
+        match self {
+            Self::T => u,
+            Self::OneMinusT => Jet::constant(1.).add(u.scale(-1.)),
+        }
+    }
 }
 
 fn magnitude(i: I) -> f64 {
@@ -264,26 +286,37 @@ fn magnitude(i: I) -> f64 {
 }
 
 impl Motion {
+    fn restore(&self, v: Jet) -> Jet {
+        self.factor.map_or(v, |h| h.jet(self.t).mul(v))
+    }
+
     // Simpson remainder <= h^5 max |speed''''| / 2880. Test the
     // error per unit parameter, so accepted errors sum over [0,1].
     fn integrable(&self, h: f64, share: f64) -> bool {
-        magnitude(self.speed.0[4]) * h.powi(4) / 120. <= ACCURACY / 4. * share
+        magnitude(self.restore(self.norm).0[4]) * h.powi(4) / 120. <= ACCURACY / 4. * share
     }
 
     fn regular(&self, d: f64) -> bool {
         let [x, y] = self.v.map(|v| v.0);
         let cross = x[0].mul(y[1]).add(y[0].mul(x[1]).neg());
-        let speed = self.speed.0[0];
-        speed.mul(speed).mul(speed).add(cross.mul(exact(d))).low > 0.
+        // A zero of h alone does not change direction on P. A
+        // nonzero parallel must have positive speed even there.
+        if d == 0. {
+            return true;
+        }
+        let norm = self.norm.0[0];
+        let cube = norm.mul(norm).mul(norm);
+        let base = self.factor.map_or(cube, |h| h.jet(self.t).0[0].mul(cube));
+        base.add(cross.mul(exact(d))).low > 0.
     }
 
     // Cubic Hermite error <= h^4 max |Q''''| / 384, componentwise.
     fn edge_error(&self, h: f64, d: f64) -> Option<f64> {
         let [x, y] = self.v;
         let fourth = |v: Jet, n: Jet| -> Option<f64> {
-            let q = v.0[3]
+            let q = self.restore(v).0[3]
                 .div_positive(exact(4.))
-                .add(n.divide(self.speed)?.0[4].mul(exact(d)));
+                .add(n.divide(self.norm)?.0[4].mul(exact(d)));
             Some(magnitude(q))
         };
         Some(h.powi(4) * fourth(x, y)?.hypot(fourth(y, x.scale(-1.))?) / 16.)
@@ -435,17 +468,40 @@ impl Trace {
         Some(linear(self.map.after, [scale(0)?, scale(1)?]))
     }
 
+    // Coordinate jets, including the mean-value enclosure in inputs(),
+    // always describe the true curve. Only the velocity operand of the
+    // projection Jacobian may have a common scalar removed.
+    fn direction_field(&self, t: I) -> Option<([Jet; 2], Option<Factor>)> {
+        let mut inputs = self.inputs(t);
+        let factor = self.source.endpoint_field(t).map(|(factor, v)| {
+            let v = linear(self.map.before, v);
+            for (i, (_, velocity)) in inputs.iter_mut().enumerate() {
+                *velocity = match self.map.conversion(i) {
+                    Some((scale, _)) => Jet(v[i].0.map(|x| quotient(x, scale))),
+                    None => v[i],
+                };
+            }
+            factor
+        });
+        Some((self.page_velocity(&inputs)?, factor))
+    }
+
     fn motion(&self, t: I) -> Option<Motion> {
-        let [x, y] = self.page_velocity(&self.inputs(t))?;
-        let speed = x.mul(x).add(y.mul(y)).sqrt()?;
-        if !speed
+        let ([x, y], factor) = self.direction_field(t)?;
+        let norm = x.mul(x).add(y.mul(y)).sqrt()?;
+        if !norm
             .0
             .iter()
             .all(|i| i.low.is_finite() && i.high.is_finite())
         {
             return None;
         }
-        Some(Motion { v: [x, y], speed })
+        Some(Motion {
+            v: [x, y],
+            norm,
+            factor,
+            t,
+        })
     }
 
     fn error(&self, t: I, why: &str) -> Error {
@@ -543,7 +599,7 @@ impl Trace {
         {
             let speed = |u| {
                 self.motion(exact(u))
-                    .map(|m| m.speed.0[0])
+                    .map(|m| m.restore(m.norm).0[0])
                     .filter(|v| v.high - v.low <= ACCURACY * self.cell.share / 4.)
                     .map(|v| v.low.midpoint(v.high))
             };
@@ -653,7 +709,7 @@ impl Trace {
         Ok(())
     }
 
-    fn derivatives(&self, t: f64, offset: f64) -> Result<(Vec2, Vec2)> {
+    fn derivatives(&self, t: f64, offset: f64) -> Result<(Velocity, Vec2)> {
         let m = self
             .motion(exact(t))
             .ok_or_else(|| interval_error(exact(t), "cannot bound tangent"))?;
@@ -683,14 +739,25 @@ impl Trace {
                 "projected velocity loses precision",
             ));
         }
-        Ok((velocity, vector(1)))
+        let h = m.factor.map_or(1., |f| f.value(t));
+        Ok((
+            Velocity {
+                direction: velocity,
+                speed: h * velocity.hypot(),
+            },
+            vector(1),
+        ))
     }
 
     pub(super) fn locate(&self, error: Error) -> Error {
         error.with_prefix(&format!("command {}", self.command))
     }
 
-    pub(super) fn velocity(&self, t: f64) -> Result<Vec2> {
+    pub(super) fn tangent(&self, t: f64) -> Result<Vec2> {
+        self.velocity(t).map(|v| v.direction.normalize())
+    }
+
+    fn velocity(&self, t: f64) -> Result<Velocity> {
         self.derivatives(t, 0.)
             .map(|(v, _)| v)
             .map_err(|e| self.locate(e))
@@ -702,7 +769,13 @@ impl Trace {
         self.split(part, t, first, last)
     }
 
-    fn split(self: &Rc<Self>, part: &mut Part, t: I, first: Vec2, last: Vec2) -> Result<()> {
+    fn split(
+        self: &Rc<Self>,
+        part: &mut Part,
+        t: I,
+        first: Velocity,
+        last: Velocity,
+    ) -> Result<()> {
         crate::operation::check()?;
         let h = t.high - t.low;
         let motion = self.motion(t);
@@ -848,11 +921,71 @@ pub(super) fn push(
 pub(super) struct Span {
     trace: Rc<Trace>,
     t: I,
-    first: Vec2,
-    last: Vec2,
+    first: Velocity,
+    last: Velocity,
 }
 
 impl Span {
+    pub(super) fn same_trace(&self, next: &Self) -> bool {
+        Rc::ptr_eq(&self.trace, &next.trace) && self.t.high.to_bits() == next.t.low.to_bits()
+    }
+
+    pub(super) fn curvature_bounds(&self, t: I, d: f64) -> Option<[I; 4]> {
+        let (v, factor) = self.trace.direction_field(t)?;
+        curvature_bounds(v, factor.map_or(Jet::constant(1.), |f| f.jet(t)), d)
+    }
+
+    // Invert only within the already measured Simpson panel. Work in
+    // trace parameters, reusing the endpoint velocity for both the
+    // turning correction and Newton step, then for the actual normal.
+    pub(super) fn bend_frame(&self, s: f64, length: f64, d: f64) -> Result<(f64, Vec2, f64)> {
+        let (mut lo, mut hi) = (self.t.low, self.t.high);
+        let mut t = self.parameter((s / length).clamp(0., 1.));
+        loop {
+            crate::operation::check()?;
+            let (v, a) = self
+                .trace
+                .derivatives(t, d)
+                .map_err(|e| self.trace.locate(e))?;
+            let rate = v.direction.cross(a) / v.direction.hypot2();
+            let speed = v.speed + d * rate;
+            if !speed.is_finite() || speed <= 0. {
+                return Err(self
+                    .trace
+                    .error(exact(t), "cannot resolve projected offset speed"));
+            }
+            let residual = if s <= 0. || s >= length {
+                0.
+            } else {
+                self.partial_length(t, v, d)? - s
+            };
+            // Near a steep log end the nearest representable parameter
+            // can miss the tighter Newton target. Keep the CSS error cap.
+            let resolution = 0.5 * speed * (t.next_up() - t);
+            if residual.abs() <= resolution.clamp(ACCURACY / 1024., ACCURACY / 2.) {
+                return Ok((t, v.direction.normalize(), rate / speed));
+            }
+            if residual < 0. {
+                lo = t;
+            } else {
+                hi = t;
+            }
+            let next = t - residual / speed;
+            t = if lo < next && next < hi {
+                next
+            } else {
+                lo.midpoint(hi)
+            };
+            if !(lo < t && t < hi) {
+                return Err(self.inverse_error());
+            }
+        }
+    }
+
+    pub(super) fn point(&self, t: f64) -> Result<Point> {
+        self.trace.point(t)
+    }
+
     pub(super) fn forward(&self, a: f64, b: f64, axis: Vec2) -> Result<bool> {
         self.forward_interval(
             I {
@@ -866,13 +999,10 @@ impl Span {
 
     fn forward_interval(&self, t: I, axis: Vec2, budget: &mut usize) -> Result<bool> {
         crate::operation::check()?;
-        let [x, y] = self
-            .trace
-            .page_velocity(&self.trace.inputs(t))
-            .ok_or_else(|| {
-                self.trace
-                    .error(t, "cannot establish projected port direction")
-            })?;
+        let ([x, y], _) = self.trace.direction_field(t).ok_or_else(|| {
+            self.trace
+                .error(t, "cannot establish projected port direction")
+        })?;
         let projection = x.0[0].mul(exact(axis.x)).add(y.0[0].mul(exact(axis.y)));
         if projection.low > 0. {
             return Ok(true);
@@ -883,7 +1013,7 @@ impl Span {
         // A turn anywhere ends this visit. Check both ends before
         // refining towards a transverse tangent in the interior.
         for u in [t.low, t.low.midpoint(t.high), t.high] {
-            if self.trace.velocity(u)?.dot(axis) <= 0. {
+            if self.trace.velocity(u)?.direction.dot(axis) <= 0. {
                 return Ok(false);
             }
         }
@@ -916,11 +1046,14 @@ impl Span {
 
     pub(super) fn sample(&self, u: f64) -> Result<(Point, Vec2)> {
         let t = self.parameter(u);
-        Ok((self.trace.point(t)?, self.trace.velocity(t)?.normalize()))
+        Ok((self.trace.point(t)?, self.trace.tangent(t)?))
     }
 
     pub(super) fn ends(&self) -> (Vec2, Vec2) {
-        (self.first.normalize(), self.last.normalize())
+        (
+            self.first.direction.normalize(),
+            self.last.direction.normalize(),
+        )
     }
 
     pub(super) fn length_error(&self) -> f64 {
@@ -930,17 +1063,24 @@ impl Span {
 
     pub(super) fn length(&self, u: f64, d: f64) -> Result<f64> {
         let t = self.parameter(u);
-        let a = self.first;
         let b = if u >= 1. {
             self.last
         } else {
             self.trace.velocity(t)?
         };
+        self.partial_length(t, b, d)
+    }
+
+    fn partial_length(&self, t: f64, b: Velocity, d: f64) -> Result<f64> {
+        let a = self.first;
         let mid = self.trace.velocity(self.t.low.midpoint(t))?;
-        let length = (t - self.t.low) * (a.hypot() + 4. * mid.hypot() + b.hypot()) / 6.;
+        let length = (t - self.t.low) * (a.speed + 4. * mid.speed + b.speed) / 6.;
         // The velocity box excludes zero, hence all velocities lie in an
         // open half-plane. No branch cut in this panel's tangent change.
-        let angle = a.cross(b).atan2(a.dot(b));
+        let angle = a
+            .direction
+            .cross(b.direction)
+            .atan2(a.direction.dot(b.direction));
         if (length + d.abs()) * f64::EPSILON > ACCURACY / 32. {
             return Err(self.trace.error(self.t, "offset length loses precision"));
         }
@@ -980,8 +1120,10 @@ impl Span {
                     .trace
                     .derivatives(u, d)
                     .map_err(|e| self.trace.locate(e))?;
-                let q = self.trace.point(u)? + left(v.normalize()) * d;
-                Ok((q, v * ((1. + d * v.cross(a) / v.hypot().powi(3)) * h / 3.)))
+                let tangent = v.direction.normalize();
+                let q = self.trace.point(u)? + left(tangent) * d;
+                let speed = v.speed + d * v.direction.cross(a) / v.direction.hypot2();
+                Ok((q, tangent * (speed * h / 3.)))
             };
             let (p, v) = end(t.low)?;
             let (q, w) = end(t.high)?;

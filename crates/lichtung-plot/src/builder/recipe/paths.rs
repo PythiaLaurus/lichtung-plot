@@ -2,11 +2,14 @@
 //! Inventory validates inline values immediately; a dependent leaf waits
 //! for the resolver. No path or source identity is synthesized for it.
 
+mod target;
+
 use toml_edit::{Item, Value};
 
 use crate::{
     coordinates::DataClip,
     elements::{Element, Path2D},
+    layout::PanelPath,
     recipe::{
         codec::{choice, field, invalid, table, Codec},
         declaration::{Inputs, SourceLink},
@@ -73,10 +76,8 @@ pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
         let outline = grammar::object(
             [
                 ("source", serde_json::json!({"type":"string","minLength":1})),
-                (
-                    "target",
-                    grammar::choices(&["title", "subtitle", "caption"]),
-                ),
+                ("target", target::schema(ctx)),
+                ("panel", ctx.reference::<PanelPath>()),
                 ("space", ctx.reference::<OutlineSpace>()),
             ],
             &["source", "target"],
@@ -105,30 +106,32 @@ enum PathSource {
     Outline {
         source: SourceLink,
         target: TextTarget,
+        panel: Option<PanelPath>,
         space: OutlineSpace,
     },
 }
 
 impl PathSource {
     fn outline(item: &Item, role: &str, inputs: &mut Inputs) -> Result<Self> {
-        let fields =
-            table(item, &["source", "target", "space"]).map_err(|e| e.with_prefix(role))?;
+        let fields = table(item, &["source", "target", "panel", "space"])
+            .map_err(|e| e.with_prefix(role))?;
         let source = inputs.source(fields, role)?;
-        let target = match fields.get("target").and_then(Item::as_str) {
-            Some("title") => TextTarget::title(),
-            Some("subtitle") => TextTarget::subtitle(),
-            Some("caption") => TextTarget::caption(),
-            _ => {
-                return Err(invalid(format!(
-                    "{role}.target: expected title, subtitle or caption"
-                )))
-            }
-        };
+        let target = fields
+            .get("target")
+            .ok_or_else(|| invalid("missing text target"))
+            .and_then(target::read)
+            .map_err(|e| e.with_prefix(&format!("{role}.target")))?;
+        let panel = fields
+            .get("panel")
+            .map(|item| PanelPath::decode(item, None))
+            .transpose()
+            .map_err(|e| e.with_prefix(&format!("{role}.panel")))?;
         let space =
             field(fields, "space", Some(OutlineSpace::Page)).map_err(|e| e.with_prefix(role))?;
         Ok(Self::Outline {
             source,
             target,
+            panel,
             space,
         })
     }
@@ -157,10 +160,11 @@ impl<T> Pending<T> {
             PathSource::Outline {
                 source,
                 target,
+                panel,
                 space,
             } => resolver
                 .output(source)?
-                .read_text_outline(target, None, *space),
+                .read_text_outline(target, panel.as_ref(), *space),
         };
         path.and_then(self.install)
             .map_err(|e| self.source.context(e))
