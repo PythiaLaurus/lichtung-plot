@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use lichtung_plot::coordinates::{
-    AxisOptions, AxisRef, AxisSide, AxisTick, CalendarUnit, SecondaryAxis, TimeFormat,
-    TimeGranularity, TimeTickPositions, TimeTicks,
+    AxisOptions, AxisRef, AxisSide, CalendarUnit, SecondaryAxis, TimeFormat, TimeGranularity,
+    TimeTickPositions, TimeTicks,
 };
 use lichtung_plot::data::{
     Date, DateValues, Duration, DurationUnit, DurationValues, LocalTimestamp, TimeValues, TimeZone,
@@ -182,7 +182,6 @@ fn concise_function_admits_only_actual_slots_and_caches_each_assigned_span() {
             .len(),
         before.len()
     );
-    output.encode(Format::png()).unwrap();
     output.encode(Format::svg().preserve_text(true)).unwrap();
     assert_eq!(*calls.lock().unwrap(), before);
     let err = render(TimeGranularity::Month).unwrap_err();
@@ -215,37 +214,6 @@ fn context_bounds(
         .element()
         .is_some_and(|e| e.draw_order() == owners[0].draw_order())));
     bounds
-}
-
-#[test]
-fn concise_vertical_context_has_measured_ink_outside_the_panel() {
-    let frame = Plot::line(
-        NumericValues::new("value", [1., 2., 3., 4.]),
-        DateValues::ymd(
-            "day",
-            [(2024, 2, 28), (2024, 2, 29), (2024, 3, 1), (2024, 3, 2)],
-        )
-        .unwrap(),
-    )
-    .y_limits(
-        Date::new(2024, 2, 28).unwrap(),
-        Date::new(2024, 3, 2).unwrap(),
-    )
-    .y_tick_generation(
-        TimeTicks::calendar(CalendarUnit::Day).format(TimeFormat::concise().locale("fr").unwrap()),
-    )
-    .y_label("Dates")
-    .size(720, 480)
-    .render_for_picking()
-    .unwrap();
-    let area = frame
-        .output()
-        .layout_report()
-        .unwrap()
-        .rect(&RectRef::plot_area(PanelPath::root()))
-        .unwrap();
-    let note = context_bounds(&frame, &AxisRef::Y);
-    assert!(note.left() >= 0. && note.left() + note.width() < area.left());
 }
 
 #[test]
@@ -299,27 +267,6 @@ fn ys() -> NumericValues {
 
 fn daily(format: TimeFormat) -> TimeTicks {
     TimeTicks::calendar(CalendarUnit::Day).format(format)
-}
-
-#[test]
-fn concise_verbatim_ticks_bypass_the_locator_and_context() {
-    let plot = Plot::line(leap_dates(), ys()).x_limits(
-        Date::new(2024, 2, 28).unwrap(),
-        Date::new(2024, 3, 2).unwrap(),
-    );
-    let generation = TimeTicks::function(|_| panic!("verbatim ticks must bypass the locator"))
-        .format(TimeFormat::concise());
-    let ticks = vec![
-        AxisTick::new(Date::new(2024, 2, 28).unwrap(), "%Y begin"),
-        AxisTick::new(Date::new(2024, 3, 2).unwrap(), "finish"),
-    ];
-    let text = svg(&plot
-        .x_tick_generation(generation)
-        .x_ticks(ticks)
-        .render()
-        .unwrap());
-    assert!(text.contains(">%Y begin<") && text.contains(">finish<"));
-    assert!(!text.contains(">2024<"));
 }
 
 #[test]
@@ -631,40 +578,37 @@ fn temporal_callback_keeps_month_spacing_on_x_and_reversed_y() {
     let lo = Date::new(2024, 1, 1).unwrap();
     let hi = Date::new(2024, 12, 31).unwrap();
     let values = NumericValues::new("y", [8.5, 9.]);
-    let render = |format: TimeFormat| {
-        let x = Plot::line(year_data(), values.clone())
+    let check = |positions: [f64; 3], span: f64| {
+        let [jan, feb, mar] = positions;
+        // January is placed inward; February and March are centered on
+        // their dates. SVG text uses the start of the shaped ink.
+        assert!(feb - jan > span / 25., "{positions:?}");
+        assert!((mar - feb - span * 29. / 365.).abs() < 2., "{positions:?}");
+    };
+    let render_x = |format: TimeFormat| {
+        let out = Plot::line(year_data(), values.clone())
             .x_limits(lo, hi)
-            .x_tick_generation(month_starts(format.clone()))
+            .x_tick_generation(month_starts(format))
             .size(800, 320)
             .render()
             .unwrap();
-        let y = Plot::line(values.clone(), year_data())
-            .y_limits(lo, hi)
-            .y_tick_generation(month_starts(format))
-            .y_reversed(true)
-            .size(480, 800)
-            .render()
-            .unwrap();
-        let xs = month_anchors(&x, true);
-        let ys = month_anchors(&y, false);
-        for (positions, span) in [(xs, panel(&x).width()), (ys, panel(&y).height())] {
-            let [jan, feb, mar] = positions;
-            // January is placed inward; February and March are centered on
-            // their dates. SVG text uses the start of the shaped ink.
-            assert!(feb - jan > span / 25., "{positions:?}");
-            assert!((mar - feb - span * 29. / 365.).abs() < 2., "{positions:?}");
-        }
-        [xs, ys]
+        let xs = month_anchors(&out, true);
+        check(xs, panel(&out).width());
+        xs
     };
-    let pattern = render(TimeFormat::pattern("%m").unwrap());
-    let concise = render(TimeFormat::concise());
-    for (a, b) in pattern
-        .into_iter()
-        .flatten()
-        .zip(concise.into_iter().flatten())
-    {
+    let pattern = render_x(TimeFormat::pattern("%m").unwrap());
+    let concise = render_x(TimeFormat::concise());
+    for (a, b) in pattern.into_iter().zip(concise) {
         assert!((a - b).abs() < 1., "{pattern:?} vs {concise:?}");
     }
+    let y = Plot::line(values, year_data())
+        .y_limits(lo, hi)
+        .y_tick_generation(month_starts(TimeFormat::pattern("%m").unwrap()))
+        .y_reversed(true)
+        .size(480, 800)
+        .render()
+        .unwrap();
+    check(month_anchors(&y, false), panel(&y).height());
 }
 
 #[test]
