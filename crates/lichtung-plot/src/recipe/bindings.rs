@@ -172,6 +172,7 @@ enum Object<'a> {
     Column(Column),
     Content(crate::composition::CompositionSource),
     FormulaBox(crate::FormulaBox),
+    Path2D(crate::elements::Path2D),
     Rgba8 {
         width: usize,
         height: usize,
@@ -565,19 +566,9 @@ impl<const N: usize> BindingInput for &[crate::data::EstimateStatus; N] {
     }
 }
 
-impl BindingInput for crate::FormulaBox {
-    fn binding_object(&self) -> Result<BindingObject<'_>> {
-        Ok(BindingObject::formula_box(self.clone()))
-    }
-}
-
-impl BindingInput for &crate::FormulaBox {
-    fn binding_object(&self) -> Result<BindingObject<'_>> {
-        Ok(BindingObject::formula_box((*self).clone()))
-    }
-}
-
-fn formula_boxes(values: &[crate::FormulaBox]) -> BindingObject<'_> {
+// Fixed native objects have no column axis. An ordered input selects a
+// complete member lazily, just as a named member of Bindings does.
+fn indexed_objects<T: BindingInput>(values: &[T]) -> BindingObject<'_> {
     BindingObject::indexed(
         values
             .iter()
@@ -586,31 +577,62 @@ fn formula_boxes(values: &[crate::FormulaBox]) -> BindingObject<'_> {
     )
 }
 
-impl BindingInput for &[crate::FormulaBox] {
-    fn binding_object(&self) -> Result<BindingObject<'_>> {
-        Ok(formula_boxes(self))
-    }
+macro_rules! fixed_inputs {
+    ($native:ty, $method:ident) => {
+        impl BindingInput for $native {
+            fn binding_object(&self) -> Result<BindingObject<'_>> {
+                Ok(BindingObject::$method(self.clone()))
+            }
+        }
+
+        impl BindingInput for &$native {
+            fn binding_object(&self) -> Result<BindingObject<'_>> {
+                (*self).binding_object()
+            }
+        }
+
+        impl BindingInput for &[$native] {
+            fn binding_object(&self) -> Result<BindingObject<'_>> {
+                Ok(indexed_objects(self))
+            }
+        }
+
+        impl<const N: usize> BindingInput for &[$native; N] {
+            fn binding_object(&self) -> Result<BindingObject<'_>> {
+                Ok(indexed_objects(self.as_slice()))
+            }
+        }
+
+        impl BindingInput for Vec<$native> {
+            fn binding_object(&self) -> Result<BindingObject<'_>> {
+                Ok(indexed_objects(self))
+            }
+        }
+
+        impl BindingInput for &Vec<$native> {
+            fn binding_object(&self) -> Result<BindingObject<'_>> {
+                Ok(indexed_objects(self))
+            }
+        }
+    };
 }
 
-impl<const N: usize> BindingInput for &[crate::FormulaBox; N] {
-    fn binding_object(&self) -> Result<BindingObject<'_>> {
-        Ok(formula_boxes(self.as_slice()))
-    }
-}
-
-impl BindingInput for Vec<crate::FormulaBox> {
-    fn binding_object(&self) -> Result<BindingObject<'_>> {
-        Ok(formula_boxes(self))
-    }
-}
-
-impl BindingInput for &Vec<crate::FormulaBox> {
-    fn binding_object(&self) -> Result<BindingObject<'_>> {
-        Ok(formula_boxes(self))
-    }
-}
+fixed_inputs!(crate::FormulaBox, formula_box);
+fixed_inputs!(crate::elements::Path2D, path2d);
 
 impl BindingObject<'_> {
+    /// Supply one native path, including its contours, fill rule and reference area.
+    pub fn path2d(value: crate::elements::Path2D) -> Self {
+        Self(Rc::new(Object::Path2D(value)))
+    }
+
+    pub(super) fn path_value(&self) -> Result<crate::elements::Path2D> {
+        match self.object()? {
+            Object::Path2D(value) => Ok(value.clone()),
+            _ => Err(invalid("expected a fixed native Path2D")),
+        }
+    }
+
     /// Supply an already measured, sealed inline graphic.
     pub fn formula_box(value: crate::FormulaBox) -> Self {
         Self(Rc::new(Object::FormulaBox(value)))
@@ -923,7 +945,9 @@ impl<'a> BindingObject<'a> {
             Object::Column(column) => Ok(vec![column.len()]),
             Object::Rgba8 { width, height, .. } => Ok(vec![*height, *width, 4]),
             Object::Table { rows, fields } => Ok(vec![*rows, fields.len()]),
-            Object::Members(_) | Object::Content(_) | Object::FormulaBox(_) => Ok(Vec::new()),
+            Object::Members(_) | Object::Content(_) | Object::FormulaBox(_) | Object::Path2D(_) => {
+                Ok(Vec::new())
+            }
             Object::Indexed(values) => Ok(vec![values.len()]),
             Object::Sequence { rows, .. } => Ok(vec![*rows]),
             Object::Deferred { .. } => unreachable!("resolved input"),

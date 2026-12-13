@@ -15,12 +15,16 @@ use crate::{
     recipe::{
         codec::{choice, field, invalid, table, Codec},
         schema::{self as grammar, Schema},
+        BindingRequirement,
     },
     text::{PathAlign, PathStation},
     Result, Text,
 };
 
-use super::overrides::{decode_path2d, encode_path2d, path2d_schema, PortableSelector};
+use super::{
+    overrides::{encode_path2d, PortableSelector},
+    paths,
+};
 
 pub(super) const KIND: &str = ElementRole::PathText.as_str();
 pub(super) const FRAME_FIELDS: &[&str] = &["transform", "offset", "viewport"];
@@ -127,7 +131,7 @@ fn carrier_schema(ctx: &mut Schema) -> serde_json::Value {
 }
 
 const GUIDE: &[grammar::Field] = &[
-    grammar::custom("path", false, path2d_schema),
+    grammar::custom("path", false, paths::schema),
     grammar::custom("layer_xy", false, |_| grammar::literal(true)),
     grammar::custom("element", false, carrier_schema),
     grammar::custom("gap", false, |_| json!({"type":"number","minimum":0})),
@@ -216,12 +220,7 @@ pub(super) fn encode(guide: &PathTextGuide, plot: Option<&PlotDescription>) -> R
     Ok(fields.into())
 }
 
-pub(super) fn read(
-    element: &dyn TableLike,
-    text: Text,
-    path: &str,
-    links: Option<&mut Links>,
-) -> Result<Element> {
+fn guide_fields<'a>(element: &'a dyn TableLike, text: &Text) -> Result<&'a dyn TableLike> {
     if text
         .get_layout()
         .is_some_and(crate::elements::path_text::conflicting_layout)
@@ -233,12 +232,22 @@ pub(super) fn read(
             "pathtext requires path-owned layout and excludes axis training",
         ));
     }
-    let guide = grammar::record_fields(
+    grammar::record_fields(
         element
             .get("guide")
             .ok_or_else(|| invalid("pathtext requires guide"))?,
         GUIDE,
-    )?;
+    )
+}
+
+pub(super) fn read(
+    element: &dyn TableLike,
+    text: Text,
+    path: &str,
+    links: Option<&mut Links>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<paths::Input<Element>> {
+    let guide = guide_fields(element, &text)?;
     let repeat = field(guide, "repeat_groups", Some(false))?;
     let gap = guide
         .get("gap")
@@ -268,6 +277,11 @@ pub(super) fn read(
         .get("line_parts")
         .map(|v| Vec::<usize>::decode(v, None))
         .transpose()?;
+    // Travel constraints are structural, even when the carrier is unresolved.
+    PathTextGuide::validate_line_parts(part, continuation, parts.as_deref())?;
+    if let Some(station) = at {
+        PathTextGuide::validate_station(station)?;
+    }
     let build = move |carrier: PathTextCarrier, text: Text| -> Result<Element> {
         let mut label = Element::pathtext(carrier, text)
             .align(align)
@@ -294,8 +308,15 @@ pub(super) fn read(
         guide.get("layer_xy"),
         guide.get("element"),
     ) {
-        (Some(path), None, None) => build(PathTextCarrier::Path(decode_path2d(path)?), text),
-        (None, Some(v), None) if v.as_bool() == Some(true) => build(PathTextCarrier::LayerXY, text),
+        (Some(input), None, None) => paths::Input::read(
+            input,
+            format!("{path}.guide.path"),
+            requirements,
+            move |p| build(PathTextCarrier::Path(p), text),
+        ),
+        (None, Some(v), None) if v.as_bool() == Some(true) => {
+            build(PathTextCarrier::LayerXY, text).map(paths::Input::Fixed)
+        }
         (None, None, Some(item)) => {
             if let Some(key) = FRAME_FIELDS.iter().find(|key| element.contains_key(key)) {
                 return Err(invalid(format!(
@@ -315,7 +336,7 @@ pub(super) fn read(
                     build: Box::new(build),
                 },
             );
-            Ok(leaf)
+            Ok(paths::Input::Fixed(leaf))
         }
         _ => Err(invalid(
             "pathtext guide requires exactly one of path, layer_xy=true or element",

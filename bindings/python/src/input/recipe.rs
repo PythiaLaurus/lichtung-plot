@@ -23,7 +23,7 @@ use crate::values::data::{
     capture_key, PyBooleanValues, PyCategoryValues, PyEstimateStatusBinding, PyNumericValues,
     PyRawKeyValues, PyTextValues,
 };
-use crate::values::{PyFormulaBox, PyText};
+use crate::values::{elements::PyPath2D, PyFormulaBox, PyText};
 
 pub(crate) type Failures = Arc<Mutex<Option<PyErr>>>;
 
@@ -169,6 +169,9 @@ fn deferred_member<'a>(value: Bound<'_, PyAny>, failures: &Failures) -> BindingO
 }
 
 fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<BindingObject<'a>> {
+    if let Ok(path) = value.extract::<PyRef<'_, PyPath2D>>() {
+        return Ok(BindingObject::path2d(path.native.clone()));
+    }
     if let Ok(formula) = value.extract::<PyRef<'_, PyFormulaBox>>() {
         return Ok(BindingObject::formula_box(formula.native.clone()));
     }
@@ -334,7 +337,10 @@ fn raw_vector<'a>(name: &str, values: Vec<Bound<'_, PyAny>>) -> PyResult<Binding
 fn sequence<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<BindingObject<'a>> {
     use crate::values::{data::access::PyFacetCell, significance::PySignificanceTarget};
     let values = super::entries(value, "recipe input")?;
-    if values.iter().any(Bound::is_instance_of::<PyFormulaBox>) {
+    if values
+        .iter()
+        .any(|item| item.is_instance_of::<PyFormulaBox>() || item.is_instance_of::<PyPath2D>())
+    {
         return Ok(BindingObject::indexed(
             values
                 .into_iter()

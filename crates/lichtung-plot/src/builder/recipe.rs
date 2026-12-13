@@ -33,6 +33,7 @@ mod matrix_numbers;
 mod opacity;
 pub(crate) mod overrides;
 mod path_text;
+mod paths;
 mod point_labels;
 mod significance;
 pub(crate) mod style;
@@ -364,7 +365,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<crate::scales::CategoricalColorScale>>("categorical_color_scale"),
     grammar::optional::<Option<crate::scales::ContinuousColorScale>>("continuous_color_scale"),
     grammar::optional::<Option<crate::elements::SignificanceMarkStyle>>("significance_mark_style"),
-    grammar::optional::<Option<Vec<crate::plots::InteractionStyle>>>("interaction_styles"),
+    grammar::custom("interaction_styles", false, extras::interaction_schema),
     grammar::optional::<Vec<crate::elements::GuideSpec>>("guides"),
     grammar::custom("facet", false, extras::facet_schema),
     grammar::custom("histogram_composite", false, extras::histogram_schema),
@@ -393,7 +394,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("line_width_legend"),
     grammar::optional::<Text>("line_width_label"),
     grammar::custom("line_width_label_format", false, NumericFormat::schema),
-    grammar::optional::<crate::style::PointShape>("point_shape_override"),
+    grammar::custom("point_shape_override", false, paths::shape_schema),
     grammar::custom("point_outline_stroke", false, |_| serde_json::json!({})),
     grammar::custom("primary_path_effects", false, |_| {
         grammar::primitive("array")

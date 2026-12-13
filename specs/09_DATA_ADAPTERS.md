@@ -1047,6 +1047,37 @@ angular travel). Preserve the supplied branch and unwrapped value in
 the declared unit (`degree` by default, or `radian`). Converting a sweep
 to a stop can lose precision at a large start angle.
 
+In Full plot declarations the path itself can instead be a named input:
+
+```toml
+# Declare [bindings.symbol] and [bindings.mask] at the document root.
+# On a scatter plot:
+point_shape_override = {path={binding="symbol"}}
+
+[[plot.added_layers]]
+slot = 0
+elements = [{kind="path", path={binding="symbol"}, clip={kind="path", path={binding="mask", index=-1}}}]
+```
+
+Use the same choice for polygon geometry, explicit path label guides,
+layer and element clips, and plot, interaction and element marker shapes.
+Supply exactly `binding` and optionally one `key` or signed `index`, with
+the same member and collection rules as for a named `FormulaBox`. Never
+combine this form with `commands`, `fill_rule` or `reference_area`.
+The requirement is `BindingValueType::Path2D` (Python: `"path2d"`), at the
+path field itself, e.g. `plot.point_shape_override.path`. It has no row axis.
+
+Reading and editing the declaration need no geometry. For check or build,
+pass a native `Path2D` through Rust `Bindings` or a Python binding dictionary.
+An extracted text outline is already such a path. Use its coordinates,
+curves, contours, fill rule and reference area as supplied; the consumer
+owns any transform. No file, coordinate columns, font or source text are
+needed to recover the geometry. A marker requires a nonempty path.
+Extracting the built figure saves the editable geometry as inline commands,
+without its binding or former source. Style accepts only known compatible
+marker shapes. Projecting a dependent marker to Style fails; build first
+to fix its shape. Themes and decorative tiles remain static.
+
 #### Rigid Path Labels
 
 In an authored layer or group, `kind="path_text"` requires the same Full

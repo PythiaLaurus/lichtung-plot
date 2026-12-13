@@ -189,6 +189,7 @@ fn project_row(item: &Item, rows: &mut Array) -> Result<()> {
     let key = item.get("layer_key").or_else(|| source?.get("series_key"));
     project_key(key, "layer_key", &mut row)?;
     let kind = if let Some(plot) = source {
+        crate::builder::recipe::paths::check_plot_markers(plot)?;
         project_channels(plot, &mut row)?;
         let source = plot
             .as_table_like()

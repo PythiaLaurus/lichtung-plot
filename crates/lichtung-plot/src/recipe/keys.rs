@@ -409,6 +409,15 @@ pub(super) fn selector_shape(
     )
 }
 
+pub(crate) fn object_reference_schema(ctx: &mut Schema) -> serde_json::Value {
+    let selectors = SELECTOR_FIELDS
+        .iter()
+        .copied()
+        .filter(|f| matches!(f.name, "key" | "index"))
+        .collect::<Vec<_>>();
+    selector_shape(ctx, &[grammar::mandatory::<String>("binding")], &selectors)
+}
+
 pub(super) fn single_selector_schema(ctx: &mut Schema) -> serde_json::Value {
     let fields: Vec<_> = SELECTOR_FIELDS
         .iter()
