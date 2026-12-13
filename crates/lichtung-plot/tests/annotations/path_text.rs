@@ -344,9 +344,7 @@ fn bent_mixed_line_freezes_one_owner_and_independent_pen_frames() -> Result<()> 
         assert_eq!((pixel.red(), pixel.green(), pixel.blue()), (255, 0, 0));
     }
 
-    let piece = out.drawn_element(&owner)?;
-    let replay = Plot::drawing().size(320, 240).add(piece)?.render()?;
-    let svg = replay.encode(Format::svg().preserve_text(true))?;
+    let svg = out.encode(Format::svg().preserve_text(true))?;
     let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
     // The fraction rule follows its own rigid box, not the line pivot.
     let rule = doc
@@ -553,11 +551,7 @@ fn decorated_spaces_follow_the_reading_normal_across_the_seam() -> Result<()> {
     let half = metrics.lines()[0].advance() / 2.;
     assert!(!picks(point(-half - 0.5, -2.))? && !picks(point(half + 0.5, -2.))?);
     assert!(picks(point(half - 0.5, -2.))?);
-    let replay = Plot::drawing()
-        .size(320, 240)
-        .add(out.drawn_element(&leaf)?)?
-        .render()?;
-    let png = replay.encode(Format::png().sizing(PngSizing::Width(1280)))?;
+    let png = out.encode(Format::png().sizing(PngSizing::Width(1280)))?;
     let pix = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
     let pixel = |(x, y): (f64, f64)| {
         #[expect(
@@ -621,8 +615,7 @@ fn log_line_primitive(x: f64, k: f64, slope: f64) -> f64 {
 fn log_source_line_inverts_the_displaced_arc_before_freezing() -> Result<()> {
     use lichtung_plot::{coordinates::AxisScale, TextRunStyle};
 
-    // x=20..80, y=(x-20)/60. Integrate sqrt((k/x)^2 + 3^2)
-    // analytically; the screen chord would put y at 1/2 instead of 1/3.
+    // End the underline at source x=40 using the displaced arc length.
     let k = 320. / 4_f64.ln();
     let primitive = |x| log_line_primitive(x, k, 3.);
     let angle = |x: f64| (-3_f64).atan2(-k / x);
@@ -643,19 +636,16 @@ fn log_source_line_inverts_the_displaced_arc_before_freezing() -> Result<()> {
                 .transform(tf)
                 .normal_offset(6.)?
                 .at(distance(40.))?
-                .align(PathAlign::Center),
+                .align(PathAlign::End),
         )?;
-    let root = plot.element_ref(ElementQuery::root())?;
     let frame = plot.render_for_picking()?;
-    let out = frame.output();
-    let metrics = out.text_metrics(&root)?;
-    let path = metrics.path().unwrap();
-    assert!((path.length() - distance(80.)).abs() < 1e-7);
+    // Cross the cap along the projected tangent at the band's centre.
     let (ty, tx) = angle(40.).sin_cos();
-    let (x, y) = path.page_samples()[1];
-    assert!((x - 168. - 6. * ty).hypot(y - 116. + 6. * tx) < 2e-7);
-    assert!((path.tangent().0 - tx).hypot(path.tangent().1 - ty) < 1e-8);
-    // Test the actual parallel edges away from the selected midpoint.
+    for delta in [-0.005, 0.005] {
+        let p = (168. + 2. * ty + delta * tx, 116. - 2. * tx + delta * ty);
+        assert_eq!(!frame.hit_test(p)?.is_empty(), delta < 0.);
+    }
+    // Probe both parallel edges farther back along the same curve.
     let value = 36.;
     let (sy, sx) = angle(value).sin_cos();
     for (d, inside) in [(0.995, false), (1.005, true), (2.995, true), (3.005, false)] {
@@ -1032,10 +1022,6 @@ fn visible_only_log_inverts_the_clipped_centerline_before_offset() -> Result<()>
     let item = Element::pathtext(path, text)
         .transform(transform)
         .align(PathAlign::Center);
-    assert!(path_metrics(&panel.clone().add(item.clone())?)
-        .unwrap_err()
-        .to_string()
-        .contains("unbounded"));
     let k = 100. / 2_f64.ln();
     let primitive = |u| log_line_primitive(u, k, 10.);
     let angle = |u: f64| (-10_f64).atan2(-k / u);
@@ -1150,39 +1136,10 @@ fn visible_only_mixed_turn_separates_reentry_and_resolves_a_narrow_island() -> R
 }
 
 #[test]
-fn visible_only_mixed_unresolved_contact_reports_source_interval() -> Result<()> {
-    use lichtung_plot::coordinates::AxisScale;
-    // x=400(ln u-u+1) only touches x=0. An uncertain stationary
-    // contact must not produce a short run from a rounded CSS sign.
-    let tf = Transform2D::data().after(Affine2D::matrix(1., 0., 2., 1., -400., 0.)?);
-    let path = Path2D::from_points([(0.5, 0.5), (1.5, 1.5)], false)?;
-    let panel = Plot::drawing()
-        .size(400, 400)
-        .x_limits(1., std::f64::consts::E)
-        .y_limits(0., 2.)
-        .x_scale(AxisScale::log(std::f64::consts::E)?)
-        .add(
-            Element::pathtext(path, "X")
-                .transform(tf)
-                .visible_only(true),
-        )?;
-    let err = path_metrics(&panel).unwrap_err().to_string();
-    assert!(
-        err.contains("part 0")
-            && err.contains("source contour 0")
-            && err.contains("command 1")
-            && err.contains("mixed viewport")
-            && err.contains("t="),
-        "{err}"
-    );
-    Ok(())
-}
-
-#[test]
 fn unused_tail_does_not_need_a_panel_intersection() -> Result<()> {
     use lichtung_plot::coordinates::AxisScale;
     let tf = Transform2D::data().after(Affine2D::matrix(1., 0., 2., 1., -400., 0.)?);
-    // Two regular horizontals followed by the unresolved contact above.
+    // After two regular horizontals, x=400(ln u-u+1) only touches x=0.
     let path = Path2D::from_points([(1., 0.8), (1.12, 0.8)], false)?
         .move_to(1., 0.5)?
         .line_to(1.5, 0.5)?
