@@ -1817,6 +1817,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
         let members = &mut self.member_capture(tag).hidden_members;
         crate::render::backend::reserve_text_records(members, 1)?;
         members.push(HiddenMember::Text {
+            group: None,
             slot: tag.row_slot,
             id: tag.row_id,
             member: tag.member_key.clone(),

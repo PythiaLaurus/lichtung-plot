@@ -258,6 +258,7 @@ pub(crate) struct MemberSpan {
 pub(crate) enum HiddenMember {
     Selection(ElementSelection),
     Text {
+        group: Option<GroupKey>,
         slot: Option<usize>,
         id: Option<usize>,
         member: Option<MemberKey>,
@@ -270,12 +271,16 @@ impl HiddenMember {
         match self {
             Self::Selection(key) => key == selection,
             Self::Text {
-                slot, id, member, ..
+                slot,
+                id,
+                member,
+                group,
+                ..
             } => match selection {
                 ElementSelection::RowSlot(n) => slot == &Some(*n),
                 ElementSelection::RowId(n) => id == &Some(*n),
                 ElementSelection::Member(m) => member.as_ref() == Some(m),
-                ElementSelection::Group(_) => false,
+                ElementSelection::Group(g) => group.as_ref() == Some(g),
             },
         }
     }

@@ -1073,7 +1073,18 @@ impl PlotDescription {
                 .into_iter()
                 .collect();
         let payload = self.payload_mut();
-        let added_ids = Self::collect_added_instance_ids(payload);
+        let mut added_ids = Self::collect_added_instance_ids(payload);
+        // Repeated labels share the primary connection domain, including
+        // shorthand selections made on a layer with a unique text leaf.
+        for layer in payload.added_layers.iter().filter_map(|e| e.as_authored()) {
+            use crate::elements::ops::path_text;
+            if path_text::label(layer).is_some() {
+                added_ids.remove(&layer.id);
+            }
+            for el in layer.elements.iter().filter(|el| path_text::repeated(el)) {
+                added_ids.remove(&el.id);
+            }
+        }
         payload.element_overrides.retain(|key, _| {
             if added_ids.contains(&key.instance) {
                 return true;

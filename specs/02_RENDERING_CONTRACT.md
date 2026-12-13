@@ -648,7 +648,7 @@ key paint count or the number of surviving labels.
 select the same declaration. Use the winning native element registry's
 birth identity, occurrence and original member spans. A text leaf includes
 an authored `Element::text` inside a group and a [rigid path label](05_LAYOUT_SYSTEM.md#rigid-path-labels).
-The `PathText` leaf owns one frozen text command including the unit
+The `PathText` leaf owns one frozen text command per placement including the unit
 placements defined in `05_LAYOUT_SYSTEM.md`. Its guide and glyphs do not
 create observations or additional pick owners. Collision bounds, picking,
 ink, replay and publication use those same placements. Selectable SVG
@@ -660,6 +660,17 @@ Retain each continuous prose decoration as a closed nonzero fill relative
 to the command pivot. Both SVG modes and raster replay paint it once.
 Clipping, extraction and picking consume that geometry; the hole in a
 closed band has no ink. Rules within a math box retain the box transform.
+
+For explicit group repetition, query the **label** leaf or its unambiguous
+layer with `.group(key)`. Report the carrier's original connection dimensions
+and keys on that declaration. Freeze each panel's actual members, including
+hidden sizes and fully clipped placements. A visible member's command span
+owns its metrics, pick reference and extracted ink under the original scopes.
+Without a key, report competing groups; if a key occurs in multiple panels,
+use `text_metrics_in` with the actual `PanelPath`. The member accepts local
+visibility and fixed text edits (content, style and compatible layout);
+the declaration owns clipping, compositing and path instructions. Repetition
+introduces no observations, positional slots or scientific member kinds.
 
 A layer is shorthand only for one text declaration; even a hidden sibling
 counts. Never infer identity

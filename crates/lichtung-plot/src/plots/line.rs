@@ -379,6 +379,10 @@ fn push_custom_runs(
 }
 
 impl PreparedLine {
+    pub(crate) fn group_keys(&self) -> impl Iterator<Item = &GroupKey> {
+        self.groups.iter().filter_map(|group| group.key.as_ref())
+    }
+
     pub(crate) fn complete_band(&self) -> bool {
         !self.groups.is_empty()
             && self

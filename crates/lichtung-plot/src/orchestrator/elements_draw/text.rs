@@ -6,7 +6,7 @@ use super::{
 };
 use crate::elements::{
     drawn::DrawnEntry,
-    drawn_store::{HiddenMember, MemberSpanRecorder},
+    drawn_store::{HiddenMember, MemberSpanRecorder, ScatterPointMeta},
     ElementRef, LayerSlot,
 };
 use crate::layout::{
@@ -165,7 +165,7 @@ fn measure(
 fn append(
     ops: &mut Vec<DrawOp>,
     recorder: Option<&mut MemberSpanRecorder>,
-    member: Option<(&AuthoredLayer, usize)>,
+    member: Option<ScatterPointMeta>,
     placed: Option<PlacedText>,
     size: f64,
 ) -> Result<()> {
@@ -176,16 +176,17 @@ fn append(
             capture: recorder.is_some().then(Default::default),
             fonts: None,
         });
-        if let (Some(rec), Some((layer, index))) = (recorder, member) {
-            if let Some(meta) = authored_row_meta(Some(layer), index) {
-                rec.push_range(start, ops.len(), &meta)?;
-            }
+        if let (Some(rec), Some(meta)) = (recorder, member) {
+            rec.push_range(start, ops.len(), &meta)?;
         }
     } else if let Some(rec) = recorder {
         rec.hidden_members.push(HiddenMember::Text {
             member: None,
-            slot: member.map(|(_, index)| index),
-            id: member.and_then(|(layer, index)| layer.source_rows.as_ref()?.get(index)),
+            slot: member.as_ref().and_then(|meta| meta.row_slot),
+            id: member.as_ref().and_then(|meta| meta.row_id),
+            group: member
+                .filter(|meta| meta.row_slot.is_none())
+                .and_then(|meta| meta.group_key),
             size,
         });
     }
@@ -212,15 +213,14 @@ pub(super) fn emit(
 ) -> Result<()> {
     let appearance = text.appearance(&request.typography.axes.tick_label);
     if let ElementKind::PathText { guide, .. } = &el.kind {
-        let placed = super::path_text::resolve(guide, transform, scales, frame, request.theme)
-            .and_then(|resolved| {
-                super::path_text::measure(el, text, &resolved, frame, request, scope)
-            });
-        let placed = placed.map_err(|e| {
-            e.with_prefix(&format!("pathtext {:?} part {}", text.as_str(), guide.part))
-        })?;
-        let size = appearance.theme.get_font_size();
-        return append(ops, recorder, None, placed, size);
+        let record = |key: Option<&crate::data::GroupKey>, placed, size| {
+            let meta = key.cloned().map(ScatterPointMeta::group);
+            append(ops, recorder.as_deref_mut(), meta, placed, size)
+        };
+        return super::path_text::emit(
+            el, guide, layer, scales, transform, frame, request, scope, record,
+        )
+        .map_err(|e| e.with_prefix(&format!("pathtext {:?} part {}", text.as_str(), guide.part)));
     }
     let members = scales.map(|s| &s.members);
     if !is_text_template(text) {
@@ -232,13 +232,8 @@ pub(super) fn emit(
         };
         if let Some(point) = point {
             let placed = measure(el, text, None, point, frame, request, scope)?;
-            append(
-                ops,
-                recorder,
-                None,
-                placed,
-                appearance.theme.get_font_size(),
-            )?;
+            let size = appearance.theme.get_font_size();
+            append(ops, recorder, None, placed, size)?;
         }
         return Ok(());
     }
@@ -251,7 +246,7 @@ pub(super) fn emit(
         append(
             ops,
             recorder.as_deref_mut(),
-            Some((layer, idx)),
+            authored_row_meta(Some(layer), idx),
             placed,
             size,
         )
@@ -319,7 +314,8 @@ pub(super) struct HiddenCapture<'a> {
     context: super::PickRefContext<'a>,
     height: f64,
     mask: Option<&'a [bool]>,
-    role: &'a crate::theme::TextTheme,
+    theme: &'a crate::theme::ResolvedTheme,
+    scales: &'a super::AuthoredLayerScaleContext<'a>,
 }
 
 impl<'a> HiddenCapture<'a> {
@@ -330,6 +326,7 @@ impl<'a> HiddenCapture<'a> {
         height: f64,
         mask: Option<&'a [bool]>,
         theme: &'a crate::theme::ResolvedTheme,
+        scales: &'a super::AuthoredLayerScaleContext<'a>,
     ) -> Self {
         Self {
             layer,
@@ -337,7 +334,8 @@ impl<'a> HiddenCapture<'a> {
             context,
             height,
             mask,
-            role: &theme.typography.axes.tick_label,
+            theme,
+            scales,
         }
     }
 
@@ -388,12 +386,47 @@ impl<'a> HiddenCapture<'a> {
             panel,
             declaring,
             Some(self.layer.id.clone()),
+        )
+        .with_label_domain(
+            self.scales.source,
+            super::label_ops::repeated(element).then_some(element),
         );
         let mut entry = self.entry(reference, path);
         entry.name = element.name.as_deref().map(Into::into);
-        let size = text.appearance(self.role).theme.get_font_size();
+        let role = &self.theme.typography.axes.tick_label;
+        let size = text.appearance(role).theme.get_font_size();
         let mut hidden = Vec::new();
-        if matches!(element.kind, ElementKind::Text { .. }) && is_text_template(text) {
+        if super::label_ops::repeated(element) {
+            let ElementKind::PathText { guide, .. } = &element.kind else {
+                unreachable!()
+            };
+            let ctx = self.scales;
+            for route in super::path_text::repeated_line(guide, ctx)?.routes() {
+                crate::operation::check()?;
+                let key = route.key.expect("repeated connection group");
+                let edited = super::path_text::edited_group(
+                    ctx.source,
+                    &ctx.members,
+                    element,
+                    self.layer,
+                    key,
+                    self.theme,
+                );
+                let text = edited
+                    .as_ref()
+                    .unwrap_or(element)
+                    .kind
+                    .declared_text()
+                    .expect("pathtext");
+                hidden.push(HiddenMember::Text {
+                    group: Some(key.clone()),
+                    member: None,
+                    slot: None,
+                    id: None,
+                    size: text.appearance(role).theme.get_font_size(),
+                });
+            }
+        } else if matches!(element.kind, ElementKind::Text { .. }) && is_text_template(text) {
             if let (Some(column), Some(x), Some(y)) =
                 (&self.layer.text, &self.layer.x, &self.layer.y)
             {
@@ -401,6 +434,7 @@ impl<'a> HiddenCapture<'a> {
                     crate::operation::check()?;
                     if axis_value_present(x, i) && axis_value_present(y, i) {
                         hidden.push(HiddenMember::Text {
+                            group: None,
                             member: None,
                             slot: Some(i),
                             id: self.layer.source_rows.as_ref().and_then(|rows| rows.get(i)),
@@ -411,6 +445,7 @@ impl<'a> HiddenCapture<'a> {
             }
         } else {
             hidden.push(HiddenMember::Text {
+                group: None,
                 member: None,
                 slot: None,
                 id: None,
@@ -425,6 +460,7 @@ impl<'a> HiddenCapture<'a> {
 
 pub(super) fn hidden_layer(
     layer: &AuthoredLayer,
+    scales: &super::AuthoredLayerScaleContext<'_>,
     slot: usize,
     context: super::PickRefContext<'_>,
     height: f64,
@@ -432,7 +468,7 @@ pub(super) fn hidden_layer(
     theme: &crate::theme::ResolvedTheme,
 ) -> Result<Vec<DrawnEntry>> {
     let mask = super::build_split_mask(layer, cell);
-    let capture = HiddenCapture::new(layer, slot, context, height, mask.as_deref(), theme);
+    let capture = HiddenCapture::new(layer, slot, context, height, mask.as_deref(), theme, scales);
     let mut entries = Vec::new();
     for (i, element) in layer.elements.iter().enumerate() {
         capture.record(element, &layer.id, &[i], &mut entries)?;
@@ -441,7 +477,8 @@ pub(super) fn hidden_layer(
         let (root, placement, declaring, panel) = context;
         let reference =
             ElementRef::layer(root, placement, &layer.id, capture.slot, panel, declaring)
-                .with_domain_revision(Some(layer.id.clone()));
+                .with_domain_revision(Some(layer.id.clone()))
+                .with_label_domain(scales.source, super::label_ops::label(layer));
         entries.push(capture.entry(reference, &[]));
     }
     Ok(entries)

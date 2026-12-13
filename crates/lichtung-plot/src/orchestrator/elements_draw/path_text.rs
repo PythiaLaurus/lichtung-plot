@@ -4,9 +4,11 @@
 mod baseline;
 pub(super) use baseline::ink::project as project_ink;
 
-use super::{FrameContext, Transform2D};
+use super::{AuthoredLayer, AuthoredLayerScaleContext, FrameContext, MemberOverrides, Transform2D};
+use crate::data::GroupKey;
 use crate::elements::ops::path_text::{self, Carrier};
 use crate::elements::{Path2D, PathTextCarrier, PathTextGuide};
+use crate::render::backend::PlacedText;
 use crate::{Error, Result};
 
 enum GuidePath<'a> {
@@ -39,7 +41,7 @@ pub(super) struct ResolvedGuide<'a> {
     transform: Transform2D,
 }
 
-pub(super) fn resolve<'a>(
+fn resolve<'a>(
     guide: &'a PathTextGuide,
     inherited: &Transform2D,
     scales: Option<&super::AuthoredLayerScaleContext<'a>>,
@@ -109,14 +111,12 @@ pub(super) fn resolve<'a>(
     })
 }
 
-pub(super) fn measure(
+fn shape(
     el: &crate::Element,
     text: &crate::Text,
-    resolved: &ResolvedGuide<'_>,
-    frame: &FrameContext<'_>,
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
-) -> Result<Option<crate::render::backend::PlacedText>> {
+) -> Result<Option<crate::layout::ResolvedTextPlan>> {
     use crate::layout::{fit, text::request::measure_quanta, PhysicalTextAlignment};
     let appearance = text
         .appearance(&request.typography.axes.tick_label)
@@ -149,8 +149,141 @@ pub(super) fn measure(
         scope,
     ))
     .map_err(fit::PlanError::into_error)?;
-    let frame = super::frame_with_secondary_temporal(frame, &resolved.transform);
-    place(&plan, resolved, &frame).map(Some)
+    Ok(Some(plan))
+}
+
+/// Resolve edits by original group, never by label ordinal or a row of the
+/// carrier. Use the same precedence for font admission and placement.
+pub(super) fn edited_group(
+    source: &crate::builder::PlotDescription,
+    members: &MemberOverrides,
+    el: &crate::Element,
+    layer: &AuthoredLayer,
+    key: &GroupKey,
+    theme: &super::ResolvedTheme,
+) -> Option<crate::Element> {
+    use crate::elements::model::{ElementSelection, LocalEditRecord, OverrideKey};
+    if members.member_overrides.is_empty() {
+        return None;
+    }
+    let mut merged = LocalEditRecord::default();
+    let delegated = (layer.hue.is_none() && layer.group.is_none()).then_some(&layer.id);
+    for instance in delegated.into_iter().chain([&el.id]) {
+        for occurrence in std::iter::once(None).chain(members.occurrence.as_ref().map(Some)) {
+            if let Some(rec) = source.payload.element_overrides.get(&OverrideKey {
+                instance: instance.clone(),
+                occurrence: occurrence.cloned(),
+                selection: Some(ElementSelection::Group(key.clone())),
+            }) {
+                merged.merge_from(rec);
+            }
+        }
+    }
+    if merged.is_empty() {
+        return None;
+    }
+    let mut edited = el.clone();
+    super::apply_text_record_to_element(&mut edited, &merged, Some(theme));
+    if let Some(v) = merged.visible {
+        edited.visible = Some(v);
+    }
+    Some(edited)
+}
+
+pub(super) fn repeated_line<'a>(
+    guide: &PathTextGuide,
+    context: &AuthoredLayerScaleContext<'a>,
+) -> Result<&'a crate::plots::line::LinePayload> {
+    let PathTextCarrier::Element(reference) = &guide.carrier else {
+        return Err(Error::Data(
+            "pathtext repeat_groups requires a scientific line reference".into(),
+        ));
+    };
+    path_text::resolve_guide(context.source, context.owner, reference, true)?;
+    context.primary_line.ok_or_else(|| {
+        Error::Render("primary Line carrier has no selected line plan in this panel".into())
+    })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one shared text plan and the group spans of one panel"
+)]
+pub(super) fn emit(
+    el: &crate::Element,
+    guide: &PathTextGuide,
+    layer: Option<&AuthoredLayer>,
+    scales: Option<&AuthoredLayerScaleContext<'_>>,
+    transform: &Transform2D,
+    frame: &FrameContext<'_>,
+    request: &crate::text::TextRequestContext<'_, '_>,
+    scope: &crate::layout::fit::FitScope,
+    mut append: impl FnMut(Option<&GroupKey>, Option<PlacedText>, f64) -> Result<()>,
+) -> Result<()> {
+    let original = el.kind.declared_text().expect("pathtext");
+    if !guide.repeat_groups {
+        let resolved = resolve(guide, transform, scales, frame, request.theme)?;
+        let frame = super::frame_with_secondary_temporal(frame, &resolved.transform);
+        let placed = shape(el, original, request, scope)?
+            .as_ref()
+            .map(|plan| place(plan, &resolved, &frame))
+            .transpose()?;
+        return append(
+            None,
+            placed,
+            original
+                .appearance(&request.typography.axes.tick_label)
+                .theme
+                .get_font_size(),
+        );
+    }
+    let (Some(layer), Some(ctx)) = (layer, scales) else {
+        return Err(Error::Data(
+            "pathtext repeat_groups requires its owning Plot".into(),
+        ));
+    };
+    let line = repeated_line(guide, ctx)?;
+    let occurrence = ctx.members.occurrence.as_ref();
+    let panel = occurrence.unwrap_or(ctx.owner.declaring_panel);
+    let mut shared = None;
+    for route in line.routes() {
+        crate::operation::check()?;
+        let key = route.key.ok_or_else(|| {
+            Error::Render("missing original group on repeated primary line".into())
+        })?;
+        let edited = edited_group(ctx.source, &ctx.members, el, layer, key, request.theme);
+        let item = edited.as_ref().unwrap_or(el);
+        let text = item.kind.declared_text().expect("pathtext");
+        let appearance = text.appearance(&request.typography.axes.tick_label);
+        let size = appearance.theme.get_font_size();
+        if item.visible == Some(false) || appearance.hidden() {
+            append(Some(key), None, size)?;
+            continue;
+        }
+        let mut positioned = || -> Result<_> {
+            let path = route.carrier(ctx.source, ctx.owner, occurrence, frame.figure_height)?;
+            let resolved = ResolvedGuide {
+                guide,
+                geometry: GuidePath::ProjectedLine(path),
+                transform: Transform2D::figure_px(),
+            };
+            let local;
+            let plan = if edited.is_some() && text != original {
+                local = shape(item, text, request, scope)?;
+                local.as_ref()
+            } else {
+                if shared.is_none() {
+                    shared = shape(item, text, request, scope)?;
+                }
+                shared.as_ref()
+            };
+            plan.map(|plan| place(plan, &resolved, frame)).transpose()
+        };
+        let placed = positioned()
+            .map_err(|e| e.with_prefix(&format!("group {key:?} in panel {panel:?}")))?;
+        append(Some(key), placed, size)?;
+    }
+    Ok(())
 }
 
 #[expect(

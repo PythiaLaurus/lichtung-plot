@@ -2233,6 +2233,11 @@ impl Element {
     pub fn with_path(mut self, path: Path2D) -> Result<Self> {
         match &mut self.kind {
             ElementKind::PathText { guide, .. } => {
+                if guide.repeat_groups {
+                    return Err(Error::Data(
+                        "pathtext repeat_groups conflicts with an explicit path".into(),
+                    ));
+                }
                 guide.carrier = path.into();
                 Ok(self)
             }

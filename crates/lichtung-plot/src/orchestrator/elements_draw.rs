@@ -16,6 +16,7 @@ use crate::builder::PlotDescription;
 use crate::coordinates::space::{secondary::SecondaryProjection, FrameContext};
 use crate::coordinates::{Affine2D, AxisRef, DataClip, SecondaryAxisKind, Transform2D};
 use crate::data::{AxisValues, RawKey};
+use crate::elements::ops::path_text as label_ops;
 use crate::elements::path::{AngleUnit, ArcEnd, ArcSegment, Path2D};
 use crate::elements::scene::{
     resolve_asset_dimensions, AuthoredLayer, CustomElementContext, CustomElementScope, Element,
@@ -248,7 +249,7 @@ impl AuthoredElementsSnapshot {
         let mut after_primary: Vec<MeasuredAddedOp> = Vec::new();
         let capturing_picks = operation.is_some_and(|o| o.pick_collector.is_some());
         let capturing_drawn = operation.is_some() && pick_ref.is_some();
-        let owner = crate::elements::ops::path_text::Scope {
+        let owner = label_ops::Scope {
             root,
             placement,
             declaring_panel,
@@ -311,8 +312,18 @@ impl AuthoredElementsSnapshot {
             }
             if !layer.visible {
                 if let (Some(op), Some(context)) = (operation, pick_ref) {
+                    let scales = AuthoredLayerScaleContext::for_layer(
+                        source,
+                        owner,
+                        primary_line,
+                        None,
+                        entry.slot,
+                        layer,
+                        facet_cell.is_some().then_some(active_panel),
+                    );
                     let entries = text::hidden_layer(
                         layer,
+                        &scales,
                         entry.slot,
                         context,
                         root_size.1,
@@ -419,7 +430,7 @@ impl AuthoredElementsSnapshot {
                 emit_authored_layer_captured(
                     entry.slot,
                     effective_layer,
-                    Some(&layer_scales),
+                    &layer_scales,
                     &layer_frame,
                     panel_clip,
                     root_size.1,
@@ -1074,6 +1085,7 @@ fn axis_value_present(values: &AxisValues, index: usize) -> bool {
 }
 
 struct AuthoredTextCensus<'a, 'st> {
+    line: Option<(&'a PlotDescription, &'a crate::plots::line::PreparedLine)>,
     members: &'a MemberOverrides,
     theme: &'a ResolvedTheme,
     facet_cell: Option<&'a crate::layout::FacetCell>,
@@ -1216,7 +1228,13 @@ pub(crate) fn collect_plot_authored_layer_text_requirements(
     } else {
         vec![(None, default_panel, fallback_theme)]
     };
-    for (facet_cell, active_panel, theme) in panels {
+    for (index, (facet_cell, active_panel, theme)) in panels.into_iter().enumerate() {
+        let line = plots.and_then(|regs| match regs[index].family.as_ref() {
+            crate::orchestrator::registration::FamilyRef::Line { marks, .. } => {
+                Some((source, marks))
+            }
+            _ => None,
+        });
         let members = MemberOverrides::new(source, facet_cell.is_some().then_some(&active_panel));
         for &(entry, _) in &ordered {
             let crate::builder::AddedLayerContent::Authored(raw_layer) = &entry.content else {
@@ -1247,6 +1265,7 @@ pub(crate) fn collect_plot_authored_layer_text_requirements(
                 }
             }
             let mut census = AuthoredTextCensus {
+                line,
                 members: &members,
                 theme,
                 facet_cell,
@@ -1316,7 +1335,33 @@ fn collect_element_text_requirements(
     let row_allowed = |i: usize| row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false));
 
     match &el.kind {
-        ElementKind::PathText { text, .. } => census.push_element(text)?,
+        ElementKind::PathText { text, guide } => {
+            if let (true, Some(layer), Some((source, line))) =
+                (guide.repeat_groups, layer, census.line)
+            {
+                let mut base = false;
+                for key in line.group_keys() {
+                    crate::operation::check()?;
+                    if let Some(edited) = path_text::edited_group(
+                        source,
+                        census.members,
+                        el,
+                        layer,
+                        key,
+                        census.theme,
+                    ) {
+                        if edited.visible != Some(false) {
+                            census.push_element(edited.kind.declared_text().expect("pathtext"))?;
+                        }
+                    } else if !base {
+                        census.push_element(text)?;
+                        base = true;
+                    }
+                }
+            } else {
+                census.push_element(text)?;
+            }
+        }
         ElementKind::Text { text } => {
             let role = &census.theme.typography.axes.tick_label;
             let appearance = text.appearance(role);
@@ -1534,6 +1579,7 @@ fn prepare_standalone_authored_layer(
                 .child(crate::layout::AddressRole::SpecializedInterior, 0)?;
             let mut body_index = 0_u32;
             let mut collector = AuthoredTextCensus {
+                line: None,
                 members: &MemberOverrides::default(),
                 theme: resolved_theme,
                 facet_cell: None,
@@ -2113,7 +2159,7 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
 fn emit_authored_layer_captured(
     slot: usize,
     layer: &AuthoredLayer,
-    layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
+    layer_scales: &AuthoredLayerScaleContext<'_>,
     frame: &FrameContext<'_>,
     panel_clip: PixelRect,
     root_h: f64,
@@ -2207,7 +2253,8 @@ fn emit_authored_layer_captured(
             panel_path,
             decl_panel,
         )
-        .with_domain_revision(Some(layer.id.clone()));
+        .with_domain_revision(Some(layer.id.clone()))
+        .with_label_domain(layer_scales.source, label_ops::label(layer));
         if let Ok(mut guard) = op.drawn_collector.lock() {
             guard.push(crate::elements::drawn::DrawnEntry::indexed(
                 layer_ref,
@@ -2254,7 +2301,7 @@ fn emit_element_captured(
     el_path: &[usize],
     el: &Element,
     layer: &AuthoredLayer,
-    layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
+    layer_scales: &AuthoredLayerScaleContext<'_>,
     row_mask: Option<&[bool]>,
     inherited_tf: &Transform2D,
     ancestor_clip_ops: &[DrawOp],
@@ -2276,12 +2323,8 @@ fn emit_element_captured(
 ) -> Result<()> {
     if el.visible == Some(false) {
         if let Some(context) = pick_ref {
-            text::HiddenCapture::new(layer, slot, context, root_h, row_mask, theme).record(
-                el,
-                parent_id,
-                el_path,
-                drawn_entries,
-            )?;
+            text::HiddenCapture::new(layer, slot, context, root_h, row_mask, theme, layer_scales)
+                .record(el, parent_id, el_path, drawn_entries)?;
         }
         return Ok(());
     }
@@ -2455,7 +2498,7 @@ fn emit_element_captured(
     emit_element(
         el,
         Some(layer),
-        layer_scales,
+        Some(layer_scales),
         row_mask,
         inherited_tf,
         frame,
@@ -2484,7 +2527,8 @@ fn emit_element_captured(
             panel_path,
             decl_panel,
             Some(layer.id.clone()),
-        );
+        )
+        .with_label_domain(layer_scales.source, label_ops::repeated(el).then_some(el));
         let layer_axis = layer.y_axis.clone().or_else(|| layer.x_axis.clone());
         let el_name: Option<std::sync::Arc<str>> = el.name.as_deref().map(std::sync::Arc::from);
         let (inner_start, inner_end) = inner_bounds.unwrap_or((start, end));
@@ -2598,13 +2642,14 @@ fn emit_element_captured(
                             ..
                         }
                 );
-                let is_group_pick = matches!(
-                    &el.kind,
-                    ElementKind::Custom {
-                        scope: CustomElementScope::Group,
-                        ..
-                    }
-                );
+                let is_group_pick = label_ops::repeated(el)
+                    || matches!(
+                        &el.kind,
+                        ElementKind::Custom {
+                            scope: CustomElementScope::Group,
+                            ..
+                        }
+                    );
                 let mut spliced = false;
                 if is_row_pick && !invisible_opacity {
                     if let Some(spans) = &pick_spans {
@@ -5813,7 +5858,7 @@ fn build_custom_context(
 
 struct AuthoredLayerScaleContext<'a> {
     source: &'a PlotDescription,
-    owner: crate::elements::ops::path_text::Scope<'a>,
+    owner: label_ops::Scope<'a>,
     primary_line: Option<&'a crate::plots::line::LinePayload>,
     shared_size_domain: Option<(f64, f64)>,
     shared_color_domain: Option<(f64, f64)>,
@@ -5837,7 +5882,7 @@ struct MemberOverrides {
 impl<'a> AuthoredLayerScaleContext<'a> {
     fn for_layer(
         source: &'a PlotDescription,
-        owner: crate::elements::ops::path_text::Scope<'a>,
+        owner: label_ops::Scope<'a>,
         primary_line: Option<&'a crate::plots::line::LinePayload>,
         scope_scales: Option<&crate::orchestrator::registration::EffectiveScaleOverrides>,
         slot: usize,

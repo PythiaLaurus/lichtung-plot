@@ -5,7 +5,12 @@ use std::sync::Arc;
 
 /// Original fields of a primary line's Hue and Group roles, respectively.
 /// A role absent from the connection domain has no field.
-pub(crate) type LineGroupDomain = [Option<RawKey>; 2];
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct LineGroupDomain {
+    pub(crate) fields: [Option<RawKey>; 2],
+    // A layer shorthand for a repeated label also depends on that leaf's birth.
+    pub(crate) label: Option<super::InstanceId>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum GroupKeyRepr {

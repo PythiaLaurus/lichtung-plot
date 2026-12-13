@@ -792,6 +792,18 @@ impl DrawnRegistry {
         reference: &ElementRef,
         panel: Option<&PanelPath>,
     ) -> Result<DrawnElement> {
+        if reference.is_repeated_label()
+            && reference.is_occurrence_restricted()
+            && panel.is_some_and(|p| p != reference.panel())
+        {
+            return Err(Error::Data(
+                format!(
+                    "pathtext reference is restricted to panel {:?}",
+                    reference.panel()
+                )
+                .into(),
+            ));
+        }
         let target_panel = panel.or_else(|| {
             reference
                 .is_occurrence_restricted()
@@ -822,16 +834,7 @@ impl DrawnRegistry {
                             return res;
                         }
                     }
-                    let explicitly_hidden = self.entries.iter().any(|entry| {
-                        target_panel.is_none_or(|tp| &entry.panel == tp)
-                            && (entry.reference.same_declaration(reference)
-                                || (reference.role() == ElementRole::Layer
-                                    && entry.reference.root_id() == reference.root_id()
-                                    && entry.reference.placement_id() == reference.placement_id()
-                                    && entry.reference.layer_slot() == reference.layer_slot()))
-                            && entry.is_member_hidden(sel)
-                    });
-                    if explicitly_hidden {
+                    if self.explicitly_hidden(reference, sel, target_panel) {
                         return Err(Error::Data(
                             format!(
                                 "element member ({:?}, {:?}, {sel:?}) is hidden and has no drawn capture in this Output",
@@ -891,6 +894,24 @@ impl DrawnRegistry {
                 ))
             }
         }
+    }
+
+    fn explicitly_hidden(
+        &self,
+        reference: &ElementRef,
+        sel: &ElementSelection,
+        target_panel: Option<&PanelPath>,
+    ) -> bool {
+        self.entries.iter().any(|entry| {
+            target_panel.is_none_or(|tp| &entry.panel == tp)
+                && (entry.reference.same_declaration(reference)
+                    || (reference.role() == ElementRole::Layer
+                        && entry.reference.root_id() == reference.root_id()
+                        && entry.reference.placement_id() == reference.placement_id()
+                        && entry.reference.layer_slot() == reference.layer_slot()))
+                && reference.matches_group_domain(&entry.reference)
+                && entry.is_member_hidden(sel)
+        })
     }
 
     fn resolve_layer_member(

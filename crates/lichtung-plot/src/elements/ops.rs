@@ -1248,7 +1248,8 @@ pub(crate) fn root_layer_refs(
                         }
                     };
                     let r = ElementRef::layer(root, placement, id, slot, panel, declaring_panel)
-                        .with_domain_revision(Some(rev));
+                        .with_domain_revision(Some(rev))
+                        .with_label_domain(desc, entry.as_authored().and_then(path_text::label));
                     out.push((r, entry.name().map(str::to_owned)));
                 }
             }
@@ -1446,7 +1447,11 @@ pub(crate) fn resolve_ref(
                                     reference.panel(),
                                     declaring_panel,
                                 )
-                                .with_domain_revision(Some(layer.id.clone()));
+                                .with_domain_revision(Some(layer.id.clone()))
+                                .with_label_domain(desc, path_text::label(layer));
+                                if !reference.matches_group_domain(&canonical) {
+                                    return Err(stale_ref_error(reference));
+                                }
                                 return Ok((
                                     ResolvedTarget::AuthoredRoot {
                                         vec_index,
@@ -1485,7 +1490,11 @@ pub(crate) fn resolve_ref(
                                     reference.panel(),
                                     declaring_panel,
                                     Some(layer.id.clone()),
-                                );
+                                )
+                                .with_label_domain(desc, path_text::repeated(el).then_some(el));
+                                if !reference.matches_group_domain(&canonical) {
+                                    return Err(stale_ref_error(reference));
+                                }
                                 return Ok((
                                     ResolvedTarget::AuthoredElement {
                                         vec_index,
@@ -1643,7 +1652,8 @@ pub(crate) fn query_elements(
                                 child_panel,
                                 declaring_panel,
                                 Some(layer.id.clone()),
-                            ),
+                            )
+                            .with_label_domain(desc, path_text::repeated(el).then_some(el)),
                             el.name.clone(),
                         )
                     })
@@ -2432,6 +2442,15 @@ fn validate_selection(
     let Some(sel) = reference.selection() else {
         return Ok(());
     };
+    if reference.is_repeated_label() {
+        let ElementSelection::Group(key) = sel else {
+            return Err(Error::Data(
+                "repeated pathtext accepts only an original connection group, not a row or member"
+                    .into(),
+            ));
+        };
+        return validate_group_key(&primary_group_keys(desc).1, key);
+    }
     let (source_rows, row_count, expected_rev, group_keys, member_kinds) = match target {
         ResolvedTarget::PrimaryRoot => (
             desc.payload.source_rows.as_ref(),
@@ -2607,6 +2626,19 @@ pub(crate) fn element_info(
         .is_occurrence_restricted()
         .then(|| reference.panel().clone());
     let decl_ref = canonical.declaration();
+    let authored_members = |layer: &AuthoredLayer| {
+        if decl_ref.is_repeated_label() {
+            let (dims, keys) = primary_group_keys(desc);
+            (dims, keys, Vec::new())
+        } else {
+            let (dims, keys) = collect_group_keys(layer.hue.as_ref(), layer.group.as_ref(), None);
+            (
+                dims,
+                keys,
+                vec![MemberKind::Index, MemberKind::Path, MemberKind::Segment],
+            )
+        }
+    };
     let (
         parent,
         name,
@@ -2776,7 +2808,7 @@ pub(crate) fn element_info(
             let layer = desc.payload.added_layers[*vec_index]
                 .as_authored()
                 .expect("authored layer entry");
-            let (dims, keys) = collect_group_keys(layer.hue.as_ref(), layer.group.as_ref(), None);
+            let (dims, keys, kinds) = authored_members(layer);
             let mut gkinds = Vec::new();
             for el in &layer.elements {
                 for g in geometry_kinds_for_role(el.role()) {
@@ -2797,7 +2829,7 @@ pub(crate) fn element_info(
                 layer.visible,
                 dims,
                 keys,
-                vec![MemberKind::Index, MemberKind::Path, MemberKind::Segment],
+                kinds,
                 roles,
             )
         }
@@ -2919,6 +2951,7 @@ pub(crate) fn element_info(
                     declaring_panel,
                 )
                 .with_domain_revision(Some(layer.id.clone()))
+                .with_label_domain(desc, path_text::label(layer))
             } else {
                 let parent_el =
                     element_at_path(layer, &path[..path.len() - 1]).expect("parent element");
@@ -2942,7 +2975,7 @@ pub(crate) fn element_info(
                     Some(layer.id.clone()),
                 )
             };
-            let (dims, keys) = collect_group_keys(layer.hue.as_ref(), layer.group.as_ref(), None);
+            let (dims, keys, kinds) = authored_members(layer);
             let layer_decl = ElementRef::layer(
                 root,
                 placement,
@@ -2951,7 +2984,8 @@ pub(crate) fn element_info(
                 declaring_panel,
                 declaring_panel,
             )
-            .with_domain_revision(Some(layer.id.clone()));
+            .with_domain_revision(Some(layer.id.clone()))
+            .with_label_domain(desc, path_text::label(layer));
             let roles = authored_layer_data(layer, &layer_decl)
                 .into_iter()
                 .map(|v| v.info().clone())
@@ -2965,7 +2999,7 @@ pub(crate) fn element_info(
                 vis,
                 dims,
                 keys,
-                vec![MemberKind::Index, MemberKind::Path, MemberKind::Segment],
+                kinds,
                 roles,
             )
         }
@@ -3006,7 +3040,7 @@ fn element_properties_resolved(
     // When reading a member-selected or occurrence-restricted ref, return ONLY the local directives
     // authored at that exact member/occurrence address (so inherited fields read as `None` / `Inherited`!).
     if reference.selection().is_some() || occurrence.is_some() {
-        let base_meta = match target {
+        let mut base_meta = match target {
             ResolvedTarget::PrimaryRoot => primary_root_properties(desc, placement),
             ResolvedTarget::PrimaryChild { role, .. } => ElementProperties {
                 label: format!("element role '{}'", role.as_str()),
@@ -3078,6 +3112,26 @@ fn element_properties_resolved(
                 }
             }
         };
+        if reference.is_repeated_label() && reference.selection().is_some() {
+            // Group members own text and visibility. Clip and compositing
+            // scopes belong to the containing declaration.
+            use ElementEditField as F;
+            base_meta.supported.retain(|f| {
+                matches!(
+                    f,
+                    F::Visible
+                        | F::Text
+                        | F::TextStyle
+                        | F::TextColor
+                        | F::TextAlpha
+                        | F::FontSize
+                        | F::Family
+                        | F::Weight
+                        | F::LineHeight
+                        | F::TextLayout
+                )
+            });
+        }
         let key = OverrideKey {
             instance: reference.instance().clone(),
             occurrence,
@@ -6195,6 +6249,12 @@ pub(crate) fn replace_element(
                 declaring_panel,
             )
             .with_domain_revision(Some(new_id))
+            .with_label_domain(
+                &staged,
+                staged.payload.added_layers[vec_index]
+                    .as_authored()
+                    .and_then(path_text::label),
+            )
         }
         ResolvedTarget::AuthoredElement {
             vec_index,
@@ -6252,6 +6312,13 @@ pub(crate) fn replace_element(
                 declaring_panel,
                 Some(layer_id),
             )
+            .with_label_domain(
+                &staged,
+                staged.payload.added_layers[vec_index]
+                    .as_authored()
+                    .and_then(|l| element_at_path(l, &path))
+                    .filter(|el| path_text::repeated(el)),
+            )
         }
     };
 
@@ -6259,6 +6326,7 @@ pub(crate) fn replace_element(
         .payload_mut()
         .element_overrides
         .retain(|k, _| !dead_ids.contains(&k.instance));
+    path_text::prune_delegated_edits(desc, &mut staged);
     path_text::validate_change(desc, &staged, scope, &dead_ids)?;
     *desc = staged;
     Ok(new_ref)
@@ -6678,6 +6746,7 @@ pub(crate) fn remove_elements(
         placement,
         declaring_panel,
     };
+    path_text::prune_delegated_edits(desc, &mut staged);
     path_text::validate_change(desc, &staged, scope, &dead_ids)?;
     *desc = staged;
     Ok(())

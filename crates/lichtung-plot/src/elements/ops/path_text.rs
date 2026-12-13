@@ -11,6 +11,72 @@ use crate::elements::{
 };
 use std::collections::HashSet;
 
+pub(crate) fn repeated(el: &Element) -> bool {
+    matches!(&el.kind, ElementKind::PathText { guide, .. } if guide.repeat_groups)
+}
+
+/// A layer is shorthand only for a unique text leaf. Never borrow a
+/// sibling's row-backed group domain for the label (or vice versa).
+pub(crate) fn label(layer: &AuthoredLayer) -> Option<&Element> {
+    let el = layer.elements.iter().find(|e| repeated(e))?;
+    (layer.hue.is_none()
+        && layer.group.is_none()
+        && super::count_authored_kind(&layer.elements, |kind| kind.declared_text().is_some()) == 1)
+        .then_some(el)
+}
+
+fn repeat_error() -> Error {
+    Error::Data("pathtext repeat_groups requires an unselected primary Line or LinePath with original connection groups".into())
+}
+
+pub(crate) fn resolve_guide<'a>(
+    desc: &'a PlotDescription,
+    scope: Scope<'_>,
+    reference: &'a ElementRef,
+    repeat: bool,
+) -> Result<Carrier<'a>> {
+    let carrier = resolve(desc, scope, reference)?;
+    if repeat
+        && (!matches!(carrier, Carrier::PrimaryLine { group: None, .. })
+            || desc.line_group_domain().is_none())
+    {
+        return Err(repeat_error());
+    }
+    Ok(carrier)
+}
+
+/// Structural edits may preserve the layer but change which leaf it
+/// delegates its original group selections to.
+pub(super) fn prune_delegated_edits(before: &PlotDescription, after: &mut PlotDescription) {
+    if after.payload.element_overrides.is_empty() {
+        return;
+    }
+    let mut changed: std::collections::HashMap<_, _> = before
+        .added_layers_spec()
+        .iter()
+        .filter_map(|e| e.as_authored())
+        .filter_map(|l| Some((&l.id, &label(l)?.id)))
+        .collect();
+    if changed.is_empty() {
+        return;
+    }
+    for layer in after
+        .added_layers_spec()
+        .iter()
+        .filter_map(|e| e.as_authored())
+    {
+        if let Some(previous) = changed.get(&layer.id) {
+            if label(layer).is_some_and(|el| &el.id == *previous) {
+                changed.remove(&layer.id);
+            }
+        }
+    }
+    after.payload_mut().element_overrides.retain(|key, _| {
+        !changed.contains_key(&key.instance)
+            || !matches!(key.selection, Some(ElementSelection::Group(_)))
+    });
+}
+
 pub(super) fn dependency(el: &Element) -> Option<&ElementRef> {
     if let ElementKind::PathText { guide, .. } = &el.kind {
         if let PathTextCarrier::Element(reference) = &guide.carrier {
@@ -24,7 +90,7 @@ fn contains_dependency(el: &Element) -> bool {
     match &el.kind {
         ElementKind::Group { children } => children.iter().any(contains_dependency),
         ElementKind::Markers { symbol, .. } => contains_dependency(symbol),
-        _ => dependency(el).is_some(),
+        _ => repeated(el) || dependency(el).is_some(),
     }
 }
 
@@ -174,8 +240,11 @@ fn bind(
     let ElementKind::PathText { text, guide } = &mut el.kind else {
         return Ok(());
     };
+    if guide.repeat_groups && !matches!(guide.carrier, PathTextCarrier::Element(_)) {
+        return Err(repeat_error());
+    }
     if let PathTextCarrier::Element(reference) = &mut guide.carrier {
-        let carrier = resolve(desc, source, reference)
+        let carrier = resolve_guide(desc, source, reference, guide.repeat_groups)
             .map_err(|e| e.with_prefix(&format!("pathtext {:?}", text.as_str())))?;
         let (parent, id, role, revision, group) = match carrier {
             Carrier::Native(owner, path) => {
@@ -277,6 +346,9 @@ pub(super) fn restrict_fields(fields: &mut Vec<ElementEditField>) {
 
 pub(super) fn validate_placement(desc: &PlotDescription, layer: &AuthoredLayer) -> Result<()> {
     for el in &layer.elements {
+        if repeated(el) && dependency(el).is_none() {
+            return Err(repeat_error());
+        }
         if dependency(el).is_none() {
             if contains_dependency(el) {
                 return Err(Error::Data(

@@ -87,14 +87,26 @@ impl DrawnRegistry {
             } else {
                 entry
             };
-            if let Some(text) = leaf.text_occurrence(reference.selection())? {
-                if let Some((prior, _)) = found {
+            if (leaf.reference.is_repeated_label() || reference.is_repeated_label())
+                && !reference.matches_group_domain(&leaf.reference)
+            {
+                return Err(Error::Data(
+                    "stale or incompatible text group selection".into(),
+                ));
+            }
+            if let Some((group, text)) = leaf.text_occurrence(reference.selection())? {
+                if let Some((prior, previous, _)) = found {
+                    if let (Some(a), Some(b), None) = (previous, group, reference.selection()) {
+                        if a != b {
+                            return Err(Error::Data(format!("multiple text groups {a:?} in panel {prior:?}, {b:?} in panel {:?}; select the label with ElementRef::group", entry.panel).into()));
+                        }
+                    }
                     return Err(Error::Data(format!("text has multiple panel occurrences ({prior:?}, {:?}); specify a PanelPath with text_metrics_in", entry.panel).into()));
                 }
-                found = Some((&entry.panel, text));
+                found = Some((&entry.panel, group, text));
             }
         }
-        found.map(|(_, text)| text).ok_or_else(|| Error::Data(format!(
+        found.map(|(_, _, text)| text).ok_or_else(|| Error::Data(format!(
             "no text placement for {:?} {:?} in panel {panel:?}; declaration panels: {available:?}", reference.role(), reference.selection()
         ).into()))
     }
@@ -129,16 +141,22 @@ impl DrawnEntry {
     fn text_occurrence(
         &self,
         selection: Option<&ElementSelection>,
-    ) -> Result<Option<TextOccurrence<'_>>> {
+    ) -> Result<Option<(Option<&crate::data::GroupKey>, TextOccurrence<'_>)>> {
         let mut found = None;
-        let mut add = |slot: Option<usize>, id: Option<usize>, member, value| {
-            if let Some((first, first_id, first_member, _)) = found {
+        let mut add = |slot: Option<usize>, id: Option<usize>, member, group, value| {
+            if let Some((first, first_id, first_member, first_group, _)) = found {
+                if let (Some(a), Some(b)) = (first_group, group) {
+                    return Err(Error::Data(format!(
+                        "multiple text placements in panel {:?}: groups {a:?}, {b:?}; select the label with ElementRef::group",
+                        self.panel
+                    ).into()));
+                }
                 return Err(Error::Data(format!(
                     "multiple text placements in panel {:?}: row_slot {first:?} row_id {first_id:?} member {first_member:?}, row_slot {slot:?} row_id {id:?} member {member:?}; select an original row or scientific member",
                     self.panel
                 ).into()));
             }
-            found = Some((slot, id, member, value));
+            found = Some((slot, id, member, group, value));
             Ok(())
         };
         if let DrawnPayload::Indexed(index) = &self.payload {
@@ -149,7 +167,7 @@ impl DrawnEntry {
                 for range in &index.op_ranges {
                     for i in range.clone() {
                         if let Some(text) = index.text_at(i)? {
-                            add(None, None, None, text)?;
+                            add(None, None, None, None, text)?;
                         }
                     }
                 }
@@ -164,6 +182,9 @@ impl DrawnEntry {
                                 span.row_slot.map(|v| v as usize),
                                 span.row_id,
                                 span.member_id.map(|i| &index.member_palette[i as usize]),
+                                span.group_id
+                                    .filter(|_| self.reference.is_repeated_label())
+                                    .map(|i| &index.group_palette[i as usize]),
                                 text,
                             )?;
                         }
@@ -183,6 +204,7 @@ impl DrawnEntry {
                     None,
                     None,
                     Some(&bracket.member),
+                    None,
                     TextOccurrence::new(SelectedText::Placed(command.clone())),
                 )?;
             }
@@ -193,6 +215,7 @@ impl DrawnEntry {
                 id,
                 size,
                 member,
+                group,
             } = hidden
             {
                 if selection.is_none_or(|s| hidden.matches(s)) {
@@ -200,6 +223,7 @@ impl DrawnEntry {
                         *slot,
                         *id,
                         member.as_ref(),
+                        group.as_ref(),
                         TextOccurrence::new(SelectedText::Hidden(*size)),
                     )?;
                 }
@@ -214,7 +238,7 @@ impl DrawnEntry {
                 .into(),
             ));
         }
-        Ok(found.map(|(_, _, _, text)| text))
+        Ok(found.map(|(_, _, _, key, text)| (key, text)))
     }
 }
 

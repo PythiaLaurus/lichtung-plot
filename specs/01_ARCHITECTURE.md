@@ -193,7 +193,10 @@ primary scientific layer while enabling direct authored layers and editing.
   its actual connection fields. Recheck membership on the current binding.
   Changing row IDs preserves a stable key. Changing a connection field or
   its role cannot transfer that selection or its edits to a different
-  domain with coincident values.
+  domain with coincident values. A repeated path label follows the current
+  unselected line. Its own group references and local edits also depend
+  on those fields and on the label leaf's birth, even through shorthand
+  on a surviving layer. Replacing the leaf retires those selections.
 - Each whole Plot installed on a Canvas has a fresh placement identity.
   Resolve internal path references in the original tree, then bind the
   same leaves under the Canvas root, placement and canonical anchor before

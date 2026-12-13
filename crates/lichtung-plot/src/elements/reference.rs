@@ -143,8 +143,27 @@ impl ElementRef {
         self
     }
 
+    pub(crate) fn with_label_domain(
+        mut self,
+        desc: &PlotDescription,
+        label: Option<&super::Element>,
+    ) -> Self {
+        if let Some(label) = label {
+            self.line_domain = desc.line_group_domain().map(|mut domain| {
+                std::sync::Arc::make_mut(&mut domain).label = Some(label.id.clone());
+                domain
+            });
+        }
+        self
+    }
+
     pub(crate) fn line_group_domain(&self) -> Option<&data::group_key::LineGroupDomain> {
         self.line_domain.as_deref()
+    }
+
+    pub(crate) fn is_repeated_label(&self) -> bool {
+        self.line_group_domain()
+            .is_some_and(|domain| domain.label.is_some())
     }
 
     pub(crate) fn matches_group_domain(&self, current: &Self) -> bool {

@@ -324,9 +324,15 @@ fn projected_duplicate_is_not_a_gap_and_labels_never_reinvoke_the_callback() -> 
     plot.clone().render()?;
     let plain = calls.swap(0, Ordering::Relaxed);
     assert!(plain > 0);
-    let labelled = plot.pathtext(root.group("road"), "R")?;
+    let labelled = plot
+        .pathtext(root.group("road"), "R")?
+        .add_named(Element::pathtext(&root, "R").repeat_groups(true), "each")?;
     let out = labelled.render()?;
     let metrics = out.text_metrics(labelled.element_ref(LayerSlot::Added(0))?)?;
+    let each = labelled.element_ref("each")?;
+    assert_eq!(metrics, out.text_metrics(each.group("road"))?);
+    let other = out.text_metrics(each.group("other"))?;
+    assert!((other.path().unwrap().length() * 2. - metrics.path().unwrap().length()).abs() < 0.003);
     let area = out
         .layout_report()?
         .rect(&RectRef::plot_area(PanelPath::root()))?;
@@ -560,6 +566,16 @@ fn selected_group_requires_an_actual_segment_in_each_targeted_facet() -> Result<
         short.contains("no retained segments") && short.contains("short"),
         "{short}"
     );
+    let err = plot
+        .clone()
+        .add(Element::pathtext(&root, "each").repeat_groups(true))?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("short") && err.contains("no retained segments") && err.contains("panel"),
+        "{err}"
+    );
     let targeted = plot.add_with(
         Element::pathtext(root.group("u"), "U"),
         Overlay::facet("a").name("target"),
@@ -573,5 +589,211 @@ fn selected_group_requires_an_actual_segment_in_each_targeted_facet() -> Result<
     assert!(out
         .text_metrics_in(&PanelPath::root().facet("b"), &label)
         .is_err());
+    Ok(())
+}
+
+#[test]
+fn repeated_label_owns_each_collective_across_edits_and_rebinding() -> Result<()> {
+    use lichtung_plot::data::GroupKey;
+    let plot = three_routes()?;
+    let root = plot.element_ref(LayerSlot::Primary)?;
+    let road = plot.element_ref(line(&root))?;
+    let key = |h: &str, g: &str| GroupKey::tuple([h.into(), g.into()]);
+    let west = key("a", "west");
+    let east = key("a", "east");
+    let other = key("b", "west");
+    let item = |r| {
+        Element::pathtext(r, "I")
+            .repeat_groups(true)
+            .align(PathAlign::Center)
+    };
+    assert!(plot.clone().add(item(root.group(west.clone()))).is_err());
+    let plot = plot.add_named(item(root.clone()), "names")?;
+    let layer = plot.element_ref("names")?;
+    let label = plot.element_ref(ElementQuery::children(&layer))?;
+    assert!(
+        matches!(plot.read_element(&label)?.get_element().unwrap().kind(),
+        ElementKind::PathText { guide, .. } if guide.repeat_groups && guide.carrier == PathTextCarrier::Element(road.clone()))
+    );
+    for r in [&layer, &label] {
+        let info = plot.element_info(r)?;
+        assert_eq!(
+            info.group_dimensions(),
+            plot.element_info(&road)?.group_dimensions()
+        );
+        assert_eq!(
+            info.group_keys(),
+            &[east.clone(), west.clone(), other.clone()]
+        );
+        assert!(info.member_kinds().is_empty());
+        assert!(plot.element_info(&r.group("west")).is_err());
+        assert!(plot.element_info(&r.row_slot(0)).is_err());
+    }
+    let target = label.group(west.clone());
+    let hidden = layer.group(other.clone());
+    let before = plot.render()?;
+    let err = before.text_metrics(&layer).unwrap_err().to_string();
+    assert!(err.contains("east") && err.contains("west"), "{err}");
+    let plot = plot
+        .edit_elements(
+            [road.group(west.clone())],
+            [ElementEdit::transform(
+                Transform2D::figure_px().after(Affine2D::translate(0., 17.)?),
+            )],
+        )?
+        .edit_elements([target.clone()], [ElementEdit::font_size(26.)?])?
+        .edit_elements([hidden.clone()], [ElementEdit::visible(false)])?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let metrics = out.text_metrics(&target)?;
+    assert!((metrics.font_size() - 26.).abs() < 1e-6);
+    assert_eq!(metrics, out.text_metrics(layer.group(west.clone()))?);
+    assert_eq!(
+        before.text_metrics(label.group(east.clone()))?,
+        out.text_metrics(label.group(east))?
+    );
+    let (_, y) = metrics.path().unwrap().page_samples()[1];
+    assert!(
+        (y - before.text_metrics(&target)?.path().unwrap().page_samples()[1].1 - 17.).abs() < 1e-6
+    );
+    let ink = metrics.visible_bounds().unwrap();
+    let middle = (ink.left() + ink.width() / 2., ink.top() + ink.height() / 2.);
+    assert!(frame
+        .hit_test(middle)?
+        .iter()
+        .any(|h| h.element().and_then(|e| e.reference()) == Some(&target)));
+    assert!(out.text_metrics(label.group(other.clone()))?.is_hidden());
+    assert!(out.drawn_element(&hidden).is_err());
+    let piece = out.drawn_element(&layer.group(west.clone()))?;
+    let bytes = Plot::drawing()
+        .add(piece)?
+        .render()?
+        .encode(Format::svg().preserve_text(true))?;
+    assert_eq!(
+        std::str::from_utf8(&bytes)
+            .unwrap()
+            .matches(">I</text>")
+            .count(),
+        1
+    );
+    let replaced = plot.clone().replace_element(&label, item(root.clone()))?;
+    let fresh = replaced.element_ref("names")?.group(other);
+    let after = replaced.render()?;
+    assert!(after.text_metrics(&hidden).is_err() && after.drawn_element(&hidden).is_err());
+    assert!(!after.text_metrics(&fresh)?.is_hidden());
+    assert!(out.text_metrics(&fresh).is_err());
+    let changed = plot.hue(CategoryValues::new(
+        "another",
+        ["a", "a", "a", "a", "b", "b"],
+    )?);
+    assert!(changed.element_info(&target).is_err());
+    let after = changed.render()?;
+    assert!(after.text_metrics(&target).is_err() && after.drawn_element(&target).is_err());
+    let fresh = changed.element_ref("names")?.group(west);
+    let original_size = before.text_metrics(&target)?.font_size();
+    assert!((after.text_metrics(fresh)?.font_size() - original_size).abs() < 1e-6);
+    assert_eq!(out.text_metrics(&target)?, metrics);
+    Ok(())
+}
+
+#[test]
+fn repeated_neutral_routes_select_parts_within_the_group() -> Result<()> {
+    use lichtung_plot::elements::Path2D;
+    let plot = Plot::line_path(numbers("x", [0., 1.]), numbers("y", [1., 2.]))
+        .hue(CategoryValues::new("vertex", ["a", "b"])?);
+    let item = |r| Element::pathtext(r, "I").repeat_groups(true).part(1);
+    assert!(plot
+        .clone()
+        .add(item(plot.element_ref(LayerSlot::Primary)?))
+        .is_err());
+    let path = Path2D::from_points([(0., 1.), (1., 2.)], false)?;
+    let plot = plot.add_named(Element::path(path.clone()), "native")?;
+    assert!(plot.clone().add(item(plot.element_ref("native")?)).is_err());
+    assert!(plot
+        .add(Element::pathtext(path, "bad").repeat_groups(true))
+        .is_err());
+
+    let plot = Plot::line_path_grouped(
+        numbers("x", [0., 1., 1., 0., 0., 1.]),
+        numbers("y", [0.2, 0.6, 0.2, 0.6, 0.2, 0.6]),
+        CategoryValues::new("track", ["u", "v", "u", "v", "u", "v"])?,
+    )
+    .hue(CategoryValues::new(
+        "paint",
+        ["a", "a", "b", "b", "a", "a"],
+    )?)
+    .x_breaks([AxisInterval::open(0.4, 0.6)?])?;
+    let road = plot.element_ref(line(&plot.element_ref(LayerSlot::Primary)?))?;
+    let plot = plot.add_named(item(road), "names")?;
+    let original = plot.element_ref("names")?.group("v");
+    let canvas = Canvas::grid(1, 2)?
+        .size(1000, 330)
+        .panel(0, 0, &plot)?
+        .panel(0, 1, &plot)?;
+    let names = canvas.element_ref(ElementQuery::root().panel((0, 0).into()).name("names"))?;
+    let right = canvas.element_ref(ElementQuery::root().panel((0, 1).into()).name("names"))?;
+    let out = canvas
+        .edit_elements([right.group("v")], [ElementEdit::visible(false)])?
+        .render()?;
+    assert!(out.text_metrics(original).is_err());
+    assert!(out.text_metrics(right.group("v"))?.is_hidden());
+    for (group, sign) in [("u", 1.), ("v", -1.)] {
+        let m = out.text_metrics(names.group(group))?;
+        let path = m.path().unwrap();
+        assert_eq!(path.part(), 1);
+        assert!(path.tangent().0 * sign > 0.999);
+    }
+    Ok(())
+}
+
+#[test]
+fn repeated_members_are_local_to_their_panel_even_when_hidden_or_clipped() -> Result<()> {
+    use lichtung_plot::layout::FacetSpec;
+    let plot = Plot::line(
+        numbers("x", [0., 1., 0., 1., 0., 1.]),
+        numbers("y", [1., 1., 2., 2., 3., 3.]),
+    )
+    .group(CategoryValues::new(
+        "route",
+        ["both", "both", "only", "only", "both", "both"],
+    )?)
+    .facet(FacetSpec::column(CategoryValues::new(
+        "cell",
+        ["a", "a", "a", "a", "b", "b"],
+    )?))
+    .size(920, 360)
+    .x_limits(0., 1.)
+    .y_limits(0., 4.);
+    let root = plot.element_ref(LayerSlot::Primary)?;
+    let plot = plot.add_named(Element::pathtext(&root, "I").repeat_groups(true), "names")?;
+    let names = plot.element_ref("names")?;
+    let a = PanelPath::root().facet("a");
+    let b = PanelPath::root().facet("b");
+    let local = plot.element_ref(ElementQuery::root().panel(a.clone()).name("names"))?;
+    let plot = plot
+        .edit_elements([local.group("both")], [ElementEdit::visible(false)])?
+        .edit_elements(
+            [root.group("only")],
+            [ElementEdit::transform(
+                Transform2D::figure_px().after(Affine2D::translate(0., 900.)?),
+            )],
+        )?;
+    let out = plot.render()?;
+    let common = names.group("both");
+    let err = out.text_metrics(&common).unwrap_err().to_string();
+    assert!(err.contains("PanelPath"), "{err}");
+    assert!(out.text_metrics_in(&a, &common)?.is_hidden());
+    assert!(out.text_metrics_in(&b, &common)?.visible_bounds().is_some());
+    assert!(out.text_metrics_in(&b, local.group("both")).is_err());
+    assert!(out.drawn_element_in(&b, &local.group("both")).is_err());
+    assert!(out.text_metrics_in(&b, names.group("only")).is_err());
+    let clipped = out.text_metrics(names.group("only"))?;
+    assert!(clipped.path().is_some() && clipped.visible_bounds().is_none());
+    assert!(out.drawn_element(&names.group("only"))?.is_empty());
+    let hidden = plot
+        .edit_elements([names.clone()], [ElementEdit::visible(false)])?
+        .render()?;
+    assert!(hidden.text_metrics_in(&b, &common)?.is_hidden());
+    assert!(hidden.text_metrics(names.group("only"))?.is_hidden());
     Ok(())
 }

@@ -13,7 +13,8 @@ pub enum PathTextCarrier {
     /// A native path or primary Line on this plot. Layer shorthand binds to
     /// the actual leaf at attachment. Select one Line or LinePath route per
     /// panel with [`ElementRef::group`] in the declared group dimension order.
-    /// An unqualified line must have exactly one route in each target panel.
+    /// An unqualified line must have exactly one route in each target panel
+    /// unless [`PathText::repeat_groups`] is enabled.
     Element(ElementRef),
 }
 
@@ -57,10 +58,16 @@ pub(crate) fn conflicting_layout(layout: &crate::text::TextLayout) -> bool {
 }
 
 /// Original carrier and placement instructions, before page projection.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent author choices for repetition, clipping, travel and reading direction"
+)]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PathTextGuide {
     /// The supplied declaration, independent of any particular render.
     pub carrier: PathTextCarrier,
+    /// Place once per actual connection group in each target panel.
+    pub repeat_groups: bool,
     /// Anchor on the advance.
     pub align: PathAlign,
     /// Explicit anchor station, if supplied.
@@ -109,6 +116,15 @@ impl PathText {
     /// Set the frame for an explicit path. A reference owns its own transform.
     pub fn transform(mut self, transform: Transform2D) -> Self {
         self.transform = Some(transform);
+        self
+    }
+
+    /// Repeat this declaration along each grouped primary Line or LinePath
+    /// route in paint order. This requires an unselected scientific carrier.
+    /// Select the label's original group key to retrieve one placement.
+    /// Disabled by default.
+    pub fn repeat_groups(mut self, repeat: bool) -> Self {
+        self.guide.repeat_groups = repeat;
         self
     }
 

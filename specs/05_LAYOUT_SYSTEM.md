@@ -554,7 +554,7 @@ retains the supplied `Text` and `elements::PathTextGuide` with one `carrier`:
   `get_path()` returns `None`. A same-named or same-slot replacement cannot
   satisfy the dependency. `with_path` supplies an explicit guide instead.
 
-For a scientific line require **one selected route in the actual panel**.
+By default a scientific line requires **one selected route in the actual panel**.
 Use `ElementRef::group(key)` on either the primary layer or the Line leaf.
 Validate the complete original key on attachment and retain it on the
 leaf reference through readback, replacement and Canvas installation.
@@ -569,7 +569,17 @@ Measure straight CSS segments in connector order, without applying the
 native source-curve projection below. Real interruptions start new parts
 of source contour zero. Ordinary clipping preserves full travel;
 `visible_only(true)` selects panel-clipped runs before measurement.
-There is no implicit repetition by group.
+
+`PathText::repeat_groups(true)` sets `PathTextGuide.repeat_groups` (default
+false). Accept only an unselected primary Line or LinePath with an original
+connection group domain. A point-paint hue alone on Neutral LinePath is
+insufficient. Reject explicit or native paths and single-key selection.
+Keep one declaration and one dependency. In each targeted panel, walk
+the actual route ranges in paint order, sharing the shaped line across
+unchanged members. Never prepare or project the science again. Apply line
+edits, part selection, travel and alignment independently within each route.
+Absent groups produce no placement. A present route without a usable segment
+or selected part fails with its panel, original group and part.
 
 For a native path use the referenced declaration's source commands, effective
 layer and element transforms, axis bindings and local edits in that panel.

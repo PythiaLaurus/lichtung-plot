@@ -1791,10 +1791,13 @@ impl PlotDescription {
         }
         let (hue, group) = self.line_group_columns();
         (hue.is_some() || group.is_some()).then(|| {
-            Arc::new([
-                hue.map(crate::CategoryValues::original_field),
-                group.map(crate::CategoryValues::original_field),
-            ])
+            Arc::new(crate::data::group_key::LineGroupDomain {
+                fields: [
+                    hue.map(crate::CategoryValues::original_field),
+                    group.map(crate::CategoryValues::original_field),
+                ],
+                label: None,
+            })
         })
     }
 
