@@ -6780,7 +6780,7 @@ class _PlotOwner:
     def as_drawing(self) -> _PlotOwner: ...
     def add_content(
         self,
-        content: Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement,
+        prepare: Callable[[], Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement],
         *,
         facet: object | None = None,
         target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,

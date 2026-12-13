@@ -1110,7 +1110,7 @@ class Plot(_Handle):
     ) -> _H:
         """Append an authored or native scientific Layer, Element, vector geometry, or frozen DrawnElement."""
         self._owner.add_content(
-            content,
+            lambda: content,
             facet=facet,
             target=target,
             split=split,
@@ -1163,23 +1163,27 @@ class Plot(_Handle):
         Pass a Text with layout instructions for fitting and overflow. Distances
         are in CSS pixels; use text.PathFraction for a relative anchor.
         """
-        if text is _UNSET:
-            raise TypeError("pathtext requires text")
-        if path is None:
-            if data is None or x is None or y is None:
-                raise TypeError("pathtext requires a path or all of data, x and y")
-            for field in (x, y):
-                if type(field) is bool or not issubclass(type(field), (str, Integral, ColumnSelector)):
-                    raise TypeError("pathtext x and y must each select a column of data")
-        elif data is not None or x is not None or y is not None:
-            raise TypeError("pathtext cannot combine a path with data, x or y")
-        label = Element.pathtext(
-            "layer_xy" if path is None else path, text,
-            align=align, at=at, part=part, continue_parts=continue_parts, line_parts=line_parts,
-            visible_only=visible_only, reverse=reverse, normal_offset=normal_offset,
-            upright=upright, repeat_groups=repeat_groups, gap=gap, transform=transform,
-        )
-        return self.add(Layer(label, data=data, x=x, y=y) if path is None else label, name=name)
+        def prepare() -> Layer | Element:
+            if text is _UNSET:
+                raise TypeError("pathtext requires text")
+            if path is None:
+                if data is None or x is None or y is None:
+                    raise TypeError("pathtext requires a path or all of data, x and y")
+                for field in (x, y):
+                    if type(field) is bool or not issubclass(type(field), (str, Integral, ColumnSelector)):
+                        raise TypeError("pathtext x and y must each select a column of data")
+            elif data is not None or x is not None or y is not None:
+                raise TypeError("pathtext cannot combine a path with data, x or y")
+            label = Element.pathtext(
+                "layer_xy" if path is None else path, text,
+                align=align, at=at, part=part, continue_parts=continue_parts, line_parts=line_parts,
+                visible_only=visible_only, reverse=reverse, normal_offset=normal_offset,
+                upright=upright, repeat_groups=repeat_groups, gap=gap, transform=transform,
+            )
+            return Layer(label, data=data, x=x, y=y) if path is None else label
+
+        self._owner.add_content(prepare, name=name)
+        return self
 
     def overlay(
         self: _H,
