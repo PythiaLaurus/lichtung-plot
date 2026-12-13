@@ -138,6 +138,9 @@ fn retained(source: Source, axes: &[Axis], mut hidden: Vec<Range<Cut>>) -> Resul
 #[derive(Clone)]
 pub(super) struct Piece {
     pub command: usize,
+    // Assigned before figure clipping. Distinguishes even a connector
+    // and its arc sharing the same source command and local parameter.
+    occurrence: usize,
     negative: [bool; 2],
     source: Source,
     span: Range<Cut>,
@@ -147,6 +150,7 @@ impl Piece {
     pub(super) fn whole(source: Source, command: usize) -> Self {
         Self {
             command,
+            occurrence: 0,
             negative: [false; 2],
             source,
             span: Cut::at(0.)..Cut::at(1.),
@@ -369,6 +373,7 @@ fn partition(arms: &[Boundaries<'_>], command: usize, source: Source) -> Result<
                 &mut pieces,
                 Piece {
                     command,
+                    occurrence: 0,
                     source,
                     span,
                     negative: bounds.negative,
@@ -453,10 +458,12 @@ impl Runs {
     }
 }
 
+fn can_have_poles(map: &CurveMap) -> bool {
+    map.scales.iter().any(open_domain) || (0..2).any(|i| map.reciprocal(i).is_some())
+}
+
 fn needs_partition(map: &CurveMap, frame: &FrameContext<'_>) -> bool {
-    map.gaps(frame).iter().any(|g| !g.is_empty())
-        || map.scales.iter().any(open_domain)
-        || (0..2).any(|i| map.reciprocal(i).is_some())
+    map.gaps(frame).iter().any(|g| !g.is_empty()) || can_have_poles(map)
 }
 
 pub(super) fn select(
@@ -495,12 +502,106 @@ pub(super) fn select(
     ))
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Clip {
+/// Ordinary placement ordinals are independent of the ink window.
+/// A pole can leave zero, one or many painted fragments. No such
+/// fragment is a finite substitute for its parent label run.
+#[derive(Default)]
+pub(in super::super) struct Index {
+    slots: Vec<Slot>,
+    painted: usize,
+}
+
+enum Slot {
+    Pen(usize),
+    Unbounded(crate::errors::Diagnostic),
+    Empty,
+}
+
+impl Index {
+    pub(in super::super) fn resolve(&self, part: usize) -> Result<usize> {
+        match self.slots.get(part) {
+            Some(Slot::Pen(i)) => Ok(*i),
+            Some(Slot::Unbounded(d)) => Err(Error::Render(d.clone())),
+            Some(Slot::Empty) => Err(super::direction_error()),
+            None => Err(Error::Render(
+                format!(
+                    "missing pathtext part; {} continuous parts",
+                    self.slots.len()
+                )
+                .into(),
+            )),
+        }
+    }
+
+    fn record(
+        &mut self,
+        full: Option<Full>,
+        ink: &[Run],
+        closed: bool,
+        contour: usize,
+        map: &CurveMap,
+        raw: bool,
+    ) -> Result<()> {
+        if let Some(mut original) = full {
+            // Both traversals have already joined retained seams. Only a
+            // finite run looks up its first piece: it was never windowed,
+            // and starts exactly one native pen-down.
+            for (i, run) in ink.iter().enumerate() {
+                crate::operation::check()?;
+                original.origins[run.pieces[0].occurrence] = Some(self.painted + i);
+            }
+            for mut run in original.runs.finish(closed)? {
+                run.contour = contour;
+                let slot = match run.require_finite(map) {
+                    Ok(()) => {
+                        Slot::Pen(original.origins[run.pieces[0].occurrence].ok_or_else(|| {
+                            Error::Render("missing native ink for finite pathtext part".into())
+                        })?)
+                    }
+                    Err(Error::Render(d)) => Slot::Unbounded(d),
+                    Err(e) => return Err(e),
+                };
+                push(&mut self.slots, slot)?;
+            }
+        } else if raw && ink.is_empty() {
+            // Without domain or break selection, ordinary text indexes
+            // contours, including MoveTo-only and zero-length contours.
+            push(&mut self.slots, Slot::Empty)?;
+        } else {
+            for i in 0..ink.len() {
+                crate::operation::check()?;
+                push(&mut self.slots, Slot::Pen(self.painted + i))?;
+            }
+        }
+        self.painted += ink.len();
+        Ok(())
+    }
+}
+
+/// Assemble the unwindowed topology from the very same ordered pieces
+/// as ink. No second intersection search or branch projection.
+#[derive(Default)]
+struct Full {
+    runs: Runs,
+    origins: Vec<Option<usize>>,
+}
+
+impl Full {
+    fn add(&mut self, pieces: &mut [Piece]) -> Result<()> {
+        for piece in pieces.iter_mut() {
+            crate::operation::check()?;
+            piece.occurrence = self.origins.len();
+            push(&mut self.origins, None)?;
+        }
+        self.runs.connect(pieces.iter().cloned())
+    }
+}
+
+pub(super) enum Clip<'a> {
     None,
     Panel,
     /// Only unbounded pieces need a finite drawing window.
-    Ink,
+    Ink(Option<&'a mut Index>),
 }
 
 /// Walk the source once, in contour order. Ink visits every run; text
@@ -510,7 +611,7 @@ pub(super) fn visit_runs<T>(
     tf: &Transform2D,
     frame: &FrameContext<'_>,
     map: &CurveMap,
-    clip: Clip,
+    clip: Clip<'_>,
     mut visit: impl FnMut(Run) -> Result<ControlFlow<T>>,
 ) -> Result<Option<T>> {
     let gaps = map.gaps(frame);
@@ -536,17 +637,28 @@ pub(super) fn visit_runs<T>(
         tf,
         frame,
         map,
-        ink: matches!(clip, Clip::Ink),
+        ink: matches!(clip, Clip::Ink(_)),
     });
+    let mut index = if let Clip::Ink(index) = clip {
+        index
+    } else {
+        None
+    };
+    let dual = index.is_some() && can_have_poles(map);
+    let raw = index.is_some() && !needs_partition(map, frame);
     let commands = path.commands();
     for (contour, range) in super::contours(commands).enumerate() {
         let range = range?;
         let mut runs = Runs::default();
+        let mut full = dual.then(Full::default);
         let closed = super::walk(&commands[range.clone()], range.start, |index, source| {
             if source.empty() {
                 return Ok(());
             }
-            let pieces = partition(&arms, index, source)?;
+            let mut pieces = partition(&arms, index, source)?;
+            if let Some(full) = &mut full {
+                full.add(&mut pieces)?;
+            }
             let pieces = match panel.as_ref() {
                 Some(panel) => window(pieces, panel)?,
                 None => pieces,
@@ -554,7 +666,11 @@ pub(super) fn visit_runs<T>(
             runs.connect(pieces)
         })
         .map_err(|e| e.with_prefix(&format!("source contour {contour}")))?;
-        for mut run in runs.finish(closed)? {
+        let runs = runs.finish(closed)?;
+        if let Some(index) = index.as_deref_mut() {
+            index.record(full, &runs, closed, contour, map, raw)?;
+        }
+        for mut run in runs {
             run.contour = contour;
             if let ControlFlow::Break(value) = visit(run)? {
                 return Ok(Some(value));

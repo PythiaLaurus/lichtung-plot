@@ -3,6 +3,7 @@ mod breaks;
 mod closed;
 mod curves;
 mod dash;
+mod nonlinear;
 mod offset;
 
 use super::super::ink::{distance, stroke};
@@ -279,8 +280,6 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
         line(90.)?
             .stroke(Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 2.)?.pattern(LinePattern::Dashed)),
         line(90.)?.stroke(Stroke::new(Color::rgb(0, 0, 0), 2.)?.cap(LineCap::Round)),
-        Element::path(Path2D::from_points([(1., 1.), (10., 1.)], false)?)
-            .transform(Transform2D::data()),
     ] {
         let plot = Plot::drawing()
             .x_limits(1., 10.)

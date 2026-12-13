@@ -993,13 +993,24 @@ at each end are CSS distances along the actual label baseline `Q`.
 Apply `reverse` before the left normal offset as above. Upright reading
 does not change the reservation.
 
-Require a live reference to `Element::path` with affine projection on
-each retained branch. For primary and secondary axis breaks select
-`part` from the same maximal source runs as ordinary placement, after
-combining both axes' exclusions and joining any retained closing seam.
+Require a live reference to `Element::path` with the same certified
+continuous projection as ordinary placement. This includes logarithmic,
+Logit, SymLog and Asinh scales, affine and reciprocal secondary units,
+mixed CSS rows and axis breaks. Apply the same domain, one-sided branch,
+regularity, inversion and precision checks to the selected baseline.
+
+Select `part` as for an ordinary full label. With domain or break
+selection, combine both axes' exclusions and join retained seams before
+numbering maximal runs. Empty or wholly excluded contours contribute no
+run. Without domain or break selection, retain original contour ordinals,
+including empty contours whose selection fails for lack of a tangent.
 `source_contour` identifies the original contour, not the pen-down run.
-Empty and fully hidden contours contribute no run on broken axes.
 A real short run keeps its ordinal even if the advance cannot fit.
+
+An infinite arm occupies one part even if figure clipping yields no ink
+or several subpaths. Selecting it must report the original unbounded
+endpoint. Never promote a clipped fragment to a finite label baseline.
+Other finite parts retain their complete off-panel travel.
 
 Select the run before constructing `Q`. Clamp padded intervals on open
 parts, including a joined tail and head with open break ends. Padding
@@ -1031,9 +1042,9 @@ phase, clipping and extraction.
 A reservation can cross lines, quadratic and cubic
 Béziers, directed arcs and their implicit connectors. For solid strokes
 invert both cuts on the measured continuous part, including its internal
-subdivisions. Restrict the polynomial at those parameters. A collinear
-traversal may use its exact monotone lines. For an arc use the unwrapped
-circle or parametric ellipse under the effective affine, with the 4096 radian
+subdivisions. Restrict affine polynomials at those parameters. A proven
+straight traversal may use its exact monotone lines. Follow an arc's
+unwrapped parameter through the effective projection, with the 4096 radian
 angle bound above. Never measure the ink approximation or search
 for a spatially nearest cut. Coincident endpoints do not imply `Close`.
 
@@ -1042,7 +1053,7 @@ dashed curves and closed contours use the same measured CSS stations
 as off intervals in the original traversal's dash sequence. Native dash
 measurement can place a station differently on the curve; it cannot
 change the placement, metrics or reservation. Reject explicit guides,
-other carrier kinds, nonlinear maps, `visible_only`, group repetition,
+other carrier kinds, unbounded callbacks, `visible_only`, group repetition,
 custom path clips on the label branch, carrier path effects, missing
 strokes, unsupported caps or paints, translucent dash paint and
 separately painted dash gaps.

@@ -418,10 +418,6 @@ impl Trace {
             .map_err(|e| e.with_prefix(&format!("command {} at t={t}", self.command)))
     }
 
-    pub(super) fn is_curve(&self) -> bool {
-        !matches!(self.source, Source::Line(..))
-    }
-
     /// A trace has already been restricted to one side of every break.
     /// Both consumers use this same command, cell and branch transform.
     pub(super) fn measure(&self, part: &mut Part) -> Result<()> {
@@ -437,36 +433,42 @@ impl Trace {
 
     /// Emit the native paint commands with their upper parameters on
     /// this trace. Quadrature panels need not coincide with ink knots.
-    pub(super) fn paint(&self, mut emit: impl FnMut(f64, PathCommand) -> Result<()>) -> Result<()> {
+    /// Return whether this traversal needs the original curved dash
+    /// operand, even when every emitted command is a LineTo.
+    pub(super) fn paint(
+        &self,
+        mut emit: impl FnMut(f64, PathCommand) -> Result<()>,
+    ) -> Result<bool> {
         match self.source {
             Source::Quad(q) if self.map.affine() => {
                 let (a, b) = self.map.point(q.p1.into())?;
                 let (x, y) = self.map.point(q.p2.into())?;
-                emit(1., PathCommand::QuadTo(a, b, x, y))
+                emit(1., PathCommand::QuadTo(a, b, x, y))?;
             }
             Source::Cubic(c) if self.map.affine() => {
                 let (a, b) = self.map.point(c.p1.into())?;
                 let (u, v) = self.map.point(c.p2.into())?;
                 let (x, y) = self.map.point(c.p3.into())?;
-                emit(1., PathCommand::CubicTo(a, b, u, v, x, y))
+                emit(1., PathCommand::CubicTo(a, b, u, v, x, y))?;
             }
-            _ => self.flatten(|t, p| emit(t, PathCommand::LineTo(p.x, p.y))),
+            Source::Line(a, b) if self.map.affine() || axial(a, b, self.map.before)? => {
+                let p = self.point(1.)?;
+                emit(1., PathCommand::LineTo(p.x, p.y))?;
+                return Ok(false);
+            }
+            _ => {
+                self.source.check_angle()?;
+                self.chords(I { low: 0., high: 1. }, &mut |t, p| {
+                    emit(t, PathCommand::LineTo(p.x, p.y))
+                })?;
+            }
         }
+        Ok(true)
     }
 
     /// Linear interpolation on [a,b] has component error at most
     /// (b-a)^2 sup |P''| / 8. The first Taylor coefficient of page
     /// velocity encloses that acceleration even at a stationary point.
-    fn flatten(&self, mut emit: impl FnMut(f64, Point) -> Result<()>) -> Result<()> {
-        self.source.check_angle()?;
-        if let Source::Line(a, b) = self.source {
-            if self.map.affine() || axial(a, b, self.map.before)? {
-                return emit(1., self.point(1.)?);
-            }
-        }
-        self.chords(I { low: 0., high: 1. }, &mut emit)
-    }
-
     fn chords(&self, t: I, emit: &mut impl FnMut(f64, Point) -> Result<()>) -> Result<()> {
         crate::operation::checkpoint()?;
         let h = t.high - t.low;

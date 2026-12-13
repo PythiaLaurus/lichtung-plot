@@ -1,6 +1,7 @@
 //! Native Path ink shares the source partition with rigid labels, but
 //! requires neither a regular tangent nor a measurable advance.
 
+pub(in super::super) use super::breaks::Index;
 use super::{breaks, projected::Trace, FrameContext, Part, PathCommand, Transform2D};
 use crate::elements::Path2D;
 use crate::orchestrator::elements_draw::ArrowTips;
@@ -109,6 +110,12 @@ impl Run {
                 // Flattening and measurement subdivide independently. Keep
                 // interior vertices by source parameter, never by proximity
                 // or by measuring the polyline in place of the baseline.
+                if piece.knots.is_empty() {
+                    // Axial lines can be linear in CSS distance but highly
+                    // nonlinear in source t. Use the actual baseline point.
+                    path.line_to(part.sample(hi, false, false)?.0);
+                    continue;
+                }
                 let start = if lo <= piece.stations.start {
                     0.
                 } else {
@@ -168,10 +175,11 @@ pub(in super::super) fn indexed(
     tf: &Transform2D,
     frame: &FrameContext<'_>,
     map: &super::CurveMap,
-) -> Result<(Path2D, Vec<Run>)> {
+) -> Result<(Path2D, Vec<Run>, Index)> {
+    let mut index = Index::default();
     let mut runs = Vec::new();
-    let ink = project_with(path, tf, frame, map, None, Some(&mut runs))?;
-    Ok((ink, runs))
+    let ink = project_with(path, tf, frame, map, None, Some((&mut index, &mut runs)))?;
+    Ok((ink, runs, index))
 }
 
 fn project_with(
@@ -180,7 +188,7 @@ fn project_with(
     frame: &FrameContext<'_>,
     map: &super::CurveMap,
     connector: Option<(ArrowEnds, &mut ArrowTips)>,
-    mut index: Option<&mut Vec<Run>>,
+    capture: Option<(&mut Index, &mut Vec<Run>)>,
 ) -> Result<Path2D> {
     let (mut start_tip, mut end_tip) = match connector {
         Some((ends, tips)) => (
@@ -190,7 +198,8 @@ fn project_with(
         None => (None, None),
     };
     let mut ink = Path2D::new().fill_rule(path.get_fill_rule());
-    breaks::visit_runs::<()>(path, tf, frame, map, breaks::Clip::Ink, |run| {
+    let (parts, mut index) = capture.unzip();
+    breaks::visit_runs::<()>(path, tf, frame, map, breaks::Clip::Ink(parts), |run| {
         let (first, last) = run.connector_ends(path.commands().len());
         let begin = ink.commands().len();
         let mut pieces = Vec::new();
@@ -208,14 +217,14 @@ fn project_with(
             }
             let first_cmd = ink.commands().len();
             let mut knots = Vec::new();
-            trace.paint(|t, cmd| {
+            let is_curve = trace.paint(|t, cmd| {
                 if index.is_some() && t < 1. {
                     push(&mut knots, t)?;
                 }
                 ink.push_projected(cmd)
             })?;
             if index.is_some() {
-                curved |= trace.is_curve();
+                curved |= is_curve;
                 push(
                     &mut pieces,
                     Piece {

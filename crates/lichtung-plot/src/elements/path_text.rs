@@ -162,10 +162,11 @@ impl PathText {
     /// clears exactly the advance. The default leaves the stroke intact.
     ///
     /// Requires a referenced [`Element::path`] with a butt-capped solid-color
-    /// stroke and affine projection on each axis branch. Supports lines,
-    /// Béziers and directed arcs. On broken axes, [`Self::part`] selects
-    /// one continuous run. Padding stops at its break ends, even if the
-    /// next run belongs to the same contour.
+    /// stroke. Supports lines, Béziers and directed arcs on the same
+    /// bounded projections as ordinary path labels, including nonlinear
+    /// scales and axis breaks. [`Self::part`] selects a continuous run
+    /// before ink clipping. A run with an infinite end keeps its number
+    /// but cannot be selected. Padding stops at the selected run's ends.
     ///
     /// Only an uninterrupted `Close` loop wraps the advance and padding.
     /// Coincident open endpoints do not wrap. Full coverage suppresses

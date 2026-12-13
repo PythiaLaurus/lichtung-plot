@@ -760,12 +760,13 @@ and dash windows. The offset baseline `Q` never replaces the stroke or
 determines its dash phase. Keep the carrier fill on the original projected
 path and arrows at the original tips, under the original clips and
 compositing scopes. Preserve joins within retained spans and reuse the
-original paint commands on uncut runs. For solid strokes retain Bézier
-subcurves. Emit restricted directed arcs as tolerance-controlled cubics
-on unbroken affine maps. Where native projection uses chords on a broken
-axis, retain the original interior vertices in source parameter order
-and evaluate new cut endpoints on the continuous branch. Do not retessellate
-the rest of the run.
+original paint commands on uncut runs. For solid strokes retain native
+affine Bézier subcurves. Emit restricted directed arcs as tolerance-controlled
+cubics on unbroken affine maps. Where native projection uses chords on
+nonlinear or broken axes, retain the original interior vertices in source
+parameter order and evaluate new cuts on the continuous branch, without
+retessellating the rest of the run. For a proven straight image use the
+exact CSS line station: its source parameter can have nonuniform speed.
 
 When a closed solid's seam survives, emit the retained suffix
 and prefix as one open run. Traverse the actual closing edge and turn
@@ -779,15 +780,20 @@ the old seam nor a source subdivision resets the pattern. For an open
 dashed polyline span starting at station `s` from that origin, use the
 original CSS dash offset plus `s` modulo the resolved cycle.
 
-For a cut dashed run that is closed or contains curves (including arcs
-painted as chords), keep its original `MoveTo`, Béziers, arc expansion,
-connectors and any `Close`. This retains the join when the original
-terminal and initial dashes meet across an unreserved seam. Use
-one dash sequence on that run alone. Intersect the original on
+For a cut dashed run that is closed or contains curves, keep its
+original `MoveTo`, Béziers, arc expansion, connectors and any `Close`.
+This retains the join when the original terminal and initial dashes
+meet across an unreserved seam. A source line under nonlinear projection
+follows the curved rule unless its straight image is established. Keep
+the complete native chord sequence for such curves, even if only a
+single chord was needed.
+
+Use one dash sequence on that run alone. Intersect the original on
 windows (including the initial offset) with the complement of the union
-of measured CSS gaps. Extend the sequence past the control polygon and
-the measured part so it cannot repeat within the traversal. A terminal
-gap stays off through the end; omit a wholly reserved stroke.
+of measured CSS gaps on `P`, never cumulative chord lengths. Extend the
+sequence past the control polygon and the measured part so it cannot
+repeat within the traversal. A terminal gap stays off through the end;
+omit a wholly reserved stroke.
 
 Stations are CSS distances, not promises that a device will invert
 distance to the same curve parameter as the text engine. Raster output

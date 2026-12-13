@@ -210,10 +210,13 @@ primary scientific layer while enabling direct authored layers and editing.
   reservations within one actual panel measurement before executing paint
   order. Resolve a live carrier once, index its runs in traversal order,
   and retain each selected text plan and placement for its ordinary label
-  command. On broken axes build the run index during native ink projection.
-  Each entry links the original contour and one-sided restricted source
-  traces to their paint command ranges and subdivision parameters. Do not
-  repartition per label or infer parts from the painted subpaths. Build
+  command. On nonlinear or broken axes build the run index during native
+  ink projection. Use one ordered source partition for full label runs
+  and figure-windowed ink. Associate finite parts with native pen-downs
+  by source occurrence after seam assembly. Keep unbounded ordinals
+  independently of how many ink fragments survive. Each pen-down links
+  one-sided restricted traces to paint ranges and subdivision parameters.
+  Do not repartition per label or infer parts from painted subpaths. Build
   stations lazily for selected runs only: an unselected run need not have
   a regular tangent. Keep the directed arc source even when a single arc
   expands to many cubics or chords.

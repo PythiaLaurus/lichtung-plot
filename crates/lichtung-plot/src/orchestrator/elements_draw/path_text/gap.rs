@@ -46,13 +46,16 @@ pub(in super::super) struct Route<'a> {
     address: &'a ElementRef,
     pub(in super::super) path: Path2D,
     map: Rc<CurveMap>,
-    parts: Vec<Travel<'a>>,
+    // Only finite label parts are one-to-one with native pen-downs.
+    index: Option<baseline::ink::Index>,
+    pens: Vec<Travel<'a>>,
 }
 
 struct Travel<'a> {
     ink: Range<usize>,
     source: Source<'a>,
-    baseline: Option<baseline::Part>,
+    // Keep the logical part number for diagnostics at paint time.
+    baseline: Option<(usize, baseline::Part)>,
     holes: Vec<(f64, f64)>,
 }
 
@@ -203,21 +206,28 @@ pub(in super::super) fn prepare<'a>(
                 if route.address != address {
                     return Err(Error::Render("mismatched gap carrier address".into()));
                 }
-                let count = route.parts.len();
-                let travel = route.parts.get_mut(guide.part).ok_or_else(|| {
+                let pen = match &route.index {
+                    Some(index) => index.resolve(guide.part)?,
+                    None => guide.part,
+                };
+                let count = route.pens.len();
+                let travel = route.pens.get_mut(pen).ok_or_else(|| {
                     Error::Render(format!("missing pathtext part; {count} continuous parts").into())
                 })?;
-                let part: &baseline::Part = match &mut travel.baseline {
+                let (_, part): &(usize, baseline::Part) = match &mut travel.baseline {
                     Some(part) => part,
-                    slot @ None => slot.insert(match &mut travel.source {
-                        Source::Whole(arc) => baseline::Part::affine_contour(
-                            guide.part,
-                            &route.path.commands()[travel.ink.clone()],
-                            *arc,
-                            &route.map,
-                        )?,
-                        Source::Run(run) => run.measure()?,
-                    }),
+                    slot @ None => slot.insert((
+                        guide.part,
+                        match &mut travel.source {
+                            Source::Whole(arc) => baseline::Part::affine_contour(
+                                guide.part,
+                                &route.path.commands()[travel.ink.clone()],
+                                *arc,
+                                &route.map,
+                            )?,
+                            Source::Run(run) => run.measure()?,
+                        },
+                    )),
                 };
                 let d = guide.source_offset();
                 let offset: Option<&baseline::Offset> = if d == 0. {
@@ -242,9 +252,9 @@ pub(in super::super) fn prepare<'a>(
     }
     panel
         .routes
-        .retain(|_, route| route.parts.iter().any(|t| !t.holes.is_empty()));
+        .retain(|_, route| route.pens.iter().any(|t| !t.holes.is_empty()));
     for route in panel.routes.values_mut() {
-        for travel in &mut route.parts {
+        for travel in &mut route.pens {
             travel.holes.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
             travel.holes.dedup_by(|next, prev| {
                 let overlap = next.0 <= prev.1;
@@ -276,14 +286,9 @@ impl<'a> Route<'a> {
         let tf = native_transform(&native, source, lines, &mut frame)?;
         let frame = frame_with_secondary_temporal(&frame, &tf);
         let map = tf.curve_map(&frame, None)?;
-        if !map.affine() {
-            return Err(Error::Render(
-                "gap requires affine projection on each axis branch".into(),
-            ));
-        }
-        if map.gaps(&frame).iter().any(|g| !g.is_empty()) {
-            let (projected, runs) = baseline::ink::indexed(path, &tf, &frame, &map)?;
-            let parts = runs
+        if !map.affine() || map.gaps(&frame).iter().any(|g| !g.is_empty()) {
+            let (projected, runs, index) = baseline::ink::indexed(path, &tf, &frame, &map)?;
+            let pens = runs
                 .into_iter()
                 .map(|run| Travel {
                     ink: run.ink.clone(),
@@ -296,14 +301,15 @@ impl<'a> Route<'a> {
                 address,
                 path: projected,
                 map: Rc::new(map),
-                parts,
+                index: Some(index),
+                pens,
             });
         }
         let projected = project_affine(path, &tf, &frame, &map)?;
         // Affine paint expands each Arc to cubics, preserving contour
         // ordinals but not command indices. Index both once, and only
         // measure contours selected by labels.
-        let parts = baseline::contours(path.commands())
+        let pens = baseline::contours(path.commands())
             .zip(baseline::contours(projected.commands()))
             .map(|(source, ink)| {
                 let range = source?;
@@ -321,7 +327,8 @@ impl<'a> Route<'a> {
             address,
             path: projected,
             map: Rc::new(map),
-            parts,
+            index: None,
+            pens,
         })
     }
 
@@ -356,11 +363,11 @@ impl<'a> Route<'a> {
         };
         let mut path = Path2D::new();
         let mut runs = kurbo::BezPath::new();
-        for (index, travel) in self.parts.iter().enumerate() {
+        for travel in &self.pens {
             let commands = &self.path.commands()[travel.ink.clone()];
             let reservation = (!travel.holes.is_empty())
                 .then(|| travel.baseline.as_ref().expect("reserved contour"));
-            if let (Some(part), [(start, end)]) = (reservation, travel.holes.as_slice()) {
+            if let (Some((_, part)), [(start, end)]) = (reservation, travel.holes.as_slice()) {
                 if *start <= 0. && *end >= part.length() {
                     continue;
                 }
@@ -383,7 +390,7 @@ impl<'a> Route<'a> {
                     crate::operation::check()?;
                     path.push_projected(command)?;
                 }
-                if let (Some(part), Some(cycle)) = (reservation, contour_dash) {
+                if let (Some((index, part)), Some(cycle)) = (reservation, contour_dash) {
                     let (array, phase) = dash::plan(
                         &path,
                         part.length(),
@@ -398,7 +405,7 @@ impl<'a> Route<'a> {
                 }
                 continue;
             }
-            let part = reservation.expect("reserved contour");
+            let (_, part) = reservation.expect("reserved contour");
 
             // A closed solid starts after the last hole, so its first
             // run can pass through the original seam with one join.
