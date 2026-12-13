@@ -162,6 +162,12 @@ impl Pen<'_> {
             center.line_to(self.point(i));
         }
         center.line_to(self.sample(to));
-        crate::render::ink::append_span(&mut self.out, &center, self.stroke, start_cap, end_cap)
+        crate::render::ink::append_span(
+            &mut self.out,
+            center.elements(),
+            self.stroke,
+            start_cap,
+            end_cap,
+        )
     }
 }

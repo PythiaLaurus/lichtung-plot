@@ -309,13 +309,25 @@ fn stroke_style(
 /// operation share one nonzero fill, including translucent overlaps.
 pub(crate) fn append_span(
     out: &mut crate::elements::Path2D,
-    center: &BezPath,
+    center: &[PathEl],
     stroke: &super::vector::CanonicalSvgStroke,
     start: LineCap,
     end: LineCap,
 ) -> Result<()> {
     let style = stroke_style(stroke.width, start, end, stroke.join, stroke.miter_limit);
-    let mut ink = kurbo::stroke(center.iter(), &style, &kurbo::StrokeOpts::default(), 0.0001);
+    let mut ink = kurbo::stroke(
+        center.iter().copied(),
+        &style,
+        &kurbo::StrokeOpts::default(),
+        0.0001,
+    );
+    if ink.is_empty() && start == end && start != LineCap::Butt {
+        // An uncut M..L or M..Z with no travel still owns a cap.
+        if let Some(PathEl::MoveTo(point)) = center.first() {
+            append_dot(out, *point, stroke);
+            return Ok(());
+        }
+    }
     if ink.is_empty() || !ink.is_finite() {
         return Err(Error::Render(
             "pathtext gap loses retained stroke precision".into(),

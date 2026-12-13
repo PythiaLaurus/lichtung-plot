@@ -251,6 +251,9 @@ primary scientific layer while enabling direct authored layers and editing.
   travel there, on the same effective stroke and painted vertices as
   the uncut operation. Projecting ends require per-span caps;
   the native butt-dash masking sequence cannot represent them.
+  For solid native strokes track original ends by traversal, including
+  contours with no label ordinal. Use the shared stroke outline geometry
+  when the retained operation needs different caps.
 - Independent segments, directed arcs and curves keep the original row selector
   on the live leaf. Use its actual kind and birth, never just the public
   role: arcs, curves and explicit paths all have role `Path`. Resolve IDs with

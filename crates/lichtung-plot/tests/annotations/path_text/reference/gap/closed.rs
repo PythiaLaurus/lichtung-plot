@@ -4,7 +4,7 @@ use kurbo::{PathEl, Point};
 use lichtung_plot::{
     coordinates::{Affine2D, DataClip, Transform2D},
     elements::{ElementQuery, Path2D},
-    style::{FillRule, LineJoin, LinePattern, Stroke},
+    style::{FillRule, LineCap, LineJoin, LinePattern, Stroke},
     text::PathAlign,
     Color, Element, Plot, Result,
 };
@@ -25,15 +25,32 @@ fn cutting_the_closing_edge_preserves_the_seam_join_and_the_next_origin() -> Res
     let sibling = Path2D::from_points([(30., 155.), (130., 155.)], false)?;
     let path = Path2D::rect(30., 30., 101., 100.)?.extend_path(&sibling);
     for dashed in [false, true] {
-        let plot = Plot::drawing()
-            .size(180, 180)
-            .add_named(carrier(path.clone(), dashed)?, "road")?;
+        let link = if dashed {
+            carrier(path.clone(), true)?
+        } else {
+            // An unselected zero-length subpath has no visible text
+            // ordinal but still paints a square. A different subpath
+            // crosses the loop; the intersection must get alpha once.
+            let mixed = path
+                .clone()
+                .move_to(154., 155.)?
+                .line_to(154., 155.)?
+                .move_to(80., 111.)?
+                .line_to(80., 141.)?;
+            carrier(mixed, false)?.stroke(
+                Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 12.)?
+                    .cap(LineCap::Square)
+                    .join(LineJoin::Miter),
+            )
+        };
+        let plot = Plot::drawing().size(180, 180).add_named(link, "road")?;
         let road = plot.element_ref("road")?;
         let original = plot.render()?;
         // The real Close edge runs up from (30,130). The last 5 and
         // first 7 px are on at the original corner, forming a miter.
         let label = Element::pathtext(&road, "  ")
             .reverse(true)
+            .visible_only(!dashed)
             .align(PathAlign::Center)
             .at(50.)?
             .gap(14.)?;
@@ -51,6 +68,8 @@ fn cutting_the_closing_edge_preserves_the_seam_join_and_the_next_origin() -> Res
             ((42., 30.), !dashed),
             ((34., 155.), true),
             ((42., 155.), !dashed),
+            ((25., 150.), !dashed),
+            ((159., 160.), !dashed),
         ] {
             assert_eq!(!frame.hit_test(p)?.is_empty(), hit, "{p:?} dashed={dashed}");
         }
@@ -65,6 +84,12 @@ fn cutting_the_closing_edge_preserves_the_seam_join_and_the_next_origin() -> Res
             let pixel = |x, y| after.pixel(x * scale, y * scale);
             assert_ne!(pixel(26, 26), pixel(0, 0));
             assert_eq!(pixel(30, 90), pixel(0, 0));
+            if !dashed {
+                for (x, y) in [(25, 150), (159, 160), (80, 130)] {
+                    assert_eq!(pixel(x, y), before.pixel(x * scale, y * scale));
+                    assert_eq!(pixel(x, y), pixel(50, 130));
+                }
+            }
             for y in 0..55 * scale {
                 for x in 0..after.width() {
                     assert_eq!(

@@ -223,11 +223,12 @@ impl Run {
         Ok((length, intervals))
     }
 
-    pub(in super::super::super) fn append_retained(
+    pub(in super::super::super) fn visit_retained(
         &self,
         ink: &[PathCommand],
-        path: &mut BezPath,
+        mut visit: impl FnMut(&BezPath, [bool; 2]),
     ) -> Result<()> {
+        let mut center = BezPath::new();
         let (start, end) = self.bounds()?;
         let mut cursor = if self.closed {
             self.cuts.last().expect("reserved").1
@@ -237,6 +238,8 @@ impl Run {
         let tail = (!self.closed).then_some((end, end));
         for &(a, b) in self.cuts.iter().chain(&tail) {
             crate::operation::check()?;
+            center.truncate(0);
+            let path = &mut center;
             let mut moved = false;
             let mut append = |lo: Site, hi: Site| -> Result<()> {
                 if !lo.compare(hi).is_lt() {
@@ -271,6 +274,15 @@ impl Run {
                 append(start, a)?;
             } else {
                 append(cursor, a)?;
+            }
+            if moved {
+                visit(
+                    &center,
+                    [
+                        !self.closed && cursor.compare(start).is_eq(),
+                        !self.closed && a.compare(end).is_eq(),
+                    ],
+                );
             }
             cursor = b;
         }

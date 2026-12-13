@@ -163,7 +163,9 @@ impl PathText {
     /// clears exactly the advance. The default leaves the stroke intact.
     ///
     /// For native ink, reference a path, polyline, segment, arc or curve
-    /// with a butt-capped solid-color stroke. For batches and
+    /// with a solid-color stroke. Solid strokes keep their original caps,
+    /// joins and miter limit, with flat ends at cuts. Native dashed
+    /// strokes require opaque paint and butt caps. For batches and
     /// bound templates, select the original record as for ordinary labels.
     /// Labels selecting the same record share gaps, including selections
     /// by row ID and by slot. Fills and original arrows stay intact.

@@ -1092,8 +1092,11 @@ unwrapped parameter through the effective projection, with the 4096 radian
 angle bound above. Never measure the ink approximation or search
 for a spatially nearest cut. Coincident endpoints do not imply `Close`.
 
-For native carriers support butt-capped solid-color strokes, including
-opaque dashes. For dashed curves, closed contours and panel selections use measured CSS
+For native carriers support solid-color undashed strokes with any cap
+and join, plus opaque butt-capped dashes. Identify surviving original
+ends by occurrence, not by a coordinate match. Neither end of a cut
+closed loop is an original cap. For dashed curves, closed contours and
+panel selections use measured CSS
 stations as off intervals in the original traversal's dash sequence. Native dash
 measurement can place a station differently on the curve; it cannot
 change the placement, metrics or reservation. Reject explicit guides,

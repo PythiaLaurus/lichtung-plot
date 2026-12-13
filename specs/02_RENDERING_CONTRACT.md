@@ -777,6 +777,17 @@ picking. Even a fully reserved arm keeps its original arrow. On a Data
 connector use the one-sided derivative at the original projected endpoint,
 never a tessellation chord or gap edge.
 
+For solid native strokes keep each original butt, round or square cap
+and the effective join and miter limit. A new endpoint is always flat.
+When one cap suffices, retain a native stroke. Otherwise expand the
+retained spans on the serialized vector coordinates, painting a single
+nonzero fill per original stroke so that translucent crossings receive
+its alpha once. Include untouched contours in that same operation,
+even when absent from the visible text index. An isolated move has no
+ink. A zero-length drawn contour keeps its original cap geometry;
+duplicate vertices within a span add no caps. Never create a dot for a
+fully covered contour.
+
 For native polylines apply cuts in the original route's paint slot after
 resolving representative color, width and group stroke edits. Every
 fragment keeps that route's dash origin and pick and extraction owner.

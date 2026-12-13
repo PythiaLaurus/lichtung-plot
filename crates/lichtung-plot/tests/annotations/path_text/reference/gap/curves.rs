@@ -4,7 +4,7 @@ use lichtung_plot::{
     coordinates::{Affine2D, Transform2D},
     elements::{AngleUnit, ArcEnd, ElementQuery, LayerOrder, Overlay, Path2D},
     output::{Format, PngSizing},
-    style::{ArrowEnds, ArrowHead, ArrowStyle, LinePattern, Stroke},
+    style::{ArrowEnds, ArrowHead, ArrowStyle, LineCap, LinePattern, Stroke},
     text::PathAlign,
     Color, Element, Plot, Result,
 };
@@ -109,25 +109,45 @@ fn only_the_first_visit_to_a_cubic_crossing_is_cut() -> Result<()> {
         unreachable!()
     };
     // Both visits fall inside on windows [105,145] and [175,215].
-    for pattern in [LinePattern::Solid, LinePattern::dashes([40., 30.], 35.)?] {
+    for (pattern, cap) in [
+        (LinePattern::Solid, LineCap::Butt),
+        (LinePattern::Solid, LineCap::Round),
+        (LinePattern::dashes([40., 30.], 35.)?, LineCap::Butt),
+    ] {
         let dashed = pattern != LinePattern::Solid;
         let plot = Plot::drawing().size(240, 200).add_named(
             Element::path(path.clone())
                 .transform(Transform2D::figure_px())
-                .stroke(Stroke::new(Color::rgb(0, 0, 0), 4.)?.pattern(pattern)),
+                .stroke(
+                    Stroke::new(Color::rgb(0, 0, 0), 4.)?
+                        .cap(cap)
+                        .pattern(pattern),
+                ),
             "loop",
         )?;
         let road = plot.element_ref("loop")?;
         let leaf = plot.element_ref(ElementQuery::children(&road))?;
         let first = cubic.subsegment(0. ..0.25).arclen(1e-9);
-        let plot = plot.add(
+        let plot = plot.add_named(
             Element::pathtext(&road, "   ")
                 .align(PathAlign::Center)
                 .at(first)?
                 .gap(12.)?,
+            "label",
         )?;
         let frame = plot.render_for_picking()?;
-        let ink = stroke(frame.output())?;
+        let ink = if cap == LineCap::Round {
+            let m = frame.output().text_metrics(plot.element_ref("label")?)?;
+            let cut = m.path().unwrap().interval().0 - 12.;
+            for delta in [-0.5, 0.5] {
+                let p = cubic.eval(cubic.inv_arclen(cut + delta, 1e-9));
+                assert_eq!(frame.hit_test(p.into())?.is_empty(), delta > 0.);
+            }
+            assert!(!frame.hit_test((191., 9.))?.is_empty());
+            None
+        } else {
+            Some(stroke(frame.output())?)
+        };
         let png = frame
             .output()
             .encode(Format::png().sizing(PngSizing::Width(240)))?;
@@ -144,7 +164,9 @@ fn only_the_first_visit_to_a_cubic_crossing_is_cut() -> Result<()> {
         ] {
             let p = cubic.eval(t);
             // For dashes even the hidden visit stays in the paint path.
-            assert_eq!(distance(&ink, p) < 1e-4, dashed || hit, "{t}");
+            if let Some(ink) = &ink {
+                assert_eq!(distance(ink, p) < 1e-4, dashed || hit, "{t}");
+            }
             assert_eq!(
                 frame
                     .hit_test(p.into())?

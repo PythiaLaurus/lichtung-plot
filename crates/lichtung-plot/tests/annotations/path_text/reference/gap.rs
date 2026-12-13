@@ -210,6 +210,7 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
     assert!(Element::pathtext(path.clone(), "I").gap(0.).is_err());
     let link = Element::path(path.clone())
         .transform(Transform2D::figure_px())
+        .stroke(Stroke::new(Color::rgb(0, 0, 0), 3.)?.cap(LineCap::Square))
         .fill_paint(Color::rgb(10, 200, 10))
         .arrow(ArrowStyle::new(
             ArrowHead::Filled,
@@ -274,7 +275,11 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
         line(90.)?.path_effects([PathEffect::Normal]),
         line(90.)?
             .stroke(Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 2.)?.pattern(LinePattern::Dashed)),
-        line(90.)?.stroke(Stroke::new(Color::rgb(0, 0, 0), 2.)?.cap(LineCap::Round)),
+        line(90.)?.stroke(
+            Stroke::new(Color::rgb(0, 0, 0), 2.)?
+                .cap(LineCap::Round)
+                .pattern(LinePattern::Dashed),
+        ),
     ] {
         let plot = Plot::drawing()
             .x_limits(1., 10.)
@@ -292,18 +297,21 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
 fn extraction_measures_only_retained_ink_inside_the_clip() -> Result<()> {
     let clip =
         DataClip::path(Path2D::rect(120., 80., 60., 20.)?)?.transform(Transform2D::figure_px())?;
-    let plot = Plot::drawing()
-        .size(320, 180)
-        .add_named(line(90.)?.clip(clip), "road")?;
-    let road = plot.element_ref("road")?;
-    let out = plot
-        .add(
-            Element::pathtext(&road, "I")
-                .align(PathAlign::Center)
-                .gap(40.)?,
-        )?
-        .render()?;
-    assert!(out.drawn_element(&road)?.is_empty());
+    for cap in [LineCap::Butt, LineCap::Round, LineCap::Square] {
+        let link = line(90.)?
+            .clip(clip.clone())
+            .stroke(Stroke::new(Color::rgb(0, 0, 0), 12.)?.cap(cap));
+        let plot = Plot::drawing().size(320, 180).add_named(link, "road")?;
+        let road = plot.element_ref("road")?;
+        let out = plot
+            .add(
+                Element::pathtext(&road, "I")
+                    .align(PathAlign::Center)
+                    .gap(40.)?,
+            )?
+            .render()?;
+        assert!(out.drawn_element(&road)?.is_empty(), "{cap:?}");
+    }
 
     // The retained prefix ends at station 35, inside the off interval
     // [27,37]. The last visible dash ends at station 27.
