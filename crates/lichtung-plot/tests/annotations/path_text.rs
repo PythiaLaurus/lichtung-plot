@@ -1589,3 +1589,207 @@ fn logit_open_ends_include_repeated_contacts_and_arc_turns() -> Result<()> {
     assert!((p.length() - 400.).abs() < 1e-7);
     Ok(())
 }
+
+#[test]
+fn visible_only_log_inverts_the_clipped_centerline_before_offset() -> Result<()> {
+    use lichtung_plot::coordinates::AxisScale;
+    // (500 - 100 log2(u), 360 - 10u) is visible for 2 <= u <= 32,
+    // not the scientific window [1,16], and not the extent of Q.
+    let panel = Plot::drawing()
+        .size(400, 360)
+        .x_limits(1., 16.)
+        .y_limits(0., 36.)
+        .x_scale(AxisScale::log(2.)?)
+        .x_reversed(true);
+    let transform = Transform2D::data()
+        .before(Affine2D::matrix(1., 0., 1., 1., 1., 1.)?)
+        .after(Affine2D::translate(100., 0.)?);
+    let path = Path2D::from_points([(0., -2.), (0., 40.)], false)?;
+    let item = Element::pathtext(path, "X")
+        .transform(transform.clone())
+        .align(PathAlign::Center);
+    assert!(path_metrics(&panel.clone().add(item.clone())?)
+        .unwrap_err()
+        .to_string()
+        .contains("unbounded"));
+    let k = 100. / 2_f64.ln();
+    let primitive = |u| log_line_primitive(u, k, 10.);
+    let angle = |u: f64| (-10_f64).atan2(-k / u);
+    for (reverse, sign, start, end) in [(false, 1., 2., 32.), (true, -1., 32., 2.)] {
+        let length = |u| sign * (primitive(u) - primitive(start)) + 6. * (angle(u) - angle(start));
+        let label = item
+            .clone()
+            .visible_only(true)
+            .reverse(reverse)
+            .normal_offset(6.)?
+            .at(length(8.))?;
+        let p = path_metrics(&panel.clone().add(label)?)?;
+        assert!((p.length() - length(end)).abs() < 1e-7);
+        let (ty, tx) = angle(8.).sin_cos();
+        let (x, y) = p.page_samples()[1];
+        assert!((x - 200. - sign * 6. * ty).hypot(y - 280. + sign * 6. * tx) < 2e-7);
+    }
+    let mixed = transform.after(Affine2D::matrix(1., 0., 1., 1., 0., 0.)?);
+    let err = path_metrics(&panel.add(item.transform(mixed).visible_only(true))?)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("part 0") && err.contains("command 1") && err.contains("mixed post-affine"),
+        "{err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn visible_only_requires_a_two_dimensional_cut_bound() -> Result<()> {
+    use lichtung_plot::coordinates::AxisScale;
+    // Adjacent raw inputs around the left edge are within 1e-13 px in
+    // x but differ by more than 1e-5 px in y along this almost vertical line.
+    let edge = 10_f64.powf(1. / 400.);
+    let path = Path2D::from_points([(edge - 1e-9, 0.), (edge + 1e-9, 1.)], false)?;
+    let tf = Transform2D::data().after(Affine2D::translate(-1., 0.)?);
+    let plot = Plot::drawing()
+        .size(400, 200)
+        .x_limits(1., 10.)
+        .x_scale(AxisScale::Log10)
+        .y_limits(0., 1.)
+        .add(
+            Element::pathtext(path, "X")
+                .transform(tf)
+                .visible_only(true),
+        )?;
+    let err = path_metrics(&plot).unwrap_err().to_string();
+    assert!(
+        err.contains("part 0")
+            && err.contains("command 1")
+            && err.contains("t=")
+            && err.contains("cannot bound projected position"),
+        "{err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn visible_only_reenters_the_rectangle_on_the_actual_bezier() -> Result<()> {
+    use kurbo::{ParamCurve, ParamCurveArclen};
+    let panel = Plot::drawing().size(320, 200);
+    // After shear x=400(2t-1)^2-100. The projected endpoints are
+    // inside but the middle half is outside. An external tangency
+    // before it is only a point; the final edge lies on the boundary.
+    let path = Path2D::new()
+        .move_to(-100., 0.)?
+        .quad_to(0., 100., -300., 200.)?
+        .move_to(300., 0.)?
+        .quad_to(-600., 100., 100., 200.)?
+        .move_to(0., 0.)?
+        .line_to(-200., 200.)?;
+    let tf = Transform2D::figure_px().after(Affine2D::matrix(1., 0., 1., 1., 0., 0.)?);
+    let item = Element::pathtext(path, "X")
+        .transform(tf)
+        .align(PathAlign::Center)
+        .visible_only(true);
+    let image = kurbo::QuadBez::new((300., 0.), (-500., 100.), (300., 200.));
+    for (part, range) in [(0, 0.0..0.25), (1, 0.75..1.0)] {
+        let p = path_metrics(&panel.clone().add(item.clone().part(part))?)?;
+        assert_eq!((p.part(), p.source_contour()), (part, 1));
+        assert!((p.length() - image.subsegment(range).arclen(1e-10)).abs() < 1e-7);
+        assert_eq!(p.tangent().0 > 0., part == 1);
+    }
+    let p = path_metrics(&panel.add(item.part(2))?)?;
+    assert_eq!(p.source_contour(), 2);
+    assert!((p.length() - 200.).abs() < 1e-7);
+    Ok(())
+}
+
+#[test]
+fn visible_only_logit_and_symlog_respect_the_actual_break_branch() -> Result<()> {
+    use lichtung_plot::coordinates::{AxisInterval, AxisScale};
+    let panel = Plot::drawing()
+        .size(400, 300)
+        .x_limits(0.2, 0.8)
+        .y_limits(-8., 8.)
+        .x_scale(AxisScale::Logit)
+        .y_scale(AxisScale::symlog(2., 1.5, 2.)?)
+        .x_breaks([AxisInterval::open(0.4, 0.6)?])?;
+    let path = Path2D::new()
+        .move_to(-1., 0.)?
+        .line_to(2., 0.)?
+        .move_to(0.5, -20.)?
+        .line_to(0.5, 20.)?
+        .move_to(0.3, -20.)?
+        .line_to(0.3, 20.)?;
+    let tf = Transform2D::data().after(Affine2D::translate(20., 0.)?);
+    let item = Element::pathtext(path, "X")
+        .transform(tf)
+        .visible_only(true)
+        .reverse(true)
+        .align(PathAlign::Center);
+    for (part, contour, len, mid) in [(0, 0, 212., 106.), (1, 0, 172., 314.), (2, 2, 300., 150.)] {
+        let p = path_metrics(&panel.clone().add(item.clone().part(part))?)?;
+        assert_eq!((p.part(), p.source_contour()), (part, contour));
+        assert!((p.length() - len).abs() < 1e-7, "{p:?}");
+        let (x, y) = p.page_samples()[1];
+        assert!((if part == 2 { y } else { x } - mid).abs() < 1e-7);
+    }
+    Ok(())
+}
+
+#[test]
+fn visible_only_seam_survives_edit_and_freezes_one_pick_target() -> Result<()> {
+    use lichtung_plot::{elements::ElementKind, TextRunStyle};
+    use std::f64::consts::PI;
+    let text = Text::runs(vec![
+        TextRun::from("      ").style(TextRunStyle::default().font_size(32.)?.underline(true))
+    ]);
+    let item = Element::pathtext(Path2D::circle(0., 100., 80.)?, text)
+        .transform(Transform2D::figure_px())
+        .align(PathAlign::Center)
+        .normal_offset(6.)?
+        .reverse(true);
+    let panel = Plot::drawing().size(320, 200);
+    let full = path_metrics(&panel.clone().add(item.clone())?)?;
+    assert!(full.is_closed() && (full.length() - 148. * PI).abs() < 1e-7);
+    let plot = panel.add(item.visible_only(true))?;
+    let root = plot.element_ref(ElementQuery::root())?;
+    let leaf = plot.element_ref(ElementQuery::children(&root).role(ElementRole::PathText))?;
+    let snapshot = plot.read_element(&leaf)?;
+    let el = snapshot.get_element().unwrap();
+    assert!(matches!(el.kind(),ElementKind::PathText{guide,..} if guide.visible_only));
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let metrics = out.text_metrics(&leaf)?;
+    let p = metrics.path().unwrap();
+    assert!(!p.is_closed() && (p.length() - 74. * PI).abs() < 1e-7);
+    let (x, y) = p.page_samples()[1];
+    assert!((x - 74.).hypot(y - 100.) < 1e-7);
+    assert!(frame
+        .hit_test((78., 100.))?
+        .iter()
+        .any(|hit| hit.element().and_then(|e| e.reference()) == Some(&leaf)));
+    assert!(frame.hit_test((80., 100.))?.is_empty());
+    let edited =
+        plot.replace_element(&leaf, el.clone().with_path(Path2D::circle(0., 100., 60.)?)?)?;
+    assert!((path_metrics(&edited)?.length() - 54. * PI).abs() < 1e-7);
+    let replay = Plot::drawing()
+        .size(320, 200)
+        .add(out.drawn_element(&leaf)?)?
+        .render()?;
+    // The only ink is the curved band. Both SVG encodings consume
+    // the same frozen geometry even after changing the declaration.
+    let band = |output: &lichtung_plot::Output, preserve| -> Result<_> {
+        let svg = output.encode(Format::svg().preserve_text(preserve))?;
+        let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+        let mut paths = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("path"))
+            .filter_map(|n| n.attribute("d"))
+            .filter(|d| d.contains('C'));
+        let path = paths.next().unwrap().to_owned();
+        assert!(paths.next().is_none());
+        Ok(path)
+    };
+    assert_eq!(band(out, true)?, band(&replay, false)?);
+    let png = Format::png().sizing(PngSizing::Width(640));
+    assert_eq!(out.encode(png.clone())?, replay.encode(png)?);
+    Ok(())
+}

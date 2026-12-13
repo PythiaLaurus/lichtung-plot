@@ -25,6 +25,13 @@ impl Cut {
         {
             return Ok(self.t.total_cmp(&other.t));
         }
+        // A bracket is not an exact input level. A common factor at one
+        // end would not prove that the actual viewport crossing coincides.
+        if self.bracketed || other.bracketed {
+            return Err(
+                unresolved().with_prefix(&format!("viewport inverse at t={}..{}", self.t, other.t))
+            );
+        }
         let first = axes[i].equation(source, x)?;
         let last = axes[j].equation(source, y)?;
         let shared = match (first, last) {
@@ -32,7 +39,7 @@ impl Cut {
             (Equation::Bezier(a), Equation::Bezier(b)) => {
                 common_root(factor(&a, self.contact), factor(&b, other.contact), self.t)?
             }
-            (Equation::Arc(a), Equation::Arc(b)) => common_ray(&a, &b, self, other),
+            (Equation::Arc(a), Equation::Arc(b)) => common_ray(&a, &b, self.ray, other.ray),
             _ => unreachable!("one source primitive"),
         };
         if !shared {
@@ -107,25 +114,16 @@ fn common_root(a: Polynomial, b: Polynomial, t: f64) -> Result<bool> {
 
 // Intersect both edge equations in (cos θ, sin θ). The oriented
 // determinants select which of the two crossing rays each cut represents.
-fn common_ray([a, b, c]: &[BigInt; 3], [d, e, f]: &[BigInt; 3], first: Cut, last: Cut) -> bool {
+fn common_ray([a, b, c]: &[BigInt; 3], [d, e, f]: &[BigInt; 3], first: Sign, last: Sign) -> bool {
     let det = a * e - b * d;
     let x = b * f - c * e;
     let y = c * d - a * f;
     if det.sign() == Sign::NoSign {
         return x.sign() == Sign::NoSign
             && y.sign() == Sign::NoSign
-            && (first.contact
-                || ((a * d + b * e).sign() == Sign::Plus)
-                    == (first.positive_ray == last.positive_ray));
+            && first == (a * d + b * e).sign() * last;
     }
-    let matches = |v: BigInt, cut: Cut| {
-        if cut.contact {
-            v.sign() == Sign::NoSign
-        } else {
-            (v.sign() == det.sign()) == cut.positive_ray
-        }
-    };
     &x * &x + &y * &y == &det * &det
-        && matches(a * &y - b * &x, first)
-        && matches(d * &y - e * &x, last)
+        && (a * &y - b * &x).sign() == det.sign() * first
+        && (d * &y - e * &x).sign() == det.sign() * last
 }

@@ -484,7 +484,7 @@ pub(super) fn check_cut(
         map: Rc::clone(map),
         command,
     };
-    let inputs = if matches!(source, Source::Line(..)) {
+    let inputs = if matches!(source, Source::Line(..)) && radius == 0. {
         // Each line coordinate was rounded once from the exact crossing,
         // independently of the parameter used to order the events.
         let [x, y] = [endpoint.x, endpoint.y].map(|v| I {

@@ -3,6 +3,7 @@
 
 mod crossings;
 mod symlog;
+mod viewport;
 
 use super::{projected, CurveMap, FrameContext, PathTextGuide, Source, Transform2D};
 use crate::coordinates::{AxisInterval, AxisScale};
@@ -250,6 +251,13 @@ impl Run {
     // identifies the unique affine branch of each broken scale.
     pub(super) fn branch(&self, map: &CurveMap) -> Result<[f64; 2]> {
         let p = self.pieces.first().ok_or_else(super::direction_error)?;
+        Ok(p.branch(map))
+    }
+}
+
+impl Piece {
+    fn branch(&self, map: &CurveMap) -> [f64; 2] {
+        let p = self;
         let (x, y) = map.before.apply(
             match p.source {
                 Source::Line(..) => p
@@ -267,11 +275,11 @@ impl Run {
         // and identifies it exactly, even if evaluating the midpoint
         // rounds into the gap.
         for cut in [p.span.start, p.span.end] {
-            if let Some((axis, level)) = cut.edge {
+            if let Some((axis @ 0..=1, level)) = cut.edge.filter(|_| !cut.singular) {
                 branch[axis] = level;
             }
         }
-        Ok(branch)
+        branch
     }
 }
 
@@ -295,12 +303,22 @@ impl Runs {
         push(&mut self.list.last_mut().expect("open run").pieces, piece)
     }
 
-    fn add(&mut self, bounds: &Boundaries<'_>, command: usize, source: Source) -> Result<()> {
+    fn add(
+        &mut self,
+        bounds: &Boundaries<'_>,
+        command: usize,
+        source: Source,
+        viewport: Option<&viewport::Panel<'_>>,
+    ) -> Result<()> {
         if source.empty() {
             return Ok(());
         }
         let mut reaches_end = false;
-        for span in retained(source, &bounds.axes, bounds.hidden(source)?)? {
+        let mut spans = retained(source, &bounds.axes, bounds.hidden(source)?)?;
+        if let Some(panel) = viewport {
+            spans = panel.clip(source, command, spans)?;
+        }
+        for span in spans {
             if span.start.t > 0. || span.start.singular {
                 self.connected = false;
                 self.cut = true;
@@ -345,14 +363,20 @@ pub(super) fn select(
     frame: &FrameContext<'_>,
     map: &CurveMap,
 ) -> Result<Option<Run>> {
-    let Some(p) = frame.projection else {
-        return Ok(None);
-    };
     let gaps = [
-        if tf.uses_data_x() { p.x_breaks() } else { &[] },
-        if tf.uses_data_y() { p.y_breaks() } else { &[] },
+        frame
+            .projection
+            .filter(|_| tf.uses_data_x())
+            .map_or(&[][..], |p| p.x_breaks()),
+        frame
+            .projection
+            .filter(|_| tf.uses_data_y())
+            .map_or(&[][..], |p| p.y_breaks()),
     ];
-    if gaps.iter().all(|g| g.is_empty()) && !map.scales.iter().any(open_domain) {
+    if !guide.visible_only
+        && gaps.iter().all(|g| g.is_empty())
+        && !map.scales.iter().any(open_domain)
+    {
         return Ok(None);
     }
     let bounds = Boundaries {
@@ -360,13 +384,16 @@ pub(super) fn select(
         gaps,
         scales: &map.scales,
     };
+    let panel = guide
+        .visible_only
+        .then_some(viewport::Panel { tf, frame, map });
     let commands = guide.path.commands();
     let mut ordinal = 0;
     for (contour, range) in super::contours(commands).enumerate() {
         let range = range?;
         let mut runs = Runs::default();
         let closed = super::walk(&commands[range.clone()], range.start, |index, source| {
-            runs.add(&bounds, index, source)
+            runs.add(&bounds, index, source, panel.as_ref())
         })
         .map_err(|e| e.with_prefix(&format!("source contour {contour}")))?;
         for mut run in runs.finish(closed)? {
@@ -378,8 +405,12 @@ pub(super) fn select(
             ordinal += 1;
         }
     }
+    let stage = if guide.visible_only {
+        "visible_only panel clipping"
+    } else {
+        "domain and axis breaks"
+    };
     Err(Error::Render(
-        format!("missing pathtext part; {ordinal} continuous parts after domain and axis breaks")
-            .into(),
+        format!("missing pathtext part; {ordinal} continuous parts after {stage}").into(),
     ))
 }

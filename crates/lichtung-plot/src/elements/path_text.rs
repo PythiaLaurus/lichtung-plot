@@ -16,6 +16,8 @@ pub struct PathTextGuide {
     pub at: Option<PathStation>,
     /// Zero-based continuous part in source order.
     pub part: usize,
+    /// Restrict the projected centerline to the panel before selecting a part.
+    pub visible_only: bool,
     /// Travel from the original end.
     pub reverse: bool,
     /// Signed CSS pixels to the left of travel.
@@ -81,10 +83,18 @@ impl PathText {
         Ok(self)
     }
 
-    /// Select a continuous part after domain and axis breaks, before reversing.
+    /// Select a continuous part after domain, break and optional viewport cuts.
     /// Counting starts at zero and includes parts with unbounded ends.
     pub fn part(mut self, part: usize) -> Self {
         self.guide.part = part;
+        self
+    }
+
+    /// Measure only continuous portions of the centerline inside the panel.
+    /// This precedes part selection, reversal and normal offset. By default
+    /// measure the full projectable part and clip ink only after placement.
+    pub fn visible_only(mut self, visible: bool) -> Self {
+        self.guide.visible_only = visible;
         self
     }
 

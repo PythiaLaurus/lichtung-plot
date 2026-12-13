@@ -16,8 +16,10 @@ pub(super) struct Cut {
     pub radius: f64,
     pub(super) edge: Option<(usize, f64)>,
     pub(super) singular: bool,
+    pub(super) bracketed: bool,
     contact: bool,
-    positive_ray: bool,
+    // Oriented sinusoid solution; zero for an arc contact.
+    ray: Sign,
     // A rounded parameter can lose most of the significant digits of a
     // descending line's small endpoint. Round its coordinates just once.
     point: Option<Point>,
@@ -30,8 +32,9 @@ impl Cut {
             radius: 0.,
             edge: None,
             singular: false,
+            bracketed: false,
             contact: false,
-            positive_ray: false,
+            ray: Sign::NoSign,
             point: None,
         }
     }
@@ -67,13 +70,14 @@ impl Cut {
 }
 
 pub(super) fn unresolved() -> Error {
-    Error::Render("cannot separate pathtext break crossings at binary64 parameter precision".into())
+    Error::Render("cannot separate pathtext crossings at binary64 parameter precision".into())
 }
 
 pub(super) struct Axis {
     x: BigInt,
     y: BigInt,
     shift: BigInt,
+    extra_bits: usize,
 }
 
 impl Axis {
@@ -82,13 +86,39 @@ impl Axis {
             x: units(x)?,
             y: units(y)?,
             shift: units(shift)?,
+            extra_bits: 0,
+        })
+    }
+
+    /// Compose one mixed linear CSS row with the source rows, retaining
+    /// the exact binary products through cancellation at a panel corner.
+    pub(super) fn page(raw: &[Self], origins: [f64; 2], row: [f64; 3]) -> Result<Self> {
+        let [u, v, w] = row;
+        let (u, v) = (units(u)?, units(v)?);
+        let shift = (&raw[0].shift - units(origins[0])?) * &u
+            + (&raw[1].shift - units(origins[1])?) * &v
+            + (units(w)? << 1074_usize);
+        Ok(Self {
+            x: &raw[0].x * &u + &raw[1].x * &v,
+            y: &raw[0].y * &u + &raw[1].y * &v,
+            shift,
+            extra_bits: 1074,
+        })
+    }
+
+    /// A mixed row can still be inverted on a nonlinear guide if one
+    /// of its inputs is identically constant, not just equal at its ends.
+    pub(super) fn constant(&self, source: Source) -> Result<bool> {
+        Ok(match self.equation(source, 0.)? {
+            Equation::Line(a, b) => a == b,
+            Equation::Bezier(p) => p.iter().all(|v| *v == p[0]),
+            Equation::Arc([a, b, _]) => a.sign() == Sign::NoSign && b.sign() == Sign::NoSign,
         })
     }
 
     fn equation(&self, source: Source, level: f64) -> Result<Equation> {
-        // One integer unit below is 2^-2148. This retains exact signs even
-        // if the transformed controls nearly cancel against a break edge.
-        let offset = (&self.shift - units(level)?) << 1074_usize;
+        // One integer unit below is 2^(-2148-extra_bits).
+        let offset = (&self.shift - (units(level)? << self.extra_bits)) << 1074_usize;
         let value = |p: Point| -> Result<BigInt> {
             Ok(&self.x * units(p.x)? + &self.y * units(p.y)? + &offset)
         };
@@ -459,7 +489,13 @@ fn arc(
                 Cut {
                     radius: error / sweep.abs(),
                     contact: tangent,
-                    positive_ray: dir > 0.,
+                    ray: if tangent {
+                        Sign::NoSign
+                    } else if dir > 0. {
+                        Sign::Plus
+                    } else {
+                        Sign::Minus
+                    },
                     ..Cut::interior(t)?
                 },
             )?;

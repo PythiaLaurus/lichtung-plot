@@ -602,6 +602,36 @@ it with the panel's actual `PiecewiseBreakMap` scaled and output intervals,
 including outer extrapolation, axis reversal and subsequent CSS affines.
 Neither excluded travel nor the display gap contributes length.
 
+`PathText::visible_only(true)` explicitly changes the measurement domain.
+The guide snapshot stores this flag (default `false`). On each continuous
+projection branch intersect the **centerline** with the closed CSS panel
+rectangle, before collecting maximal runs in original contour and command
+order. Keep travel along a panel edge and through interior contacts;
+isolated points consume no part. Apply the same retained-seam rule as for
+breaks. Only then select `part`, reverse travel and construct and measure
+the displaced baseline Q. A finite visible interval may thus be selected
+on a guide with an infinite end. This does not trim Q or the text advance
+to the panel. Ordinary ink clipping still follows placement. Editing the
+source path repeats selection; frozen output reuses the original stations.
+
+Use each branch's actual CSS rows including reversal, output gaps and
+post-affines. For a mixed affine row compose the binary coefficients
+exactly. For a row with one varying scale input, pull each edge back
+through the increasing built-in scale, reversing the half-space for a
+negative coefficient. A constant input of a mixed row must be proved
+constant over the source. Reject mixed rows with two varying inputs
+after nonlinear scaling, identifying the requested part and source
+command. Do not substitute a scientific data window or a control hull.
+
+Intersect the resulting half-spaces on the original command using the
+same crossing proofs as for breaks. Prefer a declared axis limit that
+maps exactly to the requested edge. If the inverse does not round-trip,
+bracket it with adjacent binary64 inputs using the actual forward map.
+Require matching half-space intervals, separable crossings and a bound
+on **both** CSS coordinates of each retained cut, including the spread
+of the two solutions. Reject an unresolved inverse, ordering or position
+at the existing 1e-7 CSS px precision.
+
 For SymLog, `±linthresh` are **integration boundaries within a run**.
 Intersect both pre-affine scale inputs with the thresholds on the
 original source command, using the same root and coincidence proofs as
