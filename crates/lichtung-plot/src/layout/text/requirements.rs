@@ -1683,7 +1683,7 @@ pub(crate) fn push_tick_labels<'a>(
     Ok(())
 }
 
-fn push_axis_ticks<'a>(
+pub(crate) fn push_axis_ticks<'a>(
     requirements: &mut Vec<PreparedTextRequirement>,
     axis: &ComponentAddress,
     spec: &crate::layout::AuthoredAxisSpec,

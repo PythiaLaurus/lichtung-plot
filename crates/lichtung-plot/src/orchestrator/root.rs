@@ -150,7 +150,7 @@ pub(crate) enum CompositionIntrinsics {
     Single,
     Facets,
     Canvas {
-        text: Vec<Option<crate::canvas::text_panel::TextPanelIntrinsics>>,
+        panels: Vec<Option<crate::canvas::PanelIntrinsics>>,
         prose: Vec<(PlotOccurrenceId, RootTitleBlockIntrinsics)>,
     },
 }
@@ -250,6 +250,7 @@ impl<'src> Root<'src> {
 pub(crate) struct GridSlot(pub(crate) usize);
 
 pub(crate) enum CanvasAnchor {
+    Axis,
     Plot(crate::orchestrator::registration::PlotOccurrenceId),
     Text,
     Fixed,

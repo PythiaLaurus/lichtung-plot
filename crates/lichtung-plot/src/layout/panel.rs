@@ -42,7 +42,7 @@ pub(crate) use sources::format_label;
 pub(crate) use sources::interval::fixed_is_empty as fixed_interval_is_empty;
 pub(crate) use sources::{labels_fit_for_source, numeric_tick_plan, NumericTickPlan, TickSource};
 
-pub(crate) use axis_frame_grid::AxisSystemPlan;
+pub(crate) use axis_frame_grid::{AxisPanelPlan, AxisSystemPlan};
 pub(crate) use cells::category_label_span;
 pub(crate) use cells::{TickConstraint, LABEL_CLEARANCE};
 pub(crate) use range_ticks::{anchored_auto_range, continuous_auto_range};

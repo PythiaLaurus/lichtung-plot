@@ -483,7 +483,8 @@ pub(crate) struct AxisOptionsPatch {
     pub(crate) time_generation_clear: bool,
 }
 
-/// Complete presentation and domain options for a secondary, floating, or panel-local (`axis_in`) axis.
+/// Presentation and domain options for an independent Canvas axis, secondary,
+/// floating, or panel-local (`axis_in`) axis.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AxisOptions {
     /// Optional axis title.

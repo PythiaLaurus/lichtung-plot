@@ -27,6 +27,10 @@ use super::{
     LegendComposition, PanelPath, ReservedSlot, TextPanel, Theme,
 };
 
+pub(super) fn unsupported_axis(path: &str) -> crate::Error {
+    crate::Error::Data(format!("{path}: independent Axis recipes are not supported").into())
+}
+
 choice!(CanvasCategoryLabels {EveryPlot=>"every_plot",FirstColumnPerRow=>"first_column_per_row"});
 choice!(CanvasLegendPolicy {PerPlot=>"per_plot",Shared=>"shared",Hidden=>"hidden"});
 
@@ -615,10 +619,11 @@ impl Canvas {
                 reserved.insert("min_width", width.encode());
                 reserved.insert("min_height", height.encode());
                 panel.insert("reserve", reserved.into());
-            } else if !layout {
+            } else if !layout || self.placements.axis(index).is_some() {
                 context.owner(&prefix, |context| {
                     let origin = self.placements.content_origin(index);
                     match self.placements.payload(index).expect("actual panel owner") {
+                        placement::Payload::Axis(_) => return Err(unsupported_axis(&panel_path)),
                         placement::Payload::Vacant => {
                             panel.insert("vacant", true.into());
                         }

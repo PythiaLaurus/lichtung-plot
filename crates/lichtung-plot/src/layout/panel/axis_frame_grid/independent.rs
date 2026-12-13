@@ -1,0 +1,293 @@
+//! Measure a single owner on the same projected cells as a primary axis.
+use super::{Axis, AxisRef, AxisSide, FrozenAxisPlan, LineStyle, Point2D};
+use crate::coordinates::{Aspect, AxisScale, AxisSide as Edge, AxisSource};
+use crate::layout::fit::{FitScope, PlanError};
+use crate::layout::{CoordinateLayoutInputs, PixelRect, Projection, RangeProvenance};
+use crate::numeric::source::{AxisRequest, NumericBinding};
+use crate::render::backend::{Backend, PlacedText};
+use crate::render::geometry::{GeometryBox, GeometrySnapshot};
+use crate::text::TextRequestContext;
+use crate::Result;
+
+pub(crate) struct AxisPanelPlan {
+    edge: Edge,
+    reference: AxisRef,
+    spine: [Point2D; 2],
+    spine_ink: Option<GeometryBox>,
+    style: Option<LineStyle>,
+    axis: FrozenAxisPlan,
+}
+
+impl AxisSource {
+    pub(crate) const fn orientation(&self) -> AxisSide {
+        if self.side.is_horizontal() {
+            AxisSide::Bottom
+        } else {
+            AxisSide::Left
+        }
+    }
+
+    fn projection(&self, panel: PixelRect) -> Result<Projection> {
+        let range = self.spec.window.expect("validated numeric window").pair();
+        let scale = self.spec.scale.clone();
+        let reverse = self.spec.reversed;
+        let breaks = self.spec.breaks.clone();
+        // Projection has two coordinate channels. Only the selected channel
+        // has a scientific mapping, tick source or text owner.
+        let unit = (0., 1.);
+        if self.side.is_horizontal() {
+            Projection::new(range, unit, panel.as_tuple()).with_axis_transforms(
+                scale,
+                AxisScale::Linear,
+                reverse,
+                false,
+                breaks,
+                Vec::new(),
+                Aspect::Auto,
+            )
+        } else {
+            Projection::new(unit, range, panel.as_tuple()).with_axis_transforms(
+                AxisScale::Linear,
+                scale,
+                false,
+                reverse,
+                Vec::new(),
+                breaks,
+                Aspect::Auto,
+            )
+        }
+    }
+
+    pub(crate) fn measure(
+        &self,
+        panel: PixelRect,
+        theme: &TextRequestContext<'_, '_>,
+        binding: NumericBinding<'_>,
+        scope: &FitScope,
+    ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
+        let projection = self.projection(panel)?;
+        if !self.visible {
+            return Ok(None);
+        }
+        let horizontal = self.side.is_horizontal();
+        let side = self.orientation();
+        let (reference, span) = if horizontal {
+            (AxisRef::X, panel.width())
+        } else {
+            (AxisRef::Y, panel.height())
+        };
+        let spec = &self.spec;
+        let ticks = crate::layout::layout_axis_ticks(
+            spec.exact_ticks
+                .as_deref()
+                .map(|raw| crate::orchestrator::registration::ExactTicksRef { raw, log10: false }),
+            &spec.generation,
+            Vec::new(),
+            &projection,
+            side,
+            theme,
+            scope,
+            None,
+            || {
+                let mapping = projection.axis_mapping(side);
+                Ok(Some(AxisRequest::for_axis(
+                    binding,
+                    reference.clone(),
+                    spec.format.as_deref(),
+                    &spec.generation,
+                    mapping.scaled_range,
+                    mapping.scale.clone(),
+                    RangeProvenance::Configured,
+                    spec.window.map(crate::layout::RawWindow::pair),
+                    span,
+                )))
+            },
+        )?;
+        let (minor_ticks, minor_numeric) = Axis::minor_records(
+            spec,
+            &ticks.ticks,
+            &projection,
+            usize::from(!horizontal),
+            RangeProvenance::Configured,
+            true,
+            true,
+            theme,
+            || Ok(binding),
+        )?;
+        let axis = Axis {
+            label: self.title.clone(),
+            ticks: ticks.ticks,
+            minor_ticks,
+            minor_numeric,
+            tick_labels_visible: true,
+            category_labels: spec.category_labels.clone(),
+            explicit_ticks: spec.has_exact(),
+            assigned_tick_width: None,
+            assigned_cells: None,
+            source: ticks.source,
+            numeric: ticks.numeric,
+            temporal_context: None,
+        };
+        let mut standard = CoordinateLayoutInputs::new(theme)?;
+        // A present frame supplies this one spine's stroke. Plot frame side
+        // selection does not suppress a separately declared top/right ruler.
+        let style = if let Some(frame) = &mut standard.axes.frame {
+            frame.sides = crate::theme::FrameSides::new(false, false, horizontal, !horizontal)?;
+            Some(crate::theme::axis::stroke_style(frame.get_stroke())?)
+        } else {
+            None
+        };
+        let mut axis = axis.measure(&projection, side, theme, &standard, scope)?;
+        if matches!(self.side, Edge::Top | Edge::Right) {
+            axis.opposite(panel, horizontal)?;
+        }
+        AxisPanelPlan::new(self.side, reference, panel, style, axis)
+            .map(Some)
+            .map_err(Into::into)
+    }
+}
+
+impl AxisPanelPlan {
+    fn new(
+        edge: Edge,
+        reference: AxisRef,
+        panel: PixelRect,
+        style: Option<LineStyle>,
+        axis: FrozenAxisPlan,
+    ) -> Result<Self> {
+        let x = if edge == Edge::Right {
+            panel.x1
+        } else {
+            panel.x0
+        };
+        let y = if edge == Edge::Top {
+            panel.y1
+        } else {
+            panel.y0
+        };
+        let spine = [
+            Point2D::new(x, y),
+            if edge.is_horizontal() {
+                Point2D::new(panel.x1, y)
+            } else {
+                Point2D::new(x, panel.y1)
+            },
+        ];
+        let mut geometry = GeometrySnapshot::new();
+        if let Some(stroke) = &style {
+            geometry.line(&spine, stroke, None)?;
+        }
+        Ok(Self {
+            edge,
+            reference,
+            spine,
+            spine_ink: geometry.bounds().iter().copied().reduce(GeometryBox::union),
+            style,
+            axis,
+        })
+    }
+}
+
+impl FrozenAxisPlan {
+    // Reverse the outward normal, not the text or the source order.
+    // Translate the entire fitted footprint including its local paint clip.
+    fn opposite(&mut self, panel: PixelRect, horizontal: bool) -> Result<()> {
+        let sum = if horizontal {
+            panel.y0 + panel.y1
+        } else {
+            panel.x0 + panel.x1
+        };
+        for point in self
+            .ticks
+            .iter_mut()
+            .map(|t| &mut t.segment)
+            .chain(self.minor_ticks.iter_mut().map(|t| &mut t.1))
+            .chain(&mut self.break_marks)
+            .flatten()
+        {
+            if horizontal {
+                point.y = sum - point.y;
+            } else {
+                point.x = sum - point.x;
+            }
+        }
+        for (plan, placement) in self
+            .ticks
+            .iter_mut()
+            .filter_map(|t| t.label.as_mut())
+            .chain(self.minor_ticks.iter_mut().filter_map(|t| t.2.as_mut()))
+            .chain(&mut self.title)
+            .chain(self.explanations.iter_mut().map(|t| &mut t.1))
+        {
+            let bounds = crate::layout::text::placement::footprint(*placement, plan)?;
+            let text = PlacedText {
+                plan: plan.clone(),
+                placement: *placement,
+            };
+            let moved = if horizontal {
+                text.shifted(0., sum - bounds.y1 - bounds.y0)
+            } else {
+                text.shifted(sum - bounds.x1 - bounds.x0, 0.)
+            };
+            *plan = moved.plan;
+            *placement = moved.placement;
+        }
+        Ok(())
+    }
+}
+
+impl AxisPanelPlan {
+    pub(crate) fn spine(&self) -> PixelRect {
+        let [a, b] = self.spine;
+        PixelRect::new(a.x, b.x, a.y, b.y)
+    }
+
+    pub(crate) fn spine_ink(&self) -> Option<PixelRect> {
+        self.spine_ink
+            .map(|b| PixelRect::new(b.left, b.right, b.bottom, b.top))
+    }
+
+    pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<()> {
+        if let Some(style) = &self.style {
+            backend.draw_line(&self.spine, style)?;
+        }
+        self.axis.draw(&self.reference, backend)
+    }
+
+    pub(crate) fn requirements(
+        &self,
+        round: Option<&mut crate::layout::kernel::FeedbackRound>,
+    ) -> Result<[f64; 4]> {
+        let (start, end, out) = (
+            self.axis.start_overhang,
+            self.axis.end_overhang,
+            self.axis.gutter,
+        );
+        let mut bands = match self.edge {
+            Edge::Bottom => [start, end, out, 0.],
+            Edge::Top => [start, end, 0., out],
+            Edge::Left => [out, 0., start, end],
+            Edge::Right => [0., out, start, end],
+        };
+        let mut geometry = GeometrySnapshot::new();
+        geometry.record(self.spine_ink, None)?;
+        self.axis.geometry(&mut geometry)?;
+        let spine = self.spine();
+        if let Some(round) = round {
+            round.observe_box(spine)?;
+            self.axis.observe_feedback(round)?;
+            geometry.observe_feedback(round)?;
+        }
+        for ink in geometry.bounds() {
+            for (band, value) in bands.iter_mut().zip([
+                spine.x0 - ink.left,
+                ink.right - spine.x1,
+                spine.y0 - ink.bottom,
+                ink.top - spine.y1,
+            ]) {
+                *band = band.max(value);
+            }
+        }
+        Ok(bands)
+    }
+}

@@ -20,16 +20,31 @@ pub(super) struct Footprint {
 #[derive(Clone)]
 pub(super) enum Payload {
     Plot(PlotDescription),
+    Axis(Box<crate::coordinates::AxisSource>),
     Text(TextPanel),
     Fixed(crate::composition::FixedPanel),
     Reserved((f64, f64)),
     Vacant,
 }
 
-/// Content for a Canvas panel. Native Plots, text, fixed local images and
+/// Content for a Canvas panel. Native Plots, axes, text, fixed local images and
 /// frozen outputs can be passed directly.
 #[derive(Clone)]
 pub struct PanelContent(pub(super) Payload);
+
+impl TryFrom<crate::coordinates::Axis> for PanelContent {
+    type Error = Error;
+    fn try_from(value: crate::coordinates::Axis) -> crate::Result<Self> {
+        Ok(Self(Payload::Axis(Box::new(value.admit()?))))
+    }
+}
+
+impl TryFrom<&crate::coordinates::Axis> for PanelContent {
+    type Error = Error;
+    fn try_from(value: &crate::coordinates::Axis) -> crate::Result<Self> {
+        value.clone().try_into()
+    }
+}
 
 impl<K: ExactFamily> From<Plot<K>> for PanelContent {
     fn from(plot: Plot<K>) -> Self {
@@ -340,6 +355,12 @@ impl Placements {
     pub fn plot_identity(&self, index: usize) -> Option<&crate::data::InstanceId> {
         let owner = self.owners.get(index)?.as_ref()?;
         matches!(owner.payload, Payload::Plot(_)).then_some(&owner.identity)
+    }
+    pub fn axis(&self, index: usize) -> Option<&crate::coordinates::AxisSource> {
+        match self.payload(index)? {
+            Payload::Axis(axis) => Some(axis),
+            _ => None,
+        }
     }
     pub fn text(&self, index: usize) -> Option<&TextPanel> {
         match &self.owners.get(index)?.as_ref()?.payload {

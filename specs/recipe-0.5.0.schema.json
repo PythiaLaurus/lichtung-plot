@@ -10227,6 +10227,8 @@
     },
     "LayoutRole": {
       "enum": [
+        "axis_panel",
+        "axis_spine",
         "viewport",
         "grid",
         "panel",

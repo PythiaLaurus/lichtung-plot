@@ -286,36 +286,7 @@ impl AxisSystemPlan {
             }
         }
         for axis in [&self.x_axis, &self.y_axis] {
-            for tick in &axis.ticks {
-                if let Some(style) = &axis.tick_style {
-                    geometry.line(&tick.segment, style, None)?;
-                }
-                if let Some((plan, placement)) = &tick.label {
-                    geometry.text(*placement, plan, None)?;
-                }
-            }
-            for (_, seg, label) in &axis.minor_ticks {
-                if let Some(style) = &axis.tick_style {
-                    geometry.line(seg, style, None)?;
-                }
-                if let Some((plan, placement)) = label {
-                    geometry.text(*placement, plan, None)?;
-                }
-            }
-            if let Some(style) = &axis.tick_style {
-                for mark in &axis.break_marks {
-                    geometry.line(mark, style, None)?;
-                }
-            }
-            if let Some((plan, placement)) = &axis.title {
-                geometry.text(*placement, plan, None)?;
-            }
-            for (_, (plan, placement)) in &axis.explanations {
-                geometry.text(*placement, plan, None)?;
-            }
-            if let Some((plan, placement)) = &axis.temporal_context {
-                geometry.text(*placement, plan, None)?;
-            }
+            axis.geometry(&mut geometry)?;
         }
         Ok(geometry)
     }
@@ -390,7 +361,47 @@ impl AxisSystemPlan {
     }
 }
 
+mod independent;
+pub(crate) use independent::AxisPanelPlan;
+
 impl FrozenAxisPlan {
+    fn geometry(
+        &self,
+        geometry: &mut crate::render::geometry::GeometrySnapshot,
+    ) -> Result<(), Error> {
+        for tick in &self.ticks {
+            if let Some(style) = &self.tick_style {
+                geometry.line(&tick.segment, style, None)?;
+            }
+            if let Some((plan, placement)) = &tick.label {
+                geometry.text(*placement, plan, None)?;
+            }
+        }
+        for (_, seg, label) in &self.minor_ticks {
+            if let Some(style) = &self.tick_style {
+                geometry.line(seg, style, None)?;
+            }
+            if let Some((plan, placement)) = label {
+                geometry.text(*placement, plan, None)?;
+            }
+        }
+        if let Some(style) = &self.tick_style {
+            for mark in &self.break_marks {
+                geometry.line(mark, style, None)?;
+            }
+        }
+        if let Some((plan, placement)) = &self.title {
+            geometry.text(*placement, plan, None)?;
+        }
+        for (_, (plan, placement)) in &self.explanations {
+            geometry.text(*placement, plan, None)?;
+        }
+        if let Some((plan, placement)) = &self.temporal_context {
+            geometry.text(*placement, plan, None)?;
+        }
+        Ok(())
+    }
+
     fn draw(&self, reference: &AxisRef, backend: &mut dyn Backend) -> Result<(), Error> {
         let slot = |role| LayoutTextSlot::Axis(reference.clone(), role);
         for &(role, size) in &self.hidden {

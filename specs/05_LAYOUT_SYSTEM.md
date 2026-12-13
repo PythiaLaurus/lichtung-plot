@@ -452,7 +452,9 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   `Y`, `secondary(side, index)` or `floating(name)`. Secondary indices count
   declarations on that side, including hidden axes. Only a declared floating
   name is addressable. A shared facet title belongs to the root; an explicit
-  local title belongs to its facet. Use the Canvas anchor for an embedded Plot.
+  local title belongs to its facet. Use the Canvas anchor for an embedded Plot
+  or independent numeric axis. On an independent axis the title, ticks and
+  numeric explanations use X for bottom/top or Y for left/right.
   Matrix variables are these same titles: at `matrix(x, y)` the bottom row
   owns X for column `x` and the left column owns Y for row `y`. Inner edges
   have no variable title. Select by the original variable keys.
@@ -2354,7 +2356,7 @@ axes, free dimensions local axes with empty outer slots.
 
 Canvas placement uses one canonical payload/footprint record per anchor plus a
 derived occupancy lookup. Each declared owner has an optional exact name unique
-within its grid. Plot, TextPanel, fixed content, deliberate empty reservations
+within its grid. Plot, independent Axis, TextPanel, fixed content, deliberate empty reservations
 and vacant template slots share that representation. Grid-sized prepared arrays contain values only at anchors,
 preserving source and CanvasCell identity through preparation, guide contribution,
 child measurement and capture.
@@ -2438,7 +2440,7 @@ inadmissible. Declared vacant slots are excluded until filled.
 A row title at r cannot cut an owner with start<r<end, and at
 outer boundaries it retains the prohibition on conflicting local Plot headings.
 
-Canvas cells are Plot/TextPanel/fixed content/reserved/vacant/empty, row-major with all declared holes/trailing
+Canvas cells are Plot/Axis/TextPanel/fixed content/reserved/vacant/empty, row-major with all declared holes/trailing
 slots. Spanning records occur once at minimum covered coordinate, ordered header,
 row title, range group,cell, then declaration. Range groups are nonvisual.
 Embedded Plot title/subtitle/caption remain local exactly once; Canvas prose is
@@ -2451,6 +2453,47 @@ required 66ch zero glyph; replaced unused Theme fonts remain unnecessary.
 Extra space expands chrome, not text. No topology repacking.
 Specialized records retain semantic category/source/declaration order; guide
 sections are stable descendants of their original guide slot.
+
+#### Independent numeric axes (Rust Canvas)
+
+`coordinates::Axis::{bottom,top,left,right}((min, max))?` takes a finite
+strictly ascending numeric window. This declaration is a complete native
+panel, including when it is the only content. Pass it by value or reference
+to the ordinary panel, span, name and replacement operations. Admission
+precedes replacement, including rejecting breaks that remove the whole
+window or contain an explicit tick. It has no observation rows or hidden paired axis and
+does not supply Plot range groups or guides.
+
+`axis.options(AxisOptions::new().label(title).reversed(true))` replaces
+presentation options, retaining the window and any exact ticks unless
+explicitly changed. `get_options()` reads the declaration. The default
+locator is the native numeric locator; `.major(MajorTicks::exact(ticks))`
+takes `AxisTick` or `(f64, Text)` items. `get_major()` retains rich labels.
+Use the actual scale, breaks and assigned span for projection, generation
+and formatting. Numeric callbacks receive the actual Canvas anchor and
+explicit domain. Exact ticks keep input order even on a reversed scale.
+
+Admit the title and label sources to the root font census. Use the primary
+axis cell, fit, title and minor-tick plans and Canvas theme. A present
+frame supplies a single spine stroke on the declared side. For top/right,
+reverse the outward direction of tick geometry and move the fitted text
+footprints with their clips, keeping the glyphs upright. A hidden axis
+keeps its slot without drawing. Independent panels prefer a 66ch spine
+subject to measured title and exact-label minima. A vertical axis contributes
+its measured perpendicular preference before root width selection. At the
+assigned span, reserve measured end overhangs, strokes and the outward
+text band **inside** the spanning slot through ordinary root feedback.
+An inadequate fixed allocation is a fit miss.
+
+The report contains an `AxisPanel` at `RectRef::panel(anchor)` and, for a
+visible axis, its `AxisSpine` centerline with zero perpendicular extent.
+This slot has no Plot area. A single `Axes` paint batch at the actual anchor
+captures native lines and addressed text. Frozen metrics, outlines and
+publication use this selection without another locator or formatter call.
+Panel-derived domains, temporal and categorical sources, Plot attachment
+and separate tick/grid components are outside this declaration. Canvas
+recipe capture with an independent axis returns an explicit unsupported
+error until the component has a restorable recipe representation.
 
 ### Fixed grid content
 

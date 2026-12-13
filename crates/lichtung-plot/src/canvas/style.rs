@@ -535,6 +535,11 @@ impl Canvas {
                     if fixed.is_frozen() { "frozen" } else { "asset" },
                     FixedAppearance::capture(fixed),
                 ),
+                Payload::Axis(_) => {
+                    return Err(super::recipe::unsupported_axis(&format!(
+                        "panels[{ordinal}]"
+                    )))
+                }
                 Payload::Vacant | Payload::Reserved(_) => unreachable!("populated content"),
             };
             fields.insert(kind, appearance);

@@ -176,6 +176,10 @@ pub enum LayoutRole {
     Panel,
     /// Actual scientific plotting region.
     PlotArea,
+    /// An independent numeric ruler and its measured text bands.
+    AxisPanel,
+    /// Projected extent of the axis centerline, before stroke expansion.
+    AxisSpine,
     /// Allocated title/body text panel.
     TextPanel,
     /// A placed local image asset.
@@ -326,6 +330,7 @@ impl LayoutNode {
         if !matches!(
             self.role,
             LayoutRole::ReservedSlot
+                | LayoutRole::AxisSpine
                 | LayoutRole::VacantSlot
                 | LayoutRole::Title
                 | LayoutRole::Subtitle
@@ -378,6 +383,9 @@ impl LayoutNode {
                         Primary | Overlay | Body | PanelSurface | Grid | Annotation
                     )
             }
+            LayoutRole::AxisPanel => {
+                batch.owner() == &self.owner && batch.role() == PaintRole::Axes
+            }
             LayoutRole::TextPanel => {
                 batch.owner() == &self.owner && batch.role() == PaintRole::TextPanel
             }
@@ -396,6 +404,7 @@ impl LayoutNode {
                 batch.owner() == &self.owner && batch.role() == PaintRole::SharedLegend
             }
             LayoutRole::ReservedSlot
+            | LayoutRole::AxisSpine
             | LayoutRole::VacantSlot
             | LayoutRole::Title
             | LayoutRole::Subtitle

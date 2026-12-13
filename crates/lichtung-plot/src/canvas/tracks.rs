@@ -131,7 +131,13 @@ pub(super) fn minimum(
                 &crate::text::TextRequestContext::new(&registered.appearance, request.text),
                 super::sizing::axis_inputs(root, registered, round, false).0,
             )?
-        } else if let Some(text) = root.canvas_text()[index] {
+        } else if let Some(super::PanelIntrinsics::Axis(intrinsic)) = root.canvas_panels()[index] {
+            let cell = address.under_grid(AddressRole::CanvasGrid)?;
+            placements
+                .axis(index)
+                .expect("prepared axis")
+                .minimum(intrinsic, &cell, round)?
+        } else if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index] {
             text.minimum
         } else if let Some(image) = placements.fixed(index) {
             image.minimum()
@@ -374,7 +380,7 @@ fn measure(
     if rows == 0
         || columns == 0
         || root.canvas_topology().slots.len() != count
-        || root.canvas_text().len() != count
+        || root.canvas_panels().len() != count
     {
         return Err(Error::Render(
             "Canvas Grid has mismatched declared slots".into(),
@@ -604,19 +610,34 @@ fn measure(
                 title.1
             };
             Some((hard, hard.0.max(preferred)))
+        } else if let Some(super::PanelIntrinsics::Axis(intrinsic)) = root.canvas_panels()[index] {
+            let axis = placements.axis(index).expect("prepared axis");
+            let hard = axis.minimum(intrinsic, address, round.expect("Canvas axis round"))?;
+            let width = if content.is_some_and(|c| c.natural_width) {
+                match axis.preferred_width(
+                    intrinsic,
+                    root,
+                    (index / columns, index % columns),
+                    address,
+                )? {
+                    FitOutcome::Measured(width) => width,
+                    FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+                }
+            } else {
+                hard.0
+            };
+            Some((hard, width))
+        } else if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index] {
+            Some((text.minimum, text.preferred_width))
         } else if let Some(image) = placements.fixed(index) {
             Some((
                 image.minimum(),
                 image.preferred_width(content.is_some_and(|value| value.natural_width))?,
             ))
         } else {
-            root.canvas_text()[index]
-                .map(|text| (text.minimum, text.preferred_width))
-                .or_else(|| {
-                    placements
-                        .reservation(index)
-                        .map(|minimum| (minimum, minimum.0))
-                })
+            placements
+                .reservation(index)
+                .map(|minimum| (minimum, minimum.0))
         };
         let Some((hard, preferred_width)) = minimum else {
             continue;
@@ -821,6 +842,31 @@ fn measure(
     crate::layout::fit::reserve(&mut row_base, rows, "Canvas row tracks")?;
     column_base.resize(columns, base);
     row_base.resize(rows, base);
+    // A single ruler may already exceed the entire available track span.
+    // Keep that miss at the offending declaration; joint shortages remain
+    // grid conflicts.
+    let diagnose = |requests: &[GridRequirement<'_>],
+                    available: i128,
+                    reason|
+     -> Result<_, Error> {
+        for child in requests {
+            if i128::from(child.hard) > available
+                && child.address.leaf_role() == AddressRole::CanvasCell
+            {
+                let index =
+                    usize::try_from(child.address.leaf_slot_index()).expect("actual grid index");
+                if let Some(axis) = placements.axis(index) {
+                    let owner = FitScope::new(&axis.address(child.address)?, scope.ordinal);
+                    let cell = (index / columns, index % columns);
+                    let edge = axis.side.as_str();
+                    return Ok(owner.failure(FitKind::Tick, format!(
+                            "Canvas {cell:?} {edge} axis cannot fit its measured span and text bands"
+                        )));
+                }
+            }
+        }
+        Ok(reason)
+    };
     let columns = match allocate_grid_axis(
         &column_base,
         &widths,
@@ -836,7 +882,7 @@ fn measure(
         scope,
     )? {
         FitOutcome::Measured(value) => value.sizes,
-        FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+        FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(diagnose(&widths, width, reason)?)),
     };
     let mut x_positions = Vec::new();
     crate::layout::fit::reserve(&mut x_positions, columns.len(), "Canvas x positions")?;
@@ -994,6 +1040,13 @@ fn measure(
                     content.measurements,
                     &dependencies,
                 )?
+            } else if let Some(super::PanelIntrinsics::Axis(intrinsic)) =
+                root.canvas_panels()[index]
+            {
+                placements
+                    .axis(index)
+                    .expect("prepared axis")
+                    .preferred_height(intrinsic, child.address, content.round)?
             } else if let Some(text) = content.source.placements.text(index) {
                 super::text_panel::natural_height(text, width, theme)?
             } else if let Some(image) = placements.fixed(index) {
@@ -1031,7 +1084,9 @@ fn measure(
         scope,
     )? {
         FitOutcome::Measured(value) => value.sizes,
-        FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+        FitOutcome::Miss(reason) => {
+            return Ok(FitOutcome::Miss(diagnose(&heights, height, reason)?))
+        }
     };
     let grid_height = pixels(checked(
         rows.iter().map(|&value| i128::from(value)).sum::<i128>()

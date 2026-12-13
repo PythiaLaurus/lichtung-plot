@@ -138,7 +138,7 @@ primary scientific layer while enabling direct authored layers and editing.
   Rust scope or Python ContextVar. Existing owner copies and source restoration
   preserve the slots; operation preparation never selects appearance from TLS
   or Python context.
-- Canvas owns declared row-major topology, Plot/TextPanel/fixed-content owners,
+- Canvas owns declared row-major topology, Plot/Axis/TextPanel/fixed-content owners,
   named vacant and reserved slots, root appearance,
   root prose, headers, shared ranges and Shared-guide policy/chrome. Embedded Plot
   standalone sizing does not control cell allocation.

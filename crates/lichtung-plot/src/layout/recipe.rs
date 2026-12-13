@@ -102,6 +102,7 @@ impl Codec for AxisRef {
 }
 choice!(MarginalRegion {Joint=>"joint",Top=>"top",Right=>"right"});
 choice!(LayoutRole {
+    AxisPanel=>"axis_panel",AxisSpine=>"axis_spine",
     Viewport=>"viewport",Grid=>"grid",Panel=>"panel",PlotArea=>"plot_area",TextPanel=>"text_panel",
     ImagePanel=>"image_panel",FrozenPanel=>"frozen_panel",ObjectFrame=>"object_frame",ReservedSlot=>"reserved_slot",VacantSlot=>"vacant_slot",
     Title=>"title",Subtitle=>"subtitle",Caption=>"caption",Legend=>"legend",SharedLegend=>"shared_legend",

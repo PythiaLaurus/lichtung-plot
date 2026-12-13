@@ -1,5 +1,8 @@
 //! Coordinate axes, positions, domains and tick policies.
 
+mod axis;
+pub(crate) use axis::AxisSource;
+pub use axis::{Axis, MajorTicks};
 pub(crate) mod scale;
 pub(crate) mod secondary;
 pub(crate) mod space;

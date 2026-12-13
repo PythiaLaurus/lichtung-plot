@@ -40,6 +40,7 @@ use crate::{
     Output, Theme,
 };
 
+mod axis;
 mod data_access;
 mod dependencies;
 mod placement;
@@ -75,10 +76,17 @@ use crate::decorations::legend::discrete::PreparedGuide;
 
 pub(crate) struct OwnedCanvasPlan {
     grid: tracks::CanvasGridAssignment,
+    axes: Vec<axis::AxisPanel>,
     plots: Vec<OwnedCanvasPlot>,
     text_panels: Vec<TextPanelPlan>,
     fixed_panels: Vec<(usize, crate::composition::PlacedContent)>,
     shared_guide: Option<crate::decorations::legend::LegendDrawPlan>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum PanelIntrinsics {
+    Text(text_panel::TextPanelIntrinsics),
+    Axis(axis::AxisIntrinsics),
 }
 
 impl Root<'_> {
@@ -100,11 +108,11 @@ impl Root<'_> {
             .map(|slot| &slot.descriptor)
     }
 
-    fn canvas_text(&self) -> &[Option<text_panel::TextPanelIntrinsics>] {
-        let CompositionIntrinsics::Canvas { text, .. } = &self.composition_intrinsics else {
-            unreachable!("Canvas text intrinsics")
+    fn canvas_panels(&self) -> &[Option<PanelIntrinsics>] {
+        let CompositionIntrinsics::Canvas { panels, .. } = &self.composition_intrinsics else {
+            unreachable!("Canvas panel intrinsics")
         };
-        text
+        panels
     }
 
     fn canvas_prose(
@@ -128,9 +136,8 @@ fn plot_at<'v, 'src>(
     index: usize,
 ) -> Option<&'v crate::orchestrator::registration::PlotRegistration<'src>> {
     match slots[index].as_ref()? {
-        crate::orchestrator::root::CanvasAnchor::Plot(id) => Some(&plots[id.slot]),
-        crate::orchestrator::root::CanvasAnchor::Text
-        | crate::orchestrator::root::CanvasAnchor::Fixed => None,
+        CanvasAnchor::Plot(id) => Some(&plots[id.slot]),
+        CanvasAnchor::Axis | CanvasAnchor::Text | CanvasAnchor::Fixed => None,
     }
 }
 
@@ -1949,7 +1956,8 @@ impl Canvas {
                 slots.push(
                     self.placements
                         .text(index)
-                        .map(|_| crate::orchestrator::root::CanvasAnchor::Text)
+                        .map(|_| CanvasAnchor::Text)
+                        .or_else(|| self.placements.axis(index).map(|_| CanvasAnchor::Axis))
                         .or_else(|| self.placements.fixed(index).map(|_| CanvasAnchor::Fixed)),
                 );
                 continue;
@@ -2674,7 +2682,7 @@ impl Canvas {
             stage,
             "prepared canvas text census",
         )?;
-        let (root_text, text_panels, prose) =
+        let (root_text, panels, prose) =
             self.prepare_intrinsics(&request, &plots, slots, &plot_intrinsics, &operation)?;
         let headers = crate::data::source::collect_source(
             [
@@ -2732,10 +2740,7 @@ impl Canvas {
             root_text,
             text,
             plot_intrinsics,
-            composition_intrinsics: CompositionIntrinsics::Canvas {
-                text: text_panels,
-                prose,
-            },
+            composition_intrinsics: CompositionIntrinsics::Canvas { panels, prose },
             caches: std::cell::RefCell::new(crate::orchestrator::root::RootLayoutCaches::new(
                 crate::decorations::plan::children::ChildPlans::canvas(),
             )),
@@ -2795,7 +2800,7 @@ impl Canvas {
     ) -> Result<
         (
             crate::decorations::title_block::plan::RootTitleBlockIntrinsics,
-            Vec<Option<text_panel::TextPanelIntrinsics>>,
+            Vec<Option<PanelIntrinsics>>,
             Vec<(
                 PlotOccurrenceId,
                 crate::decorations::title_block::plan::RootTitleBlockIntrinsics,
@@ -2827,20 +2832,19 @@ impl Canvas {
                 )?;
             }
         }
-        let mut text_panels = Vec::new();
-        crate::layout::fit::reserve(
-            &mut text_panels,
-            self.placements.len(),
-            "TextPanel intrinsic summaries",
-        )?;
-        for panel in self.placements.texts() {
-            text_panels.push(
-                panel
-                    .as_ref()
-                    .map(|panel| text_panel::TextPanelIntrinsics::prepare(panel, request))
-                    .transpose()?,
-            );
-        }
+        let panels = crate::data::source::collect_source((0..slots.len()).map(|index| {
+            Ok(if let Some(axis) = self.placements.axis(index) {
+                Some(PanelIntrinsics::Axis(
+                    axis.intrinsics(request, self.root_size)?,
+                ))
+            } else if let Some(panel) = self.placements.text(index) {
+                Some(PanelIntrinsics::Text(
+                    text_panel::TextPanelIntrinsics::prepare(panel, request)?,
+                ))
+            } else {
+                None
+            })
+        }))?;
         let mut plot_titles = Vec::new();
         crate::layout::fit::reserve(
             &mut plot_titles,
@@ -2879,7 +2883,7 @@ impl Canvas {
             self.prose(),
             None,
         )?;
-        Ok((root, text_panels, plot_titles))
+        Ok((root, panels, plot_titles))
     }
 
     #[expect(
@@ -2991,6 +2995,17 @@ impl Canvas {
             )?;
         }
         for (index, panel) in self.placements.texts().enumerate() {
+            if let Some(axis) = self.placements.axis(index) {
+                let cell = root
+                    .child(crate::layout::AddressRole::CanvasGrid, 0)?
+                    .child(
+                        crate::layout::AddressRole::CanvasCell,
+                        u32::try_from(index).map_err(|_| {
+                            Error::Render("Canvas axis census index overflow".into())
+                        })?,
+                    )?;
+                axis.census(&cell, request, &mut requirements, prepared_stage)?;
+            }
             let Some(panel) = panel else { continue };
             let address = root.child(
                 crate::layout::AddressRole::TextPanelContent,
@@ -4014,6 +4029,10 @@ impl Canvas {
             }
         }
 
+        let axes = match self.measure_axes(root, cells, &grid_address, round, content_sizing)? {
+            FitOutcome::Measured(plans) => plans,
+            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+        };
         let mut text_panels = Vec::new();
         crate::render::backend::reserve_text_records(
             &mut text_panels,
@@ -4023,8 +4042,9 @@ impl Canvas {
             let Some(text_panel) = text_panel else {
                 continue;
             };
-            let intrinsic = root.canvas_text()[index]
-                .expect("configured TextPanel retains prepared intrinsics");
+            let Some(PanelIntrinsics::Text(intrinsic)) = root.canvas_panels()[index] else {
+                unreachable!("configured TextPanel retains prepared intrinsics");
+            };
             match fit::outcome(TextPanelPlan::measure(
                 text_panel,
                 index,
@@ -4100,6 +4120,7 @@ impl Canvas {
         )?;
         let content = OwnedCanvasPlan {
             grid,
+            axes,
             plots: panels,
             text_panels,
             fixed_panels,
@@ -4205,6 +4226,15 @@ impl Canvas {
                     panel.prose.draw_retained(backend)
                 })
             })?;
+        }
+        for panel in &content.axes {
+            if let Some(plan) = &panel.plan {
+                let owner = PanelPath::root()
+                    .panel(panel.anchor / self.columns, panel.anchor % self.columns);
+                with_paint(backend, &owner, PaintRole::Axes, None, |backend| {
+                    plan.draw(backend)
+                })?;
+            }
         }
         for panel in &content.text_panels {
             let owner =

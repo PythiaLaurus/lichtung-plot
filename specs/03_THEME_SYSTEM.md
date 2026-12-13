@@ -115,8 +115,8 @@ binding; copy, erasure, source restoration and Canvas insertion preserve both
 slots. Only construction consults the scope. Rendering and frozen publication
 never read a current environment or install a process-global theme.
 
-Canvas surfaces, root prose, shared headers, row titles, TextPanel and Shared-guide
-chrome use Canvas. Plot marks, axes, annotations, panel surfaces and prose use
+Canvas surfaces, root prose, shared headers, row titles, independent numeric axes,
+TextPanel and Shared-guide chrome use Canvas. Plot marks, axes, annotations, panel surfaces and prose use
 the selected Plot appearance. An embedded panel never repaints the Canvas root.
 Resolve once before validation/measurement and retain the same complete value
 through scientific preparation, fonts, collision checks and frozen operands.

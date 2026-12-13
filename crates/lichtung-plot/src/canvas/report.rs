@@ -27,6 +27,7 @@ impl Canvas {
         crate::data::source::reserve_source(&mut cells, count)?;
         crate::data::source::reserve_source(&mut grid.children, self.placements.slots().count())?;
         let mut plots = plan.plots.iter();
+        let mut rulers = plan.axes.iter();
         let mut text_panels = plan.text_panels.iter();
         let mut fixed_panels = plan.fixed_panels.iter();
         for index in 0..count {
@@ -81,6 +82,32 @@ impl Canvas {
                                 Error::Render("accepted Canvas Plot has no report owner".into())
                             })?;
                         report_plot(plot, source, allocated, root_height)?
+                    } else if self.placements.axis(index).is_some() {
+                        let axis =
+                            rulers.next().filter(|a| a.anchor == index).ok_or_else(|| {
+                                Error::Render("accepted Canvas axis has no report owner".into())
+                            })?;
+                        let mut node = LayoutNode::new(
+                            owner.clone(),
+                            LayoutRole::AxisPanel,
+                            allocated,
+                            Some(RectRef::panel(owner.clone())),
+                        );
+                        if let Some(plan) = &axis.plan {
+                            let mut spine = LayoutNode::new(
+                                owner.clone(),
+                                LayoutRole::AxisSpine,
+                                Rect::from_panel(plan.spine(), root_height)?,
+                                Some(RectRef::decoration(&owner, LayoutRole::AxisSpine, 0)),
+                            );
+                            spine.ink = plan
+                                .spine_ink()
+                                .map(|r| Rect::from_panel(r, root_height))
+                                .transpose()?
+                                .map_or(InkExtent::Empty, InkExtent::Bounds);
+                            node.children.push(spine);
+                        }
+                        node
                     } else if let Some(fixed) = self.placements.fixed(index) {
                         let (_, panel) = fixed_panels
                             .next()
@@ -130,7 +157,11 @@ impl Canvas {
             node.measured = plan.grid.owner_minima[index];
             grid.children.push(node);
         }
-        if plots.next().is_some() || text_panels.next().is_some() || fixed_panels.next().is_some() {
+        if plots.next().is_some()
+            || rulers.next().is_some()
+            || text_panels.next().is_some()
+            || fixed_panels.next().is_some()
+        {
             return Err(Error::Render(
                 "accepted Canvas has unmatched report owners".into(),
             ));
