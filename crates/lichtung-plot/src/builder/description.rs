@@ -109,6 +109,7 @@ impl ScientificLayer {
         {
             let p = source.payload_mut();
             p.default_theme = None;
+            p.overlay_row_mask = None;
             p.added_layers.clear();
             p.layer_draw_order.retain(|s| {
                 *s == crate::elements::LayerSlot::Primary
@@ -118,7 +119,7 @@ impl ScientificLayer {
             p.primary_present = true;
             p.primary_visible = vis_override;
         }
-        let source = source.with_fresh_scientific_identity();
+        // The attachment operation mints the whole subtree together.
         Self {
             source,
             name: None,
@@ -136,11 +137,6 @@ impl ScientificLayer {
             color_offset,
             from_read_element: false,
         }
-    }
-
-    pub(crate) fn with_fresh_identity(mut self) -> Self {
-        self.source = self.source.with_fresh_scientific_identity();
-        self
     }
 
     pub(crate) fn row_count(&self) -> Option<usize> {
@@ -169,11 +165,14 @@ pub(crate) enum AddedLayerContent {
 }
 
 impl AddedLayerContent {
-    pub(crate) fn with_fresh_identity(self) -> Self {
-        match self {
-            Self::Authored(a) => Self::Authored(Box::new(a.with_fresh_identity())),
-            Self::Scientific(s) => Self::Scientific(Box::new(s.with_fresh_identity())),
+    pub(crate) fn with_fresh_identity(mut self) -> Self {
+        match &mut self {
+            Self::Authored(a) => a.refresh_identity(|_, _| {}),
+            Self::Scientific(s) => {
+                s.source.refresh_scientific_identity();
+            }
         }
+        self
     }
 
     pub(crate) fn id(&self) -> &crate::data::InstanceId {
@@ -356,6 +355,9 @@ pub(crate) struct SharedPayload {
     pub(super) matrix_tick_formats:
         std::collections::HashMap<crate::data::RawKey, Arc<NumericFormat>>,
     pub(crate) source_rows: Option<SourceRows>,
+    /// A split already consumed by selecting an enclosing overlay's source
+    /// facet. Indexed by original input slot, independent of the new host.
+    pub(crate) overlay_row_mask: Option<Arc<[bool]>>,
     pub(crate) series: Option<CategoryValues>,
     pub(crate) hue: Option<CategoryValues>,
     pub(crate) group: Option<CategoryValues>,
@@ -479,6 +481,7 @@ impl PlotDescription {
                 alpha_label_formats: [None, None, None],
                 matrix_tick_formats: std::collections::HashMap::new(),
                 source_rows: None,
+                overlay_row_mask: None,
                 series: None,
                 hue: None,
                 group: None,
@@ -591,7 +594,11 @@ impl PlotDescription {
         &self.payload.local_axis_overrides
     }
 
-    pub(crate) fn with_fresh_scientific_identity(mut self) -> Self {
+    /// Return the actual births minted for this installation. A scientific
+    /// snapshot owns only these edits, never overrides of detached siblings.
+    pub(crate) fn refresh_scientific_identity(
+        &mut self,
+    ) -> std::collections::HashMap<crate::data::InstanceId, crate::data::InstanceId> {
         let old_root = self.identity.clone();
         let new_root = crate::data::InstanceId::new();
         self.identity = new_root.clone();
@@ -614,11 +621,11 @@ impl PlotDescription {
         for (mut key, val) in old_overrides {
             if let Some(mapped) = id_map.get(&key.instance) {
                 key.instance = mapped.clone();
+                new_overrides.insert(key, val);
             }
-            new_overrides.insert(key, val);
         }
         p.element_overrides = new_overrides;
-        self
+        id_map
     }
 
     #[expect(
@@ -627,11 +634,16 @@ impl PlotDescription {
     )]
     pub(crate) fn apply_overlay_and_push_contents(
         &mut self,
-        mut items: Vec<(AddedLayerContent, bool)>,
+        batch: crate::elements::overlay::OverlayBatch,
         options: &crate::elements::Overlay,
         inherited_horiz: Option<&crate::coordinates::AxisOptions>,
         inherited_vert: Option<&crate::coordinates::AxisOptions>,
     ) -> crate::Result<Vec<usize>> {
+        use crate::elements::ops::path_text;
+        let crate::elements::overlay::OverlayBatch {
+            mut items,
+            mut transfer,
+        } = batch;
         options.validate()?;
         if let Some(target) = &options.target {
             crate::elements::overlay::validate_view_target_against_host_plot(
@@ -690,8 +702,9 @@ impl PlotDescription {
                 }
             }
             if let Some(name) = content.name().map(str::to_owned) {
-                if !pending_names.insert(name.clone()) {
-                    if *is_primary_item {
+                let reserved = !*is_primary_item && options.name.as_ref() == Some(&name);
+                if reserved || !pending_names.insert(name.clone()) {
+                    if *is_primary_item && (transfer.is_none() || options.name.is_some()) {
                         return Err(crate::Error::Data(
                             format!("duplicate sibling layer name {name:?}").into(),
                         ));
@@ -718,21 +731,27 @@ impl PlotDescription {
                             layer.layer_key = key.clone();
                         }
                     }
-                    if let Some(ax) = &options.x_axis {
-                        if layer.x_axis.is_none() || *is_primary_item {
-                            layer.x_axis = Some(ax.clone());
+                    // Whole-plot axis dispatch belongs on the actual carrier.
+                    // A direct add_with still rejects a second label placement.
+                    if transfer.is_none() || !path_text::has_reference(layer) {
+                        if let Some(ax) = &options.x_axis {
+                            if layer.x_axis.is_none() || *is_primary_item {
+                                layer.x_axis = Some(ax.clone());
+                            }
                         }
-                    }
-                    if let Some(ay) = &options.y_axis {
-                        if layer.y_axis.is_none() || *is_primary_item {
-                            layer.y_axis = Some(ay.clone());
+                        if let Some(ay) = &options.y_axis {
+                            if layer.y_axis.is_none() || *is_primary_item {
+                                layer.y_axis = Some(ay.clone());
+                            }
                         }
                     }
                     if let Some(clip) = &options.clip {
                         layer.clip = clip.clone();
                     }
                     layer.domain_use = options.domain;
-                    crate::elements::ops::path_text::bind_layer(self, layer)?;
+                    if transfer.is_none() {
+                        path_text::bind_layer(self, layer)?;
+                    }
                 }
                 AddedLayerContent::Scientific(sci) => {
                     if let Some(target) = &options.target {
@@ -805,7 +824,11 @@ impl PlotDescription {
             self.payload.layer_draw_order.len()
         };
 
-        let payload = self.payload_mut();
+        // Rebinding can still reject a filtered or invalid dependency after
+        // slot allocation. Publish axes, order, edits and births together.
+        let mut staged = transfer.as_ref().map(|_| self.clone());
+        let destination = staged.as_mut().unwrap_or(self);
+        let payload = destination.payload_mut();
         if let Some(created) = new_horiz_sec {
             payload.secondary_axes.push(created);
         }
@@ -819,11 +842,18 @@ impl PlotDescription {
             payload.next_added_slot = slot
                 .checked_add(1)
                 .ok_or_else(|| crate::Error::Data("added layer slot counter overflow".into()))?;
+            if let Some(t) = &mut transfer {
+                t.installed(content.id(), slot);
+            }
             payload.added_layers.push(AddedLayerEntry { slot, content });
             payload
                 .layer_draw_order
                 .insert(cursor, crate::elements::LayerSlot::Added(slot));
             slots.push(slot);
+        }
+        if let (Some(t), Some(mut staged)) = (transfer, staged) {
+            t.finish(&mut staged)?;
+            *self = staged;
         }
         Ok(slots)
     }
@@ -836,7 +866,7 @@ impl PlotDescription {
         inherited_vert: Option<&crate::coordinates::AxisOptions>,
     ) -> crate::Result<usize> {
         let slots = self.apply_overlay_and_push_contents(
-            vec![(content, true)],
+            crate::elements::overlay::OverlayBatch::single(content),
             options,
             inherited_horiz,
             inherited_vert,

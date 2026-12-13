@@ -1459,14 +1459,18 @@ impl Element {
     /// Mint a fresh internal instance identity (used when re-inserting or replacing).
     #[must_use]
     pub(crate) fn with_fresh_identity(mut self) -> Self {
-        self.id = InstanceId::new();
+        self.refresh_identity(&mut |_, _| {});
+        self
+    }
+
+    fn refresh_identity(&mut self, record: &mut impl FnMut(InstanceId, InstanceId)) {
+        let old = std::mem::replace(&mut self.id, InstanceId::new());
+        record(old, self.id.clone());
         if let ElementKind::Group { children } = &mut self.kind {
             for child in children {
-                let fresh = child.clone().with_fresh_identity();
-                *child = fresh;
+                child.refresh_identity(record);
             }
         }
-        self
     }
 
     /// Unbound point template (reads `x`/`y` from its owning [`crate::Layer`]).
@@ -3090,14 +3094,12 @@ impl AuthoredLayer {
         self.binding_revisions.insert(role, InstanceId::new());
     }
 
-    pub(crate) fn with_fresh_identity(mut self) -> Self {
-        self.id = InstanceId::new();
-        self.elements = self
-            .elements
-            .into_iter()
-            .map(Element::with_fresh_identity)
-            .collect();
-        self
+    pub(crate) fn refresh_identity(&mut self, mut record: impl FnMut(InstanceId, InstanceId)) {
+        let old = std::mem::replace(&mut self.id, InstanceId::new());
+        record(old, self.id.clone());
+        for el in &mut self.elements {
+            el.refresh_identity(&mut record);
+        }
     }
 
     pub(crate) fn has_custom_callback(&self) -> bool {

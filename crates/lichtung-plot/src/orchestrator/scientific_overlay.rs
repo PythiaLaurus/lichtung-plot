@@ -225,7 +225,8 @@ pub(crate) fn build_row_selection(
             .and_then(|cell| split_mask_for_cols(sci.split.as_ref(), sci.split_col.as_ref(), cell))
     };
     let effective_split = explicit_mask.or(split_mask.as_deref());
-    if source_mask.is_none() && effective_split.is_none() {
+    let inherited = sci.source.payload.overlay_row_mask.as_deref();
+    if inherited.is_none() && source_mask.is_none() && effective_split.is_none() {
         return Ok(Some(RowSelection::Full));
     }
     let n = sci.source.input_ref().len();
@@ -235,7 +236,7 @@ pub(crate) fn build_row_selection(
             .as_deref()
             .is_none_or(|m| m.get(i).copied().unwrap_or(false));
         let keep_split = effective_split.is_none_or(|m| m.get(i).copied().unwrap_or(false));
-        if keep_src && keep_split {
+        if keep_src && keep_split && inherited.is_none_or(|m| m.get(i) == Some(&true)) {
             input_slots.push(i);
         }
     }

@@ -1,5 +1,6 @@
 //! Scientific labels consume the panel's selected connector operands.
 mod installed;
+mod transfer;
 
 use lichtung_plot::{
     coordinates::{Affine2D, AxisInterval, AxisScale, Transform2D},

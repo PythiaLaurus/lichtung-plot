@@ -1,5 +1,8 @@
 //! Targeted plot overlays, original-key facet routing, broadcast, split, and axis targeting (`B04` / `B08`).
 
+mod transfer;
+pub(crate) use transfer::OverlayBatch;
+
 use crate::builder::{AddedLayerContent, PlotDescription, ScientificLayer};
 use crate::coordinates::time::TemporalKind;
 use crate::coordinates::{
@@ -1181,8 +1184,7 @@ pub(crate) fn build_overlay_entries(
     other: &PlotDescription,
     options: &Overlay,
     base_ordinal: usize,
-) -> Result<Vec<(AddedLayerContent, bool)>> {
-    super::ops::path_text::reject_relocation(other)?;
+) -> Result<OverlayBatch> {
     // 1. Validate source_view for faceted source plots.
     if let Some(spec) = other.facet_spec() {
         let Some(cell) = &options.source_view else {
@@ -1244,32 +1246,18 @@ pub(crate) fn build_overlay_entries(
 
     let push_child = |entry: &crate::builder::AddedLayerEntry,
                       out: &mut Vec<(AddedLayerContent, bool)>| {
-        let mut content = entry.content.clone().with_fresh_identity();
-        // If the source plot was faceted and a source_view was chosen, filter child layers
-        // scoped to a different facet out, and propagate source_view to child Scientific layers.
-        if let Some(cell) = &options.source_view {
-            let src_panel = PanelPath::root().facet(cell.clone());
-            if let Some(ft) = content.facet_target() {
-                if !ft.matches_panel(Some(cell), &src_panel) {
+        if let Some(target) = entry.content.facet_target() {
+            if let Some(cell) = &options.source_view {
+                if !target.matches_panel(Some(cell), &PanelPath::root().facet(cell.clone())) {
+                    return;
+                }
+            } else if let Some(region) = &options.source_region {
+                if !target.matches_panel(None, region) {
                     return;
                 }
             }
-            match &mut content {
-                AddedLayerContent::Authored(a) => a.facet_target = None,
-                AddedLayerContent::Scientific(s) => s.facet_target = None,
-            }
         }
-        if let Some(region) = &options.source_region {
-            if let Some(ft) = content.facet_target() {
-                if !ft.matches_panel(None, region) {
-                    return;
-                }
-            }
-            match &mut content {
-                AddedLayerContent::Authored(a) => a.facet_target = None,
-                AddedLayerContent::Scientific(s) => s.facet_target = None,
-            }
-        }
+        let content = entry.content.clone();
         out.push((content, false));
     };
 
@@ -1322,7 +1310,7 @@ pub(crate) fn build_overlay_entries(
         }
     }
 
-    Ok(result)
+    OverlayBatch::from_plot(other, result, options)
 }
 
 pub(crate) fn facet_mask_for_spec(spec: &FacetSpec, cell: &FacetCell) -> Vec<bool> {

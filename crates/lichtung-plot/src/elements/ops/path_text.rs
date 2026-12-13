@@ -130,6 +130,10 @@ fn contains_dependency(el: &Element) -> bool {
     }
 }
 
+pub(crate) fn has_reference(layer: &AuthoredLayer) -> bool {
+    layer.elements.iter().any(|el| dependency(el).is_some())
+}
+
 fn has_dependencies(desc: &PlotDescription) -> bool {
     desc.added_layers_spec()
         .iter()
@@ -272,14 +276,9 @@ pub(crate) fn resolve<'a>(
             "pathtext carrier must be a native Element::path leaf".into(),
         ));
     }
-    if layer.facet_target.is_some()
-        || layer.split.is_some()
-        || layer.split_col.is_some()
-        || el.viewport.is_some()
-    {
+    if layer.split.is_some() || layer.split_col.is_some() || el.viewport.is_some() {
         return Err(Error::Data(
-            "pathtext carrier with panel targeting, splitting or a local viewport is unsupported"
-                .into(),
+            "pathtext carrier with splitting or a local viewport is unsupported".into(),
         ));
     }
     Ok(Carrier::Native(layer, el))
@@ -419,13 +418,29 @@ pub(super) fn validate_placement(desc: &PlotDescription, layer: &AuthoredLayer) 
         if repeated(el) && dependency(el).is_none() {
             return Err(repeat_error());
         }
-        if dependency(el).is_none() {
+        let Some(reference) = dependency(el) else {
             if contains_dependency(el) {
                 return Err(Error::Data(
                     "referenced pathtext cannot be nested in a group or marker".into(),
                 ));
             }
             continue;
+        };
+        if let LayerSlot::Added(slot) = reference.layer_slot() {
+            if let Some(target) = desc
+                .added_layers_spec()
+                .iter()
+                .find(|entry| entry.slot == slot)
+                .and_then(|entry| entry.as_authored())
+                .and_then(|carrier| carrier.facet_target.as_ref())
+            {
+                if layer.facet_target.as_ref() != Some(target) {
+                    return Err(Error::Data(
+                        "pathtext and its targeted native path require the same panel target"
+                            .into(),
+                    ));
+                }
+            }
         }
         let text = el.kind.declared_text().expect("pathtext");
         if layer.transform.is_some()

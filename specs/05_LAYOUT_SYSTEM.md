@@ -595,11 +595,20 @@ The label owns its text, station, normal offset, clip, metrics, pick target
 and frozen output. Reject a second placement or axis binding on the label.
 Reject other labels, other scientific roles or families, row and positional
 member carriers, group ancestors, marker prototypes, local viewports,
-targeted or split native paths, and ambiguous layers. Whole Plot placement on a
+split native paths, and ambiguous layers. A targeted native path and its
+dependent layer must have the same target. Whole Plot placement on a
 Canvas binds internal references to the installed leaves. Readback, edits,
 measurement and picking use the same panel owner. Rebinding by replacement
-requires a live carrier in that placement. Plot overlay cannot yet relocate
-live dependencies.
+requires a live carrier in that placement.
+
+Whole-Plot overlay migrates native path, primary line and installed line
+dependencies, including labels ordered before their carriers. The overlay
+assigns axes to the carrier; the label follows it without a second axis
+assignment. Preserve the original group selection or `repeat_groups`.
+If source selection removes the label, it creates no dependency. If it
+leaves a label without its carrier, or filters away its required rows
+in a destination panel, reject the installation. Actual projected segments
+and continuous parts are checked at measurement.
 Full and style recipe export of a path label is unsupported.
 
 Select the zero-based continuous `part` (default 0) in declaration order

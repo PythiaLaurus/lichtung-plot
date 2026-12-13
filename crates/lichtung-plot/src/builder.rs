@@ -985,7 +985,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         Ok(self)
     }
 
-    /// Place one shaped line along a `Path2D`, a live native path or one primary
+    /// Place one shaped line along a `Path2D`, a live native path or a primary or installed
     /// Line or LinePath route. Use `ElementRef::group` to select among routes.
     /// Use [`crate::Element::pathtext`] to customize the station or transform.
     pub fn pathtext(
@@ -1057,7 +1057,8 @@ impl<K: crate::kind::Marker> Plot<K> {
             if let Some(region) = &options.source_region {
                 let extracted =
                     crate::elements::overlay::extract_composite_source_view(&sci.source, region)?;
-                sci.source = extracted.with_fresh_scientific_identity();
+                sci.source = extracted;
+                sci.source.refresh_scientific_identity();
                 sci.source_region = Some(region.clone());
             } else if matches!(
                 sci.source.kind(),

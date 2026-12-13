@@ -208,6 +208,13 @@ primary scientific layer while enabling direct authored layers and editing.
   Canvas clones retain installed identities; overwriting an anchor retires
   its entire subtree. A detached label or layer cannot import a dependency
   from the source plot, another placement or a retired subtree.
+- Whole-Plot `overlay` and `overlay_with` validate surviving path labels
+  against their source owner. Record the new births as each retained
+  declaration is copied, and record the actual destination slot at insertion.
+  Bind dependencies only within that installation, even on a host cloned
+  from the same source. Names, storage positions and paint order are not
+  identity. Validate the complete batch before publishing it. Ordinary
+  layer and element snapshots cannot import siblings.
 - `Output::drawn_element` extracts frozen vector/image/text fragments as
   `DrawnElement` without re-running callbacks or retaining source declarations,
   preserving exact clipped ink bounds, zero-size known-empty fragments (which

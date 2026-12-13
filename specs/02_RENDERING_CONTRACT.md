@@ -174,6 +174,16 @@ plan early. Reuse it for later labels and at the layer's draw position.
 Only that position contributes the layer's geometry, paint and pick owners.
 Never substitute another installation or the primary plan for an absent one.
 
+When overlaying a labelled plot, preserve the relative draw order of the
+retained layers. A primary line becomes an installed scientific layer.
+Carry scientific edits in that layer and remap authored edits to the new
+host declarations, including original-group selections on the label leaf
+or layer. A selected source facet contributes its local edits over the
+shared edits, never edits of another facet. Resolve a nested line's old
+split against that source facet once, by original input slot. Intersect
+it with the line's own source view and any applicable destination split;
+never interpret an old split using the new host's keys.
+
 Split straight source segments against the union of open break strips
 before projection. Order crossings by their exact parameters for the
 binary64 inputs. At a shared crossing use every triggering axis's
