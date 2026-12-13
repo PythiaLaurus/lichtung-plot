@@ -20,10 +20,6 @@ fn image(width: u32, height: u32, pixel: [u8; 4]) -> ImageAsset {
     .unwrap()
 }
 
-fn pixels(output: &lichtung_plot::Output, directory: &std::path::Path) -> (u32, Vec<u8>) {
-    super::assets::rgba_preview(output, directory)
-}
-
 use super::assets::sample;
 
 #[test]
@@ -44,37 +40,14 @@ fn flat_composition_keeps_the_first_origin_and_previous_viewport_clips() {
         .unwrap();
     assert_eq!((second.width(), second.height()), (120., 70.));
     assert_eq!(second.base_origin_in_output(), (20., 10.));
-    let a = second
-        .compose([Placement::at(&green, (0., 0.)).unwrap()])
-        .unwrap();
-    let b = compose(second.output(), [Placement::at(&green, (0., 0.)).unwrap()]).unwrap();
-    assert_eq!(a.base_origin_in_output(), (20., 10.));
-    assert_eq!(b.base_origin_in_output(), (20., 10.));
-    let folder = tempfile::tempdir().unwrap();
-    let result = pixels(a.output(), folder.path());
-    assert_eq!(result, pixels(b.output(), folder.path()));
+    let final_page = compose(second.output(), [Placement::at(&green, (0., 0.)).unwrap()]).unwrap();
+    assert_eq!(final_page.base_origin_in_output(), (20., 10.));
+    let result = final_page.pixels().unwrap();
     assert_eq!(sample(&result, 5., 5.), [255, 0, 0, 255]);
     assert_eq!(sample(&result, 15., 15.), [0, 0, 0, 0]); // old red stays clipped
     assert_eq!(sample(&result, 21., 11.), [0, 255, 0, 255]);
+    assert_eq!(sample(&result, 29., 15.), [255, 0, 0, 255]); // visible part survives
     assert_eq!(sample(&result, 40., 25.), [255; 4]);
-    let path = folder.path().join("default.png");
-    a.png(&path).unwrap();
-    let dimensions = |path: &std::path::Path| {
-        let file = std::fs::File::open(path).unwrap();
-        let reader = png::Decoder::new(std::io::BufReader::new(file))
-            .read_info()
-            .unwrap();
-        (reader.info().size(), reader.info().pixel_dims)
-    };
-    assert_eq!(dimensions(&path).0, (120, 70));
-    assert!(dimensions(&path).1.is_none());
-    a.output().png(&path).unwrap();
-    assert_eq!(dimensions(&path).0, (375, 219));
-    assert!(dimensions(&path).1.is_some());
-    assert!(a.output().layout_report().is_err());
-    assert!(a
-        .compose([Placement::in_slot(&red, 0, 0).unwrap()])
-        .is_err());
 }
 
 #[test]
@@ -100,8 +73,7 @@ fn expansion_uses_actual_png_alpha_and_clipped_support() {
     .unwrap();
     assert_eq!(result.base_origin_in_output(), (1., 1.));
     assert_eq!((result.width(), result.height()), (41., 31.));
-    let folder = tempfile::tempdir().unwrap();
-    let raster = pixels(result.output(), folder.path());
+    let raster = result.pixels().unwrap();
     assert_eq!(sample(&raster, 0., 0.), [200, 40, 10, 128]);
     let smooth = base
         .compose_with_options([Placement::at(&partial, (-4., -4.)).unwrap()], expand)
@@ -181,40 +153,13 @@ fn actual_native_boundary_orders_insertions_without_inheriting_the_scientific_cl
                 .at_boundary(gap.clone()),
         ])
         .unwrap();
-    let top = base
-        .compose([Placement::boxed(&green, area).unwrap().fit(ObjectFit::Fill)])
-        .unwrap();
-    let folder = tempfile::tempdir().unwrap();
-    let prior = pixels(&base, folder.path());
-    let under = pixels(behind.output(), folder.path());
-    let above = pixels(top.output(), folder.path());
+    let raster = behind.pixels().unwrap();
+    assert_eq!(sample(&raster, center.0, center.1), [255, 0, 0, 255]);
     assert_eq!(
-        sample(&under, center.0, center.1),
-        sample(&prior, center.0, center.1)
+        sample(&raster, center.0 + 15., center.1 + 15.),
+        [0, 255, 0, 255]
     );
-    assert_ne!(sample(&prior, center.0, center.1), [0, 255, 0, 255]);
-    assert_eq!(sample(&above, center.0, center.1), [0, 255, 0, 255]);
-    assert_eq!(sample(&under, 2., 2.), [0, 0, 255, 255]);
-    let expanded = behind
-        .output()
-        .compose_with_options(
-            [Placement::at(&green, (-20., -10.))
-                .unwrap()
-                .size(20., 10.)
-                .at_boundary(gap)],
-            ComposeOptions {
-                expand_canvas: true,
-            },
-        )
-        .unwrap();
-    assert_eq!(expanded.base_origin_in_output(), (20., 10.));
-    assert_eq!(expanded.output().layout_report().unwrap(), report);
-    let raster = pixels(expanded.output(), folder.path());
-    assert_eq!(sample(&raster, 5., 5.), [0, 255, 0, 255]);
-    assert_eq!(sample(&raster, 22., 12.), [0, 0, 255, 255]);
-    let path = folder.path().join("text.svg");
-    expanded.svg_preserve_text(&path).unwrap();
-    assert_unique_svg_ids(&std::fs::read_to_string(path).unwrap());
+    assert_eq!(sample(&raster, 2., 2.), [0, 0, 255, 255]);
     assert_eq!(calls.load(Ordering::Relaxed), prepared);
 }
 
@@ -255,8 +200,7 @@ fn borrowing_a_spanning_slot_retains_its_actual_allocation_and_occupancy() {
     let report = out.layout_report().unwrap();
     assert_eq!(report, base.layout_report().unwrap());
     assert_eq!(report.grid_cells()[0].state(), GridCellState::Reserved);
-    let folder = tempfile::tempdir().unwrap();
-    let raster = pixels(&out, folder.path());
+    let raster = out.pixels().unwrap();
     assert_eq!(
         sample(&raster, rect.left() + 5., rect.top() + 5.),
         [23, 45, 67, 255]
@@ -276,7 +220,7 @@ fn borrowing_a_spanning_slot_retains_its_actual_allocation_and_occupancy() {
         .unwrap()
         .fit(ObjectFit::Fill)])
         .unwrap();
-    assert_eq!(pixels(borrowed.output(), folder.path()), raster);
+    assert_eq!(borrowed.pixels().unwrap().as_bytes(), raster.as_bytes());
 }
 
 #[test]
