@@ -109,31 +109,34 @@ pub(crate) fn measure(
         theme.trial.styles.is_some(),
     )
     .map_err(metric_error)?;
-    let selected = |layout: &crate::text::TextLayout, size: f64| -> Result<_, Error> {
-        crate::operation::checkpoint()?;
-        let style = appearance.theme.clone().font_size(size)?;
-        let trace = Arc::new(stability::Stability::new(size, minimum));
-        let trial_appearance = theme.theme.clone();
-        let mut trial = crate::text::TextRequestContext {
-            theme: &trial_appearance,
-            ..*theme
+    let selected =
+        |layout: &crate::text::TextLayout, trace: &Arc<stability::Stability>| -> Result<_, Error> {
+            crate::operation::checkpoint()?;
+            let style = appearance.theme.clone().font_size(trace.size)?;
+            let trial_appearance = theme.theme.clone();
+            let mut trial = crate::text::TextRequestContext {
+                theme: &trial_appearance,
+                ..*theme
+            };
+            trial.trial.size_trace = Some(trace);
+            let outcome = super::request::measure_unfitted(
+                &trial,
+                source,
+                TextAppearance {
+                    theme: &style,
+                    layout: Some(layout),
+                    ..appearance
+                },
+                width,
+                alignment,
+                owner,
+                scope,
+            )?;
+            Ok(match outcome {
+                FitOutcome::Measured(plan) => Some(plan),
+                FitOutcome::Miss(_) => None,
+            })
         };
-        trial.trial.size_trace = Some(&trace);
-        let outcome = super::request::measure_unfitted(
-            &trial,
-            source,
-            TextAppearance {
-                theme: &style,
-                layout: Some(layout),
-                ..appearance
-            },
-            width,
-            alignment,
-            owner,
-            scope,
-        )?;
-        Ok((outcome, trace))
-    };
     let finish = |mut plan: ResolvedTextPlan| -> Result<_, Error> {
         // The selected glyphs are enough for capture. Do not keep trial analyses
         // (and their failed-size certificates) alive as an all-candidate cache.
@@ -168,7 +171,10 @@ pub(crate) fn measure(
         Ok(FitOutcome::Measured(plan.with_request(Some(request))))
     };
     if priority == TextFitPriority::PreferredSizeFirst && ellipsis.is_some() {
-        if let (FitOutcome::Measured(plan), _) = selected(&marked, permitted)? {
+        if let Some(plan) = selected(
+            &marked,
+            &Arc::new(stability::Stability::new(permitted, minimum)),
+        )? {
             return finish(plan);
         }
     }
@@ -206,26 +212,10 @@ pub(crate) fn measure(
             }
         }
         proposal = proposal.clamp(minimum, ceiling);
-        // Endpoints and the real clamped preference are measured explicitly.
-        for size in [ceiling, target, proposal, minimum] {
-            if let (FitOutcome::Measured(plan), _) = selected(layout, size)? {
-                return finish(plan);
-            }
-        }
-        let mut size = ceiling;
-        loop {
-            let (outcome, trace) = selected(layout, size)?;
-            if let FitOutcome::Measured(plan) = outcome {
-                return finish(plan);
-            }
-            let lower = trace.lower().map_err(Error::from)?;
-            if lower <= minimum {
-                break;
-            }
-            // Every reached rounded metric, wrap decision and derived-view
-            // decision is unchanged on [lower,size]. Exclude exactly that cell.
-            // At least one positive finite bit pattern is removed each time.
-            size = f64::from_bits(lower.to_bits() - 1);
+        if let Some(plan) = search(minimum, ceiling, &[target, proposal], |trace| {
+            selected(layout, trace)
+        })? {
+            return finish(plan);
         }
     }
     let style = appearance.theme.clone().font_size(minimum)?;
@@ -247,6 +237,48 @@ pub(crate) fn measure(
     match outcome {
         FitOutcome::Measured(plan) => finish(plan),
         FitOutcome::Miss(miss) => Ok(FitOutcome::Miss(miss)),
+    }
+}
+
+/// Try real assignments before walking the remaining certified metric cells.
+/// Only the caller's spatial predicate may return `None`; errors are fatal.
+fn search(
+    minimum: f64,
+    ceiling: f64,
+    proposals: &[f64],
+    mut measure: impl FnMut(&Arc<stability::Stability>) -> Result<Option<ResolvedTextPlan>, Error>,
+) -> Result<Option<ResolvedTextPlan>, Error> {
+    let mut trace = Arc::new(stability::Stability::new(ceiling, minimum));
+    if let Some(plan) = measure(&trace)? {
+        return Ok(Some(plan));
+    }
+    for (i, &size) in proposals.iter().enumerate() {
+        if size < ceiling && size > minimum && !proposals[..i].contains(&size) {
+            if let Some(plan) = measure(&Arc::new(stability::Stability::new(size, minimum)))? {
+                return Ok(Some(plan));
+            }
+        }
+    }
+    if minimum < ceiling {
+        if let Some(plan) = measure(&Arc::new(stability::Stability::new(minimum, minimum)))? {
+            return Ok(Some(plan));
+        }
+    }
+    loop {
+        let lower = trace.lower().map_err(Error::from)?;
+        if lower <= minimum {
+            return Ok(None);
+        }
+        // Every reached rounded metric and derived decision is unchanged
+        // on [lower,size]. Visit its represented predecessor.
+        let size = f64::from_bits(lower.to_bits() - 1);
+        if size <= minimum {
+            return Ok(None);
+        }
+        trace = Arc::new(stability::Stability::new(size, minimum));
+        if let Some(plan) = measure(&trace)? {
+            return Ok(Some(plan));
+        }
     }
 }
 
@@ -554,24 +586,33 @@ impl BoundsEvidence {
             }
             Ok(true)
         };
-        if !possible(minimum).map_err(metric_error)? {
-            return Ok(None);
-        }
-        if possible(maximum).map_err(metric_error)? {
-            return Ok(Some(maximum));
-        }
-        let mut lo = minimum.to_bits();
-        let mut hi = maximum.to_bits();
-        while hi - lo > 1 {
-            let middle = lo + (hi - lo) / 2;
-            if possible(f64::from_bits(middle)).map_err(metric_error)? {
-                lo = middle;
-            } else {
-                hi = middle;
-            }
-        }
-        Ok(Some(f64::from_bits(lo)))
+        metric_ceiling(minimum, maximum, possible)
     }
+}
+
+/// Bisect a proven monotone bound, never an arbitrary layout predicate.
+fn metric_ceiling(
+    minimum: f64,
+    maximum: f64,
+    possible: impl Fn(f64) -> Result<bool, TextPlanError>,
+) -> Result<Option<f64>, Error> {
+    if !possible(minimum).map_err(metric_error)? {
+        return Ok(None);
+    }
+    if possible(maximum).map_err(metric_error)? {
+        return Ok(Some(maximum));
+    }
+    let mut lo = minimum.to_bits();
+    let mut hi = maximum.to_bits();
+    while hi - lo > 1 {
+        let middle = lo + (hi - lo) / 2;
+        if possible(f64::from_bits(middle)).map_err(metric_error)? {
+            lo = middle;
+        } else {
+            hi = middle;
+        }
+    }
+    Ok(Some(f64::from_bits(lo)))
 }
 
 /// Closed over this actual source's selected units, discretionary hyphen and
