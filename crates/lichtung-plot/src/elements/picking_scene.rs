@@ -473,9 +473,15 @@ fn collect_zero_length_caps(
         // Walk dash cycle along subpath arc length and emit zero-length "on" caps.
         let mut phase = dashoffset.rem_euclid(period);
         let mut idx = 0_usize;
-        while idx < dashes.len() && phase >= dashes[idx] && dashes[idx] > 0.0 {
+        // An on-zero owns a dot only at the current station. Skip it
+        // while consuming a nonzero initial offset, just like the device.
+        while idx < dashes.len() && phase > 0.0 && phase >= dashes[idx] {
             phase -= dashes[idx];
-            idx = (idx + 1) % dashes.len();
+            idx += 1;
+        }
+        if idx == dashes.len() {
+            idx = 0;
+            phase = 0.;
         }
         let mut s = 0.0_f64;
         let mut remaining = (dashes[idx] - phase).max(0.0);
@@ -498,7 +504,7 @@ fn collect_zero_length_caps(
                 }
             }
             s += remaining;
-            if s > total + 1e-9 {
+            if s >= total {
                 break;
             }
             idx = (idx + 1) % dashes.len();
@@ -3074,25 +3080,38 @@ mod tests {
             .expect("ml")
             .is_empty());
 
-        // 5. Zero-length dashes `[0, 16]` with Round cap hit dots at x=20, 36 and miss x=28.
-        let dot_seg = Element::segment(20.0, 40.0, 60.0, 40.0)
-            .expect("seg")
-            .stroke(
-                Stroke::new(Color::rgb(0, 0, 0), 6.0)
-                    .expect("s")
-                    .pattern(LinePattern::dashes([0.0, 16.0], 0.0).expect("dp"))
-                    .cap(LineCap::Round),
-            )
-            .transform(Transform2D::figure_px());
-        let df = Drawing::new()
-            .size(100, 80)
-            .add(Layer::new([dot_seg]).clip(DataClip::Visible).expect("clip"))
-            .expect("add")
-            .render_for_picking()
-            .expect("pick");
-        assert_eq!(df.hit_test((20.0, 40.0)).expect("d0").len(), 1);
-        assert_eq!(df.hit_test((36.0, 40.0)).expect("d1").len(), 1);
-        assert!(df.hit_test((28.0, 40.0)).expect("gap").is_empty());
+        // A zero-on at the start of the next cycle needs actual
+        // remaining travel. A phase inside the space shifts every dot.
+        for shift in [0_u16, 4] {
+            let phase = f64::from(shift);
+            let dot_seg = Element::segment(20.0, 40.0, 68.0 - phase, 40.0)
+                .expect("seg")
+                .stroke(
+                    Stroke::new(Color::rgb(0, 0, 0), 6.0)
+                        .expect("s")
+                        .pattern(LinePattern::dashes([0.0, 16.0], phase).expect("dp"))
+                        .cap(LineCap::Round),
+                )
+                .transform(Transform2D::figure_px());
+            let df = Drawing::new()
+                .size(100, 80)
+                .add(Layer::new([dot_seg]).clip(DataClip::Visible).expect("clip"))
+                .expect("add")
+                .render_for_picking()
+                .expect("pick");
+            for (x, expected) in [
+                (20, shift == 0),
+                (28 - shift, false),
+                (36 - shift, true),
+                (68 - shift, false),
+            ] {
+                assert_eq!(pixel_rgba(df.output(), usize::from(x), 40).3 > 0, expected);
+                assert_eq!(
+                    !df.hit_test((f64::from(x), 40.)).expect("dot").is_empty(),
+                    expected
+                );
+            }
+        }
     }
 
     #[test]
