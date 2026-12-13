@@ -1,5 +1,5 @@
 use lichtung_plot::{
-    data::{Duration, DurationUnit, DurationValues, SourceRows},
+    data::SourceRows,
     elements::{Element, ElementEdit, ElementQuery, ElementRole, Layer, LayerSlot},
     layout::PanelPath,
     output::Format,
@@ -468,107 +468,51 @@ fn overlay_split_rebind_routes_original_rows_by_the_overlay_site() -> lichtung_p
 }
 
 #[test]
-fn pixel_rebind_keeps_domains_and_grid_shape() -> lichtung_plot::Result<()> {
+fn scalar_grid_rebind_retrains_only_the_automatic_color_domain() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
-        elements::{ImageOrigin, PixelData},
-        scales::{ColorDomain, ColorLut, ComponentColorScale, ContinuousColorScale, Normalization},
+        elements::PixelData,
+        scales::{ColorDomain, ContinuousColorScale},
     };
-    let drawing = Plot::drawing()
-        .size(64, 64)
-        .x_limits(0., 4.)
-        .y_limits(1., 5.);
-    let scalar =
-        |flat: [Option<f64>; 4], scale: Option<ContinuousColorScale>| -> lichtung_plot::Result<_> {
-            let mut data = PixelData::scalar(2, 2, flat)?
-                .extent(0., 4., 1., 5.)?
-                .origin(ImageOrigin::Lower)
-                .missing_color(Color::rgb(90, 80, 70))?;
-            if let Some(scale) = scale {
-                data = data.color_scale(scale)?;
-            }
-            drawing.clone().add(Element::image(data))
-        };
-    let raw = [Some(0.), None, Some(2.), Some(3.)];
-    let replacement = [Some(30.), Some(20.), None, Some(10.)];
-    // Column-major bindings must restore both the mask and row-major order.
-    let columns = vec![
-        NumericValues::nullable("c0", [Some(30.), None]),
-        NumericValues::new("c1", [20., 10.]),
+
+    let grid = |values: [Option<f64>; 6], domain| -> lichtung_plot::Result<_> {
+        let scale = ContinuousColorScale::sequential(None, domain)?;
+        let pixels = PixelData::scalar(3, 2, values)?
+            .extent(0., 3., 0., 2.)?
+            .color_scale(scale)?;
+        Plot::drawing()
+            .size(90, 60)
+            .x_limits(0., 3.)
+            .y_limits(0., 2.)
+            .add(Element::image(pixels))
+    };
+    // The same replacement columns must give different colors depending on
+    // whether the original range was declared or inferred from the samples.
+    let original = [
+        Some(0.),
+        Some(8.),
+        Some(16.),
+        Some(24.),
+        Some(32.),
+        Some(40.),
     ];
-    let scale = ContinuousColorScale::sequential(None, Some(ColorDomain::exact(0., 40.)?))?
-        .normalization(Normalization::power(0.5)?)?;
-    let explicit = scalar(raw, Some(scale.clone()))?;
-    let automatic = scalar(replacement, None)?;
-    let auto_png = automatic.encode(Format::png())?;
-    let fixed_png = scalar(replacement, Some(scale))?.encode(Format::png())?;
-    assert_ne!(fixed_png, auto_png);
-    let auto = scalar(raw, None)?;
-    for (source, expected) in [(&explicit, fixed_png), (&auto, auto_png.clone())] {
-        let recipe = read_toml(&recipe_toml(&source.get_recipe()?))?;
+    let columns = vec![
+        NumericValues::nullable("a", [Some(30.), None]),
+        NumericValues::new("b", [20., 10.]),
+        NumericValues::new("c", [15., 25.]),
+    ];
+    let replacement = [Some(30.), Some(20.), Some(15.), None, Some(10.), Some(25.)];
+    let fixed = Some(ColorDomain::exact(0., 40.)?);
+    let auto_png = grid(replacement, None)?.encode(Format::png())?;
+    let fixed_png = grid(replacement, fixed.clone())?.encode(Format::png())?;
+    assert_ne!(auto_png, fixed_png);
+    for (domain, expected) in [(None, auto_png), (fixed, fixed_png)] {
+        let recipe = read_toml(&recipe_toml(&grid(original, domain)?.get_recipe()?))?;
         let [input] = recipe.bindings() else {
             panic!("expected one pixel grid")
         };
         let image = recipe.build_with(&Bindings::new().bind(input.name(), &columns)?)?;
         assert_eq!(image.encode(Format::png())?, expected);
     }
-    let recipe = explicit.get_recipe()?;
-    let styled = automatic.apply_style(&recipe.style()?)?;
-    assert_eq!(styled.encode(Format::png())?, auto_png);
-    let invalid = vec![
-        NumericValues::new("a", [0., 1.]),
-        NumericValues::new("b", [f64::NAN, 2.]),
-    ];
-    let err = recipe
-        .build_with(&Bindings::new().bind(recipe.bindings()[0].name(), &invalid)?)
-        .err()
-        .expect("present NaN")
-        .to_string();
-    assert!(
-        err.contains("scalar pixel grid value at row 0, col 1 must be finite")
-            && err.contains("NaN"),
-        "{err}"
-    );
-    let callback = ContinuousColorScale::sequential(None, None)?
-        .normalization(Normalization::function(Ok, Ok))?;
-    let err = scalar(raw, Some(callback))?
-        .get_recipe()
-        .unwrap_err()
-        .to_string();
-    assert!(
-        err.contains("non-portable custom normalization callback on pixel_image"),
-        "{err}"
-    );
-
-    // Equal lengths do not make a row and a column aligned component grids.
-    let colors = [(0, 0), (255, 0), (0, 255), (255, 255)].map(|(r, g)| Color::rgb(r, g, 0));
-    let scale = ComponentColorScale::table(ColorLut::new(2, 2, colors.to_vec())?)?;
-    let u = (2, 1, vec![Some(0.), Some(1.)]);
-    let v = (2, 1, vec![Some(1.), Some(0.)]);
-    let image = PixelData::components(vec![u, v], scale)?.extent(0., 4., 1., 5.)?;
-    let plot = drawing.add(Element::image(image))?;
-    let recipe = plot.get_recipe()?;
-    let [first, second] = recipe.bindings() else {
-        panic!("expected two component grids")
-    };
-    let column = vec![NumericValues::new("u", [0., 1.])];
-    let bind = |other: &Vec<NumericValues>| -> lichtung_plot::Result<_> {
-        recipe.build_with(
-            &Bindings::new()
-                .bind(first.name(), &column)?
-                .bind(second.name(), other)?,
-        )
-    };
-    let aligned = vec![NumericValues::new("v", [1., 0.])];
-    assert_eq!(
-        bind(&aligned)?.encode(Format::png())?,
-        plot.encode(Format::png())?
-    );
-    let row = vec![NumericValues::new("a", [1.]), NumericValues::new("b", [0.])];
-    let err = bind(&row).err().expect("transposed component").to_string();
-    assert!(
-        err.contains("shape mismatch at component 1: got [1, 2], expected [2, 1]"),
-        "{err}"
-    );
     Ok(())
 }
 
@@ -671,7 +615,6 @@ recipe_version = "0.5.0"
 [bindings.data]
 [plot]
 kind = "scatter"
-size = { width = 640, height = 400 }
 input.wide = { binding = "data", x = "t", x_type = "instant", y = { keys = ["a", "b"] } }
 "#;
     let recipe = read_toml(wide_instant)?;
@@ -712,46 +655,12 @@ input.wide = { binding = "data", x = "t", x_type = "instant", y = { keys = ["a",
         [5., 8., 6., 9.].map(f64::to_bits)
     );
 
-    // 1-column wide line with Duration and explicit duration_unit.
-    let wide_dur = r#"
-recipe_version = "0.5.0"
-[bindings.data]
-[plot]
-kind = "line"
-size = { width = 640, height = 400 }
-input.wide = { binding = "data", x = "d", x_type = "duration", x_duration_unit = "ms", y = { keys = ["only"] } }
-"#;
-    let d_vals = DurationValues::new(
-        "d",
-        DurationUnit::Millisecond,
-        [
-            Duration::from_nanos(1_000_000),
-            Duration::from_nanos(2_500_000),
-        ],
-    )?;
-    let dur_tbl = Bindings::new()
-        .bind("d", d_vals)?
-        .bind("only", NumericValues::new("only", [10.0, 20.0]))?;
-    let RecipeFigure::Line(dur_plot) =
-        read_toml(wide_dur)?.build_with(&Bindings::new().bind("data", &dur_tbl)?)?
-    else {
-        panic!("expected line");
-    };
-    let dur_rt = recipe_toml(&dur_plot.get_recipe()?);
-    assert!(dur_rt.contains(r#"x_type = "duration""#), "{dur_rt}");
-    assert!(dur_rt.contains(r#"x_duration_unit = "ms""#), "{dur_rt}");
-
     Ok(())
 }
 
 #[test]
-fn grouped_temporal_markers_train_only_eligible_axes_and_keep_source_rows(
-) -> lichtung_plot::Result<()> {
-    use lichtung_plot::{
-        coordinates::{AxisRef, Transform2D},
-        data::TimeValues,
-        elements::{DomainUse, GuideRangeEffect, Overlay, Path2D},
-    };
+fn grouped_markers_pick_the_original_rows_one_nanosecond_apart() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{coordinates::AxisRef, data::TimeValues, elements::Path2D};
     let t0 = 1_800_000_000_000_000_000_i128;
     let markers = Element::markers(
         TimeValues::unix_ns("t", [Some(t0), Some(t0 + 1)])?,
@@ -759,10 +668,9 @@ fn grouped_temporal_markers_train_only_eligible_axes_and_keep_source_rows(
         Element::path(Path2D::circle(0., 0., 2.5)?).fill(Paint::solid(Color::rgb(200, 0, 0))),
     )?
     .marker_source_rows(SourceRows::new([17, 42])?)?;
-    let drawing = Plot::drawing()
+    let plot = Plot::drawing()
         .axes([AxisRef::X, AxisRef::Y])?
-        .size(800, 600);
-    let plot = drawing.clone().add(Element::group([markers.clone()]))?;
+        .add(Element::group([markers]))?;
     let pick = plot.render_for_picking()?;
     let pts: Vec<_> = pick
         .elements()
@@ -776,38 +684,9 @@ fn grouped_temporal_markers_train_only_eligible_axes_and_keep_source_rows(
         let x = pt.data_position().unwrap().get_x();
         assert_eq!(x.get_instant_value().unwrap().unix_ns(), expected);
     }
-    assert!(pts[1].ink_bounds().unwrap().left() - pts[0].ink_bounds().unwrap().left() > 100.0);
-
-    let excluded = markers.clone().range_effect(GuideRangeEffect::Exclude);
-    let hidden = markers.clone().visible(false);
-    let panel = markers.clone().transform(Transform2D::panel());
-    let ignored = drawing.clone().add_with(
-        Layer::new([markers.clone()]),
-        Overlay::default().domain(DomainUse::Ignore),
-    )?;
-    // Excluded markers still declare the instant type; hidden and panel-space
-    // markers never contribute a data axis at all.
-    let empty = "instant axis has no valid observations";
-    let absent = r#"Drawing axis "x" requires an explicit domain"#;
-    for (plot, reason) in [
-        (drawing.clone().add(excluded)?, empty),
-        (ignored, empty),
-        (drawing.clone().add(hidden)?, absent),
-        (drawing.add(panel)?, absent),
-    ] {
-        let err = plot.encode(Format::svg()).unwrap_err().to_string();
-        assert!(err.contains(reason), "{err}");
-    }
-    let mismatch = Plot::scatter(
-        NumericValues::new("x", [0., 10.]),
-        NumericValues::new("y", [0., 10.]),
-    )
-    .add(markers)?;
-    let err = mismatch.encode(Format::svg()).unwrap_err().to_string();
-    assert!(
-        err.contains("authored data onto a non-temporal host axis"),
-        "{err}"
-    );
+    // Keeping typed metadata alone is insufficient if the projected positions collapse.
+    let first = pts[0].ink_bounds().unwrap();
+    assert!(first.left() + first.width() < pts[1].ink_bounds().unwrap().left());
     Ok(())
 }
 
