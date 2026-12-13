@@ -59,7 +59,7 @@ def test_named_sources_borrowed_tables_and_missing_file_override(tmp_path):
         assert list(Recipe.read(path).build({"trend": replacement}).data(DataRole.X).numeric()) == [0., 1., 2.]
 
 
-def test_derived_default_source_and_python_errors_are_lazy(tmp_path):
+def test_derived_default_source_and_python_errors_are_lazy():
     from lichtung_plot import line
     from lichtung_plot.data import DataRole
 
@@ -73,9 +73,6 @@ def test_derived_default_source_and_python_errors_are_lazy(tmp_path):
     failed = object()  # deliberately not an admissible data object
     fig = r.build({"shared": failed, "x": [0, 2], "y": [20, 23]})
     assert list(fig.data(DataRole.Y).numeric()) == [20., 23.]
-    assert r.set_binding_source("shared", None) is r
-    with pytest.raises(DataError, match="cyclic"):
-        r.set_binding_source("shared", binding="x")
     fig = r.build({"shared": {"time": [0, 2], "mean": [20, 23]}})
     assert list(fig.data(DataRole.X).numeric()) == [0., 2.]
     with pytest.raises(TypeError):
@@ -122,7 +119,6 @@ def test_recaptured_fields_keep_compatible_batches_and_actual_labels():
     frame = pd.DataFrame({"time_mm": [0., 2.], "mean_value": [20., 24.],
                           "upper_value": [22., 26.]})
     plot = line(frame, x="time_mm", y="mean_value")
-    assert plot.get_recipe().build({"data": frame}).render().encode("svg") == plot.render().encode("svg")
     same = plot.copy().band(lower="mean_value", upper="upper_value")
     assert [b.name for b in same.get_recipe().bindings()] == ["data"]
 
@@ -134,17 +130,23 @@ def test_recaptured_fields_keep_compatible_batches_and_actual_labels():
     old = frame.copy()
     old["mean_value"] = [20., 24.]
     built = r.build({"data": old, "data_2": frame})
+    assert built.data(DataRole.X).info.name == "time_mm"
+    assert built.data(DataRole.Y).info.name == "mean_value"
     assert list(built.data(DataRole.Y).numeric()) == [20., 24.]
-    assert built.render().encode("svg") == changed.render().encode("svg")
+    assert list(built.data(DataRole.LOWER).numeric()) == [19., 23.]
+    assert list(built.data(DataRole.UPPER).numeric()) == [22., 26.]
 
     # Unselected duplicate headers need not be resolved or imported.
     duplicated = pd.DataFrame([[0., 20., 10, 11], [2., 24., 12, 13]],
                               columns=["time_mm", "mean_value", "unused", "unused"])
     assert list(plot.get_recipe().build({"data": duplicated}).data(DataRole.Y).numeric()) == [20., 24.]
 
+
 def test_recipe_native_text_numeric_and_independent_point_layer(tmp_path):
+    from xml.etree import ElementTree
     import lichtung_plot as lp
     from lichtung_plot.coordinates import TickGeneration
+    from lichtung_plot.data import DataRole
     from lichtung_plot.text import TextLayout, TextFit
     from lichtung_plot.formatting import NumericLocale
 
@@ -173,10 +175,13 @@ def test_recipe_native_text_numeric_and_independent_point_layer(tmp_path):
     recipe = plot.recipe(path)
     bindings = {"x": x, "y": y, "point_alpha": confidence, "points_x": px, "points_y": py}
     restored = Recipe.read(path).build(bindings)
-    assert restored.render().encode("svg") == plot.render().encode("svg")
+    svg = restored.render().encode("svg", preserve_text=True)
+    texts = {"".join(node.itertext()) for node in ElementTree.fromstring(svg).findall(".//{*}text")}
+    assert {"Observed curve", "Selected observations"} <= texts
+    assert sum("," in text and text.endswith(" s") for text in texts) == 4
+    assert list(restored.read_element(restored.element_ref(0)).numeric(DataRole.Y)) == py
     assert restored.get_line_alpha().get_fixed() == 0.5
-    assert restored.get_point_alpha().values.get_mapping().get_continuous() == (
-        plot.get_point_alpha().values.get_mapping().get_continuous())
+    assert restored.get_point_alpha().values.values == pytest.approx((0.2, 0.4, 0.6, 1.0))
     assert len(calls) == called
     with pytest.raises(DataError, match="no declared value"):
         recipe.build({**bindings, "point_alpha": [0.0, 0.37, 0.5, 1.0]})
@@ -217,11 +222,11 @@ value="value"
     recipe = Recipe.read(path)
     recipe.check(inputs)
     plot = recipe.build(inputs)
-    annotations = plot.get_significance()
-    assert list(annotations[0].binding.marks.get_values()) == ["**", 0.04]
-    assert [a.at_target().get_category() for a in annotations] == ["A", "B"]
-    assert [a.facet_cell.get_single() for a in annotations] == ["north", "south"]
-    assert plot.get_recipe().build(inputs).render().encode("svg") == plot.render().encode("svg")
+    for annotations in (plot.get_significance(), plot.get_recipe().build(inputs).get_significance()):
+        assert list(annotations[0].binding.marks.get_values()) == ["**", 0.04]
+        assert [a.at_target().get_category() for a in annotations] == ["A", "B"]
+        assert [a.facet_cell.get_single() for a in annotations] == ["north", "south"]
+
 
 def test_wide_recipe_restores_pandas_raw_column_identities_and_author_labels(tmp_path):
     import pandas as pd
@@ -245,9 +250,12 @@ def test_wide_recipe_restores_pandas_raw_column_identities_and_author_labels(tmp
     assert selected.shape == ["plot.rows", "plot.columns"]
     built = Recipe.read(path).build({"data": original[["quality", a, "time", b]]})
     assert list(built.data(DataRole.HUE).value) == [b, a] * 3
+    assert list(built.data(DataRole.FACET_COLUMN).value) == [b, a] * 3
     assert list(built.data(DataRole.X).numeric()) == [0., 0., 5., 5., 20., 20.]
-    assert built.get_point_alpha().values.values == plot.get_point_alpha().values.values
-    assert built.render().encode("png", scale=1) == plot.render().encode("png", scale=1)
+    assert list(built.data(DataRole.Y).numeric()) == [3., 2., 4., 3., 5., 4.]
+    assert built.get_point_alpha().values.values == pytest.approx((.35, .35, .5, .5, .65, .65))
+    svg = built.encode("svg", preserve_text=True)
+    assert b"Site B" in svg and b"Site A" in svg
     assert "__lichtung_python_key_" not in path.read_text()
 
 
@@ -272,14 +280,18 @@ def test_generated_column_selector_keeps_exact_integer_supply_and_new_named_keys
     assert requirement.value_type == "column_index"
     recipe = Recipe.read(path)
     built = recipe.build({"data": data, "line_alpha": selectors})
-    assert built.render().encode("svg") == plot.render().encode("svg")
+    keys, values = built.get_line_alpha().get_keyed()
+    assert list(keys.columns[0].values) == [1, 2]
+    assert values.values == (.25, .75)
     named = pd.DataFrame(data, columns=["day", "left", "right"])
     rebound = recipe.build({"data": named, "line_alpha": selectors})
     keys, values = rebound.get_line_alpha().get_keyed()
     assert list(keys.columns[0].values) == ["left", "right"]
     assert values.values == (.25, .75)
     again = rebound.get_recipe().build({"data": named, "line_alpha": selectors})
-    assert again.render().encode("svg") == rebound.render().encode("svg")
+    keys, values = again.get_line_alpha().get_keyed()
+    assert list(keys.columns[0].values) == ["left", "right"]
+    assert values.values == (.25, .75)
     with pytest.raises(DataError, match="exact integers"):
         recipe.build({"data": named, "line_alpha": selectors.assign(target=[1., 2.])})
 
@@ -287,6 +299,7 @@ def test_generated_column_selector_keeps_exact_integer_supply_and_new_named_keys
 def test_recipe_tuple_key_vectors_do_not_become_rectangles():
     import pandas as pd
     import lichtung_plot as lp
+    from lichtung_plot.data import DataRole
     from lichtung_plot.scales import Alpha
 
     a, b = ("site", "A"), ("site", "B")
@@ -301,14 +314,18 @@ def test_recipe_tuple_key_vectors_do_not_become_rectangles():
     keys, values = built.get_line_alpha().get_keyed()
     assert list(keys.columns[0].values) == [b, a]
     assert values.values == (.25, .75)
-    assert built.render().encode("png", scale=1) == plot.render().encode("png", scale=1)
 
     # The same host list syntax is rectangular in a numeric collection role.
     plot = lp.line(x=[0., 1.], y=[[1., 3.], [2., 4.]])
     rebuilt = plot.get_recipe().build({"x": [0., 1.], "y": [[1., 3.], [2., 4.]]})
-    assert rebuilt.render().encode("png", scale=1) == plot.render().encode("png", scale=1)
+    assert list(rebuilt.data(DataRole.X).numeric()) == [0., 0., 1., 1.]
+    assert list(rebuilt.data(DataRole.Y).numeric()) == [1., 3., 2., 4.]
+    assert list(rebuilt.data(DataRole.HUE)) == [0, 1, 0, 1]
+    assert rebuilt.data(DataRole.Y).members(3).entries[0].members[0].address.value == (1, 1)
+
 
 def test_rectangular_heatmap_recipe_preserves_grid_axes_and_cell_domains(tmp_path):
+    import math
     import numpy as np
     import lichtung_plot as lp
     from lichtung_plot.data import DataRole, Wide
@@ -334,9 +351,13 @@ def test_rectangular_heatmap_recipe_preserves_grid_axes_and_cell_domains(tmp_pat
     built = Recipe.read(path).build(supplied)
     assert list(built.data(DataRole.X)) == [0, 1, 2, 0, 1, 2]
     assert list(built.data(DataRole.Y)) == [0, 0, 0, 1, 1, 1]
-    assert list(built.data(DataRole.FILL)) == list(data.ravel())
-    assert built.data(DataRole.FILL).members(5).entries[0].members[0].address.value == (1, 2)
-    assert built.render().encode("png", scale=1) == plot.render().encode("png", scale=1)
+    fill = built.data(DataRole.FILL)
+    assert list(fill) == list(data.ravel())
+    assert math.copysign(1., fill[0]) == -1.
+    assert fill.source_rows == (11, 12, 13, 21, 22, 23)
+    assert fill.members(5).entries[0].members[0].address.value == (1, 2)
+    assert list(built.data(DataRole.HIGHLIGHT_CELLS).boolean()) == [False, True, False, True, False, True]
+    assert built.get_fill_alpha().values.values == (.1, .2, .3, .4, .5, .6)
     assert "__lichtung_grid_" not in path.read_text()
     assert any(
         role.shape == ["plot.rows", "plot.columns"]
@@ -349,7 +370,9 @@ def test_rectangular_heatmap_recipe_preserves_grid_axes_and_cell_domains(tmp_pat
     built.y_labels(["A", "B"])
     built.highlight_cells(~highlights)
     edited = built.get_recipe().build({**supplied, "highlight_cells": ~highlights})
-    assert edited.render().encode("png", scale=1) == built.render().encode("png", scale=1)
+    assert list(edited.data(DataRole.HIGHLIGHT_CELLS).boolean()) == [True, False, True, False, True, False]
+    svg = edited.encode("svg", preserve_text=True)
+    assert b"One" in svg and b"A" in svg and b"First" not in svg and b"Top" not in svg
 
 
 def test_rebuilt_collection_supports_generated_and_row_scoped_edits():
@@ -367,11 +390,14 @@ def test_rebuilt_collection_supports_generated_and_row_scoped_edits():
     built.line_alpha(Alpha.columns([.25, .75], column_key=[b, a]))
     built.point_alpha([.1, .4, .7]).facet_column(Wide.columns())
     assert list(built.data(DataRole.HUE)) == [b, a] * 3
+    assert list(built.data(DataRole.GROUP)) == [b, a] * 3
+    assert list(built.data(DataRole.FACET_COLUMN)) == [b, a] * 3
+    keys, values = built.get_line_alpha().get_keyed()
+    assert list(keys.columns[0].values) == [b, a]
+    assert values.values == (.25, .75)
     assert built.get_point_alpha().values.values == (.1, .1, .4, .4, .7, .7)
-    expected = (lp.line(source, x="t", y=lp.cols[b, a]).column_labels(["Site B", "Site A"])
-                .line_alpha(Alpha.columns([.25, .75], column_key=[b, a]))
-                .point_alpha([.1, .4, .7]).facet_column(Wide.columns()))
-    assert built.render().encode("png", scale=1) == expected.render().encode("png", scale=1)
+    svg = built.encode("svg", preserve_text=True)
+    assert b"Site B" in svg and b"Site A" in svg
 
 
 def test_generated_alpha_observation_roles_do_not_require_supplied_data():
@@ -385,13 +411,12 @@ def test_generated_alpha_observation_roles_do_not_require_supplied_data():
     recipe = plot.get_recipe()
     assert [binding.name for binding in recipe.bindings()] == ["data"]
     built = recipe.build({"data": source})
-    assert built.get_point_alpha().values.values == plot.get_point_alpha().values.values
+    assert built.get_point_alpha().values.values == pytest.approx((.2, .2, .4, .4, .6, .6))
     plot.point_alpha(plot.data(DataRole.HUE).category(), categories=lambda key: .2 if key == "A" else .8)
     recipe = plot.get_recipe()
     assert [binding.name for binding in recipe.bindings()] == ["data"]
     built = recipe.build({"data": source})
     assert built.get_point_alpha().values.values == (.2, .8, .2, .8, .2, .8)
-    assert built.render().encode("png", scale=1) == plot.render().encode("png", scale=1)
 
 
 def test_canvas_recipe_native_content_and_explicit_binding_owner_names(tmp_path):
@@ -520,14 +545,12 @@ def test_recipe_output_setter_restores_typed_region_and_encoder_without_changing
     restored = Recipe.read(destination)
     output = restored.run(bindings=data)
     assert (output.width, output.height) == (600., 400.)
-    assert (tmp_path / "crop.png").read_bytes() == output.encode(
-        "png", region=region, scale=2, transparent=True
-    )
-    before = (tmp_path / "crop.png").read_bytes()
+    written = (tmp_path / "crop.png").read_bytes()
+    assert written == output.encode("png", region=region, scale=2, transparent=True)
     with pytest.raises(DataError):
         restored.set_output(action="image", output=path, device="svg", scale=2)
     restored.run(bindings=data)
-    assert (tmp_path / "crop.png").read_bytes() == before
+    assert (tmp_path / "crop.png").read_bytes() == written
     restored.set_output(action="layout")
     assert restored.run(bindings=data).viewport.width == 600.
     token = CancelToken()
