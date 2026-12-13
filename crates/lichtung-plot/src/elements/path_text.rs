@@ -164,10 +164,11 @@ impl PathText {
     ///
     /// For native ink, reference a path, polyline, segment, arc or curve
     /// with a solid-color stroke. Keep original caps, joins and miter
-    /// limit, with flat ends at cuts. Dashed strokes with round or square
-    /// caps or translucent paint require straight drawing commands after
-    /// projection. These include closed polylines and projected chord
-    /// meshes. Each move restarts the original dash phase. For batches and
+    /// limit, with flat ends at cuts. Translucent dashes apply stroke
+    /// alpha once across all contours. With round or square dash caps,
+    /// a partially cut contour must use only straight drawing commands
+    /// after projection. Other contours may retain curves or be fully
+    /// covered. Each move restarts the original dash phase. For batches and
     /// bound templates, select the original record as for ordinary labels.
     /// Labels selecting the same record share gaps, including selections
     /// by row ID and by slot. Fills and original arrows stay intact.
@@ -200,7 +201,7 @@ impl PathText {
     /// curve parameters. Nonzero offsets require smooth joins and a
     /// regular offset throughout the selected run.
     ///
-    /// Opaque butt dashes on curves or closed contours use the original path
+    /// Butt dashes on Béziers and expanded arcs use the original path
     /// and CSS dash stations. Devices may locate those stations
     /// differently along a curve. Rendering fails if the dash plan exceeds
     /// native capacity or cannot preserve the original phase. Outlined

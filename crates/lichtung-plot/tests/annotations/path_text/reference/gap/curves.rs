@@ -2,7 +2,7 @@ use super::{distance, stroke};
 use kurbo::{ParamCurve, ParamCurveArclen, PathEl, Point};
 use lichtung_plot::{
     coordinates::{Affine2D, Transform2D},
-    elements::{AngleUnit, ArcEnd, ElementQuery, LayerOrder, Overlay, Path2D},
+    elements::{AngleUnit, ArcEnd, ElementEdit, ElementQuery, LayerOrder, Overlay, Path2D},
     output::{Format, PngSizing},
     style::{ArrowEnds, ArrowHead, ArrowStyle, LineCap, LinePattern, Stroke},
     text::PathAlign,
@@ -243,29 +243,80 @@ fn dash_reservations_are_local_to_the_cut_contour() -> Result<()> {
         .move_to(20., 90.)?
         .quad_to(80., 20., 140., 90.)?
         .move_to(20., 120.)?
-        .line_to(280., 120.)?;
+        .line_to(280., 120.)?
+        .move_to(44., 18.)?
+        .line_to(44., 165.)?;
     let plot = Plot::drawing().size(320, 180).add_named(
         Element::path(path)
             .transform(Transform2D::figure_px())
+            .opacity(0.5)?
+            .fill_paint(Color::rgb(10, 200, 10))
+            .arrow(ArrowStyle::new(
+                ArrowHead::Filled,
+                ArrowEnds::Both,
+                12.,
+                10.,
+            )?)
             .stroke(
-                Stroke::new(Color::rgb(0, 0, 0), 2.)?.pattern(LinePattern::dashes([10., 10.], 3.)?),
+                Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 6.)?
+                    .pattern(LinePattern::dashes([10., 10.], 3.)?),
             ),
         "road",
     )?;
-    let label = Element::pathtext(plot.element_ref("road")?, " ")
+    let road = plot.element_ref("road")?;
+    let label = Element::pathtext(&road, " ")
         .align(PathAlign::Center)
         .gap(10.)?;
     let quad = plot.clone().add(label.clone())?.render_for_picking()?;
     assert!(!quad.hit_test((144., 120.))?.is_empty());
-    let on_quad = (74., 55.35); // t = 0.45, within the [57,67] dash.
+    let on_quad = (74., 54.); // t = 0.45, inside the [57,67] dash but outside the fill.
     assert!(quad.hit_test(on_quad)?.is_empty());
-    let frame = plot.add(label.part(1))?.render_for_picking()?;
-    assert!(matches!(
-        stroke(frame.output())?.elements()[1],
-        PathEl::QuadTo(..)
-    ));
-    assert!(!frame.hit_test(on_quad)?.is_empty());
-    assert!(frame.hit_test((144., 120.))?.is_empty());
-    assert!(!frame.hit_test((180., 120.))?.is_empty());
+    let original = plot.render()?;
+    let both = plot
+        .clone()
+        .add(label.clone().visible_only(true))?
+        .add(label.clone().part(1))?
+        .render_for_picking()?;
+    assert!(both.hit_test(on_quad)?.is_empty());
+    assert!(both.hit_test((144., 120.))?.is_empty());
+    assert!(!both.hit_test((44., 120.))?.is_empty());
+    let out = both.output();
+    let replay = Plot::drawing()
+        .size(320, 180)
+        .add(out.drawn_element(&road)?)?
+        .render()?;
+    let before = super::dash::png(&original, 640)?;
+    let after = super::dash::png(out, 640)?;
+    assert_eq!(after.data(), super::dash::png(&replay, 640)?.data());
+    // Stroke alpha applies once at the crossing, independently of
+    // the fill and arrows. Element opacity encloses all three.
+    assert_eq!(after.pixel(88, 240), after.pixel(128, 240));
+    for (x, y) in [(44, 120), (64, 120), (80, 80), (44, 161)] {
+        assert_eq!(
+            after.pixel(2 * x, 2 * y),
+            before.pixel(2 * x, 2 * y),
+            "{x},{y}"
+        );
+    }
+    // A projecting cap is expressible when only the straight
+    // sibling is cut. The original curve remains a native stroke.
+    let leaf = plot.element_ref(ElementQuery::children(&road))?;
+    let plot = plot.add(label.part(1))?;
+    let round = plot
+        .clone()
+        .edit_elements([leaf], [ElementEdit::line_cap(LineCap::Round)])?;
+    for case in [plot, round] {
+        let frame = case.render_for_picking()?;
+        assert!(matches!(
+            stroke(frame.output())?.elements()[1],
+            PathEl::QuadTo(..)
+        ));
+        assert!(!frame.hit_test(on_quad)?.is_empty());
+        assert!(frame.hit_test((144., 120.))?.is_empty());
+        assert!(!frame.hit_test((180., 120.))?.is_empty());
+        let png = super::dash::png(frame.output(), 640)?;
+        assert_eq!(png.pixel(88, 240), before.pixel(88, 240));
+        assert_eq!(png.pixel(148, 108), before.pixel(148, 108));
+    }
     Ok(())
 }

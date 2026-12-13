@@ -28,7 +28,8 @@ fn removing_ninety_cycles_keeps_device_phase_on_the_original_contour() -> Result
         Element::path(path.line_to(1100., 10.)?)
             .transform(Transform2D::figure_px())
             .stroke(
-                Stroke::new(Color::rgb(0, 0, 0), 4.)?.pattern(LinePattern::dashes([10., 10.], 3.)?),
+                Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 4.)?
+                    .pattern(LinePattern::dashes([10., 10.], 3.)?),
             ),
         "road",
     )?;

@@ -3,7 +3,7 @@ use super::{
     append_arrowheads, apply_stroke_fields, authored_row_meta, axis_coord,
     frame_with_secondary_temporal, project_native_path, resolve_style_stroke, ArrowEnds, ArrowTips,
     AuthoredLayer, AuthoredLayerScaleContext, Element, ElementKind, FrameContext, NativeInk,
-    Path2D, PreparedShape, ResolvedTheme, Transform2D,
+    Path2D, PreparedShape, PreparedShapes, ResolvedTheme, Transform2D,
 };
 use crate::data::InstanceId;
 use crate::elements::{model::LocalEditRecord, ops::record, ArcEnd, ElementRef, LineSpace};
@@ -305,7 +305,7 @@ pub(super) fn prepare(
     frame: &FrameContext<'_>,
     theme: &ResolvedTheme,
     mut recorder: Option<&mut crate::elements::drawn_store::MemberSpanRecorder>,
-    shapes: &mut Vec<PreparedShape>,
+    shapes: &mut PreparedShapes,
 ) -> Result<()> {
     let default = Stroke::new(Color::rgb(20, 40, 60), 1.5)?;
     let base_frame = frame_with_secondary_temporal(frame, tf);
@@ -386,7 +386,7 @@ pub(super) fn prepare(
                 )
                 .map_err(|e| e.with_prefix(&format!("native {} row_slot({slot})", name(el))))?;
         } else {
-            shapes.push(PreparedShape {
+            shapes.paths.push(PreparedShape {
                 path_css: path_css.into_owned(),
                 base_fill,
                 base_stroke: stroke.clone(),
@@ -395,7 +395,13 @@ pub(super) fn prepare(
             });
         }
         if let Some(arrow) = arrow {
-            append_arrowheads(arrow, tips, stroke.as_ref(), member.as_ref(), shapes)?;
+            append_arrowheads(
+                arrow,
+                tips,
+                stroke.as_ref(),
+                member.as_ref(),
+                &mut shapes.paths,
+            )?;
         }
     }
     Ok(())

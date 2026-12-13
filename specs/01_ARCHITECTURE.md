@@ -251,10 +251,14 @@ primary scientific layer while enabling direct authored layers and editing.
   travel there, on the same effective stroke and painted vertices as
   the uncut operation. Projecting ends require per-span caps;
   the native butt-dash masking sequence cannot represent them.
-  Share the polyline dash walk and outline builder with native strokes
+  Share the polyline dash walk and outline builder with native polylines
   that need projecting caps or translucent paint. Pass cuts as occurrences
   and fractions on the original paint commands. Restart the clock at each
   move, but account for capacity and composite at the operation level.
+  Native curved butt dashes keep the original device operand even for
+  translucent paint. When one stroke requires several operands, capture
+  the isolated stroke group as a single member span, inside the existing
+  clip and compositing scopes and separate from fill and arrowheads.
   For solid native strokes track original ends by traversal, including
   contours with no label ordinal. Use the shared stroke outline geometry
   when the retained operation needs different caps.

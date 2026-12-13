@@ -280,9 +280,11 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
         (Element::path(path.close()).no_stroke(), "gap"),
         (line(90.)?.path_effects([PathEffect::Normal]), "gap"),
         (
-            curve
-                .clone()
-                .stroke(Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 2.)?.pattern(LinePattern::Dashed)),
+            curve.clone().stroke(
+                Stroke::new(Color::rgba(0, 0, 0, 0.5)?, 2.)?
+                    .cap(LineCap::Square)
+                    .pattern(LinePattern::Dashed),
+            ),
             "device dash phase",
         ),
         (

@@ -862,8 +862,8 @@ the old seam nor a source subdivision resets the pattern. When emitting
 separate open dashed polyline spans, use the original CSS dash offset
 plus each span's start station `s` from that origin modulo the cycle.
 
-For native dashes with projecting caps or translucent paint, expand all
-surviving contours of the stroke together, including untouched siblings,
+For native polylines with projecting dash caps or translucent paint,
+expand all surviving contours together, including untouched siblings,
 into one nonzero fill. Start each clock at its own original move. Count
 dash pairs across those contours before expansion, rounding the aggregate
 up once. Zero-travel contours consume no dashes and paint no dots.
@@ -875,9 +875,23 @@ remain independent.
 Require lines on the actual vector operand for this expansion. Locate
 cuts on a projected chord mesh by original trace and knot parameter,
 then walk the rounded vertices, including the off-panel prefix and
-closing edge. Never run this clock on label arc length. Reject retained
-quadratic or cubic commands, including expanded arcs, since device
-flattening can change the phase at each output scale.
+closing edge. Never run this clock on label arc length. For round or
+square dash caps reject a partially reserved contour containing quadratic
+or cubic commands, including expanded arcs. The native sequence applies
+the same cap at every dash end, and geometric splitting changes device
+flattening. Drop fully covered contours and keep unselected curved
+siblings as native strokes at their original phase.
+
+For a translucent butt-dashed stroke containing actual curves, keep each
+move's complete operand and apply the one-pass sequence below to each
+partially reserved run. Untouched runs retain their original dash pattern.
+If only one operand survives, use its original stroke alpha directly.
+When multiple operands represent one translucent stroke (including a
+native curve alongside an outlined polyline), paint them in the original
+opaque RGB inside one isolated normal group with the stroke alpha.
+Do not include fill, arrowheads or another member in this group. Preserve
+outer opacity, blend and clipping independently. Record both group
+boundaries with the same pick and extraction owner as its paths.
 
 For a cut opaque butt-dashed run that is closed, contains curves or has panel
 reservations, keep its original `MoveTo`, Béziers, arc expansion,

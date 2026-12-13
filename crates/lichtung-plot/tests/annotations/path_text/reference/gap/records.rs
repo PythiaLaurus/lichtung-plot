@@ -4,6 +4,7 @@ use lichtung_plot::{
     coordinates::{Affine2D, Transform2D},
     data::SourceRows,
     elements::{AngleUnit, ElementEdit, ElementQuery, Layer, LayerOrder, Overlay},
+    scales::AlphaEncoding,
     style::{ArrowEnds, ArrowHead, ArrowStyle, LinePattern, Paint},
     text::PathAlign,
     Color, Element, NumericValues, Plot, Result,
@@ -106,6 +107,7 @@ fn a_bound_arc_keeps_fill_tips_and_edited_dash_phase_on_its_record() -> Result<(
         [leaf.row_id(11)],
         [
             ElementEdit::fill(Paint::Solid(Color::rgb(60, 160, 120))),
+            ElementEdit::line_alpha(Some(AlphaEncoding::fixed(0.5)?)),
             ElementEdit::line_width(6.)?,
             ElementEdit::line_pattern(Some(LinePattern::dashes([15., 5.], 3.)?)),
             ElementEdit::arrow(ArrowStyle::new(
@@ -137,6 +139,21 @@ fn a_bound_arc_keeps_fill_tips_and_edited_dash_phase_on_its_record() -> Result<(
     assert_eq!(filled(&original)?, filled(&replay)?);
     let (operand, seq, phase) = dash::pattern(&replay)?;
     assert_eq!(operand, dash::pattern(&original)?.0);
+    // A single retained arc keeps its own alpha; extraction must not
+    // leave an opaque stroke or apply the member alpha twice.
+    let svg = replay.encode(lichtung_plot::output::Format::svg())?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    let pen = doc
+        .descendants()
+        .find(|n| n.has_attribute("stroke-dasharray"))
+        .unwrap();
+    let alpha = pen
+        .attribute("stroke-opacity")
+        .into_iter()
+        .chain(pen.ancestors().filter_map(|n| n.attribute("opacity")))
+        .map(|s| s.parse::<f64>().unwrap())
+        .product::<f64>();
+    assert!((alpha - 0.5).abs() < 1e-6);
     let mut cursor = -phase;
     let mut on = Vec::new();
     for pair in seq.chunks_exact(2) {

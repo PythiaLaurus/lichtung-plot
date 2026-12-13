@@ -205,7 +205,7 @@ impl<'a> Pen<'a> {
 }
 
 pub(crate) fn curved() -> Error {
-    Error::Render("native pathtext gap cannot preserve device dash phase on curved operands with projecting caps or translucent paint".into())
+    Error::Render("native pathtext gap cannot preserve device dash phase and flat cuts on a curved operand with round or square caps".into())
 }
 
 fn precision() -> Error {

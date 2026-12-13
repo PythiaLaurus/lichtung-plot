@@ -3234,6 +3234,34 @@ struct PreparedShape {
     member: Option<crate::elements::drawn_store::ScatterPointMeta>,
 }
 
+// A single stroke can need different dash sequences on different moves.
+// Preserve the corresponding composite and member span as one unit.
+#[derive(Default)]
+struct PreparedShapes {
+    paths: Vec<PreparedShape>,
+    isolated: Vec<(std::ops::Range<usize>, f64)>,
+}
+
+impl PreparedShapes {
+    fn isolate_stroke(&mut self, start: usize, color: Color) {
+        let range = start..self.paths.len();
+        if range.len() < 2 || color.get_alpha() >= 1. {
+            return;
+        }
+        for path in &mut self.paths[range.clone()] {
+            // Each fragment is either a native stroke or its expanded
+            // outline. The carrier fill and arrows are outside the range.
+            let paint = match (&mut path.base_stroke, &mut path.base_fill) {
+                (Some(stroke), None) => &mut stroke.paint,
+                (None, Some(fill)) => fill,
+                _ => unreachable!("stroke fragments only"),
+            };
+            *paint = CanonicalSvgPaint::Solid(color.with_alpha(1.));
+        }
+        self.isolated.push((range, color.get_alpha()));
+    }
+}
+
 fn authored_row_meta(
     layer: Option<&AuthoredLayer>,
     row_slot: usize,
@@ -3299,7 +3327,7 @@ fn emit_element(
     let default_stroke_color = Color::rgb(20, 40, 60);
     let row_allowed = |i: usize| row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false));
 
-    let mut shapes: Vec<PreparedShape> = Vec::new();
+    let mut shapes = PreparedShapes::default();
     match &el.kind {
         ElementKind::Point { x, y } => {
             let coords = resolve_xy_pairs(x.as_deref(), y.as_deref(), layer, frame);
@@ -3457,7 +3485,7 @@ fn emit_element(
                         }
                     }
                 }
-                shapes.push(PreparedShape {
+                shapes.paths.push(PreparedShape {
                     path_css: marker_path,
                     base_fill,
                     base_stroke: row_stroke,
@@ -3576,7 +3604,7 @@ fn emit_element(
                             .map_err(|e| e.with_prefix("native polyline"))?,
                     };
                     if !mapped.is_empty() {
-                        shapes.push(PreparedShape {
+                        shapes.paths.push(PreparedShape {
                             path_css: mapped,
                             base_fill: None,
                             base_stroke: group_stroke,
@@ -3641,7 +3669,7 @@ fn emit_element(
                         &mut shapes,
                     )?;
                 } else {
-                    shapes.push(PreparedShape {
+                    shapes.paths.push(PreparedShape {
                         path_css: mapped.into_owned(),
                         base_fill,
                         base_stroke: base_stroke.clone(),
@@ -3650,7 +3678,7 @@ fn emit_element(
                     });
                 }
                 if let Some((style, tips)) = arrow {
-                    append_arrowheads(style, tips, base_stroke.as_ref(), None, &mut shapes)?;
+                    append_arrowheads(style, tips, base_stroke.as_ref(), None, &mut shapes.paths)?;
                 }
             }
         }
@@ -3668,7 +3696,7 @@ fn emit_element(
                 StyleOverride::Inherited => Some(CanonicalSvgPaint::Solid(default_fill_color)),
             };
             let base_stroke = resolve_style_stroke(&el.stroke, None, &eff_tf, frame, theme)?;
-            shapes.push(PreparedShape {
+            shapes.paths.push(PreparedShape {
                 path_css: mapped,
                 base_fill,
                 base_stroke,
@@ -3687,7 +3715,7 @@ fn emit_element(
                     StyleOverride::Inherited => Some(CanonicalSvgPaint::Solid(default_fill_color)),
                 };
                 let base_stroke = resolve_style_stroke(&el.stroke, None, &eff_tf, frame, theme)?;
-                shapes.push(PreparedShape {
+                shapes.paths.push(PreparedShape {
                     path_css: mapped,
                     base_fill,
                     base_stroke,
@@ -3730,7 +3758,7 @@ fn emit_element(
                     let group_meta = first_valid
                         .and_then(|rep| layer.and_then(|l| authored_row_group_key(l, rep)))
                         .map(crate::elements::drawn_store::ScatterPointMeta::group);
-                    shapes.push(PreparedShape {
+                    shapes.paths.push(PreparedShape {
                         path_css: mapped,
                         base_fill: base_fill.clone(),
                         base_stroke: base_stroke.clone(),
@@ -4069,9 +4097,12 @@ fn emit_element(
     }
 
     // Emit collected vector shapes in strict PASS-MAJOR `PathEffect` order (`03a`).
-    if !shapes.is_empty() {
+    if !shapes.isolated.is_empty() {
+        debug_assert!(el.path_effects.is_empty());
+        emit_plain_shapes(&shapes.paths, &shapes.isolated, member_recorder, ops)?;
+    } else if !shapes.paths.is_empty() {
         emit_shapes_pass_major(
-            &shapes,
+            &shapes.paths,
             &el.path_effects,
             &eff_tf,
             frame,
@@ -4418,6 +4449,46 @@ fn emit_pixel_image(
     }
 }
 
+fn emit_plain_shapes(
+    shapes: &[PreparedShape],
+    isolated: &[(std::ops::Range<usize>, f64)],
+    mut recorder: Option<&mut crate::elements::drawn_store::MemberSpanRecorder>,
+    ops: &mut Vec<DrawOp>,
+) -> Result<()> {
+    let mut groups = isolated.iter().peekable();
+    let mut i = 0;
+    while i < shapes.len() {
+        let start = ops.len();
+        let group = groups.next_if(|(range, _)| range.start == i);
+        let end = if let Some((range, opacity)) = group {
+            ops.push(DrawOp::BeginGroup {
+                opacity: *opacity,
+                blend: BlendMode::Normal,
+                isolation: Isolation::Isolate,
+            });
+            range.end
+        } else {
+            i + 1
+        };
+        for s in &shapes[i..end] {
+            ops.push(DrawOp::Path(CanonicalVectorPath {
+                svg_d: s.path_css.to_svg_d(),
+                fill: s.base_fill.clone(),
+                fill_rule: s.fill_rule,
+                stroke: s.base_stroke.clone(),
+            }));
+        }
+        if group.is_some() {
+            ops.push(DrawOp::EndGroup);
+        }
+        if let (Some(rec), Some(meta)) = (recorder.as_deref_mut(), shapes[i].member.as_ref()) {
+            rec.push_range(start, ops.len(), meta)?;
+        }
+        i = end;
+    }
+    Ok(())
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "handles pass-major Normal, isolated translucent Shadow, Stroke, and Glow path effects"
@@ -4432,19 +4503,7 @@ fn emit_shapes_pass_major(
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
     if effects.is_empty() {
-        for s in shapes {
-            let s_start = ops.len();
-            ops.push(DrawOp::Path(CanonicalVectorPath {
-                svg_d: s.path_css.to_svg_d(),
-                fill: s.base_fill.clone(),
-                fill_rule: s.fill_rule,
-                stroke: s.base_stroke.clone(),
-            }));
-            if let (Some(rec), Some(meta)) = (recorder.as_deref_mut(), s.member.as_ref()) {
-                rec.push_range(s_start, ops.len(), meta)?;
-            }
-        }
-        return Ok(());
+        return emit_plain_shapes(shapes, &[], recorder, ops);
     }
     for fx in effects {
         for s in shapes {

@@ -5,7 +5,7 @@ mod solid;
 
 use super::super::{
     frame_with_secondary_temporal, label_ops, project_affine, CanonicalSvgPaint,
-    CanonicalSvgStroke, Element, ElementKind, PanelLines, PreparedShape,
+    CanonicalSvgStroke, Element, ElementKind, PanelLines, PreparedShape, PreparedShapes,
 };
 use super::{
     baseline, member_plan, native_transform, place_on, FrameContext, PathTextGuide, PlacedText,
@@ -178,6 +178,10 @@ enum Source<'a> {
 }
 
 impl Travel<'_> {
+    fn reserved(&self) -> bool {
+        !self.holes.is_empty() || matches!(&self.source, Source::Run(run) if run.reserved())
+    }
+
     fn covered(&self) -> bool {
         matches!((&self.baseline, self.holes.as_slice()),
             (Some((_, part)), [(a, b)]) if *a <= 0. && *b >= part.length())
@@ -534,9 +538,7 @@ impl<'a> Route<'a> {
     // A transparent placement still needs metrics. Keep its projection
     // for ordinary paint even when no placement cut this traversal.
     pub(in super::super) fn reserved(&self) -> bool {
-        self.pens
-            .iter()
-            .any(|t| !t.holes.is_empty() || matches!(&t.source, Source::Run(r) if r.reserved()))
+        self.pens.iter().any(Travel::reserved)
     }
 
     fn place(
@@ -754,10 +756,10 @@ impl<'a> Route<'a> {
         rule: FillRule,
         stroke: Option<&CanonicalSvgStroke>,
         member: Option<&ScatterPointMeta>,
-        shapes: &mut Vec<PreparedShape>,
+        shapes: &mut PreparedShapes,
     ) -> Result<()> {
         if fill.is_some() {
-            shapes.push(PreparedShape {
+            shapes.paths.push(PreparedShape {
                 path_css: self.path.clone(),
                 base_fill: fill,
                 base_stroke: None,
@@ -768,16 +770,18 @@ impl<'a> Route<'a> {
         self.stroke(el, stroke, member, shapes)
     }
 
-    // One fill for all contours of the original vector stroke. Never
-    // overpaint a translucent crossing, including an untouched sibling.
+    // One outline for the linear contours. Uncut curves can keep their
+    // device operand even when the stroke has projecting caps.
     fn outlined_dashes(
         &self,
         stroke: &CanonicalSvgStroke,
         member: Option<&ScatterPointMeta>,
-    ) -> Result<Option<PreparedShape>> {
+        shapes: &mut Vec<PreparedShape>,
+    ) -> Result<()> {
         use crate::elements::path::fmt_coord;
         use crate::render::ink::polyline;
         let mut cuts = Vec::new();
+        let mut untouched = Path2D::new();
         for travel in &self.pens {
             crate::operation::check()?;
             let commands = &self.path.commands()[travel.ink.clone()];
@@ -789,13 +793,17 @@ impl<'a> Route<'a> {
                 cuts.push((travel.ink.start, 0.)..(travel.ink.end - 1, 0.));
                 continue;
             }
-            if commands.iter().any(|c| {
-                matches!(
-                    c,
-                    PathCommand::CubicTo(..) | PathCommand::QuadTo(..) | PathCommand::Arc(..)
-                )
-            }) {
-                return Err(polyline::curved());
+            if curved(commands) {
+                if travel.reserved() {
+                    return Err(polyline::curved());
+                }
+                for &command in commands {
+                    crate::operation::check()?;
+                    untouched.push_projected(command)?;
+                }
+                // Exclude this move only from the polyline walk.
+                cuts.push((travel.ink.start, 0.)..(travel.ink.end - 1, 0.));
+                continue;
             }
             match &travel.source {
                 Source::Run(run) => run.mesh_cuts(part, &travel.holes, &mut cuts)?,
@@ -805,18 +813,24 @@ impl<'a> Route<'a> {
                 Source::Whole(_) => (),
             }
         }
+        if !untouched.is_empty() {
+            shapes.push(stroked(stroke, untouched, stroke.dashoffset, None, member));
+        }
         let path = self.path.try_map_affine(
             |(x, y)| Ok((fmt_coord(x), fmt_coord(y))),
             |_| crate::operation::check(),
         )?;
         let outline = polyline::outline(&path, stroke, &cuts)?;
-        Ok((!outline.is_empty()).then(|| PreparedShape {
-            path_css: outline,
-            base_fill: Some(stroke.paint.clone()),
-            base_stroke: None,
-            fill_rule: FillRule::NonZero,
-            member: member.cloned(),
-        }))
+        if !outline.is_empty() {
+            shapes.push(PreparedShape {
+                path_css: outline,
+                base_fill: Some(stroke.paint.clone()),
+                base_stroke: None,
+                fill_rule: FillRule::NonZero,
+                member: member.cloned(),
+            });
+        }
+        Ok(())
     }
 
     pub(in super::super) fn stroke(
@@ -824,19 +838,32 @@ impl<'a> Route<'a> {
         el: &Element,
         stroke: Option<&CanonicalSvgStroke>,
         member: Option<&ScatterPointMeta>,
-        shapes: &mut Vec<PreparedShape>,
+        shapes: &mut PreparedShapes,
     ) -> Result<()> {
-        let stroke = carrier_stroke(el, stroke)?;
+        let (stroke, color) = carrier_stroke(el, stroke)?;
         let Some(array) = stroke.dasharray.as_deref() else {
-            shapes.extend(self.solid(stroke, member)?);
+            shapes.paths.extend(self.solid(stroke, member)?);
             return Ok(());
         };
-        if stroke.cap != LineCap::Butt
-            || matches!(stroke.paint, CanonicalSvgPaint::Solid(c) if c.get_alpha() < 1.)
-        {
-            shapes.extend(self.outlined_dashes(stroke, member)?);
-            return Ok(());
+        let translucent = color.get_alpha() < 1.;
+        let start = shapes.paths.len();
+        if stroke.cap != LineCap::Butt || (translucent && !curved(self.path.commands())) {
+            self.outlined_dashes(stroke, member, &mut shapes.paths)?;
+        } else {
+            self.butt_dashes(stroke, array, translucent, member, &mut shapes.paths)?;
         }
+        shapes.isolate_stroke(start, color);
+        Ok(())
+    }
+
+    fn butt_dashes(
+        &self,
+        stroke: &CanonicalSvgStroke,
+        array: &str,
+        translucent: bool,
+        member: Option<&ScatterPointMeta>,
+        shapes: &mut Vec<PreparedShape>,
+    ) -> Result<()> {
         let cycle = crate::render::vector::parse_svg_dasharray(array);
         let period = cycle.iter().sum::<f64>();
         if period <= 0. || !period.is_finite() {
@@ -858,7 +885,9 @@ impl<'a> Route<'a> {
                 Source::Run(run) => Some(run),
             };
             let window = run.filter(|run| run.reserved());
-            if reservation.is_none() || needs_dash_plan(run, commands) {
+            // A translucent compound stroke keeps one device operand per
+            // move, including straight siblings of a curved contour.
+            if translucent || reservation.is_none() || needs_dash_plan(run, commands) {
                 let mut path = Path2D::new();
                 for &command in commands {
                     crate::operation::check()?;
@@ -909,6 +938,15 @@ impl<'a> Route<'a> {
     }
 }
 
+fn curved(commands: &[PathCommand]) -> bool {
+    commands.iter().any(|c| {
+        matches!(
+            c,
+            PathCommand::CubicTo(..) | PathCommand::QuadTo(..) | PathCommand::Arc(..)
+        )
+    })
+}
+
 fn needs_dash_plan(run: Option<&baseline::ink::Run>, commands: &[PathCommand]) -> bool {
     match run {
         Some(run) => run.needs_dash_plan(),
@@ -945,7 +983,7 @@ fn stroked(
 fn carrier_stroke<'a>(
     el: &Element,
     stroke: Option<&'a CanonicalSvgStroke>,
-) -> Result<&'a CanonicalSvgStroke> {
+) -> Result<(&'a CanonicalSvgStroke, crate::Color)> {
     if !el.path_effects.is_empty() {
         return Err(Error::Render(
             "pathtext gap does not support carrier path effects".into(),
@@ -953,10 +991,10 @@ fn carrier_stroke<'a>(
     }
     let stroke =
         stroke.ok_or_else(|| Error::Render("pathtext gap requires a carrier stroke".into()))?;
-    if stroke.gap_paint.is_some() || !matches!(stroke.paint, CanonicalSvgPaint::Solid(_)) {
+    let (CanonicalSvgPaint::Solid(color), None) = (&stroke.paint, &stroke.gap_paint) else {
         return Err(Error::Render(
             "pathtext gap requires a solid-color stroke without dash gap paint".into(),
         ));
-    }
-    Ok(stroke)
+    };
+    Ok((stroke, *color))
 }
