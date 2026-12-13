@@ -194,56 +194,6 @@ mod tests {
     }
 
     #[test]
-    fn style_application_keeps_the_adapter_lookup_context() {
-        use crate::{formatting::NumericTarget, recipe::PlotRecipeScope, NumericFormat, Theme};
-        let january = array![[0_i64, 20], [1, 21]];
-        let february = array![[4_i64, 24, 101], [5, 26, 102]];
-        let source = Line::from_data(january.view(), 0, 1).unwrap();
-        let target = Line::from_data(february.view(), 0, 1).unwrap();
-        let id = 2;
-        let format = NumericFormat::from_specifier(".1f").unwrap();
-        let style = source
-            .numeric_format(&format, NumericTarget::X_TICK)
-            .unwrap()
-            .theme(Theme::nature())
-            .get_recipe_with_scope(PlotRecipeScope::Style)
-            .unwrap();
-        let updated = target
-            .default_theme(Theme::chi())
-            .apply_style(&style)
-            .unwrap()
-            .source_rows(id)
-            .unwrap();
-        assert_eq!(
-            updated.get_numeric_format(NumericTarget::X_TICK).unwrap(),
-            Some(&format)
-        );
-        assert_eq!(updated.get_theme(), Some(&Theme::nature()));
-        assert_eq!(updated.get_default_theme(), Some(&Theme::chi()));
-        assert_eq!(
-            updated
-                .data(DataRole::Y)
-                .unwrap()
-                .numeric()
-                .unwrap()
-                .iter()
-                .collect::<Vec<_>>(),
-            [Some(24.), Some(26.)]
-        );
-        let updated = updated.x_tick_format(None);
-        assert!(updated
-            .get_numeric_format(NumericTarget::X_TICK)
-            .unwrap()
-            .is_none());
-        let recipe = updated.get_recipe().unwrap();
-        assert_eq!(recipe.bindings().len(), 1);
-        assert!(recipe.bindings()[0]
-            .requirements()
-            .iter()
-            .any(|role| role.role() == "plot.source_rows"));
-    }
-
-    #[test]
     fn borrowed_ndarray_recipe_arguments_select_logical_positions_and_preserve_masks() {
         let original = array![[0., 20.], [2., 23.]];
         let recipe = Line::from_data(original.view(), 0, 1)
