@@ -26,7 +26,7 @@ def _svg_texts(out: lp.Output | lp.composition.Composite) -> list[str]:
     return ["".join(n.itertext()) for n in root.iter("{http://www.w3.org/2000/svg}text")]
 
 
-def test_boxplot_independent_whisker_sides_geometry_width_and_frozen_extraction() -> None:
+def test_boxplot_whisker_and_body_widths_are_independent() -> None:
     p = lp.boxplot(category=["A"] * 5, value=[1.0, 2.0, 3.0, 4.0, 10.0])
     kids = p.elements(parent=p.element_ref(LayerSlot.PRIMARY))
     wl = next(k for k in kids if k.role == ElementRole.WHISKER and k.side == ElementSide.LOWER)
@@ -54,7 +54,7 @@ def test_boxplot_independent_whisker_sides_geometry_width_and_frozen_extraction(
     assert p.element_properties(body).body_width is None
 
 
-def test_python_callback_gc_reentrancy_revocation_and_root_retention(tmp_path: Path) -> None:
+def test_callback_gc_context_revocation_and_projection_lifetime(tmp_path: Path) -> None:
     from lichtung_plot.coordinates import AxisScale, Coordinates, Domain2D
 
     def cycle():
@@ -140,7 +140,7 @@ def test_python_callback_gc_reentrancy_revocation_and_root_retention(tmp_path: P
         assert (1., 2.) in projected
 
 
-def test_drawn_selector_submembers_layer_bindings_and_color_recipe_roundtrip() -> None:
+def test_drawn_selector_distinguishes_row_ids_from_slots_across_layers() -> None:
     with pytest.raises(ValueError):
         DrawnSelector()
     with pytest.raises(ValueError):
@@ -170,7 +170,7 @@ def test_drawn_selector_submembers_layer_bindings_and_color_recipe_roundtrip() -
     assert composite.select_drawn(selector).origin == expected.origin
 
 
-def test_native_scientific_overlay_read_add_gc_split_and_member_keys() -> None:
+def test_detached_layer_splits_by_column_after_source_gc() -> None:
     import pandas as pd
 
     df = pd.DataFrame({"x": [1., 2.], "y": [1., 2.], "grp": ["B", "A"]})
@@ -193,7 +193,7 @@ def test_native_scientific_overlay_read_add_gc_split_and_member_keys() -> None:
     }
 
 
-def test_exact_temporal_overlay_date_duration_secondary_facet_canvas_and_1ns_picking() -> None:
+def test_nanosecond_timestamps_survive_unprojection_and_overlay_hits() -> None:
     t = 1_800_000_000_000_000_000
     start, end = Timestamp.from_unix_ns(t), Timestamp.from_unix_ns(t + 1)
     plot = lp.scatter(x=TimeValues.unix_ns("t", [t, t + 1]), y=[1., 2.]).x_limits(start, end)
@@ -214,7 +214,7 @@ def test_exact_temporal_overlay_date_duration_secondary_facet_canvas_and_1ns_pic
     assert hit.source_rows == (42,) and hit.data_position.x.value == end
 
 
-def test_raw_key_category_union_collision_isolation_and_four_endpoints() -> None:
+def test_overlay_preserves_raw_category_keys_and_disambiguates_labels() -> None:
     import pandas as pd
     from lichtung_plot.formatting import Labels
 
@@ -251,7 +251,7 @@ def test_raw_key_category_union_collision_isolation_and_four_endpoints() -> None
     assert {"7", "str seven"} <= set(_svg_texts(collision.render()))
 
 
-def test_multiscale_guides_owner_layer_slot_forwarding_clear_style_and_gc() -> None:
+def test_guide_formatters_receive_layer_slots_and_release_on_removal() -> None:
     seen = []
 
     def primary(ctx):
@@ -292,7 +292,7 @@ def test_multiscale_guides_owner_layer_slot_forwarding_clear_style_and_gc() -> N
     assert attached() is None and override() is None
 
 
-def test_unified_whole_owner_declarations_alpha_gc_and_stubs() -> None:
+def test_color_callback_lifetime_across_element_edits_and_readback() -> None:
     def channel():
         def forward(x):
             return x
@@ -343,7 +343,7 @@ def test_unified_whole_owner_declarations_alpha_gc_and_stubs() -> None:
     assert ref() is None
 
 
-def test_channel_and_component_color_source_identity_rebind_and_cli() -> None:
+def test_component_color_source_identity_and_reentrant_index_rejection() -> None:
     import numpy as np
     import pandas as pd
     from lichtung_plot.data import BindingSelectorKind
@@ -426,7 +426,7 @@ def test_channel_and_component_color_source_identity_rebind_and_cli() -> None:
     assert (indices[c0], indices[c1]) == (2, -1)
 
 
-def test_authored_layer_and_overlay_split_portable_recipes_and_temporal_rebind(tmp_path: Path) -> None:
+def test_layer_rebinding_preserves_row_ids_split_sources_and_temporal_values(tmp_path: Path) -> None:
     import numpy as np
     import pandas as pd
     import polars as pl
@@ -504,7 +504,7 @@ def test_authored_layer_and_overlay_split_portable_recipes_and_temporal_rebind(t
     assert [v.nanoseconds for v in durations] == [15_000_000, 25_000_000]
 
 
-def test_round7_pixel_data_scalar_rgba8_components_and_limits() -> None:
+def test_pixel_data_rebinding_preserves_masks_rgba_and_component_order() -> None:
     import numpy as np
     import pandas as pd
     import polars as pl
@@ -556,7 +556,7 @@ def test_round7_pixel_data_scalar_rgba8_components_and_limits() -> None:
     assert cells(swapped) == [[255, 0, 0, 255], [0, 255, 0, 255]]
 
 
-def test_round7_frozen_drawn_element_detached_gc_and_zero_callbacks() -> None:
+def test_frozen_fragments_rebind_without_retaining_or_replaying_callbacks() -> None:
     import numpy as np
     import pandas as pd
     from lichtung_plot.composition import CompositionPlan
@@ -616,7 +616,7 @@ def test_round7_frozen_drawn_element_detached_gc_and_zero_callbacks() -> None:
             recipe.build({binding.name: invalid})
 
 
-def test_round7_wide_temporal_scatter_line_and_parquet() -> None:
+def test_wide_rebinding_preserves_nanosecond_instants_and_duration_units() -> None:
     import pandas as pd
 
     t = 1_800_000_000_000_000_000
@@ -647,7 +647,7 @@ def test_round7_wide_temporal_scatter_line_and_parquet() -> None:
     assert [v.unix_ns for v in instants] == [t + 2, t + 2, t + 3, t + 3]
 
 
-def test_round9_fresh_native_text_compose_plan_recipe_callbacks_and_readback() -> None:
+def test_fresh_text_composition_callback_counts_errors_and_cancellation() -> None:
     from lichtung_plot.errors import CancelledError
     from lichtung_plot.operation import CancelToken
     from lichtung_plot.theme import TextTheme
