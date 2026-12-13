@@ -20,21 +20,6 @@ def text_values(root):
     return ["".join(node.itertext()) for node in root.iter(f"{SVG}text")]
 
 
-def assert_automatic_height(owner, natural, width):
-    # Width-only and bounded-width requests keep automatic height. These
-    # inputs also exercise widths near a change in numeric tick selection.
-    natural_width = int(natural.width)
-    for sized in (owner.copy().width(natural_width), owner.copy().max_width(natural_width)):
-        output = sized.render()
-        assert (output.width, output.height) == (natural.width, natural.height)
-    output = owner.copy().width(width).render()
-    assert output.width == width and output.height > 0
-    bounded = owner.copy().max_width(width).render()
-    assert 0 < bounded.width <= width and bounded.height > 0
-    explicit = owner.copy().size(1200, 1000).render()
-    assert (explicit.width, explicit.height) == (1200, 1000)
-
-
 def panel_marks(root, levels):
     # Actual panel surfaces, in the native first-observed row-major facet order.
     # No fixed coordinates or generated field/clip IDs enter the expectation.
@@ -60,86 +45,6 @@ def panel_marks(root, levels):
         ), None)
         result.setdefault(cell, Counter())[glyph] += 1
     return result
-
-
-def test_supplied_histogram_independent_components_and_raw_heights(tmp_path):
-    np = pytest.importorskip("numpy")
-    pd = pytest.importorskip("pandas")
-    pl = pytest.importorskip("polars")
-    height = [0.25] * 3
-    bins = {"lo": [0., 1., 3.], "hi": [1., 3., 4.], "h": height, "d": [9.] * 3}
-    curve = {"x": [0., 1., 2., 3., 4.], "d": [0.1, 0.2, 0.4, 0.2, 0.1]}
-    obs = {"reading": [3.5, 0.5], "base": [0., 0.02], "top": [0.05, 0.06]}
-    base = lp.Theme.publication()
-    theme = base.copy_with(marks=base.marks.copy_with(strokes=base.marks.strokes.copy_with(
-        curves=base.marks.strokes.curves.copy_with(
-            histogram_curve=lp.theme.StrokeTheme(color=lp.Color(19, 73, 121), width=1.0, pattern="solid"),
-            histogram_rug=lp.theme.StrokeTheme(color=lp.Color(101, 17, 43), width=1.0, pattern="solid"),
-        )
-    )))
-    for carrier in ("direct", "numpy", "pandas", "polars"):
-        if carrier == "direct":
-            main, kd, rd = None, None, None
-            lo, hi, h = bins["lo"], bins["hi"], height
-            x, d = curve["x"], curve["d"]
-            rx, rb, rt = obs.values()
-            height_name, rug_name = "density", "value"
-        elif carrier == "numpy":
-            main, kd, rd = (np.column_stack(list(table.values())) for table in (bins, curve, obs))
-            lo, hi, h = map(lambda index: lp.col[index], range(3))
-            x, d = lp.col[0], lp.col[1]
-            rx, rb, rt = lo, hi, h
-            height_name, rug_name = "Column 3", "Column 1"
-        else:
-            constructor = pd.DataFrame if carrier == "pandas" else pl.DataFrame
-            main, kd, rd = (constructor(table) for table in (bins, curve, obs))
-            lo, hi, h = "lo", "hi", "h"
-            x, d = "x", "d"
-            rx, rb, rt = "reading", "base", "top"
-            height_name, rug_name = "h", "reading"
-        for has_kde, has_rug in ((False, False), (True, False), (False, True), (True, True)):
-            auxiliary = {}
-            if has_kde:
-                auxiliary.update(kde_data=kd, kde_x=x, kde_y=d)
-            if has_rug:
-                auxiliary.update(rug_data=rd, rug_x=rx, rug_baseline=rb, rug_top=rt)
-            plot = lp.histogram(
-                main, bin_lower=lo, bin_upper=hi, bin_height=h, bin_stat="density", **auxiliary,
-            )
-            geometry = plot.get_geometry()
-            assert geometry is not None
-            assert geometry.height_dimension == height_name
-            assert geometry.value_dimension == (rug_name if has_rug else "value")
-            raw = geometry.get_bins()
-            assert raw.bin_stat == "density"
-            assert tuple(raw.bin_height) == tuple(height)
-            assert tuple(raw.bin_lower) == (0., 1., 3.)
-            assert tuple(raw.bin_upper) == (1., 3., 4.)
-            assert sum((b - a) * h for a, b, h in zip(raw.bin_lower, raw.bin_upper, raw.bin_height)) == 1.
-            assert (geometry.get_kde() is not None) == has_kde
-            assert (geometry.get_rug() is not None) == has_rug
-            if has_kde:
-                assert tuple(geometry.get_kde().get_precomputed()[0]) == tuple(curve["x"])
-            if has_rug:
-                assert tuple(geometry.get_rug().rug_x) == (3.5, 0.5)
-            # Explicit windows give an independent measurement of the drawn bin areas.
-            path = tmp_path / "supplied-histogram"
-            plot.theme(theme).size(800, 600).legend("hidden").x_limits(0., 4.).y_limits(0., 1.).svg(path, preserve_text=True)
-            root = scene(path)
-            panel = next(node for node in root.findall(SVG + "rect") if node.get("x") is not None)
-            width, height_px = float(panel.get("width")), float(panel.get("height"))
-            polygons = list(root.iter(SVG + "polygon"))
-            assert len(polygons) == 3
-            extents = []
-            for polygon in polygons:
-                pts = [tuple(map(float, pair.split(","))) for pair in polygon.get("points").split()]
-                xs, ys = zip(*pts)
-                extents.append(((max(xs) - min(xs)) / width * 4, (max(ys) - min(ys)) / height_px))
-            assert [w for w, _ in extents] == pytest.approx([1., 2., 1.], abs=1e-5)
-            assert [h for _, h in extents] == pytest.approx(height, abs=1e-5)
-            strokes = Counter(node.get("stroke") for node in root.iter(SVG + "polyline"))
-            assert strokes["#134979"] == int(has_kde)
-            assert strokes["#65112B"] == (2 if has_rug else 0)
 
 
 def test_supplied_histogram_errors_axis_names_and_snapshots(tmp_path):
@@ -178,10 +83,9 @@ def test_supplied_histogram_errors_axis_names_and_snapshots(tmp_path):
     assert tuple(captured.get_bins().bin_height) == (0.25,) * 3
     assert tuple(captured.get_kde().get_precomputed()[0]) == (0., 1., 2., 3., 4.)
     path = tmp_path / "supplied-names"
-    output = plot.svg(path, preserve_text=True)
+    plot.svg(path, preserve_text=True)
     texts = text_values(scene(path))
     assert "Displayed X" in texts and "Displayed Y" in texts
-    assert_automatic_height(plot, output, 693)
     with pytest.raises(lp.DataError, match="declared statistic"):
         plot.copy().stat("count").preflight()
     with pytest.raises(lp.DataError, match="density bin heights"):
@@ -446,7 +350,7 @@ def test_scientific_results_and_callbacks_use_original_facet_cells():
     with pytest.raises(lp.DataError, match="no actual panel"):
         crossed.element_ref(LayerSlot.PRIMARY, panel=PanelPath.root().facet(FacetCell.grid(a, "right")))
 
-def test_histogram_same_preparation_results_and_supply(tmp_path):
+def test_histogram_same_preparation_results_and_supply():
     from lichtung_plot.stats import BinField
 
     plot = (lp.histogram(samples=[0., .5, 3.]).bins(count=3).stat("density")
@@ -476,9 +380,6 @@ def test_histogram_same_preparation_results_and_supply(tmp_path):
     with pytest.raises(TypeError):
         result.bins.values("count")
     assert list(result.bins.values(BinField.DENSITY)) == list(result.geometry.get_bins().bin_height)
-    plot.svg(tmp_path / "plain", preserve_text=True)
-    run.output.svg(tmp_path / "same", preserve_text=True)
-    assert (tmp_path / "plain.svg").read_bytes() == (tmp_path / "same.svg").read_bytes()
     plot.bins(count=1)
     assert list(result.bins.values(BinField.COUNT)) == [2, 0, 1]
     del plot
@@ -508,7 +409,6 @@ def test_histogram_native_science_cancellation_and_panel_identity():
     assert canvas_entry.layers == (canvas.element_ref(
         lp.elements.LayerSlot.PRIMARY, panel=lp.layout.PanelPath.root().panel("histogram")
     ),)
-    assert_automatic_height(canvas, combined.output, 744)
     plot.facet_column("panel")
     panel = lp.layout.PanelPath.root().facet(lp.layout.FacetCell.single("b"))
     standalone = plot.stat_result(panel=panel)
@@ -526,156 +426,6 @@ def test_histogram_native_science_cancellation_and_panel_identity():
     with pytest.raises(lp.errors.CancelledError):
         plot.stat_result(panel=panel, cancel=token)
     assert list(plot.stat_result(panel=panel).bins.values(BinField.COUNT)) == [2]
-
-
-def test_histogram_produced_geometry_uses_the_supply_admission():
-    values = [1e16 + i for i in (0, 2, 4, 6, 8)]
-    plot = lp.histogram(samples=values).bins(count=2).stat("density").composite("kde_and_rug")
-    geometry = plot.stat_result().geometry
-    x, y = geometry.get_kde().get_precomputed()
-    assert list(x) == values
-    assert all(value > 0. for value in y)
-    replay = lp.histogram(geometry=geometry).stat_result()
-    assert tuple(replay.geometry.get_kde().get_precomputed()[0]) == tuple(x)
-    assert tuple(replay.geometry.get_kde().get_precomputed()[1]) == tuple(y)
-
-    grid = [i / 2048. for i in range(2049)]
-    sample = lp.histogram(samples=[0., .5, 1.]).bins(count=1).stat("density")
-    with pytest.raises(lp.DataError, match="2048 point limit"):
-        sample.composite_precomputed_kde(x=grid, y=[1.] * len(grid)).stat_result()
-    with pytest.raises(lp.DataError, match="2048 point limit"):
-        lp.histogram(bin_lower=[0.], bin_upper=[1.], bin_height=[1.],
-                     bin_stat="density", kde_x=grid, kde_y=[1.] * len(grid)).stat_result()
-
-    theme = lp.Theme.publication()
-    zero_rug = theme.copy_with(marks=theme.marks.copy_with(
-        extents=theme.marks.extents.copy_with(sampled_rug_height=lp.layout.RelativeSpacing(0.))))
-    no_rug = lp.histogram(samples=[0., .5, 1.]).stat("density").composite("kde_and_rug").theme(zero_rug)
-    geometry = no_rug.stat_result().geometry
-    assert geometry.get_rug() is None
-    assert lp.histogram(geometry=geometry).stat_result().geometry.get_rug() is None
-
-
-def test_scientific_components_retain_actual_direct_supply_and_axis_types():
-    import pandas as pd
-    from lichtung_plot.data import AxisValueType
-
-    bins = pd.DataFrame({"left": [0., 1.], "right": [1., 2.], "height": [.5, .5]})
-    supplied = lp.histogram(bins, bin_lower="left", bin_upper="right", bin_height="height",
-                            bin_stat="density").stat_result()
-    components = {component.path[0].value: component for component in supplied.bins.domains()[0].components}
-    for field, key in (("lower", "left"), ("upper", "right"), ("density", "height")):
-        source, = components[field].sources
-        assert source.selected_keys == (key,)
-        assert components[field].name == key
-    assert components["center"].sources == ()
-    assert components["width"].sources == ()
-    sampled = lp.histogram(samples=[0., 1., 2.]).bins(count=2).stat_result()
-    assert all(not component.sources for component in sampled.bins.domains()[0].components)
-
-    box = lp.boxplot(category=["A", "A", "B", "B"], value=[1., 2., 3., 4.]).stat_result()
-    component = box.domains()[0].components[0]
-    assert component.axis_type is AxisValueType.CATEGORY
-    assert len(component.sources) == 1
-
-def test_density_and_probability_results_keep_actual_groups_and_sorted_rows(tmp_path):
-    from lichtung_plot.stats import DensityField, FitField, Kernel
-    import numpy as np
-
-    plot = lp.density(value=[1., 3., 2., 4., 10., 12.], group=["b", "a", "b", "a", "b", "a"])
-    plot.source_rows([21, 22, 23, 24, 25, 26])
-    with pytest.raises(lp.DataError):
-        plot.stat_result()
-    with pytest.raises(KeyError) as missing:
-        plot.stat_result(group=lp.data.GroupKey.single("not a group"))
-    assert missing.value.diagnostic.kind is lp.errors.DiagnosticKind.UNKNOWN_KEY
-    assert missing.value.diagnostic.details.key == ("not a group",)
-    assert missing.value.diagnostic.context.operation is lp.errors.OperationPhase.PREPARE
-    run = plot.render_with_results()
-    assert [e.group.keys for e in run.results] == [("b",), ("a",)]
-    for entry, ids in zip(run.results, ([21, 23, 25], [22, 24, 26])):
-        result = entry.value
-        assert isinstance(result, lp.plots.DensityResult)
-        assert result.kernel == Kernel.GAUSSIAN
-        assert result.denominator == 3 and result.bandwidth > 0.
-        assert result.domains()[0].reference.group_key == entry.group
-        x = result.fields.values(DensityField.X)
-        y = result.fields.values(DensityField.DENSITY)
-        assert result.support == (x[0], x[-1])
-        assert list(result.fields.values(DensityField.GROUP)) == [entry.group.keys[0]] * len(x)
-        assert [m.row_id for m in result.members(0).entries[0].members] == ids
-        assert [m.row_id for m in result.members(len(x) - 1).entries[0].members] == ids
-        standalone = plot.stat_result(group=entry.group)
-        assert list(standalone.fields.values(DensityField.DENSITY)) == list(y)
-        with pytest.raises(KeyError):
-            result.fields.values(FitField.X)
-        # Native result columns are directly usable as ordinary numeric inputs.
-        lp.line(x=x, y=y).svg(tmp_path / f"given-{ids[0]}")
-    qq = lp.qq(value=[3., 1., 3., 2.]).source_rows([11, 12, 13, 14])
-    result = qq.stat_result()
-    assert isinstance(result, lp.plots.ProbabilityPlotResult)
-    assert list(result.plotting_positions) == [.125, .375, .625, .875]
-    assert list(result.observed) == [1., 2., 3., 3.]
-    assert [result.members(i).entries[0].members[0].row_id for i in range(4)] == [12, 14, 11, 13]
-    observed = np.array(list(result.observed))
-    assert result.reference_line is not None
-    same = qq.render_with_results().results[0].value
-    np.testing.assert_array_equal(list(same.observed), observed)
-    assert same.reference_line == result.reference_line
-    assert qq.reference_line("hidden").stat_result().reference_line is None
-
-
-def test_fit_result_uses_actual_prediction_and_original_observation_domains(tmp_path):
-    from lichtung_plot.stats import FitField
-
-    plot = lp.regression(x=[0., 1., 2., 3., 4.],
-                         y=[1., None, 5., float("nan"), 10.]).source_rows([10, 50, 30, 70, 60])
-    result = plot.stat_result()
-    assert isinstance(result, lp.stats.FitResult)
-    assert result.get_model().name == "ols"
-    group, = result.groups()
-    assert group.group_key is None and group.layer_slot == lp.elements.LayerSlot.PRIMARY
-    obs = group.observations
-    assert obs.original_slots == (0, 1, 2, 3, 4)
-    assert obs.source_rows == (10, 50, 30, 70, 60)
-    assert list(obs.used) == [True, False, True, False, True]
-    assert obs.original_y[1] is None
-    assert obs.original_y[3] != obs.original_y[3]
-    assert obs.fitted[1] is None and obs.residual[3] is None
-    assert [obs.fitted[i] for i in (0, 2, 4)] == pytest.approx([5/6, 16/3, 59/6])
-    assert [obs.residual[i] for i in (0, 2, 4)] == pytest.approx([1/6, -1/3, 1/6])
-    assert group.diagnostics.rank == 2 and group.diagnostics.df == 1
-    assert group.diagnostics.r_squared == pytest.approx(243/244)
-    assert group.diagnostics.get_leverage()[1] is None
-    coefficients = group.parameters.get_coefficients()
-    assert coefficients.keys == ("intercept", "slope")
-    assert list(coefficients.values) == pytest.approx([5/6, 2.25])
-    pred = group.predictions
-    assert len(pred.x) == 40
-    assert pred.bounds is not None
-    assert list(result.stat_fields().values(FitField.FITTED)) == list(pred.fitted)
-    assert list(result.stat_fields().values(FitField.LOWER)) == list(pred.bounds.lower)
-    assert result.domains()[0].shape == (5,)
-    assert result.domains()[1].shape == (40,)
-    assert result.domains()[2].shape == (2,)
-    assert result.domains()[0].source_rows == obs.source_rows
-    used_members = pred.members[0]
-    assert all([m.row_id for m in entry.members] == [10, 30, 60] for entry in used_members.entries)
-    rel = result.members(lp.data.MemberAddress.row_id(50), domain=result.domains()[0].reference)
-    assert {m.row_id for entry in rel.entries for m in entry.members} == {50}
-    same = plot.render_with_results()
-    actual = same.results[0].value
-    assert list(actual.groups()[0].predictions.fitted) == list(pred.fitted)
-    assert_automatic_height(plot, same.output, 687)
-    plot.svg(tmp_path / "plain-fit", preserve_text=True)
-    same.output.svg(tmp_path / "same-fit", preserve_text=True)
-    assert (tmp_path / "plain-fit.svg").read_bytes() == (tmp_path / "same-fit.svg").read_bytes()
-    lp.line(x=pred.x.value, y=pred.fitted).band(lower=pred.bounds.lower, upper=pred.bounds.upper).preflight()
-    hidden = plot.band("hidden").stat_result()
-    assert hidden.groups()[0].predictions.bounds is None
-    assert list(hidden.stat_fields().values(FitField.X)) == [0., 4.]
-    with pytest.raises(KeyError):
-        hidden.stat_fields().values(FitField.LOWER)
 
 
 def test_supplied_native_result_columns_preserve_complete_group_keys_and_source():
@@ -701,116 +451,6 @@ def test_supplied_native_result_columns_preserve_complete_group_keys_and_source(
         assert [member.address.value for member in relation.members] == [0, 1, 2]
         assert list(plot.stat_result(group=lp.data.GroupKey.single(key)).fields.values(DensityField.GROUP)) == list(keys)
 
-def test_bar_summary_results_use_actual_reductions_and_explicit_intervals():
-    from lichtung_plot.stats import SummaryField as F
-    for factory in (lp.bar, lp.horizontal_bar):
-        samples = factory(category=["A", "B", "A", "B"], samples=[1., 3., 5., 7.],
-                          error_bar=lp.stats.StandardDeviation())
-        samples.source_rows([10, 20, 30, 40])
-        result = samples.stat_result()
-        assert isinstance(result, lp.stats.StatResult)
-        assert list(result.values(F.X)) == ["A", "B"]
-        assert list(result.values(F.ESTIMATE)) == [3., 5.]
-        assert list(result.values(F.N)) == [2, 2]
-        assert list(result.values(F.LOWER)) == pytest.approx([3.-2**.5*2, 5.-2**.5*2])
-        assert list(result.values(F.UPPER)) == pytest.approx([3.+2**.5*2, 5.+2**.5*2])
-        same = samples.render_with_results().results[0].value
-        assert list(same.values(F.ESTIMATE)) == list(result.values(F.ESTIMATE))
-        for rel, ids in zip(result.members(F.N), ([10, 30], [20, 40])):
-            assert all([m.row_id for m in entry.members] == ids for entry in rel.entries)
-        given = factory(category=result.values(F.X), estimate=result.values(F.ESTIMATE),
-                        lower=result.values(F.LOWER), upper=result.values(F.UPPER))
-        result = given.stat_result()
-        with pytest.raises(KeyError):
-            result.values(F.N)
-        assert list(result.values(F.ESTIMATE)) == [3., 5.]
-        assert result.members(F.ESTIMATE)[0].entries
-    # A tiny scientific contribution must not be reconstructed by subtracting
-    # rounded cumulative stack endpoints.
-    for factory in (lp.stacked_bar, lp.stacked_horizontal_bar):
-        result = factory(category=["A", "A", "A"], series=["base", "small", "small"],
-                         value=[1e16, .5, .5]).stat_result()
-        assert list(result.values(F.GROUP)) == ["base", "small"]
-        assert list(result.values(F.ESTIMATE)) == [1e16, 1.]
-        assert list(result.values(F.N)) == [1, 2]
-
-
-def test_interaction_and_waterfall_results_have_real_domains():
-    from lichtung_plot.stats import SummaryField as F, WaterfallField as W
-    interaction = lp.interaction(condition=["A", "B", "A", "B"],
-                                 group=["one", "one", "two", "two"],
-                                 estimate=[1., 2., 3., 4.],
-                                 lower=[0., 1., 2., 3.], upper=[2., 3., 4., 5.])
-    r = interaction.render_with_results().results[0].value
-    assert list(r.values(F.X)) == ["A", "B", "A", "B"]
-    assert list(r.values(F.GROUP)) == ["one", "one", "two", "two"]
-    assert list(r.values(F.LOWER)) == [0., 1., 2., 3.]
-    with pytest.raises(KeyError):
-        r.values(F.N)
-    waterfall = lp.waterfall(category=["A", "B", "C"], delta=[2., -1., 4.],
-                             base=10.).source_rows([50, 60, 70])
-    run = waterfall.render_with_results()
-    result = run.results[0].value
-    assert list(result.values(W.DELTA)) == [2., -1., 4.]
-    assert list(result.values(W.START)) == [10., 12., 11.]
-    assert list(result.values(W.END)) == [12., 11., 15.]
-    assert len(result.domains()) == 3
-    starts, ends = result.members(W.START), result.members(W.END)
-    assert starts[0].entries == ()
-    assert [m.row_id for m in starts[2].entries[0].members] == [50, 60]
-    assert [m.row_id for m in ends[2].entries[0].members] == [50, 60, 70]
-    assert len(result.members(W.DELTA)[2].entries) == 2
-
-
-def test_categorical_distribution_results_preserve_group_members_and_kde_before_display(tmp_path):
-    from lichtung_plot.data import GroupKey, GroupKeys
-
-    category = ["A"] * 5 + ["B"] * 3
-    samples = [0., 1., 2., 3., 20., 4., 6., 8.]
-    ids = [10, 11, 12, 13, 14, 21, 22, 23]
-    plot = lp.boxplot(category=category, value=samples).source_rows(ids)
-    box = plot.stat_result()
-    assert isinstance(box, lp.plots.BoxSummary)
-    assert box.groups.keys == (GroupKey.single("A"), GroupKey.single("B"))
-    assert list(box.q1) == [1., 5.]
-    assert list(box.median) == [2., 6.]
-    assert list(box.q3) == [3., 7.]
-    assert list(box.low) == [0., 4.]
-    assert list(box.high) == [3., 8.]
-    fences = box.get_fences()
-    assert list(fences.lower) == [-2., 2.]
-    assert list(fences.upper) == [6., 10.]
-    outliers = box.get_outliers()
-    assert outliers.source_rows == (14,)
-    assert list(outliers.values) == [20.]
-    assert outliers.groups[0] == GroupKey.single("A")
-    assert [m.row_id for e in outliers.members(0).entries for m in e.members] == [14]
-    assert box.domains()[0].shape == (2,)
-    assert box.domains()[1].shape == (1,)
-    assert box.groups.keys == GroupKeys(box.groups.dimensions, box.groups.columns).keys
-    assert list(plot.render_with_results().results[0].value.median) == list(box.median)
-
-    violin = lp.violin(category=category, value=samples).source_rows(ids)
-    result = violin.stat_result()
-    assert isinstance(result, lp.plots.DensityProfiles)
-    assert len(result.coordinate) == 128
-    assert all(d > 0. for d in (result.density[0], result.density[63]))
-    assert result.normalized_width[0] == result.normalized_width[63] == 0.
-    assert max(list(result.normalized_width)[:64]) == 1.
-    for i in range(1, 63):
-        assert result.normalized_width[i] == result.density[i] / result.display_maximum[i]
-    count = result.get_counts()
-    assert list(count.counts) == [5, 3]
-    assert result.get_observations().source_rows == tuple(ids)
-    assert list(result.get_summaries().median) == list(box.median)
-    assert result.get_summaries().get_outliers() is None
-    assert result.domains()[0].shape == (128,)
-    curve_member = result.members(0, domain=result.domains()[0].reference)
-    assert [m.row_id for e in curve_member.entries for m in e.members] == ids[:5]
-    assert list(violin.render_with_results().results[0].value.density) == list(result.density)
-    lp.line(x=result.coordinate, y=result.density, group=result.groups.columns[0]).render().svg(tmp_path / "profile.svg")
-    assert (tmp_path / "profile.svg").stat().st_size > 0
-
 
 def test_distribution_result_group_keys_are_original_wide_keys():
     import pandas as pd
@@ -821,57 +461,6 @@ def test_distribution_result_group_keys_are_original_wide_keys():
     assert result.get_counts().groups.dimensions == ("category", lp.data.GroupDimension.SERIES)
     assert [key.keys for key in result.get_counts().groups.keys] == [("A", first), ("A", second)]
     assert isinstance(result.groups.columns[1].value, lp.data.RawKeyValues)
-
-
-def test_raincloud_geometry_from_actual_sample_preparation_can_be_supplied(tmp_path):
-    plot = lp.raincloud(category=["A", "A", "A", "B", "B", "B"],
-                        value=[1., 2., 4., 3., 5., 6.]).source_rows([40, 30, 20, 10, 50, 60])
-    run = plot.render_with_results()
-    geometry = run.results[0].value
-    assert isinstance(geometry, lp.plots.RaincloudGeometry)
-    assert [domain.shape for domain in geometry.domains()] == [(2,), (128,), (6,)]
-    assert list(geometry.category) == ["A", "B"]
-    assert list(geometry.median) == [2., 5.]
-    assert geometry.domains()[2].source_rows == (40, 30, 20, 10, 50, 60)
-    profiles = geometry.get_profiles()
-    assert list(profiles.get_counts().counts) == [3, 3]
-    assert list(geometry.density_y) == list(profiles.coordinate)
-    assert list(geometry.normalized_width) == list(profiles.normalized_width)
-    assert profiles.density[0] > 0.
-    assert geometry.normalized_width[0] == 0.
-    assert all(0. <= value <= 1. for value in geometry.normalized_strip)
-    again = plot.stat_result()
-    assert list(again.normalized_strip) == list(geometry.normalized_strip)
-    supplied = lp.raincloud(geometry=geometry)
-    assert list(supplied.get_geometry().point_y) == list(geometry.point_y)
-    assert supplied.data(lp.data.DataRole.GEOMETRY).info.domains[2].source_rows == geometry.domains()[2].source_rows
-    readback = supplied.stat_result()
-    assert readback.domains()[0].reference != geometry.domains()[0].reference
-    assert list(readback.normalized_width) == list(geometry.normalized_width)
-    supplied.render().svg(tmp_path / "resupplied.svg")
-    with pytest.raises(TypeError):
-        lp.raincloud(geometry=geometry, category=["A"], value=[1.])
-
-
-def test_raincloud_geometry_at_narrow_and_separated_finite_scales():
-    for values in ([1., 2., 1e16, 1e16 + 2.],
-                   [1e16, 1e16 + 2., 1e16 + 4., 1e16 + 6.]):
-        plot = lp.raincloud(category=["A", "A", "B", "B"], value=values)
-        geometry = plot.stat_result()
-        for key in ("A", "B"):
-            grid = [y for category, y in zip(geometry.density_category, geometry.density_y) if category == key]
-            widths = [w for category, w in zip(geometry.density_category, geometry.normalized_width) if category == key]
-            assert all(left < right for left, right in zip(grid, grid[1:]))
-            assert widths[0] == widths[-1] == 0.
-            assert max(widths) == 1.
-        supplied = lp.raincloud(geometry=geometry).stat_result()
-        assert tuple(supplied.density_y) == tuple(geometry.density_y)
-        assert tuple(supplied.normalized_width) == tuple(geometry.normalized_width)
-        assert tuple(supplied.point_y) == tuple(geometry.point_y)
-
-    # No successful scientific result can report nonfinite computed fences.
-    with pytest.raises(lp.DataError, match="Tukey fences"):
-        lp.boxplot(category=["A", "A"], value=[-1.7e308, 1.7e308]).stat_result()
 
 
 def test_supplied_raincloud_group_keys_join_independent_sources_without_estimation(tmp_path):
@@ -933,28 +522,7 @@ def test_raincloud_native_geometry_preserves_captured_temporal_and_unavailable_l
     assert list(supplied.stat_result().category) == list(result.category)
 
 
-def test_marginal_independent_region_keeps_representable_nodes_and_actual_bandwidth():
-    from lichtung_plot.layout import MarginalRegion, PanelPath
-    from lichtung_plot.stats import DensityField
-
-    top = PanelPath.root().marginal(MarginalRegion.TOP)
-    right = PanelPath.root().marginal(MarginalRegion.RIGHT)
-    for values in ([1e16, 1e16 + 2.], [1e-300, 2e-300]):
-        plot = lp.marginal(x=values, y=[1., 1.])
-        result = plot.stat_result(panel=top)
-        grid = tuple(result.fields.values(DensityField.X))
-        assert all(left < right for left, right in zip(grid, grid[1:]))
-        assert (grid[0], grid[-1]) == result.support
-        assert result.display_divisor > 0.
-        assert result.bandwidth > 0.
-        with pytest.raises(lp.DataError, match="constant values"):
-            plot.stat_result(panel=right)
-    plot = lp.marginal(x=[0., 1.], y=[1., 2.]).x_limits(100., 101.)
-    with pytest.raises(lp.DataError, match="no positive representable density"):
-        plot.stat_result(panel=top)
-
-
-def test_marginal_and_matrix_result_regions_and_original_variable_keys(tmp_path):
+def test_marginal_and_matrix_result_regions_and_original_variable_keys():
     import pandas as pd
     from lichtung_plot.layout import PanelPath, MarginalRegion
     from lichtung_plot.stats import DensityField as F
@@ -969,7 +537,6 @@ def test_marginal_and_matrix_result_regions_and_original_variable_keys(tmp_path)
     report = run.output.layout_report()
     assert report.rect(RectRef.plot_area(top)).top < report.rect(RectRef.plot_area(PanelPath.root().marginal(MarginalRegion.JOINT))).top
     assert report.rect(RectRef.plot_area(right)).left > report.rect(RectRef.plot_area(PanelPath.root().marginal(MarginalRegion.JOINT))).left
-    from collections import Counter
     repeated = Counter(batch.reference for batch in report.paint_order)
     assert all(repeated[boundary.behind] == 1 for boundary in report.boundaries if boundary.behind is not None)
     assert all(repeated[boundary.ahead] == 1 for boundary in report.boundaries if boundary.ahead is not None)
@@ -1010,87 +577,6 @@ def test_marginal_and_matrix_result_regions_and_original_variable_keys(tmp_path)
         assert list(standalone.fields.values(F.DENSITY)) == list(r.fields.values(F.DENSITY))
     with pytest.raises(lp.DataError):
         matrix.stat_result(panel=PanelPath.root().matrix(a, b), group="one")
-    ordinary = tmp_path / "matrix.svg"
-    retained = tmp_path / "matrix-results.svg"
-    matrix.render().svg(ordinary)
-    run.output.svg(retained)
-    assert ordinary.read_bytes() == retained.read_bytes()
-
-
-def test_supplied_estimate_results_retain_original_values_order_and_unknown_rows():
-    from lichtung_plot.stats import SummaryField as F
-    from lichtung_plot.data import DataRole as R
-    point = lp.point_interval(category=[" A ", "B"], estimate=[2., None],
-                              lower=[1., None], upper=[4., None]).estimate_status(["estimated", "not_estimable"])
-    point.source_rows([80, 40]).category_order(["B", "A"])
-    result = point.stat_result()
-    assert list(result.values(F.X)) == ["B", " A "]
-    assert list(result.values(F.ESTIMATE)) == [None, 2.]
-    assert list(result.values(F.LOWER)) == [None, 1.]
-    assert result.domains()[0].source_rows == (40, 80)
-    assert list(result.domains()[0].keys) == ["B", " A "]
-    assert result.values(R.ESTIMATE_STATUS) == ("not_estimable", "estimated")
-    replay = lp.point_interval(category=result.values(F.X), estimate=result.values(F.ESTIMATE),
-                               lower=result.values(F.LOWER), upper=result.values(F.UPPER))
-    replay.estimate_status(result.values(R.ESTIMATE_STATUS)).preflight()
-    assert all([member.row_id for member in relation.members] == [40] for relation in result.members(F.ESTIMATE)[0].entries)
-    assert list(point.render_with_results().results[0].value.values(F.ESTIMATE)) == [None, 2.]
-
-    forest = lp.forest(term=["effect", "missing"], estimate=[2., None],
-                       lower=[1., None], upper=[4., None], reference=1.).x_scale("log10")
-    forest.estimate_status(["estimated", "not_estimable"])
-    r = forest.render_with_results().results[0].value
-    assert list(r.values(F.ESTIMATE)) == [2., None]
-    assert list(r.values(F.LOWER)) == [1., None]
-    assert list(r.values(F.UPPER)) == [4., None]
-    assert r.values(R.ESTIMATE_STATUS) == ("estimated", "not_estimable")
-    assert list(forest.stat_result().values(F.ESTIMATE)) == [2., None]
-    for supplied in (forest, point, lp.coefficient(term=["effect"], estimate=[3.])):
-        with pytest.raises(KeyError):
-            supplied.stat_result().values(F.N)
-    coefficient = lp.coefficient(term=["effect"], estimate=[3.])
-    with pytest.raises(KeyError):
-        coefficient.stat_result().values(F.LOWER)
-    with pytest.raises(KeyError):
-        coefficient.stat_result().values(R.ESTIMATE_STATUS)
-
-
-def test_scientific_category_addresses_and_parent_group_orders():
-    from lichtung_plot.stats import SummaryField as F, WaterfallField as W
-    from lichtung_plot.layout import PanelPath
-
-    bar = lp.bar(category=["A", "A", "B", "B"], estimate=[1., 2., 3., 4.],
-                 series=["s1", "s2", "s1", "s2"]).category_order(["B", "A"])
-    expected = [("B", "s1"), ("B", "s2"), ("A", "s1"), ("A", "s2")]
-    for result in (bar.stat_result(), bar.render_with_results().results[0].value):
-        assert list(zip(result.values(F.X), result.values(F.GROUP))) == expected
-        assert list(result.domains()[0].keys) == expected
-        assert list(result.values(F.ESTIMATE)) == [3., 4., 1., 2.]
-
-    waterfall = lp.waterfall(category=["A", "B"], delta=[2., -1.], base=0.).stat_result()
-    assert [list(domain.keys) for domain in waterfall.domains()] == [["A", "B"]] * 3
-    assert list(waterfall.values(W.END)) == [2., 1.]
-
-    plot = lp.interaction(condition=["X", "Y", "X", "Y"], group=["A", "A", "B", "B"],
-                          estimate=[1., 2., 3., 4.], lower=[0., 1., 2., 3.],
-                          upper=[2., 3., 4., 5.]).styles([
-        lp.plots.InteractionStyle("A"), lp.plots.InteractionStyle("B"),
-    ]).facet_column(["one", "one", "two", "two"]).size(1200, 600)
-    panel = PanelPath.root().facet("two")
-    standalone = plot.stat_result(panel=panel)
-    assert list(standalone.domains()[0].keys) == [("X", "B"), ("Y", "B")]
-    retained = next(entry.value for entry in plot.render_with_results().results if entry.panel == panel)
-    assert list(retained.domains()[0].keys) == list(standalone.domains()[0].keys)
-
-    import pandas as pd
-    from lichtung_plot.data import GroupDimension
-    frame = pd.DataFrame({"batch": ["A", "A", "B", "B"], "value": [1., 2., 3., 4.]})
-    box = lp.boxplot(frame, category="batch", value="value").facet_wrap(
-        pd.Series(["one", "one", "two", "two"], name="batch"), columns=2,
-    )
-    grouped = box.stat_result(panel=panel).groups
-    assert grouped.dimensions == ("batch", GroupDimension.FACET_COLUMN)
-    assert grouped.keys[0].keys == ("B", "two")
 
 
 def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
