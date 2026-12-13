@@ -107,7 +107,7 @@ pub(crate) fn content_properties(
             let value = match name {
                 "plot" => crate::builder::recipe::schema(ctx),
                 "canvas" => crate::canvas::recipe::schema(ctx),
-                "text" => ctx.reference::<crate::layout::TextPanel>(),
+                "text" => ctx.named("TextPanel", crate::canvas::PanelProse::schema),
                 "asset" => grammar::any_of([
                     ctx.reference::<String>(),
                     crate::recipe::resolve::DataReference::content_schema(ctx),
@@ -296,7 +296,7 @@ pub(crate) struct DrawnSourceBlueprint {
 pub(crate) enum SupplyContent {
     Plot(Box<Blueprint>),
     Canvas(Box<crate::canvas::recipe::Blueprint>),
-    Text(crate::layout::TextPanel, crate::recipe::boxes::Formulas),
+    Text(crate::canvas::PanelProse, crate::recipe::boxes::Formulas),
     Asset(PathBuf),
     Bound(BindingRequirement),
     Drawn(DrawnSourceBlueprint),
@@ -325,7 +325,7 @@ impl SupplyContent {
             Self::Canvas(canvas) => Ok(canvas.build(resolver)?.into()),
             Self::Text(text, formulas) => {
                 formulas.resolve(resolver)?;
-                Ok(text.into())
+                Ok(CompositionSource(Source::Text(text), None))
             }
             Self::Asset(path) => Ok(resolver.asset_path(&path)?.into()),
             Self::Bound(binding) => binding.content(resolver),
@@ -466,7 +466,7 @@ pub(crate) fn read_content(
         "canvas" => Err(invalid("nested Canvas grid panels are not available")),
         "text" => {
             let formulas = crate::recipe::boxes::ReadScope::begin();
-            let text = crate::layout::TextPanel::decode(item, None)?;
+            let text = crate::canvas::PanelProse::decode(item, None)?;
             Ok(SupplyContent::Text(
                 text,
                 formulas.finish(item, &field, &mut requirements.bindings)?,

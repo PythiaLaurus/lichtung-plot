@@ -1318,6 +1318,14 @@ through a content binding. Bindings shared by explicit declarations remain
 shared across panels. Independent sources receive names based on the actual
 owning panel or placement.
 
+Full `text={body="Calibration"}` supplies a single body. `body` is required;
+an optional `title` supplies a separate first row, even for `title=""`.
+Each supplied role requires content and owns its nested formula inputs.
+A text panel Style without `title` applies only to the body and preserves
+the receiving title. A requested title, including an empty style table
+resetting its appearance, requires a real title on the receiver. Neither
+operation creates a role or replaces receiving text or formula sources.
+
 Canvas layout scope retains the grid, footprints, reservations and layout
 policies while removing the previous panel contents and their scientific
 requirements. A vacant slot is a fillable anchor with its full footprint,

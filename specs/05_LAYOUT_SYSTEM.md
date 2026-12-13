@@ -441,9 +441,10 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   `get_column_header`, `get_row_header` and `get_row_title`. Only the start
   of a span selects its header. Gaps and other tracks in the span are
   missing, regardless of declaration order, visibility or paint order.
-- `TextTarget::text_panel_title()` and `text_panel_body()` select the two
-  authored rows at a TextPanel anchor. The title is distinct from Plot
-  prose; wrapping or fitting the body never creates additional slots.
+- `TextTarget::text_panel_body()` selects the body at a text panel anchor.
+  `text_panel_title()` selects a separately authored title, including an
+  explicit empty title. It reports an absent role for directly placed `Text`.
+  Wrapping or fitting the body never creates additional slots.
 - `TextTarget::facet_strip(i)` selects an actual `LayoutRole::FacetStrip`
   block at the original facet cell, using its report ordinal. Single and
   combined grid strips have only block 0. Split grid strips have row 0 and
@@ -2363,11 +2364,20 @@ rectangles. Headers and row titles consume declared boundaries, never an owner's
 rectangle as a surrogate row edge. Only configured anchors are child destinations.
 
 `panel` and `panel_span` accept native exact-family Plots, including captures
-from the adapters, a TextPanel, a local image or a frozen Output. Python selects prose with
-`panel(row, column, title=..., body=...)`. A footprint occupies a validated
-positive rectangle at zero-based row/column coordinates. Checked exclusive ends
-must remain within the declared Grid. Validate the whole footprint before
-insertion, rejecting overlap with any
+from the adapters, a text panel, a local image or a frozen Output. In Rust,
+`panel(0, 1, Text::new("Calibration"))` and borrowed `&Text` supply just the body.
+`TextPanel::new(title, body)` supplies both roles. String paths select images.
+Python `canvas.panel(0, 1, lp.Text("Calibration"))` also supplies only the body.
+Use `TextPanel(title, body)` or `panel(row, column, title=..., body=...)` for
+both roles. Only an actual `Text` selects single-body prose; a bare string
+is an image path. A content item excludes `title=` and `body=`. Prose rejects
+image options even when the supplied value is an image default. The same
+rules apply to spans, named fills and replacements. Validate before mutating
+the owner or releasing the previous panel's callbacks.
+
+A footprint occupies a validated positive rectangle at zero-based row/column
+coordinates. Checked exclusive ends must remain within the declared Grid.
+Validate the whole footprint before insertion, rejecting overlap with any
 other owner in either insertion order, including covered nonanchors.
 
 `reserve` declares an empty owner with finite, nonnegative minimum width and
@@ -2442,9 +2452,11 @@ Canvas cells are Plot/TextPanel/fixed content/reserved/vacant/empty, row-major w
 slots. Spanning records occur once at minimum covered coordinate, ordered header,
 row title, range group,cell, then declaration. Range groups are nonvisual.
 Embedded Plot title/subtitle/caption remain local exactly once; Canvas prose is
-independent. TextPanel fills its surface and places nonfill required title/body
-top-down after inset. Each Text's alignment independently positions its block
-and lines across the post-inset span, defaulting to physical Start. Local complete
+independent. A text panel fills its surface and places the authored rows
+top-down after inset. With only a body, that row starts at the top inset;
+no title font, minimum, track or inter-row gap participates. Each Text's
+alignment independently positions its block and lines across the post-inset
+span, defaulting to physical Start. Local complete
 appearance supplies text metrics and the TextPanel's named inset/gap metrics.
 The census admits selected title/body stacks and their actual source plus the
 required 66ch zero glyph; replaced unused Theme fonts remain unnecessary.

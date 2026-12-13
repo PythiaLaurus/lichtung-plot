@@ -21,7 +21,7 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     placement::Payload, Canvas, CanvasHeader, CanvasLegendPolicy, LegendComposition, PanelPath,
-    TextPanel,
+    PanelProse,
 };
 
 const TEXT_PANEL_STYLE: &[grammar::Field] = &[
@@ -89,27 +89,40 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
 }
 
 pub(crate) struct TextPanelStyle {
-    title: ProseStyle,
+    title: Option<ProseStyle>,
     body: ProseStyle,
 }
 impl TextPanelStyle {
     pub(crate) fn read(item: &Item) -> Result<Self> {
         let fields = grammar::record_fields(item, TEXT_PANEL_STYLE)?;
         Ok(Self {
-            title: ProseStyle::read(fields, "title")?,
+            title: fields
+                .get("title")
+                .map(|_| field(fields, "title", None))
+                .transpose()?,
             body: ProseStyle::read(fields, "body")?,
         })
     }
 
-    pub(crate) fn capture(panel: &TextPanel) -> Result<Value> {
+    pub(crate) fn capture(panel: &PanelProse) -> Result<Value> {
         let mut fields = InlineTable::new();
-        ProseStyle::insert(&mut fields, "title", &panel.title)?;
+        if let Some(title) = &panel.title {
+            // An unstyled title still requests a real role and resets its local appearance.
+            let style = ProseStyle::capture(title).map_err(|e| e.with_prefix("title"))?;
+            fields.insert("title", style.encode());
+        }
         ProseStyle::insert(&mut fields, "body", &panel.body)?;
         Ok(fields.into())
     }
 
-    pub(crate) fn apply(self, target: &mut TextPanel) -> Result<()> {
-        self.title.apply(&mut target.title, "title")?;
+    pub(crate) fn apply(self, target: &mut PanelProse) -> Result<()> {
+        if let Some(style) = self.title {
+            let title = target
+                .title
+                .as_mut()
+                .ok_or_else(|| invalid("missing text panel title"))?;
+            style.apply(title, "title")?;
+        }
         self.body.apply(&mut target.body, "body")
     }
 }
@@ -685,7 +698,7 @@ fn project_contents(source: &dyn TableLike, style: &mut InlineTable) -> Result<(
             } else if let Some(text) = source.get("text") {
                 style.insert(
                     "text",
-                    TextPanelStyle::capture(&TextPanel::decode(text, None)?)
+                    TextPanelStyle::capture(&PanelProse::decode(text, None)?)
                         .map_err(|e| e.with_prefix(&format!("panels[{index}].text")))?,
                 );
             } else if let Some(kind) = ["asset", "frozen", "drawn"]

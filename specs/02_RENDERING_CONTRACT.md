@@ -765,9 +765,11 @@ of its native paint batch, including slots with no paint. Root Plot (including
 facets), Canvas and embedded Plot prose use their own title, subtitle and
 caption slots. Canvas header and row-title commands bind to the declared
 starting column or row. Layout reports retain their separate declaration
-ordinals. A TextPanel has two distinct text slots within its single panel
-node and paint batch. Neither a descendant nor an independently placed
-source supplies missing slots, even when borrowing a reservation.
+ordinals. A text panel has a body slot and, only for an authored title, a
+separate title slot in the same panel node and paint batch. Direct `Text`
+has no title occurrence, even a hidden one. Neither a descendant nor an
+independently placed source supplies missing slots, even when borrowing a
+reservation.
 A native composition keeps the base's layout and declaration
 identities, original viewport clip and actual page translation; a flat
 image has no native text targets.

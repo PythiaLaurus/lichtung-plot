@@ -247,12 +247,13 @@ impl TextTarget {
     }
 
     /// The title at a [`TextPanel`](crate::layout::TextPanel) anchor.
+    /// Absent when a [`crate::Text`] was placed directly.
     #[must_use]
     pub const fn text_panel_title() -> Self {
         Self::TextPanelTitle
     }
 
-    /// The body at a [`TextPanel`](crate::layout::TextPanel) anchor.
+    /// The body of a [`TextPanel`](crate::layout::TextPanel) or a directly placed [`crate::Text`].
     #[must_use]
     pub const fn text_panel_body() -> Self {
         Self::TextPanelBody

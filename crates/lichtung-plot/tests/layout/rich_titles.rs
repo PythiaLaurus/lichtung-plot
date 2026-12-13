@@ -273,6 +273,62 @@ fn fully_overridden_title_needs_no_block_font_at_assigned_width() -> Result<()> 
 }
 
 #[test]
+fn direct_text_starts_at_the_body_inset_and_has_no_title_slot() -> Result<()> {
+    use lichtung_plot::layout::{Insets, RectRef, TextPanel};
+
+    let base = Theme::publication();
+    let spacing = base
+        .composition()
+        .get_text_panel()
+        .clone()
+        .padding(Insets::zero())?;
+    let roles = base.typography().get_composition();
+    let title = roles.get_text_panel_title().clone();
+    let missing = FontStack::new([FontFamily::named("Missing panel title family")?])?;
+    let unused = title.clone().stack(missing)?.font_size(400.)?;
+    let typography = base
+        .typography()
+        .clone()
+        .composition(roles.clone().text_panel_title(unused)?)?;
+    let theme = base
+        .customize()
+        .typography(typography)
+        .composition(base.composition().clone().text_panel(spacing)?)
+        .build()?;
+    let text =
+        Text::new("The calibration applies only to observations within the selected interval.");
+    let mut canvas = Canvas::grid(2, 2)?
+        .theme(theme)
+        .width(190)
+        .panel_span(0, 1, 2, 1, &text)?
+        .name_panel(0, 1, "note")?;
+    assert!(canvas
+        .place_panel_named("note", Text::new("bad\tbody"), true)
+        .is_err());
+    let out = canvas.render()?;
+    let note = PanelPath::root().panel_named("note");
+    let report = out.layout_report()?;
+    assert_eq!(report.grid_cells()[3].anchor(), Some((0, 1)));
+    let panel = RectRef::panel(note.clone());
+    let cell = report.rect(&panel)?;
+    let body = out.text_metrics_in(&note, TextTarget::text_panel_body())?;
+    assert!(body.line_count() > 1);
+    let first = &body.lines()[0];
+    assert!((first.page_baseline().unwrap()[0].1 - cell.top() - first.baseline()).abs() < 0.001);
+    let two_rows = TextPanel::new(Text::new("").style(title), text)?;
+    canvas.place_panel_named("note", two_rows, true)?;
+    let replaced = canvas.render()?;
+    assert!(replaced
+        .text_metrics_in(&note, TextTarget::text_panel_title())
+        .is_ok());
+    assert!(out
+        .text_metrics_in(&note, TextTarget::text_panel_title())
+        .is_err());
+    assert!(replaced.layout_report()?.rect(&panel)?.height() > cell.height());
+    Ok(())
+}
+
+#[test]
 fn spanning_panel_and_header_bands_publish_each_declaration_once() -> Result<()> {
     use lichtung_plot::{layout::TextPanel, text::TextAlignment};
 

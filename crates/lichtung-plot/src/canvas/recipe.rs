@@ -24,35 +24,39 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     placement, Arc, AxisRef, Canvas, CanvasCategoryLabels, CanvasHeader, CanvasLegendPolicy,
-    LegendComposition, PanelPath, ReservedSlot, TextPanel, Theme,
+    LegendComposition, PanelPath, PanelProse, ReservedSlot, TextPanel, Theme,
 };
 
 choice!(CanvasCategoryLabels {EveryPlot=>"every_plot",FirstColumnPerRow=>"first_column_per_row"});
 choice!(CanvasLegendPolicy {PerPlot=>"per_plot",Shared=>"shared",Hidden=>"hidden"});
 
 const TEXT_PANEL_FIELDS: &[grammar::Field] = &[
-    grammar::custom("title", true, crate::Text::recipe_content_schema),
+    grammar::custom("title", false, crate::Text::recipe_content_schema),
     grammar::custom("body", true, crate::Text::recipe_content_schema),
 ];
 
-impl Codec for TextPanel {
+impl Codec for PanelProse {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::record(ctx, TEXT_PANEL_FIELDS)
     }
 
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
-        fields.insert("title", self.title.encode());
+        if let Some(title) = &self.title {
+            fields.insert("title", title.encode());
+        }
         fields.insert("body", self.body.encode());
         fields.into()
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, TEXT_PANEL_FIELDS)?;
-        Self::new(
-            field::<crate::Text>(fields, "title", None)?,
-            field::<crate::Text>(fields, "body", None)?,
-        )
+        let body = field::<crate::Text>(fields, "body", None)?;
+        if fields.contains_key("title") {
+            TextPanel::new(field::<crate::Text>(fields, "title", None)?, body).map(Into::into)
+        } else {
+            Self::body_only(body)
+        }
     }
 }
 

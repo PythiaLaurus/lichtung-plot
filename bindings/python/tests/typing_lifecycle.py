@@ -169,7 +169,10 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(NumericExplanation.text(text).get_text(), Text | None)
     panel = TextPanel("heading", text)
     assert_type(panel.get_body(), Text)
-    canvas = Canvas.grid(1, 1).panel(0, 0, panel)
+    canvas = Canvas.grid(2, 2).panel(0, 0, panel)
+    assert_type(canvas.panel(0, 1, text, row_span=2), Canvas)
+    assert_type(canvas.name_panel(0, 1, "note").panel("note", text, overwrite=True), Canvas)
+    canvas.panel(0, 1, text, fit="cover")  # type: ignore[call-overload]
     assert_type(canvas.get_column_header(0), Text | None)
     note = PlotTextAnnotation(TextPosition.corner("top_left"), text)
     assert_type(sc.text_annotation(note), Scatter)

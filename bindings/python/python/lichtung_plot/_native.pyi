@@ -7607,7 +7607,7 @@ class _CanvasOwner:
     def panel_native_content(
         self,
         target: tuple[int, int] | str,
-        content: Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement | TextPanel,
+        content: Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement | Text | TextPanel,
         *,
         row_span: int = 1,
         column_span: int = 1,

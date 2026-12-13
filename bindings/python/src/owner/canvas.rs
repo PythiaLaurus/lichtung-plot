@@ -475,6 +475,11 @@ impl PyCanvasOwner {
                 PanelContent::try_from(&drawn.native).map_err(crate::native_error)?,
                 Vec::new(),
             )
+        } else if let Ok(text) = content.extract::<PyRef<'_, values::PyText>>() {
+            (
+                PanelContent::try_from(&text.native).map_err(crate::native_error)?,
+                Vec::new(),
+            )
         } else if let Ok(panel) = content.extract::<PyRef<'_, values::text_owners::PyTextPanel>>() {
             (panel.native.clone().into(), Vec::new())
         } else if let Ok(layer) = content.extract::<PyRef<'_, values::data::access::PyLayer>>() {
@@ -496,7 +501,7 @@ impl PyCanvasOwner {
             )
         } else {
             return Err(PyTypeError::new_err(
-                "panel content expects TextPanel, Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, or DrawnElement",
+                "panel content expects Text, TextPanel, Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, or DrawnElement",
             ));
         };
         Self::place_content(slf, target, panel_content, roots, Vec::new(), overwrite)
