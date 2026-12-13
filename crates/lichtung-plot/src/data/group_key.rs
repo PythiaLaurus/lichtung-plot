@@ -3,6 +3,10 @@
 use super::RawKey;
 use std::sync::Arc;
 
+/// Original fields of a primary line's Hue and Group roles, respectively.
+/// A role absent from the connection domain has no field.
+pub(crate) type LineGroupDomain = [Option<RawKey>; 2];
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum GroupKeyRepr {
     Single(RawKey),

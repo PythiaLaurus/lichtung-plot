@@ -143,6 +143,17 @@ Trajectory/Neutral LinePath groups own connectivity while hue may vary by row;
 their hue keys explain points, not neutral connectors. Hiding Neutral LinePath
 markers suppresses that inert hue contribution.
 
+The primary declaration and its Line leaf expose the observed connection
+keys in first source occurrence order. For Line and Hue LinePath use
+`ElementInfo::group_dimensions()` order: Hue, then Group, omitting absent
+roles. An aligned common field counts once as Group. Neutral LinePath
+uses only the actual path group, if present. A required constructor group
+takes precedence over optional bindings. Use `GroupKey::single` for one
+original key (including a tuple-valued field), `GroupKey::tuple` for
+multiple dimensions. Carry that key on the prepared route, its strokes,
+band and marker membership for editing, picking and frozen extraction.
+Neither color nor presentation order identifies a route.
+
 Ordinary Line and LinePath connect the actual projected vertices by
 straight screen segments, including on logarithmic axes. Retain the
 producer's break intersections and, for joint coordinates, its selected

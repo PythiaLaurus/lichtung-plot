@@ -33,6 +33,9 @@ pub struct ElementRef {
     declaring_panel: PanelPath,
     selection: Option<Box<ElementSelection>>,
     domain_revision: Option<InstanceId>,
+    // Stable group values may survive row revisions, but cannot cross
+    // different original fields even when their raw values coincide.
+    line_domain: Option<std::sync::Arc<data::group_key::LineGroupDomain>>,
 }
 
 impl PartialEq for ElementRef {
@@ -48,6 +51,7 @@ impl PartialEq for ElementRef {
             && self.declaring_panel == other.declaring_panel
             && self.selection == other.selection
             && self.domain_revision == other.domain_revision
+            && self.matches_group_domain(other)
     }
 }
 
@@ -66,6 +70,9 @@ impl std::hash::Hash for ElementRef {
         self.declaring_panel.hash(state);
         self.selection.hash(state);
         self.domain_revision.hash(state);
+        if matches!(self.selection(), Some(ElementSelection::Group(_))) {
+            self.line_domain.hash(state);
+        }
     }
 }
 
@@ -90,6 +97,7 @@ impl ElementRef {
             declaring_panel: declaring_panel.clone(),
             selection: None,
             domain_revision: None,
+            line_domain: None,
         }
     }
 
@@ -121,7 +129,27 @@ impl ElementRef {
             declaring_panel: declaring_panel.clone(),
             selection: None,
             domain_revision,
+            line_domain: None,
         }
+    }
+
+    pub(crate) fn with_line_domain(
+        mut self,
+        domain: Option<std::sync::Arc<data::group_key::LineGroupDomain>>,
+    ) -> Self {
+        if self.slot == LayerSlot::Primary {
+            self.line_domain = domain;
+        }
+        self
+    }
+
+    pub(crate) fn line_group_domain(&self) -> Option<&data::group_key::LineGroupDomain> {
+        self.line_domain.as_deref()
+    }
+
+    pub(crate) fn matches_group_domain(&self, current: &Self) -> bool {
+        !matches!(self.selection(), Some(ElementSelection::Group(_)))
+            || self.line_domain == current.line_domain
     }
 
     pub(crate) fn with_domain_revision(mut self, rev: Option<InstanceId>) -> Self {

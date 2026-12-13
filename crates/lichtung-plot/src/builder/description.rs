@@ -1059,7 +1059,14 @@ impl PlotDescription {
         });
     }
 
-    pub(crate) fn prune_group_overrides(&mut self) {
+    pub(crate) fn prune_group_overrides(
+        &mut self,
+        previous: Option<&crate::data::group_key::LineGroupDomain>,
+    ) {
+        if self.payload.element_overrides.is_empty() {
+            return;
+        }
+        let compatible = previous == self.line_group_domain().as_deref();
         let valid_groups: std::collections::HashSet<crate::data::GroupKey> =
             crate::elements::ops::primary_group_keys(self)
                 .1
@@ -1072,7 +1079,9 @@ impl PlotDescription {
                 return true;
             }
             match &key.selection {
-                Some(crate::elements::ElementSelection::Group(gk)) => valid_groups.contains(gk),
+                Some(crate::elements::ElementSelection::Group(gk)) => {
+                    compatible && valid_groups.contains(gk)
+                }
                 _ => true,
             }
         });

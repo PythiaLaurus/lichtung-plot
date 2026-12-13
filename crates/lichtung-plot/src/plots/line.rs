@@ -7,7 +7,7 @@ use crate::alpha::{
 };
 use crate::builder::PlotDescription;
 use crate::coordinates::scale::SegmentPiece;
-use crate::data::{category::CategoryKey, CollectivePair, PlotData};
+use crate::data::{category::CategoryKey, CollectivePair, GroupKey, PlotData};
 use crate::decorations::legend::source::{FillRole, LayerLabelContext, LineRole, PointRole};
 use crate::decorations::legend::GuideSourceKey;
 use crate::layout::interior::MeasuredCoordinateMarks;
@@ -35,6 +35,7 @@ pub(crate) struct PreparedLine {
 
 #[derive(Debug)]
 struct LineGroup {
+    key: Option<GroupKey>,
     identity: Option<CollectivePair>,
     points: Vec<LinePoint>,
     line_alpha: Option<ResolvedAlpha>,
@@ -244,18 +245,18 @@ pub(crate) fn intrinsic_body_minimum(
 
 #[derive(Debug)]
 pub(crate) enum LineMark {
-    Ribbon(Vec<Point2D>, FillStyle, Option<crate::data::GroupKey>),
+    Ribbon(Vec<Point2D>, FillStyle, Option<GroupKey>),
     Line {
         points: Vec<Point2D>,
         style: LineStyle,
-        group_key: Option<crate::data::GroupKey>,
+        group_key: Option<GroupKey>,
         /// True only across a paint boundary on the same continuous route.
         continues: bool,
     },
     Points(
         Vec<Point2D>,
         PointStyle,
-        Option<crate::data::GroupKey>,
+        Option<GroupKey>,
         Vec<crate::elements::drawn_store::ScatterPointMeta>,
     ),
 }
@@ -357,7 +358,7 @@ fn push_custom_runs(
     marks: &mut Vec<LineMark>,
     runs: Vec<SegmentPiece<Vec<Point2D>>>,
     style: &LineStyle,
-    group_key: Option<&crate::data::GroupKey>,
+    group_key: Option<&GroupKey>,
     connected: bool,
 ) -> Result<bool, Error> {
     if matches!(runs.as_slice(), [piece] if piece.points.len() == 1) {
@@ -498,8 +499,7 @@ impl PreparedLine {
         collectives: Option<&[crate::data::CollectivePair]>,
         groups: Option<&[String]>,
     ) -> Result<Vec<usize>, Error> {
-        let hue_paths = chart.kind() == PlotKind::LinePath
-            && chart.line_path_style_spec() == LinePathStyle::Hue;
+        let collective = chart.line_uses_hue_partition();
         let mut order = crate::data::source::collect_source((0..self.groups.len()).map(Ok))?;
         crate::data::source::sort_source_by(&mut order, |a, b| {
             let key = |index: usize| {
@@ -508,7 +508,7 @@ impl PreparedLine {
                     .identity
                     .as_ref()
                     .and_then(|identity| {
-                        if chart.kind() == PlotKind::Line || hue_paths {
+                        if collective {
                             collectives
                                 .and_then(|pairs| pairs.iter().position(|pair| pair == identity))
                         } else {
@@ -663,9 +663,7 @@ impl PreparedLine {
     ) -> Result<(Self, [(f64, f64); 2], Option<Vec<String>>, Vec<CategoryKey>), Error> {
         let (mut prepared, ranges, conditions, hues) =
             Self::prepare_scientific(chart, data, conditions, collectives)?;
-        let include_hue = chart.kind() == PlotKind::Line
-            || (chart.kind() == PlotKind::LinePath
-                && chart.line_path_style_spec() == LinePathStyle::Hue);
+        let include_hue = chart.line_uses_hue_partition();
         let alpha = chart.prepare_collective_alpha(
             AlphaTarget::Line,
             AlphaUnitKind::Series,
@@ -833,7 +831,7 @@ impl PreparedLine {
         }
         let identities = collectives.unwrap_or(&channels.identities);
         let group_levels = &channels.group_levels;
-        let collective = kind == PlotKind::Line || hue_paths;
+        let collective = chart.line_uses_hue_partition();
         if kind == PlotKind::Trajectory {
             let mut rows = crate::data::source::collect_source((0..x.len()).map(Ok))?;
             crate::data::source::sort_source_by(&mut rows, |a, b| {
@@ -987,7 +985,16 @@ impl PreparedLine {
                     ));
                 }
             }
+            // Every member of this actual collective has the same original
+            // connection key. Use its aligned source slot before leaving
+            // preparation, never the display label, path index or SourceRows ID.
+            let key = if kind == PlotKind::Trajectory {
+                chart.resolve_mark_group_key(None, group, None)
+            } else {
+                crate::elements::ops::primary_row_group_key(chart, data.row_index(rows[0]))
+            };
             groups.push(LineGroup {
+                key,
                 identity: Some(identity),
                 points,
                 line_alpha: None,
@@ -1187,9 +1194,7 @@ fn project(
     let custom_coords = layout.projection.has_custom_coordinates();
     for &index in &order {
         let group = &prepared.groups[index];
-        let group_key = group.identity.as_ref().and_then(|id| {
-            chart.resolve_mark_group_key(id.hue.as_deref(), id.group.as_deref(), None)
-        });
+        let group_key = &group.key;
         let color = PreparedLine::group_color(chart, group, theme, &map, &accent)?;
         let fill = fill_style(
             group.fill_alpha,
@@ -1370,7 +1375,7 @@ fn project(
                     if pt.x.is_finite() && pt.y.is_finite() {
                         let prev = markers.len();
                         push_point(&mut markers, pt, source.alpha.point(point_style.clone()))?;
-                        let meta = point_meta(source.alpha);
+                        let meta = point_meta(source.alpha).with_group(group_key.clone());
                         if markers.len() > prev {
                             marker_metas.push(vec![meta]);
                         } else if let Some(last) = marker_metas.last_mut() {
@@ -1562,7 +1567,7 @@ fn project(
                     *point,
                     source.alpha.point(point_style.clone()),
                 )?;
-                let meta = point_meta(source.alpha);
+                let meta = point_meta(source.alpha).with_group(group_key.clone());
                 if markers.len() > prev {
                     marker_metas.push(vec![meta]);
                 } else if let Some(last) = marker_metas.last_mut() {
@@ -1591,9 +1596,7 @@ fn project(
     {
         for &index in &order {
             let group = &prepared.groups[index];
-            let group_key = group.identity.as_ref().and_then(|id| {
-                chart.resolve_mark_group_key(id.hue.as_deref(), id.group.as_deref(), None)
-            });
+            let group_key = &group.key;
             for point in &group.points {
                 if chart.kind() == PlotKind::LinePath && in_break(point) {
                     continue;
@@ -1610,13 +1613,19 @@ fn project(
                 } else {
                     accent.color(0)?
                 };
-                let pt_group = point
-                    .hue_key
-                    .as_ref()
-                    .and_then(|key| {
-                        chart.resolve_mark_group_key(Some(key.as_ref().value), None, None)
-                    })
-                    .or_else(|| group_key.clone());
+                let meta = point_meta(point.alpha);
+                let (pt_group, meta) = if chart.kind() == PlotKind::Trajectory {
+                    let paint = point
+                        .hue_key
+                        .as_ref()
+                        .and_then(|key| {
+                            chart.resolve_mark_group_key(Some(key.as_ref().value), None, None)
+                        })
+                        .or_else(|| group_key.clone());
+                    (paint, meta)
+                } else {
+                    (group_key.clone(), meta.with_group(group_key.clone()))
+                };
                 crate::data::source::reserve_source(&mut payload.marks, 1)?;
                 payload.marks.push(LineMark::Points(
                     crate::data::source::collect_source(std::iter::once(Ok(project(
@@ -1628,7 +1637,7 @@ fn project(
                         theme.marks.get_points().get_radii().get_trajectory(),
                     )),
                     pt_group,
-                    vec![point_meta(point.alpha)],
+                    vec![meta],
                 ));
             }
         }

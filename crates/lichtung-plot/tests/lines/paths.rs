@@ -142,3 +142,86 @@ fn path_grouping_is_optional_and_real_groups_never_connect() {
             .is_err()
     );
 }
+
+#[test]
+fn line_group_tags_match_the_declared_original_dimensions() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        data::{GroupDimension, GroupKey, KeyValues, RawKey, RawKeyValues},
+        elements::{ElementQuery, ElementRole, LayerSlot},
+        plots::LinePathStyle,
+    };
+    let x = NumericValues::new("x", [0., 0., 1., 1.]);
+    let y = NumericValues::new("y", [1., 3., 1., 3.]);
+    let original = RawKey::Tuple(vec![7.into(), "a".into()]);
+    let second = RawKey::from(9);
+    let group = CategoryValues::new("route", ["u", "v", "u", "v"])?.with_key_values(
+        KeyValues::Raw(RawKeyValues::new(
+            "route",
+            [
+                original.clone(),
+                second.clone(),
+                original.clone(),
+                second.clone(),
+            ],
+        )?),
+    )?;
+    let hue = CategoryValues::new("color", ["same"; 4])?;
+    let line = Plot::line(x.clone(), y.clone())
+        .group(group.clone())
+        .hue(hue.clone())
+        .show_markers(true);
+    let path = Plot::line_path_grouped(x, y, group.clone()).hue(hue);
+    let a = GroupKey::tuple(["same".into(), original.clone()]);
+    let b = GroupKey::tuple(["same".into(), second]);
+    for p in [
+        line.into_drawing(),
+        path.clone().style(LinePathStyle::Hue).into_drawing(),
+    ] {
+        let root = p.element_ref(LayerSlot::Primary)?;
+        let road = p.element_ref(ElementQuery::children(&root).role(ElementRole::Line))?;
+        for r in [&root, &road] {
+            let info = p.element_info(r)?;
+            assert_eq!(
+                info.group_dimensions(),
+                &[GroupDimension::Hue.into(), GroupDimension::Group.into()]
+            );
+            assert_eq!(info.group_keys(), &[a.clone(), b.clone()]);
+            assert!(p.element_info(&r.group("same")).is_err());
+            assert!(p
+                .element_info(&r.group(GroupKey::tuple(["same".into(), "u".into()])))
+                .is_err());
+        }
+        let frame = p.render_for_picking()?;
+        for key in [&a, &b] {
+            let selected = road.group(key.clone());
+            assert!(frame
+                .elements()
+                .iter()
+                .any(|item| item.reference() == Some(&selected)));
+            assert!(!frame.output().drawn_element(&selected)?.is_empty());
+        }
+        let markers = p.element_ref(ElementQuery::children(&root).role(ElementRole::Point))?;
+        assert!(!frame
+            .output()
+            .drawn_element(&markers.group(a.clone()))?
+            .is_empty());
+    }
+    // Neutral ignores hue for connectivity; a single tuple-valued field
+    // is still one dimension. Aligned copies of that field also collapse.
+    let shadow = CategoryValues::new("optional", ["x"; 4])?;
+    for plot in [
+        path.clone().into_drawing().group(shadow),
+        path.hue(group).style(LinePathStyle::Hue).into_drawing(),
+    ] {
+        let root = plot.element_ref(LayerSlot::Primary)?;
+        let info = plot.element_info(&root)?;
+        assert_eq!(info.group_dimensions(), &[GroupDimension::Group.into()]);
+        assert_eq!(info.group_keys()[0].get_single(), Some(&original));
+        let road = plot.element_ref(ElementQuery::children(&root).role(ElementRole::Line))?;
+        assert!(!plot
+            .render()?
+            .drawn_element(&road.group(original.clone()))?
+            .is_empty());
+    }
+    Ok(())
+}

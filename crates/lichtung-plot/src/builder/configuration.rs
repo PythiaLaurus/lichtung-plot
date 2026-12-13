@@ -229,8 +229,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     where
         K: crate::kind::Hue,
     {
+        let previous = self.description.line_group_domain();
         self.description.payload_mut().hue = Some(values);
-        self.description.prune_group_overrides();
+        self.description.prune_group_overrides(previous.as_deref());
         self.description.renew_role(DataRole::Hue);
         self
     }
@@ -241,8 +242,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     where
         K: crate::kind::Group,
     {
+        let previous = self.description.line_group_domain();
         self.description.payload_mut().group = Some(values);
-        self.description.prune_group_overrides();
+        self.description.prune_group_overrides(previous.as_deref());
         self.description.renew_role(DataRole::Group);
         self
     }
@@ -254,8 +256,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     where
         K: crate::kind::Series,
     {
+        let previous = self.description.line_group_domain();
         self.description.payload_mut().series = Some(values);
-        self.description.prune_group_overrides();
+        self.description.prune_group_overrides(previous.as_deref());
         self.description.renew_role(DataRole::Series);
         self
     }
@@ -1938,8 +1941,12 @@ impl Plot<crate::kind::Regression> {
 impl Plot<crate::kind::LinePath> {
     /// Select the complete-path color and legend policy.
     #[must_use]
-    pub const fn style(mut self, style: LinePathStyle) -> Self {
-        self.description.line_path_style = style;
+    pub fn style(mut self, style: LinePathStyle) -> Self {
+        if self.description.line_path_style != style {
+            let previous = self.description.line_group_domain();
+            self.description.line_path_style = style;
+            self.description.prune_group_overrides(previous.as_deref());
+        }
         self
     }
 }

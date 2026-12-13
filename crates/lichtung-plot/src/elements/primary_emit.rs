@@ -537,6 +537,7 @@ pub(crate) struct PrimaryOverrideBackend<'a> {
     source: &'a PlotDescription,
     ctx: &'a PrimaryRenderContext,
     has_overrides: bool,
+    line_domain: Option<Arc<crate::data::group_key::LineGroupDomain>>,
     primary_visible: bool,
     capture_picks: bool,
     tag_stack: Vec<PrimaryMarkTag>,
@@ -588,6 +589,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             source,
             ctx,
             has_overrides,
+            line_domain: source.line_group_domain(),
             primary_visible,
             capture_picks,
             tag_stack: Vec::new(),
@@ -719,7 +721,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     &self.ctx.panel_path,
                     &self.ctx.declaring_panel,
                 )
-                .with_domain_revision(Some(obs_rev.clone()));
+                .with_domain_revision(Some(obs_rev.clone()))
+                .with_line_domain(self.line_domain.clone());
                 let (indexed, hidden) = build_indexed(self.primary_root_capture);
                 if !indexed.is_unpopulated() || hidden.is_some() {
                     guard.push(DrawnEntry::indexed(
@@ -762,7 +765,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     &panel,
                     &self.ctx.declaring_panel,
                     Some(obs_rev.clone()),
-                );
+                )
+                .with_line_domain(self.line_domain.clone());
                 let brackets = std::mem::take(&mut cap.brackets);
                 let (indexed, hidden) = build_indexed(cap);
                 let metadata_only =
@@ -1217,6 +1221,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                         &self.ctx.declaring_panel,
                         Some(obs_rev),
                     )
+                    .with_line_domain(self.line_domain.clone())
                 });
             (Some(self.ctx.layer_slot), r)
         };

@@ -804,6 +804,7 @@ impl DrawnRegistry {
             .filter(|entry| {
                 !entry.metadata_only
                     && entry.reference.same_declaration(reference)
+                    && reference.matches_group_domain(&entry.reference)
                     && target_panel.is_none_or(|tp| &entry.panel == tp)
                     && match target_sel {
                         None => entry.reference.selection().is_none(),
@@ -903,6 +904,7 @@ impl DrawnRegistry {
             if entry.reference.root_id() != layer_ref.root_id()
                 || entry.reference.placement_id() != layer_ref.placement_id()
                 || entry.reference.layer_slot() != layer_ref.layer_slot()
+                || !layer_ref.matches_group_domain(&entry.reference)
                 || entry.reference.role() == ElementRole::Layer
             {
                 continue;

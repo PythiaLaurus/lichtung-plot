@@ -1763,6 +1763,41 @@ impl PlotDescription {
             .unwrap_or_else(|| crate::data::RawKey::from(raw))
     }
 
+    /// Neutral LinePath and Trajectory use hue only for point paint.
+    pub(crate) fn line_uses_hue_partition(&self) -> bool {
+        self.kind() == PlotKind::Line
+            || (self.kind() == PlotKind::LinePath
+                && self.line_path_style_spec() == LinePathStyle::Hue)
+    }
+
+    /// Actual connection dimensions, in ElementInfo order. A constructor
+    /// group takes priority over optional channels on an erased owner.
+    pub(crate) fn line_group_columns(
+        &self,
+    ) -> (
+        Option<&crate::CategoryValues>,
+        Option<&crate::CategoryValues>,
+    ) {
+        let group = self.legend_group_values();
+        let hue = self
+            .legend_hue_values()
+            .filter(|_| self.line_uses_hue_partition() && !self.same_group_hue_field());
+        (hue, group)
+    }
+
+    pub(crate) fn line_group_domain(&self) -> Option<Arc<crate::data::group_key::LineGroupDomain>> {
+        if !matches!(self.kind(), PlotKind::Line | PlotKind::LinePath) {
+            return None;
+        }
+        let (hue, group) = self.line_group_columns();
+        (hue.is_some() || group.is_some()).then(|| {
+            Arc::new([
+                hue.map(crate::CategoryValues::original_field),
+                group.map(crate::CategoryValues::original_field),
+            ])
+        })
+    }
+
     pub(crate) fn resolve_mark_group_key(
         &self,
         hue: Option<&str>,

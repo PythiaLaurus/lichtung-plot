@@ -856,9 +856,17 @@ pub(crate) fn collect_group_keys(
     (dims, keys)
 }
 
-pub(crate) fn primary_group_keys(
+fn primary_group_columns(
     desc: &PlotDescription,
-) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+) -> (
+    Option<&CategoryValues>,
+    Option<&CategoryValues>,
+    Option<&CategoryValues>,
+) {
+    if matches!(desc.kind(), PlotKind::Line | PlotKind::LinePath) {
+        let (hue, group) = desc.line_group_columns();
+        return (hue, group, None);
+    }
     let series = desc
         .payload
         .series
@@ -870,6 +878,13 @@ pub(crate) fn primary_group_keys(
         .group
         .as_ref()
         .or_else(|| desc.payload.input.required_group());
+    (hue, group, series)
+}
+
+pub(crate) fn primary_group_keys(
+    desc: &PlotDescription,
+) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+    let (hue, group, series) = primary_group_columns(desc);
     let (dims, keys) = collect_group_keys(hue, group, series);
     if !dims.is_empty() {
         return (dims, keys);
@@ -1194,7 +1209,8 @@ pub(crate) fn root_layer_refs(
                     panel,
                     declaring_panel,
                 )
-                .with_domain_revision(obs_rev.clone());
+                .with_domain_revision(obs_rev.clone())
+                .with_line_domain(desc.line_group_domain());
                 out.push((r, None));
             }
             LayerSlot::Added(s) => {
@@ -1295,6 +1311,13 @@ pub(crate) fn resolve_ref(
             if !desc.payload.primary_present {
                 return Err(stale_ref_error(reference));
             }
+            let domain = desc.line_group_domain();
+            if let Some(ElementSelection::Group(key)) = reference.selection() {
+                if reference.line_group_domain() != domain.as_deref() {
+                    return Err(stale_ref_error(reference)
+                        .with_prefix(&format!("stale primary Line group domain for key {key:?}")));
+                }
+            }
             if reference.parent_id().is_none() {
                 if reference.instance() != placement || reference.role() != ElementRole::Layer {
                     return Err(stale_ref_error(reference));
@@ -1307,7 +1330,8 @@ pub(crate) fn resolve_ref(
                     reference.panel(),
                     declaring_panel,
                 )
-                .with_domain_revision(obs_rev);
+                .with_domain_revision(obs_rev)
+                .with_line_domain(domain);
                 return Ok((ResolvedTarget::PrimaryRoot, canonical));
             }
             if reference.parent_id() != Some(placement) {
@@ -1331,7 +1355,8 @@ pub(crate) fn resolve_ref(
                             reference.panel(),
                             declaring_panel,
                             obs_rev,
-                        );
+                        )
+                        .with_line_domain(domain);
                         return Ok((
                             ResolvedTarget::PrimaryChild {
                                 role,
@@ -1589,7 +1614,8 @@ pub(crate) fn query_elements(
                                 child_panel,
                                 declaring_panel,
                                 obs_rev.clone(),
-                            ),
+                            )
+                            .with_line_domain(desc.line_group_domain()),
                             None,
                         ))
                     })
@@ -2388,6 +2414,15 @@ pub(crate) fn layer_properties(layer: &Layer) -> ElementProperties {
 
 // ── Selection validation ─────────────────────────────────────────────────────
 
+fn validate_group_key(keys: &[GroupKey], key: &GroupKey) -> Result<()> {
+    if !keys.contains(key) {
+        return Err(unknown_key_error(format!(
+            "unknown group key {key:?} on target declaration"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_selection(
     desc: &PlotDescription,
     placement: &InstanceId,
@@ -2539,13 +2574,7 @@ fn validate_selection(
                 )));
             }
         }
-        ElementSelection::Group(gk) => {
-            if !group_keys.contains(gk) {
-                return Err(unknown_key_error(format!(
-                    "unknown group key {gk:?} on target declaration"
-                )));
-            }
-        }
+        ElementSelection::Group(gk) => validate_group_key(&group_keys, gk)?,
         ElementSelection::Member(mk) => {
             if !member_kinds.contains(&mk.kind()) {
                 return Err(Error::Data(
@@ -2636,7 +2665,8 @@ pub(crate) fn element_info(
                 reference.panel(),
                 declaring_panel,
             )
-            .with_domain_revision(Some(primary_obs_revision(desc, placement)));
+            .with_domain_revision(Some(primary_obs_revision(desc, placement)))
+            .with_line_domain(desc.line_group_domain());
             let (dims, keys) = primary_group_keys(desc);
             let child_vis = desc
                 .payload
@@ -3741,7 +3771,8 @@ pub(crate) fn read_element(
                 declaring_panel,
                 declaring_panel,
             )
-            .with_domain_revision(Some(primary_obs_revision(desc, placement)));
+            .with_domain_revision(Some(primary_obs_revision(desc, placement)))
+            .with_line_domain(desc.line_group_domain());
             let data_values =
                 scope_primary_child_data(desc.kind, role, side, desc.primary_layer_data(&owner));
             let props = element_properties_resolved(desc, placement, &target, &canonical);
@@ -6849,17 +6880,7 @@ pub(crate) fn has_any_primary_overrides(desc: &PlotDescription) -> bool {
 #[must_use]
 pub(crate) fn primary_row_group_key(desc: &PlotDescription, row_slot: usize) -> Option<GroupKey> {
     let mut keys: Vec<RawKey> = Vec::new();
-    let series = desc
-        .payload
-        .series
-        .as_ref()
-        .or_else(|| desc.payload.input.required_series());
-    let hue = desc.payload.hue.as_ref();
-    let group = desc
-        .payload
-        .group
-        .as_ref()
-        .or_else(|| desc.payload.input.required_group());
+    let (hue, group, series) = primary_group_columns(desc);
     if let Some(s) = series {
         keys.push(s.key_at(row_slot)?);
     }

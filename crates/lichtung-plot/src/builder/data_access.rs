@@ -92,7 +92,8 @@ impl PlotDescription {
             if slot.is_none() || slot == Some(current) {
                 references.push(
                     ElementRef::layer(root, placement, instance, current, panel, declaring_panel)
-                        .with_domain_revision(Some(rev)),
+                        .with_domain_revision(Some(rev))
+                        .with_line_domain(self.line_group_domain()),
                 );
             }
         };

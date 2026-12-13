@@ -189,6 +189,11 @@ primary scientific layer while enabling direct authored layers and editing.
   and carrier together is legal; replacing the carrier with identical
   content while the dependency survives is not. Reordering siblings and
   editing properties preserve identity.
+- A primary line group selection addresses the complete original key in
+  its actual connection fields. Recheck membership on the current binding.
+  Changing row IDs preserves a stable key. Changing a connection field or
+  its role cannot transfer that selection or its edits to a different
+  domain with coincident values.
 - Each whole Plot installed on a Canvas has a fresh placement identity.
   Resolve internal path references in the original tree, then bind the
   same leaves under the Canvas root, placement and canonical anchor before
