@@ -1157,7 +1157,7 @@ pub(crate) fn hard_height(
     Ok((pixels(height), size))
 }
 
-fn complete_request(request: &crate::text::TextLayout) -> crate::text::TextLayout {
+pub(super) fn complete_request(request: &crate::text::TextLayout) -> crate::text::TextLayout {
     let mut complete = request.clone().overflow(TextOverflow::complete());
     if let Some(lines) = request
         .instructions()

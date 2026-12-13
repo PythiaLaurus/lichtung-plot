@@ -76,40 +76,51 @@ pub(crate) fn require_distinct(
     plans: &mut [crate::render::backend::PlacedText],
     scope: &FitScope,
 ) -> Result<(), PlanError> {
+    for index in 0..plans.len() {
+        let (earlier, rest) = plans.split_at_mut(index);
+        let plan = &mut rest[0].plan;
+        if !keep_distinct(plan, earlier.iter().map(|p| &p.plan), scope)? {
+            *plan = plan.clone().hide()?;
+        }
+    }
+    Ok(())
+}
+
+/// Compare in actual owner order, after fitting and before any stroke gaps.
+/// Only the later occurrence's explicit policy can suppress it.
+pub(crate) fn keep_distinct<'a>(
+    plan: &super::ResolvedTextPlan,
+    mut earlier: impl Iterator<Item = &'a super::ResolvedTextPlan>,
+    scope: &FitScope,
+) -> Result<bool, PlanError> {
     fn display(plan: &super::ResolvedTextPlan) -> impl Iterator<Item = char> + '_ {
         plan.source
             .chars()
             .filter(|&ch| !super::ellipsis::bidi_control(ch))
     }
-    for index in 0..plans.len() {
-        let requested = plans[index]
-            .plan
-            .request
+    let Some(overflow) = plan
+        .request
+        .as_ref()
+        .and_then(|r| r.instructions().overflow.as_ref())
+    else {
+        return Ok(true);
+    };
+    if plan.lines.is_empty()
+        || overflow
+            .ellipsis
             .as_ref()
-            .and_then(|request| request.instructions().overflow.as_ref());
-        if plans[index].plan.lines.is_empty()
-            || requested
-                .and_then(|overflow| overflow.ellipsis.as_ref())
-                .is_none_or(|ellipsis| ellipsis.distinct != Some(true))
-        {
-            continue;
-        }
-        if (0..index).any(|prior| {
-            !plans[prior].plan.lines.is_empty()
-                && display(&plans[prior].plan).eq(display(&plans[index].plan))
-        }) {
-            match requested.map_or(TextFailure::Error, |overflow| overflow.failure) {
-                TextFailure::Error => {
-                    return Err(scope
-                        .failure(FitKind::Text, "text views become ambiguous after ellipsis")
-                        .into())
-                }
-                TextFailure::Hide => plans[index].plan = plans[index].plan.clone().hide()?,
-                TextFailure::Clip | TextFailure::Visible => {}
-            }
-        }
+            .is_none_or(|e| e.distinct != Some(true))
+        || !earlier.any(|prior| !prior.lines.is_empty() && display(prior).eq(display(plan)))
+    {
+        return Ok(true);
     }
-    Ok(())
+    match overflow.failure {
+        TextFailure::Error => Err(scope
+            .failure(FitKind::Text, "text views become ambiguous after ellipsis")
+            .into()),
+        TextFailure::Hide => Ok(false),
+        TextFailure::Clip | TextFailure::Visible => Ok(true),
+    }
 }
 
 /// Required groups use the same transformed footprint as reduction and painting.

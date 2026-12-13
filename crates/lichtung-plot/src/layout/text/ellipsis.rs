@@ -4,14 +4,13 @@ use super::{DisplayFragment, PhysicalTextAlignment, ResolvedTextPlan};
 use crate::layout::fit::{FitOutcome, FitScope};
 use crate::text::TextAppearance;
 use crate::{
-    text::{TextDirection, TextElision, TextEllipsis, TextOverflow},
+    text::{TextDirection, TextElision, TextEllipsis},
     Error,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "one explicit ellipsis transaction preserves complete source admission, paragraph context, source-bounded views and terminal handling"
 )]
 pub(crate) fn measure(
@@ -25,17 +24,7 @@ pub(crate) fn measure(
     policy: &TextEllipsis,
 ) -> Result<FitOutcome<ResolvedTextPlan>, Error> {
     let original = appearance.layout.expect("ellipsis request");
-    let mut request = original.clone().overflow(TextOverflow::complete());
-    if let Some(lines) = policy.lines {
-        let bounds = request
-            .instructions()
-            .bounds
-            .unwrap_or(crate::text::TextBounds::new(None, None, None)?);
-        request.edit_instructions().bounds = Some(crate::text::TextBounds {
-            lines: Some(bounds.lines.map_or(lines, |bound| bound.min(lines))),
-            ..bounds
-        });
-    }
+    let mut request = super::font_fit::complete_request(original);
     let selected = TextAppearance {
         layout: Some(&request),
         ..appearance
@@ -72,79 +61,35 @@ pub(crate) fn measure(
         FitOutcome::Measured(plan) => plan,
         FitOutcome::Miss(miss) => return Ok(FitOutcome::Miss(miss)),
     };
-    crate::text::validate_for(&policy.marker, "ellipsis marker")?;
-    let mut boundaries = crate::data::source::collect_source(
-        source.grapheme_indices(true).map(|(index, _)| Ok(index)),
+    let selected = abbreviate(
+        theme,
+        source,
+        original,
+        &basis,
+        policy,
+        |candidate, view, direction| {
+            request.edit_instructions().direction = Some(direction);
+            Ok(
+                match super::request::measure_current(
+                    candidate,
+                    view,
+                    TextAppearance {
+                        layout: Some(&request),
+                        ..appearance
+                    },
+                    width,
+                    alignment,
+                    owner,
+                    scope,
+                )? {
+                    FitOutcome::Measured(plan) => Some((plan, ())),
+                    FitOutcome::Miss(_) => None,
+                },
+            )
+        },
     )?;
-    crate::data::source::reserve_source(&mut boundaries, 1)?;
-    boundaries.push(source.len());
-    let count = boundaries.len() - 1;
-    let rtl = match original.instructions().direction.unwrap_or_default() {
-        TextDirection::RightToLeft => true,
-        TextDirection::LeftToRight => false,
-        TextDirection::Auto => basis.lines.first().is_some_and(|line| {
-            line.base_direction == crate::font::canonical::ShapingDirection::RightToLeft
-        }),
-    };
-    request.edit_instructions().direction = Some(if rtl {
-        TextDirection::RightToLeft
-    } else {
-        TextDirection::LeftToRight
-    });
-    let position = match policy.position {
-        TextElision::Left => {
-            if rtl {
-                TextElision::End
-            } else {
-                TextElision::Start
-            }
-        }
-        TextElision::Right => {
-            if rtl {
-                TextElision::Start
-            } else {
-                TextElision::End
-            }
-        }
-        position => position,
-    };
-    let weights = grapheme_weights(&basis, &boundaries)?;
-    for kept in (0..count).rev() {
-        let left = match position {
-            TextElision::Start => 0,
-            TextElision::End => kept,
-            TextElision::Middle => balanced_split(kept, count, &weights),
-            _ => unreachable!("physical direction resolved"),
-        };
-        let right = count - (kept - left);
-        let (view, map) = view(source, boundaries[left], boundaries[right], &policy.marker)?;
-        crate::operation::checkpoint()?;
-        let styles = theme
-            .trial
-            .styles
-            .map(|styles| styles.view(&view, &map))
-            .transpose()?;
-        let mut candidate = *theme;
-        candidate.trial.styles = styles.as_ref();
-        match super::request::measure_current(
-            &candidate,
-            &view,
-            TextAppearance {
-                layout: Some(&request),
-                ..appearance
-            },
-            width,
-            alignment,
-            owner,
-            scope,
-        )? {
-            FitOutcome::Measured(plan) => {
-                return Ok(FitOutcome::Measured(
-                    plan.with_display(source, map)?.with_request(Some(original)),
-                ))
-            }
-            FitOutcome::Miss(_) => {}
-        }
+    if let Some((plan, ())) = selected {
+        return Ok(FitOutcome::Measured(plan.with_request(Some(original))));
     }
     // No marker/view fits. Only the caller's terminal spatial action may recover.
     let mut terminal = original.clone();
@@ -171,6 +116,82 @@ pub(crate) fn measure(
             FitOutcome::Miss(miss) => FitOutcome::Miss(miss),
         },
     )
+}
+
+/// Visit the same derived paragraphs for every assignment. The caller has
+/// admitted and shaped the complete source at this size and supplies only
+/// the measurement predicate and any placement data for the winning view.
+pub(super) fn abbreviate<T>(
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    source: &str,
+    original: &crate::text::TextLayout,
+    basis: &ResolvedTextPlan,
+    policy: &TextEllipsis,
+    mut measure: impl FnMut(
+        &crate::text::TextRequestContext<'_, '_>,
+        &str,
+        TextDirection,
+    ) -> crate::Result<Option<(ResolvedTextPlan, T)>>,
+) -> crate::Result<Option<(ResolvedTextPlan, T)>> {
+    crate::text::validate_for(&policy.marker, "ellipsis marker")?;
+    let mut boundaries = crate::data::source::collect_source(
+        source.grapheme_indices(true).map(|(index, _)| Ok(index)),
+    )?;
+    crate::data::source::reserve_source(&mut boundaries, 1)?;
+    boundaries.push(source.len());
+    let count = boundaries.len() - 1;
+    let rtl = match original.instructions().direction.unwrap_or_default() {
+        TextDirection::RightToLeft => true,
+        TextDirection::LeftToRight => false,
+        TextDirection::Auto => basis.lines.first().is_some_and(|line| {
+            line.base_direction == crate::font::canonical::ShapingDirection::RightToLeft
+        }),
+    };
+    let direction = if rtl {
+        TextDirection::RightToLeft
+    } else {
+        TextDirection::LeftToRight
+    };
+    let position = match policy.position {
+        TextElision::Left => {
+            if rtl {
+                TextElision::End
+            } else {
+                TextElision::Start
+            }
+        }
+        TextElision::Right => {
+            if rtl {
+                TextElision::Start
+            } else {
+                TextElision::End
+            }
+        }
+        position => position,
+    };
+    let weights = grapheme_weights(basis, &boundaries)?;
+    for kept in (0..count).rev() {
+        let left = match position {
+            TextElision::Start => 0,
+            TextElision::End => kept,
+            TextElision::Middle => balanced_split(kept, count, &weights),
+            _ => unreachable!("physical direction resolved"),
+        };
+        let right = count - (kept - left);
+        let (view, map) = view(source, boundaries[left], boundaries[right], &policy.marker)?;
+        crate::operation::checkpoint()?;
+        let styles = theme
+            .trial
+            .styles
+            .map(|styles| styles.view(&view, &map))
+            .transpose()?;
+        let mut candidate = *theme;
+        candidate.trial.styles = styles.as_ref();
+        if let Some((plan, data)) = measure(&candidate, &view, direction)? {
+            return Ok(Some((plan.with_display(source, map)?, data)));
+        }
+    }
+    Ok(None)
 }
 
 fn balanced_split(kept: usize, count: usize, prefix: &[u128]) -> usize {
