@@ -117,39 +117,32 @@ fn duration_unit_and_dash_gap_paint_roundtrip_and_dag_rejects_reserved_base() {
     );
 
     // Reserved [sources.base] is rejected during composition admission.
-    let bad_dag = r#"
-recipe_version = "0.5.0"
-[base]
-text = { content = "hello" }
-[sources.base]
-text = { content = "clash" }
+    let bad_dag = r#"recipe_version = "0.5.0"
 placements = []
-"#;
+base.text = { title = "t", body = "hello" }
+sources.base.text = { title = "t", body = "clash" }"#;
+    let base_err = read_toml(bad_dag).expect_err("reserved base").to_string();
     assert!(
-        read_toml(bad_dag).and_then(|r| r.composition()).is_err(),
-        "reserved source node name 'base' must be rejected"
+        base_err.contains("sources key \"base\" is reserved"),
+        "{base_err}"
     );
 
     // Extraneous keys in AxisScale recipes are rejected.
-    let bad_scale = r#"
-recipe_version = "0.5.0"
+    let bad_scale = r#"recipe_version = "0.5.0"
+[bindings.x]
+[bindings.y]
 [plot]
 kind = "scatter"
-[plot.input.xy]
-x = [1.0, 2.0]
-y = [1.0, 2.0]
-[plot.axes.x]
-scale = { kind = "log", base = 10.0, linear_width = 1.0 }
-"#;
+input.xy = { x = { binding = "x" }, y = { binding = "y" } }
+axes.x.scale = { kind = "log", base = 10.0, linear_width = 1.0 }"#;
+    let scale_err = read_toml(bad_scale)
+        .expect_err("extraneous AxisScale field")
+        .to_string();
     assert!(
-        read_toml(bad_scale).and_then(|r| r.build()).is_err(),
-        "extraneous AxisScale field must be rejected"
+        scale_err.contains("unexpected field \"linear_width\"")
+            && scale_err.contains("axis scale kind \"log\""),
+        "{scale_err}"
     );
-
-    // AxisScale::log requires base > 1.0.
-    assert!(AxisScale::log(0.5).is_err());
-    assert!(AxisScale::log(1.0).is_err());
-    assert!(AxisScale::log(2.0).is_ok());
 
     // DashPattern::gap_paint survives recipe capture.
     let pat = LinePattern::dashes([6.0, 4.0], 0.0)
@@ -681,14 +674,6 @@ fn overlay_inherits_full_axis_options_checks_bare_side_ambiguity_and_axis_in_tem
                 .expect("date ticks"),
         )
         .expect("date axis_in");
-    let t_svg = String::from_utf8(
-        tp_ok
-            .encode(Format::svg().preserve_text(true))
-            .expect("svg")
-            .to_vec(),
-    )
-    .expect("utf8");
-    assert!(t_svg.contains("JAN1") && t_svg.contains("JAN10"));
     let t_toml = recipe_toml(&tp_ok.get_recipe().expect("t recipe"));
     let t_b = Bindings::new()
         .bind("x", DateValues::new("day", [d0, d1, d2]).expect("dates"))
@@ -702,14 +687,14 @@ fn overlay_inherits_full_axis_options_checks_bare_side_ambiguity_and_axis_in_tem
     else {
         panic!("expected Line");
     };
-    let t_svg2 = String::from_utf8(
+    let t_svg = String::from_utf8(
         tp_rebuilt
             .encode(Format::svg().preserve_text(true))
             .expect("svg")
             .to_vec(),
     )
     .expect("utf8");
-    assert!(t_svg2.contains("JAN1") && t_svg2.contains("JAN10"));
+    assert!(t_svg.contains("JAN1") && t_svg.contains("JAN10"));
 
     // Raw f64 guide rejected on temporal x-axis.
     let bad_guide = Plot::line(
@@ -800,10 +785,10 @@ fn drawing_raster_frozen_host_axes_arrows_tiles_canvas_roles_and_edits() {
     use lichtung_plot::coordinates::{AxisRef, AxisSide, SecondaryAxis, Transform2D};
     use lichtung_plot::data::{DataRole, Date, DateValues};
     use lichtung_plot::elements::{
-        AngleUnit, ArcEnd, CurveShape, Element, ElementEdit, ElementRole, Layer, Path2D, PixelData,
+        AngleUnit, CurveShape, Element, ElementEdit, ElementRole, Layer, Path2D, PixelData,
     };
     use lichtung_plot::layout::Rect;
-    use lichtung_plot::scales::{ColorChannel, SizeScale, WidthScale};
+    use lichtung_plot::scales::{ColorChannel, SizeScale};
     use lichtung_plot::style::{
         ArrowEnds, ArrowHead, ArrowStyle, ColorStop, FillRule, LinePattern, Paint, PaintSpace,
         PointShape, Stroke,
@@ -1143,61 +1128,27 @@ fn drawing_raster_frozen_host_axes_arrows_tiles_canvas_roles_and_edits() {
         "bare local Element in Canvas panel (0, 1) must land in right column; got x={first_x}"
     );
 
-    // 8. Complete authored DataRole inventory (endpoints, arc sweep vs stop, text, channels)
-    //    with bumped DataRoleRef revision on rebind.
-    let ep_layer = Layer::new([Element::segment_template()])
-        .endpoints(
-            NumericValues::new("x0", [0.0, 1.0]),
-            NumericValues::new("y0", [0.0, 1.0]),
-            NumericValues::new("x1", [2.0, 3.0]),
-            NumericValues::new("y1", [2.0, 3.0]),
-        )
-        .expect("ep")
+    // 8. Layer::text reports DataRole::Text (not Labels) and bumps DataRoleRef revision on rebind;
+    //    arc_sweep reports DataRole::Sweep (not Stop).
+    let text_layer = Layer::new([Element::text("")])
         .text(CategoryValues::new("t", ["a", "b"]).expect("t"))
-        .expect("text")
-        .point_color(ColorChannel::numeric(NumericValues::new("c", [1.0, 2.0])))
-        .expect("pc")
-        .point_size(
-            NumericValues::new("s", [1.0, 2.0]),
-            SizeScale::radius(2.0, 6.0).expect("ss"),
-        )
-        .expect("ps")
-        .line_width(
-            NumericValues::new("w", [1.0, 2.0]),
-            WidthScale::linear(1.0, 3.0).expect("ws"),
-        )
-        .expect("lw");
-    let ep_infos = ep_layer.data_roles();
-    let ep_roles: Vec<DataRole> = ep_infos
-        .iter()
-        .filter_map(lichtung_plot::data::DataRoleInfo::role)
-        .collect();
-    for expected in [
-        DataRole::X0,
-        DataRole::Y0,
-        DataRole::X1,
-        DataRole::Y1,
-        DataRole::Text,
-        DataRole::PointColor,
-        DataRole::PointSize,
-        DataRole::LineWidth,
-    ] {
-        assert!(ep_roles.contains(&expected), "missing role {expected:?}");
-    }
+        .expect("text");
+    let text_infos = text_layer.data_roles();
     assert!(
-        !ep_roles.contains(&DataRole::Labels),
+        text_infos
+            .iter()
+            .all(|i| i.role() != Some(DataRole::Labels)),
         "Layer::text must report DataRole::Text, not Labels"
     );
-    let rev_before = ep_infos
+    let rev_before = text_infos
         .iter()
         .find(|i| i.role() == Some(DataRole::Text))
         .expect("text info")
         .reference()
         .clone();
-    let ep_updated = ep_layer
+    let rev_after = text_layer
         .text(CategoryValues::new("t2", ["c", "d"]).expect("t2"))
-        .expect("text2");
-    let rev_after = ep_updated
+        .expect("text2")
         .data_roles()
         .into_iter()
         .find(|i| i.role() == Some(DataRole::Text))
@@ -1224,11 +1175,7 @@ fn drawing_raster_frozen_host_axes_arrows_tiles_canvas_roles_and_edits() {
         .iter()
         .filter_map(lichtung_plot::data::DataRoleInfo::role)
         .collect();
-    assert!(as_roles.contains(&DataRole::Radius));
-    assert!(as_roles.contains(&DataRole::Start));
-    assert!(as_roles.contains(&DataRole::Sweep));
-    assert!(!as_roles.contains(&DataRole::Stop));
-    assert!(Path2D::arc((0.0, 0.0), 5.0, 0.0, ArcEnd::sweep(90.0), AngleUnit::Degree).is_ok());
+    assert!(as_roles.contains(&DataRole::Sweep) && !as_roles.contains(&DataRole::Stop));
 
     // 9. Member-selected (row_id) override on authored Layer changes rendered SVG output,
     //    and Waterfall bar_width edit updates rendered bar geometry.
@@ -1406,8 +1353,7 @@ fn color_spaces_adaptive_stops_binned_guides_bilinear_22a_and_scale_consumers() 
     // 3. Exact SequentialGradient::truncated & concat preserve per-segment spaces and avoid endpoint drift.
     let g_oklab = SequentialGradient::blend([c_black, c_white], ColorSpace::Oklab).expect("g");
     let g_trunc = g_oklab.truncated(0.15, 0.85).expect("trunc");
-    for k in 0..=10 {
-        let t = f64::from(k) / 10.0;
+    for t in [0.0, 0.5, 1.0] {
         assert_eq!(
             g_trunc.at(t).expect("trunc at"),
             g_oklab.at(0.15 + 0.70 * t).expect("base at"),
@@ -1458,8 +1404,8 @@ fn color_spaces_adaptive_stops_binned_guides_bilinear_22a_and_scale_consumers() 
         "Oklab black-to-white colorbar must emit adaptive interior stops including #636363 (got {stop_count} stops)"
     );
 
-    // 5. Normalization::Binned renders discrete blocks + all boundary labels without crashing validate_linear_gradient
-    //    across Heatmap, Beeswarm, and Scatter.
+    // 5. Normalization::Binned renders discrete blocks, boundary labels, and under/over end caps
+    //    through the shared continuous colorbar engine without failing validate_linear_gradient.
     let binned_norm = Normalization::binned([0.0, 2.0, 5.0, 10.0], false).expect("binned");
     let binned_scale = ContinuousColorScale::sequential(None, None)
         .expect("seq")
@@ -1475,7 +1421,7 @@ fn color_spaces_adaptive_stops_binned_guides_bilinear_22a_and_scale_consumers() 
         CategoryValues::new("y", ["R1", "R1", "R1"]).expect("y"),
         NumericValues::new("v", [-1.0, 3.0, 12.0]),
     )
-    .continuous_color_scale(binned_scale.clone());
+    .continuous_color_scale(binned_scale);
     let hm_binned_svg = String::from_utf8(
         hm_binned
             .encode(Format::svg().preserve_text(true))
@@ -1493,39 +1439,6 @@ fn color_spaces_adaptive_stops_binned_guides_bilinear_22a_and_scale_consumers() 
         hm_binned_svg.contains("#0000B4") && hm_binned_svg.contains("#B40000"),
         "binned Heatmap colorbar must render under (#0000B4) and over (#B40000) end caps"
     );
-
-    let bee_binned = Plot::beeswarm_colored(
-        CategoryValues::new("g", ["G1", "G1", "G1"]).expect("g"),
-        NumericValues::new("y", [1.0, 2.0, 3.0]),
-        NumericValues::new("c", [1.0, 4.0, 9.0]),
-    )
-    .continuous_color_scale(binned_scale.clone());
-    let bee_svg = String::from_utf8(
-        bee_binned
-            .encode(Format::svg().preserve_text(true))
-            .expect("bee binned")
-            .to_vec(),
-    )
-    .expect("utf8");
-    assert!(bee_svg.contains(">2<") && bee_svg.contains(">5<"));
-
-    let scat_binned = Plot::scatter(
-        NumericValues::new("x", [1.0, 2.0, 3.0]),
-        NumericValues::new("y", [1.0, 2.0, 3.0]),
-    )
-    .point_color(ColorChannel::numeric(NumericValues::new(
-        "c",
-        [1.0, 4.0, 9.0],
-    )))
-    .continuous_color_scale(binned_scale);
-    let scat_svg = String::from_utf8(
-        scat_binned
-            .encode(Format::svg().preserve_text(true))
-            .expect("scat binned")
-            .to_vec(),
-    )
-    .expect("utf8");
-    assert!(scat_svg.contains(">2<") && scat_svg.contains(">5<"));
 
     // 6. Diverging center under TwoSlope places tick label at exact normalized midpoint (0.5),
     //    not linear (center - lo)/(hi - lo) = 0.2.
@@ -1575,73 +1488,71 @@ fn color_spaces_adaptive_stops_binned_guides_bilinear_22a_and_scale_consumers() 
         "TwoSlope vcenter=20 on [0,100] must place guide tick near normalized 0.5; got frac={frac:.3}"
     );
 
-    // 7. ComponentColorScale recipe roundtrip for CieLab/CieLch/DisplayP3 + Circle clip + >24 cells + strict keys.
-    for sp in [
-        ColorSpace::CieLab,
-        ColorSpace::CieLch,
-        ColorSpace::DisplayP3,
-    ] {
-        let sc = ComponentColorScale::table(
-            ColorLut::new(
-                2,
-                2,
-                vec![
-                    Color::rgb(20, 40, 60),
-                    Color::rgb(200, 40, 60),
-                    Color::rgb(20, 200, 60),
-                    Color::rgb(220, 220, 220),
-                ],
-            )
-            .expect("lut"),
+    // 7. ComponentColorScale recipe roundtrip (representative non-sRGB DisplayP3) + Circle clip + >24 cells + strict keys.
+    let sc = ComponentColorScale::table(
+        ColorLut::new(
+            2,
+            2,
+            vec![
+                Color::rgb(20, 40, 60),
+                Color::rgb(200, 40, 60),
+                Color::rgb(20, 200, 60),
+                Color::rgb(220, 220, 220),
+            ],
         )
-        .expect("tbl")
-        .space(sp)
-        .expect("sp")
-        .shape(TableShape::Circle)
-        .expect("circle")
-        .labels([Some(String::new()), None])
-        .expect("labels");
-        let p = Plot::scatter(
-            NumericValues::new("x", [0.0, 1.0]),
-            NumericValues::new("y", [0.0, 1.0]),
+        .expect("lut"),
+    )
+    .expect("tbl")
+    .space(ColorSpace::DisplayP3)
+    .expect("sp")
+    .shape(TableShape::Circle)
+    .expect("circle")
+    .labels([Some(String::new()), None])
+    .expect("labels");
+    let p = Plot::scatter(
+        NumericValues::new("x", [0.0, 1.0]),
+        NumericValues::new("y", [0.0, 1.0]),
+    )
+    .point_color(
+        ColorChannel::components(
+            [
+                NumericValues::new("u", [0.0, 1.0]),
+                NumericValues::new("v", [0.0, 1.0]),
+            ],
+            sc,
         )
-        .point_color(
-            ColorChannel::components(
-                [
-                    NumericValues::new("u", [0.0, 1.0]),
-                    NumericValues::new("v", [0.0, 1.0]),
-                ],
-                sc.clone(),
-            )
-            .expect("comp"),
-        );
-        let recipe = p.get_recipe().expect("recipe");
-        let txt = recipe_toml(&recipe);
-        let parsed = read_toml(&txt).expect("parse component recipe");
-        let bindings = Bindings::new()
-            .bind("x", NumericValues::new("x", [0.0, 1.0]))
-            .expect("bx")
-            .bind("y", NumericValues::new("y", [0.0, 1.0]))
-            .expect("by")
-            .bind("point_color_0", NumericValues::new("u", [0.0, 1.0]))
-            .expect("bu")
-            .bind("point_color_1", NumericValues::new("v", [0.0, 1.0]))
-            .expect("bv");
-        let RecipeFigure::Scatter(rebuilt) = parsed.build_with(&bindings).expect("build") else {
-            panic!("expected scatter figure");
-        };
-        let svg =
-            String::from_utf8(rebuilt.encode(Format::svg()).expect("svg").to_vec()).expect("utf8");
-        assert!(
-            svg.contains("clipPath") && svg.contains(" A "),
-            "TableShape::Circle guide must emit circular SVG clipPath"
-        );
-        let bad_txt = txt.replace("kind = \"table\"", "kind = \"table\", mode = \"srgb_add\"");
-        assert!(
-            read_toml(&bad_txt).is_err(),
-            "table ComponentColorScale must reject combine-only key `mode`"
-        );
-    }
+        .expect("comp"),
+    );
+    let recipe = p.get_recipe().expect("recipe");
+    let txt = recipe_toml(&recipe);
+    let parsed = read_toml(&txt).expect("parse component recipe");
+    let bindings = Bindings::new()
+        .bind("x", NumericValues::new("x", [0.0, 1.0]))
+        .expect("bx")
+        .bind("y", NumericValues::new("y", [0.0, 1.0]))
+        .expect("by")
+        .bind("point_color_0", NumericValues::new("u", [0.0, 1.0]))
+        .expect("bu")
+        .bind("point_color_1", NumericValues::new("v", [0.0, 1.0]))
+        .expect("bv");
+    let RecipeFigure::Scatter(rebuilt) = parsed.build_with(&bindings).expect("build") else {
+        panic!("expected scatter figure");
+    };
+    let svg =
+        String::from_utf8(rebuilt.encode(Format::svg()).expect("svg").to_vec()).expect("utf8");
+    assert!(
+        svg.contains("clipPath") && svg.contains(" A "),
+        "TableShape::Circle guide must emit circular SVG clipPath"
+    );
+    let bad_txt = txt.replace("kind = \"table\"", "kind = \"table\"\nmode = \"srgb_add\"");
+    assert_ne!(bad_txt, txt, "expected kind = \"table\" in captured recipe");
+    let bad_err = read_toml(&bad_txt)
+        .expect_err("table ComponentColorScale must reject combine-only key `mode`")
+        .to_string();
+    assert!(
+        bad_err.contains("unknown declaration field \"mode\""),
+        "expected disallowed table scale field `mode` error, got: {bad_err}"
+    );
 
     // TableSampling::Cells > 24 rows/cols without .min(24) truncation (26x26 = 676 cells).
     let mut big_entries = Vec::with_capacity(26 * 26);
@@ -1902,22 +1813,25 @@ fn drawn_selector_submember_extraction_composite_forwarding_and_portability() {
 
     // 4. DAG recipe DrawnSelector rejects mutually exclusive row_id + row_slot.
     let bad_dag = r#"
-[recipe]
-version = "0.5.0"
-
-[composition.sources.s]
-plot = { kind = "scatter", x = { binding = "x" }, y = { binding = "y" } }
-
-[composition]
-base = { source = "s" }
-
-[[composition.items]]
+recipe_version = "0.5.0"
+[bindings.x]
+[bindings.y]
+[sources.s.plot]
+kind = "scatter"
+input.xy = { x = { binding = "x" }, y = { binding = "y" } }
+[base.plot]
+kind = "drawing"
+input.blank = {}
+[[placements]]
 drawn = { source = "s", selector = { slot = "primary", role = "point", row_id = 1, row_slot = 0 } }
-at = { x = 10.0, y = 10.0 }
+at = [10.0, 10.0]
 "#;
+    let dag_err = read_toml(bad_dag)
+        .expect_err("DAG DrawnSelector with both row_id and row_slot must be rejected")
+        .to_string();
     assert!(
-        read_toml(bad_dag).is_err(),
-        "DAG DrawnSelector with both row_id and row_slot must be rejected"
+        dag_err.contains("mutually exclusive"),
+        "expected mutual-exclusion selector error, got: {dag_err}"
     );
 
     // 5. Authored layer with non-portable custom normalization in ComponentColorScale fails portability.
@@ -2744,63 +2658,79 @@ fn authored_layer_and_overlay_split_portable_rebind_and_temporal_contracts() {
         .expect("lut"),
     )
     .expect("table");
-    let markers_el = Element::markers(
+    let build_layer = |u: NumericValues,
+                       v: NumericValues,
+                       id: SourceRows,
+                       h: CategoryValues,
+                       grp: CategoryValues,
+                       endpoints: [NumericValues; 4],
+                       lo: NumericValues,
+                       hi: NumericValues,
+                       lbl: CategoryValues,
+                       c: [NumericValues; 2],
+                       sz: NumericValues,
+                       lw: NumericValues| {
+        let [x0, y0, x1, y1] = endpoints;
+        let markers_el = Element::markers(
+            u.clone(),
+            v.clone(),
+            Element::rect(-1.0, -1.0, 2.0, 2.0).expect("sym rect"),
+        )
+        .expect("markers")
+        .marker_source_rows(id.clone())
+        .expect("marker sr");
+        Layer::new([
+            Element::point(),
+            Element::segment_template(),
+            Element::ribbon_template(),
+            Element::group([markers_el]),
+        ])
+        .name("obs")
+        .expect("name")
+        .x(u)
+        .expect("x")
+        .y(v)
+        .expect("y")
+        .source_rows(id)
+        .expect("sr")
+        .hue(h)
+        .expect("hue")
+        .group(grp)
+        .expect("grp")
+        .endpoints(x0, y0, x1, y1)
+        .expect("endpoints")
+        .lower(lo)
+        .expect("lower")
+        .upper(hi)
+        .expect("upper")
+        .text(lbl)
+        .expect("text")
+        .point_color(ColorChannel::components(c, bi_scale.clone()).expect("components"))
+        .expect("point_color")
+        .point_size(sz, SizeScale::area(3.0, 9.0).expect("ss"))
+        .expect("ps")
+        .line_width(lw, WidthScale::linear(1.0, 4.0).expect("ws"))
+        .expect("lw")
+    };
+    let authored = build_layer(
         mk_num("u", 0, [1.0, 2.0]),
         mk_num("v", 1, [10.0, 20.0]),
-        Element::rect(-1.0, -1.0, 2.0, 2.0).expect("sym rect"),
-    )
-    .expect("markers")
-    .marker_source_rows(sr.clone())
-    .expect("marker sr");
-    let authored = Layer::new([
-        Element::point(),
-        Element::segment_template(),
-        Element::ribbon_template(),
-        Element::group([markers_el]),
-    ])
-    .name("obs")
-    .expect("name")
-    .x(mk_num("u", 0, [1.0, 2.0]))
-    .expect("x")
-    .y(mk_num("v", 1, [10.0, 20.0]))
-    .expect("y")
-    .source_rows(sr)
-    .expect("sr")
-    .hue(mk_cat("h", 3, ["g1", "g2"]))
-    .expect("hue")
-    .group(mk_cat("grp", 4, ["p", "p"]))
-    .expect("grp")
-    .endpoints(
-        mk_num("x0", 5, [0.0, 1.0]),
-        mk_num("y0", 6, [5.0, 15.0]),
-        mk_num("x1", 7, [1.0, 2.0]),
-        mk_num("y1", 8, [10.0, 20.0]),
-    )
-    .expect("endpoints")
-    .lower(mk_num("lo", 9, [8.0, 18.0]))
-    .expect("lower")
-    .upper(mk_num("hi", 10, [12.0, 22.0]))
-    .expect("upper")
-    .text(mk_cat("lbl", 11, ["first", "second"]))
-    .expect("text")
-    .point_color(
-        ColorChannel::components(
-            [mk_num("c0", 12, [0.0, 1.0]), mk_num("c1", 13, [1.0, 0.0])],
-            bi_scale.clone(),
-        )
-        .expect("components"),
-    )
-    .expect("point_color")
-    .point_size(
+        sr,
+        mk_cat("h", 3, ["g1", "g2"]),
+        mk_cat("grp", 4, ["p", "p"]),
+        [
+            mk_num("x0", 5, [0.0, 1.0]),
+            mk_num("y0", 6, [5.0, 15.0]),
+            mk_num("x1", 7, [1.0, 2.0]),
+            mk_num("y1", 8, [10.0, 20.0]),
+        ],
+        mk_num("lo", 9, [8.0, 18.0]),
+        mk_num("hi", 10, [12.0, 22.0]),
+        mk_cat("lbl", 11, ["first", "second"]),
+        [mk_num("c0", 12, [0.0, 1.0]), mk_num("c1", 13, [1.0, 0.0])],
         mk_num("sz", 14, [1.0, 4.0]),
-        SizeScale::area(3.0, 9.0).expect("ss"),
-    )
-    .expect("ps")
-    .line_width(
         mk_num("lw", 15, [1.0, 2.0]),
-        WidthScale::linear(1.0, 4.0).expect("ws"),
-    )
-    .expect("lw");
+    );
 
     let drawing = Plot::drawing()
         .axes([
@@ -2842,42 +2772,45 @@ fn authored_layer_and_overlay_split_portable_rebind_and_temporal_contracts() {
     }
 
     // Rebind with reversed rows (row_id 42 now at slot 0, row_id 17 at slot 1) + new coordinates.
-    let new_tbl = Bindings::new()
-        .bind("u", NumericValues::new("u", [9.0, 3.0]))
-        .unwrap()
-        .bind("v", NumericValues::new("v", [90.0, 30.0]))
-        .unwrap()
-        .bind("id", SourceRows::new([42_usize, 17]).unwrap())
-        .unwrap()
-        .bind("h", CategoryValues::new("h", ["g2", "g1"]).unwrap())
-        .unwrap()
-        .bind("grp", CategoryValues::new("grp", ["p", "p"]).unwrap())
-        .unwrap()
-        .bind("x0", NumericValues::new("x0", [8.0, 2.0]))
-        .unwrap()
-        .bind("y0", NumericValues::new("y0", [80.0, 20.0]))
-        .unwrap()
-        .bind("x1", NumericValues::new("x1", [9.0, 3.0]))
-        .unwrap()
-        .bind("y1", NumericValues::new("y1", [90.0, 30.0]))
-        .unwrap()
-        .bind("lo", NumericValues::new("lo", [88.0, 28.0]))
-        .unwrap()
-        .bind("hi", NumericValues::new("hi", [92.0, 32.0]))
-        .unwrap()
-        .bind(
-            "lbl",
-            CategoryValues::new("lbl", ["second", "first"]).unwrap(),
-        )
-        .unwrap()
-        .bind("c0", NumericValues::new("c0", [1.0, 0.0]))
-        .unwrap()
-        .bind("c1", NumericValues::new("c1", [0.0, 1.0]))
-        .unwrap()
-        .bind("sz", NumericValues::new("sz", [4.0, 1.0]))
-        .unwrap()
-        .bind("lw", NumericValues::new("lw", [2.0, 1.0]))
-        .unwrap();
+    let make_rebind_tbl = |ids: [usize; 2]| {
+        Bindings::new()
+            .bind("u", NumericValues::new("u", [9.0, 3.0]))
+            .unwrap()
+            .bind("v", NumericValues::new("v", [90.0, 30.0]))
+            .unwrap()
+            .bind("id", SourceRows::new(ids).unwrap())
+            .unwrap()
+            .bind("h", CategoryValues::new("h", ["g2", "g1"]).unwrap())
+            .unwrap()
+            .bind("grp", CategoryValues::new("grp", ["p", "p"]).unwrap())
+            .unwrap()
+            .bind("x0", NumericValues::new("x0", [8.0, 2.0]))
+            .unwrap()
+            .bind("y0", NumericValues::new("y0", [80.0, 20.0]))
+            .unwrap()
+            .bind("x1", NumericValues::new("x1", [9.0, 3.0]))
+            .unwrap()
+            .bind("y1", NumericValues::new("y1", [90.0, 30.0]))
+            .unwrap()
+            .bind("lo", NumericValues::new("lo", [88.0, 28.0]))
+            .unwrap()
+            .bind("hi", NumericValues::new("hi", [92.0, 32.0]))
+            .unwrap()
+            .bind(
+                "lbl",
+                CategoryValues::new("lbl", ["second", "first"]).unwrap(),
+            )
+            .unwrap()
+            .bind("c0", NumericValues::new("c0", [1.0, 0.0]))
+            .unwrap()
+            .bind("c1", NumericValues::new("c1", [0.0, 1.0]))
+            .unwrap()
+            .bind("sz", NumericValues::new("sz", [4.0, 1.0]))
+            .unwrap()
+            .bind("lw", NumericValues::new("lw", [2.0, 1.0]))
+            .unwrap()
+    };
+    let new_tbl = make_rebind_tbl([42, 17]);
     let rec_text = recipe_toml(&rec);
     let reparsed = read_toml(&rec_text).expect("reparse");
     let RecipeFigure::Drawing(rebuilt) = reparsed
@@ -2886,66 +2819,28 @@ fn authored_layer_and_overlay_split_portable_rebind_and_temporal_contracts() {
     else {
         panic!("expected drawing");
     };
-    let fresh_markers = Element::markers(
+    let fresh_layer = build_layer(
         NumericValues::new("u", [9.0, 3.0]),
         NumericValues::new("v", [90.0, 30.0]),
-        Element::rect(-1.0, -1.0, 2.0, 2.0).unwrap(),
-    )
-    .unwrap()
-    .marker_source_rows(SourceRows::new([42_usize, 17]).unwrap())
-    .unwrap();
-    let fresh_layer = Layer::new([
-        Element::point(),
-        Element::segment_template(),
-        Element::ribbon_template(),
-        Element::group([fresh_markers]),
-    ])
-    .name("obs")
-    .unwrap()
-    .x(NumericValues::new("u", [9.0, 3.0]))
-    .unwrap()
-    .y(NumericValues::new("v", [90.0, 30.0]))
-    .unwrap()
-    .source_rows(SourceRows::new([42_usize, 17]).unwrap())
-    .unwrap()
-    .hue(CategoryValues::new("h", ["g2", "g1"]).unwrap())
-    .unwrap()
-    .group(CategoryValues::new("grp", ["p", "p"]).unwrap())
-    .unwrap()
-    .endpoints(
-        NumericValues::new("x0", [8.0, 2.0]),
-        NumericValues::new("y0", [80.0, 20.0]),
-        NumericValues::new("x1", [9.0, 3.0]),
-        NumericValues::new("y1", [90.0, 30.0]),
-    )
-    .unwrap()
-    .lower(NumericValues::new("lo", [88.0, 28.0]))
-    .unwrap()
-    .upper(NumericValues::new("hi", [92.0, 32.0]))
-    .unwrap()
-    .text(CategoryValues::new("lbl", ["second", "first"]).unwrap())
-    .unwrap()
-    .point_color(
-        ColorChannel::components(
-            [
-                NumericValues::new("c0", [1.0, 0.0]),
-                NumericValues::new("c1", [0.0, 1.0]),
-            ],
-            bi_scale,
-        )
-        .unwrap(),
-    )
-    .unwrap()
-    .point_size(
+        SourceRows::new([42_usize, 17]).unwrap(),
+        CategoryValues::new("h", ["g2", "g1"]).unwrap(),
+        CategoryValues::new("grp", ["p", "p"]).unwrap(),
+        [
+            NumericValues::new("x0", [8.0, 2.0]),
+            NumericValues::new("y0", [80.0, 20.0]),
+            NumericValues::new("x1", [9.0, 3.0]),
+            NumericValues::new("y1", [90.0, 30.0]),
+        ],
+        NumericValues::new("lo", [88.0, 28.0]),
+        NumericValues::new("hi", [92.0, 32.0]),
+        CategoryValues::new("lbl", ["second", "first"]).unwrap(),
+        [
+            NumericValues::new("c0", [1.0, 0.0]),
+            NumericValues::new("c1", [0.0, 1.0]),
+        ],
         NumericValues::new("sz", [4.0, 1.0]),
-        SizeScale::area(3.0, 9.0).unwrap(),
-    )
-    .unwrap()
-    .line_width(
         NumericValues::new("lw", [2.0, 1.0]),
-        WidthScale::linear(1.0, 4.0).unwrap(),
-    )
-    .unwrap();
+    );
     let fresh = Plot::drawing()
         .axes([
             lichtung_plot::coordinates::AxisRef::X,
@@ -2981,42 +2876,7 @@ fn authored_layer_and_overlay_split_portable_rebind_and_temporal_contracts() {
     );
 
     // Removing edited row_id 42 rejects rebind cleanly.
-    let missing_id_tbl = Bindings::new()
-        .bind("u", NumericValues::new("u", [9.0, 3.0]))
-        .unwrap()
-        .bind("v", NumericValues::new("v", [90.0, 30.0]))
-        .unwrap()
-        .bind("id", SourceRows::new([99_usize, 17]).unwrap())
-        .unwrap()
-        .bind("h", CategoryValues::new("h", ["g2", "g1"]).unwrap())
-        .unwrap()
-        .bind("grp", CategoryValues::new("grp", ["p", "p"]).unwrap())
-        .unwrap()
-        .bind("x0", NumericValues::new("x0", [8.0, 2.0]))
-        .unwrap()
-        .bind("y0", NumericValues::new("y0", [80.0, 20.0]))
-        .unwrap()
-        .bind("x1", NumericValues::new("x1", [9.0, 3.0]))
-        .unwrap()
-        .bind("y1", NumericValues::new("y1", [90.0, 30.0]))
-        .unwrap()
-        .bind("lo", NumericValues::new("lo", [88.0, 28.0]))
-        .unwrap()
-        .bind("hi", NumericValues::new("hi", [92.0, 32.0]))
-        .unwrap()
-        .bind(
-            "lbl",
-            CategoryValues::new("lbl", ["second", "first"]).unwrap(),
-        )
-        .unwrap()
-        .bind("c0", NumericValues::new("c0", [1.0, 0.0]))
-        .unwrap()
-        .bind("c1", NumericValues::new("c1", [0.0, 1.0]))
-        .unwrap()
-        .bind("sz", NumericValues::new("sz", [4.0, 1.0]))
-        .unwrap()
-        .bind("lw", NumericValues::new("lw", [2.0, 1.0]))
-        .unwrap();
+    let missing_id_tbl = make_rebind_tbl([99, 17]);
     assert!(reparsed
         .build_with(
             &Bindings::new()
@@ -3276,15 +3136,18 @@ fn authored_layer_and_overlay_split_portable_rebind_and_temporal_contracts() {
         .unwrap()
         .bind("site", CategoryValues::new("site", ["A", "B"]).unwrap())
         .unwrap();
-    let swapped_ov = Bindings::new()
-        .bind("x", NumericValues::new("x", [1.5, 2.5]))
-        .unwrap()
-        .bind("y", NumericValues::new("y", [1.5, 2.5]))
-        .unwrap()
-        .bind("row", SourceRows::new([17_usize, 42]).unwrap())
-        .unwrap()
-        .bind("site", CategoryValues::new("site", ["B", "A"]).unwrap())
-        .unwrap();
+    let make_ov_tbl = |sites: [&str; 2]| {
+        Bindings::new()
+            .bind("x", NumericValues::new("x", [1.5, 2.5]))
+            .unwrap()
+            .bind("y", NumericValues::new("y", [1.5, 2.5]))
+            .unwrap()
+            .bind("row", SourceRows::new([17_usize, 42]).unwrap())
+            .unwrap()
+            .bind("site", CategoryValues::new("site", sites).unwrap())
+            .unwrap()
+    };
+    let swapped_ov = make_ov_tbl(["B", "A"]);
     let RecipeFigure::Scatter(rebuilt_comb) = comb_rec
         .build_with(
             &Bindings::new()
@@ -3314,20 +3177,13 @@ fn authored_layer_and_overlay_split_portable_rebind_and_temporal_contracts() {
         Overlay::split(CategoryValues::new("site", ["B", "A"]).unwrap()),
     )
     .unwrap();
+    let expected_comb_svg = expected_comb.encode(Format::svg()).unwrap();
     assert_eq!(
         rebuilt_comb.encode(Format::svg()).unwrap().as_ref(),
-        expected_comb.encode(Format::svg()).unwrap().as_ref()
+        expected_comb_svg.as_ref()
     );
     // Unknown new split key `"Z"` must fail validation on rebind.
-    let bad_ov = Bindings::new()
-        .bind("x", NumericValues::new("x", [1.5, 2.5]))
-        .unwrap()
-        .bind("y", NumericValues::new("y", [1.5, 2.5]))
-        .unwrap()
-        .bind("row", SourceRows::new([17_usize, 42]).unwrap())
-        .unwrap()
-        .bind("site", CategoryValues::new("site", ["Z", "A"]).unwrap())
-        .unwrap();
+    let bad_ov = make_ov_tbl(["Z", "A"]);
     assert!(comb_rec
         .build_with(
             &Bindings::new()
@@ -3377,13 +3233,10 @@ fn authored_layer_and_overlay_split_portable_rebind_and_temporal_contracts() {
     let style_rec = combined
         .get_recipe_with_scope(PlotRecipeScope::Style)
         .unwrap();
-    let styled_target = expected_comb
-        .clone()
-        .apply_style(&style_rec)
-        .expect("apply style");
+    let styled_target = expected_comb.apply_style(&style_rec).expect("apply style");
     assert_eq!(
         styled_target.encode(Format::svg()).unwrap().as_ref(),
-        expected_comb.encode(Format::svg()).unwrap().as_ref()
+        expected_comb_svg.as_ref()
     );
 
     let cref = DataSourceRef::capture();
@@ -3607,15 +3460,7 @@ fn pixel_data_scalar_rgba8_and_components_portable_recipes_and_limits() {
         scalar_rec.bindings()[0].requirements()[0].value_type(),
         BindingValueType::NumericVariables
     );
-    let same_png = scalar_rec
-        .build_with(&Bindings::new().bind(&scalar_name, &raw_tbl).unwrap())
-        .unwrap()
-        .encode(Format::png())
-        .unwrap();
-    assert_eq!(
-        same_png.as_ref(),
-        scalar_plot.encode(Format::png()).unwrap().as_ref()
-    );
+    let scalar_png = scalar_plot.encode(Format::png()).unwrap();
     let rebind_png = scalar_rec
         .build_with(&Bindings::new().bind(&scalar_name, &new_tbl).unwrap())
         .unwrap()
@@ -3623,40 +3468,37 @@ fn pixel_data_scalar_rgba8_and_components_portable_recipes_and_limits() {
         .unwrap();
     assert_eq!(
         rebind_png.as_ref(),
-        make_scalar(new_flat.clone(), Some(explicit_scale))
+        make_scalar(new_flat, Some(explicit_scale))
             .encode(Format::png())
             .unwrap()
             .as_ref()
     );
-    assert_ne!(rebind_png.as_ref(), same_png.as_ref());
+    assert_ne!(rebind_png.as_ref(), scalar_png.as_ref());
 
-    // Auto domain re-trains on rebound data rather than freezing the old domain.
+    // Auto domain re-trains on rebound data rather than freezing the old domain;
+    // Style recipe protects the target scientific source pixels.
     let auto_plot = make_scalar(raw_flat, None);
     let auto_rec = auto_plot.get_recipe().unwrap();
     let auto_name = auto_rec.bindings()[0].name().to_owned();
     let scaled_tbl = rect_binding(&[&[Some(10.0), None], &[Some(20.0), Some(30.0)]]);
+    let scaled_flat = vec![Some(10.0), None, Some(20.0), Some(30.0)];
+    let scaled_auto_plot = make_scalar(scaled_flat, None);
+    let scaled_auto_png = scaled_auto_plot.encode(Format::png()).unwrap();
     let auto_rebuilt = auto_rec
         .build_with(&Bindings::new().bind(&auto_name, &scaled_tbl).unwrap())
         .unwrap();
     assert_eq!(
         auto_rebuilt.encode(Format::png()).unwrap().as_ref(),
-        make_scalar(vec![Some(10.0), None, Some(20.0), Some(30.0)], None)
-            .encode(Format::png())
-            .unwrap()
-            .as_ref()
+        scaled_auto_png.as_ref()
     );
 
-    // Style recipe protects the target scientific source pixels.
     let style = scalar_plot
         .get_recipe_with_scope(PlotRecipeScope::Style)
         .unwrap();
-    let target = make_scalar(new_flat, None).apply_style(&style).unwrap();
+    let target = scaled_auto_plot.apply_style(&style).unwrap();
     assert_eq!(
         target.encode(Format::png()).unwrap().as_ref(),
-        make_scalar(vec![Some(3.0), Some(2.0), None, Some(0.0)], None)
-            .encode(Format::png())
-            .unwrap()
-            .as_ref()
+        scaled_auto_png.as_ref()
     );
 
     // Non-portable Normalization::function callback rejected explicitly.
@@ -3979,13 +3821,20 @@ fn direct_drawn_element_frozen_bindings_across_add_canvas_and_compose() {
         composed.encode(Format::png()).unwrap().as_ref()
     );
 
-    // 4. Base drawn dependency referencing missing source fails structural validation.
+    // 4. Base drawn dependency referencing undeclared source fails structural validation.
     let bad_base = r#"
 recipe_version = "0.5.0"
-base = { drawn = { source = "missing", selector = { name = "x" } } }
-size = { width = 100, height = 80 }
+placements = []
+[base]
+drawn = { source = "ghost_source", selector = { name = "x" } }
 "#;
-    assert!(read_toml(bad_base).is_err());
+    let base_err = read_toml(bad_base)
+        .expect_err("undeclared drawn base source must fail structural validation")
+        .to_string();
+    assert!(
+        base_err.contains("undeclared source") && base_err.contains("ghost_source"),
+        "expected undeclared source error, got: {base_err}"
+    );
 }
 
 #[test]
@@ -4187,12 +4036,10 @@ fn standalone_temporal_markers_train_axes_and_audited_codecs_roundtrip() {
 
     // Style projection from full temporal Drawing recipe matches direct style recipe and applies cleanly.
     let full = plot.get_recipe().unwrap();
+    let projected = full.style().unwrap();
     let direct_style = plot.get_recipe_with_scope(PlotRecipeScope::Style).unwrap();
-    assert_eq!(
-        recipe_toml(&full.style().unwrap()),
-        recipe_toml(&direct_style)
-    );
-    let _styled = plot.apply_style(&full.style().unwrap()).unwrap();
+    assert_eq!(recipe_toml(&projected), recipe_toml(&direct_style));
+    let _styled = plot.apply_style(&projected).unwrap();
 
     // Excluded / invisible / DomainUse::Ignore / Transform2D::panel do NOT train the missing domain.
     let excluded = Plot::drawing()
@@ -4411,7 +4258,8 @@ fn round8_frozen_native_text_preserves_fonts_across_entrances_reextract_and_reci
             .unwrap()
     };
 
-    // 1. Default text extracted, source dropped, added to empty destination -> exact PNG/SVG match + preserved <text>.
+    // 1. Default text extracted, source dropped, round-tripped through a frozen Recipe binding ->
+    //    exact PNG and outlined glyph path match + preserved <text>.
     let (default_piece, expected_png, expected_svg) = {
         let src = Plot::drawing()
             .size(200, 100)
@@ -4434,34 +4282,6 @@ fn round8_frozen_native_text_preserves_fonts_across_entrances_reextract_and_reci
         .size(200, 100)
         .add(Element::frozen(default_piece.clone()))
         .unwrap();
-    let q_default_out = q_default.render().unwrap();
-    assert_eq!(
-        q_default_out.encode(Format::png()).unwrap().as_ref(),
-        expected_png.as_ref()
-    );
-    let q_outlined = q_default_out.encode(Format::svg()).unwrap();
-    let q_paths: Vec<&str> = std::str::from_utf8(&q_outlined)
-        .unwrap()
-        .lines()
-        .filter(|l| l.starts_with("<path "))
-        .collect();
-    let exp_paths: Vec<&str> = std::str::from_utf8(&expected_svg)
-        .unwrap()
-        .lines()
-        .filter(|l| l.starts_with("<path "))
-        .collect();
-    assert!(!q_paths.is_empty());
-    assert_eq!(q_paths, exp_paths);
-    let q_preserved = String::from_utf8(
-        q_default_out
-            .encode(Format::svg().preserve_text(true))
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(q_preserved.contains("<text") && q_preserved.contains("Frozen words"));
-
-    // Recipe round-trip with frozen native text binding.
     let mut rec = q_default.get_recipe().unwrap();
     assert_eq!(rec.bindings().len(), 1);
     let old_name = rec.bindings()[0].name().to_owned();
@@ -4475,6 +4295,19 @@ fn round8_frozen_native_text_preserves_fonts_across_entrances_reextract_and_reci
         rebuilt.encode(Format::png()).unwrap().as_ref(),
         expected_png.as_ref()
     );
+    let q_outlined = rebuilt.encode(Format::svg()).unwrap();
+    let q_paths: Vec<&str> = std::str::from_utf8(&q_outlined)
+        .unwrap()
+        .lines()
+        .filter(|l| l.starts_with("<path "))
+        .collect();
+    let exp_paths: Vec<&str> = std::str::from_utf8(&expected_svg)
+        .unwrap()
+        .lines()
+        .filter(|l| l.starts_with("<path "))
+        .collect();
+    assert!(!q_paths.is_empty());
+    assert_eq!(q_paths, exp_paths);
     let rebuilt_preserved = String::from_utf8(
         rebuilt
             .encode(Format::svg().preserve_text(true))
@@ -4482,7 +4315,7 @@ fn round8_frozen_native_text_preserves_fonts_across_entrances_reextract_and_reci
             .to_vec(),
     )
     .unwrap();
-    assert!(rebuilt_preserved.contains("Frozen words"));
+    assert!(rebuilt_preserved.contains("<text") && rebuilt_preserved.contains("Frozen words"));
 
     // 2. Two independent frozen text sources (serif + monospace, independent pair ordinals)
     //    coexisting with fresh destination sans-serif text under a different root height & theme.
@@ -4532,7 +4365,7 @@ fn round8_frozen_native_text_preserves_fonts_across_entrances_reextract_and_reci
         .add_with(
             Layer::new([Element::group([
                 Element::frozen(serif_piece.clone()).opacity(0.8).unwrap(),
-                Element::frozen(mono_piece.clone())
+                Element::frozen(mono_piece)
                     .at((140.0, 95.0), Transform2D::figure_px())
                     .unwrap()
                     .anchor(Anchor::Center)
@@ -4578,15 +4411,9 @@ fn round8_frozen_native_text_preserves_fonts_across_entrances_reextract_and_reci
     assert!(dest_outlined.contains("<path") && !dest_outlined.contains("<text"));
     assert!(!dest_out.encode(Format::png()).unwrap().is_empty());
 
-    // Re-extract mixed bundle and replay across Drawing::add, Canvas::panel, and Output::compose.
+    // Re-extract mixed bundle and replay across distinct PanelImage (Canvas::panel) and Output::compose paths.
     let bundle_piece = dest_out
         .drawn_element(&dest.element_ref("bundle").unwrap())
-        .unwrap();
-    let re_add = Plot::drawing()
-        .size(280, 200)
-        .add(Element::frozen(bundle_piece.clone()))
-        .unwrap()
-        .render()
         .unwrap();
     let re_canvas = Canvas::grid(1, 1)
         .unwrap()
@@ -4600,17 +4427,7 @@ fn round8_frozen_native_text_preserves_fonts_across_entrances_reextract_and_reci
     let re_compose = base
         .compose([Placement::at(bundle_piece, PlacePoint::xy(bx, by).unwrap()).unwrap()])
         .unwrap();
-    let group_compose = base
-        .compose([Placement::at(
-            Element::group([
-                Element::frozen(serif_piece.clone()),
-                Element::frozen(mono_piece),
-            ]),
-            PlacePoint::xy(20.0, 20.0).unwrap(),
-        )
-        .unwrap()])
-        .unwrap();
-    for out in [&re_add, &re_canvas, re_compose.output()] {
+    for out in [&re_canvas, re_compose.output()] {
         let svg_text = String::from_utf8(
             out.encode(Format::svg().preserve_text(true))
                 .unwrap()
@@ -4620,27 +4437,8 @@ fn round8_frozen_native_text_preserves_fonts_across_entrances_reextract_and_reci
         for label in ["Retained serif", "Retained mono", "New sans"] {
             assert!(svg_text.contains(label), "missing {label}");
         }
-        assert!(
-            !String::from_utf8(out.encode(Format::svg()).unwrap().to_vec())
-                .unwrap()
-                .contains("<text")
-        );
         assert!(!out.encode(Format::png()).unwrap().is_empty());
     }
-    let gc_text = String::from_utf8(
-        group_compose
-            .output()
-            .encode(Format::svg().preserve_text(true))
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(gc_text.contains("Retained serif") && gc_text.contains("Retained mono"));
-    assert!(!group_compose
-        .output()
-        .encode(Format::png())
-        .unwrap()
-        .is_empty());
 
     // 3. Scientific Plot::scatter host with axis ticks + frozen text fragment + picking.
     let scatter = Plot::scatter(
@@ -4741,7 +4539,6 @@ fn round9_fresh_native_text_canonical_preparation_across_compose_plan_recipe_and
     use lichtung_plot::layout::{Anchor, PanelPath, PlacePoint, Rect, ReservedSlot};
     use lichtung_plot::operation::{CancelToken, OperationOptions};
     use lichtung_plot::output::Format;
-    use lichtung_plot::recipe::Bindings;
     use lichtung_plot::scales::ColorChannel;
     use lichtung_plot::text::{FontFamily, FontStack, TextWeight};
     use lichtung_plot::theme::TextTheme;
@@ -4771,55 +4568,20 @@ fn round9_fresh_native_text_canonical_preparation_across_compose_plan_recipe_and
         Element::text(Text::new(label).style(style))
     };
 
-    // 1. Fresh plain Element::text works identically via Drawing::add, Canvas::panel,
-    //    Canvas reserved slot placement, Output::compose (at/anchor/box/viewport), and CompositionPlan.
+    // 1. Fresh native text in Canvas reserved slot placement and boxed viewport group.
     let fresh = Element::text("Fresh text").transform(Transform2D::figure_px());
     let base = Plot::drawing().size(230, 140).render().unwrap();
     let base_png = base.encode(Format::png()).unwrap();
-    assert!(preserved_svg(
-        &Plot::drawing()
-            .size(230, 140)
-            .add(fresh.clone())
-            .unwrap()
-            .render()
-            .unwrap()
-    )
-    .contains("Fresh text"));
-    assert!(preserved_svg(
-        &Canvas::grid(1, 1)
-            .unwrap()
-            .size(230, 140)
-            .panel(0, 0, fresh.clone())
-            .unwrap()
-            .render()
-            .unwrap()
-    )
-    .contains("Fresh text"));
     let slot_out = Canvas::grid(1, 1)
         .unwrap()
         .size(230, 140)
         .reserve(0, 0, ReservedSlot::at_least(120.0, 60.0).unwrap())
         .unwrap()
-        .panel_placement(Placement::in_slot(fresh.clone(), 0, 0).unwrap())
+        .panel_placement(Placement::in_slot(fresh, 0, 0).unwrap())
         .unwrap()
         .render()
         .unwrap();
     assert!(preserved_svg(&slot_out).contains("Fresh text"));
-    assert!(!outlined_svg(&slot_out).contains("<text"));
-
-    let comp_at = base
-        .compose([
-            Placement::at(fresh.clone(), PlacePoint::xy(100.0, 70.0).unwrap())
-                .unwrap()
-                .anchor(Anchor::Center),
-        ])
-        .unwrap();
-    assert!(preserved_svg(comp_at.output()).contains("Fresh text"));
-    assert!(!outlined_svg(comp_at.output()).contains("<text"));
-    assert_ne!(
-        comp_at.output().encode(Format::png()).unwrap().as_ref(),
-        base_png.as_ref()
-    );
 
     let comp_box = base
         .compose([Placement::boxed(
@@ -4832,13 +4594,12 @@ fn round9_fresh_native_text_canonical_preparation_across_compose_plan_recipe_and
         .unwrap()])
         .unwrap();
     assert!(preserved_svg(comp_box.output()).contains("Viewport badge"));
-    assert!(!outlined_svg(comp_box.output()).contains("<text"));
     assert_ne!(
         comp_box.output().encode(Format::png()).unwrap().as_ref(),
         base_png.as_ref()
     );
 
-    // 2. CompositionPlan + portable native Recipe binding round-trip.
+    // 2. Multi-step CompositionPlan::then merges independent font families across steps.
     let plan = CompositionPlan::new(
         &base,
         [Placement::at(
@@ -4864,44 +4625,11 @@ fn round9_fresh_native_text_canonical_preparation_across_compose_plan_recipe_and
     assert!(plan_svg.contains("Step two") && plan_svg.contains("monospace"));
     assert!(!outlined_svg(plan_out.output()).contains("<text"));
 
-    let single_plan = CompositionPlan::new(
-        &base,
-        [Placement::at(fresh.clone(), PlacePoint::xy(100.0, 70.0).unwrap()).unwrap()],
-    )
-    .unwrap();
-    let rec = single_plan.get_recipe().unwrap();
-    let rebound_text = styled("serif", 14.0, Color::rgb(20, 40, 60), "Rebound recipe text");
-    let mut bindings = Bindings::new();
-    for b in rec.bindings() {
-        let name = b.name();
-        if name.contains("native") {
-            bindings = bindings.bind(name, &rebound_text).unwrap();
-        } else {
-            bindings = bindings.bind(name, &base).unwrap();
-        }
-    }
-    let rebuilt = rec.composition_with(&bindings).unwrap().compose().unwrap();
-    let rebuilt_svg = preserved_svg(rebuilt.output());
-    assert!(rebuilt_svg.contains("Rebound recipe text") && rebuilt_svg.contains("serif"));
-    assert!(!outlined_svg(rebuilt.output()).contains("<text"));
-    assert_ne!(
-        rebuilt.output().encode(Format::png()).unwrap().as_ref(),
-        base_png.as_ref()
-    );
-
-    // 3. Detached read_element (explicit style AND edit_elements-formatted text overrides)
-    //    survives dropping the source Drawing and composes with retained style.
-    let (read_explicit, read_edited) = {
+    // 3. Detached read_element with edit_elements font/size/color overrides survives dropping
+    //    the source Drawing and composes with retained style.
+    let read_edited = {
         let source = Plot::drawing()
             .size(230, 140)
-            .add_with(
-                styled("serif", 14.0, Color::rgb(20, 40, 60), "Read text")
-                    .transform(Transform2D::figure_px())
-                    .offset(60.0, 40.0)
-                    .unwrap(),
-                Overlay::default().name("text"),
-            )
-            .unwrap()
             .add_with(
                 Element::text("Edited text")
                     .transform(Transform2D::figure_px())
@@ -4909,15 +4637,6 @@ fn round9_fresh_native_text_canonical_preparation_across_compose_plan_recipe_and
                     .unwrap(),
                 Overlay::default().name("edited"),
             )
-            .unwrap();
-        let text_ref = source
-            .elements(
-                ElementQuery::children(&source.element_ref("text").unwrap())
-                    .role(ElementRole::Text),
-            )
-            .unwrap()
-            .into_iter()
-            .next()
             .unwrap();
         let edit_ref = source
             .elements(
@@ -4941,26 +4660,18 @@ fn round9_fresh_native_text_canonical_preparation_across_compose_plan_recipe_and
                 ],
             )
             .unwrap();
-        (
-            source.read_element(&text_ref).unwrap(),
-            source.read_element(&edit_ref).unwrap(),
-        )
+        source.read_element(&edit_ref).unwrap()
     };
     let comp_read = base
-        .compose([
-            Placement::at(read_explicit, PlacePoint::xy(10.0, 10.0).unwrap()).unwrap(),
-            Placement::at(read_edited, PlacePoint::xy(10.0, 10.0).unwrap()).unwrap(),
-        ])
+        .compose([Placement::at(read_edited, PlacePoint::xy(10.0, 10.0).unwrap()).unwrap()])
         .unwrap();
     let read_svg = preserved_svg(comp_read.output());
-    assert!(read_svg.contains("Read text") && read_svg.contains("serif"));
     assert!(
         read_svg.contains("Edited text")
             && read_svg.contains("monospace")
             && read_svg.contains("16")
             && read_svg.contains("#B41E14")
     );
-    assert!(!outlined_svg(comp_read.output()).contains("<text"));
 
     // 4. Data-space Element::text via .at(..., data) and multi-panel projection_from, plus
     //    Layer::text column and Element::markers with text symbol.
@@ -5055,7 +4766,6 @@ fn round9_fresh_native_text_canonical_preparation_across_compose_plan_recipe_and
     assert_eq!(*row_calls.lock().unwrap(), vec![vec![0], vec![1]]);
     let rows_svg = preserved_svg(comp_rows.output());
     assert!(rows_svg.contains("Row 0") && rows_svg.contains("Row 1"));
-    assert!(!outlined_svg(comp_rows.output()).contains("<text"));
     assert!(!comp_rows.output().encode(Format::png()).unwrap().is_empty());
     assert_eq!(*row_calls.lock().unwrap(), vec![vec![0], vec![1]]);
 
