@@ -213,3 +213,177 @@ fn a_break_in_one_contour_preserves_paragraph_direction_and_line_local_paint() -
     assert_ne!(latin.attribute("fill"), last.attribute("fill"));
     Ok(())
 }
+
+#[test]
+fn referenced_parts_reserve_each_offset_visit_even_under_a_label_clip() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::DataClip,
+        elements::{AngleUnit, ArcEnd},
+    };
+    let first = advance("A ")?;
+    let carrier = Path2D::new()
+        .move_to(20., 20.)?
+        .line_to(290., 20.)?
+        .move_to(20., 50.)?
+        .line_to(20. + first + 7., 50.)?
+        .move_to(240., 90.)?
+        .append_arc((180., 90.), 60., 0., ArcEnd::sweep(180.), AngleUnit::Degree)?
+        // This unused corner cannot support the requested offset.
+        .move_to(15., 120.)?
+        .line_to(80., 120.)?
+        .line_to(80., 155.)?;
+    let base = Plot::drawing().size(320, 190).add_named(
+        Element::path(carrier).transform(Transform2D::figure_px()),
+        "road",
+    )?;
+    let road = base.element_ref("road")?;
+    let leaf = base.element_ref(ElementQuery::children(&road))?;
+    let label = Element::pathtext(&road, styled("A longer")?.alt_text("one route"))
+        .part(1)
+        .continue_parts(true)
+        .reverse(true)
+        .upright(true)
+        .normal_offset(12.)?
+        .at(4.)?;
+    let plain = base.clone().add_named(label.clone(), "plain")?;
+    let control = plain.render()?.text_metrics(plain.element_ref("plain")?)?;
+    let clip =
+        DataClip::path(Path2D::rect(100., 0., 220., 190.)?)?.transform(Transform2D::figure_px())?;
+    let plot = base.add_named(Element::from(label.gap(8.)?).clip(clip), "label")?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let target = plot.element_ref("label")?;
+    let metrics = out.text_metrics(&target)?;
+    assert_eq!(metrics.lines(), control.lines());
+    let [a, b] = metrics.lines() else {
+        panic!("two parts")
+    };
+    let (start, arc) = (a.path().unwrap(), b.path().unwrap());
+    assert_eq!((start.part(), start.source_contour()), (1, 1));
+    assert_eq!((arc.part(), arc.source_contour()), (2, 2));
+    assert!((arc.length() - 48. * std::f64::consts::PI).abs() < 1e-7);
+    let hit = |p| -> Result<_> {
+        Ok(frame
+            .hit_test(p)?
+            .iter()
+            .any(|h| h.element().and_then(|e| e.reference()) == Some(&leaf)))
+    };
+    assert!(hit((28., 20.))? && !hit((28., 50.))? && hit((28., 120.))?);
+    // The second cut is measured on the inner parallel, then transferred
+    // to the same angle on P. The first line's excess padding stops there.
+    for (delta, painted) in [(-1., false), (1., true)] {
+        let angle = (4. + advance("longer")? + 8. + delta) / 48.;
+        assert_eq!(
+            hit((180. - 60. * angle.cos(), 90. + 60. * angle.sin()))?,
+            painted
+        );
+    }
+    assert!(metrics.visible_bounds().unwrap().left() > 100.);
+    let frozen = out.drawn_element(&target)?;
+    assert_eq!(frozen.ink_bounds(), metrics.visible_bounds());
+    let svg = Plot::drawing()
+        .size(320, 190)
+        .add(frozen)?
+        .render()?
+        .encode(Format::svg().preserve_text(true))?;
+    assert_eq!(
+        std::str::from_utf8(&svg)
+            .unwrap()
+            .matches("aria-label=\"one route\"")
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn missing_vertices_stay_in_group_and_transparent_lines_leave_ink() -> Result<()> {
+    use lichtung_plot::{elements::Layer, CategoryValues, NumericValues};
+    let layer = Layer::new([Element::line()])
+        .x(NumericValues::new(
+            "x",
+            [-20., 55., 0., 20., 270., 0., 290.],
+        ))?
+        .y(NumericValues::nullable(
+            "y",
+            [
+                Some(40.),
+                Some(40.),
+                None,
+                Some(90.),
+                Some(90.),
+                Some(130.),
+                Some(130.),
+            ],
+        ))?
+        .group(CategoryValues::new(
+            "route",
+            ["a", "a", "a", "a", "a", "b", "b"],
+        )?)?
+        .transform(Transform2D::figure_px())?;
+    let plot = Plot::drawing().size(300, 160).add_named(layer, "roads")?;
+    let roads = plot.element_ref("roads")?;
+    let leaf = plot.element_ref(ElementQuery::children(&roads))?;
+    let style = TextRunStyle::default().font_size(20.)?;
+    let text = Text::runs(vec![
+        TextRun::from("AA ").style(style.clone()),
+        TextRun::from("longer").style(style.color(Color::rgba(0, 0, 0, 0.)?)),
+    ]);
+    let repeated = Element::pathtext(&roads, "A")
+        .repeat_groups(true)
+        .continue_parts(true);
+    let error = plot
+        .clone()
+        .add(repeated)
+        .err()
+        .expect("repeat rejected")
+        .to_string();
+    assert!(
+        error.contains("repeat_groups") && error.contains("continue_parts"),
+        "{error}"
+    );
+    let label = Element::pathtext(roads.group("a"), text)
+        .continue_parts(true)
+        .visible_only(true)
+        .align(PathAlign::Center);
+    let plot = plot.add_named(label.gap(5.)?, "flow")?;
+    let frame = plot.render_for_picking()?;
+    let m = frame.output().text_metrics(plot.element_ref("flow")?)?;
+    let [first, last] = m.lines() else {
+        panic!("two runs")
+    };
+    assert_eq!(first.path().unwrap().page_samples()[1], (27.5, 40.));
+    assert_eq!(last.path().unwrap().page_samples()[1], (145., 90.));
+    assert_eq!(
+        (
+            last.path().unwrap().part(),
+            last.path().unwrap().source_contour()
+        ),
+        (1, 1)
+    );
+    for (key, point, painted) in [
+        ("a", (27.5, 40.), false),
+        ("a", (145., 90.), true),
+        ("b", (145., 130.), true),
+    ] {
+        assert_eq!(
+            frame
+                .hit_test(point)?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(&leaf.group(key))),
+            painted
+        );
+    }
+    // The next original group has ample room but is not a third part.
+    let missing = Element::pathtext(roads.group("a"), styled("longer words")?)
+        .part(1)
+        .continue_parts(true)
+        .at(249. - advance("longer ")?)?
+        .gap(2.)?;
+    let error = plot.add(missing)?.render().unwrap_err().to_string();
+    assert!(
+        error.contains("missing pathtext part") && error.contains("part 2"),
+        "{error}"
+    );
+    Ok(())
+}

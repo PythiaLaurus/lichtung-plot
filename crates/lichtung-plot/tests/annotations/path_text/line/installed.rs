@@ -71,3 +71,60 @@ fn early_label_cuts_the_reversed_installed_stroke_from_its_own_break_edge() -> R
     }
     Ok(())
 }
+
+#[test]
+fn continued_break_cuts_stay_on_the_selected_scientific_installation() -> Result<()> {
+    use lichtung_plot::{Text, TextRun, TextRunStyle};
+    let group = CategoryValues::new("route", ["a", "a"])?;
+    let installed = Plot::line_path_grouped(
+        numbers("x", [0., 10.]),
+        numbers("y", [0.35; 2]),
+        group.clone(),
+    );
+    let plot = Plot::line(numbers("x", [0., 10.]), numbers("y", [0.7; 2]))
+        .group(group)
+        .size(740, 360)
+        .x_limits(0., 10.)
+        .y_limits(0., 1.)
+        .x_breaks([AxisInterval::open(1., 3.)?])?
+        .overlay_with(installed, Overlay::default().name("road"))?;
+    let root = plot.element_ref(lichtung_plot::elements::LayerSlot::Primary)?;
+    let road = plot.element_ref("road")?;
+    let selected = plot.element_ref(line(&road))?.group("a");
+    let other = plot.element_ref(line(&root))?.group("a");
+    let text = Text::runs(vec![
+        TextRun::from("A WWWWWWW").style(TextRunStyle::default().font_size(20.)?)
+    ]);
+    let label = |r| {
+        Element::pathtext(r, text.clone())
+            .continue_parts(true)
+            .align(PathAlign::Center)
+    };
+    let plot = plot.add_named(label(root.group("a")), "plain")?.add_with(
+        label(road.group("a")).gap(6.)?,
+        Overlay::default().name("gap").order(LayerOrder::Below),
+    )?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let gap = out.text_metrics(plot.element_ref("gap")?)?;
+    let plain = out.text_metrics(plot.element_ref("plain")?)?;
+    let hit = |point, owner| -> Result<_> {
+        Ok(frame
+            .hit_test(point)?
+            .iter()
+            .any(|h| h.element().and_then(|e| e.reference()) == Some(owner)))
+    };
+    assert_eq!((gap.line_count(), plain.line_count()), (2, 2));
+    for (index, placed) in gap.lines().iter().enumerate() {
+        let path = placed.path().unwrap();
+        let control = plain.lines()[index].path().unwrap();
+        assert_eq!((path.part(), path.source_contour()), (index, 0));
+        assert_eq!((control.part(), control.source_contour()), (index, 0));
+        let (x, y) = path.page_samples()[1];
+        let boundary = x + placed.advance() / 2. + 6.;
+        assert!(!hit((boundary - 1., y), &selected)? && hit((boundary + 1., y), &selected)?);
+        assert!(hit(control.page_samples()[1], &other)?);
+    }
+    assert!(out.drawn_element(&selected)?.height() < 10.);
+    Ok(())
+}

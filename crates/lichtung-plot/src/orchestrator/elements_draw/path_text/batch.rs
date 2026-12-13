@@ -42,6 +42,10 @@ impl<G> Batch<G> {
         Ok(index)
     }
 
+    pub(super) fn placed(&mut self, slot: usize, placed: PlacedText) {
+        self.placements[slot].placed = Some(placed);
+    }
+
     pub(super) fn stage(
         &mut self,
         slot: usize,
@@ -71,7 +75,7 @@ impl<G> Batch<G> {
                 line: Some(line),
             });
         } else {
-            self.placements[slot].placed = Some(place(geometry, window, line)?);
+            self.placed(slot, place(geometry, window, line)?);
         }
         Ok(())
     }

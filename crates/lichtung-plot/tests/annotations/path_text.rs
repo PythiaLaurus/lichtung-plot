@@ -962,3 +962,51 @@ fn visible_only_mixed_unresolved_contact_reports_source_interval() -> Result<()>
     );
     Ok(())
 }
+
+#[test]
+fn unused_tail_does_not_need_a_panel_intersection() -> Result<()> {
+    use lichtung_plot::coordinates::AxisScale;
+    let tf = Transform2D::data().after(Affine2D::matrix(1., 0., 2., 1., -400., 0.)?);
+    // Two regular horizontals followed by the unresolved contact above.
+    let path = Path2D::from_points([(1., 0.8), (1.12, 0.8)], false)?
+        .move_to(1., 0.5)?
+        .line_to(1.5, 0.5)?
+        .move_to(0.5, 0.5)?
+        .line_to(1.5, 1.5)?;
+    let panel = Plot::drawing()
+        .size(400, 400)
+        .x_limits(1., std::f64::consts::E)
+        .y_limits(0., 2.)
+        .x_scale(AxisScale::log(std::f64::consts::E)?)
+        .add_named(Element::path(path).transform(tf), "road")?;
+    let road = panel.element_ref("road")?;
+    let item = Element::pathtext(&road, "A WWWWWWW")
+        .visible_only(true)
+        .continue_parts(true)
+        .gap(2.)?;
+    let err = panel
+        .clone()
+        .add(item.clone().part(2))?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("mixed viewport"), "{err}");
+    // A full label triggers projection first. The two visible paragraphs
+    // stop on different parts and use different signed parallels.
+    let short = Element::pathtext(&road, "A")
+        .visible_only(true)
+        .continue_parts(true)
+        .normal_offset(-5.)?
+        .gap(1.)?;
+    let p = panel
+        .add(Element::pathtext(&road, "B").gap(1.)?)?
+        .add_named(short, "short")?
+        .add_named(item.normal_offset(5.)?, "flow")?;
+    let out = p.render()?;
+    let short = out.text_metrics(p.element_ref("short")?)?;
+    let flow = out.text_metrics(p.element_ref("flow")?)?;
+    assert_eq!(flow.line_count(), 2);
+    let y = short.path().unwrap().page_samples()[1].1;
+    assert!((y - flow.lines()[0].path().unwrap().page_samples()[1].1 - 10.).abs() < 1e-6);
+    Ok(())
+}

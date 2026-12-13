@@ -89,7 +89,7 @@ pub struct PathTextGuide {
     pub carrier: PathTextCarrier,
     /// Place once per actual connection group in each target panel.
     pub repeat_groups: bool,
-    /// Extra CSS pixels along the label baseline at each end of its
+    /// Extra CSS pixels along each line's baseline at both ends of its
     /// advance. `None` leaves the referenced stroke intact.
     pub gap: Option<f64>,
     /// Anchor on the advance.
@@ -163,7 +163,7 @@ impl Element {
     /// cuts only its own passage. A unit centered beyond the end uses
     /// the one-sided tangent there, retaining its full advance and any
     /// ink reaching back inside.
-    /// For soft breaks on successive parts of an explicit guide, see
+    /// For soft breaks on successive parts of one route, see
     /// [`PathText::continue_parts`]. Visible overflow is unsupported.
     pub fn pathtext(carrier: impl Into<PathTextCarrier>, text: impl Into<Text>) -> PathText {
         PathText {
@@ -207,6 +207,9 @@ impl PathText {
     /// Terminal overflow clipping limits this interval to actual guide
     /// travel. Visual clips on the label or its ancestors affect only ink;
     /// even a fully obscured placement retains its reservation.
+    /// With [continuation](Self::continue_parts), reserve each painted
+    /// line's own advance and padding on its part. A fully transparent
+    /// line leaves the stroke intact without changing the next line's part.
     ///
     /// For native ink, reference a path, polyline, segment, arc or curve
     /// with a base or effect stroke. Keep original caps, joins and miter
@@ -319,11 +322,14 @@ impl PathText {
         self
     }
 
-    /// Continue one paragraph across successive continuous parts of an
-    /// explicit [`Path2D`], starting at [`Self::part`]. Disabled by default.
+    /// Continue one paragraph across successive continuous parts, starting
+    /// at [`Self::part`]. Disabled by default. Use an explicit [`Path2D`] or
+    /// one referenced route. Stay within the selected connection group or
+    /// original record. Cannot be combined with [`Self::repeat_groups`].
+    ///
     /// Use legal soft breaks and each part's available advance, including
     /// whitespace. No part is skipped to make a word fit. Failure to place
-    /// all text is an error.
+    /// all text is an error. Stop as soon as all text is placed.
     ///
     /// Apply alignment, station, offset and upright separately per line.
     /// [`Self::reverse`] reverses travel within each part, never part order.

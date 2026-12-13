@@ -948,8 +948,13 @@ reading direction around the same middle station without changing `Q`.
 
 By default use one naturally laid-out line on the selected part, even
 when more parts are available. `PathText::continue_parts(true)` sets
-`PathTextGuide.continue_parts` (default `false`) for a single explicit
-`Path2D`. Start at `part(k)` and consume successive continuous parts in
+`PathTextGuide.continue_parts` (default `false`) for an explicit `Path2D`
+or a single referenced route. Stay within the selected member for the
+entire paragraph: a new native contour, missing vertex or axis
+break can start a part; another connection group, record, installation
+or panel cannot. For scientific lines use the same prepared connector
+operands as single-part placement, without invoking projection callbacks.
+Start at `part(k)` and consume successive continuous parts in
 declaration order, one nonempty shaped line per used part. Retain both
 the run ordinal and the original contour index. Stop when the paragraph
 ends. Never charge distance across a discontinuity, skip a short part,
@@ -957,8 +962,8 @@ or repeat the last part. Reverse changes travel within each part only.
 Reapply offset, alignment, station and upright independently to each line.
 
 Continuation requires one paragraph at its preferred fixed size with
-complete text and Error overflow. Reject references (including repetition
-and stroke gaps), mandatory breaks, other fit or overflow policies, line
+complete text and Error overflow. Reject `repeat_groups(true)`,
+mandatory breaks, other fit or overflow policies, line
 caps, fit priority and separate block wrapping instructions. Use the
 shared paragraph analysis and legal grapheme-aligned break opportunities.
 Use the same prefix proposal, contextual trial, retreat and extension
@@ -1132,6 +1137,15 @@ never glyph bounds. Both the advance and the finite nonnegative padding
 at each end are CSS distances along the actual label baseline `Q`.
 Apply `reverse` before the left normal offset as above. Upright reading
 does not change the reservation.
+
+For a continued reference, reserve each painted line independently.
+Use its own occupied interval and padding on its actual `Q`, then map
+back to the corresponding occurrence on `P` before unioning reservations.
+Never use a first-line or block width, carry unused padding across a
+break, or cut an unconsumed part. A transparent line consumes its part
+without reserving stroke. For `visible_only`, extend the shared panel
+index only while a label needs another part. Retain the full traversal
+for carrier painting.
 
 A terminally clipped loop reserves the complete source turn directly,
 including with zero padding. Do not infer this from a floating-point

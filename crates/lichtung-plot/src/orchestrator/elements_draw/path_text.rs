@@ -768,57 +768,97 @@ fn continue_parts(
 ) -> Result<PlacedText> {
     use std::ops::ControlFlow;
     let guide = resolved.guide;
-    let mut flow = path_fit::Flow::new(label.request, label.text, label.appearance, label.scope)?;
-    let mut assignments = Vec::new();
+    let mut continuation = Continuation::new(label, guide)?;
+    let mut parts = Vec::new();
     baseline::visit_parts(resolved, frame, |ordinal, part| {
-        crate::operation::check()?;
-        let window = baseline::Window::new(guide, &part)
-            .map_err(|e| e.with_prefix(&format!("part {ordinal}")))?;
-        let done = flow.take(window.available).map_err(|e| {
-            e.with_prefix(&format!(
-                "pathtext part {ordinal}, source contour {}, {} CSS px available",
-                part.source_contour, window.available
-            ))
-        })?;
-        assignments
+        let done = continuation.take(ordinal, &part)?;
+        parts
             .try_reserve(1)
             .map_err(|_| Error::Render("pathtext part allocation failed".into()))?;
-        assignments.push((ordinal, part, window));
+        parts.push(part);
         Ok(if done {
             ControlFlow::Break(())
         } else {
             ControlFlow::Continue(())
         })
     })?;
-    let plan = flow.finish()?;
-    let mut paths = Vec::new();
-    crate::data::source::reserve_source(&mut paths, assignments.len())?;
-    let mut command = None;
-    for (index, (ordinal, part, window)) in assignments.into_iter().enumerate() {
-        let context = |e: Error| {
-            e.with_prefix(&format!(
-                "part {ordinal}, source contour {}",
-                part.source_contour
-            ))
-        };
-        let units =
-            PathUnits::for_line(&plan.lines[index], plan.style.font_size).map_err(context)?;
-        let line = LinePlacement {
-            plan: &plan,
-            index,
-            ordinal,
-            units,
-            clip: false,
-        };
-        paths.push(
-            line.freeze(window, guide, &part, frame.figure_height, &mut command)
-                .map_err(context)?,
-        );
-    }
-    Ok(PlacedText {
-        placement: command.expect("one or more path lines").0,
-        plan: plan.on_paths(paths),
+    continuation.finish(|line, window, command| {
+        let part = &parts[line.index];
+        line.freeze(window, guide, part, frame.figure_height, command)
     })
+}
+
+type CommandPivot = Option<(PlannedTextPlacement, kurbo::Vec2)>;
+
+/// Keep the selected assignments until the paragraph has its final line
+/// metrics. Ordinary labels retain their parts; gaps borrow the panel's
+/// measured parallels again by the same original ordinals.
+struct Continuation<'a> {
+    guide: &'a PathTextGuide,
+    flow: path_fit::Flow,
+    windows: Vec<(usize, usize, baseline::Window)>,
+    next: Option<usize>,
+}
+
+impl<'a> Continuation<'a> {
+    fn new(label: &Label<'_, '_>, guide: &'a PathTextGuide) -> Result<Self> {
+        Ok(Self {
+            guide,
+            flow: path_fit::Flow::new(label.request, label.text, label.appearance, label.scope)?,
+            windows: Vec::new(),
+            next: Some(guide.part),
+        })
+    }
+
+    fn take(&mut self, ordinal: usize, part: &baseline::Part) -> Result<bool> {
+        crate::operation::check()?;
+        let window = baseline::Window::new(self.guide, part)
+            .map_err(|e| e.with_prefix(&format!("part {ordinal}")))?;
+        let done = self.flow.take(window.available).map_err(|e| {
+            e.with_prefix(&format!(
+                "pathtext part {ordinal}, source contour {}, {} CSS px available",
+                part.source_contour, window.available
+            ))
+        })?;
+        self.windows
+            .try_reserve(1)
+            .map_err(|_| Error::Render("pathtext window allocation failed".into()))?;
+        self.windows.push((ordinal, part.source_contour, window));
+        self.next = (!done).then(|| ordinal + 1);
+        Ok(done)
+    }
+
+    fn finish(
+        self,
+        mut place: impl FnMut(
+            LinePlacement<'_>,
+            baseline::Window,
+            &mut CommandPivot,
+        ) -> Result<PathPlan>,
+    ) -> Result<PlacedText> {
+        let plan = self.flow.finish()?;
+        let mut paths = Vec::new();
+        crate::data::source::reserve_source(&mut paths, self.windows.len())?;
+        let mut command = None;
+        for (index, (ordinal, contour, window)) in self.windows.into_iter().enumerate() {
+            let context =
+                |e: Error| e.with_prefix(&format!("part {ordinal}, source contour {contour}"));
+            let units =
+                PathUnits::for_line(&plan.lines[index], plan.style.font_size).map_err(context)?;
+            let line = LinePlacement {
+                plan: &plan,
+                index,
+                ordinal,
+                units,
+                clip: false,
+            };
+            paths.push(place(line, window, &mut command).map_err(context)?);
+        }
+        Ok(PlacedText {
+            placement: command.expect("one or more path lines").0,
+            plan: plan.on_paths(paths),
+        })
+    }
 }
 
 fn place_on(
@@ -864,7 +904,7 @@ impl LinePlacement<'_> {
         guide: &PathTextGuide,
         part: &baseline::Part,
         figure_height: f64,
-        command: &mut Option<(PlannedTextPlacement, kurbo::Vec2)>,
+        command: &mut CommandPivot,
     ) -> Result<PathPlan> {
         use crate::render::backend::{Point2D, TextAnchor};
         let Self {

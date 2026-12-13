@@ -1,7 +1,7 @@
 //! Native Path ink shares the source partition with rigid labels, but
 //! requires neither a regular tangent nor a measurable advance.
 
-pub(in super::super) use super::breaks::{Index, Windows};
+pub(in super::super) use super::breaks::{Demand, Index, Windows};
 mod cuts;
 use super::{breaks, projected::Trace, FrameContext, Part, PathCommand, Transform2D};
 use crate::elements::Path2D;
@@ -188,12 +188,24 @@ pub(in super::super) fn indexed(
     tf: &Transform2D,
     frame: &FrameContext<'_>,
     map: &super::CurveMap,
-    visible: Option<usize>,
+    demand: Option<&mut Demand<'_>>,
 ) -> Result<(Path2D, Vec<Run>, Index)> {
     let mut index = Index::default();
-    index.windows = visible.map(Windows::new);
     let mut runs = Vec::new();
-    let ink = project_with(path, tf, frame, map, None, Some((&mut index, &mut runs)))?;
+    let ink = project_with(
+        path,
+        tf,
+        frame,
+        map,
+        None,
+        Some((
+            breaks::Capture {
+                index: &mut index,
+                demand,
+            },
+            &mut runs,
+        )),
+    )?;
     Ok((ink, runs, index))
 }
 
@@ -209,7 +221,7 @@ fn project_with(
     frame: &FrameContext<'_>,
     map: &super::CurveMap,
     connector: Option<(ArrowEnds, &mut ArrowTips)>,
-    capture: Option<(&mut Index, &mut Vec<Run>)>,
+    capture: Option<(breaks::Capture<'_, '_>, &mut Vec<Run>)>,
 ) -> Result<Path2D> {
     let (mut start_tip, mut end_tip) = match connector {
         Some((ends, tips)) => (
@@ -294,7 +306,7 @@ pub(in super::super) fn affine_indexed(
     tf: &Transform2D,
     frame: &FrameContext<'_>,
     map: &super::CurveMap,
-    last: Option<usize>,
+    demand: Option<&mut Demand<'_>>,
 ) -> Result<(Path2D, Vec<Run>, Index)> {
     let mut ranges = Vec::new();
     let ink = super::super::super::project_affine(path, tf, frame, map, |range| {
@@ -302,14 +314,16 @@ pub(in super::super) fn affine_indexed(
     })?;
     let contours = super::contours(ink.commands()).collect::<Result<Vec<_>>>()?;
     let mut index = Index::default();
-    index.windows = last.map(Windows::new);
     let mut pens = Vec::new();
     breaks::visit_runs::<()>(
         path,
         tf,
         frame,
         map,
-        breaks::Clip::Ink(Some(&mut index)),
+        breaks::Clip::Ink(Some(breaks::Capture {
+            index: &mut index,
+            demand,
+        })),
         |run| {
             let mut pieces = Vec::new();
             let mut curved = false;

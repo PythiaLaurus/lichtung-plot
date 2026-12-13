@@ -10,8 +10,8 @@ use super::super::{
 use super::{
     baseline,
     batch::{Batch, Placement},
-    measure_on, member, native_transform, place_on, FrameContext, PathTextGuide, PlacedText,
-    PlotDescription,
+    measure_on, member, native_transform, place_on, Continuation, FrameContext, PathTextGuide,
+    PlacedText, PlotDescription,
 };
 use crate::coordinates::space::curve::CurveMap;
 use crate::data::{GroupKey, InstanceId};
@@ -22,6 +22,7 @@ use crate::render::vector::{effect, GapStroke};
 use crate::style::{BlendMode, FillRule, Isolation, LineCap};
 use crate::text::{PathTextMetrics, TextRequestContext};
 use crate::{Error, Result};
+use baseline::ink::{Demand, Windows};
 use std::{
     collections::{hash_map::Entry, HashMap},
     ops::Range,
@@ -361,8 +362,9 @@ fn visit<'a>(
             ElementKind::PathText { guide, text } if guide.gap.is_some() => {
                 label(el, visible).map_err(|e| {
                     e.with_prefix(&format!(
-                        "pathtext gap {:?} part {}",
+                        "pathtext gap {:?} {}part {}",
                         text.as_str(),
+                        if guide.continue_parts { "from " } else { "" },
                         guide.part
                     ))
                 })?;
@@ -373,11 +375,61 @@ fn visit<'a>(
     Ok(())
 }
 
-fn visible_windows(
+#[derive(Default)]
+struct Visible<'a> {
+    last: usize,
+    pending: Vec<&'a Element>,
+}
+
+type Flows<'a> = HashMap<&'a InstanceId, Continuation<'a>>;
+
+impl Visible<'_> {
+    // A route can serve several labels, even if a full-run label causes
+    // the projection. Advance each visible paragraph on its own Q.
+    fn more(
+        &mut self,
+        windows: &mut Windows,
+        ordinal: usize,
+        key: &Key,
+        parallels: &mut Parallels,
+        flows: &mut Flows<'_>,
+    ) -> Result<bool> {
+        let mut i = 0;
+        while i < self.pending.len() {
+            crate::operation::check()?;
+            let el = self.pending[i];
+            let flow = flows.get_mut(&el.id).expect("pending visible label");
+            let guide = flow.guide;
+            if ordinal >= guide.part {
+                let mut take = || {
+                    let (_, part) = windows.select(ordinal)?;
+                    let q = parallel(part, guide, ordinal, key, parallels)?;
+                    flow.take(ordinal, q.map_or(part, |q| &q.part))
+                };
+                if take().map_err(|e| {
+                    e.with_prefix(&format!(
+                        "visible_only label {:?} part {ordinal}",
+                        el.kind.declared_text().expect("pathtext").as_str()
+                    ))
+                })? {
+                    self.pending.swap_remove(i);
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        Ok(ordinal < self.last || !self.pending.is_empty())
+    }
+}
+
+fn visible_windows<'a>(
     source: &PlotDescription,
     owner: label_ops::Scope<'_>,
-    lines: &PanelLines<'_>,
-) -> Result<HashMap<Key, usize>> {
+    lines: &PanelLines<'a>,
+    request: &TextRequestContext<'_, '_>,
+    scope: &FitScope,
+    flows: &mut Flows<'a>,
+) -> Result<HashMap<Key, Visible<'a>>> {
     // Determine which routes need a panel index before the first label
     // (possibly a full-run label) causes native projection.
     let mut windows = HashMap::new();
@@ -390,8 +442,21 @@ fn visible_windows(
                 };
                 if guide.visible_only {
                     members(source, owner, lines, el, |_, key, _, _| {
-                        let last = windows.entry(key).or_insert(guide.part);
-                        *last = (*last).max(guide.part);
+                        if guide.continue_parts {
+                            let mut shared = super::path_fit::Shared::default();
+                            let (label, _) = member(el, el, request, scope, &mut shared)?;
+                            if let Some(label) = label {
+                                flows.insert(&el.id, Continuation::new(&label, guide)?);
+                                windows
+                                    .entry(key)
+                                    .or_insert_with(Visible::default)
+                                    .pending
+                                    .push(el);
+                            }
+                        } else {
+                            let plan = windows.entry(key).or_insert_with(Visible::default);
+                            plan.last = plan.last.max(guide.part);
+                        }
                         Ok(())
                     })?;
                 }
@@ -414,7 +479,8 @@ pub(in super::super) fn prepare<'a>(
     // Only placements and P survive measurement. Reuse each signed
     // parallel within this actual panel, including reverse/-d aliases.
     let mut parallels = HashMap::new();
-    let windows = visible_windows(source, owner, lines)?;
+    let mut flows = HashMap::new();
+    let mut windows = visible_windows(source, owner, lines, request, scope, &mut flows)?;
     for host in &lines.carriers.gap_hosts {
         let view = &lines.carriers.views[host];
         let layer = &view.layer;
@@ -451,27 +517,42 @@ pub(in super::super) fn prepare<'a>(
                         let route = match panel.routes.entry(key.clone()) {
                             Entry::Occupied(entry) => entry.into_mut(),
                             Entry::Vacant(entry) => {
-                                let visible = windows.get(&key).copied();
-                                entry.insert(if let Some((line, route)) = scientific {
-                                    Route::scientific(
-                                        (line, route),
-                                        owner,
-                                        lines,
-                                        frame,
-                                        address,
-                                        visible,
-                                    )?
-                                } else {
-                                    Route::new(
-                                        source, owner, lines, frame, address, &key.1, visible,
-                                    )?
-                                })
+                                let build = |demand: Option<&mut Demand<'_>>| match scientific {
+                                    Some(line) => Route::scientific(
+                                        line, owner, lines, frame, address, demand,
+                                    ),
+                                    None => Route::new(
+                                        source, owner, lines, frame, address, &key.1, demand,
+                                    ),
+                                };
+                                let route = match windows.remove(&key) {
+                                    Some(mut plan) => build(Some(&mut |w, ordinal| {
+                                        plan.more(w, ordinal, &key, &mut parallels, &mut flows)
+                                    }))?,
+                                    None => build(None)?,
+                                };
+                                entry.insert(route)
                             }
                         };
                         if !key.matches(route.address, address) {
                             return Err(Error::Render("mismatched gap carrier address".into()));
                         }
-                        let travel = route.travel(guide, &key, &mut parallels)?;
+                        if guide.continue_parts {
+                            let flow = match flows.remove(&el.id) {
+                                Some(flow) => flow,
+                                None => Continuation::new(&label, guide)?,
+                            };
+                            let placed = route.continue_parts(
+                                flow,
+                                &key,
+                                &mut parallels,
+                                frame.figure_height,
+                                visible,
+                            )?;
+                            batch.placed(slot, placed);
+                            return Ok(());
+                        }
+                        let travel = route.travel(guide, guide.part, &key, &mut parallels)?;
                         if let Some(measured) = measure_on(label, guide, travel.baseline())? {
                             batch.stage(slot, measured, key, |_, window, line| {
                                 travel.place(guide, window, line, frame.figure_height, visible)
@@ -483,13 +564,9 @@ pub(in super::super) fn prepare<'a>(
                 let placements = batch
                     .finish(el, request, scope, |key, window, line| {
                         let route = panel.routes.get_mut(&key).expect("measured gap route");
-                        route.travel(guide, &key, &mut parallels)?.place(
-                            guide,
-                            window,
-                            line,
-                            frame.figure_height,
-                            visible,
-                        )
+                        route
+                            .travel(guide, guide.part, &key, &mut parallels)?
+                            .place(guide, window, line, frame.figure_height, visible)
                     })
                     .map_err(|e| e.with_prefix(&format!("panel {:?}", lines.panel)))?;
                 panel.labels.insert(el.id.clone(), placements);
@@ -505,7 +582,7 @@ type Holes = Vec<(f64, f64)>;
 
 // Whitespace reserves advance even without glyph outlines. Inspect the
 // effective paints, not the ink bounds, for a transparent text edit.
-fn has_paint(plan: &crate::layout::ResolvedTextPlan) -> bool {
+fn has_paint(plan: &crate::layout::ResolvedTextPlan, index: usize) -> bool {
     let painted = |run: &crate::layout::text::ShapedTextRun| {
         run.style
             .as_ref()
@@ -513,17 +590,38 @@ fn has_paint(plan: &crate::layout::ResolvedTextPlan) -> bool {
             .get_alpha()
             > 0.
     };
-    plan.lines.iter().any(|line| {
-        line.runs.iter().any(painted)
-            || line.objects.iter().any(|object| {
-                object.runs.iter().any(|fragment| painted(&fragment.run))
-                    || object.rules.iter().any(|rule| rule.paint.get_alpha() > 0.)
-                    || !object.images.is_empty()
-            })
-    })
+    let line = &plan.lines[index];
+    line.runs.iter().any(painted)
+        || line.objects.iter().any(|object| {
+            object.runs.iter().any(|fragment| painted(&fragment.run))
+                || object.rules.iter().any(|rule| rule.paint.get_alpha() > 0.)
+                || !object.images.is_empty()
+        })
 }
 
 type Parallels = HashMap<(Key, bool, usize, u64), baseline::Offset>;
+
+fn parallel<'a>(
+    part: &mut baseline::Part,
+    guide: &PathTextGuide,
+    ordinal: usize,
+    key: &Key,
+    parallels: &'a mut Parallels,
+) -> Result<Option<&'a baseline::Offset>> {
+    // All break contours came from the same scientific connection.
+    if matches!(key.1, Member::Scientific(..)) {
+        part.source_contour = 0;
+    }
+    let d = guide.source_offset();
+    if d == 0. {
+        return Ok(None);
+    }
+    let key = (key.clone(), guide.visible_only, ordinal, d.to_bits());
+    Ok(Some(match parallels.entry(key) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => entry.insert(baseline::Offset::new(part, d)?),
+    }))
+}
 
 struct TravelWindow<'a> {
     holes: &'a mut Holes,
@@ -548,7 +646,7 @@ impl TravelWindow<'_> {
         // unwrapped stations. Even a one-ulp remainder can leave a cap.
         let full_turn = self.baseline().is_closed() && !line.fits();
         let placed = place_on(line, window, guide, self.baseline(), height)?;
-        if visible && has_paint(&placed.plan) {
+        if visible && has_paint(&placed.plan, 0) {
             if full_turn {
                 self.holes.push((0., self.part.length()));
             } else {
@@ -567,23 +665,47 @@ impl<'a> Route<'a> {
         self.pens.iter().any(Travel::reserved)
     }
 
+    fn continue_parts(
+        &mut self,
+        mut continuation: Continuation<'_>,
+        key: &Key,
+        parallels: &mut Parallels,
+        height: f64,
+        visible: bool,
+    ) -> Result<PlacedText> {
+        let guide = continuation.guide;
+        while let Some(ordinal) = continuation.next {
+            let travel = self
+                .travel(guide, ordinal, key, parallels)
+                .map_err(|e| e.with_prefix(&format!("part {ordinal}")))?;
+            continuation.take(ordinal, travel.baseline())?;
+        }
+        continuation.finish(|line, window, command| {
+            let travel = self.travel(guide, line.ordinal, key, parallels)?;
+            let painted = visible && has_paint(line.plan, line.index);
+            let path = line.freeze(window, guide, travel.baseline(), height, command)?;
+            if painted {
+                reserve(
+                    travel.holes,
+                    travel.part,
+                    travel.offset,
+                    &path.metrics,
+                    guide,
+                )?;
+            }
+            Ok(path)
+        })
+    }
+
     fn travel<'b>(
         &'b mut self,
         guide: &PathTextGuide,
+        ordinal: usize,
         key: &Key,
         parallels: &'b mut Parallels,
     ) -> Result<TravelWindow<'b>> {
-        let (holes, part) = self.select(guide)?;
-        let d = guide.source_offset();
-        let offset: Option<&baseline::Offset> = if d == 0. {
-            None
-        } else {
-            let key = (key.clone(), guide.visible_only, guide.part, d.to_bits());
-            Some(match parallels.entry(key) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => entry.insert(baseline::Offset::new(part, d)?),
-            })
-        };
+        let (holes, part) = self.select(guide.visible_only, ordinal)?;
+        let offset = parallel(part, guide, ordinal, key, parallels)?;
         Ok(TravelWindow {
             holes,
             part,
@@ -591,22 +713,20 @@ impl<'a> Route<'a> {
         })
     }
 
-    fn select(&mut self, guide: &PathTextGuide) -> Result<(&mut Holes, &baseline::Part)> {
-        let scientific = !self.operations.is_empty();
-        let (holes, part) = if guide.visible_only {
+    fn select(
+        &mut self,
+        visible_only: bool,
+        ordinal: usize,
+    ) -> Result<(&mut Holes, &mut baseline::Part)> {
+        if visible_only {
             self.index
                 .as_mut()
                 .and_then(|i| i.windows.as_mut())
                 .expect("requested panel index")
-                .select(guide.part)?
+                .select(ordinal)
         } else {
-            self.full(guide.part)?
-        };
-        // All break contours came from the same original connection.
-        if scientific {
-            part.source_contour = 0;
+            self.full(ordinal)
         }
-        Ok((holes, part))
     }
 
     fn full(&mut self, ordinal: usize) -> Result<(&mut Holes, &mut baseline::Part)> {
@@ -643,7 +763,7 @@ impl<'a> Route<'a> {
         lines: &PanelLines<'_>,
         frame: &FrameContext<'_>,
         address: &'a ElementRef,
-        visible: Option<usize>,
+        visible: Option<&mut Demand<'_>>,
     ) -> Result<Self> {
         let mut ops = Vec::new();
         let path = line.carrier(&route, owner, lines, frame.figure_height, |i, r| {
@@ -690,7 +810,7 @@ impl<'a> Route<'a> {
         frame: &FrameContext<'_>,
         address: &'a ElementRef,
         member: &Member,
-        visible: Option<usize>,
+        visible: Option<&mut Demand<'_>>,
     ) -> Result<Self> {
         let label_ops::Carrier::Native(native) = label_ops::resolve(source, owner, address)? else {
             return Err(Error::Render("expected a native gap carrier".into()));

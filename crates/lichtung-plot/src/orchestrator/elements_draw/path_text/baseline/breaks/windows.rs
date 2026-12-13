@@ -40,10 +40,14 @@ pub(super) fn split(
     Ok(ink)
 }
 
+/// After recording a panel run, ask whether any label needs another.
+/// Ink still consumes the complete source, even when this returns false.
+pub(in super::super::super) type Demand<'a> = dyn FnMut(&mut Windows, usize) -> Result<bool> + 'a;
+
+#[derive(Default)]
 pub(in super::super::super) struct Windows {
     parts: Vec<Window>,
     pens: usize,
-    last: usize,
 }
 
 struct Window {
@@ -67,18 +71,6 @@ fn mismatch() -> Error {
 }
 
 impl Windows {
-    pub(in super::super) fn new(last: usize) -> Self {
-        Self {
-            last,
-            parts: Vec::new(),
-            pens: 0,
-        }
-    }
-
-    pub(super) fn pending(&self) -> bool {
-        self.parts.len() <= self.last
-    }
-
     pub(super) fn record(
         &mut self,
         ink: &[Run],
@@ -86,7 +78,8 @@ impl Windows {
         count: usize,
         contour: usize,
         panel: &super::viewport::Panel<'_>,
-    ) -> Result<()> {
+        more: &mut Demand<'_>,
+    ) -> Result<bool> {
         let mut origins = Vec::new();
         origins
             .try_reserve(count)
@@ -103,9 +96,6 @@ impl Windows {
         }
         self.pens += ink.len();
         for mut run in visible {
-            if !self.pending() {
-                break;
-            }
             run.contour = contour;
             let mut owner = None;
             let mut links = Vec::new();
@@ -142,8 +132,11 @@ impl Windows {
                     holes: Vec::new(),
                 },
             )?;
+            if !more(self, self.parts.len() - 1)? {
+                return Ok(false);
+            }
         }
-        Ok(())
+        Ok(true)
     }
 
     pub(in super::super::super) fn select(

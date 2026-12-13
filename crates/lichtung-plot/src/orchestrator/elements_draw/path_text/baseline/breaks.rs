@@ -5,7 +5,7 @@ mod crossings;
 mod symlog;
 mod viewport;
 mod windows;
-pub(in super::super) use windows::Windows;
+pub(in super::super) use windows::{Demand, Windows};
 
 use super::{projected, CurveMap, FrameContext, Source, Transform2D};
 use crate::coordinates::space::curve::{BranchInput, CurveBranch};
@@ -619,11 +619,16 @@ impl Full {
     }
 }
 
-pub(super) enum Clip<'a> {
+pub(super) struct Capture<'a, 'b> {
+    pub index: &'a mut Index,
+    pub demand: Option<&'a mut Demand<'b>>,
+}
+
+pub(super) enum Clip<'a, 'b> {
     None,
     Panel,
     /// Only unbounded pieces need a finite drawing window.
-    Ink(Option<&'a mut Index>),
+    Ink(Option<Capture<'a, 'b>>),
 }
 
 /// Walk the source once, in contour order. Ink visits every run; text
@@ -633,7 +638,7 @@ pub(super) fn visit_runs<T>(
     tf: &Transform2D,
     frame: &FrameContext<'_>,
     map: &CurveMap,
-    clip: Clip<'_>,
+    clip: Clip<'_, '_>,
     mut visit: impl FnMut(Run) -> Result<ControlFlow<T>>,
 ) -> Result<Option<T>> {
     let gaps = map.gaps(frame);
@@ -661,10 +666,14 @@ pub(super) fn visit_runs<T>(
         map,
         ink: matches!(clip, Clip::Ink(_)),
     });
-    let mut index = if let Clip::Ink(index) = clip {
-        index
-    } else {
-        None
+    let (mut index, mut demand) = match clip {
+        Clip::Ink(Some(Capture { index, demand })) => {
+            if demand.is_some() {
+                index.windows = Some(Windows::default());
+            }
+            (Some(index), demand)
+        }
+        _ => (None, None),
     };
     let dual = index.is_some() && can_have_poles(map);
     let raw = index.is_some() && !needs_partition(map, frame);
@@ -672,11 +681,7 @@ pub(super) fn visit_runs<T>(
     for (contour, range) in super::contours(commands).enumerate() {
         let range = range?;
         let mut runs = Runs::default();
-        let mut clipped = index
-            .as_ref()
-            .and_then(|i| i.windows.as_ref())
-            .is_some_and(Windows::pending)
-            .then(Runs::default);
+        let mut clipped = demand.as_ref().map(|_| Runs::default());
         let mut ordinal = 0;
         let mut full = dual.then(Full::default);
         let closed = super::walk(&commands[range.clone()], range.start, |index, source| {
@@ -703,15 +708,18 @@ pub(super) fn visit_runs<T>(
         .map_err(|e| e.with_prefix(&format!("source contour {contour}")))?;
         let runs = runs.finish(closed)?;
         if let Some(index) = index.as_deref_mut() {
-            if let Some(clipped) = clipped {
+            if let (Some(clipped), Some(more)) = (clipped, demand.as_deref_mut()) {
                 let viewport = clipped.finish(closed)?;
-                index.windows.as_mut().expect("panel index").record(
+                if !index.windows.as_mut().expect("panel index").record(
                     &runs,
                     viewport,
                     ordinal,
                     contour,
                     panel.as_ref().expect("ink"),
-                )?;
+                    more,
+                )? {
+                    demand = None;
+                }
             }
             index.record(full, &runs, closed, contour, map, raw)?;
         }
