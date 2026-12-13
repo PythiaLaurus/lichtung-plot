@@ -1665,11 +1665,15 @@ fn generate_major_ticks_for_axis(
             axis_ref.clone(),
             format,
             generation,
-            plan_range,
-            scale.clone(),
-            provenance,
-            raw_opt,
-            span,
+            crate::numeric::context::DomainInfo::axis(
+                plan_range,
+                scale.clone(),
+                provenance,
+                raw_opt,
+            ),
+            crate::numeric::source::AxisNumericPhase::Actual {
+                parallel_span: span.max(1.),
+            },
         );
         let explanation_role = titles::role(request, false)?;
         tick_request.explanation_role = Some(&explanation_role);

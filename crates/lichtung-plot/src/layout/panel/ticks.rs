@@ -189,8 +189,17 @@ impl Axis {
         if !visible || role.hidden() {
             return Ok(Some(0.));
         }
+        Self::label_gutter(theme, spec.exact_labels(), side).map(Some)
+    }
+
+    pub(crate) fn label_gutter<'a>(
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        labels: impl Iterator<Item = &'a crate::Text> + Clone,
+        side: AxisSide,
+    ) -> Result<f64, Error> {
+        let role = theme.tick_text_appearance(side);
         let mut extent = 0_f64;
-        for (index, text) in DisplayTick::visible_labels(spec.exact_labels(), role)? {
+        for (index, text) in DisplayTick::visible_labels(labels, role)? {
             let mut appearance = text.appearance(role);
             let fixed;
             if let Some(layout) = appearance.layout {
@@ -230,6 +239,6 @@ impl Axis {
             };
             extent = extent.max(AxisLengths::hard(&span)?);
         }
-        Ok(Some(extent))
+        Ok(extent)
     }
 }

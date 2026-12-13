@@ -245,26 +245,7 @@ impl crate::orchestrator::registration::BaseAxisRef<'_> {
         else {
             return Ok(None);
         };
-        if request.domain.empty_fixed_source(request.generation)? {
-            return Ok(None);
-        }
-        let range = crate::numeric::context::NumericDomain(&request.domain).scale_limits();
-        let logarithmic = request.domain.scale.is_log10();
-        let Some(format) = request.format else {
-            return Ok(None);
-        };
-        let probe = format.materialize(
-            request.binding.operation,
-            request.probe_context(
-                &[range.0, f64::midpoint(range.0, range.1), range.1]
-                    .map(|value| crate::numeric::operand::Operand::number(value, logarithmic)),
-            )?,
-            false,
-        )?;
-        if let Some(set) = &probe {
-            set.admit_explanation(theme, &theme.typography.axes.tick_label)?;
-        }
-        Ok(probe)
+        request.numeric_probe(theme)
     }
 }
 

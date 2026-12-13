@@ -298,7 +298,7 @@ fn axis_title_preference(
     axis_text_preference(theme, text, role, side)
 }
 
-fn axis_text_preference(
+pub(crate) fn axis_text_preference(
     theme: &crate::text::TextRequestContext<'_, '_>,
     text: &crate::Text,
     role: &crate::theme::TextTheme,
@@ -309,7 +309,7 @@ fn axis_text_preference(
     if appearance.hidden() {
         return Ok((style.get_font_size(), 0.));
     }
-    if !text.needs_prose()
+    if (!text.needs_prose() && !text.as_str().contains(['\n', '\r']))
         || text
             .get_layout()
             .and_then(crate::text::TextLayout::get_orientation)

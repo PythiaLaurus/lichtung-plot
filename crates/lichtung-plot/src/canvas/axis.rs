@@ -2,20 +2,56 @@
 //! inside this allocation; they do not create plot gutters in adjacent cells.
 use super::{Canvas, Root};
 use crate::coordinates::{AxisSide, AxisSource};
+use crate::layout::canvas::MINIMUM_PANEL_SPAN;
 use crate::layout::fit::{self, FitKind, FitOutcome, FitScope};
 use crate::layout::kernel::{FeedbackRound, PreparedStage};
 use crate::layout::panel::AxisPanelPlan;
 use crate::layout::{
     AddressRole, Axis, ComponentAddress, PixelRect, PreparedTextRequirement, PreparedTextRole,
 };
-use crate::numeric::{context::OwnerInfo, source::NumericBinding};
+use crate::numeric::context::OwnerInfo;
+use crate::numeric::source::{AxisNumericPhase, NumericBinding};
 use crate::text::TextRequestContext;
 use crate::{Error, Result};
 
 #[derive(Clone, Copy)]
 pub(crate) struct AxisIntrinsics {
     hard: f64,
-    preferred: f64,
+    preferred_span: f64,
+    pub(super) preferred_width: f64,
+}
+
+#[derive(Default)]
+struct AxisProbe {
+    ticks: bool,
+    deferred: bool,
+    labels: Vec<crate::Text>,
+    explanation: Option<crate::Text>,
+}
+
+fn zero(
+    theme: &TextRequestContext<'_, '_>,
+    text: &crate::Text,
+    role: crate::text::TextAppearance<'_>,
+) -> Result<f64> {
+    if role.hidden() {
+        return Ok(0.);
+    }
+    let mut request = *theme;
+    let styles;
+    if let crate::theme::AuthoredSource::Inline(prose) = theme.authored(text, role)? {
+        styles = prose.metric_styles("0")?;
+        request.trial.styles = Some(&styles);
+    }
+    Ok(request
+        .measure_text(
+            "0",
+            role.theme,
+            crate::layout::PhysicalTextAlignment::Start,
+            "independent axis 66ch preference",
+            role.exact_override,
+        )?
+        .width())
 }
 
 impl AxisSource {
@@ -51,11 +87,11 @@ impl AxisSource {
             false,
             Some(stage),
         )?;
-        crate::layout::text::push_axis_ticks(
+        // Generated text is admitted by reached numeric probes and actual sets.
+        crate::layout::text::push_tick_labels(
             requirements,
             &owner,
-            &self.spec,
-            None,
+            self.spec.exact_labels(),
             theme.tick_text_appearance(self.orientation()),
             Some(stage),
         )
@@ -65,15 +101,20 @@ impl AxisSource {
         &self,
         theme: &TextRequestContext<'_, '_>,
         size: crate::layout::RootRequest,
+        operation: &crate::font::canonical::OperationContext,
+        cell: (usize, usize),
     ) -> Result<AxisIntrinsics> {
-        let mut hard = 1. / 1024.;
+        let mut hard = MINIMUM_PANEL_SPAN;
+        let mut intrinsic = AxisIntrinsics {
+            hard,
+            preferred_span: hard,
+            preferred_width: hard,
+        };
         if !self.visible {
-            return Ok(AxisIntrinsics {
-                hard,
-                preferred: hard,
-            });
+            return Ok(intrinsic);
         }
         let vertical = !self.side.is_horizontal();
+        let role = theme.tick_text_appearance(self.orientation());
         if let Some(title) = &self.title {
             hard = Axis::title_minimum(theme, title, vertical)?.max(hard);
         }
@@ -81,41 +122,166 @@ impl AxisSource {
             hard = hard.max(Axis::exact_minimum(
                 theme,
                 self.spec.exact_labels(),
-                theme.tick_text_appearance(self.orientation()),
+                role,
                 usize::from(vertical),
             )?);
         }
-        // A fixed spine must not ask for an unused default font when
-        // every exact label has its own complete appearance.
-        if size.exact_width().is_some() && (!vertical || !size.automatic_height()) {
-            return Ok(AxisIntrinsics {
-                hard,
-                preferred: hard,
+        intrinsic.hard = hard;
+        let natural_width = size.exact_width().is_none();
+        let natural_span = if vertical {
+            size.automatic_height()
+        } else {
+            natural_width
+        };
+        if !natural_span && !natural_width {
+            return Ok(intrinsic);
+        }
+
+        let owner = Self::owner(cell);
+        let probe = self.probe(
+            theme,
+            NumericBinding {
+                operation,
+                owner: &owner,
+                plot_id: None,
+            },
+        )?;
+        let labels = self.spec.exact_labels().chain(&probe.labels);
+        if natural_span {
+            let mut ch = 0_f64;
+            for (_, label) in crate::layout::DisplayTick::visible_labels(labels.clone(), role)? {
+                ch = ch.max(zero(theme, label, label.appearance(role))?);
+            }
+            if ch == 0. {
+                if let Some(title) = &self.title {
+                    ch = zero(
+                        theme,
+                        title,
+                        title.appearance(&theme.typography.axes.axis_title),
+                    )?;
+                }
+            }
+            intrinsic.preferred_span = hard.max(if ch == 0. && probe.deferred {
+                // With only an actual-view function there is no selected
+                // font yet. Use the CSS half-em estimate until assignment.
+                66. * role.theme.get_font_size() / 2.
+            } else {
+                66. * ch
             });
         }
-        let ch = theme
-            .measure_text(
-                "0",
-                &theme.typography.axes.tick_label,
-                crate::layout::PhysicalTextAlignment::Start,
-                "independent axis 66ch preference",
-                false,
-            )?
-            .width();
-        Ok(AxisIntrinsics {
-            hard,
-            preferred: hard.max(66. * ch),
+        if vertical && natural_width {
+            let extent = if probe.deferred {
+                // One nominal numeric pitch, without admitting any glyph.
+                6. * role.theme.get_font_size() / 2.
+            } else {
+                Axis::label_gutter(theme, labels, self.orientation())?
+            };
+            intrinsic.preferred_width =
+                self.vertical_preference(theme, probe.ticks, extent, probe.explanation.as_ref())?;
+        } else {
+            intrinsic.preferred_width = intrinsic.preferred_span;
+        }
+        Ok(intrinsic)
+    }
+
+    fn probe(
+        &self,
+        theme: &TextRequestContext<'_, '_>,
+        binding: NumericBinding<'_>,
+    ) -> Result<AxisProbe> {
+        if self.spec.has_exact() || theme.tick_text_appearance(self.orientation()).hidden() {
+            return Ok(AxisProbe {
+                ticks: true,
+                ..AxisProbe::default()
+            });
+        }
+        if self.spec.generation.position_function().is_some() && self.spec.format.is_none() {
+            return Ok(AxisProbe {
+                ticks: true,
+                deferred: true,
+                ..AxisProbe::default()
+            });
+        }
+        let raw = self.spec.window.expect("numeric window").pair();
+        let limits = if self.spec.scale.is_log10() || self.spec.format.is_some() {
+            self.spec.scale.validate_range(raw, self.side.as_str())?
+        } else {
+            raw
+        };
+        let request = self.numeric_request(binding, limits, AxisNumericPhase::Base);
+        let Some((labels, explanation)) = request.preference_labels(theme)? else {
+            return Ok(AxisProbe::default());
+        };
+        Ok(AxisProbe {
+            ticks: true,
+            deferred: false,
+            labels: crate::data::source::collect_source(
+                labels.into_iter().map(|s| Ok(crate::Text::new(s))),
+            )?,
+            explanation,
         })
     }
 
-    fn plan(
+    fn vertical_preference(
         &self,
-        root: &Root<'_>,
-        cell: (usize, usize),
-        panel: PixelRect,
-        scope: &FitScope,
-    ) -> Result<FitOutcome<Option<AxisPanelPlan>>> {
-        let owner = OwnerInfo {
+        theme: &TextRequestContext<'_, '_>,
+        ticks: bool,
+        label_extent: f64,
+        explanation: Option<&crate::Text>,
+    ) -> Result<f64> {
+        use crate::layout::interior::sizing::axis_text_preference;
+        use crate::theme::AxisLengths;
+        let standard = self.layout_inputs(theme)?;
+        let chrome = standard.axes.coordinate_chrome();
+        let frame = chrome
+            .frame
+            .map_or(0., |f| f64::from(f.get_stroke().get_width()) / 2.);
+        let mut band = chrome
+            .outward(self.orientation(), ticks)?
+            .add_pixels(label_extent)?;
+        let mut decorated = false;
+        for (text, role) in [
+            (self.title.as_ref(), &standard.axis_title),
+            (explanation, &standard.tick_label),
+        ] {
+            if let Some(text) = text {
+                let (size, width) = axis_text_preference(theme, text, role, 1)?;
+                if width > 0. {
+                    let lengths = standard
+                        .axes
+                        .get_spacing()
+                        .lengths(standard.tick_label.get_font_size(), size)?;
+                    band = band
+                        .add_length(&lengths.y_title_tick_label_gap)
+                        .add_pixels(width)?;
+                    decorated = true;
+                }
+            }
+        }
+        if decorated {
+            let lengths = standard.axes.get_spacing().lengths(
+                standard.tick_label.get_font_size(),
+                standard.axis_title.get_font_size(),
+            )?;
+            band = band.add_length(&lengths.y_title_edge_padding);
+        }
+        Ok(AxisLengths::hard(&band)?
+            + crate::layout::kernel::required_length(frame)?
+            + if self.spec.has_exact() || !ticks {
+                MINIMUM_PANEL_SPAN
+            } else {
+                // Preserve the declared Grid track preference inside the
+                // estimated band until actual generated labels replace it.
+                theme
+                    .typography
+                    .composition
+                    .composition_header
+                    .get_font_size()
+            })
+    }
+
+    fn owner(cell: (usize, usize)) -> OwnerInfo {
+        OwnerInfo {
             kind: None,
             canvas: Some(cell),
             shared: false,
@@ -125,7 +291,17 @@ impl AxisSource {
             scope: None,
             alpha_guide: None,
             matrix_variable: None,
-        };
+        }
+    }
+
+    fn plan(
+        &self,
+        root: &Root<'_>,
+        cell: (usize, usize),
+        panel: PixelRect,
+        scope: &FitScope,
+    ) -> Result<FitOutcome<Option<AxisPanelPlan>>> {
+        let owner = Self::owner(cell);
         let binding = NumericBinding {
             operation: &root.operation,
             owner: &owner,
@@ -144,36 +320,11 @@ impl AxisSource {
     ) -> Result<(f64, f64)> {
         let [left, right, bottom, top] = round.assigned_axis_gutters(&self.address(cell)?);
         let (width, height) = if self.side.is_horizontal() {
-            (intrinsic.hard, 1. / 1024.)
+            (intrinsic.hard, MINIMUM_PANEL_SPAN)
         } else {
-            (1. / 1024., intrinsic.hard)
+            (MINIMUM_PANEL_SPAN, intrinsic.hard)
         };
         Ok((width + left + right, height + bottom + top))
-    }
-
-    pub(super) fn preferred_width(
-        &self,
-        intrinsic: AxisIntrinsics,
-        root: &Root<'_>,
-        cell: (usize, usize),
-        address: &ComponentAddress,
-    ) -> Result<FitOutcome<f64>> {
-        if self.side.is_horizontal() {
-            return Ok(FitOutcome::Measured(intrinsic.preferred));
-        }
-        // Root width is selected once. A vertical ruler must contribute its
-        // actual formatted label and title thickness before that selection.
-        let scope = FitScope::new(&self.address(address)?, 0);
-        let panel = PixelRect::new(0., 1., 0., intrinsic.preferred);
-        Ok(match self.plan(root, cell, panel, &scope)? {
-            FitOutcome::Miss(reason) => FitOutcome::Miss(reason),
-            FitOutcome::Measured(Some(plan)) => {
-                let [left, right, ..] = plan.requirements(None)?;
-                let outward = crate::layout::kernel::required_length;
-                FitOutcome::Measured(outward(left)? + outward(right)? + 1. / 1024.)
-            }
-            FitOutcome::Measured(None) => FitOutcome::Measured(intrinsic.hard),
-        })
     }
 
     pub(super) fn preferred_height(
@@ -186,7 +337,7 @@ impl AxisSource {
             return Ok(0.);
         }
         let [_, _, bottom, top] = round.assigned_axis_gutters(&self.address(cell)?);
-        Ok(intrinsic.preferred + bottom + top)
+        Ok(intrinsic.preferred_span + bottom + top)
     }
 }
 
@@ -242,7 +393,7 @@ impl Canvas {
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
             };
             if let Some(axis) = &plan {
-                let bands = axis.requirements(Some(round))?;
+                let bands = axis.requirements(round)?;
                 if let Some(request) =
                     round.request_axis_gutters(&address, &address, bands, content_sizing)?
                 {

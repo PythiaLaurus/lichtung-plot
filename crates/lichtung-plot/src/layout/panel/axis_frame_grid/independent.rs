@@ -3,7 +3,7 @@ use super::{Axis, AxisRef, AxisSide, FrozenAxisPlan, LineStyle, Point2D};
 use crate::coordinates::{Aspect, AxisScale, AxisSide as Edge, AxisSource};
 use crate::layout::fit::{FitScope, PlanError};
 use crate::layout::{CoordinateLayoutInputs, PixelRect, Projection, RangeProvenance};
-use crate::numeric::source::{AxisRequest, NumericBinding};
+use crate::numeric::source::{AxisNumericPhase, AxisRequest, NumericBinding};
 use crate::render::backend::{Backend, PlacedText};
 use crate::render::geometry::{GeometryBox, GeometrySnapshot};
 use crate::text::TextRequestContext;
@@ -25,6 +25,32 @@ impl AxisSource {
         } else {
             AxisSide::Left
         }
+    }
+
+    pub(crate) fn numeric_request<'a>(
+        &'a self,
+        binding: NumericBinding<'a>,
+        limits: (f64, f64),
+        phase: AxisNumericPhase,
+    ) -> AxisRequest<'a> {
+        let spec = &self.spec;
+        AxisRequest::for_axis(
+            binding,
+            if self.side.is_horizontal() {
+                AxisRef::X
+            } else {
+                AxisRef::Y
+            },
+            spec.format.as_deref(),
+            &spec.generation,
+            crate::numeric::context::DomainInfo::axis(
+                limits,
+                spec.scale.clone(),
+                RangeProvenance::Configured,
+                spec.window.map(crate::layout::RawWindow::pair),
+            ),
+            phase,
+        )
     }
 
     fn projection(&self, panel: PixelRect) -> Result<Projection> {
@@ -56,6 +82,19 @@ impl AxisSource {
                 Aspect::Auto,
             )
         }
+    }
+
+    pub(crate) fn layout_inputs(
+        &self,
+        theme: &TextRequestContext<'_, '_>,
+    ) -> Result<CoordinateLayoutInputs> {
+        let mut standard = CoordinateLayoutInputs::new(theme)?;
+        // A present frame supplies this one spine, regardless of Plot frame sides.
+        if let Some(frame) = &mut standard.axes.frame {
+            let horizontal = self.side.is_horizontal();
+            frame.sides = crate::theme::FrameSides::new(false, false, horizontal, !horizontal)?;
+        }
+        Ok(standard)
     }
 
     pub(crate) fn measure(
@@ -90,16 +129,12 @@ impl AxisSource {
             None,
             || {
                 let mapping = projection.axis_mapping(side);
-                Ok(Some(AxisRequest::for_axis(
+                Ok(Some(self.numeric_request(
                     binding,
-                    reference.clone(),
-                    spec.format.as_deref(),
-                    &spec.generation,
                     mapping.scaled_range,
-                    mapping.scale.clone(),
-                    RangeProvenance::Configured,
-                    spec.window.map(crate::layout::RawWindow::pair),
-                    span,
+                    AxisNumericPhase::Actual {
+                        parallel_span: span,
+                    },
                 )))
             },
         )?;
@@ -128,15 +163,12 @@ impl AxisSource {
             numeric: ticks.numeric,
             temporal_context: None,
         };
-        let mut standard = CoordinateLayoutInputs::new(theme)?;
-        // A present frame supplies this one spine's stroke. Plot frame side
-        // selection does not suppress a separately declared top/right ruler.
-        let style = if let Some(frame) = &mut standard.axes.frame {
-            frame.sides = crate::theme::FrameSides::new(false, false, horizontal, !horizontal)?;
-            Some(crate::theme::axis::stroke_style(frame.get_stroke())?)
-        } else {
-            None
-        };
+        let standard = self.layout_inputs(theme)?;
+        let style = standard
+            .axes
+            .get_frame()
+            .map(|frame| crate::theme::axis::stroke_style(frame.get_stroke()))
+            .transpose()?;
         let mut axis = axis.measure(&projection, side, theme, &standard, scope)?;
         if matches!(self.side, Edge::Top | Edge::Right) {
             axis.opposite(panel, horizontal)?;
@@ -256,7 +288,7 @@ impl AxisPanelPlan {
 
     pub(crate) fn requirements(
         &self,
-        round: Option<&mut crate::layout::kernel::FeedbackRound>,
+        round: &mut crate::layout::kernel::FeedbackRound,
     ) -> Result<[f64; 4]> {
         let (start, end, out) = (
             self.axis.start_overhang,
@@ -273,11 +305,9 @@ impl AxisPanelPlan {
         geometry.record(self.spine_ink, None)?;
         self.axis.geometry(&mut geometry)?;
         let spine = self.spine();
-        if let Some(round) = round {
-            round.observe_box(spine)?;
-            self.axis.observe_feedback(round)?;
-            geometry.observe_feedback(round)?;
-        }
+        round.observe_box(spine)?;
+        self.axis.observe_feedback(round)?;
+        geometry.observe_feedback(round)?;
         for ink in geometry.bounds() {
             for (band, value) in bands.iter_mut().zip([
                 spine.x0 - ink.left,

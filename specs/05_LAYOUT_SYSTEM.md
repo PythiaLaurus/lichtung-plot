@@ -2479,8 +2479,15 @@ frame supplies a single spine stroke on the declared side. For top/right,
 reverse the outward direction of tick geometry and move the fitted text
 footprints with their clips, keeping the glyphs upright. A hidden axis
 keeps its slot without drawing. Independent panels prefer a 66ch spine
-subject to measured title and exact-label minima. A vertical axis contributes
-its measured perpendicular preference before root width selection. At the
+subject to measured title and exact-label minima. Measure the zero in the
+visible labels' selected typography, using the title when only it supplies
+text. Hidden and empty sources do not require a default tick face.
+
+Before width selection a vertical axis contributes its perpendicular
+preference from exact text or the shared low/mid/high numeric probe, plus
+title, explanation and stroke geometry. A position function has no intrinsic
+span. Without a formatter or authored text its preference is geometric;
+only allocated cells can supply its positions and actual labels. At the
 assigned span, reserve measured end overhangs, strokes and the outward
 text band **inside** the spanning slot through ordinary root feedback.
 An inadequate fixed allocation is a fit miss.

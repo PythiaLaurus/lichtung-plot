@@ -613,20 +613,14 @@ fn measure(
         } else if let Some(super::PanelIntrinsics::Axis(intrinsic)) = root.canvas_panels()[index] {
             let axis = placements.axis(index).expect("prepared axis");
             let hard = axis.minimum(intrinsic, address, round.expect("Canvas axis round"))?;
-            let width = if content.is_some_and(|c| c.natural_width) {
-                match axis.preferred_width(
-                    intrinsic,
-                    root,
-                    (index / columns, index % columns),
-                    address,
-                )? {
-                    FitOutcome::Measured(width) => width,
-                    FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
-                }
-            } else {
-                hard.0
-            };
-            Some((hard, width))
+            Some((
+                hard,
+                if content.is_some_and(|c| c.natural_width) {
+                    intrinsic.preferred_width
+                } else {
+                    hard.0
+                },
+            ))
         } else if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index] {
             Some((text.minimum, text.preferred_width))
         } else if let Some(image) = placements.fixed(index) {

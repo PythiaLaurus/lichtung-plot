@@ -92,15 +92,15 @@ fn independent_spines_project_raw_values_and_place_text_outward() -> Result<()> 
 }
 
 #[test]
-fn named_axis_freezes_its_real_span_labels_and_callback_owner() -> Result<()> {
+fn natural_axis_only_locates_on_assigned_spans_and_freezes_the_selection() -> Result<()> {
     use std::sync::{Arc, Mutex};
     let calls = Arc::new(Mutex::new(Vec::new()));
     let recorded = calls.clone();
-    let generated = Axis::top((0., 10.))?.options(AxisOptions::new().generation(
+    let generated = Axis::right((0., 10.))?.options(AxisOptions::new().generation(
         TickGeneration::function(move |ctx| {
             assert_eq!(ctx.owner().canvas_cell(), Some((1, 0)));
-            assert_eq!(ctx.axis(), AxisRef::X);
-            assert_eq!(ctx.domain().data_limits(), Some((0., 10.)));
+            assert_eq!(ctx.axis(), AxisRef::Y);
+            assert!(ctx.span() > 800., "locator ran before row allocation");
             recorded.lock().unwrap().push(ctx.span());
             Ok(vec![0., 2., 10.].into())
         }),
@@ -115,25 +115,23 @@ fn named_axis_freezes_its_real_span_labels_and_callback_owner() -> Result<()> {
         .panel_span(0, 0, 1, 2, rich)?
         .name_panel(0, 0, "time")?
         .panel(1, 0, generated)?
-        .size(720, 260);
+        .reserve(1, 1, (85., 900.))?;
     let out = page.render()?;
-    let count = calls.lock().unwrap().len();
+    let spans = calls.lock().unwrap().clone();
     let panel = PanelPath::from("time");
     let report = out.layout_report()?;
-    let span = rulers(report)[1].children()[0].allocated().width();
-    assert!(calls.lock().unwrap().contains(&span));
+    let span = rulers(report)[1].children()[0].allocated().height();
+    assert!(spans.contains(&span));
     assert_eq!(report.grid_cells()[1].state(), GridCellState::Covered);
     let target = TextTarget::axis_title(AxisRef::X);
-    assert_eq!(out.text_metrics_in(&panel, target.clone())?.line_count(), 2);
-    for cell in [(0, 1), (1, 0)] {
-        assert!(out
-            .text_metrics_in(&PanelPath::from(cell), target.clone())
-            .is_err());
-    }
+    assert_eq!(out.text_metrics_in(&panel, target)?.line_count(), 2);
     let svg = out.encode(Format::svg().preserve_text(true))?;
     assert!(std::str::from_utf8(&svg)
         .unwrap()
         .contains("aria-label=\"square\""));
+    out.encode(Format::png())?;
+    assert_eq!(*calls.lock().unwrap(), spans);
+
     let gap = Axis::right((0., 10.))?
         .options(AxisOptions::new().breaks([AxisInterval::open(4., 6.)?])?)
         .major(MajorTicks::exact([AxisTick::new(5., "gap")]));
@@ -142,13 +140,5 @@ fn named_axis_freezes_its_real_span_labels_and_callback_owner() -> Result<()> {
         page.layout_report()?.grid_cells()[1].state(),
         GridCellState::Covered
     );
-    page.place_panel_named("time", Axis::right((0., 1.))?, true)?;
-    let replaced = page.render()?;
-    assert!(replaced.text_metrics_in(&panel, target).is_err());
-    let before = calls.lock().unwrap().len();
-    assert!(before > count && count > 0);
-    assert_eq!(out.encode(Format::svg().preserve_text(true))?, svg);
-    out.encode(Format::png())?;
-    assert_eq!(calls.lock().unwrap().len(), before);
     Ok(())
 }

@@ -298,41 +298,77 @@ impl<'v> AxisRequest<'v> {
         }))
     }
 
-    /// Build an explicit actual-phase request for a secondary, floating, or panel-local axis.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "constructs an AxisRequest with explicit semantic axis ref, format, generation, domain, and CSS span"
-    )]
+    /// Construct a request for a resolved domain, with a span only at assignment.
     pub(crate) fn for_axis(
         binding: NumericBinding<'v>,
         axis: AxisRef,
         format: Option<&'v crate::NumericFormat>,
         generation: &'v crate::coordinates::TickGeneration,
-        range: (f64, f64),
-        scale: crate::coordinates::AxisScale,
-        provenance: crate::layout::RangeProvenance,
-        raw: Option<(f64, f64)>,
-        parallel_span: f64,
+        domain: DomainInfo,
+        phase: AxisNumericPhase,
     ) -> Self {
         Self {
             binding,
             format,
             generation,
             axis,
-            domain: DomainInfo::axis(range, scale, provenance, raw),
-            phase: AxisNumericPhase::Actual {
-                parallel_span: parallel_span.max(1.0),
-            },
+            domain,
+            phase,
             explanation_role: None,
             matrix_variable: None,
         }
     }
 
-    pub(crate) fn probe_context(
+    /// The same low/mid/high program feeds both natural gutters and
+    /// intrinsic text analysis. A base request never has a locator span.
+    pub(crate) fn numeric_probe(
         &self,
-        operands: &[super::operand::Operand],
-    ) -> Result<ContextInfo> {
-        self.context(operands, NumericPurpose::IntrinsicProbe, None)
+        theme: &crate::text::TextRequestContext<'_, '_>,
+    ) -> Result<Option<crate::numeric::set::FormattedSet>> {
+        if self.domain.empty_fixed_source(self.generation)? {
+            return Ok(None);
+        }
+        let Some(format) = self.format else {
+            return Ok(None);
+        };
+        let values = self
+            .probe_values()
+            .map(|value| super::operand::Operand::number(value, self.domain.scale.is_log10()));
+        let probe = format.materialize(
+            self.binding.operation,
+            self.context(&values, NumericPurpose::IntrinsicProbe, None)?,
+            false,
+        )?;
+        if let Some(set) = &probe {
+            set.admit_explanation(theme, &theme.typography.axes.tick_label)?;
+        }
+        Ok(probe)
+    }
+
+    fn probe_values(&self) -> [f64; 3] {
+        let (lo, hi) = crate::numeric::context::NumericDomain(&self.domain).scale_limits();
+        [lo, f64::midpoint(lo, hi), hi]
+    }
+
+    pub(crate) fn preference_labels(
+        &self,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+    ) -> Result<Option<(Vec<String>, Option<crate::Text>)>> {
+        if self.format.is_some() {
+            return Ok(self
+                .numeric_probe(theme)?
+                .map(|set| (set.labels, set.explanation)));
+        }
+        if self.domain.empty_fixed_source(self.generation)? {
+            return Ok(None);
+        }
+        let log = self.domain.scale.is_log10();
+        let labels = crate::data::source::collect_source(
+            self.probe_values()
+                .into_iter()
+                .map(|v| crate::layout::panel::format_label(v, log, false, 0)),
+        )?;
+        Ok(Some((labels, None)))
     }
 
     pub(crate) fn actual_context(

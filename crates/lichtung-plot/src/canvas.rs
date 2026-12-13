@@ -2834,9 +2834,12 @@ impl Canvas {
         }
         let panels = crate::data::source::collect_source((0..slots.len()).map(|index| {
             Ok(if let Some(axis) = self.placements.axis(index) {
-                Some(PanelIntrinsics::Axis(
-                    axis.intrinsics(request, self.root_size)?,
-                ))
+                Some(PanelIntrinsics::Axis(axis.intrinsics(
+                    request,
+                    self.root_size,
+                    operation,
+                    (index / self.columns, index % self.columns),
+                )?))
             } else if let Some(panel) = self.placements.text(index) {
                 Some(PanelIntrinsics::Text(
                     text_panel::TextPanelIntrinsics::prepare(panel, request)?,

@@ -617,11 +617,15 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
                     axis_ref,
                     authored.format.as_deref(),
                     &authored.generation,
-                    mapping.scaled_range,
-                    mapping.scale.clone(),
-                    self.domain.provenance,
-                    Some(self.domain.extent.pair()),
-                    span,
+                    crate::numeric::context::DomainInfo::axis(
+                        mapping.scaled_range,
+                        mapping.scale.clone(),
+                        self.domain.provenance,
+                        Some(self.domain.extent.pair()),
+                    ),
+                    crate::numeric::source::AxisNumericPhase::Actual {
+                        parallel_span: span.max(1.),
+                    },
                 )))
             },
         )

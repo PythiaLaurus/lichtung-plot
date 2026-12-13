@@ -238,6 +238,16 @@ impl Prose {
             .map(|(value, span)| (value, span.style.stack.as_ref(), span.style.request()))
     }
 
+    /// Shape a metric in the first consumed run, including its font pair
+    /// and size. A fully overridden block need not have a usable root face.
+    pub(crate) fn metric_styles(&self, metric: &str) -> crate::Result<Styles> {
+        let styles = self.styles.as_ref().expect("authored prose");
+        let style = styles.style(0).clone();
+        let mut spans = Vec::new();
+        push(&mut spans, metric.len(), style.clone(), None)?;
+        Styles::new(style, spans, metric)
+    }
+
     pub(crate) fn display(&self) -> (&str, Option<&Styles>) {
         (&self.source, self.styles.as_ref())
     }
