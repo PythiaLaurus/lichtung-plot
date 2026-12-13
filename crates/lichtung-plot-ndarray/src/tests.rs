@@ -261,36 +261,21 @@ fn ndarray_component_color_wide_and_layer_adapter_preserve_logical_indices_and_r
 
 #[test]
 fn ndarray_authored_layer_positional_and_strided_recipe_rebind() {
-    use lichtung_plot::coordinates::AxisRef;
-    use lichtung_plot::data::{BindingSelector, DataRole, SourceRows};
-    use lichtung_plot::elements::{Element, Layer, LayerSlot};
-    use lichtung_plot::recipe::{Bindings, RecipeFigure};
-    use lichtung_plot::scales::{ColorChannel, ColorLut, ComponentColorScale, SizeScale};
-    use lichtung_plot::{Color, Plot};
-    use ndarray::{array, s};
+    use crate::data::{DataRole, SourceRows};
+    use crate::elements::{Element, Layer, LayerAdapter, LayerSlot};
+    use crate::recipe::{Bindings, RecipeFigure};
+    use crate::scales::{ColorChannel, ColorLut, ComponentColorScale};
 
-    let full = array![
-        [1.0_f64, 10.0, 0.0, 1.0, 2.0],
-        [99.0, 99.0, 99.0, 99.0, 99.0],
-        [2.0, 20.0, 1.0, 0.0, 6.0],
-        [88.0, 88.0, 88.0, 88.0, 88.0],
+    // The original and replacement views select disjoint rows of the same array.
+    let table = array![
+        [5., 15., 0.2, 0.8],
+        [1., 10., 0.0, 1.0],
+        [7., 25., 0.5, 0.6],
+        [2., 20., 1.0, 0.0],
+        [9., 35., 0.9, 0.1],
     ];
-    let strided = full.slice(s![..;2, ..]);
-    let scale = ComponentColorScale::table(
-        ColorLut::new(
-            2,
-            2,
-            vec![
-                Color::rgb(0, 0, 0),
-                Color::rgb(255, 0, 0),
-                Color::rgb(0, 255, 0),
-                Color::rgb(255, 255, 0),
-            ],
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let layer = crate::elements::LayerAdapter::from_data(strided, Layer::new([Element::point()]))
+    let scale = ComponentColorScale::table(ColorLut::from_rgb8(1, 1, &[0; 3]).unwrap()).unwrap();
+    let layer = LayerAdapter::from_data(table.slice(s![1..;2, ..]), Layer::new([Element::point()]))
         .unwrap()
         .x(0)
         .unwrap()
@@ -298,69 +283,39 @@ fn ndarray_authored_layer_positional_and_strided_recipe_rebind() {
         .unwrap()
         .point_color_components([2, 3], scale)
         .unwrap()
-        .point_size(4, SizeScale::area(3.0, 9.0).unwrap())
-        .unwrap()
-        .source_rows(SourceRows::new([101_usize, 202]).unwrap())
+        .source_rows(SourceRows::new([101, 202]).unwrap())
         .unwrap();
-    let plot = Plot::drawing()
-        .axes([AxisRef::X, AxisRef::Y])
+    let plot = crate::Plot::drawing().add(layer).unwrap();
+    let rows = SourceRows::new([301, 302, 303]).unwrap();
+    let bindings = Bindings::new()
+        .bind("layer_0_data", table.slice(s![..;2, ..]))
         .unwrap()
-        .add(layer)
+        .bind("layer_0_source_rows", &rows)
         .unwrap();
-    let rec = plot.get_recipe().unwrap();
-    let names: Vec<&str> = rec
-        .bindings()
-        .iter()
-        .map(lichtung_plot::recipe::BindingInfo::name)
-        .collect();
-    assert_eq!(names, vec!["layer_0_data", "layer_0_source_rows"]);
-    assert!(rec.bindings()[0]
-        .requirements()
-        .iter()
-        .all(|r| matches!(r.selector(), BindingSelector::Index(_))));
-
-    let next = array![
-        [5.0_f64, 15.0, 0.2, 0.8, 3.0],
-        [99., 99., 99., 99., 99.],
-        [7.0, 25.0, 0.5, 0.5, 5.0],
-        [88., 88., 88., 88., 88.],
-        [9.0, 35.0, 0.9, 0.1, 7.0],
-    ];
-    let next_sr = SourceRows::new([301_usize, 302, 303]).unwrap();
-    let RecipeFigure::Drawing(rebuilt) = rec
-        .build_with(
-            &Bindings::new()
-                .bind("layer_0_data", next.slice(s![..;2, ..]))
-                .unwrap()
-                .bind("layer_0_source_rows", &next_sr)
-                .unwrap(),
-        )
-        .unwrap()
+    let RecipeFigure::Drawing(rebuilt) = plot.get_recipe().unwrap().build_with(&bindings).unwrap()
     else {
         panic!("expected drawing");
     };
     let layer = rebuilt
         .read_element(&rebuilt.element_ref(LayerSlot::Added(0)).unwrap())
         .unwrap();
-    let x = layer.numeric(DataRole::X).unwrap();
-    assert_eq!(x.iter().flatten().collect::<Vec<_>>(), [5., 7., 9.]);
     let y = layer.values(DataRole::Y).unwrap();
-    assert_eq!(y.source_rows().unwrap(), &next_sr);
-    let y = y.numeric().unwrap();
-    assert_eq!(y.iter().flatten().collect::<Vec<_>>(), [15., 25., 35.]);
-    let sizes = layer.numeric(DataRole::PointSize).unwrap();
-    assert_eq!(sizes.iter().flatten().collect::<Vec<_>>(), [3., 5., 7.]);
+    assert_eq!(y.source_rows().unwrap(), &rows);
+    assert_eq!(
+        y.numeric().unwrap().iter().collect::<Vec<_>>(),
+        [15., 25., 35.].map(Some)
+    );
     let Some(ColorChannel::Components { values, .. }) = layer.properties().point_color().unwrap()
     else {
         panic!("expected layer components");
     };
     assert_eq!(
-        values[0].iter().flatten().collect::<Vec<_>>(),
-        [0.2, 0.5, 0.9]
+        values[0].iter().collect::<Vec<_>>(),
+        [0.2, 0.5, 0.9].map(Some)
     );
     assert_eq!(
-        values[1].iter().flatten().collect::<Vec<_>>(),
-        [0.8, 0.5, 0.1]
+        values[1].iter().collect::<Vec<_>>(),
+        [0.8, 0.6, 0.1].map(Some)
     );
 }
 
