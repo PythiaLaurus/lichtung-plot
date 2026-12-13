@@ -198,7 +198,7 @@ pub(in super::super) fn indexed(
 
 fn tip(trace: &Trace, start: bool) -> Result<(kurbo::Point, kurbo::Vec2)> {
     let t = if start { 0. } else { 1. };
-    let v = trace.velocity(t)?.normalize();
+    let v = trace.tangent(t)?;
     Ok((trace.point(t)?, if start { -v } else { v }))
 }
 

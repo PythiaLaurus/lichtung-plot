@@ -1262,7 +1262,8 @@ stations, shaped units or row masks.
 
 Full capture rejects a referenced carrier or LayerXY track filtered
 to a source view when only the old row mask survives. Bind the selected
-track directly instead. Style capture and projection reject path labels.
+track directly instead. Full capture also rejects `bend=true`.
+[Style](#native-element-text-and-local-text-edits) needs no guide geometry.
 
 #### Scientific Configuration
 
@@ -1456,22 +1457,41 @@ style:
 added_layers = [
   { name = "notes", kind = "authored", elements = [
       { element_path = [0, 1], text = { fragments = { math = { color = "#113355" } } } },
+      { element_path = [1], role = "path_text", text = { fragments = { plain = { underline = true } } } },
       { element_path = [2, "symbol"], text = { layout = { alignment = "end" } } },
   ] },
 ]
 element_overrides = [
   { selector = { layer = { name = "notes" }, element_path = [0, 1] }, properties = { font_size = 17.0 } },
+  { selector = { layer = { name = "notes" }, element_path = [1], role = "path_text" }, properties = { font_size = 21.0 } },
 ]
 ```
 
 The first index selects a top-level declaration. Further indices enter
 groups, counting all children in declaration order. The `symbol` step
 enters a marker's single prototype, independently of its observations.
-Require a Text leaf at the exact path. Use the attachment `name` or the
+Require the exact leaf role: `elements[].role` defaults to `text`.
+Use `role="path_text"` for a path label, including on its local edit
+selector even if the edit is the only visual request. A plain Text
+and a PathText are not interchangeable. Use the attachment `name` or the
 actual unnamed `slot`, never draw order, a text search or the ordinal of
 a rendered mark. A native Element or Layer in a Canvas grid panel uses
 the same rules in the panel's Drawing. A bound text column remains an
 input, including when the authored element is its empty template.
+
+Direct Style and Full-to-Style projection retain the same structured
+text appearance, including unique fragment styles and compatible fit
+and overflow requests. A text leaf may also specify `visible`, `opacity`,
+`blend` and `isolation`. These alone do not reset its typography.
+Reject path-incompatible layout both in `text.layout` and in local
+`text_layout` edits, before committing the application.
+
+A path label can receive a style from a label on another kind of guide.
+Do not resolve a path binding to project the style. The receiver keeps
+its text, alternatives, carrier, geometry, row or group selection,
+repetition, member edits and all travel instructions (including station,
+direction, line parts, offsets, gap and bending). Measure the receiving
+label on its own path. An unresolved marker shape still blocks projection.
 
 `ElementEdit::text` on a required native text element updates the current
 declaration. Its appearance therefore belongs to `elements[].text` even

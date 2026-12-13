@@ -999,7 +999,62 @@
           "elements": {
             "items": {
               "additionalProperties": false,
+              "allOf": [
+                {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "text"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "visible"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "opacity"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "blend"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "isolation"
+                      ]
+                    }
+                  ],
+                  "if": {
+                    "properties": {
+                      "role": {
+                        "const": "path_text"
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "text": {
+                        "properties": {
+                          "layout": {
+                            "$ref": "#/$defs/PathTextStyleLayout"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
               "properties": {
+                "blend": {
+                  "$ref": "#/$defs/String"
+                },
                 "element_path": {
                   "items": {
                     "anyOf": [
@@ -1019,13 +1074,32 @@
                   ],
                   "type": "array"
                 },
+                "isolation": {
+                  "enum": [
+                    "auto",
+                    "isolate"
+                  ]
+                },
+                "opacity": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "role": {
+                  "enum": [
+                    "text",
+                    "path_text"
+                  ]
+                },
                 "text": {
                   "$ref": "#/$defs/ProseStyle"
+                },
+                "visible": {
+                  "$ref": "#/$defs/bool"
                 }
               },
               "required": [
-                "element_path",
-                "text"
+                "element_path"
               ],
               "type": "object"
             },
@@ -7004,6 +7078,47 @@
       "items": {
         "additionalProperties": false,
         "allOf": [
+          {
+            "if": {
+              "properties": {
+                "selector": {
+                  "properties": {
+                    "role": {
+                      "const": "path_text"
+                    }
+                  },
+                  "required": [
+                    "role"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "properties": {
+                  "properties": {
+                    "text_layout": {
+                      "$ref": "#/$defs/PathTextStyleLayout"
+                    }
+                  }
+                },
+                "selector": {
+                  "properties": {
+                    "layer": {
+                      "not": {
+                        "const": "primary"
+                      }
+                    },
+                    "side": false
+                  },
+                  "required": [
+                    "layer",
+                    "element_path"
+                  ]
+                }
+              }
+            }
+          },
           {
             "if": {
               "properties": {
@@ -13249,6 +13364,41 @@
       },
       "required": [],
       "type": "object"
+    },
+    "PathTextStyleLayout": {
+      "$ref": "#/$defs/TextLayout",
+      "allOf": [
+        {
+          "properties": {
+            "alignment": false,
+            "anchor": false,
+            "bounds": {
+              "properties": {
+                "max_height": {
+                  "const": false
+                },
+                "max_width": {
+                  "const": false
+                }
+              }
+            },
+            "offset": false,
+            "orientation": false,
+            "overflow": {
+              "properties": {
+                "failure": {
+                  "not": {
+                    "const": "visible"
+                  }
+                }
+              }
+            },
+            "overlap": false,
+            "rotation_mode": false,
+            "wrapping": false
+          }
+        }
+      ]
     },
     "PlacePoint": {
       "oneOf": [

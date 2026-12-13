@@ -17,7 +17,7 @@ use crate::{
         declaration::Inputs,
         schema::{self as grammar, Schema},
     },
-    text::{PathAlign, PathStation},
+    text::{PathAlign, PathStation, TextLayout},
     Result, Text,
 };
 
@@ -220,13 +220,34 @@ pub(super) fn encode(guide: &PathTextGuide, plot: Option<&PlotDescription>) -> R
     Ok(fields.into())
 }
 
+pub(super) fn check_layout(layout: Option<&TextLayout>) -> Result<()> {
+    if layout.is_some_and(crate::elements::path_text::conflicting_layout) {
+        return Err(invalid("pathtext requires path-owned layout"));
+    }
+    Ok(())
+}
+
+pub(super) fn style_layout(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("PathTextStyleLayout", |ctx| {
+        grammar::with(
+            ctx.reference::<TextLayout>(),
+            json!({
+                "properties": {
+                    "anchor":false, "offset":false, "orientation":false, "rotation_mode":false,
+                    "wrapping":false, "overlap":false, "alignment":false,
+                    "bounds":{"properties":{"max_width":{"const":false},"max_height":{"const":false}}},
+                    "overflow":{"properties":{"failure":{"not":{"const":"visible"}}}}
+                }
+            }),
+        )
+    })
+}
+
 fn guide_fields<'a>(element: &'a dyn TableLike, text: &Text) -> Result<&'a dyn TableLike> {
-    if text
-        .get_layout()
-        .is_some_and(crate::elements::path_text::conflicting_layout)
-        || element
-            .get("range_effect")
-            .is_some_and(|v| v.as_str() != Some("exclude"))
+    check_layout(text.get_layout())?;
+    if element
+        .get("range_effect")
+        .is_some_and(|v| v.as_str() != Some("exclude"))
     {
         return Err(invalid(
             "pathtext requires path-owned layout and excludes axis training",

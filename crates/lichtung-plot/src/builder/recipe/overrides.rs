@@ -118,6 +118,73 @@ fn parse_str_item<T>(item: &Item, label: &str, f: impl FnOnce(&str) -> Result<T>
     f(s)
 }
 
+/// Leaf compositing lives on the native element, including after local edits.
+/// Full and Style share these fields; neither needs geometry to read them.
+#[derive(Default, PartialEq)]
+pub(super) struct Compositing {
+    visible: Option<bool>,
+    opacity: Option<f64>,
+    blend: Option<BlendMode>,
+    isolation: Option<Isolation>,
+}
+
+impl From<&Element> for Compositing {
+    fn from(el: &Element) -> Self {
+        Self {
+            visible: el.visible,
+            opacity: el.opacity,
+            blend: el.blend,
+            isolation: el.isolation,
+        }
+    }
+}
+
+impl Compositing {
+    pub(super) fn insert(self, t: &mut InlineTable) {
+        if let Some(vis) = self.visible {
+            t.insert("visible", Value::from(vis));
+        }
+        if let Some(op) = self.opacity {
+            t.insert("opacity", op.encode());
+        }
+        if let Some(bl) = self.blend {
+            t.insert("blend", Value::from(bl.api_name()));
+        }
+        if let Some(iso) = self.isolation {
+            t.insert("isolation", Value::from(iso.as_str()));
+        }
+    }
+
+    pub(super) fn read(t: &dyn TableLike) -> Result<Self> {
+        let opacity = t.get("opacity").map(|v| num(v, "opacity")).transpose()?;
+        if opacity.is_some_and(|v| !(0.0..=1.0).contains(&v)) {
+            return Err(invalid("opacity must be in [0, 1]"));
+        }
+        Ok(Self {
+            visible: t
+                .get("visible")
+                .map(|v| bool::decode(v, None))
+                .transpose()?,
+            opacity,
+            blend: t
+                .get("blend")
+                .map(|v| parse_str_item(v, "blend", BlendMode::parse_str))
+                .transpose()?,
+            isolation: t
+                .get("isolation")
+                .map(|v| parse_str_item(v, "isolation", Isolation::parse_str))
+                .transpose()?,
+        })
+    }
+
+    pub(super) fn apply(self, el: &mut Element) {
+        el.visible = self.visible.or(el.visible);
+        el.opacity = self.opacity.or(el.opacity);
+        el.blend = self.blend.or(el.blend);
+        el.isolation = self.isolation.or(el.isolation);
+    }
+}
+
 // ── Path2D / Geometry2D ──────────────────────────────────────────────────────
 
 // Required numeric operands. Arcs also take one typed end and an optional unit.
@@ -2232,9 +2299,7 @@ fn capture_element(
     if let Some(name) = &el.name {
         t.insert("name", Value::from(name.as_str()));
     }
-    if let Some(vis) = el.visible {
-        t.insert("visible", Value::from(vis));
-    }
+    Compositing::from(el).insert(&mut t);
     match &el.fill {
         StyleOverride::Inherited => {}
         StyleOverride::Disabled => {
@@ -2276,15 +2341,6 @@ fn capture_element(
     }
     if let Some(ar) = el.arrow {
         t.insert("arrow", encode_arrow(ar));
-    }
-    if let Some(op) = el.opacity {
-        t.insert("opacity", op.encode());
-    }
-    if let Some(bl) = el.blend {
-        t.insert("blend", Value::from(bl.api_name()));
-    }
-    if let Some(iso) = el.isolation {
-        t.insert("isolation", Value::from(iso.as_str()));
     }
     if let Some(tf) = &el.transform {
         t.insert("transform", encode_transform(tf));
@@ -3090,9 +3146,7 @@ fn read_element_template(
     if let Some(rot) = t.get("rotation") {
         el.rotation = Some(num(rot, "rotation")?);
     }
-    if let Some(v) = t.get("visible") {
-        el.visible = Some(bool::decode(v, None)?);
-    }
+    Compositing::read(t)?.apply(&mut el);
     if let Some(f) = t.get("fill") {
         el.fill = if f.as_bool() == Some(false) {
             StyleOverride::Disabled
@@ -3129,15 +3183,6 @@ fn read_element_template(
     }
     if let Some(ar) = t.get("arrow") {
         el.arrow = Some(decode_arrow(ar)?);
-    }
-    if let Some(op) = t.get("opacity") {
-        el.opacity = Some(num(op, "opacity")?);
-    }
-    if let Some(bl) = t.get("blend") {
-        el.blend = Some(parse_str_item(bl, "blend", BlendMode::parse_str)?);
-    }
-    if let Some(iso) = t.get("isolation") {
-        el.isolation = Some(parse_str_item(iso, "isolation", Isolation::parse_str)?);
     }
     if let Some(tf) = t.get("transform") {
         el.transform = Some(decode_transform(tf)?);
@@ -5246,25 +5291,30 @@ pub(crate) struct PortableOverrideEntry {
     set_fields: Vec<ElementEditField>,
 }
 
-fn find_element_path(elements: &[Element], target: &InstanceId, out: &mut Vec<usize>) -> bool {
+fn find_element_path(
+    elements: &[Element],
+    target: &InstanceId,
+    out: &mut Vec<usize>,
+) -> Option<ElementRole> {
     for (i, el) in elements.iter().enumerate() {
         out.push(i);
         if &el.id == target {
-            return true;
+            return Some(el.role());
         }
         if let ElementKind::Group { children } = &el.kind {
-            if find_element_path(children, target, out) {
-                return true;
+            if let Some(role) = find_element_path(children, target, out) {
+                return Some(role);
             }
         }
         out.pop();
     }
-    false
+    None
 }
 
 fn instance_to_portable_target(
     desc: &PlotDescription,
     instance: &InstanceId,
+    style_only: bool,
 ) -> Option<(
     LayerAddress,
     Option<ElementRole>,
@@ -5297,19 +5347,24 @@ fn instance_to_portable_target(
         }
     }
     for entry in &desc.payload.added_layers {
+        let address = || match entry.name() {
+            Some(name) if style_only => LayerAddress::AddedName(name.to_owned()),
+            _ => LayerAddress::AddedSlot(entry.slot),
+        };
         match &entry.content {
             crate::builder::AddedLayerContent::Authored(layer) => {
                 if &layer.id == instance {
-                    return Some((LayerAddress::AddedSlot(entry.slot), None, None, Vec::new()));
+                    return Some((address(), None, None, Vec::new()));
                 }
                 let mut path = Vec::new();
-                if find_element_path(&layer.elements, instance, &mut path) {
-                    return Some((LayerAddress::AddedSlot(entry.slot), None, None, path));
+                if let Some(role) = find_element_path(&layer.elements, instance, &mut path) {
+                    let guard = (style_only && role == ElementRole::PathText).then_some(role);
+                    return Some((address(), guard, None, path));
                 }
             }
             crate::builder::AddedLayerContent::Scientific(sci) => {
                 if &sci.source.identity == instance {
-                    return Some((LayerAddress::AddedSlot(entry.slot), None, None, Vec::new()));
+                    return Some((address(), None, None, Vec::new()));
                 }
                 for (role, side, ordinal) in
                     crate::elements::ops::active_primary_children(&sci.source)
@@ -5321,12 +5376,7 @@ fn instance_to_portable_target(
                         .get(role, side, ordinal)
                         == Some(instance)
                     {
-                        return Some((
-                            LayerAddress::AddedSlot(entry.slot),
-                            Some(role),
-                            side,
-                            Vec::new(),
-                        ));
+                        return Some((address(), Some(role), side, Vec::new()));
                     }
                 }
             }
@@ -6060,23 +6110,11 @@ pub(crate) fn capture_element_overrides(
         if style_only && (key.selection.is_some() || key.occurrence.is_some()) {
             continue;
         }
-        let Some((mut layer, role, side, element_path)) =
-            instance_to_portable_target(desc, &key.instance)
+        let Some((layer, role, side, element_path)) =
+            instance_to_portable_target(desc, &key.instance, style_only)
         else {
             continue;
         };
-        if style_only {
-            if let LayerAddress::AddedSlot(slot) = layer {
-                if let Some(name) = desc
-                    .added_layers_spec()
-                    .iter()
-                    .find(|e| e.slot == slot)
-                    .and_then(AddedLayerEntry::name)
-                {
-                    layer = LayerAddress::AddedName(name.to_owned());
-                }
-            }
-        }
         rows.push(
             &PortableSelector {
                 layer,
@@ -6259,6 +6297,15 @@ fn decode_override(
     let (record, set_fields, text_appearance) =
         decode_local_record(props_item, style_only, owner, requirements, &mut paths)
             .map_err(|e| e.with_prefix("properties"))?;
+    if style_only && *role == Some(ElementRole::PathText) {
+        if element_path.is_empty() || side.is_some() || matches!(layer, LayerAddress::Primary) {
+            return Err(invalid(
+                "path_text requires an authored layer and element_path",
+            ));
+        }
+        path_text::check_layout(record.text_layout.as_ref())
+            .map_err(|e| e.with_prefix("properties.text_layout"))?;
+    }
     if text_appearance.is_some()
         && (!matches!(
             (layer, *role),
@@ -6443,10 +6490,10 @@ impl OverrideTargetKind {
             }
             Self::AuthoredElement { vec_idx, path } => {
                 let layer = payload.added_layers[*vec_idx].as_authored()?;
-                match &resolve_element_at_path(&layer.elements, path)?.kind {
-                    ElementKind::Text { text } => text.get_layout(),
-                    _ => None,
-                }
+                resolve_element_at_path(&layer.elements, path)?
+                    .kind
+                    .declared_text()?
+                    .get_layout()
             }
             _ => None,
         }
@@ -6679,12 +6726,23 @@ impl PortableSelector {
                             "scientific overrides belong inside the matching added_layers row",
                         ));
                     }
+                    let leaf = entry
+                        .as_authored()
+                        .and_then(|a| resolve_element_at_path(&a.elements, &self.element_path));
+                    if leaf.is_some_and(|el| el.role() == ElementRole::PathText)
+                        != (self.role == Some(ElementRole::PathText))
+                    {
+                        return Err(invalid(format!(
+                            "incompatible path_text role at element_path {:?}",
+                            self.element_path
+                        )));
+                    }
                 } else if !self.element_path.is_empty() {
                     return Err(invalid(
                         "element_path requires an existing authored attachment",
                     ));
                 }
-                if self.role.is_some() || self.side.is_some() {
+                if self.role.is_some_and(|r| r != ElementRole::PathText) || self.side.is_some() {
                     return Err(invalid("role and side require a scientific primary"));
                 }
             }
@@ -7134,7 +7192,7 @@ impl PortableOverrideEntry {
         if let Some(owner) = authored
             .filter(|e| is_scoped || e.as_authored().is_some_and(ops::path_text::has_reference))
         {
-            if sel.role.is_some() || sel.side.is_some() {
+            if (!entry.style_only && sel.role.is_some()) || sel.side.is_some() {
                 return Err(invalid(
                     "authored overrides use element_path, not a scientific role or side",
                 ));
@@ -7150,7 +7208,11 @@ impl PortableOverrideEntry {
             for &field in &entry.set_fields {
                 props.check(field)?;
             }
-            allowed_fields = props.supported;
+            // A Style must name the actual text leaf. A layer selector must
+            // not gain text fields via a single child's delegated edits.
+            if !entry.style_only {
+                allowed_fields = props.supported;
+            }
         } else if let Some(selection) = &sel.selection {
             match selection {
                 ElementSelection::RowId(id) => {
@@ -7261,6 +7323,9 @@ impl PortableOverrideEntry {
                 current.and_then(|r| r.text_layout.as_ref()),
                 text.or(fallback),
             );
+            if sel.role == Some(ElementRole::PathText) {
+                path_text::check_layout(entry.record.text_layout.as_ref())?;
+            }
         }
         if !is_scoped
             && allowed_fields.contains(&ElementEditField::Text)
@@ -7530,6 +7595,16 @@ fn override_rows_schema(ctx: &mut Schema, style_only: bool) -> serde_json::Value
         row = grammar::with(
             row,
             serde_json::json!({
+                "if":{"properties":{"selector":{"required":["role"],"properties":{"role":{"const":path_text::KIND}}}}},
+                "then":{"properties":{
+                    "selector":{"required":["layer","element_path"],"properties":{"layer":{"not":{"const":"primary"}},"side":false}},
+                    "properties":{"properties":{"text_layout":path_text::style_layout(ctx)}}
+                }}
+            }),
+        );
+        row = grammar::with(
+            row,
+            serde_json::json!({
                 "if":{"properties":{"properties":grammar::required(&["text"])}},
                 "then":{"properties":{"selector":{
                     "allOf":[grammar::forbidden(&["side","element_path"]), {
@@ -7560,28 +7635,55 @@ pub(crate) fn project_style_overrides_from_source(source: &dyn TableLike) -> Res
     let Some(item) = source.get("element_overrides") else {
         return Ok(None);
     };
-    let mut names = std::collections::HashMap::new();
+    let mut layers = std::collections::HashMap::new();
     if let Some(added) = source.get("added_layers") {
         for layer in array_items(added)? {
-            if let Some(name) = layer.get("name").and_then(Item::as_str) {
-                let slot =
-                    field::<usize>(layer.as_table_like().expect("named layer"), "slot", None)?;
-                if names.insert(slot, name).is_some() {
+            let slot = field(layer.as_table_like().expect("added layer"), "slot", None)?;
+            let name = layer.get("name").and_then(Item::as_str);
+            let addresses = std::iter::once(LayerAddress::AddedSlot(slot))
+                .chain(name.map(|n| LayerAddress::AddedName(n.to_owned())));
+            for address in addresses {
+                if layers.insert(address.clone(), layer).is_some() {
                     return Err(invalid(format!(
-                        "element_overrides: ambiguous layer slot {slot}"
+                        "element_overrides: ambiguous layer {address:?}"
                     )));
                 }
             }
         }
     }
     let mut rows = OverrideRows::default();
-    for mut entry in decode_element_overrides(item, false)? {
-        if let LayerAddress::AddedSlot(slot) = entry.selector.layer {
-            if let Some(name) = names.get(&slot) {
-                entry.selector.layer = LayerAddress::AddedName((*name).to_owned());
+    for (i, mut entry) in decode_element_overrides(item, false)?
+        .into_iter()
+        .enumerate()
+    {
+        let selector = &mut entry.selector;
+        if selector.selection.is_some() || selector.panel.is_some() {
+            continue;
+        }
+        let layer = layers.get(&selector.layer).copied();
+        if let Some(name) = layer.and_then(|l| l.get("name")).and_then(Item::as_str) {
+            selector.layer = LayerAddress::AddedName(name.to_owned());
+        }
+        // An override can be the only visual request on a path label.
+        // Inspect its declaration, without resolving any geometry.
+        if let Some((&first, rest)) = selector.element_path.split_first() {
+            let leaf = layer
+                .and_then(|l| l.get("elements")?.get(first))
+                .and_then(|el| {
+                    rest.iter()
+                        .try_fold(el, |parent, &i| parent.get("children")?.get(i))
+                })
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "element_overrides[{i}]: missing element_path {:?}",
+                        selector.element_path
+                    ))
+                })?;
+            if leaf.get("kind").and_then(Item::as_str) == Some(path_text::KIND) {
+                selector.role = Some(ElementRole::PathText);
             }
         }
-        rows.push(&entry.selector, &entry.record, true)?;
+        rows.push(selector, &entry.record, true)?;
     }
     Ok(rows.finish())
 }

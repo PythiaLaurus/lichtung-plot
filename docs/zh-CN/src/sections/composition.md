@@ -206,7 +206,12 @@ Rust 路径文字的完整配方保留原始 `Path2D`，或独立层的 `x`、`y
 `Element::pathtext(plot.element_ref("river")?, "北段").gap(4.)?`。
 即使标注先绘制，完整配方也会把它重新连到新图中的真实线条。请从新图查询引用。
 用 `repeat_groups(true)` 为每个原始连线组标注，再用 `group(key)` 单独编辑某组。
-样式配方不支持路径文字。
+
+若只复用文字外观，Rust 可用 `target.apply_style(&full.style()?)?`，
+Python 可用 `target.apply_style(full.style())`，也可以直接提取样式配方。
+具名层及其嵌套组中相同位置的路径文字相互匹配。目标保留自己的正文、路径、
+方向、站位、断笔留白和逐组编辑。提取样式时无需绑定源路径。普通文字与路径
+文字不能互相替代。
 
 若要不写绘图程序而直接运行声明，先创建 `measurements.csv`，含两列
 `day,rain` 及两行 `1,2`、`3,5`；再在同一目录将下列内容保存为 `trend.toml`：
