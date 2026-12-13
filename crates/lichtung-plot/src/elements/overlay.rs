@@ -1,7 +1,7 @@
 //! Targeted plot overlays, original-key facet routing, broadcast, split, and axis targeting (`B04` / `B08`).
 
 mod transfer;
-pub(crate) use transfer::OverlayBatch;
+pub(crate) use transfer::{validate_filtered_route, OverlayBatch};
 
 use crate::builder::{AddedLayerContent, PlotDescription, ScientificLayer};
 use crate::coordinates::time::TemporalKind;

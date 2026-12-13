@@ -1058,11 +1058,50 @@ slot = 1
 elements = [{kind="path_text", text="A", transform="figure_px", guide={path={commands=[{op="M",x=30,y=60},{op="L",x=200,y=60}]}, at={px=20}}}]
 ```
 
-Choose exactly one guide source: `path` uses the shared
-[path commands](#path-commands); `layer_xy=true` reads both coordinates on the owning layer,
-without group or hue. Layer bindings keep their own selections, row
+Choose exactly one guide source: `path`, `layer_xy=true` or `element`.
+`path` uses the shared [path commands](#path-commands). `layer_xy=true`
+reads both coordinates on the owning layer, without group or hue.
+Layer bindings keep their own selections, row
 domain and validity on replacement. They do not borrow the plot's
 primary columns or extend its ranges just to position a label.
+
+An `element` is a portable selector for a real leaf in the same Plot.
+For example, on a grouped primary LinePath:
+
+```toml
+[[plot.added_layers]]
+slot = 3
+elements = [{kind="path_text", text="B", guide={element={layer="primary", role="line", group=["7"]}, gap=4}}]
+
+[[plot.added_layers]]
+slot = 4
+elements = [{kind="path_text", text="A", guide={element={layer="primary", role="line"}, repeat_groups=true}}]
+
+[[plot.element_overrides]]
+selector = {layer=4, element_path=[0], group=[7]}
+properties = {text="North"}
+```
+
+- Require `layer` (`"primary"` or the integer added slot) and `role`.
+  A scientific Line or LinePath uses `role="line"` without an index.
+  A native leaf also requires a nonempty `element_path` of zero-based
+  declaration indices through the layer's elements and nested groups.
+  Require the actual role: `line` for a polyline, `segment` for a segment,
+  `path` for a Path, Arc or Curve. Never infer a leaf from a name, draw
+  order or a layer with only one candidate.
+- Select a line by its complete ordered array of original `group` keys.
+  The string `"7"` and integer `7` above select different groups.
+  `repeat_groups=true` requires an unselected grouped line. Resolve the
+  label's member overrides against that line's rebound domain. For an
+  independent Segment, Arc or Curve, select a record by `row_id` in bound
+  source rows or by original `row_slot`. Never combine selections.
+- Only a reference accepts `gap` (nonnegative CSS px, including zero)
+  and `repeat_groups`. Placement belongs to the carrier. Restrict facets
+  on the label layer, never by embedding a panel occurrence in the edge.
+  Build all layer declarations before resolving references and apply
+  member edits afterwards. Reject missing, ambiguous, nonterminal and
+  mismatched targets before publishing the plot. Each build and Canvas
+  installation owns fresh references; no process identity is portable.
 
 `guide.at` is absent for automatic alignment or contains exactly one
 nonnegative CSS `px` distance or `fraction` in [0, 1]. The guide owns
@@ -1070,14 +1109,14 @@ nonnegative CSS `px` distance or `fraction` in [0, 1]. The guide owns
 `visible_only`, `reverse`, `normal_offset` and `upright`. Apply the
 [native placement rules](05_LAYOUT_SYSTEM.md#rigid-path-labels), including
 the conflict between nonempty `line_parts` and a nonzero `part` or
-enabled continuation. The element retains its frame and CSS `offset`.
+enabled continuation. For `path` and `layer_xy` the element retains
+its own frame and CSS `offset`.
 On rendering, project and measure the new parts; never save measured
 stations, shaped units or row masks.
 
-Full capture rejects live ElementRef carriers (including stroke gaps
-and group repetition) and LayerXY tracks filtered to a source view
-when only the old row mask survives. Bind the selected track directly
-instead. Style capture and projection reject path labels.
+Full capture rejects a referenced carrier or LayerXY track filtered
+to a source view when only the old row mask survives. Bind the selected
+track directly instead. Style capture and projection reject path labels.
 
 #### Scientific Configuration
 

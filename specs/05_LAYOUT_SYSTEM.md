@@ -731,8 +731,9 @@ in a destination panel, reject the installation. Actual projected segments
 and continuous parts are checked at measurement.
 
 [Full recipes](09_DATA_ADAPTERS.md#rigid-path-labels) retain explicit
-paths and independent layer coordinates. Live element references and
-Style extraction or projection of path labels are unsupported.
+paths, independent layer coordinates and same-Plot dependencies. Resolve
+references to the actual leaves of the rebuilt Plot before restoring
+member edits. Style extraction and projection reject path labels.
 
 Select the zero-based continuous `part` (default 0) in declaration order
 before reversing. Without splitting this is the original contour index.

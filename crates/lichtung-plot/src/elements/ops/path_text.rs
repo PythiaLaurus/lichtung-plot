@@ -566,11 +566,19 @@ pub(crate) fn install(desc: &mut PlotDescription, target: Scope<'_>) -> Result<(
     Ok(())
 }
 
-pub(crate) fn bind_layer(desc: &PlotDescription, layer: &mut AuthoredLayer) -> Result<()> {
+pub(crate) fn bind_plot_guide(
+    desc: &PlotDescription,
+    guide: &mut PathTextGuide,
+    text: &crate::Text,
+) -> Result<()> {
     let panel = PanelPath::root();
     let scope = Scope::plot(desc, &panel);
+    bind(desc, scope, scope, guide, text)
+}
+
+pub(crate) fn bind_layer(desc: &PlotDescription, layer: &mut AuthoredLayer) -> Result<()> {
     visit_labels_mut(&mut layer.elements, &mut |guide, text| {
-        bind(desc, scope, scope, guide, text)
+        bind_plot_guide(desc, guide, text)
     })?;
     validate_placement(desc, layer)
 }
@@ -702,7 +710,7 @@ fn validate_branch(desc: &PlotDescription, layer: &AuthoredLayer, el: &Element) 
     Ok(true)
 }
 
-pub(super) fn validate_placement(desc: &PlotDescription, layer: &AuthoredLayer) -> Result<()> {
+pub(crate) fn validate_placement(desc: &PlotDescription, layer: &AuthoredLayer) -> Result<()> {
     let mut live = false;
     for el in &layer.elements {
         live |= validate_branch(desc, layer, el)?;

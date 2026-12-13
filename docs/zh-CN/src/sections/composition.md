@@ -202,7 +202,11 @@ filled.svg("report")
 Rust 路径文字的完整配方保留原始 `Path2D`，或独立层的 `x`、`y` 选择
 （`PathTextCarrier::LayerXY`）。用 `recipe.bindings()` 查看路径所需的输入，
 再用 `build_with` 重绑。下次渲染会重新测量路径，按比例声明的站位随新长度变化。
-暂不支持导出以 `ElementRef` 为载体的路径文字，也不支持提取路径文字的样式配方。
+若图中已有名为 `river` 的线层，可用
+`Element::pathtext(plot.element_ref("river")?, "北段").gap(4.)?`。
+即使标注先绘制，完整配方也会把它重新连到新图中的真实线条。请从新图查询引用。
+用 `repeat_groups(true)` 为每个原始连线组标注，再用 `group(key)` 单独编辑某组。
+样式配方不支持路径文字。
 
 若要不写绘图程序而直接运行声明，先创建 `measurements.csv`，含两列
 `day,rain` 及两行 `1,2`、`3,5`；再在同一目录将下列内容保存为 `trend.toml`：
