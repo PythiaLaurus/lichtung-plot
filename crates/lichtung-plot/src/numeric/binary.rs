@@ -26,6 +26,34 @@ pub(crate) fn units(value: f64) -> Result<BigInt> {
     ))
 }
 
+/// Exact parameter on a segment; retain the ratio through ordering and interpolation.
+pub(crate) struct SegmentParameter {
+    numerator: BigInt,
+    denominator: BigInt,
+}
+
+impl SegmentParameter {
+    pub(crate) fn new(mut numerator: BigInt, mut denominator: BigInt) -> Self {
+        if denominator < BigInt::ZERO {
+            numerator = -numerator;
+            denominator = -denominator;
+        }
+        Self {
+            numerator,
+            denominator,
+        }
+    }
+
+    pub(crate) fn compare(&self, other: &Self) -> std::cmp::Ordering {
+        (&self.numerator * &other.denominator).cmp(&(&other.numerator * &self.denominator))
+    }
+
+    pub(crate) fn interpolate(&self, first: &BigInt, delta: &BigInt) -> Result<f64> {
+        let numerator = first * &self.denominator + delta * &self.numerator;
+        signed_ratio(numerator, self.denominator.magnitude() << 1074_usize)
+    }
+}
+
 pub(crate) fn affine(lower: f64, upper: f64, index: usize, denominator: usize) -> Result<f64> {
     if index == 0 {
         return Ok(lower);

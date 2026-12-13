@@ -158,6 +158,44 @@ fn line_path_keeps_repeated_x_in_source_order_and_uses_actual_connection_groups(
 }
 
 #[test]
+fn inward_rounding_at_open_break_edges_loses_neither_ink_nor_label_part() -> Result<()> {
+    // Multiplying the rounded parameters by 39 puts *both* edges inside the gap.
+    let plot = Plot::line(numbers("x", [0., 39.]), numbers("y", [0., 39.]))
+        .size(740, 460)
+        .x_limits(0., 39.)
+        .y_limits(0., 39.)
+        .x_breaks([AxisInterval::open(25., 31.)?])?
+        .show_markers(false);
+    let root = plot.element_ref(LayerSlot::Primary)?;
+    let road = plot.element_ref(line(&root))?;
+    let plain = plot.render_for_picking()?;
+    let area = plain
+        .output()
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let unit = (area.width() * 0.96 / 33.).hypot(area.height() / 39.);
+    let label = |part| {
+        Element::pathtext(&root, "A")
+            .part(part)
+            .align(PathAlign::Center)
+    };
+    let labelled = plot
+        .add_named(label(0), "first")?
+        .add_named(label(1), "last")?;
+    let out = labelled.render()?;
+    for (name, length) in [("first", 25.), ("last", 8.)] {
+        let metrics = out.text_metrics(labelled.element_ref(name)?)?;
+        let path = metrics.path().unwrap();
+        assert!((path.length() - length * unit).abs() < 0.003);
+        assert!(plain
+            .hit_test(path.page_samples()[1])?
+            .iter()
+            .any(|hit| hit.element().and_then(|e| e.reference()) == Some(&road)));
+    }
+    Ok(())
+}
+
+#[test]
 fn retained_runs_do_not_join_across_an_out_and_back_break_or_panel_clip() -> Result<()> {
     // The connector leaves and reenters at exactly the same CSS point.
     let plot = Plot::line_path(

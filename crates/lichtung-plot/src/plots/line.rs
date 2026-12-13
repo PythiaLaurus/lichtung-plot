@@ -1329,7 +1329,7 @@ fn project(
                     (pair[1].x, pair[1].y),
                     layout.projection.x_breaks(),
                     layout.projection.y_breaks(),
-                );
+                )?;
                 let previous = connected;
                 connected = false;
                 for piece in pieces {

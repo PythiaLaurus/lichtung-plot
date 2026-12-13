@@ -153,6 +153,16 @@ returns to the same display point. [Path labels](05_LAYOUT_SYSTEM.md#rigid-path-
 consume these same operands and connectivity, without another scientific
 preparation or projection callback.
 
+Split straight source segments against the union of open break strips
+before projection. Order crossings by their exact parameters for the
+binary64 inputs. At a shared crossing use every triggering axis's
+declared edge; round the other coordinate only once. Preserve original
+vertices at segment ends. Isolated boundary points do not form runs;
+travel along an edge remains connected. Distinct cuts can bound a real
+run even when their parameters round to the same number. If its endpoints
+cannot be distinguished in binary64 source coordinates, diagnose the
+segment rather than dropping or merging it.
+
 Only ordinary Line admits PointLayer. Each appended layer owns a nonempty
 independent aligned numeric x/y dataset, not necessarily aligned with primary
 data. Layers retain append order over primary bands/lines/markers and reject

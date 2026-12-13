@@ -5,6 +5,7 @@ use crate::coordinates::scale::{split_segment_by_breaks, SegmentPiece};
 use crate::coordinates::AxisScale;
 use crate::elements::{GuideGeometry, GuideSpec, InfiniteLineSpec, LineSpace};
 use crate::layout::{FacetCell, Projection};
+use crate::numeric::binary::SegmentParameter;
 use crate::render::backend::{with_clip, Backend, FillStyle, LineStyle, Point2D};
 use crate::spec::{PlotKind, PlotRenderResult};
 use crate::{Color, Error};
@@ -441,9 +442,9 @@ fn emit_data_segment(
     style: &LineStyle,
     nonlinear: bool,
     polylines: &mut Vec<(Vec<Point2D>, LineStyle)>,
-) {
+) -> Result<(), Error> {
     for SegmentPiece { points: piece, .. } in
-        split_segment_by_breaks(seg[0], seg[1], projection.x_breaks(), projection.y_breaks())
+        split_segment_by_breaks(seg[0], seg[1], projection.x_breaks(), projection.y_breaks())?
     {
         if nonlinear {
             let (x0, y0) = piece[0];
@@ -452,7 +453,14 @@ fn emit_data_segment(
                 0.0,
                 1.0,
                 |t| {
-                    let (px, py) = projection.project(x0 + t * (x1 - x0), y0 + t * (y1 - y0));
+                    let (x, y) = if t <= 0. {
+                        piece[0]
+                    } else if t >= 1. {
+                        piece[1]
+                    } else {
+                        (x0 + t * (x1 - x0), y0 + t * (y1 - y0))
+                    };
+                    let (px, py) = projection.project(x, y);
                     (px.is_finite() && py.is_finite()).then_some(Point2D::new(px, py))
                 },
                 0.2,
@@ -481,6 +489,7 @@ fn emit_data_segment(
             ));
         }
     }
+    Ok(())
 }
 
 #[expect(
@@ -517,7 +526,7 @@ fn project_guide(
                 &style,
                 false,
                 polylines,
-            );
+            )?;
         }
         GuideGeometry::Vertical { x } => {
             let x = forest_x_transform(chart, x, index)?;
@@ -533,7 +542,7 @@ fn project_guide(
                 &style,
                 false,
                 polylines,
-            );
+            )?;
         }
         GuideGeometry::Segment { start, end } => {
             let s0 = (forest_x_transform(chart, start.0, index)?, start.1);
@@ -547,7 +556,7 @@ fn project_guide(
                 return Ok(());
             };
             let prev_len = polylines.len();
-            emit_data_segment(clipped, projection, &style, nonlinear, polylines);
+            emit_data_segment(clipped, projection, &style, nonlinear, polylines)?;
             if polylines.len() == prev_len
                 && projection.x_breaks().is_empty()
                 && projection.y_breaks().is_empty()
@@ -569,7 +578,7 @@ fn project_guide(
             let fill_style = resolved_band_style(guide, theme);
             let y_mid = 0.5 * (y_range.0 + y_range.1);
             for SegmentPiece { points: piece, .. } in
-                split_segment_by_breaks((lo, y_mid), (hi, y_mid), projection.x_breaks(), &[])
+                split_segment_by_breaks((lo, y_mid), (hi, y_mid), projection.x_breaks(), &[])?
             {
                 let x_lo = piece[0].0;
                 let x_hi = piece[1].0;
@@ -610,7 +619,7 @@ fn project_guide(
             let fill_style = resolved_band_style(guide, theme);
             let x_mid = 0.5 * (x_range.0 + x_range.1);
             for SegmentPiece { points: piece, .. } in
-                split_segment_by_breaks((x_mid, lo), (x_mid, hi), &[], projection.y_breaks())
+                split_segment_by_breaks((x_mid, lo), (x_mid, hi), &[], projection.y_breaks())?
             {
                 let y_lo = piece[0].1;
                 let y_hi = piece[1].1;
@@ -690,7 +699,7 @@ fn project_guide(
                     else {
                         return Ok(());
                     };
-                    emit_data_segment(clipped, projection, &style, nonlinear_any, polylines);
+                    emit_data_segment(clipped, projection, &style, nonlinear_any, polylines)?;
                 }
                 LineSpace::Projected => {
                     let ax = if forest_prelogged {
@@ -780,7 +789,7 @@ fn project_guide(
                         clipped_s[1],
                         &x_scaled_breaks,
                         &y_scaled_breaks,
-                    ) {
+                    )? {
                         let d0 = (x_scale.inverse(piece[0].0)?, y_scale.inverse(piece[0].1)?);
                         let d1 = (x_scale.inverse(piece[1].0)?, y_scale.inverse(piece[1].1)?);
                         let p0 = projection.project(d0.0, d0.1);
@@ -802,33 +811,6 @@ fn project_guide(
         }
     }
     Ok(())
-}
-
-struct SegmentParameter {
-    numerator: BigInt,
-    denominator: BigInt,
-}
-
-impl SegmentParameter {
-    fn new(mut numerator: BigInt, mut denominator: BigInt) -> Self {
-        if denominator < BigInt::ZERO {
-            numerator = -numerator;
-            denominator = -denominator;
-        }
-        Self {
-            numerator,
-            denominator,
-        }
-    }
-
-    fn compare(&self, other: &Self) -> std::cmp::Ordering {
-        (&self.numerator * &other.denominator).cmp(&(&other.numerator * &self.denominator))
-    }
-
-    fn interpolate(&self, first: &BigInt, delta: &BigInt) -> Result<f64, Error> {
-        let numerator = first * &self.denominator + delta * &self.numerator;
-        crate::numeric::binary::signed_ratio(numerator, self.denominator.magnitude() << 1074_usize)
-    }
 }
 
 /// Exact overflow-safe clipping of an unbounded line `anchor + t * dir` against `[x_range, y_range]`.

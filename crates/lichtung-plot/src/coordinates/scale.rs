@@ -3,6 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use crate::numeric::binary::{units, SegmentParameter};
 use crate::numeric::format::NumericFormat;
 use crate::{Error, Result};
 
@@ -1099,61 +1100,107 @@ pub(crate) struct SegmentPiece<T> {
     pub to_end: bool,
 }
 
-/// Split a parametric 2D segment `p0 -> p1` (`t in [0, 1]`) by removing every open interval
-/// where `x(t) in (b.lower, b.upper)` or `y(t) in (b.lower, b.upper)`.
+struct BreakCrossing {
+    parameter: SegmentParameter,
+    axis: usize,
+    edge: f64,
+    entering: bool,
+}
+
+type Segment = [(f64, f64); 2];
+
+/// Remove the union of both axes' open strips in source travel order.
+/// Only interior crossings need a parameter. Keep originals at t=0,1.
 pub(crate) fn split_segment_by_breaks(
     p0: (f64, f64),
     p1: (f64, f64),
     x_breaks: &[AxisInterval],
     y_breaks: &[AxisInterval],
-) -> impl Iterator<Item = SegmentPiece<[(f64, f64); 2]>> {
-    let mut intervals: Vec<(f64, f64)> = vec![(0.0, 1.0)];
-    let subtract_axis = |intervals: Vec<(f64, f64)>, a: f64, b: f64, breaks: &[AxisInterval]| {
-        let mut current = intervals;
-        let d = b - a;
-        for brk in breaks {
-            let mut next = Vec::new();
-            for (t0, t1) in current {
-                if d.abs() == 0.0 {
-                    if !brk.contains_open(a) {
-                        next.push((t0, t1));
-                    }
-                    continue;
-                }
-                let r0 = (brk.lower - a) / d;
-                let r1 = (brk.upper - a) / d;
-                let (glo, ghi) = if r0 <= r1 { (r0, r1) } else { (r1, r0) };
-                if ghi <= t0 || glo >= t1 {
-                    next.push((t0, t1));
-                } else {
-                    if glo > t0 {
-                        next.push((t0, glo));
-                    }
-                    if ghi < t1 {
-                        next.push((ghi, t1));
-                    }
+) -> Result<Vec<SegmentPiece<Segment>>> {
+    let axes = [(p0.0, p1.0), (p0.1, p1.1)];
+    let mut crossings = Vec::new();
+    let mut depth = 0;
+    for (axis, breaks) in [x_breaks, y_breaks].into_iter().enumerate() {
+        let (a, b) = axes[axis];
+        let (lo, hi) = (a.min(b), a.max(b));
+        for gap in breaks {
+            if hi <= gap.lower || lo >= gap.upper {
+                continue;
+            }
+            // Membership immediately after t=0, including departure
+            // into a gap from its boundary and constant axes inside it.
+            if (gap.lower..=gap.upper).contains(&a) {
+                depth += 1;
+            }
+            for (edge, entering) in [(gap.lower, a < b), (gap.upper, a > b)] {
+                if lo < edge && edge < hi {
+                    let first = units(a)?;
+                    crossings.push(BreakCrossing {
+                        parameter: SegmentParameter::new(units(edge)? - &first, units(b)? - first),
+                        axis,
+                        edge,
+                        entering,
+                    });
                 }
             }
-            current = next;
         }
-        current
-    };
-    intervals = subtract_axis(intervals, p0.0, p1.0, x_breaks);
-    intervals = subtract_axis(intervals, p0.1, p1.1, y_breaks);
-    intervals
-        .into_iter()
-        .filter(|&(t0, t1)| t1 > t0)
-        .map(move |(t0, t1)| {
-            let lerp = |t: f64| (p0.0 + t * (p1.0 - p0.0), p0.1 + t * (p1.1 - p0.1));
-            SegmentPiece {
-                points: [
-                    if t0 <= 0. { p0 } else { lerp(t0) },
-                    if t1 >= 1. { p1 } else { lerp(t1) },
-                ],
-                from_start: t0 <= 0.,
-                to_end: t1 >= 1.,
+    }
+
+    crossings.sort_unstable_by(|a, b| a.parameter.compare(&b.parameter));
+    let mut pieces = Vec::new();
+    let mut start = p0;
+    let mut from_start = true;
+    for group in crossings.chunk_by(|a, b| a.parameter.compare(&b.parameter).is_eq()) {
+        // Simultaneous entry and exit leave at most an isolated point.
+        // Only a transition across the union boundary ends/starts a run.
+        let retained = depth == 0;
+        let mut edges = [None; 2];
+        for cut in group {
+            edges[cut.axis] = Some(cut.edge);
+            if cut.entering {
+                depth += 1;
+            } else {
+                depth -= 1;
             }
-        })
+        }
+        if retained == (depth == 0) {
+            continue;
+        }
+        let coordinate = |axis: usize| -> Result<f64> {
+            if let Some(edge) = edges[axis] {
+                return Ok(edge);
+            }
+            let (a, b) = axes[axis];
+            let first = units(a)?;
+            group[0]
+                .parameter
+                .interpolate(&first, &(units(b)? - &first))
+        };
+        let point = (coordinate(0)?, coordinate(1)?);
+        if retained {
+            if start == point {
+                return Err(Error::Render(format!(
+                    "axis breaks on segment {p0:?} -> {p1:?}: cannot separate distinct retained endpoints at {point:?} in binary64"
+                ).into()));
+            }
+            pieces.push(SegmentPiece {
+                points: [start, point],
+                from_start,
+                to_end: false,
+            });
+        } else {
+            start = point;
+            from_start = false;
+        }
+    }
+    if depth == 0 {
+        pieces.push(SegmentPiece {
+            points: [start, p1],
+            from_start,
+            to_end: true,
+        });
+    }
+    Ok(pieces)
 }
 
 /// Strategy for positioning minor ticks on a continuous axis.
@@ -1790,6 +1837,8 @@ mod tests {
     fn break_splitting_matches_spec_counterexample() {
         let brk = AxisInterval::open(0.5, 1.5).unwrap();
         let parts: Vec<_> = split_segment_by_breaks((0.0, 1.0), (2.0, 5.0), &[brk], &[])
+            .unwrap()
+            .into_iter()
             .map(|piece| piece.points)
             .collect();
         assert_eq!(parts.len(), 2);
@@ -1797,6 +1846,55 @@ mod tests {
         assert!((parts[0][1].0 - 0.5).abs() < 1e-12 && (parts[0][1].1 - 2.0).abs() < 1e-12);
         assert!((parts[1][0].0 - 1.5).abs() < 1e-12 && (parts[1][0].1 - 4.0).abs() < 1e-12);
         assert!((parts[1][1].0 - 2.0).abs() < 1e-12 && (parts[1][1].1 - 5.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn break_splitting_preserves_common_edges_in_reverse_and_original_incidence() -> Result<()> {
+        let x = [AxisInterval::open(4., 8.)?, AxisInterval::open(25., 31.)?];
+        let y = [AxisInterval::open(16., 28.)?];
+        let parts = split_segment_by_breaks((39., -0.), (0., 78.), &x, &y)?;
+        assert_eq!(parts.len(), 3);
+        assert!(parts[0].from_start && !parts[0].to_end);
+        assert_eq!(parts[0].points[0].1.to_bits(), (-0_f64).to_bits());
+        assert_eq!(parts[0].points[1], (31., 16.));
+        assert_eq!(parts[1].points, [(25., 28.), (8., 62.)]);
+        assert_eq!(parts[2].points, [(4., 70.), (0., 78.)]);
+        assert!(!parts[2].from_start && parts[2].to_end);
+
+        // Leaving a boundary into the gap retains no isolated endpoint.
+        assert!(split_segment_by_breaks((25., 0.), (31., 1.), &x, &[])?.is_empty());
+        let edge = (25., 0.);
+        let duplicate = split_segment_by_breaks(edge, edge, &x, &[])?;
+        assert_eq!(duplicate.len(), 1);
+        assert!(duplicate[0].from_start && duplicate[0].to_end);
+        assert!(split_segment_by_breaks((26., 0.), (26., 1.), &x, &[])?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn break_splitting_separates_real_short_runs_from_contacts() -> Result<()> {
+        let split = |start_y, edge| {
+            split_segment_by_breaks(
+                (0., start_y),
+                (39., 39.),
+                &[AxisInterval::open(10., 25.)?],
+                &[AxisInterval::open(edge, 31.)?],
+            )
+        };
+        assert_eq!(split(0., 25.)?.len(), 2);
+        // These two different edges have identical rounded t = edge / 39.
+        let next = 25_f64.next_up();
+        let parts = split(0., next)?;
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[1].points, [(25., 25.), (next, next)]);
+        // A smaller separation survives exact ordering, but both endpoints
+        // now round to (25,25). Do not silently turn the run into contact.
+        let error = split(-f64::EPSILON, 25.).err().unwrap().to_string();
+        assert!(
+            error.contains("cannot separate") && error.contains("binary64"),
+            "{error}"
+        );
+        Ok(())
     }
 
     #[test]
