@@ -783,3 +783,129 @@ fn uniform_continuation_clips_the_original_before_testing_later_duplicates() -> 
     }
     Ok(())
 }
+
+#[test]
+fn mapped_members_fit_every_pen_and_hide_the_whole_gap_at_the_common_floor() -> Result<()> {
+    // Same first part and longer first pen. Only the second assignment
+    // differs, so caching by the first capacity would reuse the wrong size.
+    let roads = Layer::new([Element::line()])
+        .x(NumericValues::new(
+            "x",
+            [0., 180., 0., 0., 36., 0., 180., 0., 0., 180.],
+        ))?
+        .y(NumericValues::nullable(
+            "y",
+            [30., 30., 0., 60., 60., 90., 90., 0., 120., 120.].map(|y| (y > 0.).then_some(y)),
+        ))?
+        .group(CategoryValues::new(
+            "g",
+            ["a", "a", "a", "a", "a", "b", "b", "b", "b", "b"],
+        )?)?
+        .transform(Transform2D::figure_px())?;
+    let base = Plot::drawing().size(200, 150).add_named(roads, "roads")?;
+    let road = base.element_ref("roads")?;
+    let stroke = base.element_ref(ElementQuery::children(&road))?;
+    let style = Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone()
+        .font_size(24.)?;
+    let content = Text::runs(vec![
+        TextRun::from("WWW").style(TextRunStyle::default().font_size(16.)?),
+        "W\nWWW".into(),
+    ])
+    .style(style.clone());
+    let fit = TextFit::shrink_to(8.)?;
+    let item = |layout| {
+        Element::pathtext(&road, content.clone().layout(layout))
+            .line_parts([0, 1])
+            .map(|i| i.repeat_groups(true))
+    };
+    let plot = base
+        .clone()
+        .add_named(item(TextLayout::default().fit(fit))?, "local")?;
+    let local = plot.element_ref("local")?;
+    let out = plot.render()?;
+    let small = out.text_metrics(local.group("a"))?;
+    let size = small.font_size();
+    assert!((8. ..24.).contains(&size));
+    assert_eq!(
+        out.text_metrics(local.group("b"))?.font_size().to_bits(),
+        24_f64.to_bits()
+    );
+    let expected = content.clone().style(style.font_size(size)?).measure()?;
+    for (actual, pen) in small.lines().iter().zip(expected.lines()) {
+        assert_eq!(actual.advance().to_bits(), pen.advance().to_bits());
+    }
+    let plot = base.add_named(item(uniform(fit))?.gap(3.)?, "joint")?;
+    let joint = plot.element_ref("joint")?;
+    let out = plot.render()?;
+    for key in ["a", "b"] {
+        assert_eq!(
+            out.text_metrics(joint.group(key))?.font_size().to_bits(),
+            size.to_bits()
+        );
+    }
+    // Both fit locally. The edited floor forces a joint miss on a's second pen.
+    let plot = plot.edit_elements(
+        [joint.group("b")],
+        [ElementEdit::text_layout(uniform(TextFit::shrink_to(20.)?))],
+    )?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let hidden = out.text_metrics(joint.group("a"))?;
+    assert!(hidden.is_hidden() && hidden.font_size().to_bits() == 20_f64.to_bits());
+    assert_eq!(
+        out.text_metrics(joint.group("b"))?.font_size().to_bits(),
+        20_f64.to_bits()
+    );
+    for (key, y, ink) in [
+        ("a", 30., true),
+        ("a", 60., true),
+        ("b", 90., false),
+        ("b", 120., false),
+    ] {
+        assert_eq!(
+            frame
+                .hit_test((10., y))?
+                .iter()
+                .any(|h| h.element().and_then(|e| e.reference()) == Some(&stroke.group(key))),
+            ink
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn mapped_hide_validates_even_a_blank_after_an_impossible_pen_or_line_cap() -> Result<()> {
+    use lichtung_plot::text::TextBounds;
+    let path = Path2D::new()
+        .move_to(0., 10.)?
+        .line_to(2., 10.)?
+        .move_to(0., 40.)?
+        .line_to(20., 40.)?
+        .line_to(20., 60.)?;
+    let label = |text: &str, parts: [usize; 2], cap| -> Result<_> {
+        let layout = TextLayout::default()
+            .overflow(TextOverflow::hide())
+            .bounds(TextBounds::new(None, None, cap)?);
+        let item = Element::pathtext(path.clone(), Text::new(text).layout(layout))
+            .transform(Transform2D::figure_px())
+            .line_parts(parts)?
+            .align(PathAlign::Center);
+        let plot = Plot::drawing().size(100, 80).add_named(item, "label")?;
+        plot.render()?.text_metrics(plot.element_ref("label")?)
+    };
+    assert!(label("W\n", [0, 0], None)?.is_hidden());
+    assert!(label("\n", [0, 0], Some(1))?.is_hidden());
+    for (parts, reason) in [([0, 2], "missing pathtext part"), ([0, 1], "tangent")] {
+        let err = label("W\n", parts, Some(0)).unwrap_err().to_string();
+        assert!(err.contains("line 2") && err.contains(reason), "{err}");
+    }
+    assert!(label("W", [0, 0], Some(0))
+        .unwrap_err()
+        .to_string()
+        .contains("assignments"));
+    Ok(())
+}

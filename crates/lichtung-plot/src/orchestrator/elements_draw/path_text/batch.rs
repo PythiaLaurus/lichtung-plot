@@ -3,9 +3,8 @@
 //! route and parallel maps. Other members can release geometry immediately.
 
 use super::{
-    baseline::Window,
-    path_fit::{uniform, Line},
-    GroupKey, PlacedText, Result,
+    path_fit::{uniform, Pens},
+    Continuation, GroupKey, PlacedText, Result,
 };
 use crate::layout::{fit::FitScope, ResolvedTextPlan};
 use crate::text::TextRequestContext;
@@ -37,7 +36,7 @@ pub(super) struct Batch<'a, 'src, G> {
     request: &'a TextRequestContext<'a, 'src>,
     scope: &'a FitScope,
     placements: Vec<Placement>,
-    pending: Vec<uniform::Member<(usize, Window, G)>>,
+    pending: Vec<uniform::Member<Continuation<G>>>,
 }
 
 impl<'a, 'src, G> Batch<'a, 'src, G> {
@@ -63,10 +62,6 @@ impl<'a, 'src, G> Batch<'a, 'src, G> {
         Ok(index)
     }
 
-    pub(super) fn place(&mut self, slot: usize, placed: PlacedText) {
-        self.placements[slot].placed = Some(placed);
-    }
-
     // Local sizing has populated only the assignment caches. Nothing is
     // frozen or reserved until every uniform role has a terminal outcome.
     pub(super) fn paragraphs<T, C>(
@@ -75,7 +70,11 @@ impl<'a, 'src, G> Batch<'a, 'src, G> {
         guide: &super::PathTextGuide,
         mut context: C,
         mut next: impl FnMut(&mut C, &mut T, usize) -> Result<Option<super::Assignment>>,
-        mut place: impl FnMut(&mut C, super::Continuation<T>, ResolvedTextPlan) -> Result<PlacedText>,
+        mut place: impl FnMut(
+            &mut C,
+            super::Continuation<T>,
+            ResolvedTextPlan,
+        ) -> Result<Option<PlacedText>>,
     ) -> Result<()> {
         super::path_fit::Flow::uniform(
             &mut members,
@@ -91,8 +90,7 @@ impl<'a, 'src, G> Batch<'a, 'src, G> {
             let more = || member.more(guide, |route, ordinal| next(&mut context, route, ordinal));
             if let Some(plan) = flow.finish(more).map_err(|e| slot.locate(e))? {
                 if keep(&plan, prior, self.scope)? {
-                    slot.placed =
-                        Some(place(&mut context, member, plan).map_err(|e| slot.locate(e))?);
+                    slot.placed = place(&mut context, member, plan).map_err(|e| slot.locate(e))?;
                 }
             }
         }
@@ -101,34 +99,32 @@ impl<'a, 'src, G> Batch<'a, 'src, G> {
 
     pub(super) fn stage(
         &mut self,
-        slot: usize,
+        member: Continuation<G>,
         measured: super::Measured<'_>,
-        geometry: G,
-        place: impl FnOnce(G, Window, Line) -> Result<PlacedText>,
+        place: impl FnOnce(Continuation<G>, Pens) -> Result<Option<PlacedText>>,
     ) -> Result<()> {
-        let super::Measured {
-            window,
-            line,
-            edited,
-        } = measured;
-        if line.plan.request.as_ref().is_some_and(|r| {
-            r.get_fit()
-                .is_some_and(|fit| fit.get_grouping() == crate::text::TextFitGrouping::Uniform)
-                || r.get_overflow()
-                    .and_then(crate::text::TextOverflow::get_ellipsis)
-                    .is_some_and(|e| e.get_distinct() == Some(true))
-        }) {
+        let super::Measured { pens, edited } = measured;
+        if !pens.hidden()
+            && pens.plan.request.as_ref().is_some_and(|r| {
+                r.get_fit()
+                    .is_some_and(|fit| fit.get_grouping() == crate::text::TextFitGrouping::Uniform)
+                    || r.get_overflow()
+                        .and_then(crate::text::TextOverflow::get_ellipsis)
+                        .is_some_and(|e| e.get_distinct() == Some(true))
+            })
+        {
             self.pending
                 .try_reserve(1)
                 .map_err(|_| crate::Error::Render("uniform pathtext allocation failed".into()))?;
             self.pending.push(uniform::Member {
-                size: line.plan.style.font_size,
-                owner: (slot, window, geometry),
+                size: pens.plan.style.font_size,
+                owner: member,
                 edited: edited.map(crate::Text::try_copy).transpose()?,
-                line: Some(line),
+                pens: Some(pens),
             });
         } else {
-            self.place(slot, place(geometry, window, line)?);
+            let slot = member.slot;
+            self.placements[slot].placed = place(member, pens)?;
         }
         Ok(())
     }
@@ -136,27 +132,24 @@ impl<'a, 'src, G> Batch<'a, 'src, G> {
     pub(super) fn finish(
         mut self,
         el: &crate::Element,
-        mut place: impl FnMut(G, Window, Line) -> Result<PlacedText>,
+        mut place: impl FnMut(Continuation<G>, Pens) -> Result<Option<PlacedText>>,
     ) -> Result<Vec<Placement>> {
         uniform::select(
             &mut self.pending,
             el.kind.declared_text().expect("pathtext"),
             self.request,
             self.scope,
+            |member, e| self.placements[member.slot].locate(e),
         )?;
         for item in self.pending {
-            let (slot, window, geometry) = item.owner;
-            let (prior, rest) = self.placements.split_at_mut(slot);
+            let (prior, rest) = self.placements.split_at_mut(item.owner.slot);
             let output = &mut rest[0];
             output.size = item.size;
-            if let Some(line) = item.line {
-                if !keep(&line.plan, prior, self.scope)? {
+            if let Some(pens) = item.pens {
+                if !keep(&pens.plan, prior, self.scope)? {
                     continue;
                 }
-                output.placed =
-                    Some(place(geometry, window, line).map_err(|e| {
-                        e.with_prefix(&format!("pathtext group {:?}", output.group))
-                    })?);
+                output.placed = place(item.owner, pens).map_err(|e| output.locate(e))?;
             }
         }
         Ok(self.placements)

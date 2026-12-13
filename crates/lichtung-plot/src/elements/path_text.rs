@@ -219,7 +219,8 @@ impl PathText {
     /// Select the label's original group key to retrieve one placement.
     /// With [explicit lines](Self::line_parts), apply the same part numbers
     /// within each group. Each eligible group's edited text must have exactly
-    /// as many mandatory lines as there are assignments.
+    /// as many mandatory lines as there are assignments. Fit the whole
+    /// member before applying its overflow action.
     /// With [continuation](Self::continue_parts), each eligible group
     /// starts its own paragraph at [`Self::part`] on its own route.
     /// Its edited text and available travel determine its line breaks.
@@ -369,15 +370,21 @@ impl PathText {
     /// paint nothing and reserve no gap. CRLF is one break. Rows inside
     /// a math object do not start new text lines.
     ///
-    /// Place each line intact at the fixed size with complete overflow.
-    /// Each line must fit its own offset baseline. Apply the same station,
-    /// alignment, reversal and upright policy separately to each line.
+    /// Place each line intact on its own offset baseline. Apply the same
+    /// station, alignment, reversal and upright policy separately to each line.
     /// Use an explicit guide, a referenced route or record, or
     /// [repeat](Self::repeat_groups) on each original connection group.
     /// A missing part cannot be supplied by another group.
     /// Leave [`Self::part`] at zero and [`Self::continue_parts`] disabled.
-    /// Size search, fit priority, ellipsis, hiding on overflow and clipping
-    /// on overflow are unsupported.
+    ///
+    /// [Fitting](crate::text::TextFit) chooses one size for all lines.
+    /// At each size, every advance including whitespace must fit its own
+    /// available travel. [Uniform](crate::text::TextFitGrouping::Uniform)
+    /// can share that size across repeated members. A line cap counts
+    /// empty lines too. If the complete label cannot fit, report an error
+    /// or use [Hide](crate::text::TextOverflow::hide) to hide the entire
+    /// member and release all its gaps. Invalid assignments, fonts and
+    /// geometry remain errors. Ellipsis and overflow clipping are unsupported.
     pub fn line_parts(mut self, parts: impl IntoIterator<Item = usize>) -> Result<Self> {
         self.guide.line_parts = Some(crate::data::source::collect_source(
             parts.into_iter().map(Ok),

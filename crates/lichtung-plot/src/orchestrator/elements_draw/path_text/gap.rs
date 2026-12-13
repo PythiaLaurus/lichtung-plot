@@ -10,8 +10,8 @@ use super::super::{
 use super::{
     baseline,
     batch::{Batch, Placement},
-    measure_on, member, native_transform, place_on, Continuation, FrameContext, PathTextGuide,
-    PlacedText, PlotDescription,
+    member, native_transform, Continuation, FrameContext, PathTextGuide, PlacedText,
+    PlotDescription, Selection,
 };
 use crate::coordinates::space::curve::CurveMap;
 use crate::data::{GroupKey, InstanceId};
@@ -477,7 +477,7 @@ impl Measurements<'_> {
             },
             |(routes, metrics), member, plan| {
                 let route = routes.get_mut(&member.geometry).expect("gap route");
-                route.finish_lines(member, plan, guide, metrics, visible)
+                route.finish_lines(member, Selection::Flow(plan), guide, metrics, visible)
             },
         )
     }
@@ -540,21 +540,6 @@ pub(in super::super) fn prepare<'a>(
                         if !key.matches(route.address, address) {
                             return Err(Error::Render("mismatched gap carrier address".into()));
                         }
-                        if let Some(parts) = &guide.line_parts {
-                            let plan = label.mandatory(parts)?;
-                            let member = Continuation::mapped(
-                                slot,
-                                key,
-                                parts,
-                                &plan,
-                                scope,
-                                |key, ordinal| route.assignment(guide, ordinal, key, &mut metrics),
-                            )?;
-                            let placed =
-                                route.finish_lines(member, plan, guide, &mut metrics, visible)?;
-                            batch.place(slot, placed);
-                            return Ok(());
-                        }
                         if guide.continue_parts {
                             let member =
                                 Continuation::local(label, slot, key, guide, |key, ordinal| {
@@ -564,12 +549,18 @@ pub(in super::super) fn prepare<'a>(
                             paragraphs.push(member);
                             return Ok(());
                         }
-                        route.ensure(guide, guide.part, &key, &metrics.windows)?;
-                        let travel =
-                            route.travel(guide, guide.part, &key, &mut metrics.parallels)?;
-                        if let Some(measured) = measure_on(label, guide, travel.baseline())? {
-                            batch.stage(slot, measured, key, |_, window, line| {
-                                travel.place(guide, window, line, frame.figure_height, visible)
+                        let member = Continuation::assigned(slot, key, guide, |key, ordinal| {
+                            route.assignment(guide, ordinal, key, &mut metrics)
+                        })?;
+                        if let Some(measured) = member.measure(label, guide)? {
+                            batch.stage(member, measured, |member, pens| {
+                                route.finish_lines(
+                                    member,
+                                    Selection::Assigned(pens),
+                                    guide,
+                                    &mut metrics,
+                                    visible,
+                                )
                             })?;
                         }
                         Ok(())
@@ -579,11 +570,18 @@ pub(in super::super) fn prepare<'a>(
                     .paragraphs(paragraphs, &mut batch, &mut panel.routes, guide, visible)
                     .map_err(|e| e.with_prefix(&format!("panel {:?}", lines.panel)))?;
                 let placements = batch
-                    .finish(el, |key, window, line| {
-                        let route = panel.routes.get_mut(&key).expect("measured gap route");
-                        route
-                            .travel(guide, guide.part, &key, &mut metrics.parallels)?
-                            .place(guide, window, line, frame.figure_height, visible)
+                    .finish(el, |member, pens| {
+                        let route = panel
+                            .routes
+                            .get_mut(&member.geometry)
+                            .expect("measured gap route");
+                        route.finish_lines(
+                            member,
+                            Selection::Assigned(pens),
+                            guide,
+                            &mut metrics,
+                            visible,
+                        )
                     })
                     .map_err(|e| e.with_prefix(&format!("panel {:?}", lines.panel)))?;
                 panel.labels.insert(el.id.clone(), placements);
@@ -650,29 +648,6 @@ impl TravelWindow<'_> {
     fn baseline(&self) -> &baseline::Part {
         self.offset.map_or(self.part, |q| &q.part)
     }
-
-    fn place(
-        self,
-        guide: &PathTextGuide,
-        window: baseline::Window,
-        line: super::path_fit::Line,
-        height: f64,
-        visible: bool,
-    ) -> Result<PlacedText> {
-        // Do not rediscover a full turn by subtracting two rounded,
-        // unwrapped stations. Even a one-ulp remainder can leave a cap.
-        let full_turn = self.baseline().is_closed() && !line.fits();
-        let placed = place_on(line, window, guide, self.baseline(), height)?;
-        if visible && has_paint(&placed.plan, 0) {
-            if full_turn {
-                self.holes.push((0., self.part.length()));
-            } else {
-                let metrics = &placed.plan.paths[0].metrics;
-                reserve(self.holes, self.part, self.offset, metrics, guide)?;
-            }
-        }
-        Ok(placed)
-    }
 }
 
 impl<'a> Route<'a> {
@@ -722,17 +697,21 @@ impl<'a> Route<'a> {
     fn finish_lines(
         &mut self,
         member: Continuation<Key>,
-        plan: crate::layout::ResolvedTextPlan,
+        selected: Selection,
         guide: &PathTextGuide,
         metrics: &mut Measurements<'_>,
         visible: bool,
-    ) -> Result<PlacedText> {
+    ) -> Result<Option<PlacedText>> {
         let height = metrics.frame.figure_height;
-        member.finish(plan, guide, |key, line, window, command| {
+        member.finish(selected, guide, |key, line, window, command| {
             let travel = self.travel(guide, line.ordinal, key, &mut metrics.parallels)?;
-            let painted = visible && has_paint(line.plan, line.index);
+            let painted = visible && !line.hidden && has_paint(line.plan, line.index);
+            // A full clipped turn must not leave a cap due to a rounded station.
+            let full_turn = travel.baseline().is_closed() && line.advance() > window.available;
             let path = line.freeze(window, guide, travel.baseline(), height, command)?;
-            if painted {
+            if painted && full_turn {
+                travel.holes.push((0., travel.part.length()));
+            } else if painted {
                 reserve(
                     travel.holes,
                     travel.part,

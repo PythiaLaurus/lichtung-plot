@@ -795,7 +795,9 @@ source and description in reading order. For repeated labels this unit
 of ownership is one original group in its actual panel and installation.
 Repeated `line_parts` placements may share shaped text. Freeze each
 group's own edited lines, part identities and directed frames together
-under that group, including repeated visits to a part.
+under that group, including repeated visits to a part. One selected block
+size governs every mandatory line of the member. A spatial Hide retains
+one hidden occurrence and no prefix, command or stroke reservation.
 Uniform selection shares a size, not the selected lines, placements or
 stroke reservations. Metrics, bounds, picking,
 extraction and publication consume those frames without reflow.

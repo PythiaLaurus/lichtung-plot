@@ -139,13 +139,6 @@ pub(crate) struct PathUnits {
 }
 
 impl PathUnits {
-    pub(crate) fn new(text: &ResolvedTextContent) -> Result<Self> {
-        let [line] = text.lines.as_slice() else {
-            return Err(Error::Render("pathtext requires a single line".into()));
-        };
-        Self::for_line(line, text.style.font_size, false)
-    }
-
     pub(crate) fn for_line(
         line: &super::TextLinePlan,
         size: f64,

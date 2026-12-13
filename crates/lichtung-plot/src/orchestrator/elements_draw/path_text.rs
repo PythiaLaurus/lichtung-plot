@@ -493,40 +493,6 @@ struct Label<'a, 'src> {
     shared: Option<&'a mut path_fit::Shared>,
 }
 
-impl Label<'_, '_> {
-    fn mandatory(self, parts: &[usize]) -> Result<crate::layout::ResolvedTextPlan> {
-        path_fit::mandatory(
-            self.request,
-            self.text,
-            self.appearance,
-            self.scope,
-            parts.len(),
-            self.shared,
-        )
-    }
-
-    fn place_mapped(
-        self,
-        resolved: &ResolvedGuide<'_>,
-        frame: &FrameContext<'_>,
-        parts: &[usize],
-        slot: usize,
-    ) -> Result<PlacedText> {
-        let scope = self.scope;
-        let plan = self.mandatory(parts)?;
-        let measured = baseline::project_parts(resolved, frame, parts)?;
-        let guide = resolved.guide;
-        let member =
-            Continuation::mapped(slot, measured, parts, &plan, scope, |parts, ordinal| {
-                assignment(guide, &parts[&ordinal]).map(Some)
-            })?;
-        member.finish(plan, guide, |parts, line, window, command| {
-            let part = &parts[&line.ordinal];
-            line.freeze(window, guide, part, frame.figure_height, command)
-        })
-    }
-}
-
 fn member<'a, 'src>(
     el: &'a crate::Element,
     edited: Option<&'a crate::Element>,
@@ -692,7 +658,8 @@ pub(super) fn emit<'r>(
     let frame = super::frame_with_secondary_temporal(&frame, &tf);
     let mut batch = Batch::new(request, scope);
     let mut paragraphs = Vec::new();
-    let place = |part, window, line| place_on(line, window, guide, &part, frame.figure_height);
+    let place =
+        |member: Continuation<Baselines>, pens| member.place(pens, guide, frame.figure_height);
     let mut emit_group = |key: &GroupKey, route: Operand<'r, '_>| -> Result<()> {
         crate::operation::check()?;
         let edited = edited_group(
@@ -715,17 +682,13 @@ pub(super) fn emit<'r>(
                     .map_err(|e| route_error(guide, e))?,
                 transform: tf.clone(),
             };
-            if let Some(parts) = &guide.line_parts {
-                batch.place(slot, label.place_mapped(&resolved, &frame, parts, slot)?);
-                return Ok(());
-            }
             if guide.continue_parts {
                 Direct::stage(&mut paragraphs, label, slot, resolved, &frame)?;
                 return Ok(());
             }
-            let part = baseline::project(&resolved, &frame)?;
-            if let Some(measured) = measure_on(label, guide, &part)? {
-                batch.stage(slot, measured, part, place)?;
+            let member = Continuation::direct(slot, &resolved, &frame)?;
+            if let Some(measured) = member.measure(label, guide)? {
+                batch.stage(member, measured, place)?;
             }
             Ok(())
         };
@@ -764,62 +727,62 @@ fn place(
     resolved: &ResolvedGuide<'_>,
     frame: &FrameContext<'_>,
 ) -> Result<Option<PlacedText>> {
-    if let Some(parts) = &resolved.guide.line_parts {
-        return label.place_mapped(resolved, frame, parts, 0).map(Some);
-    }
     if resolved.guide.continue_parts {
         return continue_parts(label, resolved, frame);
     }
-    let part = baseline::project(resolved, frame)?;
-    measure_on(label, resolved.guide, &part)?
-        .map(|m| place_on(m.line, m.window, resolved.guide, &part, frame.figure_height))
-        .transpose()
+    let member = Continuation::direct(0, resolved, frame)?;
+    let Some(measured) = member.measure(label, resolved.guide)? else {
+        return Ok(None);
+    };
+    member.place(measured.pens, resolved.guide, frame.figure_height)
 }
 
 struct Measured<'a> {
-    window: baseline::Window,
-    line: path_fit::Line,
+    pens: path_fit::Pens,
     edited: Option<&'a crate::Text>,
 }
 
-fn measure_on<'a>(
-    label: Label<'a, '_>,
-    guide: &PathTextGuide,
-    part: &baseline::Part,
-) -> Result<Option<Measured<'a>>> {
-    use crate::layout::fit::FitOutcome;
-    let edited = label.shared.is_none().then_some(label.text);
-    let window = baseline::Window::new(guide, part)?;
-    let selected = path_fit::measure(
-        label.request,
-        label.text,
-        label.appearance,
-        window.available,
-        label.scope,
-        label.shared,
-    )?;
-    let line = match selected {
-        FitOutcome::Measured(line) => line,
-        FitOutcome::Miss(_)
-            if label
-                .appearance
-                .layout
-                .and_then(crate::text::TextLayout::get_overflow)
-                .is_some_and(|o| o.get_failure() == crate::text::TextFailure::Hide) =>
-        {
-            return Ok(None)
+enum Baselines {
+    Single(baseline::Part),
+    Mapped(std::collections::HashMap<usize, baseline::Part>),
+}
+
+impl Baselines {
+    fn part(&self, ordinal: usize) -> &baseline::Part {
+        match self {
+            Self::Single(part) => part,
+            Self::Mapped(parts) => &parts[&ordinal],
         }
-        FitOutcome::Miss(miss) => {
-            return Err(miss
-                .into_error()
-                .with_prefix(&format!("source contour {}", part.source_contour)))
-        }
-    };
-    Ok(Some(Measured {
-        window,
-        line,
-        edited,
-    }))
+    }
+}
+
+impl Continuation<Baselines> {
+    fn direct(slot: usize, resolved: &ResolvedGuide<'_>, frame: &FrameContext<'_>) -> Result<Self> {
+        let guide = resolved.guide;
+        let geometry = match &guide.line_parts {
+            Some(parts) => Baselines::Mapped(baseline::project_parts(resolved, frame, parts)?),
+            None => Baselines::Single(baseline::project(resolved, frame)?),
+        };
+        Self::assigned(slot, geometry, guide, |parts, ordinal| {
+            assignment(guide, parts.part(ordinal)).map(Some)
+        })
+    }
+
+    fn place(
+        self,
+        pens: path_fit::Pens,
+        guide: &PathTextGuide,
+        height: f64,
+    ) -> Result<Option<PlacedText>> {
+        self.finish(
+            Selection::Assigned(pens),
+            guide,
+            |parts, line, window, command| {
+                let part = parts.part(line.ordinal);
+                line.freeze(window, guide, part, height, command)
+            },
+        )
+    }
 }
 
 struct Direct {
@@ -859,7 +822,7 @@ impl Direct {
 
     fn finish(
         paragraphs: Paragraphs<(ResolvedGuide<'_>, Self)>,
-        batch: &mut Batch<'_, '_, baseline::Part>,
+        batch: &mut Batch<'_, '_, Baselines>,
         guide: &PathTextGuide,
         frame: &FrameContext<'_>,
     ) -> Result<()> {
@@ -869,10 +832,14 @@ impl Direct {
             frame,
             |frame, (resolved, direct), _| direct.next(resolved, frame),
             |frame, member, plan| {
-                member.finish(plan, guide, |(_, direct), line, window, command| {
-                    let part = &direct.parts[line.index];
-                    line.freeze(window, guide, part, frame.figure_height, command)
-                })
+                member.finish(
+                    Selection::Flow(plan),
+                    guide,
+                    |(_, direct), line, window, command| {
+                        let part = &direct.parts[line.index];
+                        line.freeze(window, guide, part, frame.figure_height, command)
+                    },
+                )
             },
         )
     }
@@ -911,12 +878,14 @@ fn continue_parts(
     let Some(plan) = flow.finish(|| member.more(guide, next))? else {
         return Ok(None);
     };
-    member
-        .finish(plan, guide, |direct, line, window, command| {
+    member.finish(
+        Selection::Flow(plan),
+        guide,
+        |direct, line, window, command| {
             let part = &direct.parts[line.index];
             line.freeze(window, guide, part, frame.figure_height, command)
-        })
-        .map(Some)
+        },
+    )
 }
 
 type CommandPivot = Option<(PlannedTextPlacement, kurbo::Vec2)>;
@@ -930,23 +899,29 @@ struct Continuation<G> {
 }
 
 impl<G> Continuation<G> {
-    fn mapped(
+    fn assigned(
         slot: usize,
         mut geometry: G,
-        parts: &[usize],
-        plan: &crate::layout::ResolvedTextPlan,
-        scope: &crate::layout::fit::FitScope,
+        guide: &PathTextGuide,
         mut assign: impl FnMut(&mut G, usize) -> Result<Option<Assignment>>,
     ) -> Result<Self> {
+        // Resolve the whole map before a width or line-cap miss can hide it.
+        let parts = guide
+            .line_parts
+            .as_deref()
+            .unwrap_or(std::slice::from_ref(&guide.part));
         let windows = crate::data::source::collect_source(parts.iter().enumerate().map(
             |(index, &ordinal)| {
-                let context =
-                    |e: Error| e.with_prefix(&format!("line {}, part {ordinal}", index + 1));
+                let context = |e: Error| {
+                    if guide.line_parts.is_some() {
+                        e.with_prefix(&format!("line {}, part {ordinal}", index + 1))
+                    } else {
+                        e
+                    }
+                };
                 let (contour, window) = assign(&mut geometry, ordinal)
                     .map_err(context)?
                     .ok_or_else(|| context(Error::Render("missing pathtext part".into())))?;
-                path_fit::require_advance(&plan.lines[index], window.available, scope)
-                    .map_err(context)?;
                 Ok((ordinal, contour, window))
             },
         ))?;
@@ -955,6 +930,45 @@ impl<G> Continuation<G> {
             geometry,
             windows,
         })
+    }
+
+    fn measure<'a>(
+        &self,
+        label: Label<'a, '_>,
+        guide: &PathTextGuide,
+    ) -> Result<Option<Measured<'a>>> {
+        use crate::layout::fit::FitOutcome;
+        let edited = label.shared.is_none().then_some(label.text);
+        let limits = path_fit::Limits::new(self.windows.iter().map(|(ordinal, _, window)| {
+            (
+                guide.line_parts.as_ref().map(|_| *ordinal),
+                window.available,
+            )
+        }))?;
+        let selected = path_fit::measure(
+            label.request,
+            label.text,
+            label.appearance,
+            limits,
+            label.scope,
+            label.shared,
+        )?;
+        match selected {
+            FitOutcome::Measured(pens) => Ok(Some(Measured { pens, edited })),
+            FitOutcome::Miss(_)
+                if label
+                    .appearance
+                    .layout
+                    .and_then(crate::text::TextLayout::get_overflow)
+                    .is_some_and(|o| o.get_failure() == crate::text::TextFailure::Hide) =>
+            {
+                Ok(None)
+            }
+            FitOutcome::Miss(miss) if guide.line_parts.is_some() => Err(miss.into_error()),
+            FitOutcome::Miss(miss) => Err(miss
+                .into_error()
+                .with_prefix(&format!("source contour {}", self.windows[0].1))),
+        }
     }
 
     fn local(
@@ -1001,7 +1015,7 @@ impl<G> Continuation<G> {
 
     fn finish(
         mut self,
-        plan: crate::layout::ResolvedTextPlan,
+        selected: Selection,
         guide: &PathTextGuide,
         mut place: impl FnMut(
             &mut G,
@@ -1009,7 +1023,14 @@ impl<G> Continuation<G> {
             baseline::Window,
             &mut CommandPivot,
         ) -> Result<PathPlan>,
-    ) -> Result<PlacedText> {
+    ) -> Result<Option<PlacedText>> {
+        let (plan, mut prepared, hidden) = match selected {
+            Selection::Flow(plan) => (plan, None, false),
+            Selection::Assigned(pens) => {
+                let hidden = pens.hidden();
+                (pens.plan, Some(pens.units.into_iter()), hidden)
+            }
+        };
         let mut paths = Vec::new();
         crate::data::source::reserve_source(&mut paths, plan.lines.len())?;
         let mut command = None;
@@ -1017,49 +1038,41 @@ impl<G> Continuation<G> {
         for (index, (ordinal, contour, window)) in
             self.windows.into_iter().take(plan.lines.len()).enumerate()
         {
-            let context =
-                |e: Error| e.with_prefix(&format!("part {ordinal}, source contour {contour}"));
-            let units = PathUnits::for_line(
-                &plan.lines[index],
-                plan.style.font_size,
-                guide.line_parts.is_some(),
-            )
-            .map_err(context)?;
+            let context = |e: Error| {
+                let prefix = if guide.line_parts.is_some() {
+                    format!("line {}, ", index + 1)
+                } else {
+                    String::new()
+                };
+                e.with_prefix(&format!("{prefix}part {ordinal}, source contour {contour}"))
+            };
+            let units = match &mut prepared {
+                Some(units) => units.next().expect("one pen per assigned line"),
+                None => PathUnits::for_line(&plan.lines[index], plan.style.font_size, false)
+                    .map_err(context)?,
+            };
             let line = LinePlacement {
                 plan: &plan,
                 index,
                 ordinal,
                 units,
+                hidden,
             };
             paths.push(place(&mut self.geometry, line, window, &mut command).map_err(context)?);
         }
-        Ok(PlacedText {
+        if hidden {
+            return Ok(None);
+        }
+        Ok(Some(PlacedText {
             placement: command.expect("one or more path lines").0,
             plan: plan.on_paths(paths),
-        })
+        }))
     }
 }
 
-fn place_on(
-    selected: path_fit::Line,
-    window: baseline::Window,
-    guide: &PathTextGuide,
-    part: &baseline::Part,
-    figure_height: f64,
-) -> Result<PlacedText> {
-    let path_fit::Line { plan, units, .. } = selected;
-    let line = LinePlacement {
-        plan: &plan,
-        index: 0,
-        ordinal: guide.part,
-        units,
-    };
-    let mut command = None;
-    let path = line.freeze(window, guide, part, figure_height, &mut command)?;
-    Ok(PlacedText {
-        placement: command.expect("placed line").0,
-        plan: plan.on_paths([path]),
-    })
+enum Selection {
+    Flow(crate::layout::ResolvedTextPlan),
+    Assigned(path_fit::Pens),
 }
 
 struct LinePlacement<'a> {
@@ -1067,9 +1080,15 @@ struct LinePlacement<'a> {
     index: usize,
     ordinal: usize,
     units: PathUnits,
+    hidden: bool,
 }
 
 impl LinePlacement<'_> {
+    #[expect(clippy::cast_precision_loss, reason = "canonical CSS quanta")]
+    fn advance(&self) -> f64 {
+        self.plan.lines[self.index].logical_advance_quanta as f64 / 1024.
+    }
+
     #[expect(
         clippy::cast_precision_loss,
         reason = "selected text coordinates in canonical CSS quanta"
@@ -1083,14 +1102,16 @@ impl LinePlacement<'_> {
         command: &mut CommandPivot,
     ) -> Result<PathPlan> {
         use crate::render::backend::{Point2D, TextAnchor};
+        let advance = self.advance();
         let Self {
             plan,
             index,
             ordinal,
             units,
+            hidden,
         } = self;
         let line = &plan.lines[index];
-        let advance = line.logical_advance_quanta as f64 / 1024.;
+
         // Only an overlong pen needs ports. A fitting neighbour keeps
         // all its ink, including overhang outside the available advance.
         let clip = advance > window.available;
@@ -1163,6 +1184,9 @@ impl LinePlacement<'_> {
                 unit.middle = (delta.x, delta.y);
                 unit.direction = (reading.x, reading.y);
             }
+        }
+        if hidden && clip {
+            return Ok(path);
         }
         if clip {
             station.clip_units(&mut path, line, plan.style.paint, guide.reverse, origin)?;

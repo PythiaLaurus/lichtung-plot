@@ -968,11 +968,27 @@ station, alignment, reversal, offset and upright independently. An empty
 line requires a valid part and station, retains its logical height and
 zero-length baseline, and has no units, ink or stroke reservation.
 
-Require fixed size and complete text. Reject an empty list, a line-count
-mismatch, a violated line cap, a missing or invalid assigned part, or any
-line whose rounded logical advance exceeds its assigned capacity. Never
-spill into another part. Reject a nonzero `part`, continuation, size search,
-fit priority, ellipsis and other terminal actions.
+Require complete text. Reject an empty list, a line-count mismatch, a
+missing or invalid assigned part, a nonzero `part`, continuation, ellipsis
+or a terminal action other than Error or Hide. Never spill into another part.
+
+Fit all mandatory lines of one member at one block size. Try the preferred
+size clamped to the permitted interval first. At each size require **every**
+rounded logical advance, including whitespace, to fit its own available
+travel rounded down to quanta. Never pool capacities. Intersect exact affine
+advance bounds across the lines. Preserve fixed px contributions and
+remeasure size-dependent constructions with the original prepared text
+and the same metric-cell certificate for the whole trial. Reuse the
+ordered assignments across sizes; a cached fit requires the full vector
+of capacities, not just the first or tightest part.
+
+The `TextBounds` line cap applies to the complete block, counting blanks.
+Exceeding it is a spatial miss, not permission to discard lines. Even a
+zero cap or an overlong first pen requires validation of the entire source
+and every mapped part, including the stations and required tangents.
+Only a spatial miss may hide a member. Hide all its lines and release
+all its gaps together, retaining the hidden occurrence at the applicable
+floor. Font, shaping, projection and placement errors remain fatal.
 
 With `repeat_groups(true)`, apply the same list independently to every
 eligible original group of the referenced native polyline, Line or LinePath.
@@ -984,6 +1000,11 @@ group alone. Report a missing part with the panel, original group, logical
 line (one-based) and part number. This applies even to a blank line.
 Merge gaps from painted visits on the same group and part only; leave
 unvisited parts and blank-only visits intact.
+Independent members fit locally. For Uniform use the same role, interval
+intersection and common-size program as single pens below. Exclude locally
+hidden members. Each joint trial must satisfy all the line assignments of
+every participant. On exhaustion apply each member's Error or Hide at
+the common floor without regrouping.
 
 `PathText::continue_parts(true)` sets
 `PathTextGuide.continue_parts` (default `false`) for an explicit `Path2D`

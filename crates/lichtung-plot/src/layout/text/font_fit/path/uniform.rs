@@ -1,10 +1,8 @@
 //! Joint selection for one repeated path label in one panel. Only a
-//! complete pen can be reused across different assignments.
-use super::{
-    evidence, policy, search, Evidence, Exhaustion, Line, Paragraph, Stability, TextAppearance,
-};
+//! complete plan can be reused across different assignments.
+use super::{policy, search, Exhaustion, Paragraph, Pens, Stability, TextAppearance};
 use crate::layout::{
-    fit::{FitKind, FitScope, PlanError},
+    fit::{FitScope, PlanError},
     text::font_fit::{uniform_group, Participant, UniformGroup},
 };
 use crate::text::{TextFailure, TextFitGrouping, TextFitPriority, TextLayout, TextRequestContext};
@@ -14,7 +12,7 @@ use std::sync::Arc;
 pub(crate) struct Member<T> {
     pub(crate) owner: T,
     pub(crate) edited: Option<Text>,
-    pub(crate) line: Option<Line>,
+    pub(crate) pens: Option<Pens>,
     pub(crate) size: f64,
 }
 
@@ -41,6 +39,7 @@ struct Joint<'a, 'src, T> {
     original: &'a Text,
     request: &'a TextRequestContext<'a, 'src>,
     scope: &'a FitScope,
+    context: &'a dyn Fn(&T, crate::Error) -> crate::Error,
 }
 
 impl<T> Joint<'_, '_, T> {
@@ -49,7 +48,7 @@ impl<T> Joint<'_, '_, T> {
         size: f64,
         trace: Option<&Arc<Stability>>,
         marked: bool,
-    ) -> Result<Attempt<Vec<(usize, Line)>>> {
+    ) -> Result<Attempt<Vec<(usize, Pens)>>> {
         let mut changed = Vec::new();
         crate::data::source::reserve_source(&mut changed, self.group.indices.len())?;
         let mut miss = false;
@@ -60,7 +59,7 @@ impl<T> Joint<'_, '_, T> {
         let mut shared = if trace.is_none() {
             self.group.indices.iter().find_map(|&i| {
                 let item = &self.members[i];
-                let plan = &item.line.as_ref()?.plan;
+                let plan = &item.pens.as_ref()?.plan;
                 (item.edited.is_none()
                     && item.size.to_bits() == size.to_bits()
                     && plan.display_map.is_none())
@@ -72,7 +71,8 @@ impl<T> Joint<'_, '_, T> {
         for &i in &self.group.indices {
             crate::operation::check()?;
             let item = &self.members[i];
-            let local = item.line.as_ref().expect("eligible");
+            let locate = |e| (self.context)(&item.owner, e);
+            let local = item.pens.as_ref().expect("eligible");
             let text = item.edited.as_ref().unwrap_or(self.original);
             let appearance = text.appearance(&self.request.typography.axes.tick_label);
             let allow = allows_view(&self.group, appearance, size, marked);
@@ -84,7 +84,7 @@ impl<T> Joint<'_, '_, T> {
             {
                 continue;
             }
-            let authored = self.request.authored(text, appearance)?;
+            let authored = self.request.authored(text, appearance).map_err(locate)?;
             let (bound, display) = authored.bind(self.request);
             let paragraph = Paragraph {
                 bound,
@@ -95,31 +95,30 @@ impl<T> Joint<'_, '_, T> {
             let plan = if let Some(plan) = shared.as_ref().filter(|_| item.edited.is_none()) {
                 plan.clone()
             } else {
-                let plan = paragraph.full(size, trace)?;
+                let plan = paragraph.full(size, trace).map_err(locate)?;
                 if item.edited.is_none() {
                     shared = Some(plan.clone());
                 }
                 plan
             };
-            let mut line = Line::new(plan, local.capacity)?;
-            if !line.fits() {
+            let mut pens = Pens::new(plan, &local.limits).map_err(locate)?;
+            if !pens.fits() {
                 let mut no_views = true;
                 if allow {
-                    let views = paragraph.views(&line, trace, floor)?;
+                    let views = paragraph.views(&pens, trace, floor).map_err(locate)?;
                     no_views = views.exhausted;
                     if let Some(view) = views.selected {
-                        line = view;
+                        pens = view;
                     }
                 }
-                if !line.fits() {
+                if !pens.fits() {
                     miss = true;
                     if floor && no_views && !exhausted {
-                        exhausted =
-                            !matches!(evidence(&line.plan.lines[0], &bound)?, Evidence::General);
+                        exhausted = pens.exhausted(&bound).map_err(locate)?;
                     }
                 }
             }
-            changed.push((i, line));
+            changed.push((i, pens));
         }
         Ok(Attempt {
             selected: changed,
@@ -128,13 +127,13 @@ impl<T> Joint<'_, '_, T> {
         })
     }
 
-    fn choose(&self) -> Result<Vec<(usize, Line)>> {
+    fn choose(&self) -> Result<Vec<(usize, Pens)>> {
         let program = Program::new(&self.group, |i| {
             let item = &self.members[i];
             let text = item.edited.as_ref().unwrap_or(self.original);
             (
                 text.appearance(&self.request.typography.axes.tick_label),
-                item.line
+                item.pens
                     .as_ref()
                     .expect("eligible")
                     .plan
@@ -268,6 +267,7 @@ pub(crate) fn select<T>(
     original: &Text,
     request: &TextRequestContext<'_, '_>,
     scope: &FitScope,
+    context: impl Fn(&T, crate::Error) -> crate::Error,
 ) -> Result<()> {
     if members.len() < 2 {
         return Ok(());
@@ -306,26 +306,27 @@ pub(crate) fn select<T>(
             original,
             request,
             scope,
+            context: &context,
         }
         .choose()?;
-        for (index, line) in trial {
+        for (index, pens) in trial {
             let item = &mut members[index];
-            item.size = line.plan.style.font_size;
-            let failure = line
+            item.size = pens.plan.style.font_size;
+            let failure = pens
                 .plan
                 .request
                 .as_ref()
                 .and_then(TextLayout::get_overflow)
                 .map(crate::text::TextOverflow::get_failure);
-            item.line = if line.fits() || failure == Some(TextFailure::Clip) {
-                Some(line)
+            item.pens = if pens.fits() || failure == Some(TextFailure::Clip) {
+                Some(pens)
             } else if failure == Some(TextFailure::Hide) {
-                None
+                pens.limits.mapped().then_some(pens)
             } else {
-                return Err(scope.failure(FitKind::Text, format!(
-                    "uniform pathtext advance exceeds available length {} CSS px at common minimum {}",
-                    super::pixels(line.capacity), minimum,
-                )).into_error());
+                return Err(context(
+                    &item.owner,
+                    pens.miss(scope, minimum, true).into_error(),
+                ));
             };
         }
     }
