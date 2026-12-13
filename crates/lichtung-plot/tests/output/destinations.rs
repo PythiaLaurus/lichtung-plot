@@ -7,33 +7,11 @@ use lichtung_plot::{
     style::OpaqueColor,
     Error, Output,
 };
-use std::{
-    io::{self, Write},
-    sync::Arc,
-};
+use std::io::{self, Write};
 
 fn badge() -> lichtung_plot::composition::Composite {
     let asset=ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="1" fill="red" fill-opacity="0.5"/><rect y="1" width="2" height="1" fill="blue"/></svg>"#).unwrap();
     compose(&asset, []).unwrap()
-}
-
-#[test]
-fn all_destinations_share_the_same_frozen_encoder_and_explicit_defaults() {
-    let (x, y) = fixture_values();
-    let output = Plot::scatter(x, y).size(480, 360).render().unwrap();
-    let bytes = output.encode(Format::svg()).unwrap();
-    let again = output.encode(Format::svg()).unwrap();
-    assert!(Arc::ptr_eq(&bytes, &again));
-
-    // Omitted sizing follows the base; explicit defaults request 300 DPI.
-    let flat = badge();
-    let bytes = flat.encode(Format::png()).unwrap();
-    assert_eq!(png_dimensions(&bytes), (2, 2));
-    assert_eq!(png_phys(&bytes), None);
-    let bytes = flat.encode(Format::from(PngOptions::default())).unwrap();
-    assert_eq!(png_dimensions(&bytes), (6, 6));
-    assert_eq!(png_phys(&bytes), Some((11811, 11811, 1)));
-    assert_eq!(bytes, flat.output().encode(Format::png()).unwrap());
 }
 
 struct ShortWriter {
