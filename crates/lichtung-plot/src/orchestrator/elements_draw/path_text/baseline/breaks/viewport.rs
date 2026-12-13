@@ -1,6 +1,8 @@
 //! Pull the closed panel rectangle back through one continuous branch.
 //! All intersections are on the original source, before offset or reversal.
 
+mod mixed;
+
 use super::{
     axes, push, retained, Axis, AxisScale, CurveMap, Cut, FrameContext, Piece, Source, Transform2D,
 };
@@ -60,17 +62,28 @@ impl Panel<'_> {
         }
         let [a, b, c, d, x, y] = map.after.coeffs();
         let f = self.frame;
-        for ([u, v, mut shift], lo, width) in [
+        let mut mixed = [None; 2];
+        for (row, ([u, v, mut shift], lo, width)) in [
             ([a, c, x], f.panel_left, f.panel_width),
             ([b, d, y], f.panel_top, f.panel_height),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let hi = lo + width;
             if !lo.is_finite() || !hi.is_finite() || hi <= lo {
                 return Err(Error::Render("unrepresentable CSS panel rectangle".into()));
             }
             let mut weights = [u, v];
             if u != 0. && v != 0. {
-                if map.affine() {
+                // Equal scale inputs with opposite weights cancel even
+                // on a nonlinear axis. This includes travel exactly along
+                // the edge, where no strict derivative sign is possible.
+                if map.affine()
+                    || u + v == 0.
+                        && map.scales[0] == map.scales[1]
+                        && rows[0].same_input(&rows[1], source)?
+                {
                     let i = rows.len();
                     let row = Axis::page(&rows, map.origins, [u, v, shift])?;
                     row.exclude(i, source, lo, Sign::Plus, false, &mut hidden)?;
@@ -87,9 +100,8 @@ impl Panel<'_> {
                     }
                 }
                 if weights[0] != 0. && weights[1] != 0. {
-                    return Err(Error::Render(
-                        "cannot bound mixed post-affine row with two varying inputs after nonlinear scaling".into()
-                    ));
+                    mixed[row] = Some((lo, hi));
+                    continue;
                 }
             }
             let Some(i) = weights.iter().position(|&w| w != 0.) else {
@@ -111,7 +123,12 @@ impl Panel<'_> {
                 }
             }
         }
-        retained(source, &rows, hidden)
+        let spans = retained(source, &rows, hidden)?;
+        if mixed.iter().any(Option::is_some) {
+            mixed::clip(piece, map, mixed, spans)
+        } else {
+            Ok(spans)
+        }
     }
 
     // A built-in scale is increasing. Prefer an exact declared limit

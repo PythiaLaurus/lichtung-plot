@@ -619,9 +619,9 @@ post-affines. For a mixed affine row compose the binary coefficients
 exactly. For a row with one varying scale input, pull each edge back
 through the increasing built-in scale, reversing the half-space for a
 negative coefficient. A constant input of a mixed row must be proved
-constant over the source. Reject mixed rows with two varying inputs
-after nonlinear scaling, identifying the requested part and source
-command. Do not substitute a scientific data window or a control hull.
+constant over the source. Equal inputs to identical scales with opposite
+weights cancel exactly; retain coincident travel along a panel edge.
+Do not substitute a scientific data window or a control hull.
 
 Intersect the resulting half-spaces on the original command using the
 same crossing proofs as for breaks. Prefer a declared axis limit that
@@ -631,6 +631,30 @@ Require matching half-space intervals, separable crossings and a bound
 on **both** CSS coordinates of each retained cut, including the spread
 of the two solutions. Reject an unresolved inverse, ordering or position
 at the existing 1e-7 CSS px precision.
+
+For a nonlinear CSS row mixing **two varying inputs**, first intersect
+the independently invertible rows. Work on the remaining original
+parameter intervals of each break branch, splitting at the same SymLog
+events as for integration. Bound the projected position by the monotone
+scale images and the CSS affine, intersected with a mean-value enclosure
+using the analytic one-sided velocity on that cell. Use infinite scale
+limits at open domain ends: a whole tail can be proved outside without
+placing a fictitious endpoint.
+
+Discard or accept whole intervals only by enclosure or proved monotonicity.
+Subdivide ambiguous intervals until each possible crossing has a single
+incident edge and a strict derivative sign. Join contiguous monotonicity
+proofs across artificial splits before isolating a root. At an incident
+boundary, a rounded CSS coordinate alone cannot certify equality: verify
+the source inputs and evaluate the final affine with exact binary products.
+For opposite signs contract the root bracket by interval Newton and
+directed bisection. Retain the parameter enclosure for the same two-axis
+CSS position check as other cuts. Only actual exits separate runs; an
+internal subdivision or a change of smooth branch consumes no part.
+Report unresolved contacts, inseparable crossings, unbounded pole tails
+or position loss with the part, source command and parameter interval.
+Use the existing binary64 resolution, cancellation and capacity checks,
+without a cumulative panel or crossing quota.
 
 For SymLog, `±linthresh` are **integration boundaries within a run**.
 Intersect both pre-affine scale inputs with the thresholds on the

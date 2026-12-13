@@ -7,7 +7,7 @@ mod line;
 pub(super) use line::axial;
 
 use super::{left, Curve, Part, ACCURACY};
-use crate::coordinates::{space::curve::CurveMap, Affine2D};
+use crate::coordinates::{space::curve::CurveMap, Affine2D, AxisScale};
 use crate::elements::ArcSegment;
 use crate::numeric::interval::Interval as I;
 use crate::{Error, Result};
@@ -24,6 +24,17 @@ pub(super) enum Source {
 }
 
 impl Source {
+    pub(super) fn check_angle(self) -> Result<()> {
+        if let Self::Arc(s) = self {
+            if s.start_radians().abs() + s.sweep_radians().abs() > 4096. {
+                return Err(Error::Render(
+                    "cannot bound projected arc angle reduction at t=0..1".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn point(self, t: f64) -> Point {
         match self {
             Self::Line(_, b) if t >= 1. => b,
@@ -197,7 +208,7 @@ impl Cell {
     };
 }
 
-struct Trace {
+pub(super) struct Trace {
     cell: Cell,
     source: Source,
     map: Rc<CurveMap>,
@@ -261,9 +272,43 @@ fn halves(t: I) -> [I; 2] {
 // At this width on the unit domain, another split would need quarter
 // points closer than the binary64 spacing immediately below 1. Use the
 // same resolution at both ends, independent of the traversal direction.
-const MIN_WIDTH: f64 = f64::EPSILON;
+pub(super) const MIN_WIDTH: f64 = f64::EPSILON;
 
 impl Trace {
+    pub(super) fn new(source: Source, map: &Rc<CurveMap>, command: usize, cell: Cell) -> Self {
+        Self {
+            source,
+            map: Rc::clone(map),
+            command,
+            cell,
+        }
+    }
+
+    pub(super) fn positions(&self, t: I) -> Result<[I; 2]> {
+        self.page_box(self.inputs(t).map(|(p, _)| p.0[0]), true)
+    }
+
+    // Unlike offset regularity, monotonicity of a CSS component needs
+    // only its own derivative. Intersect the direct image with the
+    // mean-value enclosure to retain cancellation near a turning point.
+    pub(super) fn bounds(&self, t: I, mid: f64) -> Result<([I; 2], Option<[I; 2]>)> {
+        let inputs = self.inputs(t);
+        let mut page = self.page_box(inputs.map(|(p, _)| p.0[0]), true)?;
+        let velocity = self.page_velocity(&inputs).map(|v| v.map(|j| j.0[0]));
+        if let Some(v) = velocity {
+            let center = self.positions(exact(mid))?;
+            for i in 0..2 {
+                let range = center[i].add(v[i].mul(t.add(exact(-mid))));
+                page[i].low = page[i].low.max(range.low);
+                page[i].high = page[i].high.min(range.high);
+                if page[i].low > page[i].high {
+                    return Err(self.error(t, "inconsistent viewport projection bounds"));
+                }
+            }
+        }
+        Ok((page, velocity))
+    }
+
     fn inputs(&self, t: I) -> [(Jet, Jet); 2] {
         let jets = self.source.jets(t);
         let mut p = linear(self.map.before, jets.map(|(x, _)| x));
@@ -292,7 +337,7 @@ impl Trace {
             let scale = &self.map.scales[i];
             // SymLog has a real domain on both sides of either threshold.
             // Its one-sided derivative is chosen by the source partition.
-            if matches!(scale, crate::coordinates::AxisScale::SymLog { .. }) {
+            if matches!(scale, AxisScale::SymLog { .. }) {
                 continue;
             }
             if x.scaled_velocity(v, scale, self.cell.branches[i]).is_none() {
@@ -322,14 +367,17 @@ impl Trace {
         Ok(())
     }
 
-    fn motion(&self, t: I) -> Option<Motion> {
-        let inputs = self.inputs(t);
+    fn page_velocity(&self, inputs: &[(Jet, Jet); 2]) -> Option<[Jet; 2]> {
         let scale = |i: usize| {
             inputs[i]
                 .0
                 .scaled_velocity(inputs[i].1, &self.map.scales[i], self.cell.branches[i])
         };
-        let [x, y] = linear(self.map.after, [scale(0)?, scale(1)?]);
+        Some(linear(self.map.after, [scale(0)?, scale(1)?]))
+    }
+
+    fn motion(&self, t: I) -> Option<Motion> {
+        let [x, y] = self.page_velocity(&self.inputs(t))?;
         let speed = x.mul(x).add(y.mul(y)).sqrt()?;
         if !speed
             .0
@@ -359,12 +407,28 @@ impl Trace {
         Ok(p)
     }
 
-    fn check_position(&self, inputs: [I; 2], p: Point) -> Result<()> {
+    fn page_box(&self, inputs: [I; 2], open: bool) -> Result<[I; 2]> {
         let scaled = |i: usize| -> Result<I> {
             let x = inputs[i];
             let axis = &self.map.scales[i];
-            let lo = axis.forward(x.low)?;
-            let hi = axis.forward(x.high)?;
+            // The source partition already proved the open domain.
+            // Infinite one-sided limits can exclude a whole pole tail
+            // from a finite rectangle without choosing an epsilon.
+            let lo = if open
+                && x.low <= 0.
+                && matches!(
+                    axis,
+                    AxisScale::Log10 | AxisScale::Log { .. } | AxisScale::Logit
+                ) {
+                f64::NEG_INFINITY
+            } else {
+                axis.forward(x.low)?
+            };
+            let hi = if open && x.high >= 1. && matches!(axis, AxisScale::Logit) {
+                f64::INFINITY
+            } else {
+                axis.forward(x.high)?
+            };
             Ok(I {
                 low: lo.min(hi).next_down(),
                 high: hi.max(lo).next_up(),
@@ -373,15 +437,13 @@ impl Trace {
         };
         let (x, y) = (scaled(0)?, scaled(1)?);
         let [xx, yx, xy, yy, tx, ty] = self.map.after.coeffs();
-        let delta = |u, v, shift, target: f64| {
-            magnitude(
-                x.mul(exact(u))
-                    .add(y.mul(exact(v)))
-                    .add(exact(shift))
-                    .add(exact(-target)),
-            )
-        };
-        let error = delta(xx, xy, tx, p.x).hypot(delta(yx, yy, ty, p.y));
+        let row = |u, v, shift| x.mul(exact(u)).add(y.mul(exact(v))).add(exact(shift));
+        Ok([row(xx, xy, tx), row(yx, yy, ty)])
+    }
+
+    fn check_position(&self, inputs: [I; 2], p: Point) -> Result<()> {
+        let [x, y] = self.page_box(inputs, false)?;
+        let error = magnitude(x.add(exact(-p.x))).hypot(magnitude(y.add(exact(-p.y))));
         if !error.is_finite() || error > ACCURACY {
             return Err(Error::Render(
                 "cannot bound projected position at CSS precision".into(),
@@ -478,12 +540,7 @@ pub(super) fn check_cut(
     radius: f64,
     endpoint: Point,
 ) -> Result<()> {
-    let trace = Trace {
-        cell: Cell::WHOLE,
-        source,
-        map: Rc::clone(map),
-        command,
-    };
+    let trace = Trace::new(source, map, command, Cell::WHOLE);
     let inputs = if matches!(source, Source::Line(..)) && radius == 0. {
         // Each line coordinate was rounded once from the exact crossing,
         // independently of the parameter used to order the events.
@@ -541,19 +598,8 @@ pub(super) fn push(
     command: usize,
     cell: Cell,
 ) -> Result<()> {
-    if let Source::Arc(s) = source {
-        if s.start_radians().abs() + s.sweep_radians().abs() > 4096. {
-            return Err(Error::Render(
-                "cannot bound projected arc angle reduction at t=0..1".into(),
-            ));
-        }
-    }
-    let trace = Rc::new(Trace {
-        cell,
-        source,
-        map: Rc::clone(map),
-        command,
-    });
+    source.check_angle()?;
+    let trace = Rc::new(Trace::new(source, map, command, cell));
     let full = I { low: 0., high: 1. };
     if !map.affine() {
         trace.domain(full)?;

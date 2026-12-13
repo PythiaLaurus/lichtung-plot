@@ -40,6 +40,24 @@ impl Piece {
                 return self.restrict(map, |line| visit(line, Cell::WHOLE));
             }
         }
+        self.cells(map, |span, cell| {
+            let piece = Self { span, ..*self };
+            piece.restrict(map, |s| visit(s, cell)).map_err(|e| {
+                e.with_prefix(&format!(
+                    "SymLog source t={}..{}",
+                    piece.span.start.t, piece.span.end.t
+                ))
+            })
+        })
+    }
+
+    // The viewport solver needs the same one-sided branches, but on
+    // original command parameters, before rounding any subcurve.
+    pub(super) fn cells(
+        &self,
+        map: &CurveMap,
+        mut visit: impl FnMut(std::ops::Range<Cut>, Cell) -> Result<()>,
+    ) -> Result<()> {
         let axes = axes(map)?;
         let mut branches = [Branch::Central; 2];
         let mut events = Vec::new();
@@ -61,11 +79,7 @@ impl Piece {
         events.sort_unstable_by(|a, b| a.t.total_cmp(&b.t));
         let mut cell = |start: Cut, end: Cut, branches| {
             let share = (end.t - start.t) / (self.span.end.t - self.span.start.t);
-            let span = start..end;
-            let piece = Self { span, ..*self };
-            piece
-                .restrict(map, |s| visit(s, Cell { branches, share }))
-                .map_err(|e| e.with_prefix(&format!("SymLog source t={}..{}", start.t, end.t)))
+            visit(start..end, Cell { branches, share })
         };
         let mut start = self.span.start;
         let end = self.span.end;

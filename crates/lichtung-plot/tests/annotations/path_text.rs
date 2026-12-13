@@ -1629,14 +1629,19 @@ fn visible_only_log_inverts_the_clipped_centerline_before_offset() -> Result<()>
         let (x, y) = p.page_samples()[1];
         assert!((x - 200. - sign * 6. * ty).hypot(y - 280. + sign * 6. * tx) < 2e-7);
     }
-    let mixed = transform.after(Affine2D::matrix(1., 0., 1., 1., 0., 0.)?);
-    let err = path_metrics(&panel.add(item.transform(mixed).visible_only(true))?)
-        .unwrap_err()
-        .to_string();
-    assert!(
-        err.contains("part 0") && err.contains("command 1") && err.contains("mixed post-affine"),
-        "{err}"
-    );
+    // The shear moves both crossings, to u=8 and u=32. Integrate
+    // hypot(k/u + 25/3, 10) to u=16 and to the exit independently.
+    let mixed = transform.after(Affine2D::matrix(1., 0., 5. / 6., 1., -100. / 3., 0.)?);
+    let p = path_metrics(
+        &panel.add(
+            item.transform(mixed)
+                .visible_only(true)
+                .at(185.072_153_314_747_1)?,
+        )?,
+    )?;
+    assert!((p.length() - 468.218_208_616_347_34).abs() < 1e-7);
+    let (x, y) = p.page_samples()[1];
+    assert!((x - 700. / 3.).hypot(y - 200.) < 2e-7);
     Ok(())
 }
 
@@ -1791,5 +1796,165 @@ fn visible_only_seam_survives_edit_and_freezes_one_pick_target() -> Result<()> {
     assert_eq!(band(out, true)?, band(&replay, false)?);
     let png = Format::png().sizing(PngSizing::Width(640));
     assert_eq!(out.encode(png.clone())?, replay.encode(png)?);
+    Ok(())
+}
+
+#[test]
+fn visible_only_mixed_turn_separates_reentry_and_resolves_a_narrow_island() -> Result<()> {
+    use lichtung_plot::coordinates::AxisScale;
+    let panel = Plot::drawing()
+        .size(400, 400)
+        .x_limits(1., 4.)
+        .y_limits(0., 8.)
+        .x_scale(AxisScale::log(2.)?);
+    let path = Path2D::from_points([(0.5, 0.5), (4., 4.)], false)?;
+    // x=200(u-1-log2 u), y=400-50u. Both endpoints are visible but
+    // the entire interval (1,2) is outside. Integrate hypot(x',50).
+    let item = |sign: f64, shift: f64| -> Result<_> {
+        let transform = Transform2D::data().after(Affine2D::matrix(
+            -sign,
+            0.,
+            -4. * sign,
+            1.,
+            1400. * sign + shift,
+            0.,
+        )?);
+        Ok(Element::pathtext(path.clone(), "X")
+            .transform(transform)
+            .visible_only(true))
+    };
+    for (part, len) in [(0, 103.577_543_435_635_85), (1, 224.436_733_358_179_85)] {
+        let p = path_metrics(&panel.clone().add(item(1., 0.)?.part(part))?)?;
+        assert_eq!((p.part(), p.source_contour()), (part, 0));
+        assert!((p.length() - len).abs() < 1e-7, "{p:?}");
+    }
+    // Reverse the half-space, leaving only a neighborhood of u=1/ln2.
+    // The island is shorter than a glyph and must still consume a part.
+    let peak = 1. / 2_f64.ln();
+    let shift = 200. * (peak - 1. - peak.log2()) + 1e-5;
+    let err = path_metrics(&panel.add(item(-1., shift)?)?)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("available length 0.03"), "{err}");
+    Ok(())
+}
+
+#[test]
+fn visible_only_rotated_symlog_crosses_both_rows_on_their_break_branches() -> Result<()> {
+    use lichtung_plot::coordinates::{AxisInterval, AxisScale};
+    let scale = AxisScale::symlog(2., 1.5, 2.)?;
+    let gap = AxisInterval::open(-1., 1.)?;
+    let panel = Plot::drawing()
+        .size(400, 400)
+        .x_limits(-8., 8.)
+        .y_limits(-8., 8.)
+        .x_scale(scale.clone())
+        .y_scale(scale)
+        .x_breaks([gap])?
+        .y_breaks([gap])?;
+    // The two pre-rotation CSS coordinates are (f,400-f), with
+    // f in [0,192] or [208,400]. Rotation gives (1.4f-120,.2f-20).
+    // The lower y edge sets the entry, the right x edge the exit.
+    let tf = Transform2D::data().after(Affine2D::matrix(0.6, 0.8, -0.8, 0.6, 200., -260.)?);
+    let path = Path2D::from_points([(-8., -8.), (8., 8.)], false)?;
+    let item = Element::pathtext(path, "X")
+        .transform(tf)
+        .visible_only(true)
+        .align(PathAlign::Center)
+        .reverse(true)
+        .normal_offset(5.)?;
+    for (part, lo, hi) in [(0, 100_f64, 192_f64), (1, 208., 520. / 1.4)] {
+        let p = path_metrics(&panel.clone().add(item.clone().part(part))?)?;
+        let f = lo.midpoint(hi);
+        assert_eq!((p.part(), p.source_contour()), (part, 0));
+        assert!((p.length() - (hi - lo) * 2_f64.sqrt()).abs() < 1e-7);
+        let (x, y) = p.page_samples()[1];
+        assert!(
+            (x - 1.4 * f + 120. + 1. / 2_f64.sqrt()).hypot(y - 0.2 * f + 20. - 7. / 2_f64.sqrt())
+                < 2e-7
+        );
+    }
+    // Exact cancellation puts the entire run on the left panel edge.
+    let edge = Transform2D::data().after(Affine2D::matrix(1., 0., 1., 1., -400., 0.)?);
+    let p = path_metrics(&panel.add(item.transform(edge).part(1))?)?;
+    assert!((p.length() - 192.).abs() < 1e-7);
+    Ok(())
+}
+
+#[test]
+fn visible_only_mixed_unresolved_contact_reports_source_interval() -> Result<()> {
+    use lichtung_plot::coordinates::AxisScale;
+    // x=400(ln u-u+1) only touches x=0. An uncertain stationary
+    // contact must not produce a short run from a rounded CSS sign.
+    let tf = Transform2D::data().after(Affine2D::matrix(1., 0., 2., 1., -400., 0.)?);
+    let path = Path2D::from_points([(0.5, 0.5), (1.5, 1.5)], false)?;
+    let panel = Plot::drawing()
+        .size(400, 400)
+        .x_limits(1., std::f64::consts::E)
+        .y_limits(0., 2.)
+        .x_scale(AxisScale::log(std::f64::consts::E)?)
+        .add(
+            Element::pathtext(path, "X")
+                .transform(tf)
+                .visible_only(true),
+        )?;
+    let err = path_metrics(&panel).unwrap_err().to_string();
+    assert!(
+        err.contains("part 0")
+            && err.contains("source contour 0")
+            && err.contains("command 1")
+            && err.contains("mixed viewport")
+            && err.contains("t="),
+        "{err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn visible_only_mixed_logit_arc_discards_both_pole_tails() -> Result<()> {
+    use lichtung_plot::coordinates::AxisScale;
+    // In each half turn x=200+400 ln|cot(t/2)|/ln4-25 sin(t),
+    // y=200-100 sin(t). Integrate hypot(-400/(sin(t) ln4)-25 cos(t),
+    // 100 cos(t)) from entry to the vertical radius and to exit.
+    let panel = Plot::drawing()
+        .size(400, 400)
+        .x_limits(0.2, 0.8)
+        .y_limits(-1., 1.)
+        .x_scale(AxisScale::Logit);
+    let tf = Transform2D::data().after(Affine2D::matrix(1., 0., 0.25, 1., -50., 0.)?);
+    let item = Element::pathtext(Path2D::circle(0.5, 0., 0.5)?, "X")
+        .transform(tf)
+        .visible_only(true)
+        .align(PathAlign::Center)
+        .at(226.461_464_403_313_22)?;
+    for (part, sign) in [(0, 1.), (1, -1.)] {
+        let p = path_metrics(&panel.clone().add(item.clone().part(part))?)?;
+        assert!(!p.is_closed() && p.source_contour() == 0);
+        assert!((p.length() - 402.459_178_458_890_45).abs() < 1e-7);
+        let (x, y) = p.page_samples()[1];
+        assert!((x - 200. + sign * 25.).hypot(y - 200. + sign * 100.) < 2e-7);
+        assert!((p.tangent().0 + sign).abs() < 1e-8);
+    }
+    Ok(())
+}
+
+#[test]
+fn visible_only_mixed_exit_at_a_symlog_threshold_uses_the_incident_side() -> Result<()> {
+    use lichtung_plot::coordinates::AxisScale;
+    // x=u, y=u. At the non-dyadic t=1/3, (320,150) becomes
+    // (400,150) exactly, and the outgoing side has a different tangent.
+    let tf = Transform2D::data().after(Affine2D::matrix(1., 0., -1., 1., 230., 0.)?);
+    let item = Element::pathtext(Path2D::from_points([(0., 0.), (6., 6.)], false)?, "X")
+        .transform(tf)
+        .visible_only(true)
+        .normal_offset(5.)?;
+    let panel = Plot::drawing()
+        .size(400, 400)
+        .x_limits(-8., 8.)
+        .y_limits(-8., 8.)
+        .x_scale(AxisScale::symlog(2., 1.5, 2.)?)
+        .add(item)?;
+    let p = path_metrics(&panel)?;
+    assert!((p.length() - 170_f64.hypot(50.)).abs() < 1e-7);
     Ok(())
 }

@@ -50,6 +50,31 @@ impl Cut {
         self.point.unwrap_or_else(|| source.point(self.t))
     }
 
+    pub(super) fn verifies(self, source: Source, axes: &[Axis; 2], raw: [f64; 2]) -> Result<bool> {
+        if self.singular || self.bracketed {
+            return Ok(false);
+        }
+        if let Some((i, level)) = self.edge {
+            // A line's exact crossing can have a non-dyadic parameter
+            // but two representable input coordinates.
+            if let Equation::Line(a, b) = axes[i].equation(source, level)? {
+                for j in 0..2 {
+                    let Equation::Line(c, d) = axes[j].equation(source, raw[j])? else {
+                        unreachable!()
+                    };
+                    if &a * d != &b * c {
+                        return Ok(false);
+                    }
+                }
+                return Ok(true);
+            }
+            if !axes[i].equals(source, self.t, level)? {
+                return Ok(false);
+            }
+        }
+        Ok(axes[0].equals(source, self.t, raw[0])? && axes[1].equals(source, self.t, raw[1])?)
+    }
+
     fn line(a: Point, b: Point, first: &BigInt, last: &BigInt) -> Result<Self> {
         // The two signed distances have opposite signs. Barycentric weights
         // are |last| and |first| in the exact common affine units.
@@ -114,6 +139,34 @@ impl Axis {
             Equation::Bezier(p) => p.iter().all(|v| *v == p[0]),
             Equation::Arc([a, b, _]) => a.sign() == Sign::NoSign && b.sign() == Sign::NoSign,
         })
+    }
+
+    pub(super) fn same_input(&self, other: &Self, source: Source) -> Result<bool> {
+        Ok(self.equation(source, 0.)? == other.equation(source, 0.)?)
+    }
+
+    // Verify an input at an exact binary parameter, e.g. when a mixed
+    // panel edge goes through a source endpoint or a SymLog threshold.
+    fn equals(&self, source: Source, t: f64, level: f64) -> Result<bool> {
+        let value = match self.equation(source, level)? {
+            Equation::Line(a, b) => (&a << 1074_usize) + (b - &a) * units(t)?,
+            Equation::Bezier(p) => {
+                let [a, b, c, d] = power(&p);
+                let u = units(t)?;
+                ((d * &u + (c << 1074_usize)) * &u + (b << 2148_usize)) * u + (a << 3222_usize)
+            }
+            Equation::Arc([a, _, c]) => {
+                let Source::Arc(s) = source else {
+                    unreachable!()
+                };
+                if s.start_radians() != 0. || !(t == 0. || t >= 1. && s.sweep_radians() % TAU == 0.)
+                {
+                    return Ok(false);
+                }
+                a + c
+            }
+        };
+        Ok(value.sign() == Sign::NoSign)
     }
 
     fn equation(&self, source: Source, level: f64) -> Result<Equation> {
@@ -284,6 +337,7 @@ impl Axis {
     }
 }
 
+#[derive(PartialEq)]
 enum Equation {
     Line(BigInt, BigInt),
     Bezier([BigInt; 4]),
