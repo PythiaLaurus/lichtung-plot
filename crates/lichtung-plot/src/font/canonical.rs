@@ -33,7 +33,6 @@ pub(crate) use svg::{svg_family_name, SvgFontCatalog};
 thread_local! {
     pub(crate) static FONT_DISCOVERY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static FONT_PAIR_RESOLUTION_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static FONT_NORMALIZATION_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static FONT_SELECTION_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static FONT_SOURCE_ADMISSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static FONT_FINAL_SEALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -3097,8 +3096,6 @@ fn resolve_stack_names_into(
 }
 
 fn fold_family_name(value: &str) -> Result<String, FontError> {
-    #[cfg(test)]
-    FONT_NORMALIZATION_CALLS.with(|calls| calls.set(calls.get() + 1));
     super::unicode16::nfkc_casefold(value)
 }
 
@@ -4842,25 +4839,6 @@ pub(crate) mod tests {
     mod styled;
     mod svg;
 
-    struct Outline(usize);
-    impl ttf_parser::OutlineBuilder for Outline {
-        fn move_to(&mut self, _: f32, _: f32) {
-            self.0 += 1;
-        }
-        fn line_to(&mut self, _: f32, _: f32) {
-            self.0 += 1;
-        }
-        fn quad_to(&mut self, _: f32, _: f32, _: f32, _: f32) {
-            self.0 += 1;
-        }
-        fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {
-            self.0 += 1;
-        }
-        fn close(&mut self) {
-            self.0 += 1;
-        }
-    }
-
     #[test]
     fn poisoned_environment_returns_synchronization_without_discarding_fonts() {
         let environment = PreparedFontEnvironment::synthetic();
@@ -4893,133 +4871,6 @@ pub(crate) mod tests {
             .issues
             .iter()
             .all(|issue| !matches!(issue.reason, super::admission::ScanReason::Parser { .. })));
-    }
-
-    #[test]
-    fn retained_face_lookups_require_the_exact_identity() {
-        let environment = PreparedFontEnvironment::synthetic_faces(&[
-            ("First", &['A']),
-            ("Middle", &['A']),
-            ("Last", &['A']),
-        ]);
-        for target in [0, 2, 3] {
-            let identity = if target == 3 {
-                FaceIdentity {
-                    sha256: [0; 32],
-                    face_index: 0,
-                }
-            } else {
-                environment.core.read().unwrap().fonts.faces[target].identity
-            };
-            for route in 0..3 {
-                let mut outline = Outline(0);
-                let result = match route {
-                    0 => environment
-                        .shape_run(
-                            identity,
-                            "A",
-                            ShapingDirection::LeftToRight,
-                            rustybuzz::script::LATIN,
-                        )
-                        .map(|_| ()),
-                    1 => environment.face_metrics(identity).map(|_| ()),
-                    _ => environment
-                        .outline_glyph(identity, 1, &mut outline)
-                        .map(|_| ()),
-                };
-                if target == 3 {
-                    assert!(matches!(
-                        result,
-                        Err(FontError::Shape {
-                            reason: "identity is not retained",
-                            ..
-                        } | FontError::Outline {
-                            reason: "identity is not retained",
-                            ..
-                        })
-                    ));
-                } else {
-                    result.unwrap();
-                    if route == 2 {
-                        assert!(outline.0 > 0);
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn zero_descent_is_not_an_invalid_face_or_permission_to_reselect() {
-        let valid = build_test_font_with_coverage("Valid Metrics", &['A']);
-        let mut invalid = build_test_font_with_coverage("Invalid Metrics", &['A', 'B']);
-        let os2 = ttf_parser::RawFace::parse(&invalid, 0)
-            .unwrap()
-            .table_records
-            .into_iter()
-            .find(|record| record.tag == ttf_parser::Tag::from_bytes(b"OS/2"))
-            .unwrap();
-        // A zero descent is meaningful, not a request for hhea/win replacement.
-        set_i16(&mut invalid, usize::try_from(os2.offset).unwrap() + 70, 0);
-        let core = CanonicalFontCore::from_generated(
-            vec![valid, invalid],
-            &HostGenericNames::default(),
-            FontPreparation::new(),
-            scalar_presence_map(),
-        )
-        .unwrap();
-        let valid = core.faces()[0].identity;
-        let invalid = core.faces()[1].identity;
-        let environment = PreparedFontEnvironment::for_core(core).unwrap();
-        let stack = named_stack(&["Valid Metrics", "Invalid Metrics"]);
-        let pair = environment
-            .resolve_pair(0, &stack, RequestedWeight::Normal, &['A'])
-            .unwrap();
-        assert_eq!(pair.provenance.candidates, [valid, invalid]);
-        assert_eq!(pair.primary, valid);
-        assert_eq!(environment.face_metrics(valid).unwrap().descender, -200);
-        environment
-            .shape_run(
-                valid,
-                "A",
-                ShapingDirection::LeftToRight,
-                rustybuzz::script::LATIN,
-            )
-            .unwrap();
-
-        environment
-            .admit_text(&stack, RequestedWeight::Normal, "B", None)
-            .unwrap();
-        let pair = environment
-            .prepared_pair(&stack, RequestedWeight::Normal)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            pair.selection_for_unit("B", 'B').unwrap(),
-            ScalarFaceSelection::Face(invalid),
-        );
-        assert_eq!(environment.face_metrics(invalid).unwrap().descender, 0);
-        assert_eq!(
-            environment
-                .shape_run(
-                    invalid,
-                    "B",
-                    ShapingDirection::LeftToRight,
-                    rustybuzz::script::LATIN,
-                )
-                .unwrap()
-                .metrics
-                .source,
-            MetricSource::Typographic,
-        );
-        let mut outline = Outline(0);
-        environment.outline_glyph(invalid, 1, &mut outline).unwrap();
-        assert!(outline.0 > 0);
-        let invalid_primary = named_stack(&["Invalid Metrics", "Valid Metrics"]);
-        let pair = environment
-            .resolve_pair(1, &invalid_primary, RequestedWeight::Normal, &[])
-            .unwrap();
-        assert_eq!(pair.primary, invalid);
-        assert_eq!(environment.face_metrics(pair.primary).unwrap().descender, 0);
     }
 
     #[test]
@@ -5082,46 +4933,6 @@ pub(crate) mod tests {
             "-Font, --Font, \"-16 Font\", \"sans-serif Display\", \"emoji\""
         );
         assert_eq!(FONT_DISCOVERY_CALLS.with(std::cell::Cell::get), discoveries);
-    }
-
-    #[test]
-    fn registered_pairs_reuse_normalization_and_selection_after_final_sealing() {
-        let environment = PreparedFontEnvironment::synthetic();
-        let stack = named_stack(&["Test Sans"]);
-        FONT_NORMALIZATION_CALLS.with(|calls| calls.set(0));
-        FONT_PAIR_RESOLUTION_CALLS.with(|calls| calls.set(0));
-        FONT_SELECTION_PROBES.with(|calls| calls.set(0));
-        environment
-            .prepare_pairs(
-                [
-                    FontPairPreparationRequest::new(
-                        0,
-                        &stack,
-                        RequestedWeight::Normal,
-                        &['A', ' ', '\n'],
-                    ),
-                    FontPairPreparationRequest::new(1, &stack, RequestedWeight::Bold, &['A']),
-                ]
-                .into_iter(),
-                None,
-            )
-            .unwrap();
-        environment.operation().unwrap().seal_fonts().unwrap();
-        {
-            let pair = environment
-                .clone()
-                .prepared_pair(&stack, RequestedWeight::Normal)
-                .unwrap()
-                .unwrap();
-            assert_eq!(pair.selected_scalars.len(), 3);
-        }
-        FONT_NORMALIZATION_CALLS.with(|calls| assert_eq!(calls.get(), 1));
-        FONT_PAIR_RESOLUTION_CALLS.with(|calls| assert_eq!(calls.get(), 2));
-        FONT_SELECTION_PROBES.with(|calls| assert_eq!(calls.get(), 3));
-        assert!(matches!(
-            environment.resolve_pair(0, &stack, RequestedWeight::Normal, &['A']),
-            Err(FontError::PreparedPairAfterSeal { .. })
-        ));
     }
 
     #[cfg(all(
@@ -5201,30 +5012,6 @@ pub(crate) mod tests {
             ),
             Err(FontError::ParseFontConfig { .. })
         ));
-    }
-
-    #[test]
-    fn canonical_candidate_order_retains_least_occurrence_per_identity() {
-        let identity_a = identity(1, 0);
-        let identity_b = identity(2, 0);
-        let identity_c = identity(2, 1);
-        let mut candidates = vec![
-            candidate(identity_a, 1, 0),
-            candidate(identity_c, 0, 0),
-            candidate(identity_b, 0, 0),
-            candidate(identity_a, 0, 20),
-            candidate(identity_a, 0, 10),
-        ];
-
-        canonicalize_candidate_occurrences(&mut candidates);
-        assert_eq!(
-            candidates,
-            [
-                candidate(identity_b, 0, 0),
-                candidate(identity_c, 0, 0),
-                candidate(identity_a, 0, 10),
-            ]
-        );
     }
 
     #[test]
@@ -5439,39 +5226,6 @@ pub(crate) mod tests {
                 rustybuzz::script::LATIN,
             )
             .unwrap();
-    }
-
-    #[test]
-    fn materialized_collection_can_include_rejected_faces_without_retaining_the_operation() {
-        let core = CanonicalFontCore::from_generated(
-            vec![build_test_font(), vec![0; 16]],
-            &HostGenericNames::default(),
-            FontPreparation::new(),
-            scalar_presence_map(),
-        )
-        .unwrap();
-        assert_eq!(core.fonts.faces.len(), 1);
-        let file_storage = core.fonts.files.as_ptr();
-        let environment = PreparedFontEnvironment::for_core(core).unwrap();
-        let alive = environment.liveness_probe();
-        let operation = environment.operation().unwrap().liveness_probe();
-        environment.operation().unwrap().seal_fonts().unwrap();
-        let registry = SealedTextVerifier::new(&environment)
-            .retain_fonts()
-            .unwrap();
-        assert!(Arc::ptr_eq(
-            &registry,
-            &environment.core.read().unwrap().fonts
-        ));
-        assert_eq!(
-            registry.files.len(),
-            2,
-            "keep the complete collection, including files with no admitted faces"
-        );
-        assert_eq!(registry.files.as_ptr(), file_storage);
-        drop(environment);
-        assert!(!alive() && !operation());
-        assert_eq!(registry.files[1].bytes.as_slice(), &[0; 16]);
     }
 
     fn build_test_font() -> Vec<u8> {

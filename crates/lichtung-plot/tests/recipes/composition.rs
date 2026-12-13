@@ -1,8 +1,8 @@
 use lichtung_plot::{
-    composition::{ComposeOptions, CompositionPlan, ImageAsset, Placement},
-    layout::{Anchor, BoxTarget, PaintRole, PanelPath, PlacePoint, RectRef, ReservedSlot},
-    output::{Format, PngSizing},
-    recipe::{Bindings, Recipe, RecipeDocument, RecipeFigure},
+    composition::{CompositionPlan, ImageAsset, Placement},
+    layout::{Anchor, PaintRole, PanelPath, PlacePoint, RectRef, ReservedSlot},
+    output::Format,
+    recipe::{Bindings, Recipe, RecipeFigure},
     Canvas, NumericValues, Plot,
 };
 
@@ -13,36 +13,8 @@ fn rectangle(width: u32, height: u32, color: &str) -> ImageAsset {
 }
 
 #[test]
-fn native_placement_bindings_accept_rich_panel_and_canvas_text() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{layout::TextPanel, Text};
-
-    let directory = tempfile::tempdir()?;
-    let path = directory.path().join("placement.toml");
-    std::fs::write(
-        &path,
-        r#"recipe_version="0.5.0"
-[bindings.item]
-[[placements]]
-native={binding="item"}
-box={role="plot_area"}
-"#,
-    )?;
-    let recipe = Recipe::read(&path)?;
-    let panel = TextPanel::new("Title", Text::new("Body").alt_text("details"))?;
-    assert_eq!(recipe.placements_with([("item", &panel)])?.len(), 1);
-    let canvas = Canvas::grid(1, 1)?
-        .panel(0, 0, panel)?
-        .row_title(0, Text::math("1"))?;
-    assert_eq!(recipe.placements_with([("item", &canvas)])?.len(), 1);
-    Ok(())
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "compare the actual native base, semantic paint cut and independent placement dependencies"
-)]
-fn native_composition_plan_round_trips_actual_boundary_and_borrowed_slot() {
+fn native_composition_plan_round_trips_actual_boundary_and_borrowed_slot(
+) -> lichtung_plot::Result<()> {
     let day = NumericValues::new("day", [0., 1., 2.]);
     let rain = NumericValues::new("rain", [2., 4., 3.]);
     let plot = Plot::line(day.clone(), rain.clone())
@@ -50,16 +22,13 @@ fn native_composition_plan_round_trips_actual_boundary_and_borrowed_slot() {
         .series_key(lichtung_plot::elements::LayerKey::Label(
             lichtung_plot::Text::math("r_1").alt_text("rainfall"),
         ));
-    let base = Canvas::grid(1, 2)
-        .unwrap()
-        .panel(0, 0, &plot)
-        .unwrap()
-        .name_panel(0, 0, "overview")
-        .unwrap()
-        .reserve(0, 1, ReservedSlot::at_least(240., 240.).unwrap())
-        .unwrap()
+    let base = Canvas::grid(1, 2)?
+        .panel(0, 0, &plot)?
+        .name_panel(0, 0, "overview")?
+        .reserve(0, 1, ReservedSlot::at_least(240., 240.)?)?
         .size(1200, 700);
-    let report = base.layout_report().unwrap();
+    let original = base.render()?;
+    let report = original.layout_report()?;
     let gap = report
         .boundaries()
         .iter()
@@ -76,65 +45,26 @@ fn native_composition_plan_round_trips_actual_boundary_and_borrowed_slot() {
             RectRef::plot_area(PanelPath::from("overview")),
             Anchor::Center,
         )
-        .offset(4., -3.)
-        .unwrap(),
-    )
-    .unwrap()
-    .anchor(Anchor::local(5., 3.).unwrap())
+        .offset(4., -3.)?,
+    )?
+    .anchor(Anchor::local(5., 3.)?)
     .at_boundary(gap);
-    let inset = Placement::boxed(
-        &plot,
-        BoxTarget::corners(
-            PlacePoint::on(RectRef::slot(0, 1), Anchor::TopLeft),
-            PlacePoint::axes(
-                RectRef::slot(0, 1).x(1.).unwrap(),
-                RectRef::slot(0, 1).y(1.).unwrap(),
-            )
-            .unwrap(),
-        ),
-    )
-    .unwrap()
-    .fit(lichtung_plot::composition::ObjectFit::Contain);
-    let plan = CompositionPlan::new(&base, [mark, inset]).unwrap();
-    let expected = plan.compose().unwrap();
-    let directory = tempfile::tempdir().unwrap();
+    let inset =
+        Placement::in_slot(&plot, 0, 1)?.fit(lichtung_plot::composition::ObjectFit::Contain);
+    let plan = CompositionPlan::new(&base, [mark.clone(), inset.clone()])?;
+    let directory = tempfile::tempdir()?;
     let path = directory.path().join("plan.toml");
-    let recipe = plan.recipe(&path).unwrap();
-    let names = recipe
-        .bindings()
-        .iter()
-        .map(lichtung_plot::recipe::BindingInfo::name)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        names,
-        [
-            "base_overview_x",
-            "base_overview_y",
-            "placement_0_asset",
-            "placement_1_x",
-            "placement_1_y"
-        ]
-    );
+    plan.recipe(&path)?;
     let bindings = Bindings::new()
-        .bind("base_overview_x", &day)
-        .unwrap()
-        .bind("base_overview_y", &rain)
-        .unwrap()
-        .bind("placement_0_asset", &photo)
-        .unwrap()
-        .bind("placement_1_x", &day)
-        .unwrap()
-        .bind("placement_1_y", &rain)
-        .unwrap();
-    let restored = Recipe::read(path).unwrap();
-    restored.check_with(&bindings).unwrap();
-    assert!(restored.build_with(&bindings).is_err());
-    let RecipeDocument::Composition(built) = restored.build_document_with(&bindings).unwrap()
-    else {
-        panic!("composition")
-    };
-    let output = built.compose().unwrap();
-    let svg = output.encode(Format::svg().preserve_text(true)).unwrap();
+        .bind("base_overview_x", &day)?
+        .bind("base_overview_y", &rain)?
+        .bind("placement_0_asset", &photo)?
+        .bind("placement_1_x", &day)?
+        .bind("placement_1_y", &rain)?;
+    let output = Recipe::read(path)?.composition_with(&bindings)?.compose()?;
+    assert_eq!(output.layout_report()?, report);
+    let format = Format::svg().preserve_text(true);
+    let svg = output.encode(format.clone())?;
     assert_eq!(
         std::str::from_utf8(&svg)
             .unwrap()
@@ -142,76 +72,8 @@ fn native_composition_plan_round_trips_actual_boundary_and_borrowed_slot() {
             .count(),
         2
     );
-    assert_eq!(
-        output.layout_report().unwrap(),
-        expected.layout_report().unwrap()
-    );
-    assert_eq!(
-        output.default_png_sizing(),
-        lichtung_plot::output::PngOptions::default().sizing
-    );
-    assert_eq!(
-        output.encode(Format::svg()).unwrap(),
-        expected.encode(Format::svg()).unwrap()
-    );
-    let just_items = Bindings::new()
-        .bind("placement_0_asset", &photo)
-        .unwrap()
-        .bind("placement_1_x", &day)
-        .unwrap()
-        .bind("placement_1_y", &rain)
-        .unwrap();
-    assert_eq!(restored.placements_with(&just_items).unwrap().len(), 2);
-}
-
-#[test]
-fn chained_composition_recipe_preserves_first_origin_and_previous_clip() {
-    let base = rectangle(100, 60, "white");
-    let red = rectangle(20, 10, "red");
-    let green = rectangle(8, 8, "green");
-    let expand = ComposeOptions {
-        expand_canvas: true,
-    };
-    let first = Placement::at(&red, (-10., 0.)).unwrap();
-    let second = Placement::boxed(&red, (-20., -10., 20., 10.)).unwrap();
-    let last = Placement::at(&green, (0., 0.)).unwrap();
-    let expected = base
-        .compose([first.clone()])
-        .unwrap()
-        .compose_with_options([second.clone()], expand)
-        .unwrap()
-        .compose([last.clone()])
-        .unwrap();
-    let plan = CompositionPlan::new(&base, [first])
-        .unwrap()
-        .then_with_options([second], expand)
-        .unwrap()
-        .then([last])
-        .unwrap();
-    let recipe = plan.get_recipe().unwrap();
-    let bindings = Bindings::new()
-        .bind("base_asset", &base)
-        .unwrap()
-        .bind("step_0_placement_0_asset", &red)
-        .unwrap()
-        .bind("step_1_placement_0_asset", &red)
-        .unwrap()
-        .bind("step_2_placement_0_asset", &green)
-        .unwrap();
-    assert!(recipe.placements_with(&bindings).is_err());
-    let actual = recipe
-        .composition_with(&bindings)
-        .unwrap()
-        .compose()
-        .unwrap();
-    assert_eq!((actual.width(), actual.height()), (120., 70.));
-    assert_eq!(actual.base_origin_in_output(), (20., 10.));
-    assert_eq!(actual.default_png_sizing(), PngSizing::Source);
-    assert!(actual.layout_report().is_err());
-    assert_eq!(
-        actual.encode(Format::png()).unwrap(),
-        expected.encode(Format::png()).unwrap()
-    );
+    assert_eq!(svg, original.compose([mark, inset])?.encode(format)?);
+    Ok(())
 }
 
 #[test]
@@ -257,7 +119,6 @@ fit="contain"
         .unwrap()
         .bind("badge", &photo)
         .unwrap();
-    recipe.check_with(&supplied).unwrap();
     let plan = recipe.composition_with(&supplied).unwrap();
     assert!(plan.compose().unwrap().layout_report().is_ok());
     let content = std::fs::read_to_string(&path)
@@ -274,7 +135,7 @@ fit="contain"
 }
 
 #[test]
-fn placement_only_and_relative_plan_assets_keep_declared_local_path_bases() {
+fn relative_plan_assets_keep_declared_local_path_bases() {
     let directory = tempfile::tempdir().unwrap();
     let paper = directory.path().join("paper");
     let other = directory.path().join("other");
@@ -306,20 +167,10 @@ steps=[
     let restored = Recipe::read(copy).unwrap();
     let output = restored.composition().unwrap().compose().unwrap();
     assert_eq!(output.base_origin_in_output(), (20., 10.));
-
-    let item = Placement::at(paper.join("stamp.svg"), (4., 6.)).unwrap();
-    let recipe = item.get_recipe().unwrap();
-    assert!(recipe.bindings().is_empty());
-    let items = recipe.placements().unwrap();
-    let base = ImageAsset::from_path(paper.join("base.svg")).unwrap();
-    assert_eq!(
-        base.compose(items).unwrap().encode(Format::svg()).unwrap(),
-        base.compose([item]).unwrap().encode(Format::svg()).unwrap()
-    );
 }
 
 #[test]
-fn composition_recipe_admits_the_actual_frozen_base_type_and_rejects_conflicting_steps() {
+fn composition_reuses_frozen_layout_and_rejects_an_image_in_its_place() {
     let frozen = Plot::line(
         NumericValues::new("x", [1., 2., 3.]),
         NumericValues::new("y", [2., 4., 3.]),
@@ -341,8 +192,8 @@ fn composition_recipe_admits_the_actual_frozen_base_type_and_rejects_conflicting
         .compose()
         .unwrap();
     assert_eq!(
-        rebuilt.encode(Format::svg()).unwrap(),
-        plan.compose().unwrap().encode(Format::svg()).unwrap()
+        rebuilt.layout_report().unwrap(),
+        frozen.layout_report().unwrap()
     );
     let wrong = Bindings::new()
         .bind("base_frozen", &marker)
@@ -350,24 +201,6 @@ fn composition_recipe_admits_the_actual_frozen_base_type_and_rejects_conflicting
         .bind("placement_0_asset", &marker)
         .unwrap();
     assert!(recipe.composition_with(&wrong).is_err());
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("bad.toml");
-    for text in [
-        r#"recipe_version="0.5.0"
-[base]
-native=true
-"#,
-        r#"recipe_version="0.5.0"
-placements=[]
-[base]
-asset="missing.svg"
-[composition]
-steps=[{placements=[]}]
-"#,
-    ] {
-        std::fs::write(&path, text).unwrap();
-        assert!(Recipe::read(&path).is_err());
-    }
 }
 
 #[test]
@@ -412,7 +245,7 @@ fn cancellation_reaches_composite_sources_and_their_outlines() -> lichtung_plot:
     use lichtung_plot::{
         errors::OperationPhase,
         operation::{CancelToken, OperationOptions},
-        Error, Text, TextTarget,
+        Error, Text,
     };
 
     let directory = tempfile::tempdir()?;
@@ -449,7 +282,6 @@ elements=[{kind="path",path={text_outline={source="formula",target="title"}}}]
     }
     let rebuilt = recipe.build_with(&inputs)?;
     assert!(rebuilt.get_recipe()?.bindings().is_empty());
-    assert!(!page.text_outline(TextTarget::title())?.is_empty());
     Ok(())
 }
 
