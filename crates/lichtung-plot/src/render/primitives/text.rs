@@ -379,6 +379,14 @@ impl CanonicalTextLine {
 }
 
 impl super::CanonicalTextPayload {
+    // A straight strip belongs only to the pen on this part. Like curved
+    // unit masks it is frozen relative to the common command pivot.
+    pub(crate) fn travel_clip(&self, line: usize) -> Option<BezPath> {
+        let mask = self.text.paths.get(line)?.clip.as_ref()?;
+        let pivot = self.center.value();
+        Some(mask.at(kurbo::Vec2::new(pivot.x, pivot.y)))
+    }
+
     pub(crate) fn unit_clip(&self, unit: Option<Unit>) -> Option<BezPath> {
         let (line, index) = unit?;
         let mask = self.text.paths[line].unit_clips.get(index)?.as_ref()?;

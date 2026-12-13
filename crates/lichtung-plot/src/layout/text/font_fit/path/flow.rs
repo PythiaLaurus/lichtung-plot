@@ -9,7 +9,7 @@ use super::{
 };
 use crate::layout::text::{
     prepare_line, proposal_prefixes, resolve_line_height, retain_line, BuiltLine, FontScale,
-    ResolvedTextPlan, TextLineHeight, TextPlanError, TextPlanInput,
+    LineAssignment, ResolvedTextPlan, TextLineHeight, TextPlanError, TextPlanInput,
 };
 use crate::text::{TextElision, TextFailure, TextFitGrouping, TextFitPriority};
 use crate::{Error, Result};
@@ -66,15 +66,15 @@ impl Flow {
     ) -> Result<Self> {
         let layout = appearance.layout.unwrap_or(&TextLayout::EMPTY);
         let fit = layout.get_fit().unwrap_or_else(TextFit::fixed);
-        let overflow = layout.get_overflow();
-        if overflow
-            .is_some_and(|o| !matches!(o.get_failure(), TextFailure::Error | TextFailure::Hide))
-        {
+        let failure = layout
+            .get_overflow()
+            .map_or(TextFailure::Error, crate::text::TextOverflow::get_failure);
+        let uniform = fit.get_grouping() == TextFitGrouping::Uniform;
+        if failure == TextFailure::Visible || (uniform && failure == TextFailure::Clip) {
             return Err(Error::Data(
-                "pathtext continue_parts requires Error or Hide overflow".into(),
+                "pathtext continue_parts requires Error, Hide or independent Clip overflow".into(),
             ));
         }
-        let uniform = fit.get_grouping() == TextFitGrouping::Uniform;
         let preferred = appearance.theme.get_font_size();
         let (minimum, maximum) = fit.bounds(preferred)?;
         let target = preferred.clamp(minimum, maximum);
@@ -109,7 +109,7 @@ impl Flow {
             minimum,
             maximum,
             line_height: appearance.theme.get_line_height(),
-            hide: overflow.is_some_and(|o| o.get_failure() == TextFailure::Hide),
+            hide: failure == TextFailure::Hide,
             role: uniform.then(|| appearance.theme.try_copy()).transpose()?,
             parts: Assignments {
                 first,
@@ -123,6 +123,10 @@ impl Flow {
         if let Some(miss) = flow.parts.extend(&flow.basis, &mut preferred, &mut more)? {
             if limit > 0 {
                 flow.fit(&paragraph, layout, &mut more)?;
+                if flow.selected.is_none() && failure == TextFailure::Clip {
+                    let trial = flow.parts.clip(&flow.basis, minimum, &mut more)?;
+                    flow.selected = Some(Selected::Complete(trial));
+                }
             }
             if flow.selected.is_none() && !flow.hide {
                 return Err(miss);
@@ -273,6 +277,54 @@ impl Assignments {
         Ok(Some(trial))
     }
 
+    // Start again from the admitted original, never a failed view. Only
+    // probe the next assignment if the current line really has a suffix.
+    fn clip(
+        &mut self,
+        plan: &ResolvedTextPlan,
+        floor: f64,
+        more: &mut impl FnMut() -> Result<Option<f64>>,
+    ) -> Result<Trial> {
+        let mut trial = if floor.to_bits() == plan.style.font_size.to_bits() {
+            Trial::default()
+        } else {
+            let trace = Arc::new(Stability::new(floor, floor));
+            let (trial, done) = Trial::begin(plan, &trace, self.capacities[0])?;
+            if done {
+                return Ok(trial);
+            }
+            trial
+        };
+        loop {
+            crate::operation::check()?;
+            let index = trial.lines.len();
+            let capacity = self.capacities[index];
+            let last_known = index + 1 == self.capacities.len();
+            let assignment = if last_known && self.exhausted {
+                LineAssignment::Remainder
+            } else {
+                LineAssignment::Clip(capacity)
+            };
+            let (next, line) = trial.pick(plan, assignment)?;
+            let Some(start) = next else {
+                retain_line(&mut trial.lines, line)?;
+                break;
+            };
+            if last_known {
+                let Some(available) = more()? else {
+                    self.exhausted = true;
+                    let (_, tail) = trial.pick(plan, LineAssignment::Remainder)?;
+                    retain_line(&mut trial.lines, tail)?;
+                    break;
+                };
+                self.record(available)?;
+            }
+            retain_line(&mut trial.lines, line)?;
+            trial.start = start;
+        }
+        Ok(trial)
+    }
+
     // Both the initial trial and any unfinished replay pull geometry here.
     // Preserve the spatial diagnostic separately from fatal guide errors.
     // Even under a zero cap the starting assignment must exist.
@@ -348,11 +400,7 @@ impl Trial {
             .with_request(plan.request.as_ref()))
     }
 
-    fn replay(
-        plan: &ResolvedTextPlan,
-        trace: &Arc<Stability>,
-        parts: &Assignments,
-    ) -> Result<Option<(Self, bool)>> {
+    fn begin(plan: &ResolvedTextPlan, trace: &Arc<Stability>, first: i64) -> Result<(Self, bool)> {
         let analysis = plan.1.as_ref().expect("retained paragraph analysis");
         let paragraph = &analysis.paragraphs[0];
         let original = &plan.lines[0];
@@ -394,13 +442,12 @@ impl Trial {
             advance: whole.logical_advance_quanta,
         };
         let mut trial = Self::default();
-        let first = parts.capacities[0];
         if resized.measure(whole, first)? <= first {
             if let Some(line) = rebuilt {
                 retain_line(&mut trial.lines, line)?;
                 trial.resized = Some(resized);
             }
-            return Ok(Some((trial, true)));
+            return Ok((trial, true));
         }
         let wrapping = paragraph.wrapping(&plan.source, original, plan.style.font_size)?;
         resized.prefixes = proposal_prefixes(
@@ -412,6 +459,18 @@ impl Trial {
             },
         )?;
         trial.resized = Some(resized);
+        Ok((trial, false))
+    }
+
+    fn replay(
+        plan: &ResolvedTextPlan,
+        trace: &Arc<Stability>,
+        parts: &Assignments,
+    ) -> Result<Option<(Self, bool)>> {
+        let (mut trial, done) = Self::begin(plan, trace, parts.capacities[0])?;
+        if done {
+            return Ok(Some((trial, true)));
+        }
         for &capacity in &parts.capacities {
             crate::operation::check()?;
             match trial.select(plan, capacity) {
@@ -429,24 +488,32 @@ impl Trial {
         plan: &ResolvedTextPlan,
         capacity: i64,
     ) -> std::result::Result<bool, TextPlanError> {
-        let analysis = plan.1.as_ref().expect("retained paragraph analysis");
-        let resized = self.resized.as_ref();
-        let (next, line) = analysis.paragraphs[0].select(
-            analysis,
-            self.start,
-            capacity,
-            resized.map_or(plan.lines[0].logical_advance_quanta, |r| r.advance),
-            resized.map(|r| (r.scale(), r.prefixes.as_slice())),
-            |l| match resized {
-                Some(r) => r.measure(&l.plan, capacity),
-                None => Ok(l.plan.logical_advance_quanta),
-            },
-        )?;
+        let (next, line) = self.pick(plan, LineAssignment::Fit(capacity))?;
         retain_line(&mut self.lines, line)?;
         if let Some(start) = next {
             self.start = start;
         }
         Ok(next.is_none())
+    }
+
+    fn pick(
+        &self,
+        plan: &ResolvedTextPlan,
+        assignment: LineAssignment,
+    ) -> std::result::Result<(Option<usize>, BuiltLine), TextPlanError> {
+        let analysis = plan.1.as_ref().expect("retained paragraph analysis");
+        let resized = self.resized.as_ref();
+        analysis.paragraphs[0].select(
+            analysis,
+            self.start,
+            assignment,
+            resized.map_or(plan.lines[0].logical_advance_quanta, |r| r.advance),
+            resized.map(|r| (r.scale(), r.prefixes.as_slice())),
+            |l| match (resized, assignment) {
+                (Some(r), LineAssignment::Fit(capacity)) => r.measure(&l.plan, capacity),
+                _ => Ok(l.plan.logical_advance_quanta),
+            },
+        )
     }
 }
 

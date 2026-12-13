@@ -939,7 +939,6 @@ impl<G> Continuation<G> {
                 index,
                 ordinal,
                 units,
-                clip: false,
             };
             paths.push(place(&mut self.geometry, line, window, &mut command).map_err(context)?);
         }
@@ -957,14 +956,12 @@ fn place_on(
     part: &baseline::Part,
     figure_height: f64,
 ) -> Result<PlacedText> {
-    let clip = !selected.fits();
     let path_fit::Line { plan, units, .. } = selected;
     let line = LinePlacement {
         plan: &plan,
         index: 0,
         ordinal: guide.part,
         units,
-        clip,
     };
     let mut command = None;
     let path = line.freeze(window, guide, part, figure_height, &mut command)?;
@@ -979,7 +976,6 @@ struct LinePlacement<'a> {
     index: usize,
     ordinal: usize,
     units: PathUnits,
-    clip: bool,
 }
 
 impl LinePlacement<'_> {
@@ -1001,10 +997,12 @@ impl LinePlacement<'_> {
             index,
             ordinal,
             units,
-            clip,
         } = self;
         let line = &plan.lines[index];
         let advance = line.logical_advance_quanta as f64 / 1024.;
+        // Only an overlong pen needs ports. A fitting neighbour keeps
+        // all its ink, including overhang outside the available advance.
+        let clip = advance > window.available;
         let station = window.locate(guide, part, advance, clip)?;
         let reading = if station.flipped {
             -station.pen_tangent
@@ -1076,7 +1074,7 @@ impl LinePlacement<'_> {
             }
         }
         if clip {
-            station.clip_units(&mut path, plan, guide.reverse, origin)?;
+            station.clip_units(&mut path, line, plan.style.paint, guide.reverse, origin)?;
         }
         path.decorations = station.decorations(line, guide.reverse, rigid, origin)?;
         Ok(path)

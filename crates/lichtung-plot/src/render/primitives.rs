@@ -21,12 +21,6 @@ mod text;
 pub(crate) use text::{CanonicalImage, CanonicalRule, CanonicalTextLine, RuleGeometry, Unit};
 
 #[derive(Debug, PartialEq)]
-pub(crate) enum TextClip {
-    Region(CanonicalBox),
-    Travel(kurbo::BezPath),
-}
-
-#[derive(Debug, PartialEq)]
 pub(crate) struct CanonicalTextPayload {
     pub(crate) text: crate::layout::text::FrozenText,
     pub(crate) reading: Option<crate::text::value::Reading>,
@@ -34,7 +28,7 @@ pub(crate) struct CanonicalTextPayload {
     pub(crate) rotation: coordinates::CanonicalAngle,
     pub(crate) rotation_sin_cos: (f64, f64),
     pub(crate) lines: Vec<CanonicalTextLine>,
-    pub(crate) clip: Option<TextClip>,
+    pub(crate) clip: Option<CanonicalBox>,
     pub(crate) suppressed: bool,
 }
 
@@ -150,15 +144,6 @@ impl CanonicalPlannedText {
             })
             .transpose()?;
         let center = canonical.position.inverted(height)?;
-        let clip = if let Some(travel) = plan.paths.first().and_then(|p| p.clip.as_ref()) {
-            debug_assert!(clip.is_none(), "path placement owns the local clip");
-            let pivot = center.value();
-            Some(TextClip::Travel(
-                travel.at(kurbo::Vec2::new(pivot.x, pivot.y)),
-            ))
-        } else {
-            clip.map(TextClip::Region)
-        };
         Ok(Self(
             Arc::new(CanonicalTextPayload {
                 reading: if let Some(original) =

@@ -727,3 +727,87 @@ fn start_ellipsis_can_unlock_the_next_part_before_shrinking() -> Result<()> {
     assert!(!ink(width(suffix)? + 1.)? && ink(width(suffix)? + 3.)?);
     Ok(())
 }
+
+#[test]
+fn terminal_clip_keeps_the_first_span_and_the_last_suffix_in_separate_windows() -> Result<()> {
+    use lichtung_plot::text::{TextElision, TextEllipsis, TextFailure, TextLayout, TextOverflow};
+    let text = |s: &str| -> Result<Text> {
+        let run = TextRunStyle::default()
+            .font_size(20.)?
+            .underline(true)
+            .offset(6., 0.)?;
+        Ok(Text::runs(vec![TextRun::from(s).style(run)]))
+    };
+    // The middle pen fits exactly. Its displaced underline must overhang.
+    let middle = text("WW ")?.measure()?.lines()[0].advance();
+    let parts = [
+        (20., 40., 16., "WWWW "),
+        (90., 80., middle, "WW "),
+        (40., 120., 36., "W WWWW"),
+    ];
+    let base = Plot::drawing().size(220, 150);
+    let mut guide = Path2D::new();
+    let mut manual = base.clone();
+    for (x, y, width, word) in parts {
+        guide = guide.move_to(x, y)?.line_to(x + width, y)?;
+        let part = Path2D::from_points([(x, y), (x + width, y)], false)?;
+        let label = text(word)?.layout(TextLayout::default().overflow(TextOverflow::clip()));
+        manual = manual.add(Element::pathtext(part, label).transform(Transform2D::figure_px()))?;
+    }
+    let expected = manual.render_for_picking()?;
+    for capped in [false, true] {
+        let (path, overflow) = if capped {
+            // A reached fourth part would be invalid. The cap ends the route.
+            let policy = TextEllipsis::new(TextElision::End)
+                .marker("WWWWWW")
+                .max_lines(Some(3));
+            (
+                guide.clone().move_to(0., 140.)?.line_to(0., 140.)?,
+                TextOverflow::ellipsis(policy, TextFailure::Clip),
+            )
+        } else {
+            (guide.clone(), TextOverflow::clip())
+        };
+        let label = text("WWWW WW W WWWW")?.layout(TextLayout::default().overflow(overflow));
+        let item = Element::pathtext(path, label)
+            .transform(Transform2D::figure_px())
+            .continue_parts(true);
+        let plot = base.clone().add_named(item, "label")?;
+        let reference = plot.element_ref("label")?;
+        let frame = plot.render_for_picking()?;
+        let out = frame.output();
+        let m = out.text_metrics(&reference)?;
+        assert_eq!(m.line_count(), 3);
+        for (line, (x, y, width, word)) in m.lines().iter().zip(parts) {
+            let advance = text(word)?.measure()?.lines()[0].advance();
+            assert_eq!(line.page_baseline(), Some([(x, y), (x + advance, y)]));
+            assert_eq!(line.path().unwrap().interval(), (0., width));
+            for dx in 0..100 {
+                let p = (x + f64::from(dx) + 0.5, y - 8.);
+                assert_eq!(
+                    frame.hit_test(p)?.is_empty(),
+                    expected.hit_test(p)?.is_empty(),
+                    "{p:?}"
+                );
+            }
+        }
+        let piece = out.drawn_element(&reference)?;
+        assert_eq!(piece.ink_bounds(), m.visible_bounds());
+        let replay = base.clone().add(piece)?.render()?;
+        for native in [true, false] {
+            let svg = replay.encode(Format::svg().preserve_text(native))?;
+            let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+            assert_eq!(
+                doc.descendants()
+                    .filter(|n| n.attribute("aria-label") == Some("WWWW WW W WWWW"))
+                    .count(),
+                1
+            );
+        }
+        assert_eq!(
+            replay.encode(Format::png())?,
+            expected.output().encode(Format::png())?
+        );
+    }
+    Ok(())
+}

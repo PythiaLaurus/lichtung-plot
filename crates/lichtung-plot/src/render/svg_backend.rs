@@ -374,16 +374,11 @@ impl SvgBackend {
 
 impl<S: SvgSink> SvgSerializer<S> {
     fn draw_multiline_planned_text(&mut self, text: &CanonicalPlannedText) -> Result<(), Error> {
-        use crate::render::primitives::TextClip;
         if text.0.suppressed {
             return Ok(());
         }
-        match &text.0.clip {
-            Some(TextClip::Travel(path)) => {
-                self.begin_path_clip(&path.to_svg(), crate::style::FillRule::NonZero)?;
-            }
-            Some(TextClip::Region(clip)) => self.begin_canonical_clip(*clip)?,
-            None => {}
+        if let Some(clip) = text.0.clip {
+            self.begin_canonical_clip(clip)?;
         }
         let result = if let Some(reading) = &text.0.reading {
             self.draw_prose(text, reading)

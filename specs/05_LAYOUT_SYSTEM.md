@@ -971,8 +971,8 @@ and stops when its text ends. Members can have different
 sizes, line counts and stroke reservations. Spare travel in another
 group cannot complete an exhausted route.
 
-Continuation requires one paragraph with Error or Hide overflow. Complete
-text and explicit ellipsis support Independent and Uniform fitting,
+Continuation requires one paragraph with Error, Hide or Independent Clip
+overflow. Complete text and explicit ellipsis support Independent and Uniform fitting,
 including on repeated labels. Reject mandatory breaks,
 other terminal actions and separate block wrapping instructions. Use the
 shared paragraph analysis and legal grapheme-aligned break opportunities.
@@ -1011,7 +1011,7 @@ own placements and gaps. An empty marker may retain a nonempty view, but
 empty or bidi-control-only views cannot place a line.
 
 If no permitted size and display can place the first legal span on each
-reached part and finish the paragraph, fail or Hide the entire member.
+reached part and finish the paragraph, apply the member's terminal action.
 This includes running out of parts after a real start. A missing starting
 part, an undefined tangent or any other guide error remains fatal.
 
@@ -1100,6 +1100,16 @@ pen** at the permitted floor (the fixed size without fitting). A local
 Clip participates in Uniform but does not count as a fitting trial.
 Use the common floor for a joint miss. A zero line cap still admits no
 placement. A successful complete or marked pen has no overflow clip.
+
+For Independent continuation, only after complete and requested abbreviated
+trials fail, restart the original paragraph at byte zero at the permitted
+floor. Apply both line caps. Select the usual legal breaks on successive
+parts; if even the first legal span fails, keep that span and continue
+from its end. The final part (route exhaustion or line limit) takes the
+entire remaining suffix as one pen. Request another part only when text
+remains and the cap allows it. An invalid next part is not exhaustion.
+Clip only lines whose full advance exceeds their own capacity. Fitting
+lines retain their overhang. A zero cap still admits no placement.
 
 On an open part terminal Clip uses the travel window `[0,L]`. On a closed
 part open exactly one turn at the alignment cut: the **unwrapped** window
