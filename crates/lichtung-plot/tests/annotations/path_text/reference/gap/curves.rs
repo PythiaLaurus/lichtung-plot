@@ -107,47 +107,52 @@ fn only_the_first_visit_to_a_cubic_crossing_is_cut() -> Result<()> {
     let kurbo::PathSeg::Cubic(cubic) = path.to_kurbo().segments().next().unwrap() else {
         unreachable!()
     };
-    let plot = Plot::drawing().size(240, 200).add_named(
-        Element::path(path)
-            .transform(Transform2D::figure_px())
-            .stroke(Stroke::new(Color::rgb(0, 0, 0), 4.)?),
-        "loop",
-    )?;
-    let road = plot.element_ref("loop")?;
-    let leaf = plot.element_ref(ElementQuery::children(&road))?;
-    let first = cubic.subsegment(0. ..0.25).arclen(1e-9);
-    let plot = plot.add(
-        Element::pathtext(&road, "   ")
-            .align(PathAlign::Center)
-            .at(first)?
-            .gap(12.)?,
-    )?;
-    let frame = plot.render_for_picking()?;
-    let ink = stroke(frame.output())?;
-    let png = frame
-        .output()
-        .encode(Format::png().sizing(PngSizing::Width(240)))?;
-    let pixels = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
-    // t=.28 and .72 pass x=93.232 at y=102.978 and 97.022.
-    assert_eq!(pixels.pixel(93, 103), pixels.pixel(5, 5));
-    assert_ne!(pixels.pixel(93, 97), pixels.pixel(5, 5));
-    for (t, hit) in [
-        (0.22, false),
-        (0.28, false),
-        (0.72, true),
-        (0.75, true),
-        (0.78, true),
-    ] {
-        let p = cubic.eval(t);
-        assert_eq!(distance(&ink, p) < 1e-4, hit, "{t}");
-        assert_eq!(
-            frame
-                .hit_test(p.into())?
-                .iter()
-                .any(|h| h.element().and_then(|e| e.reference()) == Some(&leaf)),
-            hit,
-            "{t}"
-        );
+    // Both visits fall inside on windows [105,145] and [175,215].
+    for pattern in [LinePattern::Solid, LinePattern::dashes([40., 30.], 35.)?] {
+        let dashed = pattern != LinePattern::Solid;
+        let plot = Plot::drawing().size(240, 200).add_named(
+            Element::path(path.clone())
+                .transform(Transform2D::figure_px())
+                .stroke(Stroke::new(Color::rgb(0, 0, 0), 4.)?.pattern(pattern)),
+            "loop",
+        )?;
+        let road = plot.element_ref("loop")?;
+        let leaf = plot.element_ref(ElementQuery::children(&road))?;
+        let first = cubic.subsegment(0. ..0.25).arclen(1e-9);
+        let plot = plot.add(
+            Element::pathtext(&road, "   ")
+                .align(PathAlign::Center)
+                .at(first)?
+                .gap(12.)?,
+        )?;
+        let frame = plot.render_for_picking()?;
+        let ink = stroke(frame.output())?;
+        let png = frame
+            .output()
+            .encode(Format::png().sizing(PngSizing::Width(240)))?;
+        let pixels = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
+        // t=.28 and .72 pass x=93.232 at y=102.978 and 97.022.
+        assert_eq!(pixels.pixel(93, 103), pixels.pixel(5, 5));
+        assert_ne!(pixels.pixel(93, 97), pixels.pixel(5, 5));
+        for (t, hit) in [
+            (0.22, false),
+            (0.28, false),
+            (0.72, true),
+            (0.75, true),
+            (0.78, true),
+        ] {
+            let p = cubic.eval(t);
+            // For dashes even the hidden visit stays in the paint path.
+            assert_eq!(distance(&ink, p) < 1e-4, dashed || hit, "{t}");
+            assert_eq!(
+                frame
+                    .hit_test(p.into())?
+                    .iter()
+                    .any(|h| h.element().and_then(|e| e.reference()) == Some(&leaf)),
+                hit,
+                "{t}"
+            );
+        }
     }
     Ok(())
 }
@@ -210,7 +215,7 @@ fn directed_arcs_use_unwrapped_circle_and_ellipse_travel_with_their_connector() 
 }
 
 #[test]
-fn dash_phase_restriction_is_local_to_the_cut_contour() -> Result<()> {
+fn dash_reservations_are_local_to_the_cut_contour() -> Result<()> {
     let path = Path2D::new()
         .move_to(20., 90.)?
         .quad_to(80., 20., 140., 90.)?
@@ -224,24 +229,19 @@ fn dash_phase_restriction_is_local_to_the_cut_contour() -> Result<()> {
             ),
         "road",
     )?;
-    let label = Element::pathtext(plot.element_ref("road")?, "I")
+    let label = Element::pathtext(plot.element_ref("road")?, " ")
         .align(PathAlign::Center)
         .gap(10.)?;
-    let err = plot
-        .clone()
-        .add(label.clone())?
-        .render()
-        .unwrap_err()
-        .to_string();
-    assert!(
-        err.contains("gap") && err.contains("dash phase") && err.contains("contour 0"),
-        "{err}"
-    );
+    let quad = plot.clone().add(label.clone())?.render_for_picking()?;
+    assert!(!quad.hit_test((144., 120.))?.is_empty());
+    let on_quad = (74., 55.35); // t = 0.45, within the [57,67] dash.
+    assert!(quad.hit_test(on_quad)?.is_empty());
     let frame = plot.add(label.part(1))?.render_for_picking()?;
     assert!(matches!(
         stroke(frame.output())?.elements()[1],
         PathEl::QuadTo(..)
     ));
+    assert!(!frame.hit_test(on_quad)?.is_empty());
     assert!(frame.hit_test((144., 120.))?.is_empty());
     assert!(!frame.hit_test((180., 120.))?.is_empty());
     Ok(())

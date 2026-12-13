@@ -152,8 +152,11 @@ impl PathText {
     ///
     /// Requires an open, affinely projected [`Element::path`] with a
     /// butt-capped solid-color stroke. Supports lines, quadratic and cubic
-    /// Béziers, and directed arcs. Opaque dashes require a polyline contour.
-    /// Offsets, visible-only selection and path effects are unsupported.
+    /// Béziers, and directed arcs. Opaque dashes on curves use the original
+    /// contour and CSS dash stations. Devices may locate those stations
+    /// differently along a curve. Rendering fails if the dash plan exceeds
+    /// native capacity or cannot preserve the original phase.
+    /// Normal offsets, visible-only selection and path effects are unsupported.
     pub fn gap(mut self, padding: f64) -> Result<Self> {
         if !padding.is_finite() || padding < 0. {
             return Err(Error::Data(

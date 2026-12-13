@@ -757,15 +757,39 @@ Apply [path-label gaps](05_LAYOUT_SYSTEM.md#path-label-stroke-gaps) to the
 carrier stroke before capturing draw operations. Keep its fill on the
 original path and arrows at the original tips, under the original clips
 and compositing scopes. Preserve joins within retained spans and reuse
-the original paint commands on uncut contours. Retain Bézier subcurves
-and emit restricted directed arcs as tolerance-controlled cubics.
+the original paint commands on uncut contours. For solid strokes retain
+Bézier subcurves and emit restricted directed arcs as tolerance-controlled
+cubics.
 
 For a dashed polyline span starting at original contour station `s`, use
 the original CSS dash offset plus `s` modulo the resolved cycle. Each
-original contour starts at the original phase. Reject cutting a dashed
-contour containing curves:
-device-dependent chord lengths can change the phase after subdivision
-even when the removed length is an exact number of periods.
+original contour starts at the original phase.
+
+For a cut dashed contour containing curves, keep the original paint
+path, including its `MoveTo`, Béziers, arc expansion and connectors. Use
+one dash sequence on that contour alone. Intersect the original on
+windows (including the initial offset) with the complement of the union
+of measured CSS gaps. Extend the sequence past the control polygon and
+the measured part so it cannot repeat within the traversal. A terminal
+gap stays off through the end; omit a wholly reserved stroke.
+
+Stations are CSS distances, not promises that a device will invert
+distance to the same curve parameter as the text engine. Raster output
+measures flattened chords at the requested scale. Even removing an exact
+number of periods geometrically can shift every subsequent dash. Preserve
+the device's original additions at uncut boundaries, including when a
+gap ends within a dash. A blank may be divided by zero-width butt runs
+without changing its CSS length. Require the original raster station
+exactly after a split; fail explicitly if the native arithmetic cannot
+preserve phase or make progress. Never remeasure a label per device.
+
+Before expanding a curved dash plan, check the native dash capacity
+(`BudgetResource::RasterDashes`, currently 1,000,000 estimated pairs per
+stroke). Use `ceil(length × pairs / period)` with the measured CSS length
+and resolved cycle, and check the emitted cycle in raster precision.
+Keep generation cancellable. This is a local stroke limit, not a sum
+across labels, contours or panels.
+
 The resulting fragments belong to the carrier in
 SVG, raster output, picking and frozen extraction. No background patch or
 new pick owner represents a gap. For frozen extents intersect retained

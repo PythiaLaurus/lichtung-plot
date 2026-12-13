@@ -213,8 +213,10 @@ primary scientific layer while enabling direct authored layers and editing.
   command. Build the station index lazily per selected contour using the
   same continuous parts as ordinary path labels. Keep source arc commands
   alongside the original paint ranges: one arc can expand to many cubics.
-  Share station inversion with placement and decoration tracing. Do not
-  re-run projection callbacks, shaping or placement for capture or replay.
+  Share station inversion with placement and decoration tracing. Freeze
+  curved dash reservations in the carrier's canonical stroke operand on
+  the original paint contour. Do not re-run projection callbacks, shaping
+  or placement for capture or replay.
 - Independent segments, directed arcs and curves keep the original row selector
   on the live leaf. Use its actual kind and birth, never just the public
   role: arcs, curves and explicit paths all have role `Path`. Resolve IDs with

@@ -1,5 +1,7 @@
 //! Per-panel stroke reservations. Measure the requested labels before
 //! paint order is visited; replay the same placements in their own scopes.
+mod dash;
+
 use super::super::{
     frame_with_secondary_temporal, label_ops, project_affine, CanonicalSvgPaint,
     CanonicalSvgStroke, Element, ElementKind, PanelLines, PreparedShape,
@@ -179,6 +181,13 @@ pub(in super::super) fn prepare<'a>(
     for route in panel.routes.values_mut() {
         for travel in &mut route.parts {
             travel.holes.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            travel.holes.dedup_by(|next, prev| {
+                let overlap = next.0 <= prev.1;
+                if overlap {
+                    prev.1 = prev.1.max(next.1);
+                }
+                overlap
+            });
         }
     }
     Ok(panel)
@@ -244,41 +253,20 @@ impl<'a> Route<'a> {
         stroke: Option<&CanonicalSvgStroke>,
         shapes: &mut Vec<PreparedShape>,
     ) -> Result<()> {
-        if !el.path_effects.is_empty() {
-            return Err(Error::Render(
-                "pathtext gap does not support carrier path effects".into(),
-            ));
-        }
-        let stroke =
-            stroke.ok_or_else(|| Error::Render("pathtext gap requires a carrier stroke".into()))?;
-        if stroke.cap != LineCap::Butt
-            || stroke.gap_paint.is_some()
-            || !matches!(stroke.paint, CanonicalSvgPaint::Solid(_))
-        {
-            return Err(Error::Render(
-                "pathtext gap requires a butt-capped solid-color stroke without dash gap paint"
-                    .into(),
-            ));
-        }
-        // Different phases require separate stroke operations. Repainting a
-        // translucent crossing would change its alpha outside the gap.
-        if stroke.dasharray.is_some()
-            && matches!(stroke.paint, CanonicalSvgPaint::Solid(c) if c.get_alpha() < 1.)
-        {
-            return Err(Error::Render(
-                "pathtext gap requires opaque dash paint".into(),
-            ));
-        }
-        let period = stroke.dasharray.as_deref().map(|arr| {
-            crate::render::vector::parse_svg_dasharray(arr)
-                .iter()
-                .sum::<f64>()
-        });
+        let stroke = carrier_stroke(el, stroke)?;
+        let cycle = stroke
+            .dasharray
+            .as_deref()
+            .map(crate::render::vector::parse_svg_dasharray);
+        let period = cycle.as_ref().map(|v| v.iter().sum::<f64>());
         if period.is_some_and(|p| p <= 0. || !p.is_finite()) {
             return Err(Error::Render("invalid pathtext gap dash period".into()));
         }
-        let mut push = |path_css, phase| {
+        let mut push = |path_css, phase, array: Option<String>| {
             let mut st = stroke.clone();
+            if let Some(array) = array {
+                st.dasharray = Some(array);
+            }
             st.dashoffset = phase;
             shapes.push(PreparedShape {
                 path_css,
@@ -292,30 +280,39 @@ impl<'a> Route<'a> {
         let mut runs = kurbo::BezPath::new();
         for (index, travel) in self.parts.iter().enumerate() {
             let commands = &self.path.commands()[travel.ink.clone()];
-            if travel.holes.is_empty() {
+            let reservation = (!travel.holes.is_empty())
+                .then(|| travel.baseline.as_ref().expect("reserved contour"));
+            if let (Some(part), [(start, end)]) = (reservation, travel.holes.as_slice()) {
+                if *start <= 0. && *end >= part.length() {
+                    continue;
+                }
+            }
+            let curved_dash = cycle.as_deref().filter(|_| {
+                commands
+                    .iter()
+                    .any(|c| matches!(c, PathCommand::QuadTo(..) | PathCommand::CubicTo(..)))
+            });
+            if reservation.is_none() || curved_dash.is_some() {
                 for &command in commands {
                     crate::operation::check()?;
                     path.push_projected(command)?;
                 }
-                if period.is_some() {
-                    push(std::mem::take(&mut path), stroke.dashoffset);
+                if let (Some(part), Some(cycle)) = (reservation, curved_dash) {
+                    let (array, phase) = dash::plan(
+                        &path,
+                        part.length(),
+                        cycle,
+                        stroke.dashoffset,
+                        &travel.holes,
+                    )
+                    .map_err(|e| e.with_prefix(&format!("pathtext gap contour {index}")))?;
+                    push(std::mem::take(&mut path), phase, Some(array));
+                } else if period.is_some() {
+                    push(std::mem::take(&mut path), stroke.dashoffset, None);
                 }
                 continue;
             }
-            // Raster dash engines measure flattened chords at device
-            // tolerance. Restarting at the exact CSS station cannot recover
-            // their phase after restricting a curved contour.
-            if period.is_some()
-                && commands
-                    .iter()
-                    .any(|c| !matches!(c, PathCommand::MoveTo(..) | PathCommand::LineTo(..)))
-            {
-                return Err(Error::Render(
-                    format!("pathtext gap cannot preserve dash phase on curved contour {index}")
-                        .into(),
-                ));
-            }
-            let part = travel.baseline.as_ref().expect("reserved contour");
+            let part = reservation.expect("reserved contour");
 
             // Each original MoveTo starts its own dash cycle. Only a
             // newly exposed fragment consumes the preceding hidden travel.
@@ -329,15 +326,46 @@ impl<'a> Route<'a> {
                     path.extend_bez(&runs);
                     if let Some(period) = period {
                         let phase = (stroke.dashoffset + cursor).rem_euclid(period);
-                        push(std::mem::take(&mut path), phase);
+                        push(std::mem::take(&mut path), phase, None);
                     }
                 }
                 cursor = cursor.max(b);
             }
         }
         if !path.is_empty() {
-            push(path, stroke.dashoffset);
+            push(path, stroke.dashoffset, None);
         }
         Ok(())
     }
+}
+
+fn carrier_stroke<'a>(
+    el: &Element,
+    stroke: Option<&'a CanonicalSvgStroke>,
+) -> Result<&'a CanonicalSvgStroke> {
+    if !el.path_effects.is_empty() {
+        return Err(Error::Render(
+            "pathtext gap does not support carrier path effects".into(),
+        ));
+    }
+    let stroke =
+        stroke.ok_or_else(|| Error::Render("pathtext gap requires a carrier stroke".into()))?;
+    if stroke.cap != LineCap::Butt
+        || stroke.gap_paint.is_some()
+        || !matches!(stroke.paint, CanonicalSvgPaint::Solid(_))
+    {
+        return Err(Error::Render(
+            "pathtext gap requires a butt-capped solid-color stroke without dash gap paint".into(),
+        ));
+    }
+    // Different phases require separate stroke operations. Repainting a
+    // translucent crossing would change its alpha outside the gap.
+    if stroke.dasharray.is_some()
+        && matches!(stroke.paint, CanonicalSvgPaint::Solid(c) if c.get_alpha() < 1.)
+    {
+        return Err(Error::Render(
+            "pathtext gap requires opaque dash paint".into(),
+        ));
+    }
+    Ok(stroke)
 }

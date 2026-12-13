@@ -1,5 +1,6 @@
 //! Gap ownership is by traversal, not by page coordinates or paint.
 mod curves;
+mod dash;
 
 use super::super::ink::{distance, stroke};
 use lichtung_plot::{

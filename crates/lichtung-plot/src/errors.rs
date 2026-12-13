@@ -137,6 +137,8 @@ pub enum BudgetResource {
     Pixels,
     /// Maximum raster side length.
     RasterDimension,
+    /// Dash count estimated for a native raster stroke.
+    RasterDashes,
 }
 
 /// Known reason that an iterative process did not finish.

@@ -1002,16 +1002,20 @@ phase, clipping and extraction.
 
 Require a live reference to `Element::path` with open contours and affine
 projection without breaks. A reservation can cross lines, quadratic and
-cubic Béziers, directed arcs and their implicit connectors. Invert both
-cuts on the measured continuous part, including its internal subdivisions.
+cubic Béziers, directed arcs and their implicit connectors. For solid
+strokes invert both cuts on the measured continuous part, including its
+internal subdivisions.
 Restrict the polynomial at those parameters. A collinear traversal may
 use its exact monotone lines. For an arc use the unwrapped circle or
 parametric ellipse under the effective affine, with the 4096 radian
 angle bound above. Never measure the cubic paint approximation or search
 for a spatially nearest cut. Coincident endpoints do not imply `Close`.
 
-Support butt-capped solid-color strokes. Opaque dashes are supported
-when each cut contour is a polyline. Reject explicit guides,
+Support butt-capped solid-color strokes, including opaque dashes. On a
+dashed curve use the same measured CSS stations as off intervals in the
+original traversal's dash sequence. Native dash measurement can place
+a station differently on the curve; it cannot change the placement,
+metrics or reservation. Reject explicit guides,
 other carrier kinds, `Close`, nonlinear maps,
 `visible_only`, nonzero normal offsets, group repetition, custom path clips
 on the label branch, carrier path effects, missing strokes, unsupported

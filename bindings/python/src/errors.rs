@@ -685,6 +685,7 @@ fn budget_object(py: Python<'_>, value: BudgetResource) -> PyResult<Py<PyAny>> {
         BudgetResource::Bytes => "bytes",
         BudgetResource::Pixels => "pixels",
         BudgetResource::RasterDimension => "raster_dimension",
+        BudgetResource::RasterDashes => "raster_dashes",
         _ => return Err(PyTypeError::new_err("unsupported native BudgetResource")),
     };
     enum_member(py, MODULE, "BudgetResource", name)
