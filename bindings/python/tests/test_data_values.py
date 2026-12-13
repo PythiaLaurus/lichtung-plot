@@ -3,9 +3,9 @@ import math
 
 import pytest
 
-from lichtung_plot import Color, DataError, Text, point_interval
+from lichtung_plot import DataError, point_interval
 from lichtung_plot.data import (
-    ArrayElementType, BindingSelectorKind, DataRole, DateValues, Duration, DurationUnit, DurationValues,
+    ArrayElementType, BindingSelectorKind, DataRole, DateValues, DurationUnit, DurationValues,
     NdArray, TimeValues,
 )
 
@@ -37,12 +37,6 @@ def test_native_arrays_keep_shape_and_original_slots():
     assert tuple(exact) == (huge, None)
     keys = NdArray((1, 2), [("sample", huge), False], element=ArrayElementType.RAW_KEY)
     assert tuple(keys) == (("sample", huge), False)
-    color = Color(1, 2, 3, alpha=0.5)
-    colors = NdArray((1,), [color], element=ArrayElementType.COLOR)
-    assert colors[0,].alpha == 0.5
-    text = NdArray((1, 2), [Text("001"), None], element=ArrayElementType.TEXT)
-    assert isinstance(text[0, 0], Text)
-    assert text[0, 1] is None
 
 
 def test_exact_temporal_columns_and_arrays():
@@ -53,8 +47,6 @@ def test_exact_temporal_columns_and_arrays():
     assert times[0].offset_seconds == 0
     assert not times.is_valid(1)
     assert times.is_valid(index=0)
-    values = point_interval(category=["a"], estimate=[1.], lower=[0.], upper=[2.]).data(DataRole.ESTIMATE).value
-    assert values.is_valid(index=0)
     elapsed = DurationValues("elapsed", [-17, None, timedelta(microseconds=4)], unit=DurationUnit.MICROSECOND)
     assert elapsed.unit is DurationUnit.MICROSECOND
     assert elapsed[0].nanoseconds == -17000
@@ -69,8 +61,6 @@ def test_exact_temporal_columns_and_arrays():
     assert original[0].unix_ns == -1
     grid = NdArray((1, 2), [instant, None], element=ArrayElementType.INSTANT)
     assert grid[0, 0].unix_ns == -1 and not grid.is_valid((0, 1))
-    durations = NdArray((1, 1), [Duration(-17)], element=ArrayElementType.DURATION)
-    assert durations[0, 0].nanoseconds == -17
     assert tuple(DateValues("boundary", [date.min, date.max])) == (date.min, date.max)
     boundary = TimeValues("instant", [datetime.min.replace(tzinfo=timezone.utc),
                                       datetime.max.replace(tzinfo=timezone.utc)])

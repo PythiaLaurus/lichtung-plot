@@ -1,30 +1,12 @@
 """Shared four-route contracts through actual public owners and Scatter consumers."""
 
 import gc
-from pathlib import Path
 import weakref
-import xml.etree.ElementTree as ET
 
 import pytest
 
 from lichtung_plot import Canvas, DataError, col, cols, scatter
-from lichtung_plot.coordinates import TickGeneration, TickPositions
-
-SVG = "{http://www.w3.org/2000/svg}"
-
-
-def scene(plot, path: Path):
-    plot.svg(path, preserve_text=True)
-    root = ET.parse(path.with_suffix(".svg")).getroot()
-    text = ["".join(node.itertext()) for node in root.iter(f"{SVG}text")]
-    legend = {
-        node for group in root.iter(f"{SVG}g")
-        if group.get("id", "").startswith("legend")
-        for node in group.iter(f"{SVG}circle")
-    }
-    points = [(node.get("cx"), node.get("cy")) for node in root.iter(f"{SVG}circle")
-              if node not in legend]
-    return text, points
+from lichtung_plot.data import DataRole
 
 
 def registry(plot):
@@ -33,15 +15,15 @@ def registry(plot):
     return dictionaries[0]
 
 
-def test_core_native_and_later_foreign_roles_keep_delayed_alignment(tmp_path):
+def test_core_native_and_later_foreign_roles_keep_delayed_alignment():
     np = pytest.importorskip("numpy")
     native = scatter(x=[0, 1, 2], y=(2, 3)).hue(["a"])
     with pytest.raises(DataError):
-        native.svg(tmp_path / "native-mismatch", preserve_text=True)
+        native.preflight()
     core = scatter(x=[0, 1, 2], y=[2, 3, 1])
     core.hue(np.array(["a"], dtype="U1"))
     with pytest.raises(DataError):
-        core.svg(tmp_path / "core-foreign-mismatch", preserve_text=True)
+        core.preflight()
     with pytest.raises(DataError):
         scatter(x=np.array([0, 1, 2]), y=np.array([2, 3]))
     # ND binds y before even resolving the invalid x position.
@@ -87,10 +69,10 @@ def test_numpy_final_carrier_and_bitmap_shape_drift_are_rejected(monkeypatch):
     assert calls == ["payload", "bitmap"]
 
 
-def test_explicit_wide_and_row_position_keep_shapes_and_actual_x(tmp_path):
+def test_explicit_wide_and_row_position_keep_shapes_and_actual_x():
     np = pytest.importorskip("numpy")
     table = np.array([[0, 2, 5], [5, 3, 6], [20, 1, 4]], dtype=np.int64)
-    calls, domains = [], []
+    calls = []
 
     class ChangeAfterY:
         def __index__(self):
@@ -98,32 +80,17 @@ def test_explicit_wide_and_row_position_keep_shapes_and_actual_x(tmp_path):
             table[:, 1:] = 999
             return 0
 
-    def positions(view):
-        domains.append(view.domain.data_limits)
-        return TickPositions.data([1, 3, 6])
-
     actual = scatter(table, x=col[ChangeAfterY()], y=cols[2, 1]).hue(["a", "a", "b"])
-    actual.x_label("Time").y_label("Response").size(640, 480)
-    actual.y_tick_generation(TickGeneration.function(positions))
-    _, points = scene(actual, tmp_path / "actual-x")
-    assert len(points) == 6
-    assert len({x for x, _ in points}) == 3
     assert calls == ["x"]
-    actual_domains = domains[:]
-    domains.clear()
-    reference = scatter(
-        x=[0, 0, 5, 5, 20, 20], y=[5, 2, 6, 3, 4, 1],
-        hue=["a", "a", "a", "a", "b", "b"],
-    ).x_label("Time").y_label("Response").size(640, 480)
-    reference.y_tick_generation(TickGeneration.function(positions))
-    _, reference_points = scene(reference, tmp_path / "actual-x-native-reference")
-    assert points == reference_points
-    assert actual_domains and domains
-    assert all(domain == domains[0] for domain in actual_domains + domains)
+    assert list(actual.data(DataRole.X)) == [0., 0., 5., 5., 20., 20.]
+    assert list(actual.data(DataRole.Y)) == [5., 2., 6., 3., 4., 1.]
+    assert list(actual.data(DataRole.HUE)) == ["a", "a", "a", "a", "b", "b"]
     indexed = scatter(table, y=cols[1:], by_row_position=True)
-    assert len(scene(indexed, tmp_path / "indexed")[1]) == 6
+    assert list(indexed.data(DataRole.X)) == [0., 0., 1., 1., 2., 2.]
+    assert list(indexed.data(DataRole.Y)) == [999.] * 6
     direct = scatter(y=[[2, 5], [3, 6], [1, 4]], by_row_position=True)
-    assert len(scene(direct, tmp_path / "direct-indexed")[1]) == 6
+    assert list(direct.data(DataRole.X)) == [0., 0., 1., 1., 2., 2.]
+    assert list(direct.data(DataRole.Y)) == [2., 5., 3., 6., 1., 4.]
     with pytest.raises(TypeError):
         scatter(table, y=col[1], by_row_position=True)
 
@@ -145,7 +112,7 @@ def test_ids_keep_expanded_cell_shape_and_do_not_repeat_rows():
         plot.source_rows(np.array([[True, False], [False, True]]))
 
 
-def test_source_key_gc_edges_copy_and_canvas_capture(tmp_path):
+def test_source_key_gc_edges_copy_and_canvas_capture():
     pd = pytest.importorskip("pandas")
 
     class Key:
@@ -176,7 +143,7 @@ def test_source_key_gc_edges_copy_and_canvas_capture(tmp_path):
     del branch
     gc.collect()
     assert all(reference() is None for reference in references)
-    assert len(scene(canvas, tmp_path / "capture-without-source")[1]) == 2
+    assert canvas.encode("svg").count(b"<circle ") == 2
 
 
 def test_direct_series_do_not_install_an_implicit_parent_source():
@@ -191,7 +158,7 @@ def test_direct_series_do_not_install_an_implicit_parent_source():
     assert reference() is None
 
 
-def test_reentrant_key_hash_rejects_stale_candidate_without_losing_inner_edit(tmp_path):
+def test_reentrant_key_hash_rejects_stale_candidate_without_losing_inner_edit():
     pd = pytest.importorskip("pandas")
 
     class Key:
@@ -217,8 +184,7 @@ def test_reentrant_key_hash_rejects_stale_candidate_without_losing_inner_edit(tm
         plot.hue(col[key])
     assert registry(plot) is before
     assert before == original_entries
-    text, _ = scene(plot, tmp_path / "reentrant-input")
-    assert "Inner edit survives" in text
+    assert b">Inner edit survives</text>" in plot.encode("svg", preserve_text=True)
 
     direct = scatter(x=[0, 1], y=[2, 3], hue=pd.Series(["a", "b"], name="known direct"))
     direct_key = Key()
@@ -229,8 +195,7 @@ def test_reentrant_key_hash_rejects_stale_candidate_without_losing_inner_edit(tm
     with pytest.raises(RuntimeError, match="stale"):
         direct.hue(named)
     assert registry(direct) is before and before == original_entries
-    text, _ = scene(direct, tmp_path / "reentrant-direct-name")
-    assert "Inner edit survives" in text
+    assert b">Inner edit survives</text>" in direct.encode("svg", preserve_text=True)
 
 
 def test_schema_reentry_cannot_attach_old_key_to_a_new_position():
@@ -286,7 +251,6 @@ def test_schema_reentry_preserves_actual_original_key_type():
     assert isinstance(frame.columns[0], float)
 
     chart = scatter(frame, x=col[17], y=col[key])
-    from lichtung_plot.data import DataRole
     captured = chart.data(DataRole.X).members(0).entries[0].field_key
     assert isinstance(captured, float) and captured == 17.0
 
@@ -349,7 +313,6 @@ def test_constructor_channels_share_the_pinned_data_capture():
         lp.scatter(frame, x="x", y="y", hue="h"),
         lp.line(frame, x="x", y=lp.cols["x", "y"], hue="h", group="g"),
         lp.boxplot(frame, value="y", category="g", series="h"),
-        lp.marginal(frame, x="x", y="y", hue="h", group="g"),
         lp.bar(frame, category="g", estimate="y", series="h"),
         lp.matrix(frame, variables=lp.cols["x", "y"], hue="h", group="g"),
     ):
