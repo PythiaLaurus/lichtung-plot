@@ -837,7 +837,7 @@ fn point_edits_distinguish_native_channels_from_row_overrides() -> lichtung_plot
 fn overlay_component_keys_survive_a_slot_hole() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         data::{BindingSelector, DataSourceInfo, DataSourceRef, RawKey},
-        scales::{ColorChannel, ColorLut, ComponentColorScale},
+        scales::{ColorChannel, ColorLut, ComponentColorScale, ScaleChannel, ScaleRef},
     };
     let colors = [(0, 0), (255, 0), (0, 255), (255, 255)].map(|(r, g)| Color::rgb(r, g, 0));
     let scale = ComponentColorScale::table(ColorLut::new(2, 2, colors.to_vec())?)?;
@@ -860,21 +860,17 @@ fn overlay_component_keys_survive_a_slot_hole() -> lichtung_plot::Result<()> {
         sel_num("x", 0, [1.0, 2.0, 3.0], &src),
         sel_num("y", 1, [1.0, 2.0, 1.0], &src),
     )
-    .point_color(
-        ColorChannel::components(
-            [
-                sel_num("u", 2, [0.0, 50.0, 100.0], &batch2),
-                sel_num("v", 3, [100.0, 50.0, 0.0], &batch2),
-            ],
-            scale,
-        )
-        .expect("components"),
-    )
+    .point_color(ColorChannel::components(
+        [
+            sel_num("u", 2, [0.0, 50.0, 100.0], &batch2),
+            sel_num("v", 3, [100.0, 50.0, 0.0], &batch2),
+        ],
+        scale,
+    )?)
     .point_size(
         sel_num("w", 4, [2.0, 4.0, 6.0], &batch2),
         SizeScale::default(),
-    )
-    .size(480, 320);
+    );
     let recipe = p.get_recipe()?;
     assert_eq!(recipe.bindings().len(), 1);
     let input = &recipe.bindings()[0];
@@ -914,23 +910,29 @@ fn overlay_component_keys_survive_a_slot_hole() -> lichtung_plot::Result<()> {
     recipe.rename_binding("layer_0_data", "overlay_obs")?;
     let role = "plot.added_layers[0].plot.point_color.values.c0";
     recipe.set_selector(role, BindingSelector::Key("replacement".into()))?;
-    let table = |component| -> lichtung_plot::Result<_> {
+    let table = |component, values: [f64; 2]| -> lichtung_plot::Result<_> {
         Bindings::new()
             .bind("x", NumericValues::new("x", [1., 2.]))?
             .bind("y", NumericValues::new("y", [3., 4.]))?
-            .bind(component, NumericValues::new(component, [5., 6.]))?
+            .bind(component, NumericValues::new(component, values))?
             .bind("v", NumericValues::new("v", [7., 8.]))?
             .bind("w", NumericValues::new("w", [2., 3.]))
     };
     let RecipeFigure::Scatter(rebuilt) = read_toml(&recipe_toml(&recipe))?.build_with(
         &Bindings::new()
-            .bind("data", &table("u")?)?
-            .bind("overlay_obs", &table("replacement")?)?,
+            .bind("data", &table("u", [5., 6.])?)?
+            .bind("overlay_obs", &table("replacement", [50., 60.])?)?,
     )?
     else {
         panic!("expected scatter")
     };
-    rebuilt.element_ref(LayerSlot::Added(1))?;
+    let domain = |slot| {
+        rebuilt.get_scale(
+            &ScaleRef::at(PanelPath::root(), slot, ScaleChannel::PointColor).component(0),
+        )
+    };
+    assert_eq!(domain(LayerSlot::Primary), Some((5., 6.)));
+    assert_eq!(domain(LayerSlot::Added(1)), Some((50., 60.)));
     assert!(rebuilt.element_ref(LayerSlot::Added(0)).is_err());
     Ok(())
 }
@@ -949,18 +951,18 @@ fn authored_rows_and_overlay_facets_resolve_against_the_rebound_owner() -> licht
             TimeValues,
         },
         elements::Overlay,
-        layout::FacetCell,
+        layout::FacetSpec,
         recipe::{BindingInfo, PlotRecipeScope},
         CategoryValues,
     };
-    let sel_info = |sref: &DataSourceRef, key: &str, col_idx: usize, rows: usize, cols: usize| {
+    let sel_info = |sref: &DataSourceRef, key: &str, col_idx: usize, cols: usize| {
         DataSourceInfo::selected(
             sref.clone(),
             BindingSelector::Key(RawKey::from(key)),
             Some(vec![RawKey::from(key)]),
             vec![col_idx],
-            vec![rows, cols],
-            vec![rows],
+            vec![2, cols],
+            vec![2],
         )
         .with_selected_names(vec![key.to_owned()])
         .expect("selected names")
@@ -968,7 +970,7 @@ fn authored_rows_and_overlay_facets_resolve_against_the_rebound_owner() -> licht
 
     // Both the layer and a nested marker collection select the same table.
     let source = DataSourceRef::capture();
-    let selected = |key, index| sel_info(&source, key, index, 2, 3);
+    let selected = |key, index| sel_info(&source, key, index, 3);
     let layer = |x: NumericValues, y: NumericValues, ids: SourceRows| -> lichtung_plot::Result<_> {
         let markers = Element::markers(x.clone(), y.clone(), Element::rect(-1., -1., 2., 2.)?)?
             .marker_source_rows(ids.clone())?;
@@ -995,17 +997,24 @@ fn authored_rows_and_overlay_facets_resolve_against_the_rebound_owner() -> licht
     assert_eq!(recipe.bindings().len(), 1);
     let input = &recipe.bindings()[0];
     assert_eq!(input.name(), "layer_0_data");
-    let keys: std::collections::BTreeSet<_> = input
-        .requirements()
-        .iter()
-        .map(|req| {
-            let BindingSelector::Key(RawKey::String(key)) = req.selector() else {
-                panic!("lost original key for {}", req.role())
-            };
-            key.as_str()
-        })
-        .collect();
-    assert_eq!(keys, ["id", "u", "v"].into());
+    let roles = |b: &BindingInfo| {
+        b.requirements()
+            .iter()
+            .map(|r| (r.role().to_owned(), r.selector().clone()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let selectors = roles(input);
+    for owner in [
+        "plot.added_layers[0]",
+        "plot.added_layers[0].elements[1].children[0]",
+    ] {
+        for (field, key) in [("x", "u"), ("y", "v"), ("source_rows", "id")] {
+            assert_eq!(
+                selectors[&format!("{owner}.{field}")],
+                BindingSelector::Key(key.into())
+            );
+        }
+    }
     let x = NumericValues::new("u", [9., 3.]);
     let y = NumericValues::new("v", [90., 30.]);
     let bind_rows = |ids| -> lichtung_plot::Result<_> {
@@ -1032,10 +1041,7 @@ fn authored_rows_and_overlay_facets_resolve_against_the_rebound_owner() -> licht
     let captured = rebuilt.get_recipe()?;
     assert_eq!(captured.bindings().len(), 1);
     assert_eq!(captured.bindings()[0].name(), input.name());
-    assert_eq!(
-        captured.bindings()[0].requirements().len(),
-        input.requirements().len()
-    );
+    assert_eq!(roles(&captured.bindings()[0]), selectors);
 
     // Whole-axis bindings use a different codec than the table keys above.
     let epoch = 1_800_000_000_000_000_000_i128;
@@ -1054,12 +1060,14 @@ fn authored_rows_and_overlay_facets_resolve_against_the_rebound_owner() -> licht
         .bindings()
         .iter()
         .all(|b| b.requirements()[0].selector() == &BindingSelector::Whole));
-    let RecipeFigure::Drawing(rebuilt) = direct.build_with(
-        &Bindings::new()
-            .bind("layer_0_x", instants(epoch + 5000)?)?
-            .bind("layer_0_y", durations(20)?)?,
-    )?
-    else {
+    let bind_axes = |y| -> lichtung_plot::Result<_> {
+        direct.build_with(
+            &Bindings::new()
+                .bind("layer_0_x", instants(epoch + 5000)?)?
+                .bind("layer_0_y", y)?,
+        )
+    };
+    let RecipeFigure::Drawing(rebuilt) = bind_axes(durations(20)?)? else {
         panic!("expected drawing")
     };
     let snapshot = rebuilt.read_element(&rebuilt.element_ref(LayerSlot::Added(0))?)?;
@@ -1069,67 +1077,89 @@ fn authored_rows_and_overlay_facets_resolve_against_the_rebound_owner() -> licht
         [0, 1].map(|i| bound.get(i).flatten().unwrap().unix_ns()),
         [epoch + 5000, epoch + 5001]
     );
-    assert_eq!(
-        snapshot.axis(DataRole::Y)?.get_duration().unwrap().unit(),
-        DurationUnit::Millisecond
+    let y = snapshot.axis(DataRole::Y)?;
+    let d = y.get_duration().unwrap();
+    assert_eq!(d.unit(), DurationUnit::Millisecond);
+    assert_eq!(d.get(0).flatten().unwrap().nanoseconds(), 20_000_000);
+    let bad = DurationValues::from_units(
+        "d",
+        [Some(20), Some(21), Some(22)],
+        DurationUnit::Millisecond,
+    )?;
+    let err = bind_axes(bad)
+        .err()
+        .expect("unaligned layer columns")
+        .to_string();
+    assert!(
+        err.contains(r#"layer column "y" has length 3, expected 2 to match "x""#),
+        "{err}"
     );
 
     // Rebind the overlay split, not the identically named host facet.
     let href = DataSourceRef::capture();
     let oref = DataSourceRef::capture();
-    let host = Plot::scatter(
-        NumericValues::new("x", [1.0, 2.0]).retain(sel_info(&href, "x", 0, 2, 3), 1, None)?,
-        NumericValues::new("y", [1.0, 2.0]).retain(sel_info(&href, "y", 1, 2, 3), 1, None)?,
-    )
-    .facet(lichtung_plot::layout::FacetSpec::column(
-        CategoryValues::new("site", ["A", "B"])?.retain(
-            sel_info(&href, "site", 2, 2, 3),
-            1,
-            None,
-        )?,
-    ))
-    .size(800, 400);
-    let ov = Plot::scatter(
-        NumericValues::new("x", [1.5, 2.5]).retain(sel_info(&oref, "x", 0, 2, 4), 1, None)?,
-        NumericValues::new("y", [1.5, 2.5]).retain(sel_info(&oref, "y", 1, 2, 4), 1, None)?,
-    )
-    .source_rows(SourceRows::new([17_usize, 42])?.retain(
-        sel_info(&oref, "row", 2, 2, 4),
+    let sites = CategoryValues::new("site", ["A", "B"])?;
+    let rows = SourceRows::new([17, 42])?;
+    let xy = |source: &DataSourceRef, cols, values: [f64; 2]| -> lichtung_plot::Result<_> {
+        let column = |name: &str, index| {
+            NumericValues::new(name, values).retain(sel_info(source, name, index, cols), 1, None)
+        };
+        Ok(Plot::scatter(column("x", 0)?, column("y", 1)?))
+    };
+    let facet = sites
+        .clone()
+        .retain(sel_info(&href, "site", 2, 3), 1, None)?;
+    let host = xy(&href, 3, [1., 2.])?
+        .facet(FacetSpec::column(facet))
+        .size(800, 400);
+    let ov = xy(&oref, 4, [1.5, 2.5])?.source_rows(rows.clone().retain(
+        sel_info(&oref, "row", 2, 4),
         1,
         None,
     )?);
-    let ov_split = CategoryValues::new("site", ["A", "B"])?.retain(
-        sel_info(&oref, "site", 3, 2, 4),
-        1,
-        None,
-    )?;
+    let split = sites
+        .clone()
+        .retain(sel_info(&oref, "site", 3, 4), 1, None)?;
     let combined = host
         .clone()
-        .overlay_with(ov.clone(), Overlay::split(ov_split))?;
-    let comb_rec = combined.get_recipe()?;
+        .overlay_with(ov.clone(), Overlay::split(split))?;
+    let comb_rec = read_toml(&recipe_toml(&combined.get_recipe()?))?;
     let comb_names: Vec<&str> = comb_rec.bindings().iter().map(BindingInfo::name).collect();
     assert_eq!(comb_names, vec!["data", "layer_0_data"]);
-    let host_tbl = Bindings::new()
-        .bind("x", NumericValues::new("x", [1.0, 2.0]))?
-        .bind("y", NumericValues::new("y", [1.0, 2.0]))?
-        .bind("site", CategoryValues::new("site", ["A", "B"])?)?;
+    let table = |values: [f64; 2], sites| -> lichtung_plot::Result<_> {
+        Bindings::new()
+            .bind("x", NumericValues::new("x", values))?
+            .bind("y", NumericValues::new("y", values))?
+            .bind("site", CategoryValues::new("site", sites)?)
+    };
+    let host_tbl = table([1., 2.], ["A", "B"])?;
     let bind_sites = |sites| -> lichtung_plot::Result<_> {
-        let overlay = Bindings::new()
-            .bind("x", NumericValues::new("x", [1.5, 2.5]))?
-            .bind("y", NumericValues::new("y", [1.5, 2.5]))?
-            .bind("row", SourceRows::new([17, 42])?)?
-            .bind("site", CategoryValues::new("site", sites)?)?;
+        let overlay = table([1.5, 2.5], sites)?.bind("row", rows.clone())?;
         let bindings = Bindings::new()
             .bind("data", &host_tbl)?
             .bind("layer_0_data", &overlay)?;
         comb_rec.build_with(&bindings)
     };
-    let expected =
-        host.overlay_with(ov, Overlay::split(CategoryValues::new("site", ["B", "A"])?))?;
-    let svg = expected.encode(Format::svg())?;
-    assert_eq!(bind_sites(["B", "A"])?.encode(Format::svg())?, svg);
+    let RecipeFigure::Scatter(rebound) = bind_sites(["B", "A"])? else {
+        panic!("expected scatter")
+    };
     let style = combined.get_recipe_with_scope(PlotRecipeScope::Style)?;
-    assert_eq!(expected.apply_style(&style)?.encode(Format::svg())?, svg);
+    for plot in [rebound.clone(), rebound.apply_style(&style)?] {
+        let pick = plot.render_for_picking()?;
+        let points: Vec<_> = pick
+            .elements()
+            .iter()
+            .filter(|e| {
+                e.layer_slot() == Some(LayerSlot::Added(0)) && e.role() == ElementRole::Point
+            })
+            .collect();
+        assert_eq!(points.len(), 2);
+        for (site, row) in [("A", 42), ("B", 17)] {
+            let path = PanelPath::root().facet(site);
+            let point = points.iter().find(|e| e.panel() == &path).unwrap();
+            assert_eq!(point.source_rows().unwrap().as_slice(), &[row]);
+        }
+    }
     let err = bind_sites(["Z", "A"])
         .err()
         .expect("unknown split key")
@@ -1139,41 +1169,27 @@ fn authored_rows_and_overlay_facets_resolve_against_the_rebound_owner() -> licht
         "{err}"
     );
 
-    // Faceted overlay `source_view` re-validates on rebind when source cell disappears.
-    let f_src = Plot::scatter(
-        NumericValues::new("x", [1.0, 2.0]),
-        NumericValues::new("y", [3.0, 4.0]),
-    )
-    .facet(lichtung_plot::layout::FacetSpec::column(
-        CategoryValues::new("grp", ["K1", "K2"])?,
-    ));
-    let f_host = Plot::scatter(
-        NumericValues::new("x", [0.0, 3.0]),
-        NumericValues::new("y", [0.0, 5.0]),
-    )
-    .overlay_with(
-        f_src,
-        Overlay::default().source_view(FacetCell::single("K2")),
-    )?;
-    let f_rec = f_host.get_recipe()?;
-    let bad_sv = Bindings::new()
-        .bind("x", NumericValues::new("x", [0.0, 3.0]))?
-        .bind("y", NumericValues::new("y", [0.0, 5.0]))?
-        .bind("layer_0_x", NumericValues::new("x", [1.0, 2.0]))?
-        .bind("layer_0_y", NumericValues::new("y", [3.0, 4.0]))?
-        .bind(
-            "layer_0_facet_column",
-            CategoryValues::new("grp", ["K1", "K3"])?,
-        )?;
-    let err = f_rec
-        .build_with(&bad_sv)
+    // Reverse the owners: the faceted plot is now a source restricted to B.
+    let source = ov
+        .overlay_with(host, Overlay::default().source_view("B"))?
+        .get_recipe()?;
+    let primary = table([1.5, 2.5], ["A", "B"])?.bind("row", rows)?;
+    let bind_source = |sites| -> lichtung_plot::Result<_> {
+        let source_table = table([1., 2.], sites)?;
+        let bindings = Bindings::new()
+            .bind("data", &primary)?
+            .bind("layer_0_data", &source_table)?;
+        source.build_with(&bindings)
+    };
+    bind_source(["B", "A"])?;
+    let err = bind_source(["Z", "A"])
         .err()
         .expect("missing source facet")
         .to_string();
     assert!(
         err.contains("source_view")
             && err.contains("unknown original facet key")
-            && err.contains("K2"),
+            && err.contains(r#""B""#),
         "{err}"
     );
 
@@ -1194,6 +1210,12 @@ properties = { point_color = { kind = "numeric", values = { name = "u", values =
         "{err}"
     );
 
+    let fixed = bad_override_toml.replace(
+        r#"{ kind = "numeric", values = { name = "u", values = [1.0, 2.0] } }"#,
+        r##""#123456""##,
+    );
+    read_toml(&fixed)?;
+
     let dup_slot_toml = r#"
 recipe_version = "0.5.0"
 [plot]
@@ -1213,35 +1235,8 @@ elements = [{ kind = "rect", x = 1.0, y = 1.0, width = 1.0, height = 1.0 }]
         .expect("duplicate slot")
         .to_string();
     assert!(err.contains("duplicate added_layer slot 0"), "{err}");
+    read_toml(&dup_slot_toml.replacen("slot = 0", "slot = 1", 1))?.build()?;
 
-    let misalign_toml = r#"
-recipe_version = "0.5.0"
-[bindings.bx]
-[bindings.by]
-[plot]
-kind = "drawing"
-input.blank = {}
-drawing_axes = ["x", "y"]
-primary_present = false
-[[plot.added_layers]]
-slot = 0
-elements = [{ kind = "point" }]
-x = { binding = "bx" }
-y = { binding = "by" }
-"#;
-    let err = read_toml(misalign_toml)?
-        .build_with(
-            &Bindings::new()
-                .bind("bx", NumericValues::new("x", [1., 2.]))?
-                .bind("by", NumericValues::new("y", [1., 2., 3.]))?,
-        )
-        .err()
-        .expect("unaligned layer columns")
-        .to_string();
-    assert!(
-        err.contains(r#"layer column "y" has length 3, expected 2 to match "x""#),
-        "{err}"
-    );
     Ok(())
 }
 
