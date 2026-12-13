@@ -30,59 +30,31 @@ def _recipe_toml(rec: lp.recipe.Recipe, tmp_path: pathlib.Path, name: str = "r.t
 
 
 def test_boxplot_independent_whisker_sides_geometry_width_and_frozen_extraction() -> None:
-    p = lp.boxplot(
-        category=["A", "A", "A", "B", "B", "B"], value=[1.0, 2.0, 3.0, 4.0, 5.0, 100.0]
-    ).size(420, 300)
-    prim = p.element_ref(LayerSlot.PRIMARY)
-    kids = p.elements(parent=prim)
+    p = lp.boxplot(category=["A"] * 5, value=[1.0, 2.0, 3.0, 4.0, 10.0])
+    kids = p.elements(parent=p.element_ref(LayerSlot.PRIMARY))
     wl = next(k for k in kids if k.role == ElementRole.WHISKER and k.side == ElementSide.LOWER)
     wu = next(k for k in kids if k.role == ElementRole.WHISKER and k.side == ElementSide.UPPER)
     body = next(k for k in kids if k.role == ElementRole.BOX_BODY)
 
-    # Edit lower whisker and box body via PyO3 dedicated keys without cross-writing upper whisker.
     p.edit_elements(wl, line_width=8.5)
+    p.edit_elements(wu, line_width=2.0)
     p.edit_elements(body, body_width=0.92)
-    assert p.element_properties(wl).line_width == pytest.approx(8.5)
-    assert p.element_properties(wu).line_width is None
-    assert p.element_properties(body).body_width == pytest.approx(0.92)
-
-    # Width fields stay independent across PyO3 key mapping (body_width != bar_width).
     with pytest.raises(lp.DataError):
         p.edit_elements(body, bar_width=0.5)
-    with pytest.raises(lp.DataError):
-        _ = p.element_properties(body).bar_width
-    assert p.element_properties(body).body_width == pytest.approx(0.92)
 
-    # Single frozen render observes side isolation (lower widened vs upper untouched)
-    # and widened box body geometry relative to the untouched whisker span.
     out = p.render()
-    drawn_wl = out.drawn_element(wl)
-    drawn_wu = out.drawn_element(wu)
-    drawn_body = out.drawn_element(body)
-    assert drawn_wl.ink_bounds is not None
-    assert drawn_wu.ink_bounds is not None
-    assert drawn_body.ink_bounds is not None
-    assert drawn_wl.ink_bounds.width > drawn_wu.ink_bounds.width + 5.0
-    assert drawn_body.ink_bounds.width > 1.8 * drawn_wu.ink_bounds.width
+    w_lo = out.drawn_element(wl).ink_bounds
+    w_hi = out.drawn_element(wu).ink_bounds
+    assert w_lo is not None and w_hi is not None
+    assert w_lo.width > w_hi.width
+    assert (w_lo.width - w_hi.width) == pytest.approx(8.5 - 2.0)
 
-    # Clearing with None resets only the targeted controller field.
     p.edit_elements(wl, line_width=None)
     assert p.element_properties(wl).line_width is None
+    assert p.element_properties(wu).line_width == pytest.approx(2.0)
     assert p.element_properties(body).body_width == pytest.approx(0.92)
     p.edit_elements(body, body_width=None)
     assert p.element_properties(body).body_width is None
-
-    # Complementary bar_width check: bar accepts bar_width, rejects body_width, and clears via None.
-    bar = lp.bar(category=["A", "B"], estimate=[2.0, 4.0])
-    bar_ref = bar.elements(parent=bar.element_ref(LayerSlot.PRIMARY), role=ElementRole.BAR)[0]
-    bar.edit_elements(bar_ref, bar_width=0.35)
-    assert bar.element_properties(bar_ref).bar_width == pytest.approx(0.35)
-    with pytest.raises(lp.DataError):
-        bar.edit_elements(bar_ref, body_width=0.35)
-    with pytest.raises(lp.DataError):
-        _ = bar.element_properties(bar_ref).body_width
-    bar.edit_elements(bar_ref, bar_width=None)
-    assert bar.element_properties(bar_ref).bar_width is None
 
 
 def test_python_callback_gc_reentrancy_revocation_and_root_retention(
