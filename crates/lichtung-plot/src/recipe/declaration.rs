@@ -43,6 +43,8 @@ pub enum BindingValueType {
     Asset,
     /// A sealed inline graphic with independent pen metrics.
     FormulaBox,
+    /// A complete fixed native vector path, independent of its source.
+    Path2D,
     /// An existing frozen native output.
     Frozen,
     /// An editable native content snapshot.

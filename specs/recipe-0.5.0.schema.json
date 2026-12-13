@@ -4530,7 +4530,7 @@
               "const": "path"
             },
             "path": {
-              "$ref": "#/$defs/Path2D"
+              "$ref": "#/$defs/PathInput"
             },
             "transform": {}
           },
@@ -5085,7 +5085,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "range_effect": {
               "enum": [
@@ -5187,7 +5187,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "range_effect": {
               "enum": [
@@ -5289,7 +5289,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "range_effect": {
               "enum": [
@@ -5396,7 +5396,7 @@
               "$ref": "#/$defs/f64"
             },
             "path": {
-              "$ref": "#/$defs/Path2D"
+              "$ref": "#/$defs/PathInput"
             },
             "path_effects": {
               "type": "array"
@@ -5406,7 +5406,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "range_effect": {
               "enum": [
@@ -5518,7 +5518,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "radius": {
               "items": {
@@ -5639,7 +5639,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "range_effect": {
               "enum": [
@@ -5775,7 +5775,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "range_effect": {
               "enum": [
@@ -5880,7 +5880,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "range_effect": {
               "enum": [
@@ -5976,7 +5976,7 @@
               "$ref": "#/$defs/f64"
             },
             "path": {
-              "$ref": "#/$defs/Path2D"
+              "$ref": "#/$defs/PathInput"
             },
             "path_effects": {
               "type": "array"
@@ -5986,7 +5986,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "range_effect": {
               "enum": [
@@ -6083,7 +6083,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "range_effect": {
               "enum": [
@@ -6185,7 +6185,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "range_effect": {
               "enum": [
@@ -6216,6 +6216,30 @@
         },
         {
           "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "guide": {
+                    "required": [
+                      "element"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "propertyNames": {
+                  "not": {
+                    "enum": [
+                      "transform",
+                      "offset",
+                      "viewport"
+                    ]
+                  }
+                }
+              }
+            }
+          ],
           "properties": {
             "arrow": {
               "type": "object"
@@ -6258,7 +6282,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "range_effect": {
               "const": "exclude"
@@ -6353,7 +6377,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "range_effect": {
               "enum": [
@@ -6447,7 +6471,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "range_effect": {
               "enum": [
@@ -6620,7 +6644,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "range_effect": {
               "enum": [
@@ -6747,7 +6771,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "range_effect": {
               "enum": [
@@ -6879,7 +6903,7 @@
               "$ref": "#/$defs/f64"
             },
             "point_shape": {
-              "$ref": "#/$defs/PointShape"
+              "$ref": "#/$defs/PointShapeInput"
             },
             "range_effect": {
               "enum": [
@@ -12658,6 +12682,67 @@
         "end"
       ]
     },
+    "PathInput": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Path2D"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "key"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "index"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "key"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "index"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "binding": {
+              "$ref": "#/$defs/String"
+            },
+            "index": {
+              "$ref": "#/$defs/isize"
+            },
+            "key": {
+              "$ref": "#/$defs/RawKey"
+            }
+          },
+          "required": [
+            "binding"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "PathStation": {
       "oneOf": [
         {
@@ -12689,6 +12774,153 @@
         }
       ]
     },
+    "PathTextElement": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "row_id"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "row_slot"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "group"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "row_id"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "row_slot"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "group"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "else": {
+                "properties": {
+                  "role": {
+                    "const": "line"
+                  }
+                }
+              },
+              "if": {
+                "required": [
+                  "element_path"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "layer": {
+                    "type": "integer"
+                  }
+                }
+              }
+            },
+            {
+              "else": {
+                "propertyNames": {
+                  "not": {
+                    "enum": [
+                      "group"
+                    ]
+                  }
+                }
+              },
+              "if": {
+                "properties": {
+                  "role": {
+                    "const": "line"
+                  }
+                }
+              },
+              "then": {
+                "propertyNames": {
+                  "not": {
+                    "enum": [
+                      "row_id",
+                      "row_slot"
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "properties": {
+        "element_path": {
+          "allOf": [
+            {
+              "minItems": 1
+            }
+          ],
+          "items": {
+            "$ref": "#/$defs/usize"
+          },
+          "type": "array"
+        },
+        "group": {
+          "allOf": [
+            {
+              "minItems": 1
+            }
+          ],
+          "items": {
+            "$ref": "#/$defs/RawKey"
+          },
+          "type": "array"
+        },
+        "layer": {
+          "$ref": "#/$defs/LayerSlot"
+        },
+        "role": {
+          "enum": [
+            "line",
+            "segment",
+            "path"
+          ]
+        },
+        "row_id": {
+          "$ref": "#/$defs/usize"
+        },
+        "row_slot": {
+          "$ref": "#/$defs/usize"
+        }
+      },
+      "required": [
+        "layer",
+        "role"
+      ],
+      "type": "object"
+    },
     "PathTextGuide": {
       "additionalProperties": false,
       "allOf": [
@@ -12703,10 +12935,49 @@
               "required": [
                 "layer_xy"
               ]
+            },
+            {
+              "required": [
+                "element"
+              ]
             }
           ]
         },
         {
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "repeat_groups": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "repeat_groups"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "element": {
+                    "properties": {
+                      "group": false,
+                      "role": {
+                        "const": "line"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "dependentRequired": {
+            "gap": [
+              "element"
+            ],
+            "repeat_groups": [
+              "element"
+            ]
+          },
           "if": {
             "required": [
               "line_parts"
@@ -12734,6 +13005,13 @@
         "continue_parts": {
           "$ref": "#/$defs/bool"
         },
+        "element": {
+          "$ref": "#/$defs/PathTextElement"
+        },
+        "gap": {
+          "minimum": 0,
+          "type": "number"
+        },
         "layer_xy": {
           "const": true
         },
@@ -12755,7 +13033,10 @@
           "$ref": "#/$defs/usize"
         },
         "path": {
-          "$ref": "#/$defs/Path2D"
+          "$ref": "#/$defs/PathInput"
+        },
+        "repeat_groups": {
+          "$ref": "#/$defs/bool"
         },
         "reverse": {
           "$ref": "#/$defs/bool"
@@ -34718,7 +34999,7 @@
                     "$ref": "#/$defs/DataClip"
                   },
                   "point_shape": {
-                    "$ref": "#/$defs/PointShape"
+                    "$ref": "#/$defs/PointShapeInput"
                   },
                   "text": {
                     "$ref": "#/$defs/TextContent"
@@ -35379,7 +35660,32 @@
           "$ref": "#/$defs/bool"
         },
         "interaction_styles": {
-          "$ref": "#/$defs/Option_Vec_InteractionStyle"
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "group": {
+                    "$ref": "#/$defs/String"
+                  },
+                  "line_pattern": {
+                    "$ref": "#/$defs/LinePattern"
+                  },
+                  "point_shape": {
+                    "$ref": "#/$defs/PointShapeInput"
+                  }
+                },
+                "required": [
+                  "group"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          ]
         },
         "kind": {
           "enum": [
@@ -36079,7 +36385,7 @@
           "$ref": "#/$defs/bool"
         },
         "point_shape_override": {
-          "$ref": "#/$defs/PointShape"
+          "$ref": "#/$defs/PointShapeInput"
         },
         "point_size": {
           "oneOf": [
@@ -43880,6 +44186,28 @@
           "properties": {
             "path": {
               "$ref": "#/$defs/Path2D"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PointShapeInput": {
+      "anyOf": [
+        {
+          "enum": [
+            "circle",
+            "triangle_up"
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/PathInput"
             }
           },
           "required": [

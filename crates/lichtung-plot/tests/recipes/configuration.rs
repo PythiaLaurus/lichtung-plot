@@ -364,6 +364,57 @@ fn path_text_remeasures_the_selected_part_of_the_rebound_layer() -> lichtung_plo
 }
 
 #[test]
+fn repeated_label_edits_follow_the_installed_lines_rebound_keys() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisRef,
+        data::{KeyValues, RawKey, RawKeyValues},
+        elements::{ElementEdit, ElementQuery, LayerOrder, Overlay},
+        CategoryValues, Element,
+    };
+    let groups = |a: RawKey, b: RawKey| {
+        CategoryValues::new("route", ["first", "first", "second", "second"])?.with_key_values(
+            KeyValues::Raw(RawKeyValues::new("route", [a.clone(), a, b.clone(), b])?),
+        )
+    };
+    let x = NumericValues::new("x", [0., 1., 0., 1.]);
+    let y = NumericValues::new("y", [1., 1., 2., 2.]);
+    let lines = Plot::line_path_grouped(x.clone(), y.clone(), groups(7.into(), "7".into())?);
+    let plot = Plot::drawing()
+        .axes([AxisRef::X, AxisRef::Y])?
+        .x_limits(0., 1.)
+        .y_limits(0., 3.)
+        .overlay_with(lines, Overlay::default().name("routes"))?;
+    let routes = plot.element_ref("routes")?;
+    let plot = plot.add_with(
+        Element::pathtext(&routes, "N")
+            .repeat_groups(true)
+            .gap(0.)?,
+        Overlay::default().order(LayerOrder::Below).name("names"),
+    )?;
+    let names = plot.element_ref(ElementQuery::children(&plot.element_ref("names")?))?;
+    let plot = plot.edit_elements(
+        [names.group(RawKey::from(7))],
+        [ElementEdit::visible(false)],
+    )?;
+    // Keep display labels in place and swap only the typed route keys.
+    let inputs = Bindings::new()
+        .bind("layer_0_x", x)?
+        .bind("layer_0_y", y)?
+        .bind("layer_0_group", groups("7".into(), 7.into())?)?;
+    let RecipeFigure::Drawing(rebuilt) = plot.get_recipe()?.build_with(&inputs)? else {
+        panic!("expected drawing")
+    };
+    assert!(rebuilt.read_element(&routes).is_err());
+    let current = rebuilt.element_ref("names")?;
+    let frame = rebuilt.render()?;
+    assert!(frame
+        .text_metrics(current.group(RawKey::from(7)))?
+        .is_hidden());
+    assert!(!frame.text_metrics(current.group("7"))?.is_hidden());
+    Ok(())
+}
+
+#[test]
 fn full_text_reads_typed_children_and_rejects_competing_sources() -> lichtung_plot::Result<()> {
     use lichtung_plot::TextRun;
     let directory = tempfile::tempdir()?;
