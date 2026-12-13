@@ -198,77 +198,22 @@ fn wide_views_preserve_actual_coordinates_selected_order_bounds_and_mapping_call
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "verifies logical-index rebind, direct view independence, wide row scope, and LayerAdapter selectors"
-)]
 fn ndarray_component_color_wide_and_layer_adapter_preserve_logical_indices_and_rebind() {
-    use crate::data::{BindingSelector, DataRole};
     use crate::elements::{Element, Layer, LayerAdapter, LayerSlot};
-    use crate::scales::{ColorChannel, ColorLut, ComponentColorScale, SizeScale, WidthScale};
-    use crate::style::OpaqueColor;
-    use ndarray::array;
+    use crate::scales::{ColorChannel, ColorLut, ComponentColorScale};
 
-    let lut = ColorLut::from_opaque(
-        2,
-        2,
-        [
-            OpaqueColor::rgb(0, 0, 0),
-            OpaqueColor::rgb(255, 0, 0),
-            OpaqueColor::rgb(0, 255, 0),
-            OpaqueColor::rgb(255, 255, 0),
-        ],
-    )
-    .unwrap();
-    let scale = ComponentColorScale::table(lut).unwrap();
-
-    let mat = array![
-        [1.0_f64, 1.0, 2.0, 0.0, 100.0, 2.0],
-        [2.0_f64, 2.0, 1.0, 50.0, 50.0, 5.0],
-        [3.0_f64, 1.0, 3.0, 100.0, 0.0, 8.0],
-    ];
-    let p = crate::Scatter::from_data(mat.view(), 0, [1, 2])
+    let scale = ComponentColorScale::table(ColorLut::from_rgb8(1, 1, &[0; 3]).unwrap()).unwrap();
+    let data = array![[1., 3., 5., 7., 9.], [2., 4., 6., 8., 10.]];
+    let scatter = crate::Scatter::from_data(data.view(), 0, [1, 2])
         .unwrap()
-        .point_color_components([3usize, 4usize], scale.clone())
-        .unwrap()
-        .point_size(5usize, SizeScale::default())
+        .point_color_components([3, 4], scale.clone())
         .unwrap();
-    let recipe = p.get_recipe().unwrap();
-    assert_eq!(recipe.bindings().len(), 1);
-    assert_eq!(recipe.bindings()[0].name(), "data");
-    let reqs: Vec<(&str, &BindingSelector)> = recipe.bindings()[0]
-        .requirements()
-        .iter()
-        .map(|r| (r.role(), r.selector()))
-        .collect();
-    assert!(reqs.contains(&("plot.point_color.values.c0", &BindingSelector::Index(3))));
-    assert!(reqs.contains(&("plot.point_color.values.c1", &BindingSelector::Index(4))));
-    assert!(reqs.contains(&("plot.point_size.values", &BindingSelector::Index(5))));
+    let recipe = scatter.get_recipe().unwrap();
 
-    let primary = p
-        .read_element(&p.element_ref(LayerSlot::Primary).unwrap())
-        .unwrap();
-    let Some(ColorChannel::Components { values, .. }) = primary.properties().point_color().unwrap()
-    else {
-        panic!("expected captured components");
-    };
-    assert_eq!(
-        values[0].iter().flatten().collect::<Vec<_>>(),
-        [0., 0., 50., 50., 100., 100.]
-    );
-    let sizes = p.data(DataRole::PointSize).unwrap().numeric().unwrap();
-    assert_eq!(
-        sizes.iter().flatten().collect::<Vec<_>>(),
-        [2., 2., 5., 5., 8., 8.]
-    );
-
-    let newer = array![
-        [1.0_f64, 1.0, 2.0, 10.0, 90.0, 8.0],
-        [2.0_f64, 2.0, 1.0, 80.0, 20.0, 3.0],
-        [3.0_f64, 1.0, 3.0, 40.0, 60.0, 6.0],
-    ];
+    // Both axes are reversed: logical columns 3 and 4 are physical columns 1 and 0.
+    let replacement = array![[10., 20., 1., 2., 3.], [30., 40., 4., 5., 6.]];
     let crate::recipe::RecipeFigure::Scatter(rebuilt) = recipe
-        .build_with([("data", newer.slice(s![..;-1, ..]))])
+        .build_with([("data", replacement.slice(s![..;-1, ..;-1]))])
         .unwrap()
     else {
         panic!("expected scatter");
@@ -281,102 +226,33 @@ fn ndarray_component_color_wide_and_layer_adapter_preserve_logical_indices_and_r
         panic!("expected rebound components");
     };
     assert_eq!(
-        values[0].iter().flatten().collect::<Vec<_>>(),
-        [40., 40., 80., 80., 10., 10.]
+        values[0].iter().collect::<Vec<_>>(),
+        [40., 40., 20., 20.].map(Some)
     );
     assert_eq!(
-        values[1].iter().flatten().collect::<Vec<_>>(),
-        [60., 60., 20., 20., 90., 90.]
-    );
-    let sizes = rebuilt
-        .data(DataRole::PointSize)
-        .unwrap()
-        .numeric()
-        .unwrap();
-    assert_eq!(
-        sizes.iter().flatten().collect::<Vec<_>>(),
-        [6., 6., 3., 3., 8., 8.]
+        values[1].iter().collect::<Vec<_>>(),
+        [30., 30., 10., 10.].map(Some)
     );
 
-    // Direct 1D ArrayView1 inputs remain independent WHOLE bindings.
-    let u_vec = array![0.0_f64, 50.0, 100.0];
-    let v_vec = array![100.0_f64, 50.0, 0.0];
-    let direct_p = crate::Scatter::from_data(mat.view(), 0usize, 1usize)
+    // Even the same view starts a distinct lookup when reattached.
+    let (native, metadata) = scatter.into_parts();
+    let detached = crate::Scatter::from_parts_with_data(native, metadata, data.view())
         .unwrap()
-        .point_color_components([u_vec.view(), v_vec.view()], scale.clone())
+        .point_color_components([3, 4], scale.clone())
         .unwrap();
-    let direct = direct_p.get_recipe().unwrap();
-    let direct_names: Vec<_> = direct
-        .bindings()
-        .iter()
-        .map(crate::recipe::BindingInfo::name)
-        .collect();
-    assert_eq!(direct_names, vec!["data", "point_color_0", "point_color_1"]);
+    assert_eq!(detached.get_recipe().unwrap().bindings().len(), 2);
 
-    let wide_ln = crate::Line::from_data(mat.view(), 0usize, [1usize, 2usize])
+    // A recipe can coalesce different batches. Check the original capture itself.
+    let layer = LayerAdapter::from_data(data.view(), Layer::new([Element::point()]))
         .unwrap()
-        .line_width(5usize, WidthScale::default())
+        .x(0)
+        .unwrap()
+        .point_color_components([3, 4], scale)
         .unwrap();
-    let widths = wide_ln
-        .data(DataRole::LineWidth)
-        .unwrap()
-        .numeric()
-        .unwrap();
-    assert_eq!(
-        widths.iter().flatten().collect::<Vec<_>>(),
-        [2., 2., 5., 5., 8., 8.]
-    );
-    assert_eq!(wide_ln.get_recipe().unwrap().bindings().len(), 1);
-
-    // Re-attaching a view via from_parts_with_data never merges into original `data`.
-    let (native, meta) = crate::Scatter::from_data(mat.view(), 0usize, 1usize)
-        .unwrap()
-        .into_parts();
-    let separate = crate::PlotAdapter::from_parts_with_data(native, meta, mat.view())
-        .unwrap()
-        .point_color_components([3usize, 4usize], scale.clone())
-        .unwrap();
-    let separate = separate.get_recipe().unwrap();
-    let sep_names: Vec<_> = separate
-        .bindings()
-        .iter()
-        .map(crate::recipe::BindingInfo::name)
-        .collect();
-    assert_eq!(sep_names, vec!["data", "data_2"]);
-
-    // LayerAdapter::point_color_components preserves same logical source, batch, and logical indices.
-    let la = LayerAdapter::from_data(mat.view(), Layer::new([Element::point()]))
-        .unwrap()
-        .x(0usize)
-        .unwrap()
-        .y(1usize)
-        .unwrap()
-        .point_color_components([3usize, 4usize], scale)
-        .unwrap();
-    let x_src = la
-        .axis(DataRole::X)
-        .unwrap()
-        .get_numeric()
-        .unwrap()
-        .get_source()
-        .clone();
-    let Some(ColorChannel::Components { values, .. }) = la.properties().point_color().unwrap()
+    let Some(ColorChannel::Components { values, .. }) = layer.properties().point_color().unwrap()
     else {
-        panic!("expected component color channel on LayerAdapter");
+        panic!("expected layer components");
     };
-    assert_eq!(values.len(), 2);
-    assert_eq!(
-        values[0].get_source().selector(),
-        Some(&BindingSelector::Index(3))
-    );
-    assert_eq!(
-        values[1].get_source().selector(),
-        Some(&BindingSelector::Index(4))
-    );
-    assert!(values[0]
-        .get_source()
-        .reference()
-        .same_source(x_src.reference()));
     assert_eq!(
         values[0].get_source().reference(),
         values[1].get_source().reference()

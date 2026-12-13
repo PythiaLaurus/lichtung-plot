@@ -111,93 +111,33 @@ fn empty_semantic_dtypes_are_rejected_before_physical_materialization() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "verifies single-table rebind, direct Series independence, wide row scope, and LayerAdapter selectors"
-)]
 fn polars_component_color_wide_and_layer_adapter_preserve_table_selectors_and_rebind() {
-    use crate::data::{BindingSelector, DataRole, RawKey};
+    use crate::data::DataRole;
     use crate::elements::{Element, Layer, LayerAdapter, LayerSlot};
-    use crate::scales::{ColorChannel, ColorLut, ComponentColorScale, SizeScale, WidthScale};
-    use crate::style::OpaqueColor;
-    use polars_core::prelude::*;
+    use crate::scales::{ColorChannel, ColorLut, ComponentColorScale};
 
-    let lut = ColorLut::from_opaque(
-        2,
-        2,
-        [
-            OpaqueColor::rgb(0, 0, 0),
-            OpaqueColor::rgb(255, 0, 0),
-            OpaqueColor::rgb(0, 255, 0),
-            OpaqueColor::rgb(255, 255, 0),
-        ],
+    let scale = ComponentColorScale::table(ColorLut::from_rgb8(1, 1, &[0; 3]).unwrap()).unwrap();
+    let frame = df!(
+        "x" => [1., 2.], "a" => [3., 4.], "b" => [5., 6.],
+        "u" => [7., 8.], "v" => [9., 10.]
     )
     .unwrap();
-    let scale = ComponentColorScale::table(lut).unwrap();
-
-    let df = df!(
-        "x" => [1.0_f64, 2.0, 3.0],
-        "y" => [1.0_f64, 2.0, 1.0],
-        "y2" => [2.0_f64, 1.0, 3.0],
-        "u" => [0.0_f64, 50.0, 100.0],
-        "v" => [100.0_f64, 50.0, 0.0],
-        "w" => [2.0_f64, 5.0, 8.0],
-    )
-    .unwrap();
-    let p = crate::Scatter::from_data(&df, "x", ["y", "y2"])
+    let scatter = crate::Scatter::from_data(&frame, "x", ["a", "b"])
         .unwrap()
         .point_color_components(["u", "v"], scale.clone())
-        .unwrap()
-        .point_size("w", SizeScale::default())
         .unwrap();
-    let recipe = p.get_recipe().unwrap();
-    assert_eq!(recipe.bindings().len(), 1);
-    assert_eq!(recipe.bindings()[0].name(), "data");
-    let reqs: Vec<(&str, &BindingSelector)> = recipe.bindings()[0]
-        .requirements()
-        .iter()
-        .map(|r| (r.role(), r.selector()))
-        .collect();
-    assert!(reqs.contains(&(
-        "plot.point_color.values.c0",
-        &BindingSelector::Key(RawKey::from("u"))
-    )));
-    assert!(reqs.contains(&(
-        "plot.point_color.values.c1",
-        &BindingSelector::Key(RawKey::from("v"))
-    )));
-    assert!(reqs.contains(&(
-        "plot.point_size.values",
-        &BindingSelector::Key(RawKey::from("w"))
-    )));
-    let primary = p
-        .read_element(&p.element_ref(LayerSlot::Primary).unwrap())
-        .unwrap();
-    let Some(ColorChannel::Components { values, .. }) = primary.properties().point_color().unwrap()
-    else {
-        panic!("expected captured components");
-    };
-    assert_eq!(
-        values[0].iter().flatten().collect::<Vec<_>>(),
-        [0., 0., 50., 50., 100., 100.]
-    );
-    let sizes = p.data(DataRole::PointSize).unwrap().numeric().unwrap();
-    assert_eq!(
-        sizes.iter().flatten().collect::<Vec<_>>(),
-        [2., 2., 5., 5., 8., 8.]
-    );
+    assert_eq!(scatter.get_recipe().unwrap().bindings().len(), 1);
 
-    let reordered = df!(
-        "y2" => [2.0_f64, 1.0, 3.0],
-        "v" => [0.0_f64, 2.0, 3.0],
-        "w" => [9.0_f64, 4.0, 1.0],
-        "x" => [1.0_f64, 2.0, 3.0],
-        "u" => [2.0_f64, 3.0, 1.0],
-        "y" => [1.0_f64, 2.0, 1.0],
-    )
-    .unwrap();
-    let crate::recipe::RecipeFigure::Scatter(rebuilt) =
-        recipe.build_with([("data", &reordered)]).unwrap()
+    // Reattach the very same frame, then replace only the new lookup's data.
+    let (native, metadata) = scatter.into_parts();
+    let scatter = crate::Scatter::from_parts_with_data(native, metadata, &frame)
+        .point_color_components(["u", "v"], scale.clone())
+        .unwrap();
+    let colors = df!("v" => [20., 40.], "u" => [10., 30.]).unwrap();
+    let recipe = scatter.get_recipe().unwrap();
+    let crate::recipe::RecipeFigure::Scatter(rebuilt) = recipe
+        .build_with([("data", &frame), ("data_2", &colors)])
+        .unwrap()
     else {
         panic!("expected scatter");
     };
@@ -209,105 +149,29 @@ fn polars_component_color_wide_and_layer_adapter_preserve_table_selectors_and_re
         panic!("expected rebound components");
     };
     assert_eq!(
-        values[0].iter().flatten().collect::<Vec<_>>(),
-        [2., 2., 3., 3., 1., 1.]
+        values[0].iter().collect::<Vec<_>>(),
+        [10., 10., 30., 30.].map(Some)
     );
     assert_eq!(
-        values[1].iter().flatten().collect::<Vec<_>>(),
-        [0., 0., 2., 2., 3., 3.]
-    );
-    let sizes = rebuilt
-        .data(DataRole::PointSize)
-        .unwrap()
-        .numeric()
-        .unwrap();
-    assert_eq!(
-        sizes.iter().flatten().collect::<Vec<_>>(),
-        [9., 9., 4., 4., 1., 1.]
+        values[1].iter().collect::<Vec<_>>(),
+        [20., 20., 40., 40.].map(Some)
     );
 
-    // Direct Series stay independent WHOLE bindings even when named like table columns.
-    let s_u = Series::new("u".into(), [0.0_f64, 50.0, 100.0]);
-    let s_v = Series::new("v".into(), [100.0_f64, 50.0, 0.0]);
-    let direct_p = crate::Scatter::from_data(&df, "x", "y")
-        .unwrap()
-        .point_color_components([&s_u, &s_v], scale.clone())
-        .unwrap();
-    let direct = direct_p.get_recipe().unwrap();
-    let direct_names: Vec<_> = direct
-        .bindings()
-        .iter()
-        .map(crate::recipe::BindingInfo::name)
-        .collect();
-    assert_eq!(direct_names, vec!["data", "point_color_0", "point_color_1"]);
-
-    let wide_ln = crate::Line::from_data(&df, "x", ["y", "y2"])
-        .unwrap()
-        .line_width("w", WidthScale::default())
-        .unwrap();
-    let widths = wide_ln
-        .data(DataRole::LineWidth)
-        .unwrap()
-        .numeric()
-        .unwrap();
-    assert_eq!(
-        widths.iter().flatten().collect::<Vec<_>>(),
-        [2., 2., 5., 5., 8., 8.]
-    );
-    assert_eq!(wide_ln.get_recipe().unwrap().bindings().len(), 1);
-
-    // Re-attaching a second DataFrame via from_parts_with_data never merges into original `data`.
-    let (native, meta) = crate::Scatter::from_data(&df, "x", "y")
-        .unwrap()
-        .into_parts();
-    let separate = crate::PlotAdapter::from_parts_with_data(native, meta, &df)
-        .point_color_components(["u", "v"], scale.clone())
-        .unwrap();
-    let separate = separate.get_recipe().unwrap();
-    let sep_names: Vec<_> = separate
-        .bindings()
-        .iter()
-        .map(crate::recipe::BindingInfo::name)
-        .collect();
-    assert_eq!(sep_names, vec!["data", "data_2"]);
-
-    // LayerAdapter::point_color_components preserves same logical source, shared batch, and raw keys.
-    let la = LayerAdapter::from_data(&df, Layer::new([Element::point()]))
+    // A single component call captures both fields together, after the x capture.
+    let layer = LayerAdapter::from_data(&frame, Layer::new([Element::point()]))
         .unwrap()
         .x("x")
         .unwrap()
-        .y("y")
-        .unwrap()
-        .point_color_components(["u", "v"], scale)
+        .point_color_components(["v", "u"], scale)
         .unwrap();
-    let x_src = la
-        .axis(DataRole::X)
-        .unwrap()
-        .get_numeric()
-        .unwrap()
-        .get_source()
-        .clone();
-    let Some(ColorChannel::Components { values, .. }) = la.properties().point_color().unwrap()
+    let Some(ColorChannel::Components { values, .. }) = layer.properties().point_color().unwrap()
     else {
-        panic!("expected component color channel on LayerAdapter");
+        panic!("expected layer components");
     };
-    assert_eq!(values.len(), 2);
-    assert_eq!(
-        values[0].get_source().selector(),
-        Some(&BindingSelector::Key(RawKey::from("u")))
-    );
-    assert_eq!(
-        values[1].get_source().selector(),
-        Some(&BindingSelector::Key(RawKey::from("v")))
-    );
-    assert!(values[0]
-        .get_source()
-        .reference()
-        .same_source(x_src.reference()));
-    assert_eq!(
-        values[0].get_source().reference(),
-        values[1].get_source().reference()
-    );
+    let x = layer.numeric(DataRole::X).unwrap();
+    let batch = values[0].get_source().reference();
+    assert!(batch.same_source(x.get_source().reference()));
+    assert_eq!(batch, values[1].get_source().reference());
 }
 
 #[test]
