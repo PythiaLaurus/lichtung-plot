@@ -23,43 +23,89 @@ impl AssetView {
     }
 }
 
+enum Visit<'a, 'input> {
+    Enter(Node<'a, 'input>),
+    Leave(NodeId),
+}
+
 struct Source<'a, 'input> {
     ids: HashMap<&'a str, Node<'a, 'input>>,
     sheet: simplecss::StyleSheet<'a>,
-    finished: HashMap<NodeId, bool>,
+    pending: Vec<Visit<'a, 'input>>,
+    images: &'a mut Vec<Vec<u8>>,
     outlined: bool,
 }
 
+fn push<T>(stack: &mut Vec<T>, value: T) -> Result<()> {
+    stack.try_reserve(1).map_err(|e| storage(&e))?;
+    stack.push(value);
+    Ok(())
+}
+
+fn storage(error: &std::collections::TryReserveError) -> Error {
+    Error::Render(format!("SVG outline traversal: {error}").into())
+}
+
 fn inspect(bytes: &[u8], outlined: bool) -> Result<()> {
+    // Each embedded document has its own IDs and can outlive the parent XML.
+    let mut images = Vec::new();
+    inspect_document(bytes, outlined, &mut images)?;
+    while let Some(image) = images.pop() {
+        operation::checkpoint()?;
+        inspect_document(&image, outlined, &mut images)?;
+    }
+    Ok(())
+}
+
+fn inspect_document(bytes: &[u8], outlined: bool, images: &mut Vec<Vec<u8>>) -> Result<()> {
     let doc = resources::parse(resources::utf8(bytes)?)?;
     let mut source = Source {
         ids: HashMap::new(),
         sheet: css::sheet(&doc),
-        finished: HashMap::new(),
+        pending: Vec::new(),
+        images,
         outlined,
     };
     for node in doc.descendants().filter(Node::is_element) {
         operation::check()?;
         if let Some(id) = node.attribute("id") {
+            source.ids.try_reserve(1).map_err(|e| storage(&e))?;
             source.ids.insert(id, node);
         }
     }
-    source.visit(doc.root_element(), 0)
+    // Only an edge back into the active chain is a cycle. Completed
+    // definitions can be shared by any number of use and clip references.
+    let mut finished = HashMap::new();
+    push(&mut source.pending, Visit::Enter(doc.root_element()))?;
+    while let Some(step) = source.pending.pop() {
+        operation::check()?;
+        let node = match step {
+            Visit::Leave(id) => {
+                finished.insert(id, true);
+                continue;
+            }
+            Visit::Enter(node) => node,
+        };
+        match finished.get(&node.id()) {
+            Some(true) => continue,
+            Some(false) => return Err(Error::Render("recursive SVG geometry".into())),
+            None => {}
+        }
+        if finished.len().is_multiple_of(256) {
+            operation::checkpoint()?;
+        }
+        finished.try_reserve(1).map_err(|e| storage(&e))?;
+        finished.insert(node.id(), false);
+        push(&mut source.pending, Visit::Leave(node.id()))?;
+        let start = source.pending.len();
+        source.visit(node)?;
+        source.pending[start..].reverse();
+    }
+    Ok(())
 }
 
 impl<'a, 'input> Source<'a, 'input> {
-    fn visit(&mut self, node: Node<'a, 'input>, depth: usize) -> Result<()> {
-        operation::check()?;
-        match self.finished.get(&node.id()) {
-            Some(true) => return Ok(()),
-            None if depth <= 128 => {}
-            _ => {
-                return Err(Error::Render(
-                    "recursive or excessively nested SVG geometry".into(),
-                ))
-            }
-        }
-        self.finished.insert(node.id(), false);
+    fn visit(&mut self, node: Node<'a, 'input>) -> Result<()> {
         let declarations = css::declarations(node, &self.sheet);
         let property = |name| {
             declarations
@@ -71,7 +117,6 @@ impl<'a, 'input> Source<'a, 'input> {
                 .map(str::trim)
         };
         if property("display") == Some("none") {
-            self.finished.insert(node.id(), true);
             return Ok(());
         }
         if let Some(value) = property("transform").filter(|v| *v != "none") {
@@ -120,14 +165,12 @@ impl<'a, 'input> Source<'a, 'input> {
                 .ok_or_else(|| {
                     Error::Render(format!("unsupported or unresolved SVG {name} {value:?}").into())
                 })?;
-            self.visit(*target, depth + 1)?;
+            push(&mut self.pending, Visit::Enter(*target))?;
         }
-        self.geometry(node, depth)?;
-        self.finished.insert(node.id(), true);
-        Ok(())
+        self.geometry(node)
     }
 
-    fn geometry(&mut self, node: Node<'a, 'input>, depth: usize) -> Result<()> {
+    fn geometry(&mut self, node: Node<'a, 'input>) -> Result<()> {
         let shape = |tag| {
             matches!(
                 tag,
@@ -146,7 +189,7 @@ impl<'a, 'input> Source<'a, 'input> {
                         format!("embedded raster image {mime} has no vector geometry").into(),
                     ));
                 }
-                inspect(&nested, self.outlined)?;
+                push(self.images, nested)?;
             }
             "use" => {
                 let target = href()
@@ -164,7 +207,7 @@ impl<'a, 'input> Source<'a, 'input> {
                         "unsupported indirect SVG clipPath use".into(),
                     ));
                 }
-                self.visit(*target, depth + 1)?;
+                push(&mut self.pending, Visit::Enter(*target))?;
             }
             "text" | "tspan" | "textPath" if self.outlined => {
                 return Err(Error::Render("missing frozen SVG text outlines".into()));
@@ -173,6 +216,7 @@ impl<'a, 'input> Source<'a, 'input> {
             "svg" | "g" | "a" | "symbol" | "clipPath" | "marker" | "text" | "tspan"
             | "textPath" => {
                 for child in node.children().filter(Node::is_element) {
+                    operation::check()?;
                     let name = child.tag_name().name();
                     // Definition content is checked at a reference, not at declaration.
                     match name {
@@ -186,7 +230,7 @@ impl<'a, 'input> Source<'a, 'input> {
                         }
                         _ => {}
                     }
-                    self.visit(child, depth + 1)?;
+                    push(&mut self.pending, Visit::Enter(child))?;
                 }
             }
             "path" => {

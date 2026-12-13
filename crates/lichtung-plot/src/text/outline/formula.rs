@@ -79,8 +79,7 @@ fn outline(graphic: &Graphic) -> Result<BezPath> {
     let (tree, scale, viewport) = graphic.content.outline_tree()?;
     let mut regions = Regions::default();
     let clips = regions.clipped(0..0, viewport.to_path(0.))?;
-    regions.group(tree.root(), scale, clips)?;
-    regions.union()
+    regions.walk(tree.root(), scale, clips)
 }
 
 fn affine(t: skia::Transform) -> Affine {
@@ -108,71 +107,109 @@ fn bezier(path: &skia::Path, transform: Affine) -> Result<BezPath> {
     Ok(BezPath::from_vec(elements))
 }
 
-impl Regions {
-    fn clipped(&mut self, parent: Range<usize>, path: BezPath) -> Result<Range<usize>> {
-        let id = self.add(path, FillRule::NonZero)?;
-        let start = self.clip_pool.len();
-        reserve_source(&mut self.clip_pool, parent.len() + 1)?;
-        self.clip_pool.extend_from_within(parent);
-        self.clip_pool.push(id);
-        Ok(start..self.clip_pool.len())
-    }
+struct Frame<'a> {
+    transform: Affine,
+    clips: Range<usize>,
+    clip: Option<&'a usvg::ClipPath>,
+    children: std::slice::Iter<'a, usvg::Node>,
+}
 
-    fn nested_image(
-        &mut self,
-        tree: &usvg::Tree,
-        transform: Affine,
-        clips: Range<usize>,
-    ) -> Result<()> {
-        let size = tree.size();
-        let viewport = kurbo::Rect::new(0., 0., f64::from(size.width()), f64::from(size.height()));
-        let clips = self.clipped(clips, transform * viewport.to_path(0.))?;
-        self.group(tree.root(), transform, clips)
-    }
-
-    fn group(
-        &mut self,
-        group: &usvg::Group,
-        parent: Affine,
-        mut clips: Range<usize>,
-    ) -> Result<()> {
+impl<'a> Frame<'a> {
+    fn new(group: &'a usvg::Group, parent: Affine, clips: Range<usize>) -> Result<Self> {
         operation::checkpoint()?;
-        let transform = parent * affine(group.transform());
         if group.mask().is_some() || !group.filters().is_empty() {
             return Err(Error::Render(
                 "SVG mask or filter has no solid vector outline".into(),
             ));
         }
-        // Clip siblings contribute a union, while linked clips intersect.
-        let mut next = group.clip_path();
-        while let Some(clip) = next {
-            let mut children = Self::default();
-            children.group(clip.root(), transform * affine(clip.transform()), 0..0)?;
-            clips = self.clipped(clips, children.union()?)?;
-            next = clip.clip_path();
-        }
-        for child in group.children() {
+        Ok(Self {
+            transform: parent * affine(group.transform()),
+            clips,
+            clip: group.clip_path(),
+            children: group.children().iter(),
+        })
+    }
+}
+
+impl Regions {
+    fn clipped(&mut self, parent: Range<usize>, path: BezPath) -> Result<Range<usize>> {
+        let id = self.add(path, FillRule::NonZero)?;
+        // A descending chain can extend the existing prefix in place.
+        let start = if parent.end == self.clip_pool.len() {
+            parent.start
+        } else {
+            let start = self.clip_pool.len();
+            reserve_source(&mut self.clip_pool, parent.len())?;
+            self.clip_pool.extend_from_within(parent);
+            start
+        };
+        reserve_source(&mut self.clip_pool, 1)?;
+        self.clip_pool.push(id);
+        Ok(start..self.clip_pool.len())
+    }
+
+    fn nested_image<'a>(
+        &mut self,
+        image: &'a usvg::Image,
+        transform: Affine,
+        clips: Range<usize>,
+    ) -> Result<Frame<'a>> {
+        let usvg::ImageKind::SVG(tree) = image.kind() else {
+            return Err(Error::Render(
+                "embedded raster image has no vector geometry".into(),
+            ));
+        };
+        let size = tree.size();
+        let viewport = kurbo::Rect::new(0., 0., f64::from(size.width()), f64::from(size.height()));
+        let clips = self.clipped(clips, transform * viewport.to_path(0.))?;
+        Frame::new(tree.root(), transform, clips)
+    }
+
+    fn walk(mut self, root: &usvg::Group, scale: Affine, clips: Range<usize>) -> Result<BezPath> {
+        let mut frame = Frame::new(root, scale, clips)?;
+        let mut parents: Vec<(Frame<'_>, Option<Self>)> = Vec::new();
+        loop {
             operation::check()?;
-            match child {
-                usvg::Node::Group(g) => self.group(g, transform, clips.clone())?,
-                usvg::Node::Path(path) if path.is_visible() => {
-                    self.paint(path, transform, clips.clone())?;
+            let transform = frame.transform;
+            let (next, saved) = if let Some(clip) = frame.clip {
+                // A clip's children form their own union. Suspend the current
+                // assembly until that union is ready to intersect it.
+                frame.clip = clip.clip_path();
+                let child = Frame::new(clip.root(), transform * affine(clip.transform()), 0..0)?;
+                (child, Some(std::mem::take(&mut self)))
+            } else if let Some(child) = frame.children.next() {
+                let child = match child {
+                    usvg::Node::Group(g) => Frame::new(g, transform, frame.clips.clone())?,
+                    usvg::Node::Path(path) if path.is_visible() => {
+                        self.paint(path, transform, frame.clips.clone())?;
+                        continue;
+                    }
+                    usvg::Node::Image(image) if image.is_visible() => {
+                        self.nested_image(image, transform, frame.clips.clone())?
+                    }
+                    usvg::Node::Text(_) => {
+                        return Err(Error::Render("missing frozen SVG text outlines".into()))
+                    }
+                    _ => continue,
+                };
+                (child, None)
+            } else {
+                let Some((mut parent, saved)) = parents.pop() else {
+                    return self.union();
+                };
+                if let Some(mut outer) = saved {
+                    parent.clips = outer.clipped(parent.clips, self.union()?)?;
+                    self = outer;
                 }
-                usvg::Node::Image(image) if image.is_visible() => {
-                    let usvg::ImageKind::SVG(tree) = image.kind() else {
-                        return Err(Error::Render(
-                            "embedded raster image has no vector geometry".into(),
-                        ));
-                    };
-                    self.nested_image(tree, transform, clips.clone())?;
-                }
-                usvg::Node::Text(_) => {
-                    return Err(Error::Render("missing frozen SVG text outlines".into()))
-                }
-                _ => {}
-            }
+                frame = parent;
+                continue;
+            };
+            parents
+                .try_reserve(1)
+                .map_err(|e| Error::Render(format!("SVG group stack: {e}").into()))?;
+            parents.push((frame, saved));
+            frame = next;
         }
-        Ok(())
     }
 
     fn paint(&mut self, path: &usvg::Path, transform: Affine, clips: Range<usize>) -> Result<()> {
