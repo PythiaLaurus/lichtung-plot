@@ -999,7 +999,62 @@
           "elements": {
             "items": {
               "additionalProperties": false,
+              "allOf": [
+                {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "text"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "visible"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "opacity"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "blend"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "isolation"
+                      ]
+                    }
+                  ],
+                  "if": {
+                    "properties": {
+                      "role": {
+                        "const": "path_text"
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "text": {
+                        "properties": {
+                          "layout": {
+                            "$ref": "#/$defs/PathTextStyleLayout"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
               "properties": {
+                "blend": {
+                  "$ref": "#/$defs/String"
+                },
                 "element_path": {
                   "items": {
                     "anyOf": [
@@ -1019,13 +1074,32 @@
                   ],
                   "type": "array"
                 },
+                "isolation": {
+                  "enum": [
+                    "auto",
+                    "isolate"
+                  ]
+                },
+                "opacity": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "role": {
+                  "enum": [
+                    "text",
+                    "path_text"
+                  ]
+                },
                 "text": {
                   "$ref": "#/$defs/ProseStyle"
+                },
+                "visible": {
+                  "$ref": "#/$defs/bool"
                 }
               },
               "required": [
-                "element_path",
-                "text"
+                "element_path"
               ],
               "type": "object"
             },
@@ -2782,40 +2856,7 @@
                 "properties": {
                   "members": {
                     "items": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "channel": {
-                          "enum": [
-                            "color",
-                            "point_color",
-                            "line_color",
-                            "fill_color",
-                            "edge_color",
-                            "text_color",
-                            "size",
-                            "point_size",
-                            "width",
-                            "line_width",
-                            "point_alpha",
-                            "line_alpha",
-                            "fill_alpha"
-                          ]
-                        },
-                        "component": {
-                          "minimum": 0,
-                          "type": "integer"
-                        },
-                        "layer": {
-                          "$ref": "#/$defs/LayerSlot"
-                        },
-                        "panel": {
-                          "$ref": "#/$defs/PanelPath"
-                        }
-                      },
-                      "required": [
-                        "channel"
-                      ],
-                      "type": "object"
+                      "$ref": "#/$defs/ScaleRef"
                     },
                     "type": "array"
                   },
@@ -2981,40 +3022,7 @@
                 "properties": {
                   "members": {
                     "items": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "channel": {
-                          "enum": [
-                            "color",
-                            "point_color",
-                            "line_color",
-                            "fill_color",
-                            "edge_color",
-                            "text_color",
-                            "size",
-                            "point_size",
-                            "width",
-                            "line_width",
-                            "point_alpha",
-                            "line_alpha",
-                            "fill_alpha"
-                          ]
-                        },
-                        "component": {
-                          "minimum": 0,
-                          "type": "integer"
-                        },
-                        "layer": {
-                          "$ref": "#/$defs/LayerSlot"
-                        },
-                        "panel": {
-                          "$ref": "#/$defs/PanelPath"
-                        }
-                      },
-                      "required": [
-                        "channel"
-                      ],
-                      "type": "object"
+                      "$ref": "#/$defs/ScaleRef"
                     },
                     "type": "array"
                   },
@@ -7025,6 +7033,47 @@
           {
             "if": {
               "properties": {
+                "selector": {
+                  "properties": {
+                    "role": {
+                      "const": "path_text"
+                    }
+                  },
+                  "required": [
+                    "role"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "properties": {
+                  "properties": {
+                    "text_layout": {
+                      "$ref": "#/$defs/PathTextStyleLayout"
+                    }
+                  }
+                },
+                "selector": {
+                  "properties": {
+                    "layer": {
+                      "not": {
+                        "const": "primary"
+                      }
+                    },
+                    "side": false
+                  },
+                  "required": [
+                    "layer",
+                    "element_path"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
                 "properties": {
                   "required": [
                     "text"
@@ -8418,6 +8467,13 @@
       },
       "required": [],
       "type": "object"
+    },
+    "GuideTextRole": {
+      "enum": [
+        "title",
+        "entry",
+        "number"
+      ]
     },
     "HeatmapLayout": {
       "oneOf": [
@@ -11664,6 +11720,12 @@
         }
       ]
     },
+    "OutlineSpace": {
+      "enum": [
+        "page",
+        "local"
+      ]
+    },
     "Padding": {
       "anyOf": [
         {
@@ -12740,6 +12802,38 @@
             "binding"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "text_outline": {
+              "additionalProperties": false,
+              "properties": {
+                "panel": {
+                  "$ref": "#/$defs/PanelPath"
+                },
+                "source": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "space": {
+                  "$ref": "#/$defs/OutlineSpace"
+                },
+                "target": {
+                  "$ref": "#/$defs/TextTarget"
+                }
+              },
+              "required": [
+                "source",
+                "target"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "text_outline"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -13050,6 +13144,41 @@
       },
       "required": [],
       "type": "object"
+    },
+    "PathTextStyleLayout": {
+      "$ref": "#/$defs/TextLayout",
+      "allOf": [
+        {
+          "properties": {
+            "alignment": false,
+            "anchor": false,
+            "bounds": {
+              "properties": {
+                "max_height": {
+                  "const": false
+                },
+                "max_width": {
+                  "const": false
+                }
+              }
+            },
+            "offset": false,
+            "orientation": false,
+            "overflow": {
+              "properties": {
+                "failure": {
+                  "not": {
+                    "const": "visible"
+                  }
+                }
+              }
+            },
+            "overlap": false,
+            "rotation_mode": false,
+            "wrapping": false
+          }
+        }
+      ]
     },
     "PlacePoint": {
       "oneOf": [
@@ -36486,40 +36615,7 @@
             "properties": {
               "members": {
                 "items": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "channel": {
-                      "enum": [
-                        "color",
-                        "point_color",
-                        "line_color",
-                        "fill_color",
-                        "edge_color",
-                        "text_color",
-                        "size",
-                        "point_size",
-                        "width",
-                        "line_width",
-                        "point_alpha",
-                        "line_alpha",
-                        "fill_alpha"
-                      ]
-                    },
-                    "component": {
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "layer": {
-                      "$ref": "#/$defs/LayerSlot"
-                    },
-                    "panel": {
-                      "$ref": "#/$defs/PanelPath"
-                    }
-                  },
-                  "required": [
-                    "channel"
-                  ],
-                  "type": "object"
+                  "$ref": "#/$defs/ScaleRef"
                 },
                 "type": "array"
               },
@@ -44953,6 +45049,41 @@
         "layout"
       ]
     },
+    "ScaleRef": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "enum": [
+            "color",
+            "point_color",
+            "line_color",
+            "fill_color",
+            "edge_color",
+            "text_color",
+            "size",
+            "point_size",
+            "width",
+            "line_width",
+            "point_alpha",
+            "line_alpha",
+            "fill_alpha"
+          ]
+        },
+        "component": {
+          "$ref": "#/$defs/usize"
+        },
+        "layer": {
+          "$ref": "#/$defs/LayerSlot"
+        },
+        "panel": {
+          "$ref": "#/$defs/PanelPath"
+        }
+      },
+      "required": [
+        "channel"
+      ],
+      "type": "object"
+    },
     "SequentialGradient": {
       "additionalProperties": false,
       "allOf": [
@@ -47201,6 +47332,352 @@
         "mathml",
         "markdown",
         "html"
+      ]
+    },
+    "TextTarget": {
+      "oneOf": [
+        {
+          "enum": [
+            "title",
+            "subtitle",
+            "caption",
+            "text_panel_title",
+            "text_panel_body",
+            "value_explanation"
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "column": {
+              "$ref": "#/$defs/usize"
+            },
+            "kind": {
+              "const": "column_header"
+            }
+          },
+          "required": [
+            "kind",
+            "column"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "row_header"
+            },
+            "row": {
+              "$ref": "#/$defs/usize"
+            }
+          },
+          "required": [
+            "kind",
+            "row"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "row_title"
+            },
+            "row": {
+              "$ref": "#/$defs/usize"
+            }
+          },
+          "required": [
+            "kind",
+            "row"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "$ref": "#/$defs/usize"
+            },
+            "kind": {
+              "const": "facet_strip"
+            }
+          },
+          "required": [
+            "kind",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "axis": {
+              "$ref": "#/$defs/AxisRef"
+            },
+            "kind": {
+              "const": "axis_title"
+            }
+          },
+          "required": [
+            "kind",
+            "axis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "axis": {
+              "$ref": "#/$defs/AxisRef"
+            },
+            "index": {
+              "$ref": "#/$defs/usize"
+            },
+            "kind": {
+              "const": "tick_label"
+            }
+          },
+          "required": [
+            "kind",
+            "axis",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "axis": {
+              "$ref": "#/$defs/AxisRef"
+            },
+            "index": {
+              "$ref": "#/$defs/usize"
+            },
+            "kind": {
+              "const": "minor_tick_label"
+            }
+          },
+          "required": [
+            "kind",
+            "axis",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "axis": {
+              "$ref": "#/$defs/AxisRef"
+            },
+            "kind": {
+              "const": "axis_explanation"
+            }
+          },
+          "required": [
+            "kind",
+            "axis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "axis": {
+              "$ref": "#/$defs/AxisRef"
+            },
+            "kind": {
+              "const": "minor_tick_explanation"
+            }
+          },
+          "required": [
+            "kind",
+            "axis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "axis": {
+              "$ref": "#/$defs/AxisRef"
+            },
+            "kind": {
+              "const": "time_context"
+            }
+          },
+          "required": [
+            "kind",
+            "axis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "role": {
+                    "const": "title"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "index": {
+                    "const": 0
+                  }
+                }
+              }
+            }
+          ],
+          "properties": {
+            "index": {
+              "$ref": "#/$defs/usize"
+            },
+            "kind": {
+              "const": "guide"
+            },
+            "role": {
+              "$ref": "#/$defs/GuideTextRole"
+            },
+            "section": {
+              "$ref": "#/$defs/usize"
+            }
+          },
+          "required": [
+            "kind",
+            "section",
+            "role",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "guide_explanation"
+            },
+            "section": {
+              "$ref": "#/$defs/usize"
+            }
+          },
+          "required": [
+            "kind",
+            "section"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "guide_missing"
+            },
+            "section": {
+              "$ref": "#/$defs/usize"
+            }
+          },
+          "required": [
+            "kind",
+            "section"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "role": {
+                    "const": "title"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "index": {
+                    "const": 0
+                  }
+                }
+              }
+            }
+          ],
+          "properties": {
+            "index": {
+              "$ref": "#/$defs/usize"
+            },
+            "kind": {
+              "const": "scale"
+            },
+            "role": {
+              "$ref": "#/$defs/GuideTextRole"
+            },
+            "scale": {
+              "$ref": "#/$defs/ScaleRef"
+            }
+          },
+          "required": [
+            "kind",
+            "scale",
+            "role",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "scale_explanation"
+            },
+            "scale": {
+              "$ref": "#/$defs/ScaleRef"
+            }
+          },
+          "required": [
+            "kind",
+            "scale"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "scale_combination"
+            },
+            "scale": {
+              "$ref": "#/$defs/ScaleRef"
+            }
+          },
+          "required": [
+            "kind",
+            "scale"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "$ref": "#/$defs/usize"
+            },
+            "kind": {
+              "const": "panel_annotation"
+            }
+          },
+          "required": [
+            "kind",
+            "index"
+          ],
+          "type": "object"
+        }
       ]
     },
     "TextTheme": {

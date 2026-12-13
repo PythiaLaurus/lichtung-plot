@@ -13,7 +13,7 @@ use crate::{
     recipe::{
         capture::Capture,
         codec::{array_items, choice, field, invalid, table, Codec},
-        declaration::BindingRequirement,
+        declaration::{BindingRequirement, Inputs},
         resolve::Resolver,
         CanvasRecipeScope,
     },
@@ -266,7 +266,7 @@ impl Blueprint {
         item: &Item,
         path: &str,
         fallback: Option<&str>,
-        requirements: &mut Vec<BindingRequirement>,
+        requirements: &mut Inputs,
     ) -> Result<Self> {
         let formulas = crate::recipe::boxes::ReadScope::begin();
         let fields = grammar::record_fields(item, FIELDS)?;
@@ -283,7 +283,8 @@ impl Blueprint {
         canvas.default_theme =
             field::<Option<Theme>>(fields, "default_theme", Some(None))?.map(Arc::new);
         canvas.root_size = field(fields, "size", Some(crate::layout::RootRequest::Natural))?;
-        read_configuration(&mut canvas, fields, path, fallback, requirements, layout)?;
+        let bindings = &mut requirements.bindings;
+        read_configuration(&mut canvas, fields, path, fallback, bindings, layout)?;
         let mut panels = Vec::new();
         let mut floating = Vec::new();
         if let Some(items) = fields.get("panels") {
@@ -358,7 +359,7 @@ impl Blueprint {
         // Header cuts and occupancy are checked without opening bound data.
         canvas.validate_recipe_topology()?;
         Ok(Self {
-            formulas: formulas.finish(item, path, requirements)?,
+            formulas: formulas.finish(item, path, &mut requirements.bindings)?,
             canvas,
             panels,
             floating,
@@ -486,7 +487,7 @@ fn read_panel(
     canvas: &mut Canvas,
     path: &str,
     fallback: Option<&str>,
-    requirements: &mut Vec<BindingRequirement>,
+    requirements: &mut Inputs,
     layout: bool,
 ) -> Result<Option<PanelBuild>> {
     let mut allowed = grammar::names(PANEL_FIELDS);

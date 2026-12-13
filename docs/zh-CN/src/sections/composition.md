@@ -206,7 +206,12 @@ Rust 路径文字的完整配方保留原始 `Path2D`，或独立层的 `x`、`y
 `Element::pathtext(plot.element_ref("river")?, "北段").gap(4.)?`。
 即使标注先绘制，完整配方也会把它重新连到新图中的真实线条。请从新图查询引用。
 用 `repeat_groups(true)` 为每个原始连线组标注，再用 `group(key)` 单独编辑某组。
-样式配方不支持路径文字。
+
+若只复用文字外观，Rust 可用 `target.apply_style(&full.style()?)?`，
+Python 可用 `target.apply_style(full.style())`，也可以直接提取样式配方。
+具名层及其嵌套组中相同位置的路径文字相互匹配。目标保留自己的正文、路径、
+方向、站位、断笔留白和逐组编辑。提取样式时无需绑定源路径。普通文字与路径
+文字不能互相替代。
 
 若要不写绘图程序而直接运行声明，先创建 `measurements.csv`，含两列
 `day,rain` 及两行 `1,2`、`3,5`；再在同一目录将下列内容保存为 `trend.toml`：
@@ -235,6 +240,39 @@ lichtung-plot fonts check "Noto Sans" --json
 CSV、TSV、JSON、NPY、NPZ 和 Parquet 均由原生核心从本地读取。
 明给内存绑定会跳过该绑定的默认文件及读取选项。`check` 验证实际科学输入，
 不出图。完整语法参见共用[配方合同](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/09_DATA_ADAPTERS.md)。
+
+### 把面板文字用作路径
+
+下面的完整配方在源页面的原位置绘制字母 B 的轮廓。修改 `notes` 面板的正文，
+重新构建即可更新路径。
+
+```toml
+recipe_version = "0.5.0"
+[sources.sheet.canvas]
+rows = 1
+columns = 1
+panels = [{row=0, column=0, name="notes", text={title="Key", body="B"}}]
+
+[plot]
+kind = "drawing"
+input.blank = {}
+primary_present = false
+[[plot.added_layers]]
+slot = 0
+elements = [{kind="path", transform="figure_px", path={text_outline={source="sheet", panel="notes", target="text_panel_body"}}}]
+```
+
+`panel` 选择源页面上实际拥有文字的面板。这里 `[0,0]` 与 `"notes"` 指向同一格。
+图标题用 `target="title"`，文字面板的标题用 `target="text_panel_title"`。
+带参数的目标写成表。例如，省略 `panel`，用 `target={kind="row_title",row=1}`
+选取 Canvas 自身的第二行行标题。在科学图面板中，
+`target={kind="tick_label",axis="x",index=1}` 选取原始的第二个刻度槽，
+即使横轴反向也不重新编号。
+
+路径与 `text_metrics` 取自同一份冻结文字，保留实际裁剪。在 `text_outline`
+内写 `space="local"`，即可把首个落笔点放在原点。
+[目标表](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/09_DATA_ADAPTERS.md#path-commands)
+还列出了分面条、注释、图例和通道标尺的写法。
 
 ### 复用公式片段的外观
 

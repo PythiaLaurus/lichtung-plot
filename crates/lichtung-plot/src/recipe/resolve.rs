@@ -265,6 +265,7 @@ pub(crate) struct Resolver<'a> {
     inputs: &'a Bindings<'a>,
     base: &'a Path,
     cache: HashMap<String, (BindingObject<'a>, DataSourceRef)>,
+    outputs: HashMap<String, crate::Output>,
     projection: super::bindings::KeyProjection,
     rectangle: Option<Rectangle>,
 }
@@ -281,9 +282,21 @@ impl<'a> Resolver<'a> {
             inputs,
             base,
             cache: HashMap::new(),
+            outputs: HashMap::new(),
             projection: super::bindings::KeyProjection::default(),
             rectangle: None,
         })
+    }
+
+    pub(super) fn freeze(&mut self, name: String, output: crate::Output) {
+        self.outputs.insert(name, output);
+    }
+
+    pub(crate) fn output(&self, source: &super::declaration::SourceLink) -> Result<&crate::Output> {
+        crate::operation::checkpoint()?;
+        self.outputs
+            .get(&source.name)
+            .ok_or_else(|| source.missing())
     }
 
     pub(crate) fn take_captured_labels(&mut self) -> crate::formatting::Labels {
@@ -418,7 +431,7 @@ impl<'a> Resolver<'a> {
 
     pub(crate) fn asset_path(&self, path: &Path) -> Result<crate::composition::ImageAsset> {
         let path = super::source::expand_path(path, self.base)?;
-        crate::composition::ImageAsset::from_path(&path)
+        crate::composition::ImageAsset::read_path(&path)
             .map_err(|error| error.with_input_path(&path))
     }
 

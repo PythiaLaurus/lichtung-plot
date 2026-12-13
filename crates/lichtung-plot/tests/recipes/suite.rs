@@ -5,6 +5,7 @@ mod concise_time;
 mod configuration;
 mod definitions;
 mod formulas;
+mod outlines;
 mod run;
 mod significance;
 mod theme;

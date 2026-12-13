@@ -15,7 +15,7 @@ use crate::{
             table, Codec,
         },
         collection::CategoryRequest,
-        declaration::{BindingRequirement, BindingValueType, Group},
+        declaration::{BindingRequirement, BindingValueType, Group, Inputs},
         plot_input::CollectionMode,
         resolve::Resolver,
     },
@@ -546,7 +546,7 @@ impl Interaction {
 fn interactions(
     fields: &dyn TableLike,
     path: &str,
-    requirements: &mut Vec<BindingRequirement>,
+    requirements: &mut Inputs,
 ) -> Result<Option<Vec<Interaction>>> {
     let Some(items) = fields
         .get("interaction_styles")
@@ -1376,8 +1376,9 @@ pub(super) fn read(
     path: &str,
     main_binding: Option<&str>,
     fallback: Option<&str>,
-    requirements: &mut Vec<BindingRequirement>,
+    inputs: &mut Inputs,
 ) -> Result<ConfigurePlot> {
+    let requirements = &mut inputs.bindings;
     let alpha = read_alpha(fields, path, mode, main_binding, fallback, requirements)?;
     let significance = fields
         .get("significance")
@@ -1394,7 +1395,8 @@ pub(super) fn read(
     let categorical = field(fields, "categorical_color_scale", Some(None))?;
     let continuous = field(fields, "continuous_color_scale", Some(None))?;
     let significance_style = field(fields, "significance_mark_style", Some(None))?;
-    let interaction = interactions(fields, path, requirements)?;
+    let interaction = interactions(fields, path, inputs)?;
+    let requirements = &mut inputs.bindings;
     let guides = field(fields, "guides", Some(Vec::new()))?;
     let facet = fields
         .get("facet")

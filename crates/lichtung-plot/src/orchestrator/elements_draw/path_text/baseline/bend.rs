@@ -1,14 +1,15 @@
 //! Freeze the selected visual pen on the measured offset guide.
 //! All positions below are top-down CSS pixels relative to the command pivot.
 mod bezier;
+mod variable;
 
-use super::{left, Curve, LineSource, Mileage, Station, ACCURACY};
+use super::{left, Curve, Edge, Mileage, Station, ACCURACY};
 use crate::font::canonical::PreparedFontEnvironment;
 use crate::layout::text::path::{PathFill, PathPlan};
 use crate::render::primitives::CanonicalTextLine;
 use crate::{Error, Result};
-use bezier::Bezier;
 use kurbo::{BezPath, CubicBez, ParamCurve, PathSeg, Point, Rect, Shape, Vec2};
+use variable::{Guide, Variable};
 
 fn unsupported(reason: &str) -> Error {
     Error::Render(format!("pathtext bend=true: {reason}").into())
@@ -34,17 +35,6 @@ impl Station<'_> {
             return Err(unsupported(
                 "external FormulaBox graphics have no bendable outline",
             ));
-        }
-        for edge in &self.part.edges {
-            crate::operation::check()?;
-            if matches!(
-                edge.curve,
-                Curve::Line(_, _, LineSource::Projected) | Curve::Projected(_)
-            ) {
-                return Err(unsupported(
-                    "requires native affine lines, Béziers or circle-preserving arcs",
-                ));
-            }
         }
         if self.part.straight()? {
             return Ok(false);
@@ -97,25 +87,38 @@ impl Station<'_> {
     }
 }
 
-struct Bend(Vec<Span>);
+struct Bend<'a>(Vec<Span<'a>>);
 
-#[derive(Clone, Copy)]
-struct Span {
+struct Span<'a> {
     start: f64,
     origin: Point,
     tangent: Vec2,
     // Signed curvature of Q in reading order, not of the source P.
-    curvature: Curvature,
+    curvature: Curvature<'a>,
 }
 
-#[derive(Clone, Copy)]
-enum Curvature {
+enum Curvature<'a> {
     Constant(f64),
-    Bezier(Bezier),
+    Variable(Variable<'a>),
 }
 
-impl Bend {
-    fn new(station: &Station<'_>, reverse: bool, pivot: Vec2, support: Rect) -> Result<Self> {
+impl<'a> Curvature<'a> {
+    fn from_run(edges: &'a [Edge], offset: f64, sign: f64, pivot: Vec2) -> Self {
+        let length = edges[edges.len() - 1].end - edges[0].start;
+        let variable = |guide| Self::Variable(Variable::new(guide, length, offset, sign, pivot));
+        match edges[0].curve {
+            Curve::Circle { radial, sweep, .. } => {
+                Self::Constant(sign * sweep.signum() / (radial.hypot() + offset * sweep.signum()))
+            }
+            Curve::Line(..) => Self::Constant(0.),
+            Curve::Bezier { cubic, .. } => variable(Guide::Bezier(cubic)),
+            Curve::Projected(_) => variable(Guide::Projected(edges)),
+        }
+    }
+}
+
+impl<'a> Bend<'a> {
+    fn new(station: &Station<'a>, reverse: bool, pivot: Vec2, support: Rect) -> Result<Self> {
         let part = station.part;
         let back = reverse ^ station.flipped;
         let sign = if back { -1. } else { 1. };
@@ -142,18 +145,22 @@ impl Bend {
             } else {
                 (origin.shift(support.x0), origin.shift(support.x1))
             };
-            for i in 0..part.edges.len() {
+            // Select the incident sides before rounding to pen coordinates.
+            // Quadrature boundaries inside one trace are not ink knots.
+            let start_index = part.edges.partition_point(|e| Mileage::from(e.end) <= lo);
+            let end_index = part.edges.partition_point(|e| Mileage::from(e.start) < hi);
+            let mut runs = part.edges[start_index..end_index].chunk_by(|a, b| {
+                matches!((&a.curve, &b.curve),
+                    (Curve::Projected(a), Curve::Projected(b)) if a.same_trace(b))
+            });
+            while let Some(edges) = if back { runs.next_back() } else { runs.next() } {
                 crate::operation::check()?;
-                let edge = &part.edges[if back { part.edges.len() - 1 - i } else { i }];
-                // Take only the incident side at a terminal knot. Compare
-                // the full station before rounding to pen coordinates.
-                if Mileage::from(edge.end) <= lo || Mileage::from(edge.start) >= hi {
-                    continue;
-                }
-                let (start, end) = if back {
-                    (x(edge.end), x(edge.start))
+                let first = &edges[0];
+                let last = &edges[edges.len() - 1];
+                let (edge, exit, start, end) = if back {
+                    (last, first, x(last.end), x(first.start))
                 } else {
-                    (x(edge.start), x(edge.end))
+                    (first, last, x(first.start), x(last.end))
                 };
                 if let Some(before) = previous {
                     let (a, b): (&Curve, &Curve) = if back {
@@ -167,33 +174,19 @@ impl Bend {
                         )));
                     }
                 }
-                previous = Some(&edge.curve);
+                previous = Some(&exit.curve);
                 let (p, t) = edge.curve.sample(if back { 1. } else { 0. })?;
                 let (origin, tangent) = part.frame(p, t, back)?;
-                let curvature = match edge.curve {
-                    Curve::Circle { radial, sweep, .. } => Curvature::Constant(
-                        sign * sweep.signum() / (radial.hypot() + part.offset * sweep.signum()),
-                    ),
-                    Curve::Bezier { cubic, .. } => Curvature::Bezier(Bezier {
-                        cubic,
-                        length: edge.end - edge.start,
-                        offset: part.offset,
-                        sign,
-                        pivot,
-                    }),
-                    Curve::Line(..) => Curvature::Constant(0.),
-                    Curve::Projected(_) => unreachable!("checked native bend guide"),
-                };
                 let span = Span {
                     start,
                     origin: origin - pivot,
                     tangent,
-                    curvature,
+                    curvature: Curvature::from_run(edges, part.offset, sign, pivot),
                 };
                 spans
                     .try_reserve(3)
                     .map_err(|_| unsupported("span allocation failed"))?;
-                if !part.closed && i == 0 && support.x0 < start {
+                if !part.closed && spans.is_empty() && support.x0 < start {
                     spans.push(Span {
                         start: support.x0,
                         origin: span.origin + tangent * (support.x0 - start),
@@ -201,9 +194,16 @@ impl Bend {
                         tangent,
                     });
                 }
+                let terminal = if back {
+                    first.start == 0.
+                } else {
+                    last.end >= part.length
+                };
+                let extension = (!part.closed && terminal && support.x1 > end)
+                    .then(|| span.point(Point::new(end, 0.)))
+                    .transpose()?;
                 spans.push(span);
-                if !part.closed && i + 1 == part.edges.len() && support.x1 > end {
-                    let (origin, tangent, _) = span.point(Point::new(end, 0.))?;
+                if let Some((origin, tangent, _)) = extension {
                     spans.push(Span {
                         start: end,
                         origin,
@@ -219,13 +219,14 @@ impl Bend {
         Ok(Self(spans))
     }
 
-    fn at(&self, x: f64) -> &Span {
+    fn at(&self, x: f64) -> &Span<'a> {
         &self.0[self.0.partition_point(|s| s.start <= x).saturating_sub(1)]
     }
 
     fn warp(&self, path: &BezPath, ink: bool) -> Result<BezPath> {
         let mut out = BezPath::new();
         for contour in path.subpaths() {
+            crate::operation::checkpoint()?;
             let mut first = true;
             // Include the closing edge: a horizontal closing chord in
             // pen space generally maps to an arc, not a straight chord.
@@ -289,12 +290,12 @@ impl Bend {
     }
 }
 
-impl Span {
+impl Span<'_> {
     fn point(&self, p: Point) -> Result<(Point, Vec2, f64)> {
         let u = p.x - self.start;
-        let k = match self.curvature {
-            Curvature::Constant(k) => k,
-            Curvature::Bezier(curve) => return curve.point(u, p.y),
+        let k = match &self.curvature {
+            Curvature::Constant(k) => *k,
+            Curvature::Variable(curve) => return curve.point(u, p.y),
         };
         let t = self.tangent;
         if k == 0. {
@@ -317,7 +318,7 @@ impl Span {
         parent: Option<[f64; 4]>,
     ) -> Result<()> {
         crate::operation::check()?;
-        let bounds = match self.curvature {
+        let bounds = match &self.curvature {
             Curvature::Constant(0.) => {
                 let map = |p: Point| {
                     self.origin + self.tangent * (p.x - self.start) - left(self.tangent) * p.y
@@ -340,7 +341,7 @@ impl Span {
             }
             // A parent's regularity and derivative bounds also hold on
             // both halves. Re-invert only if a tighter bound can help.
-            Curvature::Bezier(curve) => match parent {
+            Curvature::Variable(curve) => match parent {
                 Some(k) if fourth_bound(seg.to_cubic(), k) <= 384. * ACCURACY => parent,
                 _ => curve.bounds(self.start, seg, ink)?,
             },

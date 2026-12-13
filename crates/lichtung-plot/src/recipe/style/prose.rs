@@ -172,6 +172,10 @@ impl ProseStyle {
         self.block == Text::UNSET && self.fragments.is_empty()
     }
 
+    pub(crate) fn layout(&self) -> Option<&TextLayout> {
+        self.block.get_layout()
+    }
+
     pub(crate) fn capture(text: &Text) -> Result<Self> {
         let mut style = Self {
             block: text.appearance_only(),

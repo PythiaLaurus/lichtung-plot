@@ -337,10 +337,14 @@ primary scientific layer while enabling direct authored layers and editing.
   an overlapping sibling blends inside an isolated ancestor group.
   Layer-member shorthand may aggregate only children of that layer's birth
   identity. A replacement in the same slot cannot satisfy an old selection.
-- Composition recipes admit acyclic `[sources.<name>]` dependency graphs,
-  `drawn = { source, selector }` extractions, and direct `frozen = { binding }`
-  references to `DrawnElement` values, rejecting cycles before evaluating inputs
-  and rejecting non-portable callbacks on export.
+- Recipes use one acyclic scene graph for `drawn = { source, selector }` and
+  `path = { text_outline = { source, target, panel, space } }`. The optional
+  panel and portable layout target select the same frozen command as
+  `Output::text_metrics`. Native roots, named
+  `[sources.<name>]`, the composition base and placement steps share the same
+  frozen predecessor outputs within an operation. Reject cycles before
+  evaluating inputs. Fixed path and `frozen = { binding }` fragment inputs
+  need no source scene. Reject non-portable callbacks on export.
 - `Output` owns an opaque immutable scene. Its dimensions are canonical CSS pixels
   in binary64, with the original absolute size request retained when present;
   SVG form and PNG options belong only to each publication call. Reuse does not
