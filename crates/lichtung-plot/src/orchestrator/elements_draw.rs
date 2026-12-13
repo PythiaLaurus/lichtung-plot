@@ -3576,7 +3576,7 @@ fn emit_element(
         ElementKind::Path { path } => {
             let gap = layer_scales
                 .zip(layer)
-                .and_then(|(s, l)| s.lines.gaps.route(l, el));
+                .and_then(|(s, l)| s.lines.gaps.route(l, el, None));
             let mapped = match gap {
                 Some(route) => std::borrow::Cow::Borrowed(&route.path),
                 None => std::borrow::Cow::Owned(
@@ -3604,16 +3604,14 @@ fn emit_element(
                     .filter(|_| !closed)
                     .map(|arrow| (arrow, arrow_tips(&mapped)));
                 if let Some(route) = gap {
-                    if base_fill.is_some() {
-                        shapes.push(PreparedShape {
-                            path_css: mapped.into_owned(),
-                            base_fill,
-                            base_stroke: None,
-                            fill_rule,
-                            member: None,
-                        });
-                    }
-                    route.stroke(el, base_stroke.as_ref(), &mut shapes)?;
+                    route.paint(
+                        el,
+                        base_fill,
+                        fill_rule,
+                        base_stroke.as_ref(),
+                        None,
+                        &mut shapes,
+                    )?;
                 } else {
                     shapes.push(PreparedShape {
                         path_css: mapped.into_owned(),

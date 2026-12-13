@@ -16,15 +16,14 @@ use crate::{Error, Result};
 
 enum GuidePath<'a> {
     Source(&'a Path2D),
-    Record(std::borrow::Cow<'a, Path2D>, &'static str),
+    Record(&'a Path2D, &'static str),
     ProjectedLine(Path2D),
 }
 
 impl GuidePath<'_> {
     fn path(&self) -> &Path2D {
         match self {
-            Self::Source(path) => path,
-            Self::Record(path, _) => path,
+            Self::Source(path) | Self::Record(path, _) => path,
             Self::ProjectedLine(path) => path,
         }
     }
@@ -187,7 +186,7 @@ pub(super) struct NativeView<'a> {
     pub(super) layer: std::borrow::Cow<'a, AuthoredLayer>,
     pub(super) group: Option<(f64, super::BlendMode, super::Isolation)>,
     mask: Option<Vec<bool>>,
-    pub(super) records: super::record::Sources,
+    pub(super) records: super::record::Sources<'a>,
     pub(super) anchors:
         std::collections::HashMap<crate::data::InstanceId, std::cell::OnceCell<(f64, f64)>>,
 }
@@ -338,6 +337,55 @@ fn native_transform(
     Ok(tf)
 }
 
+/// Resolve the same original slot as paint, in the effective frame after
+/// member edits. A Projected spline is already in figure CSS coordinates.
+fn record_guide<'a>(
+    native: &path_text::NativePath<'_>,
+    lines: &super::PanelLines<'a>,
+    frame: &FrameContext<'_>,
+    tf: Transform2D,
+    slot: usize,
+) -> Result<(&'a Path2D, Transform2D)> {
+    let view = lines
+        .carriers
+        .get(native.layer)
+        .ok_or_else(|| Error::Render("unregistered pathtext record layer".into()))?;
+    let el = native.chain(&view.layer).last().expect("record leaf");
+    let frame = super::frame_with_secondary_temporal(frame, &tf);
+    let Some(path) = super::record::source(
+        el,
+        Some(&view.layer),
+        &frame,
+        &tf,
+        slot,
+        Some(lines.carriers),
+    )?
+    else {
+        let reason = if matches!(el.kind, crate::elements::ElementKind::Arc { .. }) {
+            "missing arc coordinates, radius or angles"
+        } else {
+            "missing endpoints or unavailable endpoint projection"
+        };
+        return Err(Error::Render(
+            format!(
+                "{} row_slot({slot}) has {reason} in panel {:?}",
+                super::record::name(el),
+                lines.panel
+            )
+            .into(),
+        ));
+    };
+    let std::borrow::Cow::Borrowed(path) = path else {
+        return Err(Error::Render("unregistered pathtext record slot".into()));
+    };
+    let transform = if super::record::in_css(el) {
+        Transform2D::figure_px()
+    } else {
+        tf
+    };
+    Ok((path, transform))
+}
+
 fn resolve<'a>(
     guide: &'a PathTextGuide,
     inherited: &Transform2D,
@@ -371,40 +419,12 @@ fn resolve<'a>(
             };
             let tf = native_transform(&native, context.source, context.lines, frame)?;
             if let Some(slot) = native.row {
-                let frame = super::frame_with_secondary_temporal(frame, &tf);
-                let Some(path) = super::record::source(
-                    native.leaf,
-                    Some(native.layer),
-                    &frame,
-                    &tf,
-                    slot,
-                    Some(context.lines.carriers),
-                )?
-                else {
-                    let reason =
-                        if matches!(native.leaf.kind, crate::elements::ElementKind::Arc { .. }) {
-                            "missing arc coordinates, radius or angles"
-                        } else {
-                            "missing endpoints or unavailable endpoint projection"
-                        };
-                    return Err(Error::Render(
-                        format!(
-                            "{} row_slot({slot}) has {reason} in panel {:?}",
-                            super::record::name(native.leaf),
-                            context.lines.panel
-                        )
-                        .into(),
-                    ));
-                };
+                let (path, transform) = record_guide(&native, context.lines, frame, tf, slot)?;
                 return Ok(ResolvedGuide {
                     guide,
                     geometry: GuidePath::Record(path, super::record::name(native.leaf)),
                     group: None,
-                    transform: if super::record::in_css(native.leaf) {
-                        Transform2D::figure_px()
-                    } else {
-                        tf
-                    },
+                    transform,
                 });
             }
             let path = if let Some(path) = native.leaf.get_path() {

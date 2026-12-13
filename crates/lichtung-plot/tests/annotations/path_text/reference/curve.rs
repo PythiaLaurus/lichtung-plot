@@ -88,6 +88,20 @@ fn projected_quadratic_crosses_its_middle_without_a_corner_or_extra_callbacks() 
     );
     let shifted = out.text_metrics(plot.element_ref("offset")?)?;
     assert!((shifted.path().unwrap().page_samples()[1].1 - peak + 4.).abs() < 1e-6);
+    // The group anchor and projected endpoints are shared with both
+    // ordinary labels, even when the gap prepass runs before paint.
+    calls.store(0, Ordering::Relaxed);
+    let cut = plot.add_named(
+        Element::pathtext(connector.row_slot(0), "I")
+            .align(PathAlign::Center)
+            .normal_offset(4.)?
+            .gap(9.)?,
+        "gap",
+    )?;
+    let reserved = cut.render()?;
+    assert_eq!(calls.load(Ordering::Relaxed), count);
+    assert_eq!(reserved.text_metrics(cut.element_ref("gap")?)?, shifted);
+    assert!(distance(&stroke(&reserved)?, (x, y)) > 9.);
     // A point callback suffices for Projected, not for bounding a Data spline.
     let data = base.add_named(add(LineSpace::Data)?, "raw")?;
     let raw = data.element_ref("raw")?;
@@ -176,6 +190,24 @@ fn data_spline_cuts_in_source_space_and_arrows_use_actual_terminal_derivatives()
     };
     let arrows = tips(&plain)?;
     assert_eq!(arrows.len(), 2);
+    let cut = plot
+        .clone()
+        .add(
+            Element::pathtext(raw.row_slot(0), " ")
+                .part(1)
+                .gap(f64::MAX)?,
+        )?
+        .render()?;
+    // Even the completely suppressed terminal arm retains its true
+    // arrow. Its final chord, and the last retained tip, both differ.
+    assert_eq!(tips(&cut)?, arrows);
+    let original = stroke(&plain)?;
+    let split = original
+        .elements()
+        .iter()
+        .rposition(|el| matches!(el, PathEl::MoveTo(_)))
+        .unwrap();
+    assert_eq!(stroke(&cut)?.elements(), &original.elements()[..split]);
     for (point, dir) in arrows {
         let (x, sign) = if point.x < 1. { (100., -1.) } else { (1., 1.) };
         let expected = kurbo::Vec2::new(sign * 0.96 * 460. / 25_f64.ln() / x, 5.).normalize();

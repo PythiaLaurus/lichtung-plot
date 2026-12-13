@@ -473,10 +473,10 @@ fn bind(
         let carrier = resolve_guide(desc, source, reference, guide.repeat_groups)
             .map_err(|e| e.with_prefix(&format!("pathtext {:?}", text.as_str())))?;
         if guide.gap.is_some()
-            && !matches!(&carrier, Carrier::Native(path) if path.leaf.get_path().is_some())
+            && !matches!(&carrier, Carrier::Native(path) if path.leaf.get_path().is_some() || path.row.is_some())
         {
             return Err(Error::Data(
-                "pathtext gap requires a referenced Element::path".into(),
+                "pathtext gap requires a referenced native path, segment, arc or curve".into(),
             ));
         }
         let (parent, id, role, revision, domain) = match carrier {

@@ -5,6 +5,7 @@ mod curves;
 mod dash;
 mod nonlinear;
 mod offset;
+mod records;
 mod visible;
 
 use super::super::ink::{distance, stroke};
@@ -263,14 +264,9 @@ fn gap_preserves_fill_arrows_and_carrier_clip_and_rejects_unsupported_geometry()
     assert!(science
         .add(label)
         .is_err_and(|e| e.to_string().contains("gap")));
-    for bad in [
-        Element::segment(1., 1., 2., 2.)?,
-        Element::line_xy([1., 2.], [1., 2.])?,
-    ] {
-        let p = Plot::drawing().add_named(bad, "link")?;
-        let label = Element::pathtext(p.element_ref("link")?, "I").gap(1.)?;
-        assert!(p.add(label).is_err_and(|e| e.to_string().contains("gap")));
-    }
+    let p = Plot::drawing().add_named(Element::line_xy([1., 2.], [1., 2.])?, "link")?;
+    let label = Element::pathtext(p.element_ref("link")?, "I").gap(1.)?;
+    assert!(p.add(label).is_err_and(|e| e.to_string().contains("gap")));
     for bad in [
         Element::path(path.close()).no_stroke(),
         line(90.)?.path_effects([PathEffect::Normal]),

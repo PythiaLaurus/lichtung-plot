@@ -12,7 +12,7 @@ use super::{
 };
 use crate::coordinates::{space::curve::CurveMap, DataClip};
 use crate::data::InstanceId;
-use crate::elements::{ElementRef, Path2D, PathCommand};
+use crate::elements::{drawn_store::ScatterPointMeta, ElementRef, Path2D, PathCommand};
 use crate::layout::fit::FitScope;
 use crate::style::{FillRule, LineCap};
 use crate::text::{PathTextMetrics, TextRequestContext};
@@ -23,11 +23,33 @@ use std::{
     rc::Rc,
 };
 
+// Binding has already normalized layer shorthand to the leaf. The
+// original slot (not row id or visible ordinal) selects its centreline.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Key(InstanceId, Option<usize>);
+
+impl Key {
+    fn resolve(lines: &PanelLines<'_>, address: &ElementRef) -> Self {
+        let slot = address
+            .domain_revision()
+            .and_then(|layer| lines.carriers.views.get(layer))
+            .and_then(|view| view.records.slot(address));
+        Self(address.instance().clone(), slot)
+    }
+
+    fn matches(&self, first: &ElementRef, next: &ElementRef) -> bool {
+        first == next
+            || self
+                .1
+                .is_some_and(|slot| first.row_slot(slot) == next.row_slot(slot))
+    }
+}
+
 #[derive(Default)]
 pub(in super::super) struct Panel<'a> {
     labels: HashMap<InstanceId, Option<PlacedText>>,
     // Leaf births are unique inside this measurement and placement.
-    routes: HashMap<InstanceId, Route<'a>>,
+    routes: HashMap<Key, Route<'a>>,
 }
 
 impl Panel<'_> {
@@ -71,9 +93,10 @@ impl Panel<'_> {
         &self,
         layer: &super::AuthoredLayer,
         el: &Element,
+        slot: Option<usize>,
     ) -> Option<&Route<'_>> {
         self.routes
-            .get(&el.id)
+            .get(&Key(el.id.clone(), slot))
             .filter(|route| route.address.domain_revision() == Some(&layer.id))
     }
 }
@@ -221,7 +244,7 @@ pub(in super::super) fn prepare<'a>(
                 if guide.visible_only {
                     if let Some(address) = label_ops::dependency(el) {
                         let last = windows
-                            .entry(address.instance().clone())
+                            .entry(Key::resolve(lines, address))
                             .or_insert(guide.part);
                         *last = (*last).max(guide.part);
                     }
@@ -255,7 +278,8 @@ pub(in super::super) fn prepare<'a>(
                 }
                 let address = label_ops::dependency(el)
                     .ok_or_else(|| Error::Render("missing gap carrier".into()))?;
-                let route = match panel.routes.entry(address.instance().clone()) {
+                let key = Key::resolve(lines, address);
+                let route = match panel.routes.entry(key.clone()) {
                     Entry::Occupied(entry) => entry.into_mut(),
                     Entry::Vacant(entry) => entry.insert(Route::new(
                         source,
@@ -263,10 +287,11 @@ pub(in super::super) fn prepare<'a>(
                         lines,
                         frame,
                         address,
-                        windows.get(address.instance()).copied(),
+                        key.1,
+                        windows.get(&key).copied(),
                     )?),
                 };
-                if route.address != address {
+                if !key.matches(route.address, address) {
                     return Err(Error::Render("mismatched gap carrier address".into()));
                 }
                 let (holes, part) = route.select(guide)?;
@@ -274,12 +299,7 @@ pub(in super::super) fn prepare<'a>(
                 let offset: Option<&baseline::Offset> = if d == 0. {
                     None
                 } else {
-                    let key = (
-                        address.instance().clone(),
-                        guide.visible_only,
-                        guide.part,
-                        d.to_bits(),
-                    );
+                    let key = (key, guide.visible_only, guide.part, d.to_bits());
                     Some(match parallels.entry(key) {
                         Entry::Occupied(entry) => entry.into_mut(),
                         Entry::Vacant(entry) => entry.insert(baseline::Offset::new(part, d)?),
@@ -343,19 +363,30 @@ impl<'a> Route<'a> {
     fn new(
         source: &'a PlotDescription,
         owner: label_ops::Scope<'_>,
-        lines: &PanelLines<'_>,
+        lines: &PanelLines<'a>,
         frame: &FrameContext<'_>,
         address: &'a ElementRef,
+        row: Option<usize>,
         visible: Option<usize>,
     ) -> Result<Self> {
         let label_ops::Carrier::Native(native) = label_ops::resolve(source, owner, address)? else {
             return Err(Error::Render("expected a native gap carrier".into()));
         };
-        let ElementKind::Path { path } = &native.leaf.kind else {
-            return Err(Error::Render("gap requires Element::path".into()));
-        };
+        if native.row != row {
+            return Err(Error::Render("mismatched gap record slot".into()));
+        }
         let mut frame = *frame;
         let tf = native_transform(&native, source, lines, &mut frame)?;
+        let (path, tf) = if let Some(slot) = row {
+            super::record_guide(&native, lines, &frame, tf, slot)?
+        } else {
+            (
+                native.leaf.get_path().ok_or_else(|| {
+                    Error::Render("expected a native path or record for gap".into())
+                })?,
+                tf,
+            )
+        };
         let frame = frame_with_secondary_temporal(&frame, &tf);
         let map = tf.curve_map(&frame, None)?;
         let affine = map.affine() && map.gaps(&frame).iter().all(|g| g.is_empty());
@@ -415,10 +446,49 @@ impl<'a> Route<'a> {
         })
     }
 
-    pub(in super::super) fn stroke(
+    pub(in super::super) fn curve_tips(
+        &self,
+        ends: crate::style::ArrowEnds,
+    ) -> Result<super::super::ArrowTips> {
+        let mut tips = super::super::ArrowTips::default();
+        for pen in &self.pens {
+            crate::operation::check()?;
+            let Source::Run(run) = &pen.source else {
+                return Ok(super::super::arrow_tips(&self.path));
+            };
+            if !run.connector_tips(ends, &mut tips)? {
+                return Ok(super::super::arrow_tips(&self.path));
+            }
+        }
+        Ok(tips)
+    }
+
+    pub(in super::super) fn paint(
+        &self,
+        el: &Element,
+        fill: Option<CanonicalSvgPaint>,
+        rule: FillRule,
+        stroke: Option<&CanonicalSvgStroke>,
+        member: Option<&ScatterPointMeta>,
+        shapes: &mut Vec<PreparedShape>,
+    ) -> Result<()> {
+        if fill.is_some() {
+            shapes.push(PreparedShape {
+                path_css: self.path.clone(),
+                base_fill: fill,
+                base_stroke: None,
+                fill_rule: rule,
+                member: member.cloned(),
+            });
+        }
+        self.stroke(el, stroke, member, shapes)
+    }
+
+    fn stroke(
         &self,
         el: &Element,
         stroke: Option<&CanonicalSvgStroke>,
+        member: Option<&ScatterPointMeta>,
         shapes: &mut Vec<PreparedShape>,
     ) -> Result<()> {
         let stroke = carrier_stroke(el, stroke)?;
@@ -431,7 +501,7 @@ impl<'a> Route<'a> {
             return Err(Error::Render("invalid pathtext gap dash period".into()));
         }
         let mut push = |path_css, phase, array| {
-            shapes.push(stroked(stroke, path_css, phase, array));
+            shapes.push(stroked(stroke, path_css, phase, array, member));
         };
         let mut path = Path2D::new();
         let mut runs = kurbo::BezPath::new();
@@ -540,6 +610,7 @@ fn stroked(
     path_css: Path2D,
     phase: f64,
     array: Option<String>,
+    member: Option<&ScatterPointMeta>,
 ) -> PreparedShape {
     let mut st = stroke.clone();
     if let Some(array) = array {
@@ -551,7 +622,7 @@ fn stroked(
         base_fill: None,
         base_stroke: Some(st),
         fill_rule: FillRule::NonZero,
-        member: None,
+        member: member.cloned(),
     }
 }
 

@@ -225,10 +225,11 @@ primary scientific layer while enabling direct authored layers and editing.
   expands to many cubics or chords.
   Share station inversion with placement and decoration tracing. Each
   part owns its `Close` topology, including any nonzero closing edge.
-  Within the measurement, reuse each parallel by leaf, selection domain
-  (full or panel), part and signed source-direction offset. Refine the
-  projected source edges, retaining each child's parent occurrence and
-  parameter range. Only original stroke positions enter the union across
+  Within the measurement, reuse each parallel by leaf, original record
+  slot if applicable, selection domain (full or panel), part and signed
+  source-direction offset. Refine the projected source edges, retaining
+  each child's parent occurrence and parameter range. Only original
+  stroke positions enter the union across
   different parallels. Freeze dash reservations for curves, closed parts
   and panel selections on the carrier's original paint contour.
   Do not re-run projection callbacks, shaping or placement for capture
@@ -241,7 +242,9 @@ primary scientific layer while enabling direct authored layers and editing.
   edits and panel mask across ink and references during measurement.
   Lazily build referenced commands once per panel measurement, leaf birth
   and original slot. ID and slot aliases share that entry, including the
-  projected endpoints of a screen-space curve. Share projected ancestor
+  projected endpoints of a screen-space curve. Use that same slot mapping
+  to collect panel windows and gap reservations. Paint a reserved record
+  from its indexed traversal in the ordinary row loop. Share projected ancestor
   anchors by group birth within that measurement. Do not retain unrelated
   rows or reuse projected results across frames or marker occurrences.
   A whole-Plot installation first checks the old address, then reissues it

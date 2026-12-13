@@ -26,6 +26,8 @@ pub(in super::super) struct Run {
     contour: usize,
     closed: bool,
     curved: bool,
+    // Only a real command endpoint may carry a Data connector tip.
+    connector: Option<(bool, bool)>,
     pieces: Vec<Piece>,
     cuts: Vec<(cuts::Site, cuts::Site)>,
 }
@@ -68,6 +70,27 @@ impl Run {
             piece.stations = start..part.length;
         }
         part.finish()
+    }
+
+    pub(in super::super) fn connector_tips(
+        &self,
+        ends: ArrowEnds,
+        tips: &mut ArrowTips,
+    ) -> Result<bool> {
+        let Some((first, last)) = self.connector else {
+            return Ok(false);
+        };
+        if first && ends != ArrowEnds::End {
+            if let Some(piece) = self.pieces.first() {
+                tips.start = Some(tip(&piece.trace, true)?);
+            }
+        }
+        if last && ends != ArrowEnds::Start {
+            if let Some(piece) = self.pieces.last() {
+                tips.end = Some(tip(&piece.trace, false)?);
+            }
+        }
+        Ok(true)
     }
 
     pub(in super::super) fn needs_dash_plan(&self) -> bool {
@@ -174,6 +197,12 @@ pub(in super::super) fn indexed(
     Ok((ink, runs, index))
 }
 
+fn tip(trace: &Trace, start: bool) -> Result<(kurbo::Point, kurbo::Vec2)> {
+    let t = if start { 0. } else { 1. };
+    let v = trace.velocity(t)?.normalize();
+    Ok((trace.point(t)?, if start { -v } else { v }))
+}
+
 fn project_with(
     path: &Path2D,
     tf: &Transform2D,
@@ -202,8 +231,8 @@ fn project_with(
             if start {
                 let p = trace.point(0.)?;
                 ink.push_projected(PathCommand::MoveTo(p.x, p.y))?;
-                if let Some(tip) = start_tip.as_deref_mut().filter(|_| first) {
-                    *tip = Some((p, -trace.velocity(0.)?.normalize()));
+                if let Some(dest) = start_tip.as_deref_mut().filter(|_| first) {
+                    *dest = Some(tip(&trace, true)?);
                 }
                 start = false;
             }
@@ -233,8 +262,8 @@ fn project_with(
             }
             Ok(())
         })?;
-        if let (Some(tip), Some(trace)) = (end_tip.as_deref_mut(), terminal) {
-            *tip = Some((trace.point(1.)?, trace.velocity(1.)?.normalize()));
+        if let (Some(dest), Some(trace)) = (end_tip.as_deref_mut(), terminal) {
+            *dest = Some(tip(&trace, false)?);
         }
         if run.closed && !start {
             ink.push_projected(PathCommand::Close)?;
@@ -247,6 +276,7 @@ fn project_with(
                     contour: run.contour,
                     closed: run.closed,
                     curved,
+                    connector: Some((first, last)),
                     pieces,
                     cuts: Vec::new(),
                 },
@@ -312,6 +342,7 @@ pub(in super::super) fn affine_indexed(
                     contour: run.contour,
                     closed: run.closed,
                     curved,
+                    connector: None,
                     pieces,
                     cuts: Vec::new(),
                 },

@@ -239,7 +239,7 @@ fn split_template_keeps_original_slots_and_ids_through_source_view() -> Result<(
     ] {
         let err = plot
             .clone()
-            .add_with(Element::pathtext(r, "I"), Overlay::facet(c))?
+            .add_with(Element::pathtext(r, "I").gap(8.)?, Overlay::facet(c))?
             .render()
             .unwrap_err()
             .to_string();
@@ -251,7 +251,9 @@ fn split_template_keeps_original_slots_and_ids_through_source_view() -> Result<(
         .is_err());
     let plot = plot
         .add_with(
-            Element::pathtext(root.row_id(0), "I").upright(false),
+            Element::pathtext(root.row_id(0), "I")
+                .upright(false)
+                .gap(8.)?,
             Overlay::facet(cell.clone()).name("name"),
         )?
         .edit_elements(
@@ -265,6 +267,10 @@ fn split_template_keeps_original_slots_and_ids_through_source_view() -> Result<(
     let original = out.text_metrics(plot.element_ref("name")?)?;
     assert!(original.path().unwrap().tangent().0 > 0.);
     assert!(out.drawn_element_in(&panel, &root.row_slot(0)).is_err());
+    let frozen = out.drawn_element_in(&panel, &leaf.row_slot(2))?;
+    let replay = Plot::drawing().size(800, 600).add(frozen)?.render()?;
+    let ink = super::super::ink::stroke(&replay)?;
+    assert!(super::super::ink::distance(&ink, original.path().unwrap().page_samples()[1]) > 8.);
     let installed = host().overlay_with(plot, Overlay::default().source_view(cell))?;
     let pairs = installed.element_ref("pairs")?;
     let name = installed.element_ref("name")?;

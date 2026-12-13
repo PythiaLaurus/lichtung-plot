@@ -161,8 +161,13 @@ impl PathText {
     /// whitespace), with `padding` extra CSS pixels at both ends. Zero
     /// clears exactly the advance. The default leaves the stroke intact.
     ///
-    /// Requires a referenced [`Element::path`] with a butt-capped solid-color
-    /// stroke. Supports lines, Béziers and directed arcs on the same
+    /// Requires a referenced [`Element::path`] or one independent segment,
+    /// arc or curve with a butt-capped solid-color stroke. For batches and
+    /// bound templates, select the original record as for ordinary labels.
+    /// Labels selecting the same record share gaps, including selections
+    /// by row ID and by slot. Fills and original arrows stay intact.
+    ///
+    /// Supports lines, Béziers and directed arcs on the same
     /// bounded projections as ordinary path labels, including nonlinear
     /// scales and axis breaks. By default an infinite run keeps its
     /// [`Self::part`] number but cannot be measured. [`Self::visible_only`]

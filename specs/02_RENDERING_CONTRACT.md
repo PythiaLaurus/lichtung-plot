@@ -759,8 +759,15 @@ the union mapped back to the original traversal `P` for both solid cuts
 and dash windows. The offset baseline `Q` never replaces the stroke or
 determines its dash phase. Keep the carrier fill on the original projected
 path and arrows at the original tips, under the original clips and
-compositing scopes. Preserve joins within retained spans and reuse the
-original paint commands on uncut runs. For solid strokes retain native
+compositing scopes. For independent records apply the effective member
+paint and preserve row order. The uncut arc fill, every retained stroke
+operation and both arrows belong to the original row for extraction and
+picking. Even a fully reserved arm keeps its original arrow. On a Data
+connector use the one-sided derivative at the original projected endpoint,
+never a tessellation chord or gap edge.
+
+Preserve joins within retained spans and reuse the original paint
+commands on uncut runs. For solid strokes retain native
 affine Bézier subcurves. Emit restricted directed arcs as tolerance-controlled
 cubics on unbroken affine maps. Where native projection uses chords on
 nonlinear or broken axes, retain the original interior vertices in source

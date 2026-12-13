@@ -7,7 +7,7 @@ use super::{
 };
 use crate::data::InstanceId;
 use crate::elements::{model::LocalEditRecord, ops::record, ArcEnd, ElementRef, LineSpace};
-use crate::style::{Stroke, StyleOverride};
+use crate::style::{ArrowStyle, Stroke, StyleOverride};
 use crate::{Color, Result};
 use std::{borrow::Cow, cell::OnceCell, collections::HashMap};
 
@@ -110,23 +110,31 @@ fn arc_at(
 /// Only records with a live dependency need storage. Resolve aliases to
 /// one original slot per leaf and panel, independent of painting order.
 #[derive(Default)]
-pub(super) struct Sources(HashMap<(InstanceId, usize), OnceCell<Option<Path2D>>>);
+pub(super) struct Sources<'a> {
+    slots: HashMap<&'a ElementRef, usize>,
+    paths: HashMap<(InstanceId, usize), OnceCell<Option<Path2D>>>,
+}
 
-impl Sources {
-    pub(super) fn new(layer: &AuthoredLayer, refs: &[&ElementRef]) -> Result<Self> {
+impl<'a> Sources<'a> {
+    pub(super) fn slot(&self, reference: &ElementRef) -> Option<usize> {
+        self.slots.get(reference).copied()
+    }
+
+    pub(super) fn new(layer: &AuthoredLayer, refs: &[&'a ElementRef]) -> Result<Self> {
         let leaves: HashMap<_, _> = super::authored_declarations(&layer.elements)
             .filter(|el| record::leaf(el))
             .map(|el| (&el.id, el))
             .collect();
-        let mut paths = Self::default();
+        let mut sources = Self::default();
         for reference in refs {
             crate::operation::check()?;
             if let Some(el) = leaves.get(reference.instance()) {
                 let slot = record::carrier_slot(layer, el, reference)?;
-                paths.0.entry((el.id.clone(), slot)).or_default();
+                sources.slots.insert(*reference, slot);
+                sources.paths.entry((el.id.clone(), slot)).or_default();
             }
         }
-        Ok(paths)
+        Ok(sources)
     }
 }
 
@@ -172,7 +180,7 @@ pub(super) fn source<'a>(
     let cached = carriers
         .zip(layer)
         .and_then(|(views, l)| views.get(l))
-        .and_then(|view| view.records.0.get(&(el.id.clone(), slot)));
+        .and_then(|view| view.records.paths.get(&(el.id.clone(), slot)));
     let Some(cell) = cached else {
         return Ok(build()?.map(Cow::Owned));
     };
@@ -221,6 +229,40 @@ pub(super) fn point_projection(
         }
     }
     mapped
+}
+
+/// Return the complete operand and the tips of the original traversal.
+/// Projected splines are already in CSS. Only Data splines need the
+/// one-sided source derivatives retained by a nonlinear projection.
+fn ink<'a>(
+    el: &Element,
+    raw: Cow<'a, Path2D>,
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    gap: Option<&'a super::path_text::gap::Route<'_>>,
+    ends: Option<ArrowEnds>,
+) -> Result<(Cow<'a, Path2D>, ArrowTips)> {
+    let mut tips = ArrowTips::default();
+    let data_curve = matches!(el.kind, ElementKind::Curve { .. }) && !in_css(el);
+    let path = if let Some(route) = gap {
+        if let Some(ends) = ends.filter(|_| data_curve) {
+            tips = route.curve_tips(ends)?;
+        }
+        Cow::Borrowed(&route.path)
+    } else if in_css(el) {
+        raw
+    } else {
+        let ink = if data_curve {
+            NativeInk::DataCurve(ends.map(|e| (e, &mut tips)))
+        } else {
+            NativeInk::Path
+        };
+        Cow::Owned(project_native_path(&raw, tf, frame, ink)?)
+    };
+    if ends.is_some() && !data_curve {
+        tips = super::arrow_tips(&path);
+    }
+    Ok((path, tips))
 }
 
 fn arc_fill(
@@ -306,19 +348,11 @@ pub(super) fn prepare(
             .and_then(|e| e.arrow)
             .or(el.arrow)
             .filter(|a| a.get_head() != super::ArrowHead::None);
-        let mut tips = ArrowTips::default();
-        let data_curve = matches!(el.kind, ElementKind::Curve { .. }) && !in_css(el);
-        let path_css = if in_css(el) {
-            raw.into_owned()
-        } else {
-            let ink = if data_curve {
-                NativeInk::DataCurve(arrow.map(|a| (a.get_ends(), &mut tips)))
-            } else {
-                NativeInk::Path
-            };
-            project_native_path(&raw, &tf, &frame, ink)
-                .map_err(|e| e.with_prefix(&format!("native {} row_slot({slot})", name(el))))?
-        };
+        let gap = scales
+            .zip(layer)
+            .and_then(|(ctx, l)| ctx.lines.gaps.route(l, el, Some(slot)));
+        let (path_css, tips) = ink(el, raw, &tf, &frame, gap, arrow.map(ArrowStyle::get_ends))
+            .map_err(|e| e.with_prefix(&format!("native {} row_slot({slot})", name(el))))?;
         if path_css.is_empty() {
             continue;
         }
@@ -340,16 +374,26 @@ pub(super) fn prepare(
             .and_then(|e| e.fill_rule)
             .or(el.fill_rule)
             .unwrap_or_default();
-        if arrow.is_some() && !data_curve {
-            tips = super::arrow_tips(&path_css);
+        if let Some(route) = gap {
+            route
+                .paint(
+                    el,
+                    base_fill,
+                    fill_rule,
+                    stroke.as_ref(),
+                    member.as_ref(),
+                    shapes,
+                )
+                .map_err(|e| e.with_prefix(&format!("native {} row_slot({slot})", name(el))))?;
+        } else {
+            shapes.push(PreparedShape {
+                path_css: path_css.into_owned(),
+                base_fill,
+                base_stroke: stroke.clone(),
+                fill_rule,
+                member: member.clone(),
+            });
         }
-        shapes.push(PreparedShape {
-            path_css,
-            base_fill,
-            base_stroke: stroke.clone(),
-            fill_rule,
-            member: member.clone(),
-        });
         if let Some(arrow) = arrow {
             append_arrowheads(arrow, tips, stroke.as_ref(), member.as_ref(), shapes)?;
         }
