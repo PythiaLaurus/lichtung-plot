@@ -4,6 +4,7 @@ use super::path_metrics;
 use lichtung_plot::{
     coordinates::{
         Affine2D, AxisInterval, AxisRef, AxisScale, AxisSide, SecondaryAxis, Transform2D,
+        UnitTransform,
     },
     elements::{ElementQuery, Layer, LayerSlot, Path2D},
     layout::{PanelPath, RectRef},
@@ -192,6 +193,226 @@ fn bad_secondary_bindings_identify_the_used_component() -> Result<()> {
                 && err.contains("command 0")
                 && err.contains("x projection")
                 && err.contains(reason),
+            "{err}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn negative_conversion_uses_the_primary_log_branch_and_freezes_its_offset() -> Result<()> {
+    use kurbo::Shape;
+    use lichtung_plot::{elements::ElementRole, output::Format, Text, TextRun, TextRunStyle};
+    let panel = Plot::drawing()
+        .size(400, 300)
+        .x_limits(1., 64.)
+        .y_limits(0., 80.)
+        .x_scale(AxisScale::log(2.)?)
+        .x_reversed(true)
+        .x_breaks([AxisInterval::open(4., 8.)?])?
+        .secondary_axis(
+            SecondaryAxis::converted(AxisSide::Top, UnitTransform::affine(-3., 14.)?)?
+                .visible(false),
+        )?;
+    // Shear into secondary units (14 - 3t), then invert to primary t.
+    // The selected run spans 8..64 after clipping, three of five octaves.
+    let tf = Transform2D::data()
+        .before(Affine2D::matrix(1., 0., -4., 1., 14., 0.)?)
+        .after(Affine2D::translate(0., -3.)?);
+    let guide = Path2D::from_points([(-1., -1.), (128., 128.)], false)?;
+    let spaces = Text::runs(vec![
+        TextRun::from("      ").style(TextRunStyle::default().font_size(32.)?.underline(true))
+    ]);
+    let item = Element::pathtext(guide, spaces)
+        .normal_offset(6.)?
+        .align(PathAlign::Center);
+    let bind = |el| {
+        Layer::new([el])
+            .transform(tf.clone())?
+            .x_axis(AxisRef::secondary(AxisSide::Top, 0))
+    };
+    let err = path_metrics(&panel.clone().add(bind(item.clone().into())?)?)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("unbounded") && err.contains("x=0") && err.contains("command 1"),
+        "{err}"
+    );
+    let plot = panel.add(bind(item.part(1).visible_only(true).into())?)?;
+    let layer = plot.element_ref(ElementQuery::root())?;
+    let leaf = plot.element_ref(ElementQuery::children(&layer).role(ElementRole::PathText))?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let area = out
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let metrics = out.text_metrics(&leaf)?;
+    let path = metrics.path().unwrap();
+    let log_scale = 0.96 * area.width() / (5. * 2_f64.ln());
+    let slope = area.height() / 80.;
+    let angle = |x: f64| (-slope).atan2(-log_scale / x);
+    let distance = |x| {
+        super::log_line_primitive(x, log_scale, slope)
+            - super::log_line_primitive(8., log_scale, slope)
+            + 6. * (angle(x) - angle(8.))
+    };
+    assert_eq!((path.part(), path.source_contour()), (1, 0));
+    assert!((path.length() - distance(64.)).abs() < 1e-7, "{path:?}");
+    let (x, y) = path.page_samples()[1];
+    let (tx, ty) = path.tangent();
+    let t = log_scale * ty / (slope * tx);
+    assert!((distance(t) - path.length() / 2.).abs() < 2e-7);
+    assert!(
+        (x - area.left() - log_scale * (64. / t).ln() - 6. * ty)
+            .hypot(y - area.top() - area.height() + slope * t + 3. + 6. * tx)
+            < 2e-7
+    );
+
+    // The underline is four CSS pixels below Q. Hit geometry, both SVG
+    // modes and raster replay must use that same parallel.
+    let ink = (x - 4. * ty, y + 4. * tx);
+    assert!(frame
+        .hit_test(ink)?
+        .iter()
+        .any(|hit| hit.element().and_then(|e| e.reference()) == Some(&leaf)));
+    let replay = Plot::drawing()
+        .size(400, 300)
+        .add(out.drawn_element(&leaf)?)?
+        .render()?;
+    for (output, preserve) in [(out, true), (&replay, false)] {
+        let bytes = output.encode(Format::svg().preserve_text(preserve))?;
+        let svg = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+        assert!(svg
+            .descendants()
+            .filter(|n| n.has_tag_name("path"))
+            .filter_map(|n| n.attribute("d"))
+            .filter(|d| d.contains('C'))
+            .any(|d| kurbo::BezPath::from_svg(d).unwrap().contains(ink.into())));
+    }
+    assert_eq!(replay.encode(Format::png())?, out.encode(Format::png())?);
+    Ok(())
+}
+
+#[test]
+fn converted_break_edge_is_exact_before_mixed_viewport_cuts() -> Result<()> {
+    let panel = Plot::drawing()
+        .size(400, 300)
+        .x_limits(0., 4.)
+        .y_limits(0., 10.)
+        .x_breaks([AxisInterval::open(1., 2.)?])?
+        .secondary_axis(
+            SecondaryAxis::converted(AxisSide::Top, UnitTransform::affine(-3., 14.)?)?
+                .visible(false),
+        )?
+        .secondary_axis(
+            SecondaryAxis::converted(AxisSide::Right, UnitTransform::affine(5., 8.)?)?
+                .visible(false),
+        )?;
+    // (11 - 14) / -3 is exactly the retained edge 1. Multiplying by
+    // the rounded reciprocal instead would put the whole line in the gap.
+    let tf = Transform2D::data()
+        .x_axis(AxisRef::secondary(AxisSide::Top, 0))
+        .y_axis(AxisRef::secondary(AxisSide::Right, 0))
+        .after(Affine2D::matrix(1., 0., 1., 1., 0., 0.)?);
+    let plot = panel.add(
+        Element::pathtext(Path2D::from_points([(11., -2.), (11., 68.)], false)?, "X")
+            .transform(tf)
+            .visible_only(true)
+            .align(PathAlign::Center),
+    )?;
+    let out = plot.render()?;
+    let area = out
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let metrics = out.text_metrics(plot.element_ref(ElementQuery::root())?)?;
+    let p = metrics.path().unwrap();
+    let x = area.left() + 0.32 * area.width();
+    let bottom = area.left() + area.width() - x;
+    let top = area.top();
+    assert!(bottom < top + area.height());
+    assert!(
+        (p.length() - (bottom - top) * 2_f64.sqrt()).abs() < 1e-7,
+        "{p:?}"
+    );
+    let (u, v) = p.page_samples()[1];
+    assert!((u - x - v).hypot(v - top.midpoint(bottom)) < 1e-7);
+    Ok(())
+}
+
+#[test]
+fn converted_reflection_changes_the_offset_side_on_a_mixed_axis_circle() -> Result<()> {
+    let panel = Plot::drawing()
+        .size(400, 400)
+        .y_limits(0., 10.)
+        .secondary_axis(
+            SecondaryAxis::independent(AxisSide::Top)
+                .limits(0., 10.)?
+                .visible(false),
+        )?
+        .secondary_axis(
+            SecondaryAxis::converted(AxisSide::Right, UnitTransform::affine(-3., 15.)?)?
+                .visible(false),
+        )?;
+    // Reflection by the inverse cancels the upward data axis. Choose
+    // the source scale for equal CSS radii on the actual panel.
+    let area = panel
+        .render()?
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let tf = Transform2D::data()
+        .x_axis(AxisRef::secondary(AxisSide::Top, 0))
+        .y_axis(AxisRef::secondary(AxisSide::Right, 0))
+        .before(Affine2D::scale(1., 3. * area.width() / area.height())?);
+    let item = Element::pathtext(Path2D::circle(5., 0., 2.)?, "X")
+        .transform(tf)
+        .normal_offset(5.)?
+        .align(PathAlign::Center);
+    let p = path_metrics(&panel.add(item)?)?;
+    let radius = area.width() / 5. + 5.;
+    assert!(p.is_closed() && (p.length() - std::f64::consts::TAU * radius).abs() < 1e-7);
+    let (x, y) = p.page_samples()[1];
+    assert!(
+        (x - area.left() - area.width() / 2. + radius).hypot(y - area.top() - area.height() / 2.)
+            < 1e-7
+    );
+    assert!(p.tangent().1 < -0.999);
+    Ok(())
+}
+
+#[test]
+fn non_affine_unit_inverses_remain_available_for_marks_only() -> Result<()> {
+    let tf = Transform2D::data().y_axis(AxisRef::secondary(AxisSide::Right, 0));
+    for (transform, why) in [
+        (
+            UnitTransform::function(Ok, Ok),
+            "Function inverse has no derivative bounds",
+        ),
+        (
+            UnitTransform::reciprocal(4.)?,
+            "Reciprocal inverse is unsupported",
+        ),
+    ] {
+        let panel = Plot::drawing()
+            .size(400, 300)
+            .x_limits(0., 1.)
+            .y_limits(1., 4.)
+            .secondary_axis(SecondaryAxis::converted(AxisSide::Right, transform)?.visible(false))?
+            .add(Element::text("mark").at((0.5, 2.), tf.clone())?)?;
+        let mark = panel.element_ref(ElementQuery::root())?;
+        assert!(panel
+            .render()?
+            .text_metrics(&mark)?
+            .page_ink_bounds()
+            .is_some());
+        let guide = Path2D::from_points([(0., 1.), (1., 4.)], false)?;
+        let plot = panel.add(Element::pathtext(guide, "X").transform(tf.clone()))?;
+        let err = plot.render().unwrap_err().to_string();
+        assert!(
+            err.contains("part 0")
+                && err.contains("command 0")
+                && err.contains("y projection")
+                && err.contains("Right[0]")
+                && err.contains(why),
             "{err}"
         );
     }

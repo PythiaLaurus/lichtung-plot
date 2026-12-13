@@ -187,7 +187,7 @@ impl Scan<'_> {
         if p.high < edge {
             return Ok(Some(Sign::Minus));
         }
-        let (x, y) = self.map.before.apply(cut.point(self.source).into());
+        let (x, y) = self.map.inputs(cut.point(self.source).into())?;
         let raw = [x, y];
         if !cut.verifies(self.source, &axes(self.map)?, raw)? {
             return Ok(None);

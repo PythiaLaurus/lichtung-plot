@@ -5,7 +5,7 @@ mod breaks;
 mod decoration;
 mod projected;
 
-use crate::coordinates::space::curve::CurveMap;
+use crate::coordinates::{space::curve::CurveMap, Affine2D};
 use projected::Source;
 use std::rc::Rc;
 
@@ -333,7 +333,11 @@ impl Part {
 }
 
 fn circle(segment: ArcSegment, map: &CurveMap) -> Result<Option<Curve>> {
-    let [a, b, c, d, _, _] = map.before.then(map.after)?.coeffs();
+    let [a, b, c, d, _, _] = map.before.coeffs();
+    let sx = map.conversion(0).map_or(1., |(s, _)| s);
+    let sy = map.conversion(1).map_or(1., |(s, _)| s);
+    let linear = Affine2D::matrix(a / sx, b / sy, c / sx, d / sy, 0., 0.)?;
+    let [a, b, c, d, _, _] = linear.then(map.after)?.coeffs();
     let u = Vec2::new(a, b) * segment.radius();
     let v = Vec2::new(c, d) * segment.radius();
     let radius = u.hypot();

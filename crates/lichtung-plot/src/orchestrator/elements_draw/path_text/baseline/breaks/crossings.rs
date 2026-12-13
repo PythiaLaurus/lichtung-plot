@@ -102,17 +102,40 @@ pub(super) struct Axis {
     x: BigInt,
     y: BigInt,
     shift: BigInt,
-    extra_bits: usize,
+    denominator: BigInt,
 }
 
 impl Axis {
-    pub(super) fn new(x: f64, y: f64, shift: f64) -> Result<Self> {
-        Ok(Self {
-            x: units(x)?,
-            y: units(y)?,
-            shift: units(shift)?,
-            extra_bits: 0,
-        })
+    // The two scale inputs share a positive denominator, including when
+    // an inverse unit scale is negative or has no finite binary expansion.
+    // This preserves exact signs, input equality and mixed CSS rows.
+    pub(super) fn pair(
+        rows: [[f64; 3]; 2],
+        conversions: [Option<(f64, f64)>; 2],
+    ) -> Result<[Self; 2]> {
+        let mut denominator = BigInt::from(1);
+        let mut weights = [BigInt::from(1), BigInt::from(1)];
+        for (i, conversion) in conversions.iter().enumerate() {
+            if let Some((scale, _)) = conversion {
+                let factor = units(scale.abs())?;
+                let bits = factor.trailing_zeros().expect("nonzero scale").min(1074);
+                let divisor = factor >> bits;
+                denominator *= &divisor;
+                weights[i] *= units(scale.signum())? >> bits;
+                weights[1 - i] *= divisor;
+            }
+        }
+        let row = |i: usize| -> Result<Self> {
+            let [x, y, shift] = rows[i];
+            let offset = conversions[i].map_or(0., |(_, offset)| offset);
+            Ok(Self {
+                x: units(x)? * &weights[i],
+                y: units(y)? * &weights[i],
+                shift: (units(shift)? - units(offset)?) * &weights[i],
+                denominator: denominator.clone(),
+            })
+        };
+        Ok([row(0)?, row(1)?])
     }
 
     /// Compose one mixed linear CSS row with the source rows, retaining
@@ -120,14 +143,16 @@ impl Axis {
     pub(super) fn page(raw: &[Self], origins: [f64; 2], row: [f64; 3]) -> Result<Self> {
         let [u, v, w] = row;
         let (u, v) = (units(u)?, units(v)?);
-        let shift = (&raw[0].shift - units(origins[0])?) * &u
-            + (&raw[1].shift - units(origins[1])?) * &v
-            + (units(w)? << 1074_usize);
+        let den = &raw[0].denominator;
+        let denominator = den << 1074_usize;
+        let shift = (&raw[0].shift - units(origins[0])? * den) * &u
+            + (&raw[1].shift - units(origins[1])? * den) * &v
+            + units(w)? * &denominator;
         Ok(Self {
             x: &raw[0].x * &u + &raw[1].x * &v,
             y: &raw[0].y * &u + &raw[1].y * &v,
             shift,
-            extra_bits: 1074,
+            denominator,
         })
     }
 
@@ -170,8 +195,8 @@ impl Axis {
     }
 
     fn equation(&self, source: Source, level: f64) -> Result<Equation> {
-        // One integer unit below is 2^(-2148-extra_bits).
-        let offset = (&self.shift - (units(level)? << self.extra_bits)) << 1074_usize;
+        // One integer unit below is 2^-2148 / denominator.
+        let offset = (&self.shift - units(level)? * &self.denominator) << 1074_usize;
         let value = |p: Point| -> Result<BigInt> {
             Ok(&self.x * units(p.x)? + &self.y * units(p.y)? + &offset)
         };

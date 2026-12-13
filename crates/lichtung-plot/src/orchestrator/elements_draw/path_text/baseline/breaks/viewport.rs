@@ -46,7 +46,7 @@ impl Panel<'_> {
         // raw limits need not coincide with any of the four CSS edges.
         let map = self
             .tf
-            .curve_map(self.frame, Some(piece.branch(self.map)))?;
+            .curve_map(self.frame, Some(piece.branch(self.map)?))?;
         let source = piece.source;
         let mut rows = Vec::new();
         for row in axes(&map)? {
@@ -91,7 +91,7 @@ impl Panel<'_> {
                     push(&mut rows, row)?;
                     continue;
                 }
-                let p = map.before.apply(source.point(0.).into());
+                let p = map.inputs(source.point(0.).into())?;
                 for i in 0..2 {
                     if rows[i].constant(source)? {
                         shift +=

@@ -326,7 +326,15 @@ impl Trace {
                 p[i].0[0] = center[i].0[0].add(v[i].0[0].mul(t.add(exact(-mid))));
             }
         }
-        std::array::from_fn(|i| (p[i].add(Jet::constant([tx, ty][i])), v[i]))
+        std::array::from_fn(|i| {
+            let x = p[i].add(Jet::constant([tx, ty][i]));
+            let Some((scale, offset)) = self.map.conversion(i) else {
+                return (x, v[i]);
+            };
+            let x = x.add(Jet::constant(-offset));
+            let divide = |jet: Jet| Jet(jet.0.map(|value| quotient(value, scale)));
+            (divide(x), divide(v[i]))
+        })
     }
 
     // Establish the domain before spending the length budget approaching
@@ -530,6 +538,15 @@ impl Trace {
     }
 }
 
+// Divide directly rather than forming a possibly overflowing reciprocal.
+fn quotient(value: I, scale: f64) -> I {
+    let value = if scale < 0. { value.neg() } else { value };
+    I {
+        low: (value.low / scale.abs()).next_down(),
+        high: (value.high / scale.abs()).next_up(),
+    }
+}
+
 // A parameter enclosure is not a CSS bound, especially near a log pole.
 // Compare the projected subcurve endpoint to the entire isolating box.
 pub(super) fn check_cut(
@@ -550,7 +567,11 @@ pub(super) fn check_cut(
         });
         let [a, b, c, d, e, f] = map.before.coeffs();
         let row = |u, v, w| x.mul(exact(u)).add(y.mul(exact(v))).add(exact(w));
-        [row(a, c, e), row(b, d, f)]
+        let raw = [row(a, c, e), row(b, d, f)];
+        std::array::from_fn(|i| match map.conversion(i) {
+            Some((scale, offset)) => quotient(raw[i].add(exact(-offset)), scale),
+            None => raw[i],
+        })
     } else {
         let interval = I {
             low: (t - radius).next_down().max(0.),

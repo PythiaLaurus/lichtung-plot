@@ -2,7 +2,7 @@
 //! Collapse affine portions on each side of the scales, never across them.
 
 use super::{secondary::SecondaryProjection, Affine2D, CoordSpace, FrameContext, Transform2D};
-use crate::coordinates::{AxisInterval, AxisRef, AxisScale};
+use crate::coordinates::{AxisInterval, AxisRef, AxisScale, UnitTransform};
 use crate::layout::AxisSide;
 use crate::{Error, Result};
 use std::rc::Rc;
@@ -39,8 +39,36 @@ impl CurveMap {
         self.scales.iter().all(AxisScale::is_linear)
     }
 
-    pub(crate) fn point(&self, p: (f64, f64)) -> Result<(f64, f64)> {
+    // Keep the inverse distinct from the source matrix. In particular
+    // (x - offset) / scale can be exactly zero where the rounded matrix
+    // x * (1 / scale) - offset / scale is not.
+    pub(crate) fn conversion(&self, i: usize) -> Option<(f64, f64)> {
+        match self.secondary[i].as_deref()? {
+            SecondaryProjection::Converted {
+                transform: UnitTransform::Affine { scale, offset },
+                ..
+            } => Some((*scale, *offset)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn inputs(&self, p: (f64, f64)) -> Result<(f64, f64)> {
         let (x, y) = self.before.apply(p);
+        let mut values = [x, y];
+        for (i, value) in values.iter_mut().enumerate() {
+            if let Some(SecondaryProjection::Converted { transform, .. }) =
+                self.secondary[i].as_deref()
+            {
+                *value = transform
+                    .inverse(*value)
+                    .map_err(|e| e.with_prefix(&format!("{} projection", ["x", "y"][i])))?;
+            }
+        }
+        Ok(values.into())
+    }
+
+    pub(crate) fn point(&self, p: (f64, f64)) -> Result<(f64, f64)> {
+        let (x, y) = self.inputs(p)?;
         let scaled = (
             self.scales[0].forward(x)? - self.origins[0],
             self.scales[1].forward(y)? - self.origins[1],
@@ -159,9 +187,19 @@ fn binding(
             let resolve = frame
                 .secondary
                 .ok_or_else(|| error("missing secondary axis frame"))?;
-            secondary = Some(
-                resolve(id, !vertical).map_err(|e| e.with_prefix(&format!("{name} projection")))?,
-            );
+            let binding =
+                resolve(id, !vertical).map_err(|e| e.with_prefix(&format!("{name} projection")))?;
+            if let SecondaryProjection::Converted { transform, .. } = binding.as_ref() {
+                let kind = match transform {
+                    UnitTransform::Affine { .. } => None,
+                    UnitTransform::Reciprocal { .. } => Some("Reciprocal inverse is unsupported"),
+                    UnitTransform::Function(_) => Some("Function inverse has no derivative bounds"),
+                };
+                if let Some(reason) = kind {
+                    return Err(error(&format!("secondary axis {side:?}[{index}] {reason}")));
+                }
+            }
+            secondary = Some(binding);
         }
         Some(other) => return Err(error(&format!("invalid axis binding {other:?}"))),
     }
@@ -208,10 +246,9 @@ fn data_component(
                 map.as_ref(),
             )
         }
-        Some(SecondaryProjection::Converted { .. }) => {
-            return Err(error("converted secondary axis"))
-        }
-        None => {
+        // Converted coordinates have already been pulled back to primary
+        // units when selecting a branch. Tick spacing is not a second scale.
+        Some(SecondaryProjection::Converted { .. }) | None => {
             if p.has_slot_remap(i) {
                 return Err(error("piecewise category remap"));
             }

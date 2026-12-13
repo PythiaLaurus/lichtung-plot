@@ -39,7 +39,10 @@ fn open_domain(s: &AxisScale) -> bool {
 
 fn axes(map: &CurveMap) -> Result<[Axis; 2]> {
     let [a, b, c, d, x, y] = map.before.coeffs();
-    Ok([Axis::new(a, c, x)?, Axis::new(b, d, y)?])
+    Axis::pair(
+        [[a, c, x], [b, d, y]],
+        [map.conversion(0), map.conversion(1)],
+    )
 }
 
 impl Boundaries<'_> {
@@ -251,14 +254,14 @@ impl Run {
     // identifies the unique affine branch of each broken scale.
     pub(super) fn branch(&self, map: &CurveMap) -> Result<[f64; 2]> {
         let p = self.pieces.first().ok_or_else(super::direction_error)?;
-        Ok(p.branch(map))
+        p.branch(map).map_err(|e| p.locate(e))
     }
 }
 
 impl Piece {
-    fn branch(&self, map: &CurveMap) -> [f64; 2] {
+    fn branch(&self, map: &CurveMap) -> Result<[f64; 2]> {
         let p = self;
-        let (x, y) = map.before.apply(
+        let (x, y) = map.inputs(
             match p.source {
                 Source::Line(..) => p
                     .span
@@ -268,7 +271,7 @@ impl Piece {
                 _ => p.source.point(p.span.start.t.midpoint(p.span.end.t)),
             }
             .into(),
-        );
+        )?;
         let mut branch = [x, y];
         // Adjacent representable cuts have no representable interior
         // parameter. An incident open-strip edge belongs to this branch
@@ -279,7 +282,7 @@ impl Piece {
                 branch[axis] = level;
             }
         }
-        branch
+        Ok(branch)
     }
 }
 

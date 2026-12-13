@@ -537,14 +537,15 @@ length, but the turn itself cannot orient a label.
 For continuous projection apply source affines, the selected separable
 frame components (including blends), and CSS affines in order. Use the
 panel's actual scaled ranges, axis directions and pixel box before point
-quantization. On primary and independent secondary data axes support linear, Log10, general log,
-asinh, logit and SymLog including changes of smooth branch. Use the
+quantization. On primary and independent secondary data axes support
+linear, Log10, general log, asinh, logit and SymLog including changes
+of smooth branch. Use the
 scale's own forward operation for positions and differentiate the chain
 analytically. Projecting control points or connecting projected endpoints
 does not define a nonlinear image. A control need not be in the scale
 domain if the entire curve is. Measure the whole selected part before
 ordinary clipping, including projectable portions outside the window.
-Reject a used category remap, converted secondary axis, custom scale or joint
+Reject a used category remap, custom scale or joint
 projection. Reject unresolved domain boundaries and branch changes;
 never bridge them. Identify the part and command on failure.
 
@@ -560,7 +561,18 @@ Only the frame's normal fallback may supply a primary window. Never
 train on the guide or substitute primary breaks for independent ones.
 Use the same axis for domain cuts, branch mapping and viewport inversion.
 
-On a broken data axis, intersect the source after the pre-affines
+For a converted secondary axis with `UnitTransform::Affine`, apply the
+inverse `(value - offset) / scale` after source affines and before the
+actual primary mapping. Use primary units for the scale domain, breaks,
+branch, direction and window. Do not derive a new range from tick labels.
+Carry the signed division through derivatives and interval bounds. For
+crossing tests clear the denominators exactly, preserving the sign even
+for negative scales; rounding the reciprocal into the source matrix can
+move a boundary into a gap. Diagnose `Reciprocal` and unbounded `Function`
+inverses on a used path component. Pointwise validation of callbacks
+cannot supply continuous bounds.
+
+On a broken data axis, intersect the source in the scale's input units
 with every raw open break strip. Use exact binary signs for lines and
 Bézier controls, Bernstein root isolation and exact repeated-root tests.
 For directed arcs solve the transformed sinusoid at each edge, including
@@ -571,8 +583,8 @@ split a part; isolated boundary points do not create one. A boundary
 segment itself is retained. Apply this also to connectors and `Close`.
 
 On used Log10 and general log inputs retain only `x > 0`; on logit
-retain only `0 < x < 1`. Intersect these strict domains after source
-affines, together with both axes' open strips. Unlike a break edge, a
+retain only `0 < x < 1`. Intersect these strict domains in the same
+units, together with both axes' open strips. Unlike a break edge, a
 pole excludes even a single parameter: remove double roots, arc contacts
 on every turn and invalid command endpoints, including the closing seam.
 An even contact does not toggle the incident side. Discard wholly invalid
