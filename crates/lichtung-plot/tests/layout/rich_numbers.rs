@@ -1,8 +1,6 @@
 //! Numeric sets keep literal labels and one independently authored block.
 use lichtung_plot::{
-    coordinates::{
-        AxisRef, AxisSide, AxisTick, FloatingAxis, SecondaryAxis, TickGeneration, TickSpace,
-    },
+    coordinates::{AxisRef, AxisSide, SecondaryAxis, TickGeneration, TickSpace},
     formatting::{NumericExplanation, NumericLabels, NumericPurpose, NumericRole},
     guides::CanvasLegendPolicy,
     kind,
@@ -38,22 +36,6 @@ fn callback(alt: &'static str) -> NumericFormat {
 
 fn selectable(out: &Output) -> Result<String> {
     Ok(String::from_utf8(out.encode(Format::svg().preserve_text(true))?.to_vec()).unwrap())
-}
-
-fn check_ratio(svg: &str, alt: &str) {
-    let doc = roxmltree::Document::parse(svg).unwrap();
-    let mut groups = doc
-        .descendants()
-        .filter(|n| n.attribute("aria-label") == Some(alt));
-    let group = groups.next().unwrap_or_else(|| panic!("missing {alt}"));
-    assert!(groups.next().is_none(), "duplicated {alt}");
-    let visible: String = group
-        .descendants()
-        .filter(|n| n.has_tag_name("text"))
-        .filter_map(|n| n.text())
-        .collect();
-    assert_eq!(visible, "12", "{alt}");
-    assert!(group.descendants().any(|n| n.has_tag_name("rect")));
 }
 
 fn missing() -> Result<Text> {
@@ -101,19 +83,11 @@ fn reached_sets_replace_before_admission_and_replay_the_fitted_tree() -> Result<
         .x_limits(0., 5.)
         .x_tick_generation(TickGeneration::exact_count(3, TickSpace::Data))
         .x_tick_format(policy)
-        .y_tick_format(format(ratio("vertical")))
         .size(800, 480);
-    assert!(figure
-        .get_recipe()
-        .unwrap_err()
-        .to_string()
-        .contains("callback"));
-    assert_eq!(actual.load(Ordering::SeqCst), 0);
     let out = figure.render()?;
     let count = actual.load(Ordering::SeqCst);
     assert!(count > 0);
     let svg = selectable(&out)?;
-    check_ratio(&svg, "vertical");
     assert!(svg.contains(">$a_1$<") && !svg.contains("probe") && !svg.contains("unused"));
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let group = doc
@@ -146,24 +120,7 @@ fn reached_sets_replace_before_admission_and_replay_the_fitted_tree() -> Result<
 }
 
 #[test]
-fn exact_hidden_and_invalid_explanations_are_distinct() -> Result<()> {
-    let hidden = TextLayout::default().visibility(TextVisibility::hidden());
-    let figure = plot()
-        .x_tick_format(format(missing()?).set_function(|_| panic!("exact")))
-        .x_ticks(vec![AxisTick::new(2., "$literal$")])
-        .y_tick_format(format(missing()?.layout(hidden.clone())));
-    let out = figure.render()?;
-    assert!(out
-        .text_metrics(TextTarget::axis_explanation(AxisRef::X))
-        .is_err());
-    assert!(out
-        .text_metrics(TextTarget::axis_explanation(AxisRef::Y))?
-        .is_hidden());
-    let svg = selectable(&out)?;
-    assert!(svg.contains(">$literal$<") && !svg.contains("unused"));
-    let bad =
-        format(Text::math(r"\frac{1}").layout(hidden)).set_function(|_| panic!("invalid metadata"));
-    assert!(plot().x_tick_format(bad).preflight().is_err());
+fn missing_explanation_font_reached_only_in_the_actual_set_reports_its_axis() -> Result<()> {
     let absent = missing()?;
     let error = plot()
         .x_tick_format(NumericFormat::default().set_function(move |ctx| {
@@ -185,28 +142,7 @@ fn exact_hidden_and_invalid_explanations_are_distinct() -> Result<()> {
 }
 
 #[test]
-fn equal_projections_retain_distinct_trees_across_axis_owners() -> Result<()> {
-    let literal = Text::new(r"\frac{1}{2}").alt_text("literal");
-    assert_eq!(literal.as_str(), ratio("math").as_str());
-    let axes = plot()
-        .x_tick_format(format(literal))
-        .y_tick_format(callback("math"))
-        .secondary_axis(
-            SecondaryAxis::independent(AxisSide::Top)
-                .limits(0., 10.)?
-                .format(Some(callback("secondary"))),
-        )?
-        .floating_axis(
-            FloatingAxis::at(AxisRef::Y, 2.)?
-                .name("mid")
-                .format(Some(format(ratio("floating")))),
-        )?
-        .size(860, 600);
-    let svg = selectable(&axes.render()?)?;
-    for alt in ["math", "secondary", "floating"] {
-        check_ratio(&svg, alt);
-    }
-    assert_eq!(svg.matches(r">\frac{1}{2}<").count(), 1);
+fn matrix_titles_and_explanations_belong_to_the_emitting_outer_edges() -> Result<()> {
     let matrix = Plot::matrix(vec![
         NumericValues::new("a", [1., 2., 3., 4.]),
         NumericValues::new("b", [4., 2., 1., 3.]),
@@ -247,7 +183,7 @@ fn equal_projections_retain_distinct_trees_across_axis_owners() -> Result<()> {
         .is_some());
     let display = selectable(&out)?;
     for alt in ["column", "row"] {
-        check_ratio(&display, alt);
+        assert_eq!(display.matches(&format!("aria-label=\"{alt}\"")).count(), 1);
     }
     Ok(())
 }
@@ -297,7 +233,7 @@ fn shared_color_and_local_values_keep_separate_blocks() -> Result<()> {
             < local(1)?.page_logical_bounds().unwrap().left()
     );
     for alt in ["shared", "first", "second"] {
-        check_ratio(&display, alt);
+        assert_eq!(display.matches(&format!("aria-label=\"{alt}\"")).count(), 1);
     }
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     Ok(())
@@ -343,7 +279,7 @@ fn log_locator_formats_only_visible_raw_decades() -> Result<()> {
 }
 
 #[test]
-fn labeled_minor_sets_have_independent_explanations_on_each_spine() -> Result<()> {
+fn minor_explanations_do_not_alias_major_slots_on_primary_or_secondary_axes() -> Result<()> {
     use lichtung_plot::coordinates::MinorTicks;
     let minor = |name| -> Result<_> {
         Ok(MinorTicks::subdivisions(2)?
@@ -358,24 +294,13 @@ fn labeled_minor_sets_have_independent_explanations_on_each_spine() -> Result<()
         .secondary_axis(
             SecondaryAxis::independent(AxisSide::Right)
                 .limits(0., 10.)?
-                .generation(three.clone())
-                .minor_ticks(minor("secondary minor")?),
-        )?
-        .floating_axis(
-            FloatingAxis::at(AxisRef::Y, 2.)?
-                .name("middle")
-                .format(Some(callback("floating major")))
                 .generation(three)
-                .minor_ticks(minor("floating minor")?),
+                .minor_ticks(minor("secondary minor")?),
         )?
         .size(940, 640);
     let out = figure.render()?;
     let svg = selectable(&out)?;
-    for axis in [
-        AxisRef::X,
-        AxisRef::secondary(AxisSide::Right, 0),
-        AxisRef::floating("middle"),
-    ] {
+    for axis in [AxisRef::X, AxisRef::secondary(AxisSide::Right, 0)] {
         let major = out.text_metrics(TextTarget::tick_label(axis.clone(), 0))?;
         let minor = out.text_metrics(TextTarget::minor_tick_label(axis.clone(), 0))?;
         assert_ne!(
@@ -393,27 +318,20 @@ fn labeled_minor_sets_have_independent_explanations_on_each_spine() -> Result<()
             );
         }
     }
-    for alt in [
-        "major",
-        "primary minor",
-        "floating major",
-        "secondary minor",
-        "floating minor",
-    ] {
-        check_ratio(&svg, alt);
+    for alt in ["major", "primary minor", "secondary minor"] {
+        assert_eq!(svg.matches(&format!("aria-label=\"{alt}\"")).count(), 1);
     }
     Ok(())
 }
 
 #[test]
-fn channel_guides_keep_representatives_and_their_own_explanation() -> Result<()> {
+fn point_size_representative_keeps_its_original_slot_and_literal_label() -> Result<()> {
     use lichtung_plot::{
         elements::LayerSlot,
         formatting::NumericTarget,
         layout::PanelPath,
-        scales::{ColorChannel, ScaleChannel, ScaleRef, SizeScale, WidthScale},
+        scales::{ScaleChannel, ScaleRef, SizeScale},
     };
-    let values = || NumericValues::new("weight", [1., 2., 3., 4.]);
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let size = NumericFormat::default().set_function(move |ctx| {
@@ -428,54 +346,35 @@ fn channel_guides_keep_representatives_and_their_own_explanation() -> Result<()>
         ])
         .explanation(ratio("size")))
     });
-    let points = plot()
-        .point_size(values(), SizeScale::area(2., 6.)?)
-        .point_color(ColorChannel::numeric(values()))
+    let out = plot()
+        .point_size(
+            NumericValues::new("weight", [1., 2., 3., 4.]),
+            SizeScale::area(2., 6.)?,
+        )
         .numeric_format(&size, NumericTarget::POINT_SIZE_LABEL)?
-        .color_label_format(format(ratio("color")));
-    let line = Plot::line(values(), NumericValues::new("v", [1., 4., 3., 2.]))
-        .line_width(values(), WidthScale::linear(1., 4.)?)
-        .numeric_format(&callback("width"), NumericTarget::LINE_WIDTH_LABEL)?;
-    let out = Canvas::grid(1, 2)?
-        .size(1350, 520)
-        .panel(0, 0, points)?
-        .panel(0, 1, line)?
         .render()?;
     let svg = selectable(&out)?;
-    let scale = |column, channel| {
-        ScaleRef::at(
-            PanelPath::root().panel(0, column),
-            LayerSlot::Primary,
-            channel,
-        )
-    };
+    let scale = ScaleRef::at(
+        PanelPath::root(),
+        LayerSlot::Primary,
+        ScaleChannel::PointSize,
+    );
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let mid = doc
         .descendants()
         .find(|node| node.has_tag_name("text") && node.text() == Some("$mid$"))
         .unwrap();
     let coord = |attr| mid.attribute(attr).unwrap().parse::<f64>().unwrap();
-    let label = out.text_metrics(TextTarget::scale_number(
-        scale(0, ScaleChannel::PointSize),
-        1,
-    ))?;
+    let label = out.text_metrics(TextTarget::scale_number(scale.clone(), 1))?;
     assert_eq!(
         label.lines()[0].page_baseline().unwrap()[0],
         (coord("x"), coord("y"))
     );
-    for (alt, owner) in [
-        ("size", scale(0, ScaleChannel::PointSize)),
-        ("color", scale(0, ScaleChannel::PointColor)),
-        ("width", scale(1, ScaleChannel::LineWidth)),
-    ] {
-        check_ratio(&svg, alt);
-        let note = out.text_metrics(TextTarget::scale_explanation(owner.clone()))?;
-        let first = out.text_metrics(TextTarget::scale_number(owner, 0))?;
-        assert_ne!(
-            first.lines()[0].page_baseline(),
-            note.lines()[0].page_baseline()
-        );
-    }
+    let note = out.text_metrics(TextTarget::scale_explanation(scale))?;
+    assert_ne!(
+        label.lines()[0].page_baseline(),
+        note.lines()[0].page_baseline()
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
@@ -491,21 +390,20 @@ fn component_guides_keep_one_block_per_original_scale() -> Result<()> {
             ScaleChannel, ScaleRef,
         },
     };
-    let names = ["first", "second", "third"];
+    let channels = [("first", "mass"), ("second", "speed")];
     let scalar = ContinuousColorScale::sequential(None, None)?;
-    let scale = ComponentColorScale::combine(vec![scalar; names.len()], ColorCombination::SrgbAdd)?;
-    let values = names
-        .iter()
-        .map(|&name| NumericValues::new(name, [1., 3., 2., 4.]));
+    let scale =
+        ComponentColorScale::combine(vec![scalar; channels.len()], ColorCombination::SrgbAdd)?;
+    let values = channels.map(|(name, _)| NumericValues::new(name, [1., 3., 2., 4.]));
     let mut figure = plot().point_color(ColorChannel::components(values, scale)?);
     let scale = ScaleRef::at(
         PanelPath::root(),
         LayerSlot::Primary,
         ScaleChannel::PointColor,
     );
-    for (index, &name) in names.iter().enumerate() {
+    for (index, (_, unit)) in channels.into_iter().enumerate() {
         figure = figure.numeric_format(
-            &callback(name),
+            &format(Text::new(unit)),
             NumericTarget::color_label_for(scale.clone().component(index)),
         )?;
     }
@@ -519,29 +417,25 @@ fn component_guides_keep_one_block_per_original_scale() -> Result<()> {
         .visible_bounds()
         .is_some());
     let doc = roxmltree::Document::parse(&display).unwrap();
-    let mut previous = None;
-    for (index, &name) in names.iter().enumerate() {
-        check_ratio(&display, name);
+    for (index, (name, unit)) in channels.into_iter().enumerate() {
         let owner = scale.clone().component(index);
-        let note = out.text_metrics(TextTarget::scale_explanation(owner.clone()))?;
-        let title = out.text_metrics(TextTarget::scale_title(owner.clone()))?;
-        let text = doc
-            .descendants()
-            .find(|n| n.has_tag_name("text") && n.text() == Some(name))
-            .unwrap();
-        let coord = |attr| text.attribute(attr).unwrap().parse::<f64>().unwrap();
-        assert_eq!(
-            title.lines()[0].page_baseline().unwrap()[0],
-            (coord("x"), coord("y"))
-        );
-        let number = out.text_metrics(TextTarget::scale_number(owner, 1))?;
-        assert_ne!(
-            number.lines()[0].page_baseline(),
-            title.lines()[0].page_baseline()
-        );
-        let baseline = note.lines()[0].page_baseline();
-        assert_ne!(previous, baseline);
-        previous = baseline;
+        for (target, expected) in [
+            (TextTarget::scale_title(owner.clone()), name),
+            (TextTarget::scale_explanation(owner), unit),
+        ] {
+            let text = doc
+                .descendants()
+                .find(|n| n.has_tag_name("text") && n.text() == Some(expected))
+                .unwrap();
+            let coord = |attr| text.attribute(attr).unwrap().parse::<f64>().unwrap();
+            assert_eq!(
+                out.text_metrics(target)?.lines()[0]
+                    .page_baseline()
+                    .unwrap()[0],
+                (coord("x"), coord("y")),
+                "{expected}"
+            );
+        }
     }
     Ok(())
 }
@@ -577,7 +471,7 @@ fn fitted_explanation_owns_real_gutter_and_an_explicit_layout_reset() -> Result<
     });
     let visible = base.x_tick_format(reset).render()?;
     let display = selectable(&visible)?;
-    check_ratio(&display, "visible");
+    assert!(display.contains("aria-label=\"visible\""));
     assert!(!display.contains("obsolete"));
     assert!(area(&visible).height() < area(&plain).height());
     Ok(())

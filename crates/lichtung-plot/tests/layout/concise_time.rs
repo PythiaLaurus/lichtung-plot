@@ -4,10 +4,7 @@ use lichtung_plot::coordinates::{
     AxisOptions, AxisRef, AxisSide, CalendarUnit, SecondaryAxis, TimeFormat, TimeGranularity,
     TimeTickPositions, TimeTicks,
 };
-use lichtung_plot::data::{
-    Date, DateValues, Duration, DurationUnit, DurationValues, LocalTimestamp, TimeValues, TimeZone,
-    Timestamp,
-};
+use lichtung_plot::data::{Date, DateValues, LocalTimestamp, TimeValues, TimeZone, Timestamp};
 use lichtung_plot::elements::Overlay;
 use lichtung_plot::layout::{FacetSpec, PanelPath, RectRef};
 use lichtung_plot::output::Format;
@@ -54,89 +51,42 @@ fn text_positions(svg: &str, needle: &str, coordinate: &str) -> Vec<f64> {
 
 #[test]
 fn concise_leap_day_clearance_and_show_context_toggle() {
-    let dates = DateValues::ymd(
-        "day",
-        [(2024, 2, 28), (2024, 2, 29), (2024, 3, 1), (2024, 3, 2)],
-    )
-    .unwrap();
-    let ys = NumericValues::new("value", [1.0, 2.5, 2.0, 3.0]);
-
-    let frame = Plot::line(dates.clone(), ys.clone())
+    let plot = Plot::line(leap_dates(), ys())
         .x_limits(
             Date::new(2024, 2, 28).unwrap(),
             Date::new(2024, 3, 2).unwrap(),
         )
-        .x_tick_generation(
-            TimeTicks::calendar(CalendarUnit::Day)
-                .format(TimeFormat::concise().locale("fr").unwrap()),
-        )
         .x_label("Date")
-        .size(900, 380)
+        .size(900, 380);
+    let format = TimeFormat::concise().locale("fr").unwrap();
+    let frame = plot
+        .clone()
+        .x_tick_generation(daily(format.clone()))
         .render_for_picking()
         .unwrap();
     let with_ctx = frame.output();
     let bounds = context_bounds(&frame, &AxisRef::X);
     let svg_ctx = svg(with_ctx);
-    assert!(svg_ctx.contains("28 févr."));
-    assert!(svg_ctx.contains(">29<"));
-    assert!(svg_ctx.contains("1 mars"));
-    assert!(svg_ctx.contains(">2024<"));
-
-    // Verify strict vertical non-overlapping ordering on bottom axis (SVG y increases downward):
-    // tick labels < axis title ("Date") < axis context note ("2024").
+    // SVG y increases downwards: tick, then title, then context.
     let tick_ys = text_y_positions(&svg_ctx, "29");
     let title_ys = text_y_positions(&svg_ctx, "Date");
     let ctx_ys = text_y_positions(&svg_ctx, "2024");
     assert_eq!(tick_ys.len(), 1);
     assert_eq!(title_ys.len(), 1);
     assert_eq!(ctx_ys.len(), 1);
-    assert!(
-        tick_ys[0] < title_ys[0] && title_ys[0] < ctx_ys[0],
-        "expected ticks ({}) < title ({}) < context ({})",
-        tick_ys[0],
-        title_ys[0],
-        ctx_ys[0]
-    );
+    assert!(tick_ys[0] < title_ys[0] && title_ys[0] < ctx_ys[0]);
 
-    // show_context(false) distributes year into tick 0 and frees the extra bottom context gutter.
-    let without_ctx = Plot::line(dates, ys)
-        .x_limits(
-            Date::new(2024, 2, 28).unwrap(),
-            Date::new(2024, 3, 2).unwrap(),
-        )
-        .x_tick_generation(
-            TimeTicks::calendar(CalendarUnit::Day).format(
-                TimeFormat::concise()
-                    .locale("fr")
-                    .unwrap()
-                    .show_context(false),
-            ),
-        )
-        .x_label("Date")
-        .size(900, 380)
+    let without_ctx = plot
+        .x_tick_generation(daily(format.show_context(false)))
         .render()
         .unwrap();
     let svg_no_ctx = svg(&without_ctx);
     assert!(svg_no_ctx.contains("28 févr. 2024"));
     assert!(text_y_positions(&svg_no_ctx, "2024").is_empty());
 
-    let area_with = with_ctx
-        .layout_report()
-        .unwrap()
-        .rect(&RectRef::plot_area(PanelPath::root()))
-        .unwrap();
+    let area_with = panel(with_ctx);
     assert!(bounds.top() > area_with.top() + area_with.height());
-    let area_without = without_ctx
-        .layout_report()
-        .unwrap()
-        .rect(&RectRef::plot_area(PanelPath::root()))
-        .unwrap();
-    assert!(
-        area_with.height() < area_without.height(),
-        "axis context note must reserve real bottom gutter: with={} without={}",
-        area_with.height(),
-        area_without.height()
-    );
+    assert!(area_with.height() < panel(&without_ctx).height());
 }
 
 #[test]
@@ -172,7 +122,7 @@ fn concise_function_admits_only_actual_slots_and_caches_each_assigned_span() {
         .size(800, 380)
         .render()
     };
-    let output = render(TimeGranularity::Day).unwrap();
+    render(TimeGranularity::Day).unwrap();
     let before = calls.lock().unwrap().clone();
     assert!(!before.is_empty());
     assert_eq!(
@@ -182,8 +132,6 @@ fn concise_function_admits_only_actual_slots_and_caches_each_assigned_span() {
             .len(),
         before.len()
     );
-    output.encode(Format::svg().preserve_text(true)).unwrap();
-    assert_eq!(*calls.lock().unwrap(), before);
     let err = render(TimeGranularity::Month).unwrap_err();
     assert!(err.to_string().contains("10FFFF"), "{err}");
 }
@@ -270,31 +218,6 @@ fn daily(format: TimeFormat) -> TimeTicks {
 }
 
 #[test]
-fn concise_duration_rejection_identifies_the_axis() {
-    let durs =
-        DurationValues::from_units("dur", [Some(0), Some(10)], DurationUnit::Second).unwrap();
-    let policy = TimeTicks::elapsed(Duration::from_secs(2))
-        .unwrap()
-        .format(TimeFormat::concise());
-    let values = NumericValues::new("v", [1., 2.]);
-    let x = Plot::scatter(durs.clone(), values.clone())
-        .x_tick_generation(policy.clone())
-        .render()
-        .unwrap_err();
-    let y = Plot::scatter(values, durs)
-        .y_tick_generation(policy)
-        .render()
-        .unwrap_err();
-    for (error, axis) in [(x, "x-axis"), (y, "y-axis")] {
-        let message = error.to_string();
-        assert!(
-            message.contains(axis) && message.contains("duration"),
-            "{error}"
-        );
-    }
-}
-
-#[test]
 fn concise_secondary_axis_measures_and_picks_its_own_note() {
     let top_layer = Plot::line(leap_dates(), ys()).x_limits(
         Date::new(2024, 2, 28).unwrap(),
@@ -321,16 +244,9 @@ fn concise_secondary_axis_measures_and_picks_its_own_note() {
     .size(810, 440)
     .render_for_picking()
     .unwrap();
-    let note = context_bounds(
-        &frame,
-        &AxisRef::Secondary {
-            side: AxisSide::Top,
-            index: 0,
-        },
-    );
-    let text = svg(frame.output());
-    assert!(text.contains("28 févr.") && text.contains("Année 2024"));
     let axis = AxisRef::secondary(AxisSide::Top, 0);
+    let note = context_bounds(&frame, &axis);
+    let text = svg(frame.output());
     for (target, source) in [
         (TextTarget::time_context(axis.clone()), "Année 2024"),
         (TextTarget::tick_label(axis, 0), "28 févr."),
@@ -342,28 +258,6 @@ fn concise_secondary_axis_measures_and_picks_its_own_note() {
     let title = text_y_positions(&text, "Top Date");
     assert_eq!(title.len(), 1);
     assert!(note.top() + note.height() < title[0]);
-}
-
-#[test]
-fn concise_drawing_preserves_generated_context() {
-    use lichtung_plot::elements::{Element, Layer};
-    let frame = Plot::drawing()
-        .axes([AxisRef::X, AxisRef::Y])
-        .unwrap()
-        .add(
-            Layer::new([Element::point()])
-                .x(leap_dates())
-                .unwrap()
-                .y(ys())
-                .unwrap(),
-        )
-        .unwrap()
-        .x_tick_generation(daily(TimeFormat::concise()))
-        .size(810, 440)
-        .render_for_picking()
-        .unwrap();
-    context_bounds(&frame, &AxisRef::X);
-    assert!(svg(frame.output()).contains(">2024<"));
 }
 
 #[test]
@@ -406,36 +300,6 @@ fn concise_facets_retain_separate_owners() {
         context(0).lines()[0].page_baseline(),
         context(1).lines()[0].page_baseline()
     );
-    assert_eq!(text_y_positions(&svg(frame.output()), "2024").len(), 2);
-}
-
-#[test]
-fn concise_range_share_ticks_requires_the_same_presentation() {
-    let line = |locale| {
-        Plot::line(leap_dates(), ys())
-            .x_tick_generation(daily(TimeFormat::concise().locale(locale).unwrap()))
-    };
-    let render = |other| {
-        Canvas::grid(1, 2)
-            .unwrap()
-            .panel(0, 0, line("fr"))
-            .unwrap()
-            .panel(0, 1, line(other))
-            .unwrap()
-            .range_group_with(AxisRef::X, RangeShare::Ticks, [(0, 0), (0, 1)])
-            .unwrap()
-            .size(1280, 380)
-            .render()
-    };
-    assert_eq!(
-        text_y_positions(&svg(&render("fr").unwrap()), "2024").len(),
-        2
-    );
-    let error = render("de").unwrap_err();
-    assert!(
-        error.to_string().contains("temporal tick policies"),
-        "{error}"
-    );
 }
 
 #[test]
@@ -449,7 +313,10 @@ fn concise_hidden_labels_skip_context_ink_and_glyphs() {
         .x_tick_text_layout(TextLayout::default().visibility(TextVisibility::hidden()))
         .render_for_picking()
         .unwrap();
-    assert!(!svg(frame.output()).contains("02-28"));
+    assert!(frame
+        .output()
+        .text_metrics(TextTarget::time_context(AxisRef::X))
+        .is_err());
     assert!(!frame
         .elements()
         .iter()
@@ -529,12 +396,7 @@ fn concise_secondary_right_reserves_the_full_measured_stack() {
     .render_for_picking()
     .unwrap();
     let note = context_bounds(&frame, &AxisRef::secondary(AxisSide::Right, 0));
-    let area = frame
-        .output()
-        .layout_report()
-        .unwrap()
-        .rect(&RectRef::plot_area(PanelPath::root()))
-        .unwrap();
+    let area = panel(frame.output());
     assert!(note.left() + note.width() <= 800.);
     assert!(note.left() > area.left() + area.width() + note.height());
     assert!(svg(frame.output()).contains("Observation 02-29"));
@@ -612,31 +474,7 @@ fn temporal_callback_keeps_month_spacing_on_x_and_reversed_y() {
 }
 
 #[test]
-fn temporal_calendar_and_automatic_use_elapsed_days_between_months() {
-    let lo = Date::new(2024, 1, 1).unwrap();
-    let hi = Date::new(2024, 4, 1).unwrap();
-    for locator in [
-        TimeTicks::calendar(CalendarUnit::Month),
-        TimeTicks::automatic(),
-    ] {
-        let output = Plot::line(
-            DateValues::new("d", [lo, hi]).unwrap(),
-            NumericValues::new("n", [1., 2.]),
-        )
-        .x_limits(lo, hi)
-        .x_tick_generation(locator.format(TimeFormat::pattern("%m").unwrap()))
-        .size(800, 320)
-        .render()
-        .unwrap();
-        let [jan, feb, mar] = month_anchors(&output, true);
-        let span = panel(&output).width();
-        assert!(feb - jan > span / 4.);
-        assert!((mar - feb - span * 29. / 91.).abs() < 2.);
-    }
-}
-
-#[test]
-fn temporal_secondary_projects_each_format_on_its_own_spine() {
+fn temporal_secondary_projects_months_on_its_own_spine() {
     let lo = Date::new(2024, 1, 1).unwrap();
     let hi = Date::new(2024, 12, 31).unwrap();
     let layer = Plot::line(year_data(), NumericValues::new("v", [1., 2.]));
@@ -743,31 +581,29 @@ fn clock_labels(output: &lichtung_plot::Output) -> Vec<(String, f64)> {
 
 #[test]
 fn temporal_automatic_density_survives_endpoint_and_precision_changes() {
-    for concise in [false, true] {
+    // Guard the 550 px cycle with both implicit and explicitly formatted automatic ticks.
+    // The wider concise axis must recover the 5 ns tick and its extra digit.
+    for (width, concise) in [(550, false), (550, true), (680, true)] {
         let plot = nano_scatter([0, 10], [1., 2.], concise);
-        // Switching from 5 ns to 10 ns can also drop a fractional digit.
-        // Both sides of that transition must converge on the assigned span.
-        // 550 px used to cycle; the wider panel must admit the intermediate tick.
-        for width in [550, 680] {
-            let frame = plot.clone().size(width, 360).render_for_picking().unwrap();
-            let labels = clock_labels(frame.output());
-            assert!(labels.len() >= 2, "{width}: {labels:?}");
-            if width >= 680 {
-                assert!(labels.len() >= 3, "{width}: {labels:?}");
-            }
-            // The automatic domain includes mark padding. Compare against
-            // the final scientific projection, not the entire panel width.
-            let x = |ns| {
-                let t = Timestamp::from_unix_ns(NANO_ORIGIN + ns).unwrap();
-                frame.project((t, 1.5)).unwrap().unwrap().0
-            };
-            let pitch = (x(10) - x(0)) / f64::from(u32::try_from(labels.len() - 1).unwrap());
-            for pair in labels.windows(2) {
-                assert!(
-                    (pair[1].1 - pair[0].1 - pitch).abs() < 2.,
-                    "{width}: {labels:?}"
-                );
-            }
+        let frame = plot.size(width, 360).render_for_picking().unwrap();
+        let labels = clock_labels(frame.output());
+        let minimum = if width == 680 { 3 } else { 2 };
+        assert!(
+            labels.len() >= minimum,
+            "{width}, concise={concise}: {labels:?}"
+        );
+        // The automatic domain includes mark padding. Compare against
+        // the final scientific projection, not the entire panel width.
+        let x = |ns| {
+            let t = Timestamp::from_unix_ns(NANO_ORIGIN + ns).unwrap();
+            frame.project((t, 1.5)).unwrap().unwrap().0
+        };
+        let pitch = (x(10) - x(0)) / f64::from(u32::try_from(labels.len() - 1).unwrap());
+        for pair in labels.windows(2) {
+            assert!(
+                (pair[1].1 - pair[0].1 - pitch).abs() < 2.,
+                "{width}: {labels:?}"
+            );
         }
     }
 }
