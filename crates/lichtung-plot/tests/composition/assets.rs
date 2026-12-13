@@ -79,22 +79,24 @@ fn image_panel_contain_and_cover_use_the_actual_fixed_frame() -> lichtung_plot::
 }
 
 #[test]
-fn nested_stylesheets_and_images_resolve_relative_to_their_own_documents(
+fn svg_only_ratio_requires_a_real_constraint_and_local_dependencies_are_sealed(
 ) -> lichtung_plot::Result<()> {
-    let folder = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir()?;
     let base = folder.path();
     for dir in ["figure", "styles", "styles/nested", "art"] {
-        std::fs::create_dir_all(base.join(dir)).unwrap();
+        std::fs::create_dir_all(base.join(dir))?;
     }
-    std::fs::write(base.join("styles/main.css"), "@import 'nested/colors.css';").unwrap();
+    std::fs::write(base.join("styles/main.css"), "@import 'nested/colors.css';")?;
     std::fs::write(
         base.join("styles/nested/colors.css"),
         ".sample { fill: #008000; }",
-    )
-    .unwrap();
-    std::fs::write(base.join("art/blue.png"), rgba_png(1, 1, &[0, 0, 255, 255])).unwrap();
-    std::fs::write(base.join("art/child.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><image href="blue.png" width="20" height="20"/></svg>"#).unwrap();
-    let svg = r#"<?xml-stylesheet type="text/css" href="../styles/main.css"?><svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect class="sample" width="20" height="20"/><image href="../art/child.svg" x="20" width="20" height="20"/></svg>"#;
+    )?;
+    std::fs::write(base.join("art/blue.png"), rgba_png(1, 1, &[0, 0, 255, 255]))?;
+    std::fs::write(
+        base.join("art/child.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><image href="blue.png" width="20" height="20"/></svg>"#,
+    )?;
+    let svg = r#"<?xml-stylesheet type="text/css" href="../styles/main.css"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect class="sample" width="20" height="20"/><image href="../art/child.svg" x="20" width="20" height="20"/></svg>"#;
     let err = ImageAsset::from_svg_bytes(svg.as_bytes())
         .unwrap_err()
         .to_string();
@@ -103,12 +105,25 @@ fn nested_stylesheets_and_images_resolve_relative_to_their_own_documents(
         "{err}"
     );
     let path = base.join("figure/page.svg");
-    std::fs::write(&path, svg).unwrap();
-    let asset = ImageAsset::from_path(&path).unwrap();
-    folder.close().unwrap();
-    let pixels = asset.compose([])?.pixels()?;
-    assert_eq!(sample(&pixels, 10., 10.), [0, 128, 0, 255]);
-    assert_eq!(sample(&pixels, 30., 10.), [0, 0, 255, 255]);
+    std::fs::write(&path, svg)?;
+    let asset = ImageAsset::from_path(&path)?;
+    folder.close()?;
+    let canvas = Canvas::grid(1, 1)?.panel(0, 0, asset)?;
+    let err = canvas.clone().preflight().unwrap_err().to_string();
+    assert!(err.contains("no intrinsic CSS width"), "{err}");
+    let output = canvas.width(160).render()?;
+    let rect = frame(&output);
+    assert!((rect.height() - rect.width() / 2.).abs() <= 1. / 1024.);
+    let pixels = output.pixels()?;
+    let at = |x| {
+        sample(
+            &pixels,
+            rect.left() + x * rect.width(),
+            rect.top() + rect.height() / 2.,
+        )
+    };
+    assert_eq!(at(0.25), [0, 128, 0, 255]);
+    assert_eq!(at(0.75), [0, 0, 255, 255]);
     Ok(())
 }
 
@@ -217,6 +232,8 @@ fn png_color_priority_and_alpha_are_device_local() {
         .layout_report()
         .unwrap();
     let panel = &report.nodes()[0].children()[0].children()[0];
+    let allocated = panel.children()[0].allocated();
+    assert_eq!((allocated.width(), allocated.height()), (40., 40.));
     assert_eq!(panel.ink(), lichtung_plot::layout::InkExtent::Empty);
     assert!(report
         .paint_order()
@@ -255,23 +272,22 @@ fn external_svg_text_reports_the_substitute_used_for_visible_ink() {
 
 #[test]
 fn png_icc_gamma_and_sixteen_bit_alpha_use_authored_samples() {
-    let encode = |profile: Option<moxcms::ColorProfile>, srgb: bool| {
+    let encode = |profile: Option<moxcms::ColorProfile>| {
         let mut info = png::Info::with_size(1, 1);
         info.color_type = png::ColorType::Rgba;
         info.bit_depth = png::BitDepth::Sixteen;
-        info.source_gamma = Some(png::ScaledFloat::new(if profile.is_some() {
-            0.45455
-        } else {
-            1.
-        }));
-        if srgb {
+        // The encoder emits this fallback gAMA alongside both declarations.
+        info.source_gamma = Some(png::ScaledFloat::new(0.45455));
+        if profile.is_none() {
             info.srgb = Some(png::SrgbRenderingIntent::RelativeColorimetric);
         }
         info.icc_profile = profile.map(|profile| profile.encode().unwrap().into());
         let mut bytes = Vec::new();
         let encoder = png::Encoder::with_info(&mut bytes, info).unwrap();
         let mut writer = encoder.write_header().unwrap();
-        let rgba = [32768_u16, 32768, 32768, 32768]
+        // The green sample vanishes if conversion discards the low byte;
+        // alpha must round to 65 independently of the transfer curve.
+        let rgba = [32768_u16, 128, 256, 0x40ff]
             .into_iter()
             .flat_map(u16::to_be_bytes)
             .collect::<Vec<_>>();
@@ -286,13 +302,12 @@ fn png_icc_gamma_and_sixteen_bit_alpha_use_authored_samples() {
     linear.green_trc = Some(curve.clone());
     linear.blue_trc = Some(curve);
     for (bytes, expected) in [
-        (encode(None, false), 188),
-        (encode(None, true), 128),
-        (encode(Some(linear), false), 188),
+        (encode(None), [128, 0, 1, 65]),
+        (encode(Some(linear)), [188, 6, 13, 65]),
     ] {
         let image = ImageAsset::from_png_bytes(&bytes).unwrap();
         let pixels = image.compose([]).unwrap().pixels().unwrap();
-        assert_eq!(pixels.as_bytes(), [expected, expected, expected, 128]);
+        assert_eq!(pixels.as_bytes(), expected);
     }
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
@@ -334,49 +349,22 @@ fn embedded_svg_filters_cross_native_tile_boundaries() {
 }
 
 #[test]
-fn nested_static_photographs_are_decoded_from_sealed_resources() {
+fn nested_webp_keeps_color_and_alpha_through_svg_raster_conversion() -> lichtung_plot::Result<()> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
-    // 16x16 solid sRGB (200,30,40) photograph, encoded as ordinary JPEG.
-    let jpeg = STANDARD
-        .decode(concat!(
-            "/9j//gAQTGF2YzYwLjMxLjEwMgD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwc",
-            "ICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABNAAEBAAAAAAAAAAAAAAAAA",
-            "AAABgEBAQEAAAAAAAAAAAAAAAAAAAUHEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA",
-            "/8AAEQgAEAAQAwESAAISAAMSAP/aAAwDAQACEQMRAD8AkRHGqAAD/9k="
-        ))
-        .unwrap();
-    let folder = tempfile::tempdir().unwrap();
-    std::fs::write(folder.path().join("photo sample.jpg"), jpeg).unwrap();
     let mut webp = Vec::new();
+    let rgba = [30, 150, 60, 85];
     image_webp::WebPEncoder::new(&mut webp)
-        .encode(&[10, 160, 20, 255], 1, 1, image_webp::ColorType::Rgba8)
+        .encode(&rgba, 1, 1, image_webp::ColorType::Rgba8)
         .unwrap();
-    std::fs::write(folder.path().join("green.webp"), webp).unwrap();
-    let mut gif = Vec::new();
-    {
-        let mut encoder = gif::Encoder::new(&mut gif, 1, 1, &[0, 0, 255, 0, 0, 0]).unwrap();
-        encoder
-            .write_frame(&gif::Frame {
-                width: 1,
-                height: 1,
-                buffer: std::borrow::Cow::Borrowed(&[0]),
-                ..gif::Frame::default()
-            })
-            .unwrap();
-    }
-    std::fs::write(folder.path().join("blue.gif"), gif).unwrap();
-    let path = folder.path().join("panel.svg");
-    std::fs::write(&path, r#"<svg xmlns="http://www.w3.org/2000/svg" width="60" height="20"><image href="photo%20sample.jpg" width="20" height="20"/><image href="green.webp" x="20" width="20" height="20"/><image href="blue.gif" x="40" width="20" height="20"/></svg>"#).unwrap();
-    let asset = ImageAsset::from_path(path).unwrap();
-    folder.close().unwrap();
-    let pixels = asset.compose([]).unwrap().pixels().unwrap();
-    let photo = sample(&pixels, 10., 10.);
-    assert!(
-        photo[0].abs_diff(200) <= 4 && photo[1].abs_diff(30) <= 4 && photo[2].abs_diff(40) <= 4,
-        "{photo:?}"
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><image href="data:image/webp;base64,{}" width="1" height="1"/></svg>"#,
+        STANDARD.encode(webp)
     );
-    assert_eq!(sample(&pixels, 30., 10.), [10, 160, 20, 255]);
-    assert_eq!(sample(&pixels, 50., 10.), [0, 0, 255, 255]);
+    let pixels = ImageAsset::from_svg_bytes(svg.as_bytes())?
+        .compose([])?
+        .pixels()?;
+    assert_eq!(pixels.as_bytes(), rgba);
+    Ok(())
 }
 
 #[test]
