@@ -174,6 +174,7 @@ fn pathtext_distinguishes_a_stationary_tangent_from_a_reversal() -> Result<()> {
 
 #[test]
 fn a_stopped_cubic_can_have_a_regular_offset_at_the_endpoint() -> Result<()> {
+    use lichtung_plot::coordinates::AxisScale;
     // P' = t (240, 120t). Turning contributes 16 px per unit t at
     // the start of Q, where the source velocity itself vanishes.
     let guide = Path2D::new()
@@ -182,13 +183,29 @@ fn a_stopped_cubic_can_have_a_regular_offset_at_the_endpoint() -> Result<()> {
     let text = Text::runs(vec![
         TextRun::from("O").style(lichtung_plot::TextRunStyle::default().underline(true))
     ]);
-    let item = Element::pathtext(guide, text).transform(Transform2D::figure_px());
+    let item = Element::pathtext(guide, text.clone()).transform(Transform2D::figure_px());
+    // With x = a ln(2+3t²), a = 400/ln 8, the projected velocity
+    // is t V, V = (6a/(2+3t²), 120t). Integrate t|V|, not |V|.
+    let log = Plot::drawing()
+        .size(400, 270)
+        .x_limits(1., 8.)
+        .x_scale(AxisScale::Log10)
+        .y_limits(0., 270.);
+    let curve = Path2D::new()
+        .move_to(2., 150.)?
+        .cubic_to(2., 150., 3., 150., 5., 110.)?;
+    let projected = Element::pathtext(curve, text).normal_offset(32.)?;
     for bend in [false, true] {
         let label = item.clone().bend(bend).normal_offset(32.)?;
         let path = path_metrics(&Plot::drawing().size(270, 270).add(label)?)?;
         assert_eq!(path.page_samples()[0], (54., 86.));
         let length = 320. * (1.25_f64.powf(1.5) - 1.) + 32. * 0.5_f64.atan();
         assert!((path.length() - length).abs() < 1e-7);
+
+        let path = path_metrics(&log.clone().add(projected.clone().bend(bend))?)?;
+        let (x, y) = path.page_samples()[0];
+        assert!((x - 400. / 3.).hypot(y - 88.) < 1e-7);
+        assert!((path.length() - 197.627_753_607_85).abs() < 1e-7);
     }
     Ok(())
 }

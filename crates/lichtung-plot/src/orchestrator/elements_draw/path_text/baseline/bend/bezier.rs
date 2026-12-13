@@ -2,7 +2,7 @@
 //! The selected edge (including any prior regularity split) owns its
 //! length. Refine only the inverse inside it, never the layout stations.
 
-use super::super::{bezier_length, endpoint_velocity, Factor, Source, ACCURACY};
+use super::super::{bezier_length, endpoint_velocity, Source, ACCURACY};
 use super::unsupported;
 use crate::numeric::interval::Interval as I;
 use crate::Result;
@@ -21,10 +21,7 @@ impl Bezier {
     fn motion(&self, t: f64) -> Option<(Vec2, f64, f64)> {
         let (v, cross, h) =
             if let Some((factor, [a, b])) = endpoint_velocity(self.cubic, |p, q, k| (q - p) * k) {
-                let h = match factor {
-                    Factor::T => t,
-                    Factor::OneMinusT => 1. - t,
-                };
+                let h = factor.value(t);
                 (a * (1. - t) + b * t, a.cross(b), h)
             } else {
                 let velocity = self.cubic.deriv();

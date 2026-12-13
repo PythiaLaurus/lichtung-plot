@@ -1041,10 +1041,16 @@ require collinearity and the same direction before normalization.
 Artificial subdivisions of a smooth curve are not new line commands.
 
 For parametrically projected segments, propagate interval Taylor
-coefficients of page velocity `v` through order four. Require the velocity
-box to exclude zero and `|v|³ + d cross(v,v') > 0` throughout a panel,
-where `d` is the signed source-direction offset. This keeps turning
-unambiguous. For parameter width `h`, bound the Simpson truncation error
+coefficients through order four. Write page velocity as `P'=f V`, with
+`f=1` except at a source cubic with the endpoint factor `t` or `1-t`
+above. Apply the projection Jacobian to the reduced direction field
+while evaluating scale factors at the true source coordinates. Clipping
+and chord error still use the actual position and velocity derivatives.
+Require the box of `V` to exclude zero and, for nonzero signed source
+offset `d`, require `f |V|³ + d cross(V,V') > 0` throughout a panel.
+Use `V` for turning and normals, but `speed=f |V|` for all source
+travel and `f V` for the position term of decoration derivatives.
+For parameter width `h`, bound the Simpson truncation error
 by `h⁵ sup |speed''''| / 2880`. Allocate `2.5e-8 * h` CSS px per panel
 on the unit source interval. When SymLog cuts reparameterize a retained
 piece, multiply this allowance by the cell's share of the original

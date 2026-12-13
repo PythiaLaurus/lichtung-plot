@@ -62,6 +62,15 @@ enum Factor {
     OneMinusT,
 }
 
+impl Factor {
+    fn value(self, t: f64) -> f64 {
+        match self {
+            Self::T => t,
+            Self::OneMinusT => 1. - t,
+        }
+    }
+}
+
 // For a repeated endpoint P'=h U with linear U. Use the same Bernstein
 // controls for point evaluation and directed interval arithmetic. Higher
 // order stops are collinear and handled by the straight-line reduction.
