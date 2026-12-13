@@ -27,7 +27,10 @@ errors when a combined workflow uses `?`. No public adapter result alias is adde
 
 After `.y_label(...)`, `plot.get_y_label().unwrap()` borrows the native `Text`.
 Call `measure()` or `measure_with(&role, bounds)` on it for local `TextMetrics`
-while keeping the DataFrame available for later field lookup.
+while keeping the DataFrame available for later field lookup. Live route references
+from `plot.element_ref(...)` pass directly to `plot.pathtext(&reference, label)?` (or
+`plot.add(Element::pathtext(...))?`) without releasing the exact family or DataFrame
+lookup context, and root `TextTarget` queries frozen `Output::text_metrics`.
 
 The native Recipe API retains the exact selected fields and original data
 relationships. For the main source binding `data`, use
