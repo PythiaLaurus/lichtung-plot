@@ -24,7 +24,7 @@ impl Station<'_> {
         let line = &text.lines[0];
         if self.straight_clip {
             path.clip = Some(TravelClip::new(
-                ports.map(|p| p.0),
+                ports.frames.map(|p| p.0),
                 self.tangent,
                 pivot,
                 line,
@@ -45,12 +45,14 @@ impl Station<'_> {
         })?;
         let mut masks =
             crate::data::source::collect_source(units.iter().map(|_| Ok(None::<UnitClip>)))?;
-        for (end, (point, tangent)) in ports.into_iter().enumerate() {
+        let (first, last) = ports.limits;
+        let source = |s| if reverse { self.length - s } else { s };
+        for (end, (point, tangent)) in ports.frames.into_iter().enumerate() {
             let point = point - pivot;
             let tail = end == 1;
             let inward = if tail { -tangent } else { tangent };
             let axis = if reverse { -tangent } else { tangent };
-            let mut prior = if tail ^ reverse { self.length } else { 0. };
+            let mut prior = source(if tail { last } else { first });
             for step in 0..units.len() {
                 crate::operation::check()?;
                 let i = if tail ^ self.flipped {
@@ -70,16 +72,11 @@ impl Station<'_> {
                 }
                 let (a, b) = units[i].pen;
                 let (lo, hi) = self.pen_stations(a, b);
-                let station = lo.midpoint(hi).clamp(0., self.length);
-                let s = if reverse {
-                    self.length - station
-                } else {
-                    station
-                };
+                let s = source(lo.midpoint(hi).clamp(first, last));
                 if !self.part.forward(prior.min(s), prior.max(s), axis)? {
                     // A single rigid unit spanning a turn and the port
                     // cannot be assigned two different visits.
-                    if (tail && hi > self.length) || (!tail && lo < 0.) {
+                    if (tail && hi > last) || (!tail && lo < first) {
                         return Err(Error::Render(format!(
                             "pathtext unit {lo}..{hi} turns back before clip port {end}; cannot establish a local cut"
                         ).into()));
@@ -95,6 +92,76 @@ impl Station<'_> {
     }
 }
 
+impl Part {
+    fn station_roundoff(&self) -> f64 {
+        (4. * f64::EPSILON * self.length).min(super::ACCURACY)
+    }
+
+    // Resolve one occurrence by mileage, never by searching for the
+    // nearest page point. Unwrapping and reflecting can move an exact
+    // vertex by a few ulps; avoid a tiny edge on the wrong side.
+    fn wrapped(&self, station: f64) -> f64 {
+        let s = station.rem_euclid(self.length);
+        let edge = &self.edges[self.edge_at(s)];
+        let tolerance = self.station_roundoff();
+        if (s - edge.start).abs() <= tolerance {
+            edge.start
+        } else if (s - edge.end).abs() <= tolerance {
+            if edge.end >= self.length {
+                0.
+            } else {
+                edge.end
+            }
+        } else {
+            s
+        }
+    }
+
+    /// Departing, then arriving, in directed travel order.
+    pub(super) fn cut_frames(&self, station: f64, reverse: bool) -> Result<[(Point, Vec2); 2]> {
+        let s = self.wrapped(if reverse {
+            self.length - station
+        } else {
+            station
+        });
+        let outgoing = self.edges.partition_point(|e| e.end <= s);
+        let edge = &self.edges[outgoing];
+        if s > edge.start {
+            let (p, t) = edge.curve.sample(edge.parameter(s, self.offset)?)?;
+            return Ok([self.frame(p, t, reverse)?; 2]);
+        }
+        let incoming = outgoing.checked_sub(1).unwrap_or(self.edges.len() - 1);
+        let (p, t) = edge.curve.sample(0.)?;
+        let (_, u) = self.edges[incoming].curve.sample(1.)?;
+        let mut frames = [self.frame(p, t, reverse)?, self.frame(p, u, reverse)?];
+        if reverse {
+            frames.reverse();
+        }
+        Ok(frames)
+    }
+
+    pub(super) fn covers_turn(&self, width: f64) -> bool {
+        (width - self.length).abs() <= self.station_roundoff()
+    }
+
+    // One interval in increasing source order, possibly crossing the
+    // original MoveTo. Keep the same cut parameters for both sides.
+    pub(super) fn travel_ranges(&self, lo: f64, hi: f64) -> [(f64, f64); 2] {
+        if !self.closed {
+            return [(lo, hi), (0., 0.)];
+        }
+        let a = self.wrapped(lo);
+        let b = self.wrapped(hi);
+        if self.covers_turn(hi - lo) {
+            [(a, self.length), (0., a)]
+        } else if b < a {
+            [(a, self.length), (0., b)]
+        } else {
+            [(a, b), (0., 0.)]
+        }
+    }
+}
+
 // Q' is a positive multiple of P' on each admitted parallel. Test the
 // whole intervening interval, never just the tangent of the next glyph.
 impl Part {
@@ -103,28 +170,33 @@ impl Part {
             return Ok(true);
         }
         let mut forward = true;
-        self.visit_interval(lo, hi, |curve, a, b| {
-            if !forward {
-                return Ok(());
+        for (start, end) in self.travel_ranges(lo, hi) {
+            if !forward || start >= end {
+                continue;
             }
-            forward = match curve {
-                Curve::Line(start, end) => (*end - *start).dot(axis) > 0.,
-                Curve::Circle { sweep, .. } => {
-                    (b - a) * sweep.abs() <= std::f64::consts::PI
-                        && curve.sample(a)?.1.dot(axis) >= 0.
-                        && curve.sample(b)?.1.dot(axis) >= 0.
+            self.visit_interval(start, end, |curve, a, b| {
+                if !forward {
+                    return Ok(());
                 }
-                Curve::Bezier { cubic, .. } => {
-                    let v = cubic.deriv();
-                    let delta = (v.p1 - v.p0).dot(axis);
-                    let root = delta / (delta - (v.p2 - v.p1).dot(axis));
-                    let positive = |t| v.eval(t).to_vec2().dot(axis) >= 0.;
-                    positive(a) && positive(b) && (!(a < root && root < b) || positive(root))
-                }
-                Curve::Projected(span) => span.forward(a, b, axis)?,
-            };
-            Ok(())
-        })?;
+                forward = match curve {
+                    Curve::Line(start, end) => (*end - *start).dot(axis) > 0.,
+                    Curve::Circle { sweep, .. } => {
+                        (b - a) * sweep.abs() <= std::f64::consts::PI
+                            && curve.sample(a)?.1.dot(axis) >= 0.
+                            && curve.sample(b)?.1.dot(axis) >= 0.
+                    }
+                    Curve::Bezier { cubic, .. } => {
+                        let v = cubic.deriv();
+                        let delta = (v.p1 - v.p0).dot(axis);
+                        let root = delta / (delta - (v.p2 - v.p1).dot(axis));
+                        let positive = |t| v.eval(t).to_vec2().dot(axis) >= 0.;
+                        positive(a) && positive(b) && (!(a < root && root < b) || positive(root))
+                    }
+                    Curve::Projected(span) => span.forward(a, b, axis)?,
+                };
+                Ok(())
+            })?;
+        }
         Ok(forward)
     }
 }

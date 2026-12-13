@@ -783,6 +783,9 @@ display's full advance, including spaces and any marker. A terminal travel
 clip belongs to the command, relative to its rounded pivot. Freeze a
 shared strip for straight travel or visit-local masks for rigid units on
 a bend, together with continuous bands cut at their displaced stations.
+For a clipped loop freeze the placements and cuts derived from both
+one-sided frames of the alignment-selected turn. Replay does not wrap
+overflow onto the guide.
 The same mask follows each unit's glyphs, rules and images in visual
 and logical order. Use those cuts for both SVG modes, raster replay,
 picking, visible bounds and frozen extraction. An empty intersection

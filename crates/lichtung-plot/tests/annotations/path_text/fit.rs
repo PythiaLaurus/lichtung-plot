@@ -135,11 +135,18 @@ fn a_reversed_inner_parallel_can_use_one_turn_across_the_seam() -> Result<()> {
     assert!(a < 0. && (b - 2.).abs() < 1e-8);
     assert!((path.length() - natural * 0.75).abs() < 1e-7);
     assert!((10. ..24.).contains(&metrics.font_size()) && b - a <= path.length());
-    let err = plot
-        .edit_elements([ring], [ElementEdit::text("W".repeat(40))])?
-        .render()
-        .unwrap_err();
-    assert!(err.to_string().contains("open part"), "{err}");
+    let clipped = plot
+        .edit_elements([ring.clone()], [ElementEdit::text("W".repeat(40))])?
+        .render()?;
+    let metrics = clipped.text_metrics(ring)?;
+    let clipped_path = metrics.path().unwrap();
+    assert_eq!(metrics.font_size().to_bits(), 10_f64.to_bits());
+    assert_eq!(clipped_path.interval(), (2. - clipped_path.length(), 2.));
+    assert_eq!(clipped_path.units().len(), 40);
+    assert_eq!(
+        clipped_path.units()[0].interval(),
+        (2. - clipped_path.length(), 2. - clipped_path.length())
+    );
     Ok(())
 }
 

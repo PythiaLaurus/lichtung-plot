@@ -544,10 +544,17 @@ impl TravelWindow<'_> {
         height: f64,
         visible: bool,
     ) -> Result<PlacedText> {
+        // Do not rediscover a full turn by subtracting two rounded,
+        // unwrapped stations. Even a one-ulp remainder can leave a cap.
+        let full_turn = self.baseline().is_closed() && !line.fits();
         let placed = place_on(line, window, guide, self.baseline(), height)?;
         if visible && has_paint(&placed.plan) {
-            let metrics = &placed.plan.path.as_ref().expect("placed pathtext").metrics;
-            reserve(self.holes, self.part, self.offset, metrics, guide)?;
+            if full_turn {
+                self.holes.push((0., self.part.length()));
+            } else {
+                let metrics = &placed.plan.path.as_ref().expect("placed pathtext").metrics;
+                reserve(self.holes, self.part, self.offset, metrics, guide)?;
+            }
         }
         Ok(placed)
     }

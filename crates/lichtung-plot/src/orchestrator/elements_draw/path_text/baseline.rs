@@ -385,6 +385,10 @@ impl Part {
                 return Err(direction_error().with_prefix(&format!("station {station}")));
             }
         }
+        self.frame(point, tangent, reverse)
+    }
+
+    fn frame(&self, point: Point, tangent: Vec2, reverse: bool) -> Result<(Point, Vec2)> {
         let q = point + left(tangent) * self.offset;
         if !q.is_finite() || !tangent.is_finite() {
             return Err(direction_error());
@@ -783,6 +787,14 @@ pub(super) fn project(
     part.finish()
 }
 
+// Limits are unwrapped in travel order. At a closed cut the two
+// positions coincide, but their one-sided directions need not agree.
+#[derive(Clone, Copy)]
+struct Ports {
+    limits: (f64, f64),
+    frames: [(Point, Vec2); 2],
+}
+
 pub(super) struct Station<'a> {
     pub(super) source_contour: usize,
     part: &'a Part,
@@ -793,7 +805,7 @@ pub(super) struct Station<'a> {
     pen: (f64, f64),
     pub(super) interval: (f64, f64),
     pub(super) pen_middle: Point,
-    pub(super) ports: Option<[(Point, Vec2); 2]>,
+    ports: Option<Ports>,
     pub(super) straight_clip: bool,
     pub(super) pen_tangent: Vec2,
     pub(super) samples: [Point; 3],
@@ -812,8 +824,9 @@ impl Station<'_> {
 
     pub(super) fn stations(&self, start: f64, end: f64) -> (f64, f64) {
         let (a, b) = self.pen_stations(start, end);
-        if self.ports.is_some() {
-            (a.clamp(0., self.length), b.clamp(0., self.length))
+        if let Some(ports) = self.ports {
+            let (lo, hi) = ports.limits;
+            (a.clamp(lo, hi), b.clamp(lo, hi))
         } else {
             (a, b)
         }
@@ -821,33 +834,37 @@ impl Station<'_> {
 
     pub(super) fn unit(&self, reverse: bool, a: f64, b: f64) -> Result<(Point, Vec2)> {
         let (start, end) = self.pen_stations(a, b);
-        let (point, tangent) = self
-            .part
-            .pen_frame(start.midpoint(end), reverse, self.ports)?;
+        let (point, tangent) =
+            self.part
+                .pen_frame(start.midpoint(end), reverse, self.ports, true)?;
         Ok((point, if self.flipped { -tangent } else { tangent }))
     }
 }
 
 impl Part {
-    // Only rigid pen frames may leave an open route. Never feed an
+    // Only rigid pen frames may leave the chosen travel. Never feed an
     // extended distance to the inverse length, a stroke cut or a gap.
     fn pen_frame(
         &self,
         s: f64,
         reverse: bool,
-        ports: Option<[(Point, Vec2); 2]>,
+        ports: Option<Ports>,
+        need_tangent: bool,
     ) -> Result<(Point, Vec2)> {
-        if let Some(ends) = ports {
-            if s <= 0. || s >= self.length {
-                let (p, t) = ends[usize::from(s > 0.)];
-                let point = p + t * (s - s.clamp(0., self.length));
+        if let Some(ports) = ports {
+            let (lo, hi) = ports.limits;
+            if s <= lo || s >= hi {
+                let (p, t) = ports.frames[usize::from(s >= hi)];
+                let point = p + t * (s - s.clamp(lo, hi));
                 if !point.is_finite() {
                     return Err(direction_error());
                 }
                 return Ok((point, t));
             }
         }
-        self.sample(s, reverse, true)
+        // Without an upright decision the common pivot is only a
+        // coordinate origin. A corner between units is admissible.
+        self.sample(s, reverse, need_tangent)
     }
 }
 
@@ -911,13 +928,14 @@ impl Window {
         let length = part.length;
         let start = anchor - factor * advance;
         let end = anchor + (1. - factor) * advance;
+        let pen = (start, end);
         let ports = if clip {
-            if part.closed {
-                return Err(Error::Render(format!(
-                    "source contour {}: terminal pathtext Clip requires an open part; closed travel is unsupported", part.source_contour
-                ).into()));
-            }
-            if [start, end, length]
+            let limits = if part.closed {
+                (anchor - factor * length, anchor + (1. - factor) * length)
+            } else {
+                (0., length)
+            };
+            if [start, end, length, limits.0, limits.1]
                 .iter()
                 .any(|s| s.abs().next_up() - s.abs() > ACCURACY)
             {
@@ -925,21 +943,32 @@ impl Window {
                     "clipped pathtext station loses CSS precision".into(),
                 ));
             }
-            Some([
-                part.sample(0., guide.reverse, false)?,
-                part.sample(length, guide.reverse, false)?,
-            ])
+            let frames = if part.closed {
+                part.cut_frames(limits.0, guide.reverse)?
+            } else {
+                [
+                    part.sample(0., guide.reverse, false)?,
+                    part.sample(length, guide.reverse, false)?,
+                ]
+            };
+            Some(Ports { limits, frames })
         } else {
             None
         };
-        let pen = (start, end);
-        let (start, end) = if clip {
-            (start.max(0.), end.min(length))
-        } else {
-            pen
+        let (start, end) = match ports {
+            Some(p) if part.closed => p.limits,
+            Some(p) => (start.max(p.limits.0), end.min(p.limits.1)),
+            None => pen,
         };
-        let (middle, tangent) = part.sample(start.midpoint(end), guide.reverse, true)?;
-        let straight_clip = clip && part.straight()?;
+        let mid = start.midpoint(end);
+        // A reporting sample at the opposite vertex is not a rigid frame.
+        // The actual units still require unique interior tangents.
+        let (middle, tangent) = if clip && part.closed {
+            part.cut_frames(mid, guide.reverse)?[0]
+        } else {
+            part.sample(mid, guide.reverse, true)?
+        };
+        let straight_clip = clip && !part.closed && part.straight()?;
         let (pen_middle, pen_tangent) = if straight_clip {
             // Extend only the rigid pen frame, never the route. In particular
             // an off-centre anchor does not recenter the surviving ink.
@@ -948,11 +977,24 @@ impl Window {
                 tangent,
             )
         } else if clip {
-            part.pen_frame(pen.0.midpoint(pen.1), guide.reverse, ports)?
+            part.pen_frame(
+                pen.0.midpoint(pen.1),
+                guide.reverse,
+                ports,
+                !part.closed || guide.upright,
+            )?
         } else {
             (middle, tangent)
         };
         let flipped = guide.upright && pen_tangent.x < -1e-12;
+        let [first, last] = if let Some(p) = ports.filter(|_| part.closed) {
+            p.frames.map(|f| f.0)
+        } else {
+            [
+                part.sample(start, guide.reverse, false)?.0,
+                part.sample(end, guide.reverse, false)?.0,
+            ]
+        };
         Ok(Station {
             source_contour: part.source_contour,
             length,
@@ -963,11 +1005,7 @@ impl Window {
             straight_clip,
             ports,
             interval: (start, end),
-            samples: [
-                part.sample(start, guide.reverse, false)?.0,
-                middle,
-                part.sample(end, guide.reverse, false)?.0,
-            ],
+            samples: [first, middle, last],
             tangent,
             flipped,
             part,

@@ -88,9 +88,10 @@ impl Station<'_> {
                 // Full page ink includes displaced rule portions outside Q.
                 // Only their bounds are needed; never paint an extension.
                 let (lo, hi) = self.pen_stations(px(b.left), px(b.right));
-                for ((p, t), (a, z)) in ports.into_iter().zip([
-                    (lo, hi.min(0.)),
-                    ((lo - self.length).max(0.), hi - self.length),
+                let (head, tail) = ports.limits;
+                for ((p, t), (a, z)) in ports.frames.into_iter().zip([
+                    (lo - head, (hi - head).min(0.)),
+                    ((lo - tail).max(0.), hi - tail),
                 ]) {
                     if a >= z {
                         continue;
@@ -115,7 +116,7 @@ impl Station<'_> {
                 BezPath::new()
             } else {
                 self.part
-                    .band(first, end - start, offsets)
+                    .band(first, end - start, offsets, self.ports.is_some())
                     .map_err(|e| e.with_prefix(&format!("pathtext decoration at {start}..{end}")))?
             };
             path.apply_affine(Affine::translate(-pivot));
@@ -143,7 +144,7 @@ fn curvature_error() -> Error {
 }
 
 impl Part {
-    fn band(&self, first: f64, width: f64, offsets: [f64; 2]) -> Result<BezPath> {
+    fn band(&self, first: f64, width: f64, offsets: [f64; 2], clipped: bool) -> Result<BezPath> {
         if width <= 0.
             || width > self.length + ACCURACY
             || (!self.closed && (first < -ACCURACY || first + width > self.length + ACCURACY))
@@ -152,20 +153,20 @@ impl Part {
                 "displaced decoration exceeds its continuous part".into(),
             ));
         }
-        let start = if self.closed {
-            first.rem_euclid(self.length)
+        let ranges = if self.closed && clipped {
+            self.travel_ranges(first, first + width)
+        } else if self.closed {
+            let start = first.rem_euclid(self.length);
+            let end = start + width;
+            [(start, end.min(self.length)), (0., end - self.length)]
         } else {
-            first.max(0.)
-        };
-        let end = if self.closed {
-            start + width
-        } else {
-            (start + width).min(self.length)
+            let start = first.max(0.);
+            [(start, (start + width).min(self.length)), (0., 0.)]
         };
         let mut sides = [BezPath::new(), BezPath::new()];
         let mut last = None::<Vec2>;
         let mut initial = None;
-        for (a, b) in [(start, end.min(self.length)), (0., end - self.length)] {
+        for (a, b) in ranges {
             if b <= a {
                 continue;
             }
@@ -186,12 +187,19 @@ impl Part {
             })?;
         }
         let [mut outer, inner] = sides;
-        let closed = self.closed && (width - self.length).abs() <= ACCURACY;
+        // A full band rejoins across a smooth cut. At a clipped corner
+        // the two normal caps instead belong to different one-sided frames.
+        let smooth = initial
+            .zip(last)
+            .is_some_and(|(a, b)| (a - b).hypot() <= 1e-9);
+        let closed = self.closed
+            && if clipped {
+                self.covers_turn(width) && smooth
+            } else {
+                (width - self.length).abs() <= ACCURACY
+            };
         if closed {
-            if initial
-                .zip(last)
-                .is_none_or(|(a, b)| (a - b).hypot() > 1e-9)
-            {
+            if !smooth {
                 return Err(join_error());
             }
             outer.close_path();

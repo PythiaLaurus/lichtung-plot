@@ -1016,19 +1016,29 @@ Clip participates in Uniform but does not count as a fitting trial.
 Use the common floor for a joint miss. A zero line cap still admits no
 placement. A successful complete or marked pen has no overflow clip.
 
-Terminal clipping requires an open continuous part; diagnose closed
-travel only if clipping is reached. Use the original anchor and the
-**unclipped** pen midpoint for the whole-label upright choice. Place each
-rigid unit at its own full midpoint. For a midpoint outside `[0,L]`, extend
+On an open part terminal Clip uses the travel window `[0,L]`. On a closed
+part open exactly one turn at the alignment cut: the **unwrapped** window
+is `[s-f*L, s+(1-f)*L]`. Its endpoints are the same occurrence on the
+directed offset curve, independent of the original `MoveTo`. Use the
+outgoing tangent for the start and the incoming tangent for the end.
+At a corner they may differ. Reverse swaps and negates them. Reduce
+stations modulo `L` only to look up geometry **inside** this window.
+Keep the guide closed in metrics and report the unwrapped window. A
+reporting midpoint at a vertex uses the outgoing tangent; a rigid unit
+or upright choice requiring an undefined interior tangent still fails.
+
+Keep the original pen interval `[s-f*A, s+(1-f)*A]`. Use the **unclipped**
+pen midpoint for the whole-label upright choice. Place each rigid unit
+at its own full midpoint. For a midpoint outside the window, extend
 only the pen frame by the signed excess along the one-sided endpoint
 tangent. Never recenter the visible remainder or extend the guide.
-Clamp both endpoints of each occupied station interval to `[0,L]` for
+Clamp both endpoints of each occupied station interval to the window for
 reporting and gaps. Sample the occupied start, middle and end on the
 actual part. Keep full advances, page pen segments, local line metrics
 and pre-clip ink. Visual ancestor clips further restrict visible ink.
 
-At each end intersect ink with the inward half-plane normal to travel at
-`Q(0)` or `Q(L)`. Apply it only to the incident visit: from the port to
+At each window end intersect ink with the inward half-plane normal to
+travel there. Apply it only to the incident visit: from the port to
 the unit's station, projection along the port tangent must remain forward.
 Check the intervening primitives, not just the two tangents. A reversal
 or transverse branch ends that visit, even if a later lap has exactly
@@ -1059,8 +1069,10 @@ across shaping boundaries. Preserve changes of color and opacity.
 
 Use normal end caps, with no cap at a smooth closed seam. A full loop has
 oppositely wound boundaries. Never span a `MoveTo`. Under terminal Clip,
-intersect each displaced band interval with actual travel before tracing
-its sides. Include the straight tangent extensions only in pre-clip ink.
+intersect each displaced band interval with the unwrapped window before
+tracing its sides. Continue across the original smooth seam. A full
+band rejoins at a smooth cut; otherwise cap it along the selected port
+normals. Include tangent extensions only in pre-clip ink.
 An empty intersection paints nothing. Otherwise a displaced band outside
 an open curved part fails placement. An interior corner or a side whose
 local offset would collapse or reverse still fails with its station range.
@@ -1093,6 +1105,10 @@ never glyph bounds. Both the advance and the finite nonnegative padding
 at each end are CSS distances along the actual label baseline `Q`.
 Apply `reverse` before the left normal offset as above. Upright reading
 does not change the reservation.
+
+A terminally clipped loop reserves the complete source turn directly,
+including with zero padding. Do not infer this from a floating-point
+subtraction of unwrapped endpoints or invert the two endpoints separately.
 
 Apply the label's effective visual clips **after** placement. A partial
 or empty intersection changes only visible ink. Keep the complete

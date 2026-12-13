@@ -217,3 +217,176 @@ fn displaced_rule_keeps_its_full_ink_but_caps_only_the_available_arc() -> Result
     }
     Ok(())
 }
+
+#[test]
+fn closed_corner_uses_the_departing_and_arriving_frames_at_the_selected_cut() -> Result<()> {
+    let mut boxes = vec![red_box()?; 9];
+    boxes[0] = red_box()?.style(TextRunStyle::default().offset(-4., 0.)?);
+    // Start at the second vertex. A=180, L=164. The first box overhangs
+    // the outgoing port; just four pixels of the last advance remain.
+    for reverse in [false, true] {
+        let s = if reverse { 122. } else { 42. };
+        let item = Element::pathtext(
+            Path2D::rect(60., 60., 42., 40.)?,
+            clipped(Text::runs(boxes.clone())),
+        )
+        .transform(Transform2D::figure_px())
+        .reverse(reverse)
+        .at(s)?;
+        let plot = Plot::drawing().size(180, 160).add_named(item, "corner")?;
+        let frame = plot.render_for_picking()?;
+        let m = frame.output().text_metrics(plot.element_ref("corner")?)?;
+        let path = m.path().unwrap();
+        assert_eq!(path.interval(), (s, s + 164.));
+        assert_eq!(path.page_samples(), [(102., 60.), (60., 100.), (102., 60.)]);
+        let units = path.units();
+        assert_eq!(units[8].interval(), (s + 160., s + 164.));
+        let (head, tail, inside, outside) = if reverse {
+            (
+                (-1., 0.),
+                [(102., 64.), (102., 44.)],
+                [(99., 65.), (95., 62.)],
+                [(105., 65.), (95., 55.)],
+            )
+        } else {
+            (
+                (0., 1.),
+                [(98., 60.), (118., 60.)],
+                [(107., 63.), (100., 55.)],
+                [(107., 58.), (104., 55.)],
+            )
+        };
+        assert_eq!(units[0].tangent(), head);
+        assert_eq!(units[8].page_baseline(), tail);
+        for p in inside {
+            assert!(!frame.hit_test(p)?.is_empty(), "{p:?}");
+        }
+        for p in outside {
+            assert!(frame.hit_test(p)?.is_empty(), "{p:?}");
+        }
+    }
+    // Centering puts the reporting midpoint at the opposite corner,
+    // between two units, and extends the pen beyond both ports.
+    let item = Element::pathtext(
+        Path2D::rect(60., 60., 42., 40.)?,
+        clipped(Text::runs(vec![red_box()?; 10])),
+    )
+    .transform(Transform2D::figure_px())
+    .align(PathAlign::Center)
+    .at(124.)?;
+    let plot = Plot::drawing().size(180, 160).add_named(item, "center")?;
+    let m = plot.render()?.text_metrics(plot.element_ref("center")?)?;
+    let units = m.path().unwrap().units();
+    assert_eq!(units[0].page_baseline(), [(102., 42.), (102., 62.)]);
+    assert_eq!(units[9].page_baseline(), [(100., 60.), (120., 60.)]);
+    Ok(())
+}
+
+fn offset_turn(closed: bool) -> Result<Plot<lichtung_plot::kind::Drawing>> {
+    let run = TextRun::from("O".repeat(20)).style(
+        TextRunStyle::default()
+            .font_size(32.)?
+            .offset(1., 2.)?
+            .underline(true),
+    );
+    let text = clipped(Text::runs(vec![run]).alt_text("one loop"));
+    let guide = if closed {
+        Path2D::circle(120., 120., 56.)?
+    } else {
+        Path2D::arc(
+            (120., 120.),
+            56.,
+            61.2,
+            ArcEnd::sweep(360.),
+            AngleUnit::Degree,
+        )?
+    };
+    let plot = Plot::drawing().size(240, 240).add_named(
+        Element::path(guide)
+            .no_fill()
+            .stroke(lichtung_plot::style::Stroke::new(
+                lichtung_plot::Color::rgb(255, 0, 0),
+                4.,
+            )?)
+            .transform(Transform2D::figure_px()),
+        "road",
+    )?;
+    let item = Element::pathtext(plot.element_ref("road")?, text)
+        .reverse(true)
+        .upright(true)
+        .normal_offset(5.)?
+        .align(PathAlign::Center)
+        .at(PathStation::Fraction(if closed { 0.33 } else { 0.5 }))?
+        .gap(0.)?;
+    plot.add_named(item, "label")
+}
+
+#[test]
+fn closed_center_clip_matches_one_open_offset_turn_and_reserves_the_whole_source() -> Result<()> {
+    // Reverse Q has radius 51. At s=0.33L the middle reads leftwards
+    // and the cut is at 61.2 degrees. Subtracting the two unwrapped
+    // endpoints loses one ulp of travel, enough to leave a stroke cap.
+    let closed = offset_turn(true)?;
+    let opened = offset_turn(false)?;
+    let frame = closed.render_for_picking()?;
+    let out = frame.output();
+    let reference = closed.element_ref("label")?;
+    let metrics = out.text_metrics(&reference)?;
+    let path = metrics.path().unwrap();
+    let length = 51. * std::f64::consts::TAU;
+    let (start, end) = path.interval();
+    assert!(path.is_closed() && path.is_flipped());
+    assert!((start + 0.17 * length).abs() < 1e-7 && (end - 0.83 * length).abs() < 1e-7);
+    let units = path.units();
+    assert_eq!(units.len(), 20);
+    assert_eq!(units[0].interval(), (end, end));
+    assert_eq!(units[19].interval(), (start, start));
+    let excess = (metrics.lines()[0].advance() - length) * 0.5;
+    let (sin, cos) = 61.2_f64.to_radians().sin_cos();
+    let (pen_x, pen_y) = units[0].page_baseline()[0];
+    assert!(
+        (pen_x - 120. - 51. * cos - excess * sin).hypot(pen_y - 120. - 51. * sin + excess * cos)
+            < 1e-7
+    );
+    assert!(metrics.page_ink_bounds().unwrap().width() > metrics.visible_bounds().unwrap().width());
+    let expected = opened.render_for_picking()?;
+    let control = expected
+        .output()
+        .text_metrics(opened.element_ref("label")?)?;
+    for (actual, expected_unit) in units.iter().zip(control.path().unwrap().units()) {
+        for ((x, y), (p, q)) in actual
+            .page_baseline()
+            .into_iter()
+            .zip(expected_unit.page_baseline())
+        {
+            assert!((x - p).hypot(y - q) < 1e-7);
+        }
+    }
+    for x in 115..175 {
+        for y in 146..192 {
+            let p = (f64::from(x) + 0.25, f64::from(y) + 0.25);
+            assert_eq!(
+                frame.hit_test(p)?.is_empty(),
+                expected.hit_test(p)?.is_empty(),
+                "{p:?}"
+            );
+        }
+    }
+    let piece = out.drawn_element(&reference)?;
+    assert_eq!(piece.ink_bounds(), metrics.visible_bounds());
+    for native in [false, true] {
+        let svg = out.encode(Format::svg().preserve_text(native))?;
+        let svg = std::str::from_utf8(&svg).unwrap();
+        assert_eq!(svg.matches("aria-label=\"one loop\"").count(), 1);
+        let doc = roxmltree::Document::parse(svg).unwrap();
+        assert!(!doc.descendants().any(|n| n.has_tag_name("path")
+            && n.attribute("stroke").is_some_and(|paint| paint != "none")));
+        if native {
+            assert_eq!(svg.matches(">O</").count(), 20);
+        }
+    }
+    let png = Format::png().sizing(PngSizing::Width(480));
+    let replay = Plot::drawing().size(240, 240).add(piece)?.render()?;
+    assert_eq!(out.encode(png.clone())?, replay.encode(png)?);
+    Ok(())
+}

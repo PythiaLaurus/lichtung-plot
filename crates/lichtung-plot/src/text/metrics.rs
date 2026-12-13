@@ -64,7 +64,7 @@ impl PathTextUnit {
     }
 
     /// Increasing, unwrapped travel stations occupied by this unit.
-    /// Terminal path clipping limits these stations to the guide, possibly
+    /// Terminal clipping limits these stations to the selected travel, possibly
     /// collapsing them to one endpoint. The advance and pen remain complete.
     pub const fn interval(&self) -> (f64, f64) {
         self.interval
@@ -154,7 +154,8 @@ impl PathTextMetrics {
     }
 
     /// Occupied station interval, unwrapped across a closed seam. For
-    /// terminal clipping this is the part of the advance on the guide.
+    /// terminal clipping this is the part of the advance on the guide;
+    /// a clipped loop reports one full turn around the alignment anchor.
     /// The units' page baselines still describe the complete pen.
     pub const fn interval(&self) -> (f64, f64) {
         self.interval
@@ -167,6 +168,7 @@ impl PathTextMetrics {
     }
 
     /// Unit direction of travel at the occupied middle, before upright reading.
+    /// At a clipped loop's opposite corner this is the outgoing direction.
     /// With terminal clipping, the full pen midpoint used to choose upright
     /// reading may be at a different station.
     pub const fn tangent(&self) -> (f64, f64) {
