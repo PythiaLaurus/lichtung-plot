@@ -55,6 +55,7 @@ use crate::render::primitives::{
 };
 use crate::render::vector::{
     effect, CanonicalInlineImage, CanonicalSvgPaint, CanonicalSvgStroke, CanonicalVectorPath,
+    GapStroke,
 };
 use crate::scales::ColorChannel;
 use crate::style::{
@@ -1374,6 +1375,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
             self.inner.begin_pick_owner(id);
         }
         let emit_res: Result<()> = (|| {
+            let reservation = self.connector_gap();
+            let mut gap_stroke = GapStroke::default();
             for fx in effect::passes(effects) {
                 let Some(pass) = effect::EffectPass::resolve(
                     fx,
@@ -1409,8 +1412,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 }
                 // A Paint pass can fill the original open polyline. Only
                 // its stroke uses the connector's vertex reservations.
-                if let (Some(gap), Some(st)) = (self.connector_gap(), pass.stroke.as_ref()) {
-                    let outlines = gap.outlines(&shifted, st, rec)?;
+                if let (Some(gap), Some(st)) = (reservation, pass.stroke.as_ref()) {
+                    let outlines = gap.outlines(&shifted, st, rec, &mut gap_stroke)?;
                     if pass.fill.is_some() {
                         self.emit_path(CanonicalVectorPath {
                             svg_d: shifted.to_svg_d(),
@@ -1434,6 +1437,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     self.scope_table.pop();
                     self.inner.end_composite_group()?;
                 }
+            }
+            if reservation.is_some() {
+                gap_stroke.require()?;
             }
             Ok(())
         })();
@@ -1975,7 +1981,15 @@ impl Backend for PrimaryOverrideBackend<'_> {
         }
         let rec = self.resolve_override();
         if let Some(ref r) = rec {
-            if r.visible == Some(false) || matches!(r.stroke, StyleOverride::Disabled) {
+            if r.visible == Some(false) {
+                return Ok(());
+            }
+            if matches!(r.stroke, StyleOverride::Disabled) {
+                // Disabling the entire connector bypasses vector emission,
+                // so there is no effect pass that could supply its stroke.
+                if self.connector_gap().is_some() {
+                    return GapStroke::default().require();
+                }
                 return Ok(());
             }
             let use_vector = needs_vector_wrapper(r)

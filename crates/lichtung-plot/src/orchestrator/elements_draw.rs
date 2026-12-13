@@ -33,6 +33,7 @@ use crate::render::backend::{Backend, PlacedText, PlannedTextPlacement, Point2D,
 use crate::render::geometry::GeometrySnapshot;
 use crate::render::vector::{
     effect, CanonicalInlineImage, CanonicalSvgPaint, CanonicalSvgStroke, CanonicalVectorPath,
+    GapStroke,
 };
 use crate::scales::ColorChannel;
 use crate::style::{
@@ -3249,6 +3250,27 @@ struct PreparedShape<'a> {
     member: Option<crate::elements::drawn_store::ScatterPointMeta>,
 }
 
+// Pass-major emission interleaves rows and arrowheads. Only the original
+// reserved shape can supply a stroke for its own member.
+struct ReservedStroke<'a> {
+    index: usize,
+    route: &'a path_text::gap::Route<'a>,
+    kind: &'static str,
+    slot: Option<usize>,
+    stroke: GapStroke,
+}
+
+impl ReservedStroke<'_> {
+    fn context(&self, error: Error) -> Error {
+        let kind = self.kind;
+        if let Some(slot) = self.slot {
+            error.with_prefix(&format!("native {kind} row_slot({slot})"))
+        } else {
+            error.with_prefix(&format!("native {kind}"))
+        }
+    }
+}
+
 fn authored_row_meta(
     layer: Option<&AuthoredLayer>,
     row_slot: usize,
@@ -4437,9 +4459,24 @@ fn emit_shapes_pass_major(
     mut recorder: Option<&mut crate::elements::drawn_store::MemberSpanRecorder>,
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
-    let normal_only = effects.iter().all(|fx| matches!(fx, PathEffect::Normal));
+    let mut reserved = shapes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, shape)| match shape.path_css {
+            ShapePath::Carrier(route, kind) if route.reserved() => Some(ReservedStroke {
+                index,
+                route,
+                kind,
+                slot: shape.member.as_ref().and_then(|m| m.row_slot),
+                stroke: GapStroke::default(),
+            }),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
     for fx in effect::passes(effects) {
-        for s in shapes {
+        let mut cuts = reserved.iter_mut().peekable();
+        for (index, s) in shapes.iter().enumerate() {
+            let cut = cuts.next_if(|c| c.index == index);
             let Some(pass) = effect::EffectPass::resolve(
                 fx,
                 s.base_fill.as_ref(),
@@ -4460,11 +4497,7 @@ fn emit_shapes_pass_major(
                     isolation: Isolation::Isolate,
                 });
             }
-            let cut = match s.path_css {
-                ShapePath::Carrier(route, kind) if route.reserved() => Some((route, kind)),
-                _ => None,
-            };
-            if let (Some((route, kind)), Some(stroke)) = (cut, pass.stroke.as_ref()) {
+            if let (Some(cut), Some(stroke)) = (cut, pass.stroke.as_ref()) {
                 if pass.fill.is_some() {
                     ops.push(DrawOp::Path(CanonicalVectorPath {
                         svg_d: svg_d()?,
@@ -4473,19 +4506,10 @@ fn emit_shapes_pass_major(
                         stroke: None,
                     }));
                 }
-                route.stroke(offset, stroke, ops).map_err(|e| {
-                    if let Some(slot) = s.member.as_ref().and_then(|m| m.row_slot) {
-                        e.with_prefix(&format!("native {kind} row_slot({slot})"))
-                    } else {
-                        e.with_prefix(&format!("native {kind}"))
-                    }
-                })?;
+                cut.route
+                    .stroke(offset, stroke, &mut cut.stroke, ops)
+                    .map_err(|e| cut.context(e))?;
             } else {
-                if cut.is_some() && normal_only {
-                    return Err(Error::Render(
-                        "pathtext gap requires a carrier stroke".into(),
-                    ));
-                }
                 ops.push(DrawOp::Path(CanonicalVectorPath {
                     svg_d: svg_d()?,
                     fill: pass.fill,
@@ -4500,6 +4524,9 @@ fn emit_shapes_pass_major(
                 rec.push_range(start, ops.len(), meta)?;
             }
         }
+    }
+    for cut in reserved {
+        cut.stroke.require().map_err(|e| cut.context(e))?;
     }
     Ok(())
 }

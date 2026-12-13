@@ -68,6 +68,7 @@ pub(crate) struct CanonicalSvgStroke {
 
 pub(crate) mod effect;
 mod gap;
+pub(crate) use gap::GapStroke;
 
 /// One resolved top-down CSS-pixel vector path with optional fill and stroke.
 #[derive(Debug, Clone)]

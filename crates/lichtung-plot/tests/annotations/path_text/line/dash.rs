@@ -515,6 +515,47 @@ fn spatial_pen() -> Result<Stroke> {
 }
 
 #[test]
+fn only_reserved_scientific_connectors_require_an_effect_stroke() -> Result<()> {
+    use lichtung_plot::style::Paint;
+    let fill = PathEffect::paint(Some(Paint::Solid(Color::rgb(30, 140, 70))), None)?;
+    let x = || numbers("x", [1., 4., 9.]);
+    let base = Plot::line_path(x(), numbers("y", [6., 8., 6.]))
+        .show_markers(false)
+        .primary_path_effects([fill.clone()])
+        .overlay(Plot::line(x(), numbers("y", [1., 3., 1.])).show_markers(false))?;
+    let added = base.element_ref(line(&base.element_ref(LayerSlot::Added(0))?))?;
+    let base = base.edit_elements([added], [ElementEdit::path_effects([fill.clone()])])?;
+    for slot in [LayerSlot::Primary, LayerSlot::Added(0)] {
+        let road = base.element_ref(line(&base.element_ref(slot)?))?;
+        let plot = base
+            .clone()
+            .add_named(Element::pathtext(&road, " ").gap(5000.)?, "label")?;
+        assert!(
+            plot.render()
+                .is_err_and(|e| e.to_string().contains("gap requires a carrier stroke")),
+            "{slot:?}"
+        );
+        let label = plot.element_ref("label")?;
+        plot.clone()
+            .edit_elements([label], [ElementEdit::opacity(0.)?])?
+            .render()?;
+        plot.clone()
+            .edit_elements([road.clone()], [ElementEdit::visible(false)])?
+            .render()?;
+        let disabled = ElementEdit::stroke(lichtung_plot::style::StyleOverride::Disabled);
+        assert!(plot
+            .clone()
+            .edit_elements([road.clone()], [disabled])?
+            .render()
+            .is_err_and(|e| e.to_string().contains("gap requires a carrier stroke")));
+        let pen = PathEffect::stroke(Stroke::new(Color::rgb(80, 120, 140), 4.)?);
+        plot.edit_elements([road], [ElementEdit::path_effects([pen, fill.clone()])])?
+            .render()?;
+    }
+    Ok(())
+}
+
+#[test]
 fn scientific_effects_cut_the_same_stations_in_each_offset_operand() -> Result<()> {
     use lichtung_plot::{
         coordinates::{DataClip, Transform2D},

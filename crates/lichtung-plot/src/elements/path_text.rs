@@ -183,6 +183,9 @@ impl PathText {
     /// keeps its screen offset, width, dash phase and paints. Effects
     /// do not move the label. A replacement list without `Normal` does
     /// not add the base stroke. Fills and arrowheads are never cut.
+    /// Each reserved member or connector needs at least one effective
+    /// stroke across its passes. A fill alone cannot supply it. A stroke
+    /// still counts if the gap covers its entire length.
     ///
     /// Native and scientific strokes and [dash gap paints](crate::style::LinePattern::gap_paint)
     /// support solid colors, linear and radial gradients, hatches and tiles.

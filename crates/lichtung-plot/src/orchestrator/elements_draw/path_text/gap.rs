@@ -16,7 +16,7 @@ use crate::data::{GroupKey, InstanceId};
 use crate::elements::{primary_emit::LineGaps, LayerSlot};
 use crate::elements::{ElementRef, ElementSelection, Path2D, PathCommand};
 use crate::layout::fit::FitScope;
-use crate::render::vector::effect;
+use crate::render::vector::{effect, GapStroke};
 use crate::style::{BlendMode, FillRule, Isolation, LineCap};
 use crate::text::{PathTextMetrics, TextRequestContext};
 use crate::{Error, Result};
@@ -809,6 +809,7 @@ impl<'a> Route<'a> {
         &self,
         offset: (f64, f64),
         stroke: &CanonicalSvgStroke,
+        owner: &mut GapStroke,
         ops: &mut Vec<DrawOp>,
     ) -> Result<()> {
         // A spatial paint, like a translucent one, must cover all
@@ -834,7 +835,7 @@ impl<'a> Route<'a> {
         } else {
             &self.path
         };
-        stroke.visit_gap_pens(device, |pen| {
+        stroke.visit_gap_pens(device, owner, |pen| {
             let Some(array) = pen.dasharray.as_deref() else {
                 if let Some(path) = self.solid(pen, offset)? {
                     ops.push(DrawOp::Path(path));

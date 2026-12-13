@@ -791,6 +791,13 @@ collection order, the original scientific operation order, and the
 placement of each member's fills and arrowheads. Do not apply an effect
 to a retained fragment or to a stroke expanded into a fill.
 
+For a live reservation, check the resolved pens of the entire effect list
+on that member or connector. Require positive width and a nontransparent
+main or complementary paint in at least one pass. Count a shadow only if
+it strokes the original geometry. Neither an unused base stroke nor ink
+from another row, arrowhead or installation qualifies. Make this check
+before geometric suppression: the stroke need not leave any retained ink.
+
 For `Normal` interrupt the base stroke. For `Stroke` and `Paint` interrupt
 their own strokes, even when they replace an absent base pen. Keep each
 fill on the complete shifted geometry, including when the entire stroke

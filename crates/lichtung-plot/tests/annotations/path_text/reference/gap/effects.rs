@@ -12,6 +12,54 @@ use lichtung_plot::{
 };
 
 #[test]
+fn a_reserved_path_needs_a_stroke_somewhere_in_its_effective_passes() -> Result<()> {
+    let color = Color::rgb(220, 50, 40);
+    let fill = PathEffect::paint(Some(Paint::Solid(color)), None)?;
+    let shadow = PathEffect::shadow(color, (12., 35.))?;
+    let pen = Stroke::new(Color::rgb(2, 12, 222), 5.)?;
+    let path = Element::path(Path2D::rect(25., 45., 260., 80.)?)
+        .transform(Transform2D::figure_px())
+        .fill_paint(color)
+        .no_stroke();
+    for (carrier, effects) in [
+        (path.clone(), vec![fill.clone()]),
+        (path.clone(), vec![shadow, PathEffect::Normal]),
+        (path.clone().stroke(pen.clone()), vec![fill.clone()]),
+        (
+            path.clone(),
+            vec![
+                fill.clone(),
+                PathEffect::stroke(Stroke::new(Color::rgba(0, 0, 0, 0.)?, 5.)?),
+            ],
+        ),
+    ] {
+        let plot = Plot::drawing()
+            .size(320, 200)
+            .add_named(carrier.path_effects(effects), "link")?;
+        let label = Element::pathtext(plot.element_ref("link")?, "I")
+            .at(70.)?
+            .gap(9.)?;
+        assert!(plot
+            .add(label)?
+            .render()
+            .is_err_and(|e| e.to_string().contains("gap requires a carrier stroke")));
+    }
+    // Even when the stroke is wholly removed, an earlier fill remains.
+    let plot = Plot::drawing().size(320, 200).add_named(path, "link")?;
+    let road = plot.element_ref("link")?;
+    let frame = plot
+        .edit_elements(
+            [road.clone()],
+            [ElementEdit::path_effects([fill, PathEffect::stroke(pen)])],
+        )?
+        .add(Element::pathtext(&road, " ").gap(1000.)?)?
+        .render_for_picking()?;
+    assert!(!frame.hit_test((85., 50.))?.is_empty());
+    assert!(frame.hit_test((85., 44.))?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn replacement_pens_keep_their_shifted_boxes_and_clocks_without_a_base_stroke() -> Result<()> {
     let carrier = Element::path(Path2D::from_points(
         [(20., 20.), (20., 48.), (280., 48.)],
@@ -145,6 +193,20 @@ fn a_row_keeps_its_arrow_passes_and_lies_above_the_next_rows_shadow() -> Result<
     let root = plot.element_ref("bars")?;
     let leaf = plot.element_ref(ElementQuery::children(&root))?;
     let selected = leaf.row_slot(0);
+    // The second row still has both pens. Neither can supply the first.
+    let missing = plot
+        .clone()
+        .edit_elements(
+            [selected.clone()],
+            [ElementEdit::stroke(
+                lichtung_plot::style::StyleOverride::Disabled,
+            )],
+        )?
+        .add(Element::pathtext(&selected, " ").gap(10.)?)?;
+    assert!(missing.render().is_err_and(|e| {
+        let message = e.to_string();
+        message.contains("row_slot(0)") && message.contains("gap requires a carrier stroke")
+    }));
     let frame = plot
         .add(Element::pathtext(&selected, " ").at(215.)?.gap(40.)?)?
         .render_for_picking()?;

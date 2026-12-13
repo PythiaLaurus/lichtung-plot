@@ -6,6 +6,7 @@ use super::{
     PrimaryOverrideBackend,
 };
 use crate::render::ink::polyline::{self, Site};
+use crate::render::vector::GapStroke;
 use crate::Result;
 use std::{collections::HashMap, ops::Range};
 
@@ -54,8 +55,8 @@ impl LineGaps {
     }
 }
 
-impl PrimaryOverrideBackend<'_> {
-    pub(super) fn connector_gap(&self) -> Option<&Gap> {
+impl<'a> PrimaryOverrideBackend<'a> {
+    pub(super) fn connector_gap(&self) -> Option<&'a Gap> {
         self.line_gaps?.0.get(&self.current_tag()?.connector?)
     }
 }
@@ -68,6 +69,7 @@ impl Gap {
         path: &Path2D,
         stroke: &CanonicalSvgStroke,
         edit: &LocalEditRecord,
+        owner: &mut GapStroke,
     ) -> Result<Vec<CanonicalVectorPath>> {
         let last = (path.commands().len() - 1, 0.);
         let covered = matches!(&self.0[..],[hole] if hole.start==(0,0.) && hole.end==last);
@@ -83,7 +85,7 @@ impl Gap {
             &vector
         };
         let mut paths = Vec::new();
-        stroke.visit_gap_pens(path, |pen| {
+        stroke.visit_gap_pens(path, owner, |pen| {
             if !covered {
                 let outline = polyline::outline(path, pen, &self.0)?;
                 if !outline.is_empty() {

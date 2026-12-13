@@ -2,6 +2,25 @@
 use super::{gap_dash_svg, Affine2D, CanonicalSvgPaint as Paint, CanonicalSvgStroke, LineCap};
 use crate::{elements::Path2D, Error, Result};
 
+/// One reservation owner across the entire effect list. Count the
+/// effective pen before geometry, clipping or a full cut can remove it.
+#[derive(Default)]
+pub(crate) struct GapStroke {
+    present: bool,
+}
+
+impl GapStroke {
+    pub(crate) fn require(&self) -> Result<()> {
+        if self.present {
+            Ok(())
+        } else {
+            Err(Error::Render(
+                "pathtext gap requires a carrier stroke in the effective passes".into(),
+            ))
+        }
+    }
+}
+
 impl CanonicalSvgStroke {
     pub(crate) fn needs_object_box(&self) -> bool {
         self.paint.object_relative() || self.gap_paint.as_ref().is_some_and(Paint::object_relative)
@@ -12,11 +31,15 @@ impl CanonicalSvgStroke {
     pub(crate) fn visit_gap_pens(
         &self,
         printed: &Path2D,
+        owner: &mut GapStroke,
         mut visit: impl FnMut(&Self) -> Result<()>,
     ) -> Result<()> {
         if self.width <= 0. {
             return Ok(());
         }
+        let main_visible = self.paint.visible();
+        let gap_visible = self.gap_paint.as_ref().is_some_and(Paint::visible);
+        owner.present |= main_visible || gap_visible;
         let bounds = if self.needs_object_box() {
             Some(printed.bounds().ok_or_else(|| {
                 Error::Render("pathtext gap cannot measure the original gradient box".into())
@@ -25,14 +48,14 @@ impl CanonicalSvgStroke {
             None
         };
         if self.gap_paint.is_none() && bounds.is_none() {
-            if self.paint.visible() {
+            if main_visible {
                 visit(self)?;
             }
             return Ok(());
         }
         let mut main = self.clone();
         if let Some(mut paint) = main.gap_paint.take() {
-            if paint.visible() && paint.anchor(bounds)? {
+            if gap_visible && paint.anchor(bounds)? {
                 let (array, phase) = self
                     .dasharray
                     .as_deref()
@@ -54,7 +77,7 @@ impl CanonicalSvgStroke {
                 })?;
             }
         }
-        if main.paint.visible() && main.paint.anchor(bounds)? {
+        if main_visible && main.paint.anchor(bounds)? {
             visit(&main)?;
         }
         Ok(())

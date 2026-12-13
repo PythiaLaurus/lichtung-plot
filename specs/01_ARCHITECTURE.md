@@ -242,6 +242,9 @@ primary scientific layer while enabling direct authored layers and editing.
   expanding any outlines. Capture the entire member pass, including
   shadow isolation and any inner stroke opacity scopes. Arrowheads
   remain independent shapes in the original pass order.
+  Record effective stroke presence during pen preparation for each
+  reserved operand. Validate after its last pass without rebinding
+  paints or inspecting output fragments.
   For native polylines use the registered panel partition both to collect
   requested visible windows and to enumerate repeated labels. Resolve a
   sole keyed route to the same key as an explicit selection. Index the

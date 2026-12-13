@@ -1035,6 +1035,12 @@ the label once on its ordinary guide, even when the effect list omits
 `Normal`. A pass's CSS translation moves the ink and its cuts together;
 it does not move the guide, select another visible window, or change
 the station interval. Use the same reservation for every stroke pass.
+For each native member or scientific connector with an actual reservation,
+require a stroke in at least one effective pass. A fill-only list does
+not qualify even if the carrier declares a base pen. A replacement stroke
+can occur before or after a fill-only pass. Check the uncut operation:
+full coverage is valid. Hidden members and labels that reserve no travel
+impose no such requirement.
 
 Require the same certified continuous projection of the centreline as
 ordinary placement. This includes logarithmic, Logit, SymLog and Asinh
@@ -1123,8 +1129,7 @@ station differently on the curve; it cannot
 change the placement, metrics or reservation. Reject explicit guides,
 other carrier kinds, unbounded centreline callbacks, repetition outside
 grouped polylines and scientific lines, custom path clips on the label
-branch, missing carrier strokes without a replacement and unsupported
-paint combinations.
+branch and unsupported paint combinations.
 
 ### Inline Mathematics And Paired Scripts
 
