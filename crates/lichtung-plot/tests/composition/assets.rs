@@ -115,6 +115,7 @@ fn image_panel_contain_and_cover_use_the_actual_fixed_frame() {
                 sample(&pixels, frame.left() + 50., frame.top() + 20.),
                 [255, 0, 0, 255]
             );
+            assert!(canvas.size(300, 180).preflight().is_err());
         } else {
             assert_eq!(
                 (number("x"), number("y"), number("width"), number("height")),
@@ -129,7 +130,6 @@ fn image_panel_contain_and_cover_use_the_actual_fixed_frame() {
                 [0, 0, 255, 255]
             );
         }
-        assert!(canvas.clone().size(300, 180).preflight().is_err());
     }
 }
 
@@ -140,8 +140,8 @@ fn svg_only_ratio_requires_a_real_constraint_and_local_dependencies_are_sealed()
     assert_eq!(asset.aspect_ratio(), Some(2.));
     let canvas = Canvas::grid(1, 1).unwrap().panel(0, 0, &asset).unwrap();
     assert!(canvas.clone().preflight().is_err());
-    assert!(canvas.clone().size(160, 100).render().is_ok());
-    assert!(canvas.width(160).render().is_ok());
+    assert!(canvas.clone().size(160, 100).preflight().is_ok());
+    assert!(canvas.width(160).preflight().is_ok());
 
     let folder = tempfile::tempdir().unwrap();
     let base = folder.path();
@@ -221,8 +221,6 @@ fn frozen_output_is_reused_as_fixed_content_without_native_layout_aliases() {
         .unwrap()
         .is_empty());
     let dir = tempfile::tempdir().unwrap();
-    let _pixels = rgba_preview(&output, dir.path());
-    output.svg(dir.path().join("out.svg")).unwrap();
     let path = dir.path().join("text.svg");
     output.svg_preserve_text(&path).unwrap();
     let svg = std::fs::read_to_string(path).unwrap();

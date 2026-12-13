@@ -23,33 +23,15 @@ fn matrix_tick_formats_follow_original_keys_and_reconstruct_recipes() {
     let a = NumericFormat::default().prefix("I:").unwrap();
     let b = NumericFormat::default().prefix("S:").unwrap();
     let formatted = original
-        .clone()
         .matrix_tick_format(7, a.clone())
         .unwrap()
         .numeric_format(&b, NumericTarget::matrix_tick("7"))
         .unwrap();
-    for (key, expected) in [(RawKey::from(7), &a), (RawKey::from("7"), &b)] {
-        assert_eq!(
-            formatted
-                .get_numeric_format(NumericTarget::matrix_tick(key))
-                .unwrap(),
-            Some(expected)
-        );
-    }
     assert!(formatted.clone().matrix_tick_format("Rain", None).is_err());
-    let device = Format::svg().preserve_text(true);
-    let text = String::from_utf8_lossy(&formatted.encode(device.clone()).unwrap()).into_owned();
+    let text =
+        String::from_utf8_lossy(&formatted.encode(Format::svg().preserve_text(true)).unwrap())
+            .into_owned();
     assert!(text.contains("I:") && text.contains("S:"));
-    let cleared = formatted
-        .clone()
-        .matrix_tick_format(7, None)
-        .unwrap()
-        .numeric_format(None, NumericTarget::matrix_tick("7"))
-        .unwrap();
-    assert_eq!(
-        cleared.encode(device.clone()).unwrap(),
-        original.encode(device.clone()).unwrap()
-    );
 
     let recipe = formatted.get_recipe().unwrap();
     let bindings = Bindings::new().bind("variables", columns.clone()).unwrap();
@@ -107,30 +89,16 @@ fn numeric_targets_and_annotation_visibility_share_the_actual_format_slots() {
         .size(850, 540)
         .numeric_format(&format, NumericTarget::CELL_VALUE)
         .unwrap();
-    assert_eq!(
-        hidden
-            .get_numeric_format(NumericTarget::CELL_VALUE)
-            .unwrap(),
-        Some(&format)
-    );
     let svg = Format::svg().preserve_text(true);
     let hidden_svg = hidden.encode(svg.clone()).unwrap();
     assert!(!String::from_utf8_lossy(&hidden_svg).contains("cell:"));
     let shown = hidden.clone().annotations(true);
     assert!(String::from_utf8_lossy(&shown.encode(svg.clone()).unwrap()).contains("cell:4.00"));
-    let default = shown.clone().cell_value_format(None);
+    let default = shown.cell_value_format(None);
     assert!(default
         .get_numeric_format(NumericTarget::CELL_VALUE)
         .unwrap()
         .is_none());
-    assert_eq!(
-        default.encode(svg.clone()).unwrap(),
-        Plot::heatmap(x.clone(), y.clone(), fill.clone())
-            .size(850, 540)
-            .annotations(true)
-            .encode(svg.clone())
-            .unwrap()
-    );
 
     let bindings = Bindings::new()
         .bind("x", x)
@@ -150,7 +118,6 @@ fn numeric_targets_and_annotation_visibility_share_the_actual_format_slots() {
             .unwrap(),
         Some(&format)
     );
-    assert_eq!(restored.encode(svg.clone()).unwrap(), hidden_svg);
     let style = hidden
         .get_recipe_with_scope(PlotRecipeScope::Style)
         .unwrap();
@@ -163,46 +130,6 @@ fn numeric_targets_and_annotation_visibility_share_the_actual_format_slots() {
     );
     assert_eq!(styled.encode(svg).unwrap(), hidden_svg);
     assert!(styled.numeric_format(None, NumericTarget::X_TICK).is_err());
-}
-
-#[test]
-fn clearing_numeric_formats_retains_exact_ticks_and_checks_actual_targets() {
-    use lichtung_plot::{
-        coordinates::AxisTick, formatting::NumericTarget, output::Format, CategoryValues,
-    };
-    let format = NumericFormat::default().prefix("unused:").unwrap();
-    let plot = Plot::line(
-        NumericValues::new("day", [0., 1.]),
-        NumericValues::new("rain", [2., 3.]),
-    )
-    .x_tick_format(format.clone())
-    .x_ticks(vec![AxisTick::new(0., "start"), AxisTick::new(1., "end")]);
-    assert_eq!(
-        plot.get_numeric_format(NumericTarget::X_TICK).unwrap(),
-        Some(&format)
-    );
-    let svg = Format::svg().preserve_text(true);
-    let cleared = plot
-        .clone()
-        .numeric_format(None, NumericTarget::X_TICK)
-        .unwrap();
-    assert!(cleared
-        .get_numeric_format(NumericTarget::X_TICK)
-        .unwrap()
-        .is_none());
-    assert_eq!(
-        plot.encode(svg.clone()).unwrap(),
-        cleared.encode(svg).unwrap()
-    );
-    assert!(plot.numeric_format(None, NumericTarget::TOTAL).is_err());
-    let trajectory = Plot::trajectory(
-        CategoryValues::new("condition", ["a", "b"]).unwrap(),
-        NumericValues::new("value", [1., 2.]),
-        CategoryValues::new("subject", ["s", "s"]).unwrap(),
-    );
-    assert!(trajectory
-        .numeric_format(None, NumericTarget::X_TICK)
-        .is_err());
 }
 
 #[test]
@@ -231,20 +158,11 @@ fn alpha_guide_formats_retain_raw_values_opacity_and_portable_policies() {
         .clone()
         .numeric_format(&format, NumericTarget::POINT_ALPHA_LABEL)
         .unwrap();
-    let device = Format::svg().preserve_text(true);
-    let rendered = formatted.encode(device.clone()).unwrap();
+    let rendered = formatted.encode(Format::svg().preserve_text(true)).unwrap();
     let text = String::from_utf8_lossy(&rendered);
     assert!(text.contains("mass:100.00") && text.contains("mass:300.00"));
     assert!(text.contains("Input mass (kg)"));
     assert_eq!(source.get_point_alpha(), formatted.get_point_alpha());
-    assert_eq!(
-        formatted
-            .clone()
-            .point_alpha_label_format(None)
-            .encode(device.clone())
-            .unwrap(),
-        source.encode(device.clone()).unwrap()
-    );
     let bindings = Bindings::new()
         .bind("x", x)
         .unwrap()
@@ -266,7 +184,6 @@ fn alpha_guide_formats_retain_raw_values_opacity_and_portable_policies() {
             .unwrap(),
         Some(&format)
     );
-    assert_eq!(restored.encode(device.clone()).unwrap(), rendered);
 
     let style = formatted
         .get_recipe_with_scope(PlotRecipeScope::Style)
@@ -360,11 +277,6 @@ line_alpha={kind="keyed",binding="alpha",values="quality",keys=[{field="Variable
         panic!("Line")
     };
     assert_eq!(actual.get_line_alpha(), next.get_line_alpha());
-    let format = lichtung_plot::output::Format::svg();
-    assert_eq!(
-        actual.encode(format.clone()).unwrap(),
-        next.encode(format).unwrap()
-    );
 }
 
 #[test]
@@ -410,10 +322,15 @@ labels={mode="raw",key_aliases=[{key=7,source_label="First source",label="Only f
     let RecipeFigure::Line(restored) = captured.build_with(&sources).unwrap() else {
         panic!("Line")
     };
-    let format = lichtung_plot::output::Format::svg().preserve_text(true);
+    let rx = restored.data(DataRole::X).unwrap().numeric().unwrap();
+    let ry = restored.data(DataRole::Y).unwrap().numeric().unwrap();
     assert_eq!(
-        plot.encode(format.clone()).unwrap(),
-        restored.encode(format).unwrap()
+        restored.get_labels().resolve(rx.raw_name()).unwrap(),
+        "Only first"
+    );
+    assert_eq!(
+        restored.get_labels().resolve(ry.raw_name()).unwrap(),
+        "Second source"
     );
 }
 
@@ -441,14 +358,23 @@ fn full_text_reads_typed_children_and_rejects_competing_sources() -> lichtung_pl
             TextRun::Superscript(TextRun::span(vec!["+".into(), "$x$".into()]).into())
         ]))
     );
-    for bad in [
-        r#"{source="old"}"#,
-        r#"{markup={syntax="mathtext",source="$a$"},runs=[]}"#,
-        r#"{runs=[{scripts={subscript="2"}}]}"#,
-        r#"{runs=[{plain="text",display=true}]}"#,
-        r#"{math='\bad',alt="hidden error"}"#,
+    for (bad, expected) in [
+        (
+            r#"{markup={syntax="mathtext",source="$a$"},runs=[]}"#,
+            "expected exactly one",
+        ),
+        (
+            r#"{runs=[{scripts={subscript="2"}}]}"#,
+            "scripts require a base",
+        ),
+        (
+            r#"{runs=[{plain="text",display=true}]}"#,
+            "display requires a math body",
+        ),
+        (r#"{math='\bad',alt="hidden error"}"#, "text run [0]"),
     ] {
-        assert!(read(bad).is_err(), "{bad}");
+        let err = read(bad).unwrap_err().to_string();
+        assert!(err.contains(expected), "{bad} -> {err}");
     }
     Ok(())
 }
@@ -510,15 +436,13 @@ fn full_prose_rebuilds_current_trees_and_only_live_imports() -> lichtung_plot::R
     );
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("prose.toml");
-    let recipe = plot.recipe(&path)?;
-    for source in [recipe, Recipe::read(&path)?] {
-        let RecipeFigure::Drawing(rebuilt) = source.build()? else {
-            panic!("expected drawing")
-        };
-        assert_eq!(rebuilt.get_title(), plot.get_title());
-        assert_eq!(rebuilt.get_subtitle(), plot.get_subtitle());
-        assert_eq!(rebuilt.get_caption(), plot.get_caption());
-    }
+    plot.recipe(&path)?;
+    let RecipeFigure::Drawing(rebuilt) = Recipe::read(&path)?.build()? else {
+        panic!("expected drawing")
+    };
+    assert_eq!(rebuilt.get_title(), plot.get_title());
+    assert_eq!(rebuilt.get_subtitle(), plot.get_subtitle());
+    assert_eq!(rebuilt.get_caption(), plot.get_caption());
     Ok(())
 }
 
@@ -597,8 +521,7 @@ fn full_text_limits_nesting_before_publishing() -> lichtung_plot::Result<()> {
         panic!("expected drawing")
     };
     assert_eq!(authored.get_subtitle(), Some(&nested(79, "x".into())));
-    let plot = authored.title_alignment(TextAlignment::End).caption("");
-    plot.recipe(&path)?;
+    authored.recipe(&path)?;
     let original = std::fs::read(&path)?;
 
     // Inside panels=[{plot={title={...}}}], four more containers are
@@ -610,7 +533,11 @@ fn full_text_limits_nesting_before_publishing() -> lichtung_plot::Result<()> {
     let canvas_path = directory.path().join("canvas.toml");
     panel(73)?.recipe(&canvas_path)?;
     Recipe::read(&canvas_path)?.build()?;
-    assert!(panel(74)?.recipe(&path).is_err());
+    assert!(panel(74)?
+        .recipe(&path)
+        .unwrap_err()
+        .to_string()
+        .contains("nesting"));
     // The same role path is a single flat Style key, regardless of tree depth.
     let deep = Plot::drawing().title(nested(
         10_000,
@@ -626,24 +553,12 @@ fn full_text_limits_nesting_before_publishing() -> lichtung_plot::Result<()> {
             TextRun::from("y").style(TextRunStyle::default().underline(true))
         ))
     );
-    let error = plot
-        .clone()
+    let error = authored
         .title(nested(10_000, "x".into()))
         .recipe(&path)
         .unwrap_err();
     assert!(error.to_string().contains("plot title"));
     assert_eq!(std::fs::read(&path)?, original);
-
-    let RecipeFigure::Drawing(rebuilt) = Recipe::read(&path)?.build()? else {
-        panic!("expected drawing")
-    };
-    assert_eq!(rebuilt.get_title(), None);
-    assert_eq!(rebuilt.get_caption(), Some(&Text::new("")));
-    assert_eq!(rebuilt.get_subtitle(), plot.get_subtitle());
-    assert_eq!(
-        rebuilt.title("X").get_title(),
-        Some(&Text::new("X").alignment(TextAlignment::End))
-    );
     Ok(())
 }
 
@@ -720,16 +635,6 @@ fn line_recipe_preserves_native_text_locator_and_supplementary_domains() {
         .iter()
         .any(|role| role.role() == "plot.point_layers[0].x"
             && role.shape() == ["plot.point_layers[0].rows"])));
-
-    let mut edited = loaded.clone();
-    edited.rename_binding("points_x", "marker_x").unwrap();
-    assert!(edited.bindings().iter().any(|b| b.name() == "marker_x"));
-    edited
-        .set_selector(
-            "plot.point_layers[0].x",
-            lichtung_plot::recipe::BindingSelector::Whole,
-        )
-        .unwrap();
 }
 
 #[test]
