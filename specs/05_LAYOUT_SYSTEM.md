@@ -1013,6 +1013,14 @@ Invert this length to place each unit; never interpolate the parameter by
 the distance fraction. Numerical length and inversion target 1e-7 CSS px
 per regular piece before canonical placement rounding.
 
+For native cubic velocity with Bernstein controls `A,B,C`, bound
+`cross(P',P'')` using its quadratic controls `2 A×B, A×C, 2 B×C`.
+At a simple endpoint stop factor `P'=h V`, with `h=t` or `1-t`.
+Use `V/|V|` for the one-sided tangent and `w=cross(V,V')/|V|²` for
+the angular rate. The parallel speed is `h|V|+d*w`: it can be strictly
+positive where the source stops. Use the same factorization for interval
+derivatives. A reversed or singular parallel is not a regular offset.
+
 For a required midpoint tangent, the inverse-length target is not a
 neighbourhood of a vertex. A station resolved strictly inside an edge
 uses that edge's direction, however close the join. Account for pen
@@ -1402,11 +1410,26 @@ For top-down pen coordinates `(x,y)`, take `s=s0+x` or, when flipped,
 `Q(s) + y*(-ty,tx)`, where `(tx,ty)` is the **reading** tangent. Retain
 the original shaped units, visual paint order, colors and logical reading.
 This applies even to a single cluster. A straight guide keeps its exact
-affine placement. On circle-preserving arcs use the signed curvature of
-the offset guide. Continue across smooth seams and extend overhanging ink
-along the tangent at an open end. Split contours at curvature changes,
-including the closing edge. Use cubic Hermite interpolation with actual
+affine placement, including a collinear Bézier which stops without
+reversing. On native affine quadratic and cubic Béziers and circle-preserving
+arcs use the signed curvature of the offset guide. Continue across smooth
+seams and extend overhanging ink along the tangent at an open end. Split
+contours at curvature discontinuities, including the closing edge.
+Use cubic Hermite interpolation with actual
 endpoint derivatives and a fourth-derivative error bound of 1e-7 CSS px.
+
+For Béziers keep the measured edge lengths and invert the same offset
+travel inside each edge by bracketed Newton iteration. For velocity
+`v=P'`, angular rate `w=cross(v,v')/|v|²` and signed source offset `d`,
+the speed on Q is `u=|v|+d*w`. Enclose `k=w/u` and its first three
+mileage derivatives by interval Taylor arithmetic, applying `(1/u)d/dt`
+over the inverse of the entire pen x range. Reverse the curvature sign
+for backward reading. With `N=(-ty,tx)`, use `T'=kN` and `N'=-kT`
+to bound the fourth derivative of `Q(x)+yN(x)` along each contour segment.
+This includes true inflections. Require `1-k*y>0` throughout the ink.
+Refine uncertain bounds locally while the pen segment can still be
+bisected in binary64 in both directions and its controls make progress.
+Report any unresolved interval.
 
 Reject unsupported primitives or projections, interior corners, ink reaching
 the center of curvature, external graphics and terminal overflow cuts.

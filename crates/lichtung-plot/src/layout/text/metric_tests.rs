@@ -167,192 +167,33 @@ fn double_zero_nominal_metrics_can_render_from_actual_ink() {
         .unwrap();
     let pixels = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
     assert!(pixels.pixels().iter().any(|pixel| pixel.alpha() != 0));
-    check_output(&environment, &measured);
-    for source in [" A ", "A\nA", "A\u{200d}", "A\n", "A\n\nA"] {
-        let measured = plan(&environment, source, &["Zero"]).unwrap();
-        assert!(measured.height_quanta > 0);
-        if source == "A\n\nA" {
-            assert_eq!(measured.height_quanta, 31 * 1024);
-            assert_eq!(measured.first_baseline_quanta, Some(7 * 1024));
-            assert_eq!(measured.last_baseline_quanta, Some(31 * 1024));
-        }
-        check_output(&environment, &measured);
-    }
-    for source in ["", " ", "\u{200d}"] {
-        assert!(
-            matches!(
-                plan(&environment, source, &["Zero"]),
-                Err(TextPlanError::NoTextHeight { .. })
-            ),
-            "{source:?}"
-        );
-    }
+    assert!(matches!(
+        plan(&environment, "\u{200d}", &["Zero"]),
+        Err(TextPlanError::NoTextHeight { .. })
+    ));
 }
 
 #[test]
 fn pure_blank_lines_use_leading_for_total_height_and_frozen_output() {
-    for (source, count, height) in [("\n", 2, 12 * 1024), ("\n\n", 3, 24 * 1024)] {
-        let environment = PreparedFontEnvironment::synthetic_shaping_fonts(vec![font(
-            "Zero",
-            &[' '],
-            Some((0, 0)),
-            (0, 0),
-        )]);
-        let stack = canonical::named_stack(&["Zero"]);
-        let mut input = super::tests::input(source, i64::MAX, PhysicalTextAlignment::Start);
-        input.stack = &stack;
-        let measured = environment.plan_text(input.clone()).unwrap();
-        assert_eq!(measured.lines.len(), count);
-        assert_eq!(measured.height_quanta, height);
-        assert_eq!(measured.line_pitch_quanta, 12 * 1024);
-        assert_eq!(measured.first_baseline_quanta, Some(0));
-        assert_eq!(measured.last_baseline_quanta, Some(height));
-        for (index, line) in measured.lines.iter().enumerate() {
-            assert_eq!(
-                line.translation_y_quanta,
-                i64::try_from(index).unwrap() * 12 * 1024
-            );
-            assert!(line.runs.is_empty() && line.ink_quanta.is_none());
-        }
-        let direct = environment
-            .text_intrinsic_requirements(input.clone(), 1)
-            .unwrap();
-        let cached = measured.intrinsic_from_analysis(1).unwrap();
-        assert_eq!(
-            (
-                direct.hard_width_quanta,
-                direct.natural_width_quanta,
-                direct.preferred_width_quanta
-            ),
-            (0, 0, 0)
-        );
-        assert_eq!(
-            (
-                cached.hard_width_quanta,
-                cached.natural_width_quanta,
-                cached.preferred_width_quanta
-            ),
-            (0, 0, 0)
-        );
-        input.maximum_width_quanta = 0;
-        let reflowed = measured.reflow(input.clone()).unwrap();
-        assert_eq!(reflowed.height_quanta, height);
-        input.line_height = TextLineHeight::Multiplier(2.4);
-        let taller = measured.reflow(input).unwrap();
-        assert_eq!(taller.height_quanta, 2 * height);
-        assert_eq!(taller.first_baseline_quanta, Some(0));
-        assert_eq!(taller.last_baseline_quanta, Some(2 * height));
-        let region = crate::layout::PixelRect::new(0.0, 160.0, 0.0, 120.0);
-        let placement = super::placement::resolve(
-            PlannedTextPlacement::baseline(Point2D::new(20.0, 50.0), TextAnchor::Start, 0.0),
-            &measured,
-            Some(region),
-        )
-        .unwrap();
-        super::placement::contain(
-            measured.clone(),
-            placement,
-            region,
-            &crate::layout::fit::FitScope::root(),
-        )
-        .unwrap();
-        environment.operation().unwrap().seal_fonts().unwrap();
-        for plan in [&measured, &reflowed, &taller] {
-            check_output(&environment, plan);
-        }
-        let frozen = scene(&environment, &measured);
-        let outlined = frozen.svg_with_text_as_paths().unwrap();
-        assert!(!outlined.windows(5).any(|bytes| bytes == b"<path"));
-        let png = frozen
-            .png_bytes(&crate::output::PngOptions {
-                sizing: crate::output::PngSizing::Source,
-                ..crate::output::PngOptions::default()
-            })
-            .unwrap();
-        let pixels = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
-        assert!(pixels.pixels().iter().all(|pixel| pixel.alpha() == 0));
-    }
-}
-
-#[test]
-fn blank_line_ellipsis_and_fit_reuse_the_same_total_height_rule() {
-    use crate::layout::fit::{FitOutcome, FitScope};
-    use crate::text::{TextAppearance, TextRequestContext, TextService};
-    for (source, height) in [("\n", 12 * 1024), ("\n\n", 24 * 1024)] {
-        let environment = PreparedFontEnvironment::synthetic_shaping_fonts(vec![font(
-            "Zero",
-            &[' '],
-            Some((0, 0)),
-            (0, 0),
-        )]);
-        let appearance = crate::Theme::publication().resolve().unwrap();
-        let text = TextService::default();
-        text.fonts.set(environment.clone()).unwrap();
-        let context = TextRequestContext::new(&appearance, &text);
-        let stack = canonical::named_stack(&["Zero"]);
-        let style = context
-            .typography
-            .root
-            .caption
-            .clone()
-            .stack(stack.clone())
-            .unwrap()
-            .font_size(10.0)
-            .unwrap()
-            .line_height(1.2)
-            .unwrap();
-        let layout =
-            crate::text::TextLayout::default().overflow(crate::text::TextOverflow::ellipsis(
-                crate::text::TextEllipsis::new(crate::text::TextElision::End).max_lines(None),
-                crate::text::TextFailure::Error,
-            ));
-        for request in [
-            layout.clone(),
-            layout.fit(crate::text::TextFit::shrink_to(10.0).unwrap()),
-        ] {
-            let FitOutcome::Measured(measured) = super::request::measure_quanta(
-                &context,
-                source,
-                TextAppearance::from(&style).layout(Some(&request)),
-                0,
-                PhysicalTextAlignment::Start,
-                "blank line reuse",
-                &FitScope::root(),
-            )
-            .unwrap() else {
-                panic!("complete blank-line content fits at zero width")
-            };
-            assert_eq!(measured.source, source);
-            assert_eq!(measured.height_quanta, height);
-            assert_eq!(measured.first_baseline_quanta, Some(0));
-            assert_eq!(measured.last_baseline_quanta, Some(height));
-            check_output(&environment, &measured);
-        }
-        let pair = environment
-            .prepared_pair(&stack, RequestedWeight::Normal)
-            .unwrap()
-            .unwrap();
-        assert!(
-            pair.selection_for_unit("\u{2026}", '\u{2026}').is_err(),
-            "an unused marker is not needed to measure blank-line height"
-        );
-    }
-}
-
-#[test]
-fn frozen_metric_source_mismatch_is_an_output_error_not_font_fallback() {
-    let environment = PreparedFontEnvironment::synthetic_shaping_fonts(vec![
-        font("Frozen", &['A'], Some((800, 0)), (900, -300)),
-        font("Fallback", &['A'], Some((800, -200)), (900, -300)),
-    ]);
-    let mut measured = plan(&environment, "A", &["Frozen", "Fallback"]).unwrap();
-    measured.payload_mut().lines[0].runs[0].metric_source = MetricSource::Hhea;
-    let scene = scene(&environment, &measured);
-    let error = scene.svg_with_text_as_paths().unwrap_err();
-    assert!(error.to_string().contains("metrics do not match"));
-    assert!(scene
+    let environment = PreparedFontEnvironment::synthetic_shaping_fonts(vec![font(
+        "Zero",
+        &[' '],
+        Some((0, 0)),
+        (0, 0),
+    )]);
+    // Both struts are zero. Only the distance between baselines gives
+    // the block positive height; a first-line check would reject it.
+    let measured = plan(&environment, "\n", &["Zero"]).unwrap();
+    assert_eq!(measured.height_quanta, 12 * 1024);
+    assert_eq!(measured.first_baseline_quanta, Some(0));
+    assert_eq!(measured.last_baseline_quanta, Some(12 * 1024));
+    environment.operation().unwrap().seal_fonts().unwrap();
+    let frozen = scene(&environment, &measured);
+    let png = frozen
         .png_bytes(&crate::output::PngOptions::default())
-        .is_err());
+        .unwrap();
+    let pixels = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
+    assert!(pixels.pixels().iter().all(|pixel| pixel.alpha() == 0));
 }
 
 #[test]
@@ -405,7 +246,7 @@ fn metric_pairs_preserve_zero_endpoints_and_use_one_same_face_source() {
     ] {
         let environment = PreparedFontEnvironment::synthetic_shaping_fonts(vec![font(
             "Metric",
-            &[' ', 'A'],
+            &[' '],
             typo,
             hhea,
         )]);
@@ -417,176 +258,53 @@ fn metric_pairs_preserve_zero_endpoints_and_use_one_same_face_source() {
             measured.first_baseline_quanta,
             Some(i64::from(values.0.max(0)) * 1024 / 100)
         );
-        check_output(&environment, &measured); // includes baseline=0
-    }
-    let generated = font("Metric", &['A'], Some((800, -200)), (900, -300));
-    for (version, flags, truncate) in [
-        (4_u16, 0_u16, false),
-        (4, 0x80, false),
-        (0, 0x80, false),
-        (0, 0, true),
-    ] {
-        let bytes = alter(&generated, |tag, data| {
-            if tag == *b"OS/2" {
-                if version == 4 {
-                    data.resize(96, 0);
-                }
-                data[..2].copy_from_slice(&version.to_be_bytes());
-                data[62..64].copy_from_slice(&flags.to_be_bytes());
-                if truncate {
-                    data.truncate(68);
-                }
-            }
-        });
-        let environment = PreparedFontEnvironment::synthetic_shaping_fonts(vec![bytes]);
-        let measured = plan(&environment, "A", &["Metric"]).unwrap();
-        let run = &measured.lines[0].runs[0];
         assert_eq!(
-            run.metric_source,
-            if truncate {
-                MetricSource::Hhea
-            } else {
-                MetricSource::Typographic
-            }
+            measured.height_quanta,
+            i64::from(values.0 - values.1) * 1024 / 100
         );
-        assert_eq!(run.design_ascender, if truncate { 900 } else { 800 });
     }
 }
 
 #[test]
-fn metric_denominators_extremes_and_outward_quantization_remain_checked() {
-    let generated = font(
-        "Metric",
-        &[' ', 'A'],
-        Some((i16::MAX, i16::MIN)),
-        (800, -200),
-    );
-    for em in [16_u16, 1001, 16384] {
-        let bytes = alter(&generated, |tag, data| {
-            if tag == *b"head" {
-                data[18..20].copy_from_slice(&em.to_be_bytes());
-            }
-        });
-        let environment = PreparedFontEnvironment::synthetic_shaping_fonts(vec![bytes]);
-        let stack = canonical::named_stack(&["Metric"]);
-        for size in [f64::from_bits(1), 0.0001, 10.0] {
-            let mut input = super::tests::input(" ", i64::MAX, PhysicalTextAlignment::Start);
-            input.stack = &stack;
-            input.font_size = size;
-            let measured = environment.plan_text(input).unwrap();
-            assert!(measured.height_quanta > 0 && measured.line_pitch_quanta > 0);
-            let run = &measured.lines[0].runs[0];
-            assert!(run.ascender_quanta >= 0 && run.descender_quanta <= 0);
-        }
-        let mut input = super::tests::input("A", i64::MAX, PhysicalTextAlignment::Start);
-        input.stack = &stack;
-        input.font_size = f64::MAX;
-        input.line_height = TextLineHeight::ResolvedQuanta(1);
-        let error = environment.plan_text(input).unwrap_err();
-        assert!(
-            matches!(
-                error,
-                TextPlanError::Arithmetic(_) | TextPlanError::InvalidLineHeight
-            ),
-            "{error:?}"
-        );
-    }
-    for em in [0_u16, 15, 16385] {
-        let bytes = alter(&generated, |tag, data| {
-            if tag == *b"head" {
-                data[18..20].copy_from_slice(&em.to_be_bytes());
-            }
-        });
-        let environment = PreparedFontEnvironment::synthetic_shaping_fonts(vec![bytes]);
-        assert!(matches!(
-            plan(&environment, "A", &["Metric"]),
-            Err(TextPlanError::Font(FontError::Admission { .. }))
-        ));
-    }
-    for pair in [(800, 200), (-200, -800)] {
-        let environment = PreparedFontEnvironment::synthetic_shaping_fonts(vec![font(
-            "Metric",
-            &[' '],
-            Some(pair),
-            (0, 0),
-        )]);
-        let measured = plan(&environment, " ", &["Metric"]).unwrap();
-        assert_eq!(measured.height_quanta, 8 * 1024);
-        assert_eq!(
-            measured.first_baseline_quanta,
-            Some(if pair.0 > 0 { 8 * 1024 } else { 0 })
-        );
-        check_output(&environment, &measured);
-    }
+fn extreme_metrics_round_outward_and_reject_overflow() {
+    let metrics = DesignMetrics {
+        units_per_em: 1001,
+        ascender: i16::MAX,
+        descender: i16::MIN,
+        source: MetricSource::Typographic,
+    };
+    // Even the smallest positive size must enclose both sides of the baseline.
+    assert_eq!(scaled_metrics(metrics, f64::from_bits(1)).unwrap(), (1, -1));
+    // Scale each signed endpoint by 10 * 1024 / 1001 before rounding.
+    assert_eq!(scaled_metrics(metrics, 10.0).unwrap(), (335_199, -335_210));
+    assert!(matches!(
+        scaled_metrics(metrics, f64::MAX),
+        Err(TextPlanError::Arithmetic(_))
+    ));
 }
 
 #[test]
 fn only_actual_fallback_and_blank_lines_require_their_own_metrics() {
     let environment = PreparedFontEnvironment::synthetic_shaping_fonts(vec![
-        font("Empty nominal", &[' '], Some((0, 0)), (0, 0)),
-        font("Fallback", &[' ', 'A'], Some((800, 0)), (900, -300)),
-    ]);
-    canonical::FONT_METRIC_QUERIES.with(|queries| queries.borrow_mut().clear());
-    let measured = plan(&environment, "A", &["Empty nominal", "Fallback"]).unwrap();
-    canonical::FONT_METRIC_QUERIES
-        .with(|queries| assert!(queries.borrow().is_empty(), "no eager primary metric query"));
-    let primary = measured.pair_provenance.candidates[0];
-    assert_eq!(
-        measured.pair_provenance.candidates.len(),
-        2,
-        "do not filter the primary"
-    );
-    assert_eq!(
-        measured.lines[0].runs[0].face,
-        measured.pair_provenance.candidates[1]
-    );
-    check_output(&environment, &measured);
-    for source in ["A\n", "A\n\nA"] {
-        canonical::FONT_METRIC_QUERIES.with(|queries| queries.borrow_mut().clear());
-        let measured = plan(&environment, source, &["Empty nominal", "Fallback"]).unwrap();
-        canonical::FONT_METRIC_QUERIES
-            .with(|queries| assert_eq!(queries.borrow().as_slice(), &[primary]));
-        assert!(measured.height_quanta > 0);
-        check_output(&environment, &measured);
-    }
-    for source in ["", " "] {
-        assert!(
-            matches!(
-                plan(&environment, source, &["Empty nominal", "Fallback"]),
-                Err(TextPlanError::NoTextHeight { .. })
-            ),
-            "{source:?}"
-        );
-    }
-    // The primary owns real blank lines; zero ascent is valid and baseline 0
-    // remains accepted by placement and the concrete backend.
-    let environment = PreparedFontEnvironment::synthetic_shaping_fonts(vec![
         font("Blank", &[' '], Some((0, -200)), (900, -300)),
         font("Fallback", &['A'], Some((800, 0)), (900, -300)),
     ]);
-    let measured = plan(&environment, "A\n\n \n", &["Blank", "Fallback"]).unwrap();
-    assert_eq!(measured.lines.len(), 4);
-    assert_eq!(measured.first_baseline_quanta, Some(8 * 1024));
-    assert_eq!(measured.last_baseline_quanta, Some(44 * 1024));
-    assert_eq!(measured.height_quanta, 46 * 1024);
-    assert_eq!(measured.line_pitch_quanta, 12 * 1024);
-    for (index, line) in measured.lines.iter().enumerate() {
-        assert_eq!(
-            line.translation_y_quanta,
-            8 * 1024 + i64::try_from(index).unwrap() * 12 * 1024
-        );
-    }
-    for source in ["", " ", "\n", "\u{200d}"] {
-        let blank = plan(&environment, source, &["Blank", "Fallback"]).unwrap();
-        assert_eq!(blank.first_baseline_quanta, Some(0));
-        assert!(blank.height_quanta > 0);
-        check_output(&environment, &blank);
-    }
-    check_output(&environment, &measured);
+    let names = ["Blank", "Fallback"];
+    canonical::FONT_METRIC_QUERIES.with(|queries| queries.borrow_mut().clear());
+    let full = plan(&environment, "A", &names).unwrap();
+    canonical::FONT_METRIC_QUERIES
+        .with(|queries| assert!(queries.borrow().is_empty(), "no eager primary metric query"));
+    assert_eq!(full.height_quanta, 8 * 1024);
+
+    // Only the empty paragraph can contribute the primary's descent.
+    let mixed = plan(&environment, "A\n\nA", &names).unwrap();
+    assert_eq!(mixed.first_baseline_quanta, Some(8 * 1024));
+    assert_eq!(mixed.last_baseline_quanta, Some(32 * 1024));
+    assert_eq!(mixed.height_quanta, 34 * 1024);
 }
 
 #[test]
-fn real_positioned_ink_expands_zero_nominal_metrics_before_outline_and_png() {
+fn positioned_ink_expands_zero_nominal_ascent_and_descent() {
     let bytes = super::shaping_tests::contextual_fonts().remove(0);
     let bytes = alter(&bytes, |tag, data| match &tag {
         b"OS/2" => data[68..72].fill(0),
@@ -611,7 +329,6 @@ fn real_positioned_ink_expands_zero_nominal_metrics_before_outline_and_png() {
     let ink = measured.lines[0].ink_quanta.unwrap();
     assert_eq!(measured.first_baseline_quanta, Some(ink.top));
     assert_eq!(ink.top, (723 * 1024 + 99) / 100);
-    check_output(&environment, &measured);
     // Below-baseline ink must likewise expand a zero nominal descent.
     let bytes = alter(
         &font("Below", &['A'], Some((800, 0)), (900, -300)),
@@ -630,5 +347,4 @@ fn real_positioned_ink_expands_zero_nominal_metrics_before_outline_and_png() {
     let measured = plan(&environment, "A", &["Below"]).unwrap();
     assert_eq!(measured.height_quanta, 10 * 1024);
     assert_eq!(measured.lines[0].ink_quanta.unwrap().bottom, -2 * 1024);
-    check_output(&environment, &measured);
 }

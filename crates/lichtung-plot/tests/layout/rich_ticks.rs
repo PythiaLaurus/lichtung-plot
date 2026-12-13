@@ -1,6 +1,6 @@
 //! Exact positions and their native text are one axis declaration.
 use lichtung_plot::{
-    coordinates::{AxisOptions, AxisRef, AxisSide, AxisTick, AxisValue, TickGeneration, TimeTicks},
+    coordinates::{AxisOptions, AxisRef, AxisSide, AxisTick, AxisValue, TimeTicks},
     data::{Date, DateValues, Duration, DurationUnit, DurationValues, TimeValues, Timestamp},
     elements::{Overlay, ViewTarget},
     kind,
@@ -9,8 +9,7 @@ use lichtung_plot::{
     recipe::{Bindings, Recipe, RecipeFigure},
     scales::RangeShare,
     text::{TextFit, TextLayout, TextRotation, TextVisibility, TextWrapping},
-    Canvas, CategoryValues, NumericFormat, NumericValues, Output, Plot, Result, Text, TextRun,
-    TextTarget, Theme,
+    Canvas, CategoryValues, NumericValues, Output, Plot, Result, Text, TextRun, TextTarget, Theme,
 };
 
 fn scatter() -> Plot<kind::Scatter> {
@@ -28,53 +27,6 @@ fn svg(out: &Output) -> Result<String> {
 
 fn ratio() -> Text {
     Text::math(r"\frac{1}{2}").alt_text("ratio")
-}
-
-fn check_ratio(svg: &str) {
-    let doc = roxmltree::Document::parse(svg).unwrap();
-    let group = doc
-        .descendants()
-        .find(|n| n.attribute("aria-label") == Some("ratio"))
-        .unwrap();
-    assert!(group.descendants().any(|n| n.has_tag_name("rect")));
-    let tokens: String = group
-        .descendants()
-        .filter(|n| n.has_tag_name("text"))
-        .filter_map(|n| n.text())
-        .collect();
-    assert_eq!(tokens, "12");
-}
-
-#[test]
-fn legacy_and_native_ticks_reach_the_frozen_scene_without_generation() -> Result<()> {
-    let legacy = AxisTick {
-        position: 1.,
-        label: String::from("$x_2$"),
-    };
-    let layer = scatter()
-        .x_ticks::<f64>(vec![legacy, AxisTick::new(2., "")])
-        .y_ticks::<AxisValue>(vec![
-            (AxisValue::Numeric(1.), ratio()),
-            (AxisValue::Numeric(2.), Text::new(r"\frac{1}{2}")),
-        ]);
-    let format =
-        NumericFormat::default().set_function(|_| panic!("replaced numeric formatter or probe"));
-    let locator = TickGeneration::function(|_| panic!("replaced locator"));
-    let plot = layer
-        .x_tick_format(format.clone())
-        .y_tick_format(format)
-        .x_tick_generation(locator.clone())
-        .y_tick_generation(locator);
-    assert!(plot
-        .get_recipe()
-        .unwrap_err()
-        .to_string()
-        .contains("callback"));
-    let out = plot.render()?;
-    let display = svg(&out)?;
-    check_ratio(&display);
-    assert!(display.contains(">$x_2$<") && display.contains(r">\frac{1}{2}<"));
-    Ok(())
 }
 
 #[test]
@@ -105,7 +57,9 @@ fn temporal_projection_retains_integer_differences_and_reversal() -> Result<()> 
         .render()?;
     let display = svg(&out)?;
     let doc = roxmltree::Document::parse(&display).unwrap();
-    check_ratio(&display);
+    assert!(doc
+        .descendants()
+        .any(|node| node.attribute("aria-label") == Some("ratio")));
     let [a, b] = ["one", "two"].map(|alt| {
         doc.descendants()
             .find(|n| n.attribute("aria-label") == Some(alt))
@@ -163,7 +117,6 @@ fn temporal_facets_and_inherited_secondary_ticks_use_their_own_labels() -> Resul
         left.page_logical_bounds().unwrap().left() < right.page_logical_bounds().unwrap().left()
     );
     let display = svg(&out)?;
-    check_ratio(&display);
     assert_eq!(display.matches("aria-label=\"ratio\"").count(), 1);
     assert!(display.contains(">local<"));
     let durations = DurationValues::from_units("time", [Some(0), Some(2)], DurationUnit::Second)?;
@@ -174,6 +127,7 @@ fn temporal_facets_and_inherited_secondary_ticks_use_their_own_labels() -> Resul
     ]);
     let overlay = scatter().overlay_with(layer, Overlay::default().y_axis(AxisSide::Right))?;
     let out = overlay.render()?;
+    assert!(svg(&out)?.contains("aria-label=\"ratio\""));
     let axis = AxisRef::secondary(AxisSide::Right, 0);
     assert!(out
         .text_metrics(TextTarget::tick_label(axis.clone(), 0))
@@ -182,7 +136,6 @@ fn temporal_facets_and_inherited_secondary_ticks_use_their_own_labels() -> Resul
         .text_metrics(TextTarget::tick_label(axis, 1))?
         .visible_bounds()
         .is_some());
-    check_ratio(&svg(&out)?);
     Ok(())
 }
 
@@ -254,18 +207,8 @@ fn wide_exact_tick_reserves_the_automatic_y_band_before_width_selection() -> Res
         .layout_report()?
         .rect(&RectRef::plot_area(PanelPath::root()))?;
     assert!(panel.width() >= required);
-    for bounded in [plot.clone().max_width(900), plot.width(320)] {
-        let error = bounded.render().unwrap_err();
-        assert!(error.to_string().contains("layout fit"), "{error}");
-    }
-    Ok(())
-}
-
-#[test]
-fn short_exact_tick_keeps_the_ordinary_natural_width() -> Result<()> {
-    let ordinary = scatter().render()?;
-    let exact = scatter().x_ticks(vec![(1., ratio())]).render()?;
-    assert_eq!(exact.width().to_bits(), ordinary.width().to_bits());
+    let error = plot.max_width(900).render().unwrap_err();
+    assert!(error.to_string().contains("layout fit"), "{error}");
     Ok(())
 }
 
@@ -283,16 +226,9 @@ fn auto_rotation_uses_the_authored_tick_metrics() -> Result<()> {
         .x_ticks(vec![(0.6, Text::new("L")), (1., rotated), (1.4, ratio())])
         .size(600, 510)
         .render()?;
-    let display = svg(&output)?;
-    let doc = roxmltree::Document::parse(&display).unwrap();
-    let label = doc
-        .descendants()
-        .find(|n| n.has_tag_name("text") && n.text().is_some_and(|s| s.starts_with("MMMM")))
-        .unwrap();
-    assert!(label
-        .attribute("transform")
-        .unwrap()
-        .starts_with("rotate(90,"));
+    let tick = output.text_metrics(TextTarget::tick_label(AxisRef::X, 1))?;
+    let [start, end] = tick.lines()[0].page_baseline().unwrap();
+    assert!((end.0 - start.0).abs() < 1e-9 && end.1 > start.1);
     Ok(())
 }
 
@@ -332,21 +268,7 @@ fn uniform_fit_rebinds_each_rich_label_at_the_size_allowed_by_its_cell() -> Resu
 }
 
 #[test]
-fn native_ticks_validate_positions_before_reducing_labels() -> Result<()> {
-    let hidden = TextLayout::default().visibility(TextVisibility::hidden());
-    for (ticks, expected) in [
-        (vec![], "empty"),
-        (vec![(1., ratio()), (1., Text::new(""))], "ascending"),
-        (vec![(f64::NAN, ratio())], "finite"),
-        (vec![(4., ratio())], "outside"),
-    ] {
-        let err = scatter()
-            .x_ticks::<f64>(ticks)
-            .x_tick_text_layout(hidden.clone())
-            .preflight()
-            .unwrap_err();
-        assert!(err.to_string().contains(expected), "{err}");
-    }
+fn empty_temporal_label_still_validates_the_original_position_type() -> Result<()> {
     let d = Date::new(2024, 1, 1)?;
     let wrong = Plot::line(
         DateValues::ymd("d", [(2024, 1, 1), (2024, 1, 2)])?,

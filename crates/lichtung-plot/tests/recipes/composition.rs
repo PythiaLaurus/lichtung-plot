@@ -369,3 +369,158 @@ steps=[{placements=[]}]
         assert!(Recipe::read(&path).is_err());
     }
 }
+
+#[test]
+fn a_drawn_base_depends_only_on_its_own_predecessors() -> lichtung_plot::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let file = directory.path().join("directed.toml");
+    let declaration = r##"recipe_version="0.5.0"
+[base.drawn]
+source="ink"
+selector.name="mark"
+[sources.after.drawn]
+source="base"
+selector.name="unused"
+[sources.ink.plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+[[sources.ink.plot.added_layers]]
+slot=0
+name="mark"
+elements=[{kind="rect",x=20,y=30,width=50,height=40,transform="figure_px",fill="#008866"}]
+"##;
+    std::fs::write(&file, declaration)?;
+    let recipe = Recipe::read(&file)?;
+    recipe.check()?;
+    recipe.composition()?.compose()?;
+
+    let cycle = declaration.replace("source=\"ink\"", "source=\"after\"");
+    std::fs::write(&file, cycle)?;
+    let error = Recipe::read(&file).unwrap_err().to_string();
+    assert!(
+        error.contains("cycle")
+            && error.contains("base.drawn.source")
+            && error.contains("sources.after.drawn.source"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn cancellation_reaches_composite_sources_and_their_outlines() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        errors::OperationPhase,
+        operation::{CancelToken, OperationOptions},
+        Error, Text, TextTarget,
+    };
+
+    let directory = tempfile::tempdir()?;
+    let file = directory.path().join("outline.toml");
+    std::fs::write(
+        &file,
+        r#"recipe_version="0.5.0"
+bindings.page={}
+sources.formula.base.frozen={binding="page"}
+[plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+[[plot.added_layers]]
+slot=0
+elements=[{kind="path",path={text_outline={source="formula",target="title"}}}]
+"#,
+    )?;
+    let recipe = Recipe::read(&file)?;
+    let page = Plot::drawing().title(Text::math(r"\frac{a}{b}")).render()?;
+    let inputs = Bindings::new().bind("page", &page)?;
+    for at in [OperationPhase::Freeze, OperationPhase::Write] {
+        let token = CancelToken::new();
+        let options = OperationOptions::default()
+            .cancellation(token.clone())
+            .with_interrupt_check(move |phase| {
+                if phase == at {
+                    token.cancel();
+                }
+                Ok(())
+            });
+        let result = recipe.build_with_operation(&inputs, &options);
+        assert!(matches!(result, Err(Error::Cancelled)), "{at:?}");
+    }
+    let rebuilt = recipe.build_with(&inputs)?;
+    assert!(rebuilt.get_recipe()?.bindings().is_empty());
+    assert!(!page.text_outline(TextTarget::title())?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn nested_outline_links_are_checked_before_opening_inputs() -> lichtung_plot::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let file = directory.path().join("nested.toml");
+    let declaration = r#"recipe_version="0.5.0"
+[bindings.xy]
+path="missing.csv"
+[canvas]
+rows=1
+columns=1
+[[canvas.panels]]
+row=0
+column=0
+[canvas.panels.plot]
+kind="scatter"
+input.xy={binding="xy",x="x",y="y"}
+point_shape_override={path={text_outline={source="symbol",target="subtitle"}}}
+[base]
+native=true
+[sources.symbol.plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+subtitle="S"
+[[sources.symbol.plot.added_layers]]
+slot=0
+elements=[{kind="path",transform="figure_px",path={text_outline={source="guide",target="title"}}}]
+[sources.guide.plot]
+kind="drawing"
+input.blank={}
+primary_present=false
+title="G"
+"#;
+    std::fs::write(&file, declaration)?;
+    let mut recipe = Recipe::read(&file)?;
+    recipe.rename_binding("xy", "values")?;
+    recipe.write(&file)?;
+    let recipe = Recipe::read(&file)?;
+    let error = recipe.style().unwrap_err().to_string();
+    assert!(
+        error.contains("point_shape_override.path") && error.contains("symbol"),
+        "{error}"
+    );
+    let data = Bindings::new()
+        .bind("x", NumericValues::new("x", [1., 2.]))?
+        .bind("y", NumericValues::new("y", [1., 2.]))?;
+    let RecipeFigure::Canvas(canvas) = recipe.build_with([("values", &data)])? else {
+        panic!()
+    };
+    canvas.render()?;
+
+    let path = "sources.symbol.plot.added_layers[0].elements[0].path.text_outline.source";
+    let (prefix, _) = declaration.split_once("[sources.guide.plot]").unwrap();
+    std::fs::write(&file, prefix)?;
+    let error = Recipe::read(&file).unwrap_err().to_string();
+    assert!(error.contains("guide") && error.contains(path), "{error}");
+    std::fs::write(
+        &file,
+        format!("{prefix}[sources.guide.drawn]\nsource='base'\nselector.name='ink'\n"),
+    )?;
+    let error = Recipe::read(&file).unwrap_err().to_string();
+    for site in [
+        "cycle",
+        path,
+        "sources.guide.drawn.source",
+        "canvas.panels[0].plot.point_shape_override.path.text_outline.source",
+    ] {
+        assert!(error.contains(site), "{error}");
+    }
+    Ok(())
+}

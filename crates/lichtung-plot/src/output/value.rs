@@ -158,7 +158,9 @@ impl Output {
         space: crate::text::OutlineSpace,
         options: &OperationOptions,
     ) -> crate::Result<crate::elements::Path2D> {
-        self.read_text_outline(&target.into(), None, space, options)
+        crate::operation::run(options, || {
+            self.read_text_outline(&target.into(), None, space)
+        })
     }
 
     /// Extract one frozen native text outline in page CSS pixels restricted to one
@@ -196,34 +198,34 @@ impl Output {
         space: crate::text::OutlineSpace,
         options: &OperationOptions,
     ) -> crate::Result<crate::elements::Path2D> {
-        self.read_text_outline(&target.into(), Some(panel), space, options)
+        crate::operation::run(options, || {
+            self.read_text_outline(&target.into(), Some(panel), space)
+        })
     }
 
-    fn read_text_outline(
+    /// Extract in the caller's operation, including when resolving a recipe path.
+    pub(crate) fn read_text_outline(
         &self,
         target: &crate::TextTarget,
         panel: Option<&crate::layout::PanelPath>,
         space: crate::text::OutlineSpace,
-        options: &OperationOptions,
     ) -> crate::Result<crate::elements::Path2D> {
         use crate::errors::OperationPhase;
         use crate::text::target::SelectedText;
-        crate::operation::run(options, || {
-            let (scene, occurrence, origin) = self.scene.resolve_text(target, panel)?;
-            match occurrence.selected {
-                SelectedText::Hidden(_) => Ok(crate::elements::Path2D::new()),
-                SelectedText::Placed(command) => {
-                    crate::operation::phase(OperationPhase::Write)?;
-                    crate::text::outline::extract_outline(
-                        &command,
-                        scene,
-                        origin,
-                        &occurrence.scopes,
-                        space,
-                    )
-                }
+        let (scene, occurrence, origin) = self.scene.resolve_text(target, panel)?;
+        match occurrence.selected {
+            SelectedText::Hidden(_) => Ok(crate::elements::Path2D::new()),
+            SelectedText::Placed(command) => {
+                crate::operation::phase(OperationPhase::Write)?;
+                crate::text::outline::extract_outline(
+                    &command,
+                    scene,
+                    origin,
+                    &occurrence.scopes,
+                    space,
+                )
             }
-        })
+        }
     }
 
     /// Extract one immutable, self-contained frozen vector fragment from this rendered

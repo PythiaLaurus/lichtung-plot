@@ -854,8 +854,10 @@ variable expression retains that expression. No variable must exist merely
 to read, edit, or write the recipe.
 `Recipe.check` evaluates the used bindings and the actual font-independent
 scientific preparation, including local domain and categorical scale
-requirements. It does not resolve a font environment, measure layout or
-publish an image. Rebuilt figures retain their concrete native family and
+requirements. Only scene extraction (`drawn` or `text_outline`) requires
+preparing and freezing its source, including any font and layout work
+that source needs. Checking publishes no image or layout report.
+Rebuilt figures retain their concrete native family and
 use the ordinary native publication and composition terminals.
 
 ### Authored Configuration in Recipes
@@ -1077,6 +1079,38 @@ Extracting the built figure saves the editable geometry as inline commands,
 without its binding or former source. Style accepts only known compatible
 marker shapes. Projecting a dependent marker to Style fails; build first
 to fix its shape. Themes and decorative tiles remain static.
+
+To follow changes to a source, use the third, mutually exclusive Full
+path form at any of those sites:
+
+```toml
+[bindings.data]
+
+[sources.formula.plot]
+kind = "drawing"
+input.blank = {}
+primary_present = false
+title = {runs=[{math='\frac{a}{b}'}]}
+
+[plot]
+kind = "scatter"
+input.xy = {binding="data", x="time", y="value"}
+point_shape_override = {path={text_outline={source="formula", target="title", space="local"}}}
+```
+
+The outline itself adds no binding. Its `source` names a scene or the
+declared composition base (`"base"`). The `target` selects that output's
+root `title`, `subtitle` or `caption`. Space defaults to `"page"`
+(CSS pixels from the top left).
+`"local"` uses the actual first baseline origin and direction. Both use
+the placed glyphs, rules and clipping of the same frozen output as
+`drawn`. A flat asset cannot supply that scene. Propagate extraction
+errors at the consuming path with the source name.
+
+Reading, renaming bindings and writing preserve the declaration without
+preparing the source. Each rebuild queries the new output. Existing
+figures and recipes extracted from them retain the installed geometry;
+they never remeasure the text.
 
 #### Rigid Path Labels
 
@@ -1541,18 +1575,31 @@ source. `build` still constructs the editable native root. An independent
 composition restores its actual `RecipeDocument::Composition` through
 `build_document`; `composition` explicitly restores that portion of a mixed
 document. A standalone Placement can likewise be extracted or written.
-The placement-list accessor needs only the list's own bindings and no
-base input. Multi-step plans keep separate ordered placement lists and
+The placement-list accessor adopts the base only if a placement depends
+on it. Multi-step plans keep separate ordered placement lists and
 expansion policies rather than flattening their clipping semantics.
 
 All parts undergo structural declaration validation. Full checking
-consumes actual declared native and composition dependencies together
-without proving measured boundary locations or producing a render.
+consumes actual native and composition dependencies together. It does
+not prove measured boundary locations or render the final result.
 Building a native root, taking placements alone, or restoring a selected
 composition adopts only that part's dependencies. An unrelated missing
 file or unresolved data key cannot become an input to the selected base.
 Local asset paths in bases, nested Canvas content and ordered steps retain
 their declared path bases on writing to another directory.
+
+Named scenes in `[sources.<name>]` contain one content declaration or
+a base with placements. A `drawn` selector or a `text_outline` path refers
+to one such scene or to the explicitly declared `"base"` before the
+ordered steps. With `base.native=true` that node is the editable root
+itself. Nested content, including Canvas panels, contributes edges
+to its owning scene. Check all
+links and report the fields on an actual directed cycle before opening
+inputs. A downstream scene can use the base even if the base itself uses
+a different scene. For each operation, freeze each referenced predecessor
+once in dependency order and share that Output across consumers. Checking
+also freezes the scenes it needs for extraction. Unreferenced scenes
+require structural validation only.
 
 ### Reused Native Declarations
 
@@ -1663,7 +1710,7 @@ adapter.
 | `composite BASE --overlay FILE … -o OUT` | Ordered local SVG/PNG overlays, with each geometry and fitting request belonging to its preceding overlay. |
 | `run FILE [--action image\|layout] [-o PATH]` | Execute one explicit native action and optional call-local destination override. Layout without a dedicated destination writes the same indented report JSON to stdout. |
 | `template TASK [--input-mode MODE] [-o FILE]` | Generate the native commented template; output defaults to stdout. |
-| `check FILE` | Validate the actual declaration and adopted inputs; do not draw or produce a measured layout. |
+| `check FILE` | Validate the declaration and adopted inputs, freezing sources needed for scene extraction. Publish no image or layout report. |
 
 Composition accepts exactly one `--at X Y` or
 `--box LEFT TOP WIDTH HEIGHT` per overlay. Point placement admits its own

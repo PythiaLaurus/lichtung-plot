@@ -14,8 +14,8 @@ use crate::{
     },
     recipe::{
         codec::{choice, field, invalid, table, Codec},
+        declaration::Inputs,
         schema::{self as grammar, Schema},
-        BindingRequirement,
     },
     text::{PathAlign, PathStation, TextLayout},
     Result, Text,
@@ -266,7 +266,7 @@ pub(super) fn read(
     text: Text,
     path: &str,
     links: Option<&mut Links>,
-    requirements: &mut Vec<BindingRequirement>,
+    requirements: &mut Inputs,
 ) -> Result<paths::Input<Element>> {
     let guide = guide_fields(element, &text)?;
     let repeat = field(guide, "repeat_groups", Some(false))?;

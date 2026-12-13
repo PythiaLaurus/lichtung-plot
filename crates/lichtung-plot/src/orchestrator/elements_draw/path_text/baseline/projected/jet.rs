@@ -17,6 +17,18 @@ impl Jet {
         Self([exact(x), I::ZERO, I::ZERO, I::ZERO, I::ZERO])
     }
 
+    // Each differentiation consumes one valid order at the high end.
+    pub(super) fn derivative(self) -> Self {
+        let [_, a, b, c, d] = self.0;
+        Self([
+            a,
+            b.mul(exact(2.)),
+            c.mul(exact(3.)),
+            d.mul(exact(4.)),
+            I::ZERO,
+        ])
+    }
+
     pub(super) fn add(self, other: Self) -> Self {
         Self(std::array::from_fn(|i| self.0[i].add(other.0[i])))
     }

@@ -129,18 +129,13 @@ impl Recipe {
                 "a style recipe must be applied to an existing figure",
             ));
         }
-        let registry = Registry::read(self.document.get("bindings"))?;
-        let document = self.expanded_document(&registry)?;
-        let fields = document.as_table();
-        registry.validate_in_memory(bindings)?;
-        let mut requirements = Vec::new();
-        if let Some(figure) =
-            FigureBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?
+        if let Some(figure) = self
+            .evaluate(bindings, super::graph::Request::Native)?
+            .figure
         {
-            let mut resolver = Resolver::new(&registry, bindings, &self.base)?;
-            resolver.reserve_tokens(&requirements)?;
-            return figure.build(&mut resolver);
+            return Ok(figure);
         }
+        let fields = self.document.as_table();
         if self.is_composition_document() {
             return Err(invalid(
                 "an independent composition requires build_document()",
@@ -162,7 +157,8 @@ impl Recipe {
         self.check_with_operation(bindings, &OperationOptions::default())
     }
 
-    /// Validate actual adopted inputs and font-independent scientific preparation.
+    /// Validate adopted inputs and scientific preparation, freezing any scenes
+    /// required by drawn selectors and text outlines.
     pub fn check_with_operation<M>(
         &self,
         bindings: impl BindingArguments<M>,
@@ -504,13 +500,6 @@ impl Recipe {
     }
 }
 
-pub(super) fn native_root(fields: &dyn TableLike) -> bool {
-    ["plot", "canvas"]
-        .iter()
-        .filter_map(|name| fields.get(name))
-        .any(|item| !super::style::is_style(item))
-}
-
 pub(super) enum FigureBlueprint {
     Plot(crate::builder::recipe::Blueprint),
     Canvas(Box<crate::canvas::recipe::Blueprint>),
@@ -519,7 +508,7 @@ impl FigureBlueprint {
     pub(super) fn read(
         fields: &dyn TableLike,
         fallback: Option<&str>,
-        requirements: &mut Vec<super::BindingRequirement>,
+        requirements: &mut super::declaration::Inputs,
     ) -> Result<Option<Self>> {
         if let Some(plot) = fields
             .get("plot")
@@ -557,8 +546,6 @@ fn figure_requirements(
     fields: &dyn TableLike,
     registry: &Registry,
 ) -> Result<Vec<super::declaration::BindingRequirement>> {
-    use crate::composition::recipe::{BaseBlueprint, SourceGraphBlueprint, StepBlueprint};
-    let mut requirements = Vec::new();
     if let Some(plot) = fields
         .get("plot")
         .filter(|item| super::style::is_style(item))
@@ -571,33 +558,9 @@ fn figure_requirements(
     {
         crate::canvas::style::CanvasStyle::read(canvas, "canvas", true)?;
     }
-    let fallback = registry.default.as_deref();
-    FigureBlueprint::read(fields, fallback, &mut requirements)?;
-    let sources = SourceGraphBlueprint::read(fields, fallback, &mut requirements)?;
-    let base = BaseBlueprint::read(fields, native_root(fields), fallback, &mut requirements)?;
-    let steps = StepBlueprint::read(fields, fallback, &mut requirements)?;
-    let mut ext: Vec<String> = steps
-        .iter()
-        .flat_map(StepBlueprint::drawn_dependencies)
-        .map(str::to_owned)
-        .collect();
-    if let Some(dep) = base.as_ref().and_then(BaseBlueprint::drawn_dependency) {
-        if dep == "base" {
-            return Err(invalid(
-                "drawn source dependency cycle detected: base -> base",
-            ));
-        }
-        if sources.depends_on_base() {
-            return Err(invalid(format!(
-                "drawn source dependency cycle detected: base -> {dep} -> ... -> base"
-            )));
-        }
-        ext.push(dep.to_owned());
-    }
-    let ext_refs: Vec<&str> = ext.iter().map(String::as_str).collect();
-    let _ = sources.validate_acyclic(&ext_refs)?;
-    if base.is_none()
-        && steps.is_empty()
+    let graph = super::graph::SourceGraphBlueprint::read(fields, registry.default.as_deref())?;
+    if !fields.contains_key("base")
+        && !fields.contains_key("placements")
         && !["plot", "canvas", "theme"]
             .iter()
             .any(|name| fields.contains_key(name))
@@ -606,7 +569,7 @@ fn figure_requirements(
             "recipe requires a native figure, independent theme, composition or placement list",
         ));
     }
-    Ok(requirements)
+    Ok(graph.requirements())
 }
 
 fn array_count(item: &Item) -> Result<usize> {
@@ -783,7 +746,14 @@ fn rebase_document_assets(document: &mut DocumentMut, base: &Path) -> Result<()>
         .and_then(Item::as_table_like_mut)
     {
         for (_, node) in sources.iter_mut() {
-            rebase_content_assets(node, base)?;
+            if let Some(source) = node.get_mut("base") {
+                rebase_content_assets(source, base)?;
+                if let Some(placements) = node.get_mut("placements") {
+                    rebase_placement_assets(placements, base)?;
+                }
+            } else {
+                rebase_content_assets(node, base)?;
+            }
         }
     }
     if let Some(canvas) = document.get_mut("canvas") {

@@ -9,7 +9,7 @@ use crate::{
         capture::Capture,
         codec::{array_items, choice, field, invalid, Codec},
         collection::CategoryRequest,
-        declaration::{BindingRequirement, BindingValueType, Group},
+        declaration::{BindingRequirement, BindingValueType, Group, Inputs},
         figure::plot_kind,
         plot_input::{self, BuildInput},
         resolve::Resolver,
@@ -442,8 +442,9 @@ impl Blueprint {
         item: &Item,
         path: &str,
         fallback: Option<&str>,
-        requirements: &mut Vec<BindingRequirement>,
+        inputs: &mut Inputs,
     ) -> Result<Self> {
+        let requirements = &mut inputs.bindings;
         let formulas = crate::recipe::boxes::ReadScope::begin();
         let group = Group::new(
             item,
@@ -643,7 +644,7 @@ impl Blueprint {
             path,
             binding.as_deref().or(fallback),
             fallback,
-            requirements,
+            inputs,
         )?;
         let apply_v04 = overrides::read_plot_v04(
             fields,
@@ -652,7 +653,7 @@ impl Blueprint {
             rectangular,
             binding.as_deref().or(fallback),
             fallback,
-            requirements,
+            inputs,
         )?;
         let configure = Box::new(
             move |description: &mut PlotDescription, resolver: &mut Resolver<'_>| {
@@ -747,7 +748,7 @@ impl Blueprint {
             },
         );
         Ok(Self {
-            formulas: formulas.finish(item, path, requirements)?,
+            formulas: formulas.finish(item, path, &mut inputs.bindings)?,
             kind,
             rectangular,
             binding,

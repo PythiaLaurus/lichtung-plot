@@ -9,7 +9,7 @@ use crate::{
     recipe::{
         capture::Capture,
         codec::{choice, field, invalid, table, Codec},
-        declaration::{BindingRequirement, BindingValueType},
+        declaration::{BindingRequirement, BindingValueType, Inputs, SourceLink},
         resolve::Resolver,
     },
     Result,
@@ -23,8 +23,8 @@ use super::{
 };
 mod plan;
 pub(crate) use plan::{
-    build_plan_from_frozen, build_plan_with_sources, schema as plan_schema, BaseBlueprint,
-    SourceGraphBlueprint, StepBlueprint,
+    build_plan, freeze_composition_source, schema as plan_schema, BaseBlueprint,
+    SourceNodeBlueprint, StepBlueprint,
 };
 
 pub(crate) const CONTENT_FIELDS: &[&str] = &[
@@ -291,7 +291,7 @@ impl Codec for ObjectPosition {
 /// Parsed `36a` `drawn = { source = ..., selector = { ... } }` reference.
 #[derive(Debug, Clone)]
 pub(crate) struct DrawnSourceBlueprint {
-    pub(crate) source: String,
+    source: SourceLink,
     pub(crate) selector: crate::elements::DrawnSelector,
 }
 
@@ -305,6 +305,11 @@ pub(crate) enum SupplyContent {
 }
 
 impl SupplyContent {
+    pub(crate) fn is_flat_asset(&self) -> bool {
+        matches!(self, Self::Asset(_))
+            || matches!(self, Self::Bound(binding) if binding.value_type() == BindingValueType::Asset)
+    }
+
     pub(crate) fn permits_native_layout(&self) -> bool {
         match self {
             Self::Plot(_) | Self::Canvas(_) | Self::Text(..) => true,
@@ -313,22 +318,7 @@ impl SupplyContent {
         }
     }
 
-    pub(crate) fn drawn_dependency(&self) -> Option<&str> {
-        match self {
-            Self::Drawn(spec) => Some(spec.source.as_str()),
-            _ => None,
-        }
-    }
-
     pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<CompositionSource> {
-        self.build_with_drawn(resolver, &std::collections::HashMap::new())
-    }
-
-    pub(crate) fn build_with_drawn(
-        self,
-        resolver: &mut Resolver<'_>,
-        frozen_sources: &std::collections::HashMap<String, crate::Output>,
-    ) -> Result<CompositionSource> {
         match self {
             Self::Plot(plot) => Ok(CompositionSource(
                 Source::Plot(Box::new(plot.build_description(resolver)?)),
@@ -342,13 +332,10 @@ impl SupplyContent {
             Self::Asset(path) => Ok(resolver.asset_path(&path)?.into()),
             Self::Bound(binding) => binding.content(resolver),
             Self::Drawn(spec) => {
-                let output = frozen_sources.get(&spec.source).ok_or_else(|| {
-                    invalid(format!(
-                        "drawn source {:?} is not declared in [sources] (or \"base\")",
-                        spec.source
-                    ))
-                })?;
-                let piece = output.select_drawn(&spec.selector)?;
+                let piece = resolver
+                    .output(&spec.source)?
+                    .select_drawn(&spec.selector)
+                    .map_err(|e| spec.source.context(e))?;
                 Ok(CompositionSource::from(piece))
             }
         }
@@ -367,14 +354,9 @@ impl SupplyContent {
     clippy::too_many_lines,
     reason = "parses all DrawnSelector narrowing fields and validates mutual exclusion of sub-member keys"
 )]
-fn read_drawn_source(item: &Item, path: &str) -> Result<DrawnSourceBlueprint> {
+fn read_drawn_source(item: &Item, path: &str, inputs: &mut Inputs) -> Result<DrawnSourceBlueprint> {
     let fields = table(item, &["source", "selector"])?;
-    let source = fields
-        .get("source")
-        .and_then(Item::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| invalid(format!("{path}.source: requires a nonempty source name")))?
-        .to_owned();
+    let source = inputs.source(fields, path)?;
     let sel_item = fields
         .get("selector")
         .ok_or_else(|| invalid(format!("{path}.selector: missing drawn selector table")))?;
@@ -518,7 +500,7 @@ pub(crate) fn read_content(
     fields: &dyn TableLike,
     path: &str,
     fallback: Option<&str>,
-    requirements: &mut Vec<BindingRequirement>,
+    requirements: &mut Inputs,
     allow_canvas: bool,
 ) -> Result<SupplyContent> {
     let mut content = CONTENT_FIELDS
@@ -549,7 +531,7 @@ pub(crate) fn read_content(
             let text = crate::layout::TextPanel::decode(item, None)?;
             Ok(SupplyContent::Text(
                 text,
-                formulas.finish(item, &field, requirements)?,
+                formulas.finish(item, &field, &mut requirements.bindings)?,
             ))
         }
         "asset" if item.is_str() => {
@@ -563,10 +545,14 @@ pub(crate) fn read_content(
                 _ => BindingValueType::Native,
             };
             let binding = BindingRequirement::content_role(item, field, value_type, fallback)?;
-            requirements.push(binding.clone());
+            requirements.bindings.push(binding.clone());
             Ok(SupplyContent::Bound(binding))
         }
-        "drawn" => Ok(SupplyContent::Drawn(read_drawn_source(item, &field)?)),
+        "drawn" => Ok(SupplyContent::Drawn(read_drawn_source(
+            item,
+            &field,
+            requirements,
+        )?)),
         _ => unreachable!("closed content declarations"),
     }
 }
@@ -843,10 +829,6 @@ pub(crate) struct SupplyPlacement {
 }
 
 impl SupplyPlacement {
-    pub(crate) fn drawn_dependency(&self) -> Option<&str> {
-        self.source.drawn_dependency()
-    }
-
     pub(crate) fn slot_borrow(&self) -> Result<(usize, usize)> {
         if self.boundary.is_some() {
             return Err(invalid(
@@ -861,16 +843,8 @@ impl SupplyPlacement {
     }
 
     pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<Placement> {
-        self.build_with_drawn(resolver, &std::collections::HashMap::new())
-    }
-
-    pub(crate) fn build_with_drawn(
-        self,
-        resolver: &mut Resolver<'_>,
-        frozen_sources: &std::collections::HashMap<String, crate::Output>,
-    ) -> Result<Placement> {
         let placement = Placement {
-            source: self.source.build_with_drawn(resolver, frozen_sources)?,
+            source: self.source.build(resolver)?,
             target: self.target,
             fit: self.fit,
             position: self.position,
@@ -889,7 +863,7 @@ pub(crate) fn read_placement(
     item: &Item,
     path: &str,
     fallback: Option<&str>,
-    requirements: &mut Vec<BindingRequirement>,
+    requirements: &mut Inputs,
 ) -> Result<SupplyPlacement> {
     let mut allowed = grammar::names(PLACEMENT_FIELDS);
     allowed.extend(CONTENT_FIELDS);
