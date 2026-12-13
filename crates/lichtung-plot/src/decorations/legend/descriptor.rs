@@ -335,13 +335,12 @@ pub(crate) fn domain_tick_values_and_fractions(
     if let Some(sel) = selection {
         if let crate::theme::Normalization::Binned { boundaries, .. } = sel.get_normalization() {
             if boundaries.len() >= 2 {
-                let b0 = boundaries[0];
-                let bn = boundaries[boundaries.len() - 1];
-                let span = (bn - b0).max(f64::MIN_POSITIVE);
-                let fracs: Vec<f64> = boundaries
-                    .iter()
-                    .map(|&b| ((b - b0) / span).clamp(0.0, 1.0))
-                    .collect();
+                let bounds = (boundaries[0], boundaries[boundaries.len() - 1]);
+                let fracs = crate::data::source::collect_source(
+                    boundaries
+                        .iter()
+                        .map(|&b| crate::numeric::mapping::normalized_fraction(bounds, b)),
+                )?;
                 return Ok((boundaries.to_vec(), fracs));
             }
         }

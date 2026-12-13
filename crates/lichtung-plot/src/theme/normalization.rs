@@ -4,6 +4,7 @@ use std::fmt;
 use std::panic::{AssertUnwindSafe, RefUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 
+use crate::numeric::mapping::linear_fraction;
 use crate::{Error, Result};
 
 use super::Color;
@@ -592,14 +593,14 @@ impl Normalization {
                 if lo.to_bits() == hi.to_bits() {
                     Ok(0.5)
                 } else {
-                    Ok((x - lo) / (hi - lo))
+                    Ok(linear_fraction(domain, x))
                 }
             }
             Self::Power { gamma } => {
                 if lo.to_bits() == hi.to_bits() {
                     return Ok(0.5);
                 }
-                let u = (x - lo) / (hi - lo);
+                let u = linear_fraction(domain, x);
                 Ok(u.signum() * u.abs().powf(*gamma))
             }
             Self::TwoSlope { vcenter } => {
@@ -613,14 +614,14 @@ impl Normalization {
                     if span == 0.0 {
                         Ok(0.0)
                     } else {
-                        Ok(0.5 * (x - lo) / span)
+                        Ok(0.5 * linear_fraction((lo, *vcenter), x))
                     }
                 } else {
                     let span = hi - *vcenter;
                     if span == 0.0 {
                         Ok(1.0)
                     } else {
-                        Ok(0.5 + 0.5 * (x - *vcenter) / span)
+                        Ok(0.5 + 0.5 * linear_fraction((*vcenter, hi), x))
                     }
                 }
             }
@@ -649,7 +650,7 @@ impl Normalization {
                 if (ghi - glo).abs() == 0.0 {
                     Ok(0.5)
                 } else {
-                    Ok((gx - glo) / (ghi - glo))
+                    Ok(linear_fraction((glo, ghi), gx))
                 }
             }
         }

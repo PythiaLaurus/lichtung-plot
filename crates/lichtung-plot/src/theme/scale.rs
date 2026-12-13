@@ -552,8 +552,7 @@ impl ContinuousColors {
         if n_bins == 0 {
             return Ok(None);
         }
-        let lo = boundaries[0];
-        let span = (boundaries[n_bins] - lo).max(f64::MIN_POSITIVE);
+        let domain = (boundaries[0], boundaries[n_bins]);
         let mut blocks = Vec::with_capacity(n_bins);
         for b in 0..n_bins {
             #[expect(clippy::cast_precision_loss, reason = "discrete bin index")]
@@ -563,8 +562,8 @@ impl ContinuousColors {
                 b as f64 / (n_bins - 1) as f64
             };
             let rgb = self.gradient.at(frac)?.as_rgb();
-            let o0 = ((boundaries[b] - lo) / span).clamp(0.0, 1.0);
-            let o1 = ((boundaries[b + 1] - lo) / span).clamp(0.0, 1.0);
+            let o0 = normalized_fraction(domain, boundaries[b])?;
+            let o1 = normalized_fraction(domain, boundaries[b + 1])?;
             blocks.push((o0, o1, rgb));
         }
         Ok(Some(blocks))
