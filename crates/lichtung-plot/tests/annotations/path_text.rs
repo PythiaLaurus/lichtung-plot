@@ -173,6 +173,27 @@ fn pathtext_distinguishes_a_stationary_tangent_from_a_reversal() -> Result<()> {
 }
 
 #[test]
+fn a_stopped_cubic_can_have_a_regular_offset_at_the_endpoint() -> Result<()> {
+    // P' = t (240, 120t). Turning contributes 16 px per unit t at
+    // the start of Q, where the source velocity itself vanishes.
+    let guide = Path2D::new()
+        .move_to(54., 118.)?
+        .cubic_to(54., 118., 94., 118., 174., 158.)?;
+    let text = Text::runs(vec![
+        TextRun::from("O").style(lichtung_plot::TextRunStyle::default().underline(true))
+    ]);
+    let item = Element::pathtext(guide, text).transform(Transform2D::figure_px());
+    for bend in [false, true] {
+        let label = item.clone().bend(bend).normal_offset(32.)?;
+        let path = path_metrics(&Plot::drawing().size(270, 270).add(label)?)?;
+        assert_eq!(path.page_samples()[0], (54., 86.));
+        let length = 320. * (1.25_f64.powf(1.5) - 1.) + 32. * 0.5_f64.atan();
+        assert!((path.length() - length).abs() < 1e-7);
+    }
+    Ok(())
+}
+
+#[test]
 fn bend_maps_a_single_glyph_and_its_counter_across_the_reverse_seam() -> Result<()> {
     use kurbo::ParamCurve;
     let label = Text::runs(vec![

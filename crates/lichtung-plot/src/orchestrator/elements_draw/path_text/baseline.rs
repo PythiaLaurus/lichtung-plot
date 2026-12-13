@@ -56,6 +56,31 @@ enum Curve {
     },
 }
 
+#[derive(Clone, Copy)]
+enum Factor {
+    T,
+    OneMinusT,
+}
+
+// For a repeated endpoint P'=h U with linear U. Use the same Bernstein
+// controls for point evaluation and directed interval arithmetic. Higher
+// order stops are collinear and handled by the straight-line reduction.
+fn endpoint_velocity<T>(
+    c: CubicBez,
+    delta: impl Fn(Point, Point, f64) -> T,
+) -> Option<(Factor, [T; 2])> {
+    if c.p0 == c.p1 {
+        Some((Factor::T, [delta(c.p1, c.p2, 6.), delta(c.p2, c.p3, 3.)]))
+    } else if c.p2 == c.p3 {
+        Some((
+            Factor::OneMinusT,
+            [delta(c.p0, c.p1, 3.), delta(c.p1, c.p2, 6.)],
+        ))
+    } else {
+        None
+    }
+}
+
 fn cubic_direction(c: CubicBez, t: f64) -> Vec2 {
     // Repeated endpoint controls still have a one-sided direction.
     let v = if t == 0. {
@@ -194,8 +219,10 @@ impl Curve {
     }
 }
 
-// Bound P' and P'' using the convex hulls of their Bernstein controls.
-// Split instead of trusting just a few curvature samples near a cusp.
+// Bound forward speed by projection onto the chord. For quadratic velocity
+// with controls A,B,C, cross(P',P'') is itself quadratic. Its Bernstein
+// controls pair derivatives at the same parameter, unlike independent hulls
+// which can invent negative turn all the way down to a stationary endpoint.
 fn regular(c: CubicBez, d: f64) -> bool {
     let axis = (c.p3 - c.p0).normalize();
     let velocity = [c.p1 - c.p0, c.p2 - c.p1, c.p3 - c.p2].map(|v| v * 3.);
@@ -210,13 +237,13 @@ fn regular(c: CubicBez, d: f64) -> bool {
     if d == 0. {
         return true;
     }
-    velocity.windows(2).all(|pair| {
-        let acceleration = (pair[1] - pair[0]) * 2.;
-        velocity.iter().all(|v| {
-            let turn = d * v.cross(acceleration);
+    let [a, b, c] = velocity;
+    [2. * a.cross(b), a.cross(c), 2. * b.cross(c)]
+        .into_iter()
+        .all(|cross| {
+            let turn = d * cross;
             turn >= 0. || lower.powi(3) + turn > 0.
         })
-    })
 }
 
 // A cubic can stop without reversing only when its vector derivative has
@@ -426,6 +453,20 @@ impl Part {
                     }
                 }
                 if !regular(c, self.offset) {
+                    // Q speed at a simple stop is d times the angular
+                    // rate. A reversed parallel cannot be fixed by splitting.
+                    if let Some((factor, [a, b])) = endpoint_velocity(c, |p, q, k| (q - p) * k) {
+                        if self.offset * a.cross(b) < 0. {
+                            let t = match factor {
+                                Factor::T => domain.start,
+                                Factor::OneMinusT => domain.end,
+                            };
+                            return Err(Error::Render(
+                                format!("pathtext offset reverses at stationary endpoint t={t}")
+                                    .into(),
+                            ));
+                        }
+                    }
                     // At most 32 dyadic subdivisions of the original command.
                     if domain.end - domain.start <= 2_f64.powi(-32) {
                         return Err(Error::Render(

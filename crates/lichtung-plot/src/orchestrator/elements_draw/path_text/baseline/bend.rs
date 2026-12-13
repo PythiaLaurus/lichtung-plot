@@ -282,7 +282,7 @@ impl Bend {
             }
             let piece = seg.subsegment(a..b);
             let span = self.at(piece.eval(0.5).x);
-            span.append(piece, ink, out, 0, None)?;
+            span.append(piece, ink, out, a..b, None)?;
             a = b;
         }
         Ok(())
@@ -313,7 +313,7 @@ impl Span {
         seg: PathSeg,
         ink: bool,
         out: &mut BezPath,
-        depth: u8,
+        interval: std::ops::Range<f64>,
         parent: Option<[f64; 4]>,
     ) -> Result<()> {
         crate::operation::check()?;
@@ -366,16 +366,20 @@ impl Span {
             out.curve_to(a, b, q);
             return Ok(());
         }
-        if depth >= 24 {
+        // Require a distinguishable midpoint in either traversal of the
+        // original pen segment, and actual progress in the rounded controls.
+        let (lo, hi) = (interval.start, interval.end);
+        let mid = lo.midpoint(hi);
+        let (a, b) = c.subdivide();
+        if !(lo < mid && mid < hi && 1. - hi < 1. - mid && 1. - mid < 1. - lo) || a == c || b == c {
             let rect = seg.bounding_box();
             return Err(unsupported(&format!(
                 "cannot certify curvature regularity or outline precision at pen x={}..{}",
                 rect.x0, rect.x1
             )));
         }
-        let (a, b) = c.subdivide();
-        self.append(PathSeg::Cubic(a), ink, out, depth + 1, bounds)?;
-        self.append(PathSeg::Cubic(b), ink, out, depth + 1, bounds)
+        self.append(PathSeg::Cubic(a), ink, out, lo..mid, bounds)?;
+        self.append(PathSeg::Cubic(b), ink, out, mid..hi, bounds)
     }
 }
 

@@ -1010,6 +1010,14 @@ Invert this length to place each unit; never interpolate the parameter by
 the distance fraction. Numerical length and inversion target 1e-7 CSS px
 per regular piece before canonical placement rounding.
 
+For native cubic velocity with Bernstein controls `A,B,C`, bound
+`cross(P',P'')` using its quadratic controls `2 A×B, A×C, 2 B×C`.
+At a simple endpoint stop factor `P'=h V`, with `h=t` or `1-t`.
+Use `V/|V|` for the one-sided tangent and `w=cross(V,V')/|V|²` for
+the angular rate. The parallel speed is `h|V|+d*w`: it can be strictly
+positive where the source stops. Use the same factorization for interval
+derivatives. A reversed or singular parallel is not a regular offset.
+
 For a required midpoint tangent, the inverse-length target is not a
 neighbourhood of a vertex. A station resolved strictly inside an edge
 uses that edge's direction, however close the join. Account for pen
@@ -1416,7 +1424,9 @@ over the inverse of the entire pen x range. Reverse the curvature sign
 for backward reading. With `N=(-ty,tx)`, use `T'=kN` and `N'=-kT`
 to bound the fourth derivative of `Q(x)+yN(x)` along each contour segment.
 This includes true inflections. Require `1-k*y>0` throughout the ink.
-Refine uncertain bounds locally and report any unresolved interval.
+Refine uncertain bounds locally while the pen segment can still be
+bisected in binary64 in both directions and its controls make progress.
+Report any unresolved interval.
 
 Reject unsupported primitives or projections, interior corners, ink reaching
 the center of curvature, external graphics and terminal overflow cuts.

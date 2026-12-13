@@ -2,7 +2,7 @@
 //! The selected edge (including any prior regularity split) owns its
 //! length. Refine only the inverse inside it, never the layout stations.
 
-use super::super::{bezier_length, left, Source, ACCURACY};
+use super::super::{bezier_length, endpoint_velocity, left, Factor, Source, ACCURACY};
 use super::unsupported;
 use crate::numeric::interval::Interval as I;
 use crate::Result;
@@ -18,14 +18,24 @@ pub(super) struct Bezier {
 }
 
 impl Bezier {
-    // Return Q speed and signed curvature in the source direction.
-    fn motion(&self, t: f64) -> Option<(f64, f64)> {
-        let velocity = self.cubic.deriv();
-        let v = velocity.eval(t).to_vec2();
-        let a = velocity.deriv().eval(t).to_vec2();
-        let rate = v.cross(a) / v.hypot2();
-        let speed = v.hypot() + self.offset * rate;
-        (speed > 0. && speed.is_finite()).then_some((speed, rate / speed))
+    // P'=h V. The scalar factor cancels in the turning rate, but not
+    // in the source speed. At h=0 the parallel can still be regular.
+    fn motion(&self, t: f64) -> Option<(Vec2, f64, f64)> {
+        let (v, cross, h) =
+            if let Some((factor, [a, b])) = endpoint_velocity(self.cubic, |p, q, k| (q - p) * k) {
+                let h = match factor {
+                    Factor::T => t,
+                    Factor::OneMinusT => 1. - t,
+                };
+                (a * (1. - t) + b * t, a.cross(b), h)
+            } else {
+                let velocity = self.cubic.deriv();
+                let v = velocity.eval(t).to_vec2();
+                (v, v.cross(velocity.deriv().eval(t).to_vec2()), 1.)
+            };
+        let rate = cross / v.hypot2();
+        let speed = h * v.hypot() + self.offset * rate;
+        (speed > 0. && speed.is_finite()).then_some((v, speed, rate / speed))
     }
 
     fn distance(&self, x: f64) -> f64 {
@@ -61,7 +71,7 @@ impl Bezier {
             }
             t = self
                 .motion(t)
-                .map(|(v, _)| t - residual / v)
+                .map(|(_, speed, _)| t - residual / speed)
                 .filter(|&next| lo < next && next < hi)
                 .unwrap_or_else(|| lo.midpoint(hi));
         }
@@ -72,12 +82,12 @@ impl Bezier {
 
     pub(super) fn point(&self, x: f64, y: f64) -> Result<(Point, Vec2, f64)> {
         let t = self.inverse(self.distance(x))?;
-        let (_, k) = self.motion(t).ok_or_else(|| {
+        let (v, _, k) = self.motion(t).ok_or_else(|| {
             unsupported(&format!(
                 "undefined Bézier normal or offset curvature at t={t}"
             ))
         })?;
-        let v = self.cubic.deriv().eval(t).to_vec2().normalize();
+        let v = v.normalize();
         let p = self.cubic.eval(t) - self.pivot + left(v) * (self.offset - self.sign * y);
         Ok((p, v * self.sign, k * self.sign))
     }
